@@ -2,6 +2,7 @@
 #include "Object/ObjectRegistry.h"
 #include "Modules/ModuleManager.h"
 #include "Logging/Log.h"
+#include "Reflection/ReflectionRegistry.h"
 
 namespace
 {
@@ -93,6 +94,10 @@ namespace
             {
                 return false;
             }
+            
+            // New reflection cleanup.
+            if (!FReflectionRegistry::Get().UnregisterModuleTypes(ModuleName))
+                return false;
 
             if (ModuleName == Owner)
             {

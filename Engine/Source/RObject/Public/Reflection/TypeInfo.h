@@ -61,6 +61,13 @@ struct FTypeInfo
     FString Name;
     FString OwningModule;
 
+    // The C++ token written at the registration site ("FPlayerData", "RegistryTest::FOuter"),
+    // captured by the registration macros so a generator can re-emit the declaration.
+    // Provenance only: identity is Name, which is interned from the compiler's view of the
+    // type. Empty for a descriptor built by hand; ReflectionCodegen refuses to emit source
+    // rather than invent a token.
+    FString SourceTypeName;
+
     ETypeKind Kind = ETypeKind::Primitive;
 
     std::size_t Size = 0;

@@ -1,0 +1,119 @@
+﻿#pragma once
+#include "RObjectAPI.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
+#include "Reflection/PropertyInfo.h"
+#include "Reflection/TypeInfo.h"
+#include "Reflection/ReflectionRegistry.h"
+#include "Templates/TypeName.h"
+#include <initializer_list>
+
+// ==============================================================================
+// Developer-facing type registration
+//
+// The registry is not meant to be fed hand-built FTypeInfo by every author: that is the
+// property of the registration layer. These helpers are the intended path from ordinary C++
+// declarations to a registered descriptor:
+//
+//     struct FCharacterData
+//     {
+//         FTransformData Transform;
+//         float Health;
+//     };
+//
+//     RREFLECT_TYPE_WITH_PROPERTIES(
+//         FCharacterData,
+//         "Game_Telos",
+//         ETypeKind::Struct,
+//         RREFLECT_PROPERTY(FCharacterData, Transform, "Transform"),
+//         RREFLECT_PROPERTY(FCharacterData, Health, "Health")
+//     );
+//
+// Ordinary C++ types never inherit from RObject here: they are registered as Struct,
+// and the RObject integration (FClassInfo) comes in a later stage.
+//
+// The property macros take the owner type, a pointer to one of its members, and the
+// consumer-facing property name. The member pointer is the source of truth for the type
+// and for read-only state, exactly like TMemberProperty describes it; MakeProperty turns
+// the member pointer into a ready FPropertyInfo before the type registration runs.
+// ==============================================================================
+
+// One reflected property of TOwner: the named member at MemberName. The member pointer
+// carries the member type (as the registry sees it, with cv-qualifiers stripped) and the
+// constness of the member; MakeProperty produces the FPropertyInfo the registry consumes.
+//
+// The macro also records the exact tokens the author wrote, so ReflectionCodegen can
+// re-emit this declaration. They are provenance, not identity: renaming the display name
+// does not change the member, and the registry never reads the tokens.
+#define RREFLECT_PROPERTY(TYPE, MemberName, PropertyName) \
+    MakeProperty<TYPE, &TYPE::MemberName>(PropertyName, #TYPE, #MemberName)
+
+// Registers T as an ordinary value type with no properties.
+#define RREFLECT_TYPE(T, ModuleName) \
+    RegisterReflectedType<T>(FString(ModuleName), ETypeKind::Struct, #T)
+
+// Registers T with an explicit kind, e.g. ETypeKind::Class once RObject integration lands.
+#define RREFLECT_TYPE_WITH_KIND(T, ModuleName, Kind) \
+    RegisterReflectedType<T>(FString(ModuleName), Kind, #T)
+
+// Registers T with a property list. Each RREFLECT_PROPERTY(...) becomes one FPropertyInfo.
+// The registry resolves the member types of the properties once all registrations have
+// arrived, so property order does not need to match the order members are declared in.
+#define RREFLECT_TYPE_WITH_PROPERTIES(T, ModuleName, Kind, ...) \
+    RegisterReflectedType<T>(FString(ModuleName), Kind, #T, __VA_ARGS__)
+
+// Turns a reflected owner type and a pointer to one of its members into a property
+// descriptor. The member pointer's declaring class may be a base of the owner; the
+// compiler computes the derived-to-base adjustment, so inherited members keep working.
+template <typename TOwner, auto MemberPointer>
+FPropertyInfo MakeProperty(const char* PropertyName)
+{
+    using TProperty = TMemberProperty<TOwner, MemberPointer>;
+
+    FPropertyInfo Property;
+    Property.Name = PropertyName;
+    Property.TypeName = TProperty::TypeName();
+    Property.GetConst = &TProperty::GetConst;
+
+    if constexpr (!TProperty::bIsReadOnly)
+    {
+        Property.GetMutable = &TProperty::GetMutable;
+    }
+
+    return Property;
+}
+
+// Token-carrying overload used by RREFLECT_PROPERTY. The tokens are the exact text the
+// author wrote, so a generator can reproduce the declaration; they play no part in lookup
+// or identity. Hand-built descriptors call the overload above and leave them empty.
+template <typename TOwner, auto MemberPointer>
+FPropertyInfo MakeProperty(const char* PropertyName, const char* SourceOwnerName, const char* SourceMemberName)
+{
+    FPropertyInfo Property = MakeProperty<TOwner, MemberPointer>(PropertyName);
+    Property.SourceOwnerName = SourceOwnerName;
+    Property.SourceMemberName = SourceMemberName;
+    return Property;
+}
+
+// Registers one reflected type: its compiler-derived name, kind, size, alignment and
+// operations, plus a property list built by the caller. The registry validates the whole
+// descriptor (including the property list) before storing it; a descriptor that fails
+// validation never reaches the table.
+//
+// SourceTypeName is the exact type token written by the registration macro, kept for code
+// generation. It is provenance, not identity: Name is what the registry looks types up by.
+template <typename T, typename... TProperties>
+ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKind Kind, const char* SourceTypeName, TProperties... Properties)
+{
+    FTypeInfo Info;
+    Info.Name = QualifiedTypeName<T>();
+    Info.SourceTypeName = SourceTypeName;
+    Info.OwningModule = ModuleName;
+    Info.Kind = Kind;
+    Info.Size = sizeof(T);
+    Info.Alignment = alignof(T);
+    Info.Operations = TTypeOperationsFor<T>::Make();
+    Info.Properties = TArray<FPropertyInfo>(std::initializer_list<FPropertyInfo>{ Properties... });
+
+    return FReflectionRegistry::Get().RegisterType(Info);
+}

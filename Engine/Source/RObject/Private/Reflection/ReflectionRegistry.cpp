@@ -298,6 +298,74 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::Failed;
     }
 
+    // Every property descriptor must be usable by a consumer before it enters the table:
+    // a name-less property, a missing const accessor, or a member type that neither carries
+    // an interned identity nor a resolved type would otherwise only fail later, at the first
+    // consumer that reaches it. That is a defect in the descriptor, not in the data.
+    for (int32_t Index = 0; Index < Info.Properties.Num(); ++Index)
+    {
+        const FPropertyInfo& Property = Info.Properties[Index];
+
+        if (Property.Name.IsEmpty())
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property at index {} has no name.",
+                Info.Name.CStr(),
+                Index
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (!Property.GetConst)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has no const accessor.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (!Property.Type && !Property.TypeName)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' carries no type identity.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+    }
+
+    // Property names are unique within one type. The lookup is by name, so a duplicate
+    // would silently shadow the member it is allowed to shadow nobody.
+    for (int32_t Index = 0; Index < Info.Properties.Num(); ++Index)
+    {
+        const FPropertyInfo& Property = Info.Properties[Index];
+        for (int32_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
+        {
+            const FPropertyInfo& Other = Info.Properties[OtherIndex];
+            if (Other.Name == Property.Name)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': properties '{}' and '{}' have the same name.",
+                    Info.Name.CStr(),
+                    Other.Name.CStr(),
+                    Property.Name.CStr()
+                );
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+    }
+
     if (const FTypeInfo* Existing = Storage().Types.Find(Info.Name))
     {
         if (!DescriptorsAgree(*Existing, Info))
@@ -329,7 +397,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
     // every property that is still waiting, not just the new type's. Registration is a
     // module-load-time operation; the quadratic scan is not on a hot path.
     ResolveProperties();
-    
+
     VENGINE_LOG(
         LogCore,
         Verbose,

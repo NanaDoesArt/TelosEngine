@@ -34,6 +34,18 @@ struct FPropertyInfo
 {
     FString Name;
 
+    // The exact tokens written in the registration macro, kept so a generator can re-emit
+    // the declaration:
+    //
+    //     RREFLECT_PROPERTY(FPlayerData, Health, "Health")
+    //     -> SourceOwnerName "FPlayerData", SourceMemberName "Health"
+    //
+    // Provenance only. Identity comes from Name and TypeName; the registry never reads
+    // these. Empty for a descriptor built by hand; ReflectionCodegen refuses to emit
+    // source for a property whose tokens are missing rather than inventing a C++ name.
+    FString SourceOwnerName;
+    FString SourceMemberName;
+
     // Interned identity of the member's value type, produced by TMemberProperty::TypeName().
     // The registry resolves Type from this after every registration for the module has
     // arrived, so the order in which two types are registered does not matter. Null only

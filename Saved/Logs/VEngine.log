@@ -1,54 +1,21 @@
-[2026-11-28 03:15:18.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'bool' (module 'Engine_RObject').
-[2026-11-28 03:15:18.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'char' (module 'Engine_RObject').
-[2026-11-28 03:15:18.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'signed char' (module 'Engine_RObject').
-[2026-11-28 03:15:18.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned char' (module 'Engine_RObject').
-[2026-11-28 03:15:18.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'wchar_t' (module 'Engine_RObject').
-[2026-11-28 03:15:18.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'char8_t' (module 'Engine_RObject').
-[2026-11-28 03:15:18.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'char16_t' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'char32_t' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'short' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned short' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'int' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned int' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'long' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned long' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type '__int64' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned __int64' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'float' (module 'Engine_RObject').
-[2026-11-28 03:15:18.178] [debug] [LogCore] [ReflectionRegistry] Registered type 'double' (module 'Engine_RObject').
-[2026-11-28 03:15:18.179] [debug] [LogCore] [ReflectionRegistry] Registered type 'long double' (module 'Engine_RObject').
-[2026-11-28 03:15:18.179] [debug] [LogCore] [ReflectionRegistry] Registered type 'FString' (module 'Engine_RObject').
-[2026-11-28 03:15:18.179] [debug] [LogCore] [ReflectionRegistry] Registered type 'RegistryTest::FOuter' (module 'Tests_First').
-[2026-11-28 03:15:18.179] [debug] [LogCore] [ReflectionRegistry] Registered type 'RegistryTest::FInner' (module 'Tests_First').
-[2026-11-28 03:15:18.179] [debug] [LogCore] [ReflectionRegistry] Registered type 'RegistryTest::EColor' (module 'Tests_First').
-[2026-11-28 03:15:18.179] [debug] [LogCore] [ReflectionRegistry] 'RegistryTest::FOuter' already registered by 'Tests_First'; ignoring the duplicate from 'Tests_Second'.
-[2026-11-28 03:15:18.179] [error] [LogCore] [ReflectionRegistry] Layout mismatch for 'RegistryTest::FOuter': 'Tests_First' registered sizeof=20 align=4, 'Tests_Second' compiled sizeof=24 align=4. Rebuild every module against the same headers.
-[2026-11-28 03:15:18.179] [error] [LogCore] [ReflectionRegistry] Kind mismatch for 'RegistryTest::FOuter': 'Tests_First' registered it as Struct, 'Tests_Second' as Class. Rebuild every module against the same headers.
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Property mismatch for 'RegistryTest::FOuter' at index 0: 'Tests_First' registered 'Count', 'Tests_Second' registered 'Renamed'. Property order is part of the descriptor. Rebuild every module against the same headers.
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Property 'Inner' of 'RegistryTest::FOuter' has type 'RegistryTest::FInner' according to 'Tests_First', but 'float' according to 'Tests_Second'. Rebuild every module against the same headers.
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Property 'Count' of 'RegistryTest::FOuter' is mutable according to 'Tests_First' and read-only according to 'Tests_Second'. Rebuild every module against the same headers.
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Property count mismatch for 'RegistryTest::FOuter': 'Tests_First' registered 5, 'Tests_Second' registered 4. Rebuild every module against the same headers.
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Refusing to register a type with no name (module 'Tests_Bad').
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Refusing to register 'RegistryTest::FOuter': it has no owning module, so nothing could ever unregister it.
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Refusing to register 'RegistryTest::FOuter': it describes no storage (sizeof=0, alignof=4).
-[2026-11-28 03:15:18.180] [error] [LogCore] [ReflectionRegistry] Refusing to register 'RegistryTest::FOuter': it describes no storage (sizeof=20, alignof=0).
-[2026-11-28 03:15:18.181] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'RegistryTest::FInner': property 'Inner' of 'RegistryTest::FOuter' (module 'Tests_First') still refers to it.
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'RegistryTest::FOuter' (module 'Tests_First').
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'RegistryTest::FInner' (module 'Tests_First').
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'RegistryTest::EColor' (module 'Tests_First').
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Registered type 'RegistryTest::FInner' (module 'Tests_Chain').
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Registered type 'Tests_Chain::FMiddle' (module 'Tests_Chain').
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Registered type 'Tests_Chain::FTop' (module 'Tests_Chain').
-[2026-11-28 03:15:18.181] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'Tests_Chain::FMiddle': property 'Middle' of 'Tests_Chain::FTop' (module 'Tests_Chain') still refers to it.
-[2026-11-28 03:15:18.181] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'RegistryTest::FInner': property 'Inner' of 'Tests_Chain::FMiddle' (module 'Tests_Chain') still refers to it.
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'Tests_Chain::FTop' (module 'Tests_Chain').
-[2026-11-28 03:15:18.181] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'Tests_Chain::FMiddle' (module 'Tests_Chain').
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'RegistryTest::FInner' (module 'Tests_Chain').
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Registered type 'RegistryTest::FInner' (module 'Tests_Owner').
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Registered type 'Tests_Dependent::FHolder' (module 'Tests_Dependent').
-[2026-11-28 03:15:18.182] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'RegistryTest::FInner': property 'Inner' of 'Tests_Dependent::FHolder' (module 'Tests_Dependent') still refers to it.
-[2026-11-28 03:15:18.182] [warning] [LogCore] [ReflectionRegistry] Type 'RegistryTest::FInner' of module 'Tests_Owner' is still registered: a property of a registered type refers to it. Unregister the referring type first.
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'Tests_Dependent::FHolder' (module 'Tests_Dependent').
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'RegistryTest::FInner' (module 'Tests_Owner').
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Registered type 'RegistryTest::FInner' (module 'Tests_Keep').
-[2026-11-28 03:15:18.182] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'RegistryTest::FInner' (module 'Tests_Keep').
+[2026-11-29 05:07:45.056] [debug] [LogCore] [ReflectionRegistry] Registered type 'bool' (module 'Engine_RObject').
+[2026-11-29 05:07:45.059] [debug] [LogCore] [ReflectionRegistry] Registered type 'char' (module 'Engine_RObject').
+[2026-11-29 05:07:45.060] [debug] [LogCore] [ReflectionRegistry] Registered type 'signed char' (module 'Engine_RObject').
+[2026-11-29 05:07:45.061] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned char' (module 'Engine_RObject').
+[2026-11-29 05:07:45.062] [debug] [LogCore] [ReflectionRegistry] Registered type 'wchar_t' (module 'Engine_RObject').
+[2026-11-29 05:07:45.064] [debug] [LogCore] [ReflectionRegistry] Registered type 'char8_t' (module 'Engine_RObject').
+[2026-11-29 05:07:45.065] [debug] [LogCore] [ReflectionRegistry] Registered type 'char16_t' (module 'Engine_RObject').
+[2026-11-29 05:07:45.065] [debug] [LogCore] [ReflectionRegistry] Registered type 'char32_t' (module 'Engine_RObject').
+[2026-11-29 05:07:45.066] [debug] [LogCore] [ReflectionRegistry] Registered type 'short' (module 'Engine_RObject').
+[2026-11-29 05:07:45.066] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned short' (module 'Engine_RObject').
+[2026-11-29 05:07:45.066] [debug] [LogCore] [ReflectionRegistry] Registered type 'int' (module 'Engine_RObject').
+[2026-11-29 05:07:45.066] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned int' (module 'Engine_RObject').
+[2026-11-29 05:07:45.066] [debug] [LogCore] [ReflectionRegistry] Registered type 'long' (module 'Engine_RObject').
+[2026-11-29 05:07:45.066] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned long' (module 'Engine_RObject').
+[2026-11-29 05:07:45.067] [debug] [LogCore] [ReflectionRegistry] Registered type '__int64' (module 'Engine_RObject').
+[2026-11-29 05:07:45.067] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned __int64' (module 'Engine_RObject').
+[2026-11-29 05:07:45.067] [debug] [LogCore] [ReflectionRegistry] Registered type 'float' (module 'Engine_RObject').
+[2026-11-29 05:07:45.067] [debug] [LogCore] [ReflectionRegistry] Registered type 'double' (module 'Engine_RObject').
+[2026-11-29 05:07:45.067] [debug] [LogCore] [ReflectionRegistry] Registered type 'long double' (module 'Engine_RObject').
+[2026-11-29 05:07:45.068] [debug] [LogCore] [ReflectionRegistry] Registered type 'FString' (module 'Engine_RObject').
+[2026-11-29 05:07:45.068] [debug] [LogCore] [ReflectionRegistry] Registered type 'RoundTrip::FThing' (module 'Tests_Codegen').

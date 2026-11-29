@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "RObjectAPI.h"
 #include "Object/Interface.h"
+#include "Reflection/TypeInfo.h"
 #include "Containers/String.h"
 #include "Containers/Map.h"
 #include "Containers/Array.h"
@@ -14,8 +15,8 @@ class RObject;
 // Result of a class registration.
 //
 // Registered and AlreadyRegistered are both success: a class declared in a header is
-// compiled into every module that includes it, so the same registration legitimately
-// arrives more than once and the extra copies must be accepted and ignored. The
+// compiled into every module that includes it, so the registration legitimately arrives
+// more than once and the extra copies must be accepted and ignored. The
 // distinction matters for one thing only: interfaces are attached to the class exactly
 // once, by the call that actually created the metadata.
 enum class EClassRegistrationResult : uint8_t
@@ -25,11 +26,23 @@ enum class EClassRegistrationResult : uint8_t
     Failed
 };
 
-struct FClassInfo
+// A reflected class is a reflected type that additionally carries object-runtime semantics.
+//
+// The shared value lives in FTypeInfo: the name, the owning module, the kind, the size,
+// the alignment, the value operations and the property list. What FClassInfo adds on top is
+// purely object-specific state: the base class, the factory, the default object, interfaces,
+// instance accounting and the construction-site bookkeeping.
+//
+// The two registries remain separate for now and that is deliberate: FReflectionRegistry owns
+// FTypeInfo, FObjectRegistry owns the object-specific class state and instance tracking. A class
+// registered here is simultaneously a type that can be described by FReflectionRegistry and a
+// value that the object runtime can construct, CDO, Cast and destroy. Moving the FClassInfo
+// storage itself into FReflectionRegistry is the later stage; deriving now means both views of
+// one type cannot drift apart for long, and it is what the Review's "one canonical description"
+// points at next.
+struct FClassInfo : FTypeInfo
 {
-    FString Name;
     FString SuperClassName;
-    FString OwningModule;
     const FClassInfo* SuperClass = nullptr;
     RObject* ClassDefaultObject = nullptr;
     TFunction<RObject*()> Factory;
@@ -126,7 +139,7 @@ namespace InterfaceRegistrationDetail
     template <typename TClass, typename TList>
     struct TInterfaceBasesAttacher;
 
-    template <typename TClass, typename... TInterfaces>
+    template <typename TClass, typename ...TInterfaces>
     struct TInterfaceBasesAttacher<TClass, TInterfaceList<TInterfaces...>>
     {
         static void Attach(FClassInfo& Info)
@@ -287,7 +300,7 @@ public:
 
     // Non-null while an object's constructor is running: the object currently being built.
     // NewObject<T>() uses it to decide ownership, which is what makes default subobjects work
-    // without a separate creation function. Engine internals; call sites use NewObject<T>().
+    // without a separate creation function. Engine internals; call sites use NewObject<T>(). 
     RObject* GetConstructionSite() const;
 
     // O(1) counters for the console dashboard and diagnostics. Class default objects are metadata,
