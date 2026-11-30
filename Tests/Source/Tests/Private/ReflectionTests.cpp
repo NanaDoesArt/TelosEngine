@@ -1,0 +1,551 @@
+﻿#include "Tests.h"
+#include "ReflectionTests.h"
+
+#include "Reflection/CodeGeneration.h"
+#include "Reflection/ReflectionRegistry.h"
+#include "Reflection/TypeInspection.h"
+#include "Reflection/TypeRegistration.h"
+#include "Reflection/Visitation.h"
+
+#include <cstdint>
+
+namespace ReflectionTest
+{
+    // ==========================================================================
+    // Types used by the value, property and registry checks.
+    // ==========================================================================
+
+    enum class EColor : uint8_t
+    {
+        Red,
+        Green,
+        Blue
+    };
+
+    struct FInner
+    {
+        int32_t Value = 0;
+
+        bool operator==(const FInner&) const = default;
+    };
+
+    // A three-level reference chain. Each level owns exactly one member, so the member
+    // pointers used below are real bindings.
+    struct FMiddle
+    {
+        FInner Inner;
+    };
+
+    struct FTop
+    {
+        FMiddle Middle;
+    };
+
+    // A second owner of FInner, used for the cross-module unregistration check.
+    struct FHolder
+    {
+        FInner Inner;
+    };
+
+    // Deliberately has no operator== and a const member, so Copy and Identical are
+    // absent: the registry must keep a descriptor whose operations are partial.
+    struct FOuter
+    {
+        int32_t Count = 0;
+        FInner Inner;
+        float Scale = 1.0f;
+        const int32_t ReadOnly = 7;
+        EColor Color = EColor::Red;
+    };
+
+    // ==========================================================================
+    // Types used by the macro, inspection and code-generation checks.
+    // ==========================================================================
+
+    struct FPlayerData
+    {
+        int32_t Health = 100;
+        FString Name;
+    };
+
+    struct FEmpty
+    {
+        int32_t Value = 0;
+    };
+
+    // ==========================================================================
+    // Visitation fixture.
+    //
+    // This is a placeholder for a real engine-object reference, not a model of one. The
+    // visitor currently reads an RObject* out of any Class-kind property, which is only
+    // valid because this struct's first member is exactly that pointer. The metadata does
+    // not guarantee it; see Review.txt point 4. Keeping the fixture this small makes the
+    // test document the current representation instead of hiding it.
+    // ==========================================================================
+
+    struct FEngineObjectRef
+    {
+        RObject* Object = nullptr;
+    };
+
+    struct FVisitable
+    {
+        FEngineObjectRef EngineRef;
+    };
+
+    struct FVisitableTree
+    {
+        FVisitable Child;
+    };
+}
+
+namespace
+{
+    int32_t GVisitorCalls = 0;
+
+    void CountEngineReference(RObject* Object, const FPropertyInfo& Property, const FTypeInfo& MemberType)
+    {
+        (void)Object;
+        (void)Property;
+        (void)MemberType;
+        ++GVisitorCalls;
+    }
+
+    // Builds the FOuter descriptor by hand. The two-argument MakeProperty overload is used
+    // on purpose: a hand-built descriptor carries no source tokens, which is what the
+    // code-generation refusal check relies on.
+    FTypeInfo MakeOuter(const char* ModuleName)
+    {
+        FTypeInfo Info;
+        Info.Name = QualifiedTypeName<ReflectionTest::FOuter>();
+        Info.OwningModule = ModuleName;
+        Info.Kind = ETypeKind::Struct;
+        Info.Size = sizeof(ReflectionTest::FOuter);
+        Info.Alignment = alignof(ReflectionTest::FOuter);
+        Info.Operations = TTypeOperationsFor<ReflectionTest::FOuter>::Make();
+
+        Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Count>("Count"));
+        Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Inner>("Inner"));
+        Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Scale>("Scale"));
+        Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::ReadOnly>("ReadOnly"));
+        Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Color>("Color"));
+        return Info;
+    }
+}
+
+// The suite runs inside StartupModule(), where Verify is the module's VerifyCheck. The
+// macro keeps the expression text and the source line, so a failure points at the check
+// without naming all of them by hand.
+#define REFLECT_STRINGIFY_IMPL(Value) #Value
+#define REFLECT_STRINGIFY(Value) REFLECT_STRINGIFY_IMPL(Value)
+#define REFLECT_CHECK(Expression) \
+    Verify((Expression), #Expression, "ReflectionTests.cpp:" REFLECT_STRINGIFY(__LINE__))
+
+void RunReflectionTests(FReflectionVerifyCheck Verify)
+{
+    using namespace ReflectionTest;
+
+    FReflectionRegistry& Registry = FReflectionRegistry::Get();
+
+    // ---- Built-in value types -------------------------------------------------
+    const int32_t InitialTypeCount = Registry.GetRegisteredTypeCount();
+    REFLECT_CHECK(InitialTypeCount >= 20);
+
+    const FTypeInfo* IntType = Registry.FindType<int>();
+    REFLECT_CHECK(IntType != nullptr);
+    REFLECT_CHECK(IntType->Size == sizeof(int));
+    REFLECT_CHECK(IntType->Alignment == alignof(int));
+    REFLECT_CHECK(IntType->Kind == ETypeKind::Primitive);
+    REFLECT_CHECK(IntType->Properties.Num() == 0);
+    REFLECT_CHECK(!IntType->OwningModule.IsEmpty());
+    REFLECT_CHECK(Registry.FindType("int") == IntType);
+    REFLECT_CHECK(Registry.FindType(FString("int")) == IntType);
+    REFLECT_CHECK(Registry.FindType<const int&>() == IntType);
+    REFLECT_CHECK(Registry.FindType<int64_t>() == Registry.FindType<long long>());
+    REFLECT_CHECK(Registry.FindType("NotAType") == nullptr);
+    REFLECT_CHECK(Registry.FindType(static_cast<const char*>(nullptr)) == nullptr);
+
+    REFLECT_CHECK(IntType->Operations.Construct != nullptr);
+    REFLECT_CHECK(IntType->Operations.Destruct != nullptr);
+    REFLECT_CHECK(IntType->Operations.Copy != nullptr);
+    REFLECT_CHECK(IntType->Operations.Identical != nullptr);
+
+    {
+        alignas(int) unsigned char Storage[sizeof(int)];
+        IntType->Operations.Construct(Storage);
+        const int32_t Seven = 7;
+        IntType->Operations.Copy(Storage, &Seven);
+        REFLECT_CHECK(IntType->Operations.Identical(Storage, &Seven));
+        const int32_t Eight = 8;
+        REFLECT_CHECK(!IntType->Operations.Identical(Storage, &Eight));
+        IntType->Operations.Destruct(Storage);
+    }
+
+    const FTypeInfo* StringType = Registry.FindType<FString>();
+    REFLECT_CHECK(StringType != nullptr);
+    REFLECT_CHECK(StringType->Kind == ETypeKind::Struct);
+    REFLECT_CHECK(StringType->Size == sizeof(FString));
+    REFLECT_CHECK(StringType->Operations.Copy != nullptr);
+    REFLECT_CHECK(StringType->Operations.Identical != nullptr);
+
+    // ---- A struct registered before the types of its members -------------------
+    const int32_t UnresolvedBefore = Registry.CountUnresolvedProperties();
+
+    REFLECT_CHECK(Registry.RegisterType(MakeOuter("Tests_First")) == ETypeRegistrationResult::Registered);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 1);
+
+    const FTypeInfo* Outer = Registry.FindType<FOuter>();
+    REFLECT_CHECK(Outer != nullptr);
+    REFLECT_CHECK(Outer->Name == QualifiedTypeName<FOuter>());
+    REFLECT_CHECK(Outer->OwningModule == "Tests_First");
+    REFLECT_CHECK(Outer->Kind == ETypeKind::Struct);
+    REFLECT_CHECK(Outer->Size == sizeof(FOuter));
+    REFLECT_CHECK(Outer->Alignment == alignof(FOuter));
+    REFLECT_CHECK(Outer->Properties.Num() == 5);
+    REFLECT_CHECK(Outer->Operations.Construct != nullptr);
+    REFLECT_CHECK(Outer->Operations.Destruct != nullptr);
+    REFLECT_CHECK(Outer->Operations.Copy == nullptr);       // const member: not assignable
+    REFLECT_CHECK(Outer->Operations.Identical == nullptr);  // no operator==
+
+    // Members of already-registered types resolve immediately; Inner and Color do not.
+    REFLECT_CHECK(Outer->FindProperty("Count") != nullptr);
+    REFLECT_CHECK(Outer->FindProperty("Count")->Type == Registry.FindType<int>());
+    REFLECT_CHECK(Outer->FindProperty("Scale")->Type == Registry.FindType<float>());
+    REFLECT_CHECK(Outer->FindProperty("Inner")->Type == nullptr);
+    REFLECT_CHECK(Outer->FindProperty("Color")->Type == nullptr);
+    REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore + 2);
+
+    REFLECT_CHECK(Outer->FindProperty("ReadOnly")->IsReadOnly());
+    REFLECT_CHECK(Outer->FindProperty("ReadOnly")->GetMutable == nullptr);
+    REFLECT_CHECK(Outer->FindProperty("Count")->IsReadOnly() == false);
+    REFLECT_CHECK(Outer->FindProperty("Missing") == nullptr);
+
+    // ---- Later registrations resolve earlier properties ------------------------
+    REFLECT_CHECK(Registry.RegisterType<FInner>("Tests_First", ETypeKind::Struct) == ETypeRegistrationResult::Registered);
+    REFLECT_CHECK(Outer->FindProperty("Inner")->Type == Registry.FindType<FInner>());
+    REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore + 1);
+
+    REFLECT_CHECK(Registry.RegisterType<EColor>("Tests_First", ETypeKind::Enum) == ETypeRegistrationResult::Registered);
+    const FTypeInfo* ColorType = Registry.FindType<EColor>();
+    REFLECT_CHECK(ColorType != nullptr);
+    REFLECT_CHECK(ColorType->Kind == ETypeKind::Enum);
+    REFLECT_CHECK(ColorType->Size == sizeof(EColor));
+    REFLECT_CHECK(Outer->FindProperty("Color")->Type == ColorType);
+    REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
+
+    // The descriptor pointer stayed valid across every insertion above.
+    REFLECT_CHECK(Registry.FindType<FOuter>() == Outer);
+
+    // ---- Accessors reached through the metadata -------------------------------
+    {
+        FOuter Value;
+
+        const FPropertyInfo* CountProperty = Outer->FindProperty("Count");
+        REFLECT_CHECK(CountProperty != nullptr && !CountProperty->IsReadOnly());
+        *static_cast<int32_t*>(CountProperty->GetMutable(&Value)) = 42;
+        REFLECT_CHECK(Value.Count == 42);
+        REFLECT_CHECK(*static_cast<const int32_t*>(CountProperty->GetConst(&Value)) == 42);
+
+        const FPropertyInfo* InnerProperty = Outer->FindProperty("Inner");
+        REFLECT_CHECK(InnerProperty != nullptr);
+        static_cast<FInner*>(InnerProperty->GetMutable(&Value))->Value = 9;
+        REFLECT_CHECK(Value.Inner.Value == 9);
+
+        const FPropertyInfo* ReadOnlyProperty = Outer->FindProperty("ReadOnly");
+        REFLECT_CHECK(ReadOnlyProperty != nullptr && ReadOnlyProperty->IsReadOnly());
+        REFLECT_CHECK(*static_cast<const int32_t*>(ReadOnlyProperty->GetConst(&Value)) == 7);
+
+        const FPropertyInfo* ColorProperty = Outer->FindProperty("Color");
+        REFLECT_CHECK(ColorProperty != nullptr);
+        *static_cast<EColor*>(ColorProperty->GetMutable(&Value)) = EColor::Blue;
+        REFLECT_CHECK(Value.Color == EColor::Blue);
+    }
+
+    // ---- Duplicate registration from another module ---------------------------
+    const int32_t CountWithOuter = Registry.GetRegisteredTypeCount();
+    REFLECT_CHECK(Registry.RegisterType(MakeOuter("Tests_Second")) == ETypeRegistrationResult::AlreadyRegistered);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == CountWithOuter);
+    REFLECT_CHECK(Registry.FindType<FOuter>() == Outer);
+    REFLECT_CHECK(Outer->OwningModule == "Tests_First");
+
+    // ---- Conflicting descriptors are rejected, not merged ----------------------
+    {
+        FTypeInfo WrongLayout = MakeOuter("Tests_Second");
+        WrongLayout.Size += 4;
+        REFLECT_CHECK(Registry.RegisterType(WrongLayout) == ETypeRegistrationResult::Failed);
+        REFLECT_CHECK(Registry.FindType<FOuter>()->Size == sizeof(FOuter));
+
+        FTypeInfo WrongKind = MakeOuter("Tests_Second");
+        WrongKind.Kind = ETypeKind::Class;
+        REFLECT_CHECK(Registry.RegisterType(WrongKind) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo WrongPropertyName = MakeOuter("Tests_Second");
+        WrongPropertyName.Properties[0].Name = "Renamed";
+        REFLECT_CHECK(Registry.RegisterType(WrongPropertyName) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo WrongPropertyType = MakeOuter("Tests_Second");
+        WrongPropertyType.Properties[1].TypeName = QualifiedTypeName<float>();
+        REFLECT_CHECK(Registry.RegisterType(WrongPropertyType) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo WrongReadOnly = MakeOuter("Tests_Second");
+        WrongReadOnly.Properties[0].GetMutable = nullptr;
+        REFLECT_CHECK(Registry.RegisterType(WrongReadOnly) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo MissingProperty = MakeOuter("Tests_Second");
+        MissingProperty.Properties.RemoveAt(4);
+        REFLECT_CHECK(Registry.RegisterType(MissingProperty) == ETypeRegistrationResult::Failed);
+
+        // None of the failures disturbed the registered descriptor.
+        REFLECT_CHECK(Outer->Properties.Num() == 5);
+        REFLECT_CHECK(Outer->FindProperty("Count")->Name == "Count");
+        REFLECT_CHECK(Outer->FindProperty("Inner")->Type == Registry.FindType<FInner>());
+    }
+
+    // ---- Invalid descriptors ---------------------------------------------------
+    {
+        FTypeInfo Nameless = MakeOuter("Tests_Bad");
+        Nameless.Name.Empty();
+        REFLECT_CHECK(Registry.RegisterType(Nameless) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo Unowned = MakeOuter("");
+        REFLECT_CHECK(Registry.RegisterType(Unowned) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo NoStorage = MakeOuter("Tests_Bad");
+        NoStorage.Size = 0;
+        REFLECT_CHECK(Registry.RegisterType(NoStorage) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo NoAlignment = MakeOuter("Tests_Bad");
+        NoAlignment.Alignment = 0;
+        REFLECT_CHECK(Registry.RegisterType(NoAlignment) == ETypeRegistrationResult::Failed);
+
+        REFLECT_CHECK(Registry.GetRegisteredTypeCount() == CountWithOuter);
+    }
+
+    // ---- Unregistration honours property references ----------------------------
+    // FOuter's Inner property holds a pointer to FInner's metadata, so FInner cannot
+    // leave while FOuter is still registered.
+    REFLECT_CHECK(!Registry.UnregisterType<FInner>("Tests_First"));
+    REFLECT_CHECK(Registry.FindType<FInner>() != nullptr);
+    REFLECT_CHECK(Registry.FindType<FOuter>() != nullptr);
+
+    // A module that does not own the type cannot remove it.
+    REFLECT_CHECK(Registry.UnregisterType<FOuter>("Tests_Other"));
+    REFLECT_CHECK(Registry.FindType<FOuter>() != nullptr);
+
+    REFLECT_CHECK(Registry.UnregisterType<FOuter>("Tests_First"));
+    REFLECT_CHECK(Registry.FindType<FOuter>() == nullptr);
+    REFLECT_CHECK(Registry.FindType<FInner>() != nullptr);
+
+    REFLECT_CHECK(Registry.UnregisterType<FInner>("Tests_First"));
+    REFLECT_CHECK(Registry.FindType<FInner>() == nullptr);
+
+    REFLECT_CHECK(Registry.UnregisterType<EColor>("Tests_First"));
+    REFLECT_CHECK(Registry.FindType<EColor>() == nullptr);
+
+    // Unregistering something already gone reports success so a retried pass can finish.
+    REFLECT_CHECK(Registry.UnregisterType<FOuter>("Tests_First"));
+    REFLECT_CHECK(Registry.UnregisterType(static_cast<const char*>(nullptr), "Tests_First"));
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount);
+    REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
+
+    // ---- Module unregistration retries until nothing is left -------------------
+    {
+        // Register the referrer first, then the type it refers to, so a single pass in
+        // map order cannot remove the whole chain. Every level uses its real qualified
+        // name, so the property references actually resolve.
+        FTypeInfo TopInfo;
+        TopInfo.Name = QualifiedTypeName<FTop>();
+        TopInfo.OwningModule = "Tests_Chain";
+        TopInfo.Kind = ETypeKind::Struct;
+        TopInfo.Size = sizeof(FTop);
+        TopInfo.Alignment = alignof(FTop);
+        TopInfo.Operations = TTypeOperationsFor<FTop>::Make();
+        TopInfo.Properties.Add(MakeProperty<FTop, &FTop::Middle>("Middle"));
+        REFLECT_CHECK(Registry.RegisterType(TopInfo) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo MiddleInfo;
+        MiddleInfo.Name = QualifiedTypeName<FMiddle>();
+        MiddleInfo.OwningModule = "Tests_Chain";
+        MiddleInfo.Kind = ETypeKind::Struct;
+        MiddleInfo.Size = sizeof(FMiddle);
+        MiddleInfo.Alignment = alignof(FMiddle);
+        MiddleInfo.Operations = TTypeOperationsFor<FMiddle>::Make();
+        MiddleInfo.Properties.Add(MakeProperty<FMiddle, &FMiddle::Inner>("Inner"));
+        REFLECT_CHECK(Registry.RegisterType(MiddleInfo) == ETypeRegistrationResult::Registered);
+
+        REFLECT_CHECK(Registry.RegisterType<FInner>("Tests_Chain", ETypeKind::Struct) == ETypeRegistrationResult::Registered);
+
+        const FTypeInfo* Top = Registry.FindType<FTop>();
+        REFLECT_CHECK(Top != nullptr);
+        REFLECT_CHECK(Top->FindProperty("Middle")->Type == Registry.FindType<FMiddle>());
+        REFLECT_CHECK(Registry.FindType<FMiddle>()->FindProperty("Inner")->Type == Registry.FindType<FInner>());
+
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Chain"));
+        REFLECT_CHECK(Registry.FindType<FTop>() == nullptr);
+        REFLECT_CHECK(Registry.FindType<FMiddle>() == nullptr);
+        REFLECT_CHECK(Registry.FindType<FInner>() == nullptr);
+    }
+
+    // ---- A module cannot drop a type another module still refers to -------------
+    {
+        REFLECT_CHECK(Registry.RegisterType<FInner>("Tests_Owner", ETypeKind::Struct) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo HolderInfo;
+        HolderInfo.Name = QualifiedTypeName<FHolder>();
+        HolderInfo.OwningModule = "Tests_Dependent";
+        HolderInfo.Kind = ETypeKind::Struct;
+        HolderInfo.Size = sizeof(FHolder);
+        HolderInfo.Alignment = alignof(FHolder);
+        HolderInfo.Operations = TTypeOperationsFor<FHolder>::Make();
+        HolderInfo.Properties.Add(MakeProperty<FHolder, &FHolder::Inner>("Inner"));
+        REFLECT_CHECK(Registry.RegisterType(HolderInfo) == ETypeRegistrationResult::Registered);
+
+        REFLECT_CHECK(Registry.FindType<FHolder>()->FindProperty("Inner")->Type == Registry.FindType<FInner>());
+
+        REFLECT_CHECK(!Registry.UnregisterModuleTypes("Tests_Owner"));
+        REFLECT_CHECK(Registry.FindType<FInner>() != nullptr);
+
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Dependent"));
+        REFLECT_CHECK(Registry.FindType<FHolder>() == nullptr);
+
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Owner"));
+        REFLECT_CHECK(Registry.FindType<FInner>() == nullptr);
+    }
+
+    // ---- Foreign module unregistration leaves everything alone -----------------
+    {
+        REFLECT_CHECK(Registry.RegisterType<FInner>("Tests_Keep", ETypeKind::Struct) == ETypeRegistrationResult::Registered);
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Other"));
+        REFLECT_CHECK(Registry.FindType<FInner>() != nullptr);
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Keep"));
+        REFLECT_CHECK(Registry.FindType<FInner>() == nullptr);
+    }
+
+    // ---- Developer-facing registration through the macros ----------------------
+    RREFLECT_TYPE_WITH_PROPERTIES(
+        ReflectionTest::FPlayerData,
+        "Tests_Tests",
+        ETypeKind::Struct,
+        RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Health, "Health"),
+        RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Name, "Name")
+    );
+
+    {
+        const FTypeInfo* PlayerType = Registry.FindType<FPlayerData>();
+        REFLECT_CHECK(PlayerType != nullptr);
+        REFLECT_CHECK(PlayerType->Kind == ETypeKind::Struct);
+        REFLECT_CHECK(PlayerType->Size == sizeof(FPlayerData));
+        REFLECT_CHECK(PlayerType->Alignment == alignof(FPlayerData));
+        REFLECT_CHECK(PlayerType->Properties.Num() == 2);
+        REFLECT_CHECK(PlayerType->FindProperty("Health")->Type == Registry.FindType<int>());
+        REFLECT_CHECK(PlayerType->FindProperty("Name")->Type == Registry.FindType<FString>());
+        REFLECT_CHECK(PlayerType->FindProperty("Health")->GetMutable != nullptr);
+        REFLECT_CHECK(PlayerType->FindProperty("Name")->GetMutable != nullptr);
+
+        FPlayerData Player;
+        *static_cast<int32_t*>(PlayerType->FindProperty("Health")->GetMutable(&Player)) = 25;
+        REFLECT_CHECK(Player.Health == 25);
+        static_cast<FString*>(PlayerType->FindProperty("Name")->GetMutable(&Player))->Append("Ada");
+        REFLECT_CHECK(Player.Name.Len() > 0);
+
+        const FString Description = ReflectionInspection::Describe(*PlayerType);
+        REFLECT_CHECK(Description.Contains("ReflectionTest::FPlayerData"));
+        REFLECT_CHECK(Description.Contains("Health"));
+        REFLECT_CHECK(Description.Contains("Name"));
+        REFLECT_CHECK(Description.Contains("read-only false"));
+    }
+
+    // ---- Reference visitation --------------------------------------------------
+    {
+        FTypeInfo LeafInfo;
+        LeafInfo.Name = QualifiedTypeName<FEngineObjectRef>();
+        LeafInfo.OwningModule = "Tests_Tests";
+        LeafInfo.Kind = ETypeKind::Class;
+        LeafInfo.Size = sizeof(FEngineObjectRef);
+        LeafInfo.Alignment = alignof(FEngineObjectRef);
+        LeafInfo.Operations = TTypeOperationsFor<FEngineObjectRef>::Make();
+        REFLECT_CHECK(Registry.RegisterType(LeafInfo) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo VisitableInfo;
+        VisitableInfo.Name = QualifiedTypeName<FVisitable>();
+        VisitableInfo.OwningModule = "Tests_Tests";
+        VisitableInfo.Kind = ETypeKind::Struct;
+        VisitableInfo.Size = sizeof(FVisitable);
+        VisitableInfo.Alignment = alignof(FVisitable);
+        VisitableInfo.Operations = TTypeOperationsFor<FVisitable>::Make();
+        VisitableInfo.Properties.Add(MakeProperty<FVisitable, &FVisitable::EngineRef>("EngineRef"));
+        REFLECT_CHECK(Registry.RegisterType(VisitableInfo) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo VisitableTreeInfo;
+        VisitableTreeInfo.Name = QualifiedTypeName<FVisitableTree>();
+        VisitableTreeInfo.OwningModule = "Tests_Tests";
+        VisitableTreeInfo.Kind = ETypeKind::Struct;
+        VisitableTreeInfo.Size = sizeof(FVisitableTree);
+        VisitableTreeInfo.Alignment = alignof(FVisitableTree);
+        VisitableTreeInfo.Operations = TTypeOperationsFor<FVisitableTree>::Make();
+        VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::Child>("Child"));
+        REFLECT_CHECK(Registry.RegisterType(VisitableTreeInfo) == ETypeRegistrationResult::Registered);
+
+        FEngineObjectRef EngineRef;
+        FVisitable Visitable;
+        Visitable.EngineRef = EngineRef;
+        int32_t Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, &CountEngineReference);
+        REFLECT_CHECK(Visited == 1);
+        REFLECT_CHECK(GVisitorCalls == 1);
+        GVisitorCalls = 0;
+
+        FVisitableTree Tree;
+        Tree.Child = FVisitable{};
+        Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitableTree>(), &Tree, &CountEngineReference);
+        REFLECT_CHECK(Visited == 1);
+        REFLECT_CHECK(GVisitorCalls == 1);
+        GVisitorCalls = 0;
+
+        // A null visitor still counts references; it just cannot observe them.
+        Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, nullptr);
+        REFLECT_CHECK(Visited == 1);
+    }
+
+    // ---- Code generation -------------------------------------------------------
+    RREFLECT_TYPE_WITH_KIND(ReflectionTest::FEmpty, "Tests_Tests", ETypeKind::Class);
+
+    {
+        // FPlayerData was registered through the macros, so it carries source tokens and
+        // the generator reproduces the declaration as written.
+        const FString Generated = ReflectionCodegen::EmitRegistration(*Registry.FindType<FPlayerData>());
+        REFLECT_CHECK(Generated.Contains("RREFLECT_TYPE_WITH_PROPERTIES("));
+        REFLECT_CHECK(Generated.Contains("    ReflectionTest::FPlayerData,"));
+        REFLECT_CHECK(Generated.Contains("\"Tests_Tests\","));
+        REFLECT_CHECK(Generated.Contains("ETypeKind::Struct,"));
+        REFLECT_CHECK(Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Health, \"Health\")"));
+        REFLECT_CHECK(Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Name, \"Name\")"));
+        REFLECT_CHECK(!Generated.Contains(",\n);"));
+
+        // A descriptor built by hand carries no source tokens; the generator refuses
+        // rather than inventing a C++ name.
+        FTypeInfo HandBuilt;
+        HandBuilt.Name = "Tests_HandBuilt";
+        HandBuilt.OwningModule = "Tests_Tests";
+        HandBuilt.Kind = ETypeKind::Struct;
+        HandBuilt.Size = sizeof(FInner);
+        HandBuilt.Alignment = alignof(FInner);
+        REFLECT_CHECK(ReflectionCodegen::EmitRegistration(HandBuilt).IsEmpty());
+
+        // A token-carrying type without properties emits the kind form.
+        const FTypeInfo* EmptyType = Registry.FindType<FEmpty>();
+        REFLECT_CHECK(EmptyType != nullptr);
+        const FString EmptyText = ReflectionCodegen::EmitRegistration(*EmptyType);
+        REFLECT_CHECK(EmptyText.Contains("RREFLECT_TYPE_WITH_KIND("));
+        REFLECT_CHECK(EmptyText.Contains("    ReflectionTest::FEmpty,"));
+        REFLECT_CHECK(EmptyText.Contains("ETypeKind::Class"));
+    }
+
+    // Five types stay registered under Tests_Tests for the module teardown pass to
+    // remove: FPlayerData, FEmpty, FEngineObjectRef, FVisitable and FVisitableTree.
+    REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 5);
+}
+
+#undef REFLECT_CHECK
+#undef REFLECT_STRINGIFY
+#undef REFLECT_STRINGIFY_IMPL

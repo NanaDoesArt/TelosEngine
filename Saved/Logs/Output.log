@@ -1,120 +1,409 @@
-[18:51:03.929] [info] [LogCore] [Launch] Engine PreInit...
-[18:51:03.930] [info] [LogCore] [ThreadPool] Initialized with 11 worker threads.
-[18:51:03.930] [info] [LogCore] [Launch] Engine Init: Loading boot modules...
-[18:51:03.930] [info] [LogCore] [Engine_Core] Preparing object registry...
-[18:51:03.930] [info] [LogCore] [ModuleManager] Loaded module: Engine_Core
-[18:51:03.930] [info] [LogCore] [Engine_Launch] Module started!
-[18:51:03.930] [info] [LogCore] [ModuleManager] Loaded module: Engine_Launch
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: RObject (Super: None, Module: VEngine.Bootstrap)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FObjectScope (Super: RObject, Module: VEngine.Bootstrap)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FTestLeafEntity (Super: RObject, Module: Tests_Tests)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FNestedConstructorEntity (Super: RObject, Module: Tests_Tests)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FTestDevice (Super: RObject, Module: Tests_Tests)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FTestDeviceChild (Super: FTestDevice, Module: Tests_Tests)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FTestVehicle (Super: RObject, Module: Tests_Tests)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FTestCar (Super: FTestVehicle, Module: Tests_Tests)
-[18:51:03.931] [info] [LogCore] [ObjectRegistry] Registered: FTestSportsCar (Super: FTestCar, Module: Tests_Tests)
-[18:51:03.932] [info] [LogCore] [Tests] Starting Core & Object Lifecycle Test Suite...
-[18:51:03.932] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_Tests' (ID: 11)
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (StartupCreation): NewObject<FTestLeafEntity>() succeeded in StartupModule().
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (WeakPtrValid): TWeakObjectPtr resolves live object.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (WeakPtrInvalidated): TWeakObjectPtr invalidated immediately on Destroy().
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (ParentCreation): Parent creation succeeded.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (ParentChildOwnership): NewObject<T>(Parent) parented child to Parent.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (ParentChildrenList): Parent recorded 1 owned child.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (CascadeDestroy): Destroying Parent destroyed Child and invalidated both weak pointers.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (NestedClassesRegistered): Both nested-construction classes are registered.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (NestedCtorOuter): Outer object constructed.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (NestedCtorChild): Child constructed inside Outer constructor via NewObject().
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (NestedCtorExactType): Nested child recorded exact FTestLeafEntity class rather than Outer class.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (NestedCtorAccounting): Parent and child incremented their own class counts.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (NestedCtorAccountingRestored): Both class counts returned to their original values.
-[18:51:03.932] [info] [LogCore] [CoreTests] PASSED (ThrowingCdoCaught): Throwing CDO constructor exception propagated.
-[18:51:03.933] [info] [LogCore] [CoreTests] PASSED (ThrowingCdoRolledBack): Failed CDO registration rolled back class metadata.
-[18:51:03.933] [info] [LogCore] [CoreTests] PASSED (ScopedStateRestored): Normal NewObject() works after throwing CDO rollback.
-[18:51:03.933] [info] [LogCore] [CoreTests] PASSED (LiveCountRestored): Temporary objects left no live-instance count behind.
-[18:51:03.933] [debug] [LogCore] [ObjectRegistry] 'RObject' already registered by 'VEngine.Bootstrap'; ignoring duplicate registration from 'Tests_Tests'.
-[18:51:03.933] [info] [LogCore] [CoreTests] PASSED (DuplicateIgnored): Re-registering an identical class is accepted.
-[18:51:03.934] [info] [LogCore] [CoreTests] PASSED (DuplicateDidNotTakeOwnership): The original owner of 'RObject' kept ownership.
-[18:51:03.935] [error] [LogCore] [ObjectRegistry] Class name collision for 'FTestLeafEntity': module 'Tests_Tests' registered it with base 'RObject', module 'Tests_Tests' tried to register it with base 'FObjectScope'.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (NameCollisionRejected): A same-name/different-base collision is rejected.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (ScopeCreate): Module-scoped object created.
-[18:51:03.935] [debug] [LogCore] [ObjectRegistry] Lifetime scope 'Tests_Tests' is taking 1 object(s) with it.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (ScopeRelease): Releasing the module's objects succeeded with no survivors.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (ScopeReleaseDestroyed): Releasing the module scope destroyed the object it owned.
-[18:51:03.935] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_EscapeHatch' (ID: 20)
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (EscapeRoot): Foreign scope created.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (EscapeParented): Object parented outside its own module scope.
-[18:51:03.935] [error] [LogCore] [ModuleManager] 'Tests_Tests' still has 1 live object(s) after its scope was released. They belong to classes this module declared but are owned by another module, so the library must stay loaded and its classes must stay registered.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (EscapeBlocksRelease): ReleaseModuleObjects() reports survivors when an object escaped the scope.
-[18:51:03.935] [debug] [LogCore] [ObjectRegistry] Lifetime scope 'Tests_EscapeHatch' is taking 1 object(s) with it.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (EscapeCleanup): Destroying the foreign scope destroyed the escaped object.
-[18:51:03.935] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_Tests' (ID: 22)
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (InterfaceDeviceCreated): Object implementing two interfaces created.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (InterfaceCastFirst): Cast to the first interface resolved and dispatched.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (InterfaceCastSecond): Cast to the second interface resolved and dispatched.
-[18:51:03.935] [info] [LogCore] [CoreTests] PASSED (InterfaceAddressesDiffer): The two interfaces sit at different addresses, so the thunk performs a real adjustment.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (InterfaceCastFromBase): Casting from RObject* reaches the same interface subobject.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (ClassCastStillWorks): Class casts still work after the interface change.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (InterfaceNotImplemented): An object without the interface casts to nullptr.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (InterfaceInherited): A subclass inherits its parent's interfaces and dispatches to its own override.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (ClassChainLinked): Three-level class chain resolved through FClassInfo::SuperClass.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (SubclassCreated): Leaf class constructed.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (UpcastThroughChain): Casts to both ancestors resolve to the same subobject.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (VirtualDispatchThroughBase): Calling through the base pointer dispatches to the leaf override.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (IsAWalkedUpChain): IsA<> is true for every ancestor.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (ClassCastFromBase): Class cast from RObject* reaches the leaf's ancestor subobject.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (ClassCastExactLeaf): Class cast to the exact leaf class succeeds.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (DowncastRejected): Casting a real FTestCar to FTestSportsCar returns nullptr.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (SiblingUpcast): An instance of the middle class casts up to its base.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (InheritedInterfaceFromChain): Interface declared by the base class resolves on the leaf and dispatches to the leaf override.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (OwnInterfaceOnLeaf): Interface declared by the leaf resolves on the leaf.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (InterfaceNotOnSibling): An interface added by the leaf is not visible on its parent.
-[18:51:03.936] [info] [LogCore] [CoreTests] PASSED (InheritedInterfaceSameAddress): The inherited interface resolves to the same subobject the compiler would compute.
-[18:51:03.937] [info] [LogCore] [ObjectRegistry] Registered: FInterfaceLifetimeProbe (Super: RObject, Module: Tests_InterfaceLifetimeTest)
-[18:51:03.937] [info] [LogCore] [ModuleManager] Loaded module: Tests_InterfaceLifetimeTest
-[18:51:03.937] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeFirstLoad): The fixture module loads successfully.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeClassRegistered): The fixture class is registered.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeThunkRegistered): The class metadata contains a valid interface thunk.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCDO): The fixture class default object exists.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCast): The CDO successfully casts to the interface.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeDispatch): The interface thunk reaches the correct virtual implementation.
-[18:51:03.938] [info] [LogCore] [ObjectRegistry] Unregistered: FInterfaceLifetimeProbe
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeFirstUnload): The fixture module unloads successfully.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeUnloaded): The module is no longer loaded.
-[18:51:03.938] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeMetadataRemoved): The fixture class metadata was removed during unload.
-[18:51:03.939] [info] [LogCore] [ObjectRegistry] Registered: FInterfaceLifetimeProbe (Super: RObject, Module: Tests_InterfaceLifetimeTest)
-[18:51:03.939] [info] [LogCore] [ModuleManager] Loaded module: Tests_InterfaceLifetimeTest
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeSecondLoad): The fixture module loads again successfully.
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeClassRegistered): The fixture class is registered.
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeThunkRegistered): The class metadata contains a valid interface thunk.
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCDO): The fixture class default object exists.
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCast): The CDO successfully casts to the interface.
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeDispatch): The interface thunk reaches the correct virtual implementation.
-[18:51:03.939] [info] [LogCore] [ObjectRegistry] Unregistered: FInterfaceLifetimeProbe
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeSecondUnload): The fixture module unloads successfully a second time.
-[18:51:03.939] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeSecondCleanup): The second unload also removes the class metadata.
-[18:51:03.939] [info] [LogCore] [Tests] All in-module assertions PASSED!
-[18:51:03.940] [info] [LogCore] [ModuleManager] Loaded module: Tests_Tests
-[18:51:03.940] [info] [LogCore] [ObjectRegistry] Registered: FFailingModValidPrefix (Super: RObject, Module: Tests_FailingModule)
-[18:51:03.940] [error] [LogCore] [ObjectRegistry] Class name collision for 'RObject': module 'VEngine.Bootstrap' registered it with base 'None', module 'Tests_FailingModule' tried to register it with base 'RObject'.
-[18:51:03.940] [error] [LogCore] [ModuleManager] StartupModule() failed for module: Tests_FailingModule. Retaining DLL until engine shutdown drains async tasks.
-[18:51:03.940] [error] [LogCore] [Launch] Fatal: Required boot module 'Tests_FailingModule' failed to load. Aborting startup.
-[18:51:03.940] [info] [LogCore] [Launch] Engine Exit: Draining async tasks & unloading modules...
-[18:51:03.940] [info] [LogCore] [ThreadPool] Drained and shut down cleanly.
-[18:51:03.942] [info] [LogCore] [FailingModuleTest] PASSED: Valid prefix class metadata preserved through deferred shutdown.
-[18:51:03.942] [info] [LogCore] [ObjectRegistry] Unregistered: FFailingModValidPrefix
-[18:51:03.942] [info] [LogCore] [CoreTests] PASSED (FailingModuleCleanupVerified): FailingModule prefix class was unregistered cleanly during deferred shutdown.
-[18:51:03.943] [info] [LogCore] [Tests] Test suite finished cleanly!
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FTestSportsCar
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FTestCar
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FTestVehicle
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FTestDeviceChild
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FTestDevice
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FNestedConstructorEntity
-[18:51:03.943] [info] [LogCore] [ObjectRegistry] Unregistered: FTestLeafEntity
-[18:51:03.943] [info] [LogCore] [Engine_Launch] Module shutting down!
-[18:51:03.943] [info] [LogCore] [Engine_Core] Module shutting down!
-[18:51:03.943] [info] [LogCore] [Launch] Engine stopped after 0 frame(s).
-
-Process finished with exit code 2
+[05:41:11.116] [info] [LogCore] [Launch] Engine PreInit...
+[05:41:11.118] [info] [LogCore] [ThreadPool] Initialized with 11 worker threads.
+[05:41:11.118] [info] [LogCore] [Launch] Engine Init: Loading boot modules...
+[05:41:11.118] [info] [LogCore] [Engine_Core] Module started!
+[05:41:11.118] [info] [LogCore] [ModuleManager] Loaded module 'Engine_Core'.
+[05:41:11.118] [info] [LogCore] [Engine_RObject] Preparing object runtime...
+[05:41:11.118] [info] [LogCore] [ObjectRegistry] Registered: RObject (Super: None, Module: VEngine.Bootstrap)
+[05:41:11.118] [info] [LogCore] [ObjectRegistry] Registered: FObjectScope (Super: RObject, Module: VEngine.Bootstrap)
+[05:41:11.118] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Engine_RObject' (ID: 3)
+[05:41:11.118] [info] [LogCore] [ModuleManager] Registered runtime owned by 'Engine_RObject'.
+[05:41:11.119] [info] [LogCore] [ModuleManager] Loaded module 'Engine_RObject'.
+[05:41:11.119] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Engine_Launch' (ID: 4)
+[05:41:11.119] [info] [LogCore] [Engine_Launch] Module started!
+[05:41:11.119] [info] [LogCore] [ModuleManager] Loaded module 'Engine_Launch'.
+[05:41:11.119] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_Tests' (ID: 5)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestLeafEntity (Super: RObject, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FNestedConstructorEntity (Super: RObject, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestDevice (Super: RObject, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestDeviceChild (Super: FTestDevice, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestVehicle (Super: RObject, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestCar (Super: FTestVehicle, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestSportsCar (Super: FTestCar, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestDualNamed (Super: RObject, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestUnloadBase (Super: RObject, Module: Tests_Tests)
+[05:41:11.120] [info] [LogCore] [ObjectRegistry] Registered: FTestUnloadDerived (Super: FTestUnloadBase, Module: Tests_Tests)
+[05:41:11.121] [info] [LogCore] [Tests] Starting Core & Object Lifecycle Test Suite...
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (StartupCreation): NewObject<FTestLeafEntity>() succeeded in StartupModule().
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (WeakPtrValid): TWeakObjectPtr resolves live object.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (WeakPtrInvalidated): TWeakObjectPtr invalidated immediately on Destroy().
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (ParentCreation): Parent creation succeeded.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (ParentChildOwnership): NewObject<T>(Parent) parented child to Parent.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (ParentChildrenList): Parent recorded 1 owned child.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (CascadeDestroy): Destroying Parent destroyed Child and invalidated both weak pointers.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (NestedClassesRegistered): Both nested-construction classes are registered.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (NestedCtorOuter): Outer object constructed.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (NestedCtorChild): Child constructed inside Outer constructor via NewObject().
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (NestedCtorExactType): Nested child recorded exact FTestLeafEntity class rather than Outer class.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (NestedCtorAccounting): Parent and child incremented their own class counts.
+[05:41:11.121] [info] [LogCore] [CoreTests] PASSED (NestedCtorAccountingRestored): Both class counts returned to their original values.
+[05:41:11.171] [info] [LogCore] [CoreTests] PASSED (ThrowingCdoCaught): Throwing CDO constructor exception propagated.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (ThrowingCdoRolledBack): Failed CDO registration rolled back class metadata.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (ScopedStateRestored): Normal NewObject() works after throwing CDO rollback.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (LiveCountRestored): Temporary objects left no live-instance count behind.
+[05:41:11.172] [debug] [LogCore] [ObjectRegistry] 'RObject' already registered by 'VEngine.Bootstrap'; ignoring duplicate registration from 'Tests_Tests'.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (DuplicateIgnored): Re-registering an identical class is accepted.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (DuplicateDidNotTakeOwnership): The original owner of 'RObject' kept ownership.
+[05:41:11.172] [error] [LogCore] [ObjectRegistry] Class name collision for 'FTestLeafEntity': module 'Tests_Tests' registered it with base 'RObject', module 'Tests_Tests' tried to register it with base 'FObjectScope'.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (NameCollisionRejected): A same-name/different-base collision is rejected.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (ScopeCreate): Module-scoped object created.
+[05:41:11.172] [debug] [LogCore] [ObjectRegistry] Lifetime scope 'Tests_Tests' is taking 1 object(s) with it.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (ScopeRelease): Releasing the module's objects succeeded with no survivors.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (ScopeReleaseDestroyed): Releasing the module scope destroyed the object it owned.
+[05:41:11.172] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_EscapeHatch' (ID: 25)
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (EscapeRoot): Foreign scope created.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (EscapeParented): Object parented outside its own module scope.
+[05:41:11.172] [error] [LogCore] [ObjectRegistry] 'Tests_Tests' still has 1 live object(s) after its scope was released. They belong to classes this module declared but are owned elsewhere. The library and its class metadata must remain loaded.
+[05:41:11.172] [info] [LogCore] [CoreTests] PASSED (EscapeBlocksRelease): ReleaseModuleObjects() reports survivors when an object escaped the scope.
+[05:41:11.172] [debug] [LogCore] [ObjectRegistry] Lifetime scope 'Tests_EscapeHatch' is taking 1 object(s) with it.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (EscapeCleanup): Destroying the foreign scope destroyed the escaped object.
+[05:41:11.173] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_Tests' (ID: 27)
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceDeviceCreated): Object implementing two interfaces created.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceCastFirst): Cast to the first interface resolved and dispatched.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceCastSecond): Cast to the second interface resolved and dispatched.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceAddressesDiffer): The two interfaces sit at different addresses, so the thunk performs a real adjustment.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceCastFromBase): Casting from RObject* reaches the same interface subobject.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (ClassCastStillWorks): Class casts still work after the interface change.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceNotImplemented): An object without the interface casts to nullptr.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InterfaceInherited): A subclass inherits its parent's interfaces and dispatches to its own override.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (ClassChainLinked): Three-level class chain resolved through FClassInfo::SuperClass.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (SubclassCreated): Leaf class constructed.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (UpcastThroughChain): Casts to both ancestors resolve to the same subobject.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (VirtualDispatchThroughBase): Calling through the base pointer dispatches to the leaf override.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (IsAWalkedUpChain): IsA<> is true for every ancestor.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (ClassCastFromBase): Class cast from RObject* reaches the leaf's ancestor subobject.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (ClassCastExactLeaf): Class cast to the exact leaf class succeeds.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (DowncastRejected): Casting a real FTestCar to FTestSportsCar returns nullptr.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (SiblingUpcast): An instance of the middle class casts up to its base.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (InheritedInterfaceFromChain): Interface declared by the base class resolves on the leaf and dispatches to the leaf override.
+[05:41:11.173] [info] [LogCore] [CoreTests] PASSED (OwnInterfaceOnLeaf): Interface declared by the leaf resolves on the leaf.
+[05:41:11.174] [info] [LogCore] [CoreTests] PASSED (InterfaceNotOnSibling): An interface added by the leaf is not visible on its parent.
+[05:41:11.174] [info] [LogCore] [CoreTests] PASSED (InheritedInterfaceSameAddress): The inherited interface resolves to the same subobject the compiler would compute.
+[05:41:11.174] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_InterfaceLifetimeTest' (ID: 33)
+[05:41:11.175] [info] [LogCore] [ObjectRegistry] Registered: FInterfaceLifetimeProbe (Super: RObject, Module: Tests_InterfaceLifetimeTest)
+[05:41:11.175] [info] [LogCore] [ModuleManager] Loaded module 'Tests_InterfaceLifetimeTest'.
+[05:41:11.175] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeFirstLoad): The fixture module loads successfully.
+[05:41:11.175] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeClassRegistered): The fixture class is registered.
+[05:41:11.175] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeThunkRegistered): The class metadata contains a valid interface thunk.
+[05:41:11.175] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCDO): The fixture class default object exists.
+[05:41:11.175] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCast): The CDO successfully casts to the interface.
+[05:41:11.175] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeDispatch): The interface thunk reaches the correct virtual implementation.
+[05:41:11.175] [debug] [LogCore] [ReflectionRegistry] Registered type 'bool' (module 'Engine_RObject').
+[05:41:11.175] [debug] [LogCore] [ReflectionRegistry] Registered type 'char' (module 'Engine_RObject').
+[05:41:11.175] [debug] [LogCore] [ReflectionRegistry] Registered type 'signed char' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned char' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'wchar_t' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'char8_t' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'char16_t' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'char32_t' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'short' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned short' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'int' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned int' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'long' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned long' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type '__int64' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'unsigned __int64' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'float' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'double' (module 'Engine_RObject').
+[05:41:11.176] [debug] [LogCore] [ReflectionRegistry] Registered type 'long double' (module 'Engine_RObject').
+[05:41:11.177] [debug] [LogCore] [ReflectionRegistry] Registered type 'FString' (module 'Engine_RObject').
+[05:41:11.177] [info] [LogCore] [ObjectRegistry] Unregistered: FInterfaceLifetimeProbe
+[05:41:11.177] [info] [LogCore] [ModuleManager] Unloaded module 'Tests_InterfaceLifetimeTest'.
+[05:41:11.177] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeFirstUnload): The fixture module unloads successfully.
+[05:41:11.177] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeUnloaded): The module is no longer loaded.
+[05:41:11.177] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeMetadataRemoved): The fixture class metadata was removed during unload.
+[05:41:11.178] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_InterfaceLifetimeTest' (ID: 35)
+[05:41:11.178] [info] [LogCore] [ObjectRegistry] Registered: FInterfaceLifetimeProbe (Super: RObject, Module: Tests_InterfaceLifetimeTest)
+[05:41:11.178] [info] [LogCore] [ModuleManager] Loaded module 'Tests_InterfaceLifetimeTest'.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeSecondLoad): The fixture module loads again successfully.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeClassRegistered): The fixture class is registered.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeThunkRegistered): The class metadata contains a valid interface thunk.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCDO): The fixture class default object exists.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeCast): The CDO successfully casts to the interface.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeDispatch): The interface thunk reaches the correct virtual implementation.
+[05:41:11.178] [info] [LogCore] [ObjectRegistry] Unregistered: FInterfaceLifetimeProbe
+[05:41:11.178] [info] [LogCore] [ModuleManager] Unloaded module 'Tests_InterfaceLifetimeTest'.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeSecondUnload): The fixture module unloads successfully a second time.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceLifetimeSecondCleanup): The second unload also removes the class metadata.
+[05:41:11.178] [info] [LogCore] [CoreTests] PASSED (InterfaceNamesAreQualified): Interfaces are named by the compiler's qualified name, not by the authored simple name.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (DualNamedCreated): Object implementing two same-named interfaces created.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (SameNamedInterfacesBothResolve): Both interfaces resolve even though both are called IInteractable.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (SameNamedInterfacesDifferentSubobjects): The two cast results are different subobjects, not one pointer reinterpreted.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (SameNamedInterfacesDispatch): Each cast dispatches to the implementation of the interface it was cast to.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (SameNamedInterfacesBothRegistered): The class metadata holds two entries whose names differ only by namespace.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (UnloadOrderClassesRegistered): Both classes of the unregistration-order pair are registered.
+[05:41:11.179] [warning] [LogCore] [ObjectRegistry] Delaying unregistration of 'FTestUnloadBase': subclass 'FTestUnloadDerived' (module 'Tests_Tests') is still registered.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (BaseBlockedBySubclass): The base class refuses to unregister while its subclass is still registered.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (RefusedUnregisterChangesNothing): A refused unregistration leaves the base class metadata in place.
+[05:41:11.179] [info] [LogCore] [ObjectRegistry] Unregistered: FTestUnloadDerived
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (SubclassUnregistered): The subclass unregisters when nothing derives from it.
+[05:41:11.179] [info] [LogCore] [ObjectRegistry] Unregistered: FTestUnloadBase
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (BaseUnregisteredAfterSubclass): The base class unregisters once the subclass is gone.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (UnloadOrderClassesGone): Both classes are gone and the registry no longer knows them.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (LayoutFingerprintRecorded): The registering translation unit's sizeof/alignof were stored with the class.
+[05:41:11.179] [error] [LogCore] [ObjectRegistry] Layout mismatch for 'FTestVehicle': module 'Tests_Tests' registered sizeof=72 align=8, module 'Tests_LayoutMismatch' compiled sizeof=80 align=8. Rebuild every module against the same headers.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (LayoutMismatchRejected): A registration with the same name and base but a different layout is rejected.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (LayoutMismatchKeepsOriginal): The rejected duplicate did not replace the original metadata.
+[05:41:11.179] [debug] [LogCore] [ObjectRegistry] 'FTestVehicle' already registered by 'Tests_Tests'; ignoring duplicate registration from 'Tests_LayoutMismatch'.
+[05:41:11.179] [info] [LogCore] [CoreTests] PASSED (LayoutMatchAcceptedAsDuplicate): The same class with the same layout is still accepted as an idempotent duplicate.
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (InitialTypeCount >= 20): ReflectionTests.cpp:152
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType != nullptr): ReflectionTests.cpp:155
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Size == sizeof(int)): ReflectionTests.cpp:156
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Alignment == alignof(int)): ReflectionTests.cpp:157
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Kind == ETypeKind::Primitive): ReflectionTests.cpp:158
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Properties.Num() == 0): ReflectionTests.cpp:159
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (!IntType->OwningModule.IsEmpty()): ReflectionTests.cpp:160
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (Registry.FindType("int") == IntType): ReflectionTests.cpp:161
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (Registry.FindType(FString("int")) == IntType): ReflectionTests.cpp:162
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<const int&>() == IntType): ReflectionTests.cpp:163
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<int64_t>() == Registry.FindType<long long>()): ReflectionTests.cpp:164
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (Registry.FindType("NotAType") == nullptr): ReflectionTests.cpp:165
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (Registry.FindType(static_cast<const char*>(nullptr)) == nullptr): ReflectionTests.cpp:166
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Operations.Construct != nullptr): ReflectionTests.cpp:168
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Operations.Destruct != nullptr): ReflectionTests.cpp:169
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Operations.Copy != nullptr): ReflectionTests.cpp:170
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Operations.Identical != nullptr): ReflectionTests.cpp:171
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (IntType->Operations.Identical(Storage, &Seven)): ReflectionTests.cpp:178
+[05:41:11.180] [info] [LogCore] [CoreTests] PASSED (!IntType->Operations.Identical(Storage, &Eight)): ReflectionTests.cpp:180
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (StringType != nullptr): ReflectionTests.cpp:185
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (StringType->Kind == ETypeKind::Struct): ReflectionTests.cpp:186
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (StringType->Size == sizeof(FString)): ReflectionTests.cpp:187
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (StringType->Operations.Copy != nullptr): ReflectionTests.cpp:188
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (StringType->Operations.Identical != nullptr): ReflectionTests.cpp:189
+[05:41:11.181] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FOuter' (module 'Tests_First').
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(MakeOuter("Tests_First")) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:194
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Registry.GetRegisteredTypeCount() == InitialTypeCount + 1): ReflectionTests.cpp:195
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer != nullptr): ReflectionTests.cpp:198
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Name == QualifiedTypeName<FOuter>()): ReflectionTests.cpp:199
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->OwningModule == "Tests_First"): ReflectionTests.cpp:200
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Kind == ETypeKind::Struct): ReflectionTests.cpp:201
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Size == sizeof(FOuter)): ReflectionTests.cpp:202
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Alignment == alignof(FOuter)): ReflectionTests.cpp:203
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Properties.Num() == 5): ReflectionTests.cpp:204
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Operations.Construct != nullptr): ReflectionTests.cpp:205
+[05:41:11.181] [info] [LogCore] [CoreTests] PASSED (Outer->Operations.Destruct != nullptr): ReflectionTests.cpp:206
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->Operations.Copy == nullptr): ReflectionTests.cpp:207
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->Operations.Identical == nullptr): ReflectionTests.cpp:208
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Count") != nullptr): ReflectionTests.cpp:211
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Count")->Type == Registry.FindType<int>()): ReflectionTests.cpp:212
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Scale")->Type == Registry.FindType<float>()): ReflectionTests.cpp:213
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Inner")->Type == nullptr): ReflectionTests.cpp:214
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Color")->Type == nullptr): ReflectionTests.cpp:215
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Registry.CountUnresolvedProperties() == UnresolvedBefore + 2): ReflectionTests.cpp:216
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("ReadOnly")->IsReadOnly()): ReflectionTests.cpp:218
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("ReadOnly")->GetMutable == nullptr): ReflectionTests.cpp:219
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Count")->IsReadOnly() == false): ReflectionTests.cpp:220
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Missing") == nullptr): ReflectionTests.cpp:221
+[05:41:11.182] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FInner' (module 'Tests_First').
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType<FInner>("Tests_First", ETypeKind::Struct) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:224
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Inner")->Type == Registry.FindType<FInner>()): ReflectionTests.cpp:225
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Registry.CountUnresolvedProperties() == UnresolvedBefore + 1): ReflectionTests.cpp:226
+[05:41:11.182] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::EColor' (module 'Tests_First').
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType<EColor>("Tests_First", ETypeKind::Enum) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:228
+[05:41:11.182] [info] [LogCore] [CoreTests] PASSED (ColorType != nullptr): ReflectionTests.cpp:230
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (ColorType->Kind == ETypeKind::Enum): ReflectionTests.cpp:231
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (ColorType->Size == sizeof(EColor)): ReflectionTests.cpp:232
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Color")->Type == ColorType): ReflectionTests.cpp:233
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Registry.CountUnresolvedProperties() == UnresolvedBefore): ReflectionTests.cpp:234
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FOuter>() == Outer): ReflectionTests.cpp:237
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (CountProperty != nullptr && !CountProperty->IsReadOnly()): ReflectionTests.cpp:244
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Value.Count == 42): ReflectionTests.cpp:246
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (*static_cast<const int32_t*>(CountProperty->GetConst(&Value)) == 42): ReflectionTests.cpp:247
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (InnerProperty != nullptr): ReflectionTests.cpp:250
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Value.Inner.Value == 9): ReflectionTests.cpp:252
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (ReadOnlyProperty != nullptr && ReadOnlyProperty->IsReadOnly()): ReflectionTests.cpp:255
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (*static_cast<const int32_t*>(ReadOnlyProperty->GetConst(&Value)) == 7): ReflectionTests.cpp:256
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (ColorProperty != nullptr): ReflectionTests.cpp:259
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Value.Color == EColor::Blue): ReflectionTests.cpp:261
+[05:41:11.183] [debug] [LogCore] [ReflectionRegistry] 'ReflectionTest::FOuter' already registered by 'Tests_First'; ignoring the duplicate from 'Tests_Second'.
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(MakeOuter("Tests_Second")) == ETypeRegistrationResult::AlreadyRegistered): ReflectionTests.cpp:266
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Registry.GetRegisteredTypeCount() == CountWithOuter): ReflectionTests.cpp:267
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FOuter>() == Outer): ReflectionTests.cpp:268
+[05:41:11.183] [info] [LogCore] [CoreTests] PASSED (Outer->OwningModule == "Tests_First"): ReflectionTests.cpp:269
+[05:41:11.183] [error] [LogCore] [ReflectionRegistry] Layout mismatch for 'ReflectionTest::FOuter': 'Tests_First' registered sizeof=20 align=4, 'Tests_Second' compiled sizeof=24 align=4. Rebuild every module against the same headers.
+[05:41:11.184] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(WrongLayout) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:275
+[05:41:11.184] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FOuter>()->Size == sizeof(FOuter)): ReflectionTests.cpp:276
+[05:41:11.184] [error] [LogCore] [ReflectionRegistry] Kind mismatch for 'ReflectionTest::FOuter': 'Tests_First' registered it as Struct, 'Tests_Second' as Class. Rebuild every module against the same headers.
+[05:41:11.184] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(WrongKind) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:280
+[05:41:11.184] [error] [LogCore] [ReflectionRegistry] Property mismatch for 'ReflectionTest::FOuter' at index 0: 'Tests_First' registered 'Count', 'Tests_Second' registered 'Renamed'. Property order is part of the descriptor. Rebuild every module against the same headers.
+[05:41:11.184] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(WrongPropertyName) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:284
+[05:41:11.184] [error] [LogCore] [ReflectionRegistry] Property 'Inner' of 'ReflectionTest::FOuter' has type 'ReflectionTest::FInner' according to 'Tests_First', but 'float' according to 'Tests_Second'. Rebuild every module against the same headers.
+[05:41:11.184] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(WrongPropertyType) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:288
+[05:41:11.184] [error] [LogCore] [ReflectionRegistry] Property 'Count' of 'ReflectionTest::FOuter' is mutable according to 'Tests_First' and read-only according to 'Tests_Second'. Rebuild every module against the same headers.
+[05:41:11.184] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(WrongReadOnly) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:292
+[05:41:11.184] [error] [LogCore] [ReflectionRegistry] Property count mismatch for 'ReflectionTest::FOuter': 'Tests_First' registered 5, 'Tests_Second' registered 4. Rebuild every module against the same headers.
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(MissingProperty) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:296
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Outer->Properties.Num() == 5): ReflectionTests.cpp:299
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Count")->Name == "Count"): ReflectionTests.cpp:300
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Outer->FindProperty("Inner")->Type == Registry.FindType<FInner>()): ReflectionTests.cpp:301
+[05:41:11.185] [error] [LogCore] [ReflectionRegistry] Refusing to register a type with no name (module 'Tests_Bad').
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(Nameless) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:308
+[05:41:11.185] [error] [LogCore] [ReflectionRegistry] Refusing to register 'ReflectionTest::FOuter': it has no owning module, so nothing could ever unregister it.
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(Unowned) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:311
+[05:41:11.185] [error] [LogCore] [ReflectionRegistry] Refusing to register 'ReflectionTest::FOuter': it describes no storage (sizeof=0, alignof=4).
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(NoStorage) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:315
+[05:41:11.185] [error] [LogCore] [ReflectionRegistry] Refusing to register 'ReflectionTest::FOuter': it describes no storage (sizeof=20, alignof=0).
+[05:41:11.185] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(NoAlignment) == ETypeRegistrationResult::Failed): ReflectionTests.cpp:319
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.GetRegisteredTypeCount() == CountWithOuter): ReflectionTests.cpp:321
+[05:41:11.186] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FInner': property 'Inner' of 'ReflectionTest::FOuter' (module 'Tests_First') still refers to it.
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (!Registry.UnregisterType<FInner>("Tests_First")): ReflectionTests.cpp:327
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() != nullptr): ReflectionTests.cpp:328
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FOuter>() != nullptr): ReflectionTests.cpp:329
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterType<FOuter>("Tests_Other")): ReflectionTests.cpp:332
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FOuter>() != nullptr): ReflectionTests.cpp:333
+[05:41:11.186] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FOuter' (module 'Tests_First').
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterType<FOuter>("Tests_First")): ReflectionTests.cpp:335
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FOuter>() == nullptr): ReflectionTests.cpp:336
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() != nullptr): ReflectionTests.cpp:337
+[05:41:11.186] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FInner' (module 'Tests_First').
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterType<FInner>("Tests_First")): ReflectionTests.cpp:339
+[05:41:11.186] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() == nullptr): ReflectionTests.cpp:340
+[05:41:11.187] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::EColor' (module 'Tests_First').
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterType<EColor>("Tests_First")): ReflectionTests.cpp:342
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<EColor>() == nullptr): ReflectionTests.cpp:343
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterType<FOuter>("Tests_First")): ReflectionTests.cpp:346
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterType(static_cast<const char*>(nullptr), "Tests_First")): ReflectionTests.cpp:347
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.GetRegisteredTypeCount() == InitialTypeCount): ReflectionTests.cpp:348
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.CountUnresolvedProperties() == UnresolvedBefore): ReflectionTests.cpp:349
+[05:41:11.187] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FTop' (module 'Tests_Chain').
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(TopInfo) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:364
+[05:41:11.187] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FMiddle' (module 'Tests_Chain').
+[05:41:11.187] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(MiddleInfo) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:374
+[05:41:11.187] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FInner' (module 'Tests_Chain').
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType<FInner>("Tests_Chain", ETypeKind::Struct) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:376
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Top != nullptr): ReflectionTests.cpp:379
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Top->FindProperty("Middle")->Type == Registry.FindType<FMiddle>()): ReflectionTests.cpp:380
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FMiddle>()->FindProperty("Inner")->Type == Registry.FindType<FInner>()): ReflectionTests.cpp:381
+[05:41:11.188] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FMiddle': property 'Middle' of 'ReflectionTest::FTop' (module 'Tests_Chain') still refers to it.
+[05:41:11.188] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FTop' (module 'Tests_Chain').
+[05:41:11.188] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FInner': property 'Inner' of 'ReflectionTest::FMiddle' (module 'Tests_Chain') still refers to it.
+[05:41:11.188] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FMiddle' (module 'Tests_Chain').
+[05:41:11.188] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FInner' (module 'Tests_Chain').
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterModuleTypes("Tests_Chain")): ReflectionTests.cpp:383
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FTop>() == nullptr): ReflectionTests.cpp:384
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FMiddle>() == nullptr): ReflectionTests.cpp:385
+[05:41:11.188] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() == nullptr): ReflectionTests.cpp:386
+[05:41:11.189] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FInner' (module 'Tests_Owner').
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType<FInner>("Tests_Owner", ETypeKind::Struct) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:391
+[05:41:11.189] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FHolder' (module 'Tests_Dependent').
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(HolderInfo) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:401
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FHolder>()->FindProperty("Inner")->Type == Registry.FindType<FInner>()): ReflectionTests.cpp:403
+[05:41:11.189] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FInner': property 'Inner' of 'ReflectionTest::FHolder' (module 'Tests_Dependent') still refers to it.
+[05:41:11.189] [warning] [LogCore] [ReflectionRegistry] Type 'ReflectionTest::FInner' of module 'Tests_Owner' is still registered: a property of a registered type refers to it. Unregister the referring type first.
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (!Registry.UnregisterModuleTypes("Tests_Owner")): ReflectionTests.cpp:405
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() != nullptr): ReflectionTests.cpp:406
+[05:41:11.189] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FHolder' (module 'Tests_Dependent').
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterModuleTypes("Tests_Dependent")): ReflectionTests.cpp:408
+[05:41:11.189] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FHolder>() == nullptr): ReflectionTests.cpp:409
+[05:41:11.189] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FInner' (module 'Tests_Owner').
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterModuleTypes("Tests_Owner")): ReflectionTests.cpp:411
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() == nullptr): ReflectionTests.cpp:412
+[05:41:11.190] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FInner' (module 'Tests_Keep').
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType<FInner>("Tests_Keep", ETypeKind::Struct) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:417
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterModuleTypes("Tests_Other")): ReflectionTests.cpp:418
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() != nullptr): ReflectionTests.cpp:419
+[05:41:11.190] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FInner' (module 'Tests_Keep').
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.UnregisterModuleTypes("Tests_Keep")): ReflectionTests.cpp:420
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (Registry.FindType<FInner>() == nullptr): ReflectionTests.cpp:421
+[05:41:11.190] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FPlayerData' (module 'Tests_Tests').
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (PlayerType != nullptr): ReflectionTests.cpp:435
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (PlayerType->Kind == ETypeKind::Struct): ReflectionTests.cpp:436
+[05:41:11.190] [info] [LogCore] [CoreTests] PASSED (PlayerType->Size == sizeof(FPlayerData)): ReflectionTests.cpp:437
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (PlayerType->Alignment == alignof(FPlayerData)): ReflectionTests.cpp:438
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (PlayerType->Properties.Num() == 2): ReflectionTests.cpp:439
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (PlayerType->FindProperty("Health")->Type == Registry.FindType<int>()): ReflectionTests.cpp:440
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (PlayerType->FindProperty("Name")->Type == Registry.FindType<FString>()): ReflectionTests.cpp:441
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (PlayerType->FindProperty("Health")->GetMutable != nullptr): ReflectionTests.cpp:442
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (PlayerType->FindProperty("Name")->GetMutable != nullptr): ReflectionTests.cpp:443
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (Player.Health == 25): ReflectionTests.cpp:447
+[05:41:11.191] [info] [LogCore] [CoreTests] PASSED (Player.Name.Len() > 0): ReflectionTests.cpp:449
+[05:41:11.195] [info] [LogCore] [CoreTests] PASSED (Description.Contains("ReflectionTest::FPlayerData")): ReflectionTests.cpp:452
+[05:41:11.195] [info] [LogCore] [CoreTests] PASSED (Description.Contains("Health")): ReflectionTests.cpp:453
+[05:41:11.195] [info] [LogCore] [CoreTests] PASSED (Description.Contains("Name")): ReflectionTests.cpp:454
+[05:41:11.195] [info] [LogCore] [CoreTests] PASSED (Description.Contains("read-only false")): ReflectionTests.cpp:455
+[05:41:11.195] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FEngineObjectRef' (module 'Tests_Tests').
+[05:41:11.195] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(LeafInfo) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:467
+[05:41:11.195] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FVisitable' (module 'Tests_Tests').
+[05:41:11.195] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(VisitableInfo) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:477
+[05:41:11.196] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FVisitableTree' (module 'Tests_Tests').
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Registry.RegisterType(VisitableTreeInfo) == ETypeRegistrationResult::Registered): ReflectionTests.cpp:487
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Visited == 1): ReflectionTests.cpp:493
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (GVisitorCalls == 1): ReflectionTests.cpp:494
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Visited == 1): ReflectionTests.cpp:500
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (GVisitorCalls == 1): ReflectionTests.cpp:501
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Visited == 1): ReflectionTests.cpp:506
+[05:41:11.196] [debug] [LogCore] [ReflectionRegistry] Registered type 'ReflectionTest::FEmpty' (module 'Tests_Tests').
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Generated.Contains("RREFLECT_TYPE_WITH_PROPERTIES(")): ReflectionTests.cpp:516
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Generated.Contains("    ReflectionTest::FPlayerData,")): ReflectionTests.cpp:517
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Generated.Contains("\"Tests_Tests\",")): ReflectionTests.cpp:518
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Generated.Contains("ETypeKind::Struct,")): ReflectionTests.cpp:519
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Health, \"Health\")")): ReflectionTests.cpp:520
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Name, \"Name\")")): ReflectionTests.cpp:521
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (!Generated.Contains(",\n);")): ReflectionTests.cpp:522
+[05:41:11.196] [warning] [LogCore] [ReflectionCodegen] Cannot emit 'Tests_HandBuilt': the descriptor carries no source type token. Register it through the RREFLECT_* macros, or set SourceTypeName, to make it emittable.
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (ReflectionCodegen::EmitRegistration(HandBuilt).IsEmpty()): ReflectionTests.cpp:532
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (EmptyType != nullptr): ReflectionTests.cpp:536
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (EmptyText.Contains("RREFLECT_TYPE_WITH_KIND(")): ReflectionTests.cpp:538
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (EmptyText.Contains("    ReflectionTest::FEmpty,")): ReflectionTests.cpp:539
+[05:41:11.196] [info] [LogCore] [CoreTests] PASSED (EmptyText.Contains("ETypeKind::Class")): ReflectionTests.cpp:540
+[05:41:11.197] [info] [LogCore] [CoreTests] PASSED (Registry.CountUnresolvedProperties() == UnresolvedBefore): ReflectionTests.cpp:545
+[05:41:11.197] [info] [LogCore] [CoreTests] PASSED (Registry.GetRegisteredTypeCount() == InitialTypeCount + 5): ReflectionTests.cpp:546
+[05:41:11.197] [info] [LogCore] [Tests] All in-module assertions PASSED!
+[05:41:11.197] [info] [LogCore] [ModuleManager] Loaded module 'Tests_Tests'.
+[05:41:11.198] [debug] [LogCore] [ObjectRegistry] Created lifetime scope 'Tests_FailingModule' (ID: 38)
+[05:41:11.198] [info] [LogCore] [ObjectRegistry] Registered: FFailingModValidPrefix (Super: RObject, Module: Tests_FailingModule)
+[05:41:11.198] [error] [LogCore] [ObjectRegistry] Class name collision for 'RObject': module 'VEngine.Bootstrap' registered it with base 'None', module 'Tests_FailingModule' tried to register it with base 'RObject'.
+[05:41:11.198] [error] [LogCore] [ModuleManager] Startup failed for 'Tests_FailingModule'. The DLL is retained for safe cleanup.
+[05:41:11.198] [error] [LogCore] [Launch] Fatal: Required boot module 'Tests_FailingModule' failed to load. Aborting startup.
+[05:41:11.198] [info] [LogCore] [Launch] Engine Exit: Draining async tasks & unloading modules...
+[05:41:11.198] [info] [LogCore] [ThreadPool] Drained and shut down cleanly.
+[05:41:11.200] [info] [LogCore] [FailingModuleTest] PASSED: Partial registration survived until deferred shutdown.
+[05:41:11.200] [info] [LogCore] [ObjectRegistry] Unregistered: FFailingModValidPrefix
+[05:41:11.200] [info] [LogCore] [ModuleManager] Unloaded module 'Tests_FailingModule'.
+[05:41:11.201] [info] [LogCore] [CoreTests] PASSED (FailingModuleCleanupVerified): FailingModule prefix class was unregistered cleanly during deferred shutdown.
+[05:41:11.201] [info] [LogCore] [Tests] Test suite finished cleanly!
+[05:41:11.201] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FPlayerData' (module 'Tests_Tests').
+[05:41:11.201] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FEngineObjectRef': property 'EngineRef' of 'ReflectionTest::FVisitable' (module 'Tests_Tests') still refers to it.
+[05:41:11.201] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FVisitable': property 'Child' of 'ReflectionTest::FVisitableTree' (module 'Tests_Tests') still refers to it.
+[05:41:11.201] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FEmpty' (module 'Tests_Tests').
+[05:41:11.201] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FVisitableTree' (module 'Tests_Tests').
+[05:41:11.201] [warning] [LogCore] [ReflectionRegistry] Delaying unregistration of type 'ReflectionTest::FEngineObjectRef': property 'EngineRef' of 'ReflectionTest::FVisitable' (module 'Tests_Tests') still refers to it.
+[05:41:11.201] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FVisitable' (module 'Tests_Tests').
+[05:41:11.201] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'ReflectionTest::FEngineObjectRef' (module 'Tests_Tests').
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestDualNamed
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestSportsCar
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestCar
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestVehicle
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestDeviceChild
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestDevice
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FNestedConstructorEntity
+[05:41:11.201] [info] [LogCore] [ObjectRegistry] Unregistered: FTestLeafEntity
+[05:41:11.202] [info] [LogCore] [ModuleManager] Unloaded module 'Tests_Tests'.
+[05:41:11.202] [info] [LogCore] [Engine_Launch] Module shutting down!
+[05:41:11.202] [info] [LogCore] [ModuleManager] Unloaded module 'Engine_Launch'.
+[05:41:11.202] [info] [LogCore] [Engine_RObject] Module shutting down!
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'unsigned short' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'unsigned __int64' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'bool' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'unsigned int' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'char' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type '__int64' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'char32_t' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'wchar_t' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'float' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'int' (module 'Engine_RObject').
+[05:41:11.202] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'FString' (module 'Engine_RObject').
+[05:41:11.203] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'unsigned char' (module 'Engine_RObject').
+[05:41:11.203] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'char8_t' (module 'Engine_RObject').
+[05:41:11.205] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'double' (module 'Engine_RObject').
+[05:41:11.205] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'short' (module 'Engine_RObject').
+[05:41:11.205] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'char16_t' (module 'Engine_RObject').
+[05:41:11.205] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'long double' (module 'Engine_RObject').
+[05:41:11.205] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'unsigned long' (module 'Engine_RObject').
+[05:41:11.206] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'long' (module 'Engine_RObject').
+[05:41:11.206] [debug] [LogCore] [ReflectionRegistry] Unregistered type 'signed char' (module 'Engine_RObject').
+[05:41:11.206] [info] [LogCore] [ModuleManager] Unloaded module 'Engine_RObject'.
+[05:41:11.206] [info] [LogCore] [Engine_Core] Module shutting down!
+[05:41:11.206] [info] [LogCore] [ModuleManager] Unloaded module 'Engine_Core'.
+[05:41:11.206] [info] [LogCore] [Launch] Engine stopped after 0 frame(s).

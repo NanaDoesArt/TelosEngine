@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "InterfaceTest.h"
+#include "ReflectionTests.h"
 
 namespace
 {
@@ -670,6 +671,9 @@ public:
                 "The same class with the same layout is still accepted as an idempotent duplicate."
             );
         }
+        
+        // 14. Reflection: metadata, registration, inspection, visitation, code generation
+        RunReflectionTests(&VerifyCheck);
 
         VENGINE_LOG(LogCore, Info, "[Tests] All in-module assertions PASSED!");
         return true;
