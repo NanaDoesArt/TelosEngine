@@ -5,7 +5,8 @@
 
 namespace
 {
-    RObject_API const char* KindName(ETypeKind Kind)
+    // Internal to this translation unit: not exported, so it must not carry RObject_API.
+    const char* KindName(ETypeKind Kind)
     {
         switch (Kind)
         {
@@ -49,11 +50,24 @@ namespace ReflectionInspection
         {
             Text.Append("\n  property ");
             Text.Append(Property.Name.CStr());
-            Text.Append(" -> type ");
-            Text.Append(Property.Type ? Property.Type->Name.CStr() : (Property.TypeName ? Property.TypeName : "<unresolved>"));
-            Text.Append(" (");
-            Text.Append(Property.Type ? KindName(Property.Type->Kind) : "<unresolved>");
-            Text.Append(") read-only ");
+            Text.Append(" -> ");
+
+            if (Property.Reference != EPropertyReference::None)
+            {
+                // A reference has no declared member type to print; the referent's type is a
+                // property of the value at run time.
+                Text.Append("engine object");
+            }
+            else
+            {
+                Text.Append("type ");
+                Text.Append(Property.Type ? Property.Type->Name.CStr() : (Property.TypeName ? Property.TypeName : "<unresolved>"));
+                Text.Append(" (");
+                Text.Append(Property.Type ? KindName(Property.Type->Kind) : "<unresolved>");
+                Text.Append(")");
+            }
+
+            Text.Append(" read-only ");
             Text.Append(Property.IsReadOnly() ? "true" : "false");
         }
 

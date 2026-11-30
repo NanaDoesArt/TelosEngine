@@ -325,6 +325,16 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     NewClass.CdoDeleter = std::move(CdoDeleter);
     NewClass.ClassSize = ClassSize;
     NewClass.ClassAlignment = ClassAlignment;
+    
+    // Populate the FTypeInfo half that class registration can know. These are the same facts
+    // the layout fingerprint above is built from, so the type description and the object
+    // metadata agree instead of the inherited fields staying at their defaults. Operations and
+    // Properties are left empty on purpose: the object runtime constructs and destroys through
+    // Factory/CdoDeleter, and a class only gains value operations and reflected properties when
+    // it is also registered with FReflectionRegistry.
+    NewClass.Kind = ETypeKind::Class;
+    NewClass.Size = ClassSize;
+    NewClass.Alignment = ClassAlignment;
 
     Classes.Add(Name, eastl::move(NewClass));
     ResolveSuperClasses();

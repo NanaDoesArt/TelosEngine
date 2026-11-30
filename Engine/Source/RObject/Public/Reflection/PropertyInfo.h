@@ -5,6 +5,24 @@
 
 struct FTypeInfo;
 
+// References between values
+//
+// A property either holds its value (the common case) or names another live object. The
+// distinction is metadata, not a guess from the member type: ETypeKind::Class describes a
+// type that has object-runtime semantics, which says nothing about whether a *property*
+// of that type is a reference. A member of an engine-object type can be held by value, and
+// a pointer to one can be stored in a plain struct.
+//
+// A reference property carries its own accessor, ResolveReference, which reads the member
+// through its real type at its real offset. Nothing may assume the pointer is the first
+// bytes of the member's storage.
+// ==============================================================================
+enum class EPropertyReference : uint8_t
+{
+    None,
+    EngineObject
+};
+
 // ==============================================================================
 // Reflected properties
 //
@@ -48,11 +66,14 @@ struct FPropertyInfo
 
     // Interned identity of the member's value type, produced by TMemberProperty::TypeName().
     // The registry resolves Type from this after every registration for the module has
-    // arrived, so the order in which two types are registered does not matter. Null only
-    // for a descriptor built without a type identity; those must supply Type directly.
+    // arrived, so the order in which two types are registered does not matter. Null for an
+    // engine reference (whose referent type is dynamic) and for a hand-built descriptor that
+    // supplies Type directly.
     const char* TypeName = nullptr;
 
-    // Resolved metadata for TypeName. Null while the member type is not registered yet.
+    // Resolved metadata for TypeName. Null while the member type is not registered yet, and
+    // always null for an engine reference: what a reference points at is a runtime property
+    // of the value, not something the member's declared type can name.
     const FTypeInfo* Type = nullptr;
 
     // Instance -> mutable member address. Null when the member is const.
@@ -60,6 +81,16 @@ struct FPropertyInfo
 
     // Instance -> member address. Always present.
     const void* (*GetConst)(const void* Instance) = nullptr;
+    
+    // What the member's value names, if anything. None for an ordinary value member.
+    EPropertyReference Reference = EPropertyReference::None;
+
+    // Instance -> the referenced object, or null when the member is null. Present exactly
+    // when Reference != None; the registry refuses a descriptor where the two disagree, so
+    // a consumer can trust the flag and never has to inspect the member type to find out
+    // whether a pointer is an engine reference. The result is an opaque object pointer;
+    // ReflectionVisitation casts it to RObject* because EngineObject is its defined meaning.
+    void* (*ResolveReference)(const void* Instance) = nullptr;
 
     bool IsReadOnly() const
     {
@@ -145,5 +176,13 @@ struct TMemberProperty
     {
         const TOwner* Owner = static_cast<const TOwner*>(Instance);
         return &(static_cast<const TDeclaringClass*>(Owner)->*MemberPointer);
+    }
+    
+    // Instance -> the pointer held by the member, or null. Only instantiated for properties
+    // marked EPropertyReference::EngineObject; reads the member through its real type, so
+    // the pointer does not have to sit at any particular offset inside the member.
+    static void* ResolveReferenceValue(const void* Instance)
+    {
+        return *static_cast<TMemberType const*>(GetConst(Instance));
     }
 };

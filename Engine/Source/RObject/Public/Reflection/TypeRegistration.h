@@ -48,6 +48,12 @@
 #define RREFLECT_PROPERTY(TYPE, MemberName, PropertyName) \
     MakeProperty<TYPE, &TYPE::MemberName>(PropertyName, #TYPE, #MemberName)
 
+// One reflected property that names another live engine object. The member must be a
+// non-const pointer (RObject* or a pointer to a subclass). Marking it explicitly is what
+// lets visitation follow it: ETypeKind::Class on the member type is not a reference signal.
+#define RREFLECT_PROPERTY_REF(TYPE, MemberName, PropertyName) \
+    MakeEngineReference<TYPE, &TYPE::MemberName>(PropertyName, #TYPE, #MemberName)
+
 // Registers T as an ordinary value type with no properties.
 #define RREFLECT_TYPE(T, ModuleName) \
     RegisterReflectedType<T>(FString(ModuleName), ETypeKind::Struct, #T)
@@ -94,6 +100,52 @@ FPropertyInfo MakeProperty(const char* PropertyName, const char* SourceOwnerName
     Property.SourceMemberName = SourceMemberName;
     return Property;
 }
+
+// Turns a reflected owner type and a pointer-valued member into an engine-object reference
+// property. The flag and the accessor are set together, so they cannot disagree; the
+// registry validates the pair again for hand-built descriptors.
+//
+// The accessor reads the member's own storage. It does not reinterpret the member as an
+// RObject* (a wrapper struct whose first member happens to be one would still be wrong):
+// the reference follows the member type the compiler recorded.
+//
+// The property carries no TypeName: the declared member type is a pointer, and what the
+// pointer refers to at run time is not the member's static type. The accessor is the
+// authority, which is why the registry does not demand a type identity here.
+template <typename TOwner, auto MemberPointer>
+FPropertyInfo MakeEngineReference(const char* PropertyName)
+{
+    using TProperty = TMemberProperty<TOwner, MemberPointer>;
+    using TMemberType = std::remove_cv_t<typename TProperty::TMemberType>;
+
+    static_assert(std::is_pointer_v<TMemberType>,
+        "An engine reference property must be a pointer member; this one holds its value.");
+    static_assert(!std::is_const_v<std::remove_pointer_t<TMemberType>>,
+        "An engine reference must point at a mutable object: visitation hands out RObject*.");
+
+    FPropertyInfo Property;
+    Property.Name = PropertyName;
+    Property.GetConst = &TProperty::GetConst;
+    Property.Reference = EPropertyReference::EngineObject;
+    Property.ResolveReference = &TProperty::ResolveReferenceValue;
+    if constexpr (!TProperty::bIsReadOnly)
+    {
+        Property.GetMutable = &TProperty::GetMutable;
+    }
+    return Property;
+}
+
+// Token-carrying overload used by RREFLECT_PROPERTY_REF. Same contract as the MakeProperty
+// token overload: the tokens feed the code generator and are not part of identity.
+template <typename TOwner, auto MemberPointer>
+FPropertyInfo MakeEngineReference(const char* PropertyName, const char* SourceOwnerName, const char* SourceMemberName)
+{
+    FPropertyInfo Property = MakeEngineReference<TOwner, MemberPointer>(PropertyName);
+    Property.SourceOwnerName = SourceOwnerName;
+    Property.SourceMemberName = SourceMemberName;
+    return Property;
+}
+
 
 // Registers one reflected type: its compiler-derived name, kind, size, alignment and
 // operations, plus a property list built by the caller. The registry validates the whole

@@ -87,6 +87,18 @@ namespace
             }
 
             FObjectRegistry& Registry = FObjectRegistry::Get();
+            FReflectionRegistry& Reflection = FReflectionRegistry::Get();
+
+            // Teardown is atomic: refuse before touching anything. Reflection is checked
+            // first because releasing the object scope destroys the module's own objects and
+            // cannot be undone, so a module that reflection will refuse must keep its objects
+            // as well. UnregisterModuleTypes() removes all of the module's types or none, so
+            // this preflight and the commit below cannot disagree.
+            if (!Reflection.CanUnregisterModuleTypes(ModuleName))
+            {
+                return false;
+            }
+
 
             // Destroys the module's lifetime scope and refuses the unload if objects of this
             // module's classes survive in another module's scope.
@@ -95,9 +107,13 @@ namespace
                 return false;
             }
             
-            // New reflection cleanup.
-            if (!FReflectionRegistry::Get().UnregisterModuleTypes(ModuleName))
+            if (!Reflection.UnregisterModuleTypes(ModuleName))
+            {
+                // Unreachable while the preflight above passes: releasing objects registers
+                // no types and adds no references. Kept as a hard stop rather than ignoring a
+                // contract violation.
                 return false;
+            }
 
             if (ModuleName == Owner)
             {

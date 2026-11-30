@@ -49,6 +49,19 @@ namespace
         }
         return "Unknown";
     }
+    
+    const char* DescribeReference(EPropertyReference Reference)
+    {
+        switch (Reference)
+        {
+        case EPropertyReference::None:
+            return "a value";
+        case EPropertyReference::EngineObject:
+            return "an engine reference";
+        }
+        return "unknown";
+    }
+
 
     // The identity a property uses to name its member type. A descriptor built from
     // TMemberProperty always carries TypeName; a hand-built one may instead point Type
@@ -190,9 +203,123 @@ namespace
                 );
                 return false;
             }
+            // Reference-ness changes what visitation follows and what a consumer may treat
+            // as a live object, so two modules that disagree about it describe the property
+            // differently even though the member pointer is the same.
+            if (Registered.Reference != Candidate.Reference)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' is {} according to '{}' and {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    DescribeReference(Registered.Reference),
+                    Existing.OwningModule.CStr(),
+                    DescribeReference(Candidate.Reference),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
         }
 
         return true;
+    }
+    
+    // ==========================================================================
+    // Module unregistration plan
+    //
+    // A module leaves as a unit. Every type it owns is a candidate; a candidate has to stay
+    // when a type that is *not* leaving refers to it, because that referrer would keep a
+    // pointer into metadata this call is about to erase. Dropping a candidate can pin the
+    // types it refers to, so the set is shrunk to a fixpoint before anything is removed.
+    //
+    // References between the module's own types never block: they are removed in the same
+    // call, so no referrer outlives its referent.
+    //
+    // Returns true when the plan covers every type the module owns. Logs one line per type
+    // that has to stay; it never mutates the registry.
+    // ==========================================================================
+    bool PlanModuleUnregistration(const FString& ModuleName, TArray<FString>& OutRemovable)
+    {
+        OutRemovable.Empty();
+
+        for (const auto& Pair : Storage().Types)
+        {
+            if (Pair.second.OwningModule == ModuleName)
+            {
+                OutRemovable.Add(Pair.first);
+            }
+        }
+
+        const int32_t OwnedCount = OutRemovable.Num();
+
+        bool bShrunk = true;
+        while (bShrunk)
+        {
+            bShrunk = false;
+
+            for (int32_t Index = OutRemovable.Num() - 1; Index >= 0; --Index)
+            {
+                // Copy: RemoveAt() below invalidates the reference.
+                const FString CandidateName = OutRemovable[Index];
+                const FTypeInfo* Candidate = Storage().Types.Find(CandidateName);
+                if (!Candidate)
+                {
+                    // Already gone. Neither removed nor blocked by this call.
+                    OutRemovable.RemoveAt(Index);
+                    bShrunk = true;
+                    continue;
+                }
+
+                const FTypeInfo* Blocker = nullptr;
+                const FPropertyInfo* BlockingProperty = nullptr;
+
+                for (const auto& Pair : Storage().Types)
+                {
+                    if (OutRemovable.Contains(Pair.first))
+                    {
+                        continue;
+                    }
+
+                    const FTypeInfo& Referrer = Pair.second;
+                    for (const FPropertyInfo& Property : Referrer.Properties)
+                    {
+                        if (PropertyRefersTo(Property, *Candidate))
+                        {
+                            Blocker = &Referrer;
+                            BlockingProperty = &Property;
+                            break;
+                        }
+                    }
+
+                    if (Blocker)
+                    {
+                        break;
+                    }
+                }
+
+                if (Blocker)
+                {
+                    VENGINE_LOG(
+                        LogCore,
+                        Warning,
+                        "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: property '{}' of '{}' (module '{}') refers to it. "
+                        "Unregister the referring type first.",
+                        CandidateName.CStr(),
+                        ModuleName.CStr(),
+                        BlockingProperty->Name.CStr(),
+                        Blocker->Name.CStr(),
+                        Blocker->OwningModule.CStr()
+                    );
+                    OutRemovable.RemoveAt(Index);
+                    bShrunk = true;
+                }
+            }
+        }
+
+        return OutRemovable.Num() == OwnedCount;
     }
 
     // ==========================================================================
@@ -253,6 +380,8 @@ FReflectionRegistry& FReflectionRegistry::Get()
 
     // Installed on first access rather than during static initialization: module code may
     // register a type before main() runs, and the registry has to be complete by then.
+    // The owning module also installs the built-ins explicitly when it starts (RObject.cpp),
+    // so in the normal boot order they are registered at a known, early point.
     EnsureBuiltinTypes(Instance);
     return Instance;
 }
@@ -330,12 +459,38 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             return ETypeRegistrationResult::Failed;
         }
 
-        if (!Property.Type && !Property.TypeName)
+        if (Property.Reference == EPropertyReference::None && !Property.Type && !Property.TypeName)
         {
             VENGINE_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' carries no type identity.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+        // The reference flag and its accessor are one fact stored twice. A consumer trusts
+        // the flag, so a mismatch would either hide a live reference from visitation or make
+        // it call a null accessor. Accept neither half.
+        if (Property.Reference != EPropertyReference::None && !Property.ResolveReference)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' is marked as an engine reference but has no accessor.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Reference == EPropertyReference::None && Property.ResolveReference)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has a reference accessor but is not marked as a reference.",
                 Info.Name.CStr(),
                 Property.Name.CStr()
             );
@@ -495,57 +650,37 @@ bool FReflectionRegistry::UnregisterType(const char* Name, const FString& Module
 
 bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
 {
-    bool bRemovedAny = true;
-    while (bRemovedAny)
+    TArray<FString> Removable;
+    if (!PlanModuleUnregistration(ModuleName, Removable))
     {
-        bRemovedAny = false;
-
-        // Snapshot the names first: erasing a type invalidates the iterator that found it,
-        // and UnregisterType() itself may refuse while a referrer is still registered.
-        TArray<FString> OwnedNames;
-        for (const auto& Pair : Storage().Types)
-        {
-            if (Pair.second.OwningModule == ModuleName)
-            {
-                OwnedNames.Add(Pair.first);
-            }
-        }
-
-        for (const FString& Name : OwnedNames)
-        {
-            if (!Storage().Types.Contains(Name))
-            {
-                continue;
-            }
-
-            // UnregisterType() also reports success for a type that is already gone, so
-            // confirm that the entry really disappeared before claiming progress.
-            if (UnregisterType(Name, ModuleName) && !Storage().Types.Contains(Name))
-            {
-                bRemovedAny = true;
-            }
-        }
+        // Atomic by design: a module that cannot leave completely keeps every type it owns.
+        // Removing the types that happen to be unblocked would leave the module half gone
+        // while its library stays loaded, and a retry would then remove referrers whose
+        // referents are already absent.
+        return false;
     }
 
-    int32_t Remaining = 0;
-    for (const auto& Pair : Storage().Types)
+    for (const FString& Name : Removable)
     {
-        if (Pair.second.OwningModule == ModuleName)
-        {
-            VENGINE_LOG(
-                LogCore,
-                Warning,
-                "[ReflectionRegistry] Type '{}' of module '{}' is still registered: a property of a registered type refers to it. "
-                "Unregister the referring type first.",
-                Pair.first.CStr(),
-                ModuleName.CStr()
-            );
-            ++Remaining;
-        }
+        Storage().Types.Remove(Name);
+        VENGINE_LOG(
+            LogCore,
+            Verbose,
+            "[ReflectionRegistry] Unregistered type '{}' (module '{}').",
+            Name.CStr(),
+            ModuleName.CStr()
+        );
     }
 
-    return Remaining == 0;
+    return true;
 }
+
+bool FReflectionRegistry::CanUnregisterModuleTypes(const FString& ModuleName) const
+{
+    TArray<FString> Removable;
+    return PlanModuleUnregistration(ModuleName, Removable);
+}
+
 
 void FReflectionRegistry::ResolveProperties()
 {
@@ -571,7 +706,9 @@ int32_t FReflectionRegistry::CountUnresolvedProperties() const
     {
         for (const FPropertyInfo& Property : Pair.second.Properties)
         {
-            if (!Property.Type)
+            // An engine reference never resolves a member type: its referent is a runtime
+            // value, not a declared type. It is not unresolved, it is untyped by design.
+            if (!Property.Type && Property.Reference == EPropertyReference::None)
             {
                 ++Count;
             }

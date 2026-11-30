@@ -128,19 +128,32 @@ public:
         return UnregisterType(QualifiedTypeName<std::remove_cvref_t<T>>(), ModuleName);
     }
 
-    // Removes every type owned by ModuleName, revisiting blocked types until a pass makes
-    // no progress. Returns false when something owned by the module is still registered,
-    // which means another loaded module refers to it and the library must stay loaded.
+    // Removes every type owned by ModuleName, or nothing at all: a module leaves as a unit.
+    //
+    // Returns false, leaving the registry untouched, when any type the module owns is still
+    // named by a property of a type that stays registered. References between the module's
+    // own types do not block it: they are leaving together.
+    //
+    // Teardown order depends on this being atomic: a caller that also has other state to
+    // release (the object runtime's lifetime scope) must ask CanUnregisterModuleTypes()
+    // first, so a refused unload does not destroy half of the module.
     bool UnregisterModuleTypes(const FString& ModuleName);
+    
+    // True when UnregisterModuleTypes(ModuleName) would remove every type the module owns
+    // and return true. Never mutates anything. Logs each type that has to stay, once.
+    bool CanUnregisterModuleTypes(const FString& ModuleName) const;
+
 
     // Fills FPropertyInfo::Type for every property whose TypeName is now registered.
     // Called after each registration; also public so a caller can retry explicitly and
     // inspect what remains.
     void ResolveProperties();
 
-    // Number of registered properties whose Type is still null. Engine types have none;
-    // a nonzero count after a module's registrations usually means a member type was
-    // never registered, or is an array (which is not supported yet).
+    // Number of registered properties whose Type is still null because their member type
+    // has not been registered. Engine types have none; a nonzero count after a module's
+    // registrations usually means a member type was never registered, or is an array (which
+    // is not supported yet). Engine references are not counted: they have no declared member
+    // type to resolve, so a null Type is their normal state.
     int32_t CountUnresolvedProperties() const;
 
     int32_t GetRegisteredTypeCount() const;

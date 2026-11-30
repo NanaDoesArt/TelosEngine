@@ -76,11 +76,10 @@ namespace ReflectionTest
     // ==========================================================================
     // Visitation fixture.
     //
-    // This is a placeholder for a real engine-object reference, not a model of one. The
-    // visitor currently reads an RObject* out of any Class-kind property, which is only
-    // valid because this struct's first member is exactly that pointer. The metadata does
-    // not guarantee it; see Review.txt point 4. Keeping the fixture this small makes the
-    // test document the current representation instead of hiding it.
+    // The reference is declared in the metadata, not inferred from the member type: the
+    // property is built with RREFLECT_PROPERTY_REF, which records the accessor that reads
+    // the pointer out of the member. FEngineObjectRef is an ordinary struct; nothing here
+    // depends on the pointer being the first member or on ETypeKind::Class.
     // ==========================================================================
 
     struct FEngineObjectRef
@@ -97,17 +96,42 @@ namespace ReflectionTest
     {
         FVisitable Child;
     };
+    // ==========================================================================
+    // Atomic-teardown fixture: two types in one module, one of them referred to from
+    // another module. A refused teardown must remove neither.
+    // ==========================================================================
+
+    struct FAtomicFree
+    {
+        int32_t Value = 0;
+    };
+
+    struct FAtomicPinned
+    {
+        int32_t Value = 0;
+    };
+
+    struct FAtomicPinHolder
+    {
+        FAtomicPinned Pinned;
+    };
 }
 
 namespace
 {
     int32_t GVisitorCalls = 0;
+    
+    void* ReturnNullEngineReference(const void* Instance)
+    {
+        (void)Instance;
+        return nullptr;
+    }
 
-    void CountEngineReference(RObject* Object, const FPropertyInfo& Property, const FTypeInfo& MemberType)
+
+    void CountEngineReference(RObject* Object, const FPropertyInfo& Property)
     {
         (void)Object;
         (void)Property;
-        (void)MemberType;
         ++GVisitorCalls;
     }
 
@@ -317,6 +341,14 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         FTypeInfo NoAlignment = MakeOuter("Tests_Bad");
         NoAlignment.Alignment = 0;
         REFLECT_CHECK(Registry.RegisterType(NoAlignment) == ETypeRegistrationResult::Failed);
+        // The reference flag and its accessor are one fact: neither half may arrive alone.
+        FTypeInfo HalfReference = MakeOuter("Tests_Bad");
+        HalfReference.Properties[0].Reference = EPropertyReference::EngineObject;
+        REFLECT_CHECK(Registry.RegisterType(HalfReference) == ETypeRegistrationResult::Failed);
+
+        FTypeInfo StrayAccessor = MakeOuter("Tests_Bad");
+        StrayAccessor.Properties[0].ResolveReference = &ReturnNullEngineReference;
+        REFLECT_CHECK(Registry.RegisterType(StrayAccessor) == ETypeRegistrationResult::Failed);
 
         REFLECT_CHECK(Registry.GetRegisteredTypeCount() == CountWithOuter);
     }
@@ -420,6 +452,59 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Keep"));
         REFLECT_CHECK(Registry.FindType<FInner>() == nullptr);
     }
+    
+     // ---- A refused module teardown removes nothing -----------------------------
+    {
+        // Two types owned by one module. FAtomicFree has no external referrer and could be
+        // removed on its own; FAtomicPinned is held by a property of another module's type.
+        // A teardown that removes the free one and then reports failure leaves the module
+        // half unregistered while its library stays loaded, so the registry must refuse
+        // before it erases anything.
+        FTypeInfo FreeInfo;
+        FreeInfo.Name = QualifiedTypeName<FAtomicFree>();
+        FreeInfo.OwningModule = "Tests_Atomic";
+        FreeInfo.Kind = ETypeKind::Struct;
+        FreeInfo.Size = sizeof(FAtomicFree);
+        FreeInfo.Alignment = alignof(FAtomicFree);
+        FreeInfo.Operations = TTypeOperationsFor<FAtomicFree>::Make();
+        REFLECT_CHECK(Registry.RegisterType(FreeInfo) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo PinnedInfo;
+        PinnedInfo.Name = QualifiedTypeName<FAtomicPinned>();
+        PinnedInfo.OwningModule = "Tests_Atomic";
+        PinnedInfo.Kind = ETypeKind::Struct;
+        PinnedInfo.Size = sizeof(FAtomicPinned);
+        PinnedInfo.Alignment = alignof(FAtomicPinned);
+        PinnedInfo.Operations = TTypeOperationsFor<FAtomicPinned>::Make();
+        REFLECT_CHECK(Registry.RegisterType(PinnedInfo) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo PinInfo;
+        PinInfo.Name = QualifiedTypeName<FAtomicPinHolder>();
+        PinInfo.OwningModule = "Tests_AtomicPin";
+        PinInfo.Kind = ETypeKind::Struct;
+        PinInfo.Size = sizeof(FAtomicPinHolder);
+        PinInfo.Alignment = alignof(FAtomicPinHolder);
+        PinInfo.Operations = TTypeOperationsFor<FAtomicPinHolder>::Make();
+        PinInfo.Properties.Add(MakeProperty<FAtomicPinHolder, &FAtomicPinHolder::Pinned>("Pinned"));
+        REFLECT_CHECK(Registry.RegisterType(PinInfo) == ETypeRegistrationResult::Registered);
+
+        // The preflight is the strongest statement: it says the whole module can go.
+        REFLECT_CHECK(!Registry.CanUnregisterModuleTypes("Tests_Atomic"));
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Atomic") == false);
+        REFLECT_CHECK(Registry.FindType<FAtomicFree>() != nullptr);
+        REFLECT_CHECK(Registry.FindType<FAtomicPinned>() != nullptr);
+        REFLECT_CHECK(Registry.FindType<FAtomicPinned>()->Size == sizeof(FAtomicPinned));
+        REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 3);
+        
+        // Once the referring module is gone, the preflight and the commit agree.
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_AtomicPin"));
+        REFLECT_CHECK(Registry.CanUnregisterModuleTypes("Tests_Atomic"));
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Atomic"));
+        REFLECT_CHECK(Registry.FindType<FAtomicFree>() == nullptr);
+        REFLECT_CHECK(Registry.FindType<FAtomicPinned>() == nullptr);
+        REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount);
+    }
+
 
     // ---- Developer-facing registration through the macros ----------------------
     RREFLECT_TYPE_WITH_PROPERTIES(
@@ -460,11 +545,21 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         FTypeInfo LeafInfo;
         LeafInfo.Name = QualifiedTypeName<FEngineObjectRef>();
         LeafInfo.OwningModule = "Tests_Tests";
-        LeafInfo.Kind = ETypeKind::Class;
+        LeafInfo.Kind = ETypeKind::Struct;
         LeafInfo.Size = sizeof(FEngineObjectRef);
         LeafInfo.Alignment = alignof(FEngineObjectRef);
         LeafInfo.Operations = TTypeOperationsFor<FEngineObjectRef>::Make();
+        LeafInfo.Properties.Add(RREFLECT_PROPERTY_REF(ReflectionTest::FEngineObjectRef, Object, "Object"));
         REFLECT_CHECK(Registry.RegisterType(LeafInfo) == ETypeRegistrationResult::Registered);
+        
+        // The reference is a metadata fact: the property carries the flag and the accessor,
+        // and has no declared member type to resolve.
+        const FPropertyInfo* ObjectReference = Registry.FindType<FEngineObjectRef>()->FindProperty("Object");
+        REFLECT_CHECK(ObjectReference != nullptr);
+        REFLECT_CHECK(ObjectReference->Reference == EPropertyReference::EngineObject);
+        REFLECT_CHECK(ObjectReference->ResolveReference != nullptr);
+        REFLECT_CHECK(ObjectReference->Type == nullptr);
+        REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
 
         FTypeInfo VisitableInfo;
         VisitableInfo.Name = QualifiedTypeName<FVisitable>();

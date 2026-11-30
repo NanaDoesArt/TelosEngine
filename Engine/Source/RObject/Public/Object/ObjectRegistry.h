@@ -28,15 +28,18 @@ enum class EClassRegistrationResult : uint8_t
 
 // A reflected class is a reflected type that additionally carries object-runtime semantics.
 //
-// The shared value lives in FTypeInfo: the name, the owning module, the kind, the size,
-// the alignment, the value operations and the property list. What FClassInfo adds on top is
-// purely object-specific state: the base class, the factory, the default object, interfaces,
-// instance accounting and the construction-site bookkeeping.
+// The shared value lives in FTypeInfo. Object registration fills the part it knows from the
+// class declaration: the name, the owning module, the kind, the size and the alignment. It
+// leaves Operations and Properties empty, because the object runtime constructs and destroys
+// through Factory/CdoDeleter and nothing on that path needs a value-operation set; those fields
+// are filled when the same type is also registered with FReflectionRegistry. What FClassInfo
+// adds on top is purely object-specific state: the base class, the factory, the default object,
+// interfaces, instance accounting and the construction-site bookkeeping.
 //
 // The two registries remain separate for now and that is deliberate: FReflectionRegistry owns
 // FTypeInfo, FObjectRegistry owns the object-specific class state and instance tracking. A class
-// registered here is simultaneously a type that can be described by FReflectionRegistry and a
-// value that the object runtime can construct, CDO, Cast and destroy. Moving the FClassInfo
+// registered here carries the part of its type description that object registration can supply;
+// a class that also goes through the reflection helpers carries the rest. Moving the FClassInfo
 // storage itself into FReflectionRegistry is the later stage; deriving now means both views of
 // one type cannot drift apart for long, and it is what the Review's "one canonical description"
 // points at next.

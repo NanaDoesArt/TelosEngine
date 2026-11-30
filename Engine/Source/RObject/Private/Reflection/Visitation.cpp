@@ -13,6 +13,27 @@ namespace ReflectionVisitation
 
         for (const FPropertyInfo& Property : Type.Properties)
         {
+            if (Property.Reference == EPropertyReference::EngineObject)
+            {
+                // The property carries the accessor that reads the member through its real
+                // type; nothing here assumes the pointer sits at the start of the storage.
+                // A descriptor that reached the registry always has both, but a locally built
+                // one may not, so treat a missing accessor as a property that is not a
+                // reference rather than calling through null.
+                if (!Property.ResolveReference)
+                {
+                    continue;
+                }
+
+                RObject* Object = static_cast<RObject*>(Property.ResolveReference(Value));
+                if (Visitor)
+                {
+                    Visitor(Object, Property);
+                }
+                ++Visited;
+                continue;
+            }
+
             if (!Property.Type)
             {
                 // The member type is not registered (or is an array, which is not supported
@@ -33,24 +54,11 @@ namespace ReflectionVisitation
                 Address = const_cast<void*>(ConstAddress);
             }
 
-            if (MemberType.Kind == ETypeKind::Class)
+            if (MemberType.Kind == ETypeKind::Struct || MemberType.Kind == ETypeKind::Class)
             {
-                // The member value is an engine object reference: hand it to the visitor and
-                // count one visit. The visitor decides what the reference means.
-                if (Visitor)
-                {
-                    RObject* Object = *static_cast<RObject**>(Address);
-                    Visitor(Object, Property, MemberType);
-                }
-                ++Visited;
-                continue;
-            }
-
-            if (MemberType.Kind == ETypeKind::Struct)
-            {
-                // Nested value types compose: descend into the member value with its own
-                // metadata, so nested structures are walked depth-first without the caller
-                // having to know the shape by hand.
+                // Value members compose: descend into the member value with its own metadata,
+                // so nested structures are walked depth-first without the caller having to
+                // know the shape by hand.
                 Visited += VisitEngineReferences(MemberType, Address, Visitor);
             }
         }

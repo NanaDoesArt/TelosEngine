@@ -9,7 +9,11 @@ class RObject;
 // Called for every engine-object reference found while visiting a reflected type. The
 // visitor owns what a reference means: cleanup decisions, module-lifetime diagnostics, or
 // (later) a garbage collector. The metadata only reports the reference; it never interprets it.
-using FEngineReferenceVisitor = void (*)(RObject* Object, const FPropertyInfo& Property, const FTypeInfo& MemberType);
+//
+// Property describes the reference slot: its name, whether it can be written, and the source
+// tokens that named the member. There is no member type to pass: the slot's declared type is
+// a pointer, and the type of the referenced value is a runtime property of that value.
+using FEngineReferenceVisitor = void (*)(RObject* Object, const FPropertyInfo& Property);
 
 namespace ReflectionVisitation
 {
@@ -17,14 +21,19 @@ namespace ReflectionVisitation
     // them through a caller-supplied visitor.
     //
     // Value points at a value of Type (an RObject for an object type, a member value for a
-    // struct). Engine-object members (member metadata whose kind is Class) hand the pointed-to
-    // object to the visitor and count as one visit. Struct members compose: the walk descends
-    // into the member value with its own metadata, so nested structures are traversed depth-first
-    // without the caller having to know the shape by hand.
+    // struct). A reference is followed only when the property says so: its metadata is flagged
+    // EPropertyReference::EngineObject and carries the accessor that reads the member. The
+    // member's kind is not consulted for this, so a Class-kind member held by value is an
+    // ordinary value, and a reference stored in a plain struct is still followed.
     //
-    // Member types that have not been registered yet (unresolved properties) and primitive or
-    // enum members are not engine references and produce no visits. Array members are not
-    // supported yet and produce no visits; CountUnresolvedProperties() reports them.
+    // A null reference counts as one visit and is handed to the visitor as nullptr: the slot
+    // exists even when nothing is stored in it. Struct and Class members held by value compose:
+    // the walk descends into the member value with its own metadata, so nested structures are
+    // traversed depth-first without the caller having to know the shape by hand.
+    //
+    // Member types that have not been registered yet (unresolved properties), primitive and
+    // enum members, and array members (not supported yet) produce no visits;
+    // CountUnresolvedProperties() reports the unresolved ones.
     //
     // The visitor is optional, matching the optional-operation discipline of the rest of the
     // reflection layer. A null visitor makes the walk a counting-only pass.
