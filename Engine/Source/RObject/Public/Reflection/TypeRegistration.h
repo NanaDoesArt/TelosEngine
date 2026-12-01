@@ -7,6 +7,7 @@
 #include "Reflection/ReflectionRegistry.h"
 #include "Templates/TypeName.h"
 #include <initializer_list>
+#include <utility>
 
 // ==============================================================================
 // Developer-facing type registration
@@ -29,8 +30,10 @@
 //         RREFLECT_PROPERTY(FCharacterData, Health, "Health")
 //     );
 //
-// Ordinary C++ types never inherit from RObject here: they are registered as Struct,
-// and the RObject integration (FClassInfo) comes in a later stage.
+// Ordinary C++ types never inherit from RObject here: they are registered as Struct.
+// An RObject subclass reaches this same machinery through its RCLASS registrar, which
+// contributes the type as ETypeKind::Class and then registers the object-runtime record
+// that points at the resulting FTypeInfo. There is no second type description.
 //
 // The property macros take the owner type, a pointer to one of its members, and the
 // consumer-facing property name. The member pointer is the source of truth for the type
@@ -58,7 +61,8 @@
 #define RREFLECT_TYPE(T, ModuleName) \
     RegisterReflectedType<T>(FString(ModuleName), ETypeKind::Struct, #T)
 
-// Registers T with an explicit kind, e.g. ETypeKind::Class once RObject integration lands.
+// Registers T with an explicit kind. ETypeKind::Class is normally contributed by an RCLASS
+// registrar; this macro is the direct path when a caller already has a type-level descriptor.
 #define RREFLECT_TYPE_WITH_KIND(T, ModuleName, Kind) \
     RegisterReflectedType<T>(FString(ModuleName), Kind, #T)
 
@@ -152,8 +156,14 @@ FPropertyInfo MakeEngineReference(const char* PropertyName, const char* SourceOw
 // descriptor (including the property list) before storing it; a descriptor that fails
 // validation never reaches the table.
 //
+// A Class type gets no value operations on purpose. Its instances are objects with an
+// owner and a registry-issued identity, so constructing one through FTypeOperations would
+// bypass FObjectRegistry. The object runtime constructs through its factory instead.
+//
 // SourceTypeName is the exact type token written by the registration macro, kept for code
 // generation. It is provenance, not identity: Name is what the registry looks types up by.
+// An RCLASS registration passes null: the declaration the generator would have to re-emit
+// is RCLASS, not a generic type-registration macro, and inventing one is worse than refusing.
 template <typename T, typename... TProperties>
 ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKind Kind, const char* SourceTypeName, TProperties... Properties)
 {
@@ -164,8 +174,11 @@ ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKi
     Info.Kind = Kind;
     Info.Size = sizeof(T);
     Info.Alignment = alignof(T);
-    Info.Operations = TTypeOperationsFor<T>::Make();
+    if (Kind != ETypeKind::Class)
+    {
+        Info.Operations = TTypeOperationsFor<T>::Make();
+    }
     Info.Properties = TArray<FPropertyInfo>(std::initializer_list<FPropertyInfo>{ Properties... });
 
-    return FReflectionRegistry::Get().RegisterType(Info);
+    return FReflectionRegistry::Get().RegisterType(std::move(Info));
 }

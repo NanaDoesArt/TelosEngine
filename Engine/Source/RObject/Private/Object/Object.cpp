@@ -212,7 +212,7 @@ void AddClassInterface(
             LogCore,
             Error,
             "[ObjectRegistry] Ignoring an invalid interface registration on '{}'.",
-            Info.Name.CStr()
+            Info.GetName().CStr()
         );
         return;
     }
@@ -234,13 +234,11 @@ void AddClassInterface(
 }
 
 EClassRegistrationResult FObjectRegistry::RegisterClass(
-    const FString& Name,
+    const FTypeInfo& TypeInfo,
     const FString& SuperName,
     const FString& ModuleName,
     TFunction<RObject*()> Factory,
     TFunction<void(RObject*)> CdoDeleter,
-    uint32_t ClassSize,
-    uint32_t ClassAlignment,
     void (*AttachInterfaces)(FClassInfo&))
 {
     CheckGameThread("RegisterClass");
@@ -256,7 +254,23 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
             LogCore,
             Error,
             "[ObjectRegistry] Cannot register '{}': factory is empty.",
-            Name.CStr()
+            TypeInfo.Name.CStr()
+        );
+        return EClassRegistrationResult::Failed;
+    }
+
+    // FClassInfo stores a pointer, so the descriptor the caller handed us must be the one the
+    // reflection registry owns and keeps alive. A local FTypeInfo (or a copy) would dangle the
+    // moment this call returns, taking every GetName()/GetSize()/property lookup with it.
+    FReflectionRegistry& Reflection = FReflectionRegistry::Get();
+    const FTypeInfo* RegisteredType = Reflection.FindType(TypeInfo.Name);
+    if (RegisteredType != &TypeInfo || TypeInfo.Kind != ETypeKind::Class)
+    {
+        VENGINE_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Cannot register '{}': the descriptor is not the registered Class type owned by FReflectionRegistry.",
+            TypeInfo.Name.CStr()
         );
         return EClassRegistrationResult::Failed;
     }
@@ -265,38 +279,16 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     // class legitimately arrives more than once. The first registrant owns it, and the first
     // registrant is always the declaring module: including a header requires depending on the
     // module that owns it, and dependencies boot first.
-    if (const FClassInfo* Existing = Classes.Find(Name))
+    if (const FClassInfo* Existing = Classes.Find(TypeInfo.Name))
     {
         if (Existing->SuperClassName == SuperName)
         {
-            // Same name, same base, different layout: two modules compiled different
-            // definitions of one class (stale headers, or an ODR violation). Using the
-            // first definition's metadata for objects built with the second is a heap
-            // corruption waiting to happen, so refuse the registration instead.
-            if (Existing->ClassSize != ClassSize || Existing->ClassAlignment != ClassAlignment)
-            {
-                VENGINE_LOG(
-                    LogCore,
-                    Error,
-                    "[ObjectRegistry] Layout mismatch for '{}': module '{}' registered sizeof={} align={}, "
-                    "module '{}' compiled sizeof={} align={}. Rebuild every module against the same headers.",
-                    Name.CStr(),
-                    Existing->OwningModule.CStr(),
-                    Existing->ClassSize,
-                    Existing->ClassAlignment,
-                    ModuleName.CStr(),
-                    ClassSize,
-                    ClassAlignment
-                );
-                return EClassRegistrationResult::Failed;
-            }
-
             VENGINE_LOG(
                 LogCore,
                 Verbose,
                 "[ObjectRegistry] '{}' already registered by '{}'; ignoring duplicate registration from '{}'.",
-                Name.CStr(),
-                Existing->OwningModule.CStr(),
+                TypeInfo.Name.CStr(),
+                Existing->GetOwningModule().CStr(),
                 ModuleName.CStr()
             );
 
@@ -308,8 +300,8 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
             LogCore,
             Error,
             "[ObjectRegistry] Class name collision for '{}': module '{}' registered it with base '{}', module '{}' tried to register it with base '{}'.",
-            Name.CStr(),
-            Existing->OwningModule.CStr(),
+            TypeInfo.Name.CStr(),
+            Existing->GetOwningModule().CStr(),
             Existing->SuperClassName.IsEmpty() ? "None" : Existing->SuperClassName.CStr(),
             ModuleName.CStr(),
             SuperName.IsEmpty() ? "None" : SuperName.CStr()
@@ -317,29 +309,33 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         return EClassRegistrationResult::Failed;
     }
 
+    // The declaring module owns both facts. A new runtime record may not point at a type that
+    // belongs to a different module: unloading that module would erase the type while this class
+    // still names it.
+    if (TypeInfo.OwningModule != ModuleName)
+    {
+        VENGINE_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Cannot register '{}' for module '{}': its type is owned by '{}'. "
+            "A class and its type must have the same owner.",
+            TypeInfo.Name.CStr(),
+            ModuleName.CStr(),
+            TypeInfo.OwningModule.CStr()
+        );
+        return EClassRegistrationResult::Failed;
+    }
+
     FClassInfo NewClass;
-    NewClass.Name = Name;
+    NewClass.TypeInfo = &TypeInfo;
     NewClass.SuperClassName = SuperName;
-    NewClass.OwningModule = ModuleName;
     NewClass.Factory = std::move(Factory);
     NewClass.CdoDeleter = std::move(CdoDeleter);
-    NewClass.ClassSize = ClassSize;
-    NewClass.ClassAlignment = ClassAlignment;
-    
-    // Populate the FTypeInfo half that class registration can know. These are the same facts
-    // the layout fingerprint above is built from, so the type description and the object
-    // metadata agree instead of the inherited fields staying at their defaults. Operations and
-    // Properties are left empty on purpose: the object runtime constructs and destroys through
-    // Factory/CdoDeleter, and a class only gains value operations and reflected properties when
-    // it is also registered with FReflectionRegistry.
-    NewClass.Kind = ETypeKind::Class;
-    NewClass.Size = ClassSize;
-    NewClass.Alignment = ClassAlignment;
 
-    Classes.Add(Name, eastl::move(NewClass));
+    Classes.Add(TypeInfo.Name, eastl::move(NewClass));
     ResolveSuperClasses();
 
-    FClassInfo* ClassInfo = Classes.Find(Name);
+    FClassInfo* ClassInfo = Classes.Find(TypeInfo.Name);
 
     FCdoBuildContext Context;
     Context.OwnerClass = ClassInfo;
@@ -367,7 +363,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         // C++ already destroyed the half-built CDO together with everything parented to it.
         // Objects it created WITHOUT parenting to it are still alive: destroy them before dropping the class metadata.
         DestroyUnownedDefaultSubobjects(Context, nullptr);
-        Classes.Remove(Name);
+        Classes.Remove(TypeInfo.Name);
         ResolveSuperClasses();
         throw;
     }
@@ -381,10 +377,10 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
             LogCore,
             Error,
             "[ObjectRegistry] Registration of '{}' rejected: its default object constructor created objects that are not owned by the default object.",
-            Name.CStr()
+            TypeInfo.Name.CStr()
         );
         DestroyClassDefaultObject(*ClassInfo);
-        Classes.Remove(Name);
+        Classes.Remove(TypeInfo.Name);
         ResolveSuperClasses();
         return EClassRegistrationResult::Failed;
     }
@@ -396,7 +392,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
             Error,
             "[ObjectRegistry] '{}' (module '{}') declares base class '{}', which is not registered. "
             "The base module must boot first; check the module dependency.",
-            Name.CStr(),
+            TypeInfo.Name.CStr(),
             ModuleName.CStr(),
             SuperName.CStr()
         );
@@ -406,7 +402,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         LogCore,
         Info,
         "[ObjectRegistry] Registered: {} (Super: {}, Module: {})",
-        Name.CStr(),
+        TypeInfo.Name.CStr(),
         SuperName.IsEmpty() ? "None" : SuperName.CStr(),
         ModuleName.CStr()
     );
@@ -427,7 +423,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
     // Header-defined classes are registered by the declaring module. Every other module has its
     // own ignored copy of the registrar, and must not remove metadata that is not theirs: that
     // would delete the class out from under the module that still uses it.
-    if (ClassInfo->OwningModule != ModuleName)
+    if (ClassInfo->GetOwningModule() != ModuleName)
     {
         return true;
     }
@@ -450,8 +446,8 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
                 Warning,
                 "[ObjectRegistry] Delaying unregistration of '{}': subclass '{}' (module '{}') is still registered.",
                 Name.CStr(),
-                Other.Name.CStr(),
-                Other.OwningModule.CStr()
+                Other.GetName().CStr(),
+                Other.GetOwningModule().CStr()
             );
             return false;
         }
@@ -499,7 +495,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
                 continue;
             }
 
-            if (Record.OwnerClass->OwningModule == ClassInfo->OwningModule)
+            if (Record.OwnerClass->GetOwningModule() == ClassInfo->GetOwningModule())
             {
                 if (std::find(SameModuleOwners.begin(), SameModuleOwners.end(), Record.OwnerClass) == SameModuleOwners.end())
                 {
@@ -520,8 +516,8 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
             Fatal,
             "[ObjectRegistry] Cannot unregister '{}': the default object of '{}' (module '{}') still owns {} object(s) of this class. Unload that module first.",
             Name.CStr(),
-            ForeignOwner->Name.CStr(),
-            ForeignOwner->OwningModule.CStr(),
+            ForeignOwner->GetName().CStr(),
+            ForeignOwner->GetOwningModule().CStr(),
             ClassInfo->DefaultSubobjectCount
         );
         return false;
@@ -555,6 +551,120 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
     ResolveSuperClasses();
     VENGINE_LOG(LogCore, Info, "[ObjectRegistry] Unregistered: {}", Name.CStr());
     return true;
+}
+
+bool FObjectRegistry::CanUnregisterModuleClasses(const FString& ModuleName) const
+{
+    CheckGameThread("CanUnregisterModuleClasses");
+
+    for (const auto& Pair : Classes)
+    {
+        const FClassInfo& ClassInfo = Pair.second;
+        if (ClassInfo.GetOwningModule() != ModuleName)
+        {
+            continue;
+        }
+
+        // A subclass in another module stores this FClassInfo* in SuperClass. Removing the base
+        // would leave that subclass pointing at freed metadata while its code stays loaded.
+        // A subclass in this module is leaving in the same pass, so it only delays the base.
+        for (const auto& OtherPair : Classes)
+        {
+            const FClassInfo& Other = OtherPair.second;
+            if (Other.SuperClass == &ClassInfo && Other.GetOwningModule() != ModuleName)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Warning,
+                    "[ObjectRegistry] Class '{}' of module '{}' cannot be unregistered: subclass '{}' (module '{}') is still registered.",
+                    ClassInfo.GetName().CStr(),
+                    ModuleName.CStr(),
+                    Other.GetName().CStr(),
+                    Other.GetOwningModule().CStr()
+                );
+                return false;
+            }
+        }
+
+        // Default subobjects of this class that sit inside another module's default object keep
+        // this class's code alive. Those owned by this module's own default objects are destroyed
+        // by UnregisterClass() itself.
+        if (ClassInfo.DefaultSubobjectCount != 0)
+        {
+            for (const auto& RecordPair : LiveInstances)
+            {
+                const FLiveInstanceRecord& Record = RecordPair.second;
+                if (Record.Kind != EInstanceKind::DefaultSubobject ||
+                    Record.ClassInfo != &ClassInfo ||
+                    !Record.OwnerClass)
+                {
+                    continue;
+                }
+
+                if (Record.OwnerClass->GetOwningModule() != ModuleName)
+                {
+                    VENGINE_LOG(
+                        LogCore,
+                        Warning,
+                        "[ObjectRegistry] Class '{}' of module '{}' cannot be unregistered: the default object of '{}' (module '{}') still owns {} object(s) of this class.",
+                        ClassInfo.GetName().CStr(),
+                        ModuleName.CStr(),
+                        Record.OwnerClass->GetName().CStr(),
+                        Record.OwnerClass->GetOwningModule().CStr(),
+                        ClassInfo.DefaultSubobjectCount
+                    );
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+bool FObjectRegistry::UnregisterModuleClasses(const FString& ModuleName)
+{
+    CheckGameThread("UnregisterModuleClasses");
+
+    // Registration order inside one module is not guaranteed, so a base may be seen before its
+    // subclass. Retry until a pass makes no progress, exactly like FModuleClassRegistry::UnregisterAll().
+    // Anything still blocked then belongs to another loaded module.
+    while (true)
+    {
+        TArray<FString> Pending;
+        for (const auto& Pair : Classes)
+        {
+            if (Pair.second.GetOwningModule() == ModuleName)
+            {
+                Pending.Add(Pair.first);
+            }
+        }
+
+        if (Pending.IsEmpty())
+        {
+            return true;
+        }
+
+        bool bProgress = false;
+        for (const FString& Name : Pending)
+        {
+            if (!Classes.Find(Name))
+            {
+                bProgress = true;   // removed by an earlier entry in this pass
+                continue;
+            }
+
+            if (UnregisterClass(Name, ModuleName))
+            {
+                bProgress = true;
+            }
+        }
+
+        if (!bProgress)
+        {
+            return false;
+        }
+    }
 }
 
 void FObjectRegistry::DestroyClassDefaultObject(FClassInfo& Info)
@@ -610,8 +720,8 @@ int32_t FObjectRegistry::DestroyUnownedDefaultSubobjects(FCdoBuildContext& Conte
             LogCore,
             Error,
             "[ObjectRegistry] '{}' was created while constructing the default object of '{}' but is not owned by it. Destroying it.",
-            Record->ClassInfo->Name.CStr(),
-            Context.OwnerClass->Name.CStr()
+            Record->ClassInfo->GetName().CStr(),
+            Context.OwnerClass->GetName().CStr()
         );
         delete Object; // ~RObject unregisters it
         ++Destroyed;
@@ -637,8 +747,8 @@ RObject* FObjectRegistry::ConstructInternal(FClassInfo* Info, RObject* InOuter)
             LogCore,
             Error,
             "[ObjectRegistry] The default object constructor of '{}' tried to create another '{}'. This would recurse endlessly.",
-            Info->Name.CStr(),
-            Info->Name.CStr()
+            Info->GetName().CStr(),
+            Info->GetName().CStr()
         );
         return nullptr;
     }
@@ -700,7 +810,7 @@ RObject* FObjectRegistry::ConstructObjectOfType(const FString& Name, RObject* In
             Error,
             "[ObjectRegistry] Type mismatch: requested '{}' is not a child of '{}'.",
             Name.CStr(),
-            RequiredBaseClass->Name.CStr()
+            RequiredBaseClass->GetName().CStr()
         );
         return nullptr;
     }
@@ -755,7 +865,7 @@ bool FObjectRegistry::HasLiveInstancesForModule(const FString& ModuleName, int32
     bool bHasDefaultSubobjects = false;
     for (const auto& Pair : Classes)
     {
-        if (Pair.second.OwningModule == ModuleName)
+        if (Pair.second.GetOwningModule() == ModuleName)
         {
             Total += Pair.second.LiveInstanceCount;
             bHasDefaultSubobjects = bHasDefaultSubobjects || Pair.second.DefaultSubobjectCount != 0;
@@ -769,8 +879,8 @@ bool FObjectRegistry::HasLiveInstancesForModule(const FString& ModuleName, int32
         {
             const FLiveInstanceRecord& Record = Pair.second;
             if (Record.Kind == EInstanceKind::DefaultSubobject
-                && Record.ClassInfo && Record.ClassInfo->OwningModule == ModuleName
-                && (!Record.OwnerClass || Record.OwnerClass->OwningModule != ModuleName))
+                && Record.ClassInfo && Record.ClassInfo->GetOwningModule() == ModuleName
+                && (!Record.OwnerClass || Record.OwnerClass->GetOwningModule() != ModuleName))
             {
                 ++Total;
             }
@@ -882,7 +992,7 @@ void FObjectRegistry::UnregisterInstance(uint64_t UniqueID)
                 LogCore,
                 Fatal,
                 "[ObjectRegistry] Corrupted live instance accounting for '{}': count is already {}.",
-                Record->ClassInfo->Name.CStr(),
+                Record->ClassInfo->GetName().CStr(),
                 *Counter
             );
         }
@@ -1172,7 +1282,7 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
             Error,
             "[ObjectRegistry] Leaked object at {}: '{}' (ID: {}, outer: '{}/{}'). Nothing owns it, so it lives until process exit.",
             Phase,
-            Record.ClassInfo ? Record.ClassInfo->Name.CStr() : "<unknown>",
+            Record.ClassInfo ? Record.ClassInfo->GetName().CStr() : "<unknown>",
             Pair.first,
             Outer ? Outer->GetClassName() : "None",
             Outer ? Outer->GetUniqueID() : 0
@@ -1285,7 +1395,24 @@ void RObject::AddChild(RObject* Child)
 
 void RObject::RemoveChild(RObject* Child)
 {
-    OwnedChildren.Remove(Child);
+    if (!Child)
+    {
+        return;
+    }
+
+    // Search from the back on purpose. DestroyChildren() always deletes the last child, and
+    // ~RObject() calls RemoveChild() on itself while it is still the last element, so the common
+    // teardown path finds its entry on the first comparison. A front-to-back scan made destroying
+    // N children O(N^2). Removing from the middle shifts only the tail and keeps the surviving
+    // siblings in order, so destruction order stays deterministic.
+    for (int32_t Index = OwnedChildren.Num() - 1; Index >= 0; --Index)
+    {
+        if (OwnedChildren[Index] == Child)
+        {
+            OwnedChildren.RemoveAt(Index);
+            return;
+        }
+    }
 }
 
 void RObject::DestroyChildren()

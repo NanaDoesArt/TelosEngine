@@ -89,16 +89,21 @@ namespace
             FObjectRegistry& Registry = FObjectRegistry::Get();
             FReflectionRegistry& Reflection = FReflectionRegistry::Get();
 
-            // Teardown is atomic: refuse before touching anything. Reflection is checked
-            // first because releasing the object scope destroys the module's own objects and
-            // cannot be undone, so a module that reflection will refuse must keep its objects
-            // as well. UnregisterModuleTypes() removes all of the module's types or none, so
-            // this preflight and the commit below cannot disagree.
+            // Teardown is atomic: refuse before touching anything. Both preflights are
+            // non-mutating, and releasing the object scope destroys the module's own objects
+            // and cannot be undone, so a module that either registry will refuse must keep its
+            // objects as well. UnregisterModuleTypes() removes all of the module's types or
+            // none, and CanUnregisterModuleClasses() mirrors what UnregisterModuleClasses()
+            // will do, so these preflights and the commit below cannot disagree.
             if (!Reflection.CanUnregisterModuleTypes(ModuleName))
             {
                 return false;
             }
 
+            if (!Registry.CanUnregisterModuleClasses(ModuleName))
+            {
+                return false;
+            }
 
             // Destroys the module's lifetime scope and refuses the unload if objects of this
             // module's classes survive in another module's scope.
@@ -106,7 +111,23 @@ namespace
             {
                 return false;
             }
-            
+
+            // FClassInfo points into reflection-owned FTypeInfo, so the runtime records must be
+            // gone before the type metadata they point at is erased. This is the reverse of the
+            // registration order in TObjectRegistrar.
+            if (!Registry.UnregisterModuleClasses(ModuleName))
+            {
+                // Unreachable while the preflight above passes. Kept as a hard stop rather than
+                // dropping class records after their types have already been removed.
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ObjectRuntime] Class teardown of '{}' failed after a successful preflight.",
+                    ModuleName.CStr()
+                );
+                return false;
+            }
+
             if (!Reflection.UnregisterModuleTypes(ModuleName))
             {
                 // Unreachable while the preflight above passes: releasing objects registers

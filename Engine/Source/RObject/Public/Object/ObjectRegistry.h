@@ -1,11 +1,15 @@
 ﻿#pragma once
 #include "RObjectAPI.h"
+#include "Logging/Log.h"
 #include "Object/Interface.h"
 #include "Reflection/TypeInfo.h"
+#include "Reflection/TypeRegistration.h"
 #include "Containers/String.h"
 #include "Containers/Map.h"
 #include "Containers/Array.h"
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
 
 #include "Templates/Function.h"
@@ -26,38 +30,31 @@ enum class EClassRegistrationResult : uint8_t
     Failed
 };
 
-// A reflected class is a reflected type that additionally carries object-runtime semantics.
+// An RObject class is a reflected type that additionally carries object-runtime semantics.
 //
-// The shared value lives in FTypeInfo. Object registration fills the part it knows from the
-// class declaration: the name, the owning module, the kind, the size and the alignment. It
-// leaves Operations and Properties empty, because the object runtime constructs and destroys
-// through Factory/CdoDeleter and nothing on that path needs a value-operation set; those fields
-// are filled when the same type is also registered with FReflectionRegistry. What FClassInfo
-// adds on top is purely object-specific state: the base class, the factory, the default object,
-// interfaces, instance accounting and the construction-site bookkeeping.
+// There is one description of the type, and FReflectionRegistry owns it. FClassInfo stores a
+// pointer to that FTypeInfo and adds only the facts the object runtime owns: the base class,
+// the factory, the default object, interfaces, instance accounting and the construction-site
+// bookkeeping. Name, OwningModule, Kind, Size, Alignment, Properties and Operations are read
+// through TypeInfo; none of them is copied here.
 //
-// The two registries remain separate for now and that is deliberate: FReflectionRegistry owns
-// FTypeInfo, FObjectRegistry owns the object-specific class state and instance tracking. A class
-// registered here carries the part of its type description that object registration can supply;
-// a class that also goes through the reflection helpers carries the rest. Moving the FClassInfo
-// storage itself into FReflectionRegistry is the later stage; deriving now means both views of
-// one type cannot drift apart for long, and it is what the Review's "one canonical description"
-// points at next.
-struct FClassInfo : FTypeInfo
+// The dependency is one-directional: the object system knows reflection, reflection knows
+// nothing about objects. TObjectRegistrar is the meeting point: it contributes the class to
+// FReflectionRegistry first, then registers the runtime record that points at the result.
+// Keeping the FTypeInfo pointer instead of a copy is what makes the two views incapable of
+// drifting apart: there is only one view.
+struct FClassInfo
 {
+    // Registry-owned, immutable while the class is registered, and never null for a class
+    // that FObjectRegistry accepted. The type outlives the class record because module
+    // teardown removes object classes before it unregisters the module's types.
+    const FTypeInfo* TypeInfo = nullptr;
+
     FString SuperClassName;
     const FClassInfo* SuperClass = nullptr;
     RObject* ClassDefaultObject = nullptr;
     TFunction<RObject*()> Factory;
     TFunction<void(RObject*)> CdoDeleter;
-
-    // Compiler-computed layout of the class, captured by the translation unit that
-    // registered it. Every later registration of the same name compares against these:
-    // two modules that compiled different definitions of one class (stale headers, an ODR
-    // violation) disagree here, and the duplicate is rejected loudly instead of silently
-    // using the first module's definition for both.
-    uint32_t ClassSize = 0;
-    uint32_t ClassAlignment = 0;
 
     // Interfaces the class declared with RIMPLEMENTS(). Empty for most classes.
     // Appended exactly once, before the default object is constructed.
@@ -70,6 +67,38 @@ struct FClassInfo : FTypeInfo
     // Objects of this class created while some class's default object (CDO) was being constructed.
     // They are owned by that CDO and are destroyed with it. Until then they keep this class alive.
     int32_t DefaultSubobjectCount = 0;
+
+    const FTypeInfo* GetTypeInfo() const { return TypeInfo; }
+    const FString& GetName() const { return TypeInfo->Name; }
+    const FString& GetOwningModule() const { return TypeInfo->OwningModule; }
+    std::size_t GetSize() const { return TypeInfo->Size; }
+    std::size_t GetAlignment() const { return TypeInfo->Alignment; }
+    ETypeKind GetKind() const { return TypeInfo->Kind; }
+    const TArray<FPropertyInfo>& GetProperties() const { return TypeInfo->Properties; }
+
+    // Finds a property on this class or any ancestor. The type metadata holds only the
+    // properties declared by that one class, so the super-class walk is what makes an
+    // inherited reflected member visible on a subclass. The returned pointer is valid as
+    // long as the owning class's type metadata is registered.
+    const FPropertyInfo* FindProperty(const char* PropertyName) const
+    {
+        if (!PropertyName)
+        {
+            return nullptr;
+        }
+
+        for (const FClassInfo* Current = this; Current; Current = Current->SuperClass)
+        {
+            if (Current->TypeInfo)
+            {
+                if (const FPropertyInfo* Found = Current->TypeInfo->FindProperty(PropertyName))
+                {
+                    return Found;
+                }
+            }
+        }
+        return nullptr;
+    }
 
     bool IsChildOf(const FClassInfo* Other) const
     {
@@ -117,11 +146,10 @@ struct FClassInfo : FTypeInfo
 
 // Appends one interface to a class's list, ignoring a duplicate name (interface diamonds).
 //
-// Defined in the Object module on purpose. The name is stored in an FString, and the buffer
-// must be allocated and freed by the same module. If this were inline, the FString would be
-// built in the module that registers the class and freed in Object when the class is removed,
-// which is two different allocators. Here the FString is built and freed by Object in both
-// cases.
+// Defined in the Object module rather than inline so class metadata is mutated only inside the
+// module that owns it and the attachment logic is not compiled into every module that includes
+// this header. (IMPLEMENT_MODULE already routes every module's allocations through FMemory, so
+// the FString is not crossing an allocator boundary either way.)
 RObject_API void AddClassInterface(FClassInfo& Info, const char* InterfaceName, void* (*GetAddress)(RObject*));
 
 namespace InterfaceRegistrationDetail
@@ -207,6 +235,15 @@ public:
     // elsewhere. The module's library must remain loaded if any survive.
     bool ReleaseModuleObjects(const FString& ModuleName);
 
+    // Low-level runtime registration. TypeInfo must be the descriptor FReflectionRegistry
+    // already owns for this class, and its Kind must be Class; the template below is the only
+    // production caller and guarantees both. A class stores that pointer, never a copy.
+    //
+    // For a NEW runtime record, TypeInfo->OwningModule must equal ModuleName. Class and type
+    // ownership are then the same fact: when the declaring module unloads, the runtime record
+    // is removed first and the type it points at is removed second. A class registered by one
+    // module against another module's type would outlive its own pointer.
+    //
     // The first module to register a class owns it, and the first module to register is always
     // the one that declares the class: including a header requires depending on the module that
     // owns it, and dependencies boot first.
@@ -220,17 +257,16 @@ public:
     // is constructed, so a default object constructor can Cast<Interface>(this) like any other
     // object. It is null for classes that declare no interfaces.
     //
-    // Returns Failed only for a rejected registration (empty factory, a name collision, or a
-    // layout mismatch between two modules that compiled the class differently).
-    // Rethrows if the default object constructor throws, after rolling back.
+    // Returns Failed only for a rejected registration: an empty factory, a name collision, a
+    // descriptor that is not the registry-owned Class type, or a type owned by a different
+    // module. Layout disagreement is caught earlier, by FReflectionRegistry::RegisterType(),
+    // which owns layout. Rethrows if the default object constructor throws, after rolling back.
     EClassRegistrationResult RegisterClass(
-        const FString& Name,
+        const FTypeInfo& TypeInfo,
         const FString& SuperName,
         const FString& ModuleName,
         TFunction<RObject*()> Factory,
         TFunction<void(RObject*)> CdoDeleter,
-        uint32_t ClassSize,
-        uint32_t ClassAlignment,
         void (*AttachInterfaces)(FClassInfo&) = nullptr
     );
 
@@ -244,11 +280,71 @@ public:
     // module is gone.
     bool UnregisterClass(const FString& Name, const FString& ModuleName);
 
+    // True when UnregisterModuleClasses(ModuleName) would remove every class the module owns
+    // and return true. Never mutates anything. Checks the pins that ReleaseModuleObjects()
+    // cannot clear: a subclass in another module, or a default subobject sitting inside another
+    // module's default object. Ordinary instances are not checked here because
+    // ReleaseModuleObjects() is responsible for destroying the module's own scope and reports
+    // survivors in foreign scopes.
+    bool CanUnregisterModuleClasses(const FString& ModuleName) const;
+
+    // Removes every class this module owns, retrying across base/subclass pairs the same way
+    // FModuleClassRegistry::UnregisterAll() does. Called by the object runtime after
+    // ReleaseModuleObjects() and before reflection unregisters the module's types: FClassInfo
+    // points into FTypeInfo, so the runtime records have to disappear first. Returns false when
+    // a class is pinned by another loaded module.
+    bool UnregisterModuleClasses(const FString& ModuleName);
+
     // ModuleName is required on purpose: ownership decides which module may unregister the
     // class, and a default like "Unknown" would make that decision wrong.
+    //
+    // This is the RObject integration point. It contributes TClass to the generic reflection
+    // registry as ETypeKind::Class through the same registration machinery ordinary structs use,
+    // then registers the object-runtime record that points at the resulting FTypeInfo. The type
+    // is removed again if the runtime registration fails, unless it already belonged to another
+    // module's copy of the same header.
     template <typename TClass>
     EClassRegistrationResult RegisterClass(const FString& ModuleName)
     {
+        // RCLASS derives StaticClassName() from the same token reflection uses as the type's
+        // compiler-derived name. A hand-written registrar that reports a different name would
+        // register a type under one key and an object class under another, or impersonate a
+        // class that already exists. Reject it before either registry changes.
+        if (std::strcmp(TClass::StaticClassName(), QualifiedTypeName<TClass>()) != 0)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ObjectRegistry] Refusing to register '{}': its StaticClassName() is '{}'. "
+                "RCLASS derives both from the same token; a hand-written registrar must not rename the class.",
+                QualifiedTypeName<TClass>(),
+                TClass::StaticClassName()
+            );
+            return EClassRegistrationResult::Failed;
+        }
+
+        // Delegate the description to the existing generic path. No source token: the
+        // declaration to re-emit is RCLASS, not RREFLECT_TYPE_WITH_KIND.
+        const ETypeRegistrationResult TypeResult =
+            RegisterReflectedType<TClass>(ModuleName, ETypeKind::Class, nullptr);
+
+        if (TypeResult == ETypeRegistrationResult::Failed)
+        {
+            return EClassRegistrationResult::Failed;
+        }
+
+        const FTypeInfo* TypeInfo = FReflectionRegistry::Get().FindType<TClass>();
+        if (!TypeInfo)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ObjectRegistry] Registered the type of '{}' but could not find it back.",
+                QualifiedTypeName<TClass>()
+            );
+            return EClassRegistrationResult::Failed;
+        }
+
         FString SuperName = "";
         if constexpr (!std::is_same_v<TClass, RObject>)
         {
@@ -261,16 +357,36 @@ public:
             AttachInterfaces = &InterfaceRegistrationDetail::TAttachClassInterfaces<TClass>;
         }
 
-        return RegisterClass(
-            TClass::StaticClassName(),
-            SuperName,
-            ModuleName,
-            []() -> RObject* { return new TClass(); },
-            [](RObject* Ptr) { delete static_cast<TClass*>(Ptr); },
-            static_cast<uint32_t>(sizeof(TClass)),
-            static_cast<uint32_t>(alignof(TClass)),
-            AttachInterfaces
-        );
+        EClassRegistrationResult Result = EClassRegistrationResult::Failed;
+        try
+        {
+            Result = RegisterClass(
+                *TypeInfo,
+                SuperName,
+                ModuleName,
+                []() -> RObject* { return new TClass(); },
+                [](RObject* Ptr) { delete static_cast<TClass*>(Ptr); },
+                AttachInterfaces
+            );
+        }
+        catch (...)
+        {
+            if (TypeResult == ETypeRegistrationResult::Registered)
+            {
+                FReflectionRegistry::Get().UnregisterType<TClass>(ModuleName);
+            }
+            throw;
+        }
+
+        // A failed runtime registration must not leave type metadata this call created. A
+        // duplicate type belongs to the first registering module and has to stay.
+        if (Result == EClassRegistrationResult::Failed &&
+            TypeResult == ETypeRegistrationResult::Registered)
+        {
+            FReflectionRegistry::Get().UnregisterType<TClass>(ModuleName);
+        }
+
+        return Result;
     }
 
     template <typename TClass>
@@ -380,6 +496,12 @@ private:
     // block a module from unloading and never appear in leak audits.
     static constexpr const char* BootstrapModuleName = "VEngine.Bootstrap";
 
+    // FClassInfo* is handed out and cached in several places: FClassInfo::SuperClass, the
+    // FClassInfo* stored on every live object, and FLiveInstanceRecord::ClassInfo. Those pointers
+    // point *into this map*, so the container must keep element addresses stable when another
+    // class is inserted or erased. eastl::unordered_map is node-based and does exactly that.
+    // Swapping in a flat container (vector-based hash map, sorted array) would silently dangle
+    // every one of those pointers, so update the caches above in the same change if you ever do.
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
     TMap<FString, RObject*> ModuleScopes;

@@ -60,7 +60,7 @@ public:
             std::abort();
         }
 
-        if (PrefixInfo->OwningModule != ModuleName)
+        if (PrefixInfo->GetOwningModule() != ModuleName)
         {
             VENGINE_LOG(
                 LogCore,

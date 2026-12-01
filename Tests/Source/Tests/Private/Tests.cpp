@@ -9,6 +9,7 @@
 #include <cstring>
 #include "InterfaceTest.h"
 #include "ReflectionTests.h"
+#include "Reflection/ReflectionRegistry.h"
 
 namespace
 {
@@ -297,20 +298,26 @@ public:
 
             const FClassInfo* RobjectClass = Registry.FindClass("RObject");
             VerifyCheck(
-                RobjectClass != nullptr && RobjectClass->OwningModule != "Tests_Tests",
+                RobjectClass != nullptr && RobjectClass->GetOwningModule() != "Tests_Tests",
                 "DuplicateDidNotTakeOwnership",
                 "The original owner of 'RObject' kept ownership."
             );
 
             // Same name, different base class: two different classes fighting over one name.
+            // The reflected type already exists; only the object-runtime record collides.
+            const FClassInfo* LeafInfo = Registry.FindClass(FTestLeafEntity::StaticClassName());
+            VerifyCheck(
+                LeafInfo != nullptr && LeafInfo->GetTypeInfo() != nullptr,
+                "CollisionClassHasReflectedType",
+                "The registered class reports the reflected type it was built from."
+            );
+
             const EClassRegistrationResult CollisionResult = Registry.RegisterClass(
-                "FTestLeafEntity",
+                *LeafInfo->GetTypeInfo(),
                 "FObjectScope",
                 "Tests_Tests",
                 &FTestLeafEntity::MakeInstance,
-                &FTestLeafEntity::DeleteInstance,
-                static_cast<uint32_t>(sizeof(FTestLeafEntity)),
-                static_cast<uint32_t>(alignof(FTestLeafEntity))
+                &FTestLeafEntity::DeleteInstance
             );
 
             VerifyCheck(
@@ -629,40 +636,50 @@ public:
         {
             const FClassInfo* Vehicle = Registry.FindClass(FTestVehicle::StaticClassName());
             VerifyCheck(
-                Vehicle != nullptr && Vehicle->ClassSize != 0 && Vehicle->ClassAlignment != 0,
+                Vehicle != nullptr && Vehicle->GetSize() != 0 && Vehicle->GetAlignment() != 0,
                 "LayoutFingerprintRecorded",
-                "The registering translation unit's sizeof/alignof were stored with the class."
+                "The class reports the compiler's sizeof/alignof through its reflected type."
             );
 
-            const EClassRegistrationResult Mismatch = Registry.RegisterClass(
-                FTestVehicle::StaticClassName(),
+            // Layout disagreement is rejected by the registry that owns layout. Two modules that
+            // compiled one class differently never produce a second live descriptor.
+            FReflectionRegistry& Reflection = FReflectionRegistry::Get();
+            FTypeInfo WrongLayout = *Vehicle->GetTypeInfo();
+            WrongLayout.Size += 8;
+            VerifyCheck(
+                Reflection.RegisterType(WrongLayout) == ETypeRegistrationResult::Failed,
+                "LayoutMismatchRejected",
+                "A descriptor with the same name and a different layout is rejected."
+            );
+            VerifyCheck(
+                Registry.FindClass(FTestVehicle::StaticClassName()) == Vehicle &&
+                Vehicle->GetSize() == sizeof(FTestVehicle),
+                "LayoutMismatchKeepsOriginal",
+                "The rejected descriptor did not replace the original metadata."
+            );
+
+            // A descriptor that is not the registry-owned one cannot become a class record:
+            // FClassInfo stores a pointer, so a local copy would dangle.
+            FTypeInfo LocalCopy = *Vehicle->GetTypeInfo();
+            const EClassRegistrationResult Borrowed = Registry.RegisterClass(
+                LocalCopy,
                 "RObject",
                 "Tests_LayoutMismatch",
                 []() -> RObject* { return nullptr; },
-                [](RObject*) {},
-                Vehicle->ClassSize + 8,
-                Vehicle->ClassAlignment
-            );
-
-            VerifyCheck(
-                Mismatch == EClassRegistrationResult::Failed,
-                "LayoutMismatchRejected",
-                "A registration with the same name and base but a different layout is rejected."
+                [](RObject*) {}
             );
             VerifyCheck(
-                Registry.FindClass(FTestVehicle::StaticClassName()) == Vehicle,
-                "LayoutMismatchKeepsOriginal",
-                "The rejected duplicate did not replace the original metadata."
+                Borrowed == EClassRegistrationResult::Failed,
+                "UnownedDescriptorRejected",
+                "A class record cannot point at a descriptor the reflection registry does not own."
             );
 
             const EClassRegistrationResult Repeat = Registry.RegisterClass(
-                FTestVehicle::StaticClassName(),
+                *Vehicle->GetTypeInfo(),
                 "RObject",
                 "Tests_LayoutMismatch",
                 []() -> RObject* { return nullptr; },
-                [](RObject*) {},
-                Vehicle->ClassSize,
-                Vehicle->ClassAlignment
+                [](RObject*) {}
             );
 
             VerifyCheck(

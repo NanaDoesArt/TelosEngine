@@ -2,7 +2,7 @@
 #include "Game.h"
 #include "Core.h"
 #include "Delegates/Delegate.h"
-#include "GameFramework/WordObject.h"
+#include "GameFramework/WorldObject.h"
 #include "Object/Object.h"
 
 class Game_API WGameObject : public WObject

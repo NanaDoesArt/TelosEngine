@@ -15,10 +15,12 @@
 // property of the member, not of the pointer type, and reference tracking is not
 // part of this layer.
 //
-// Struct is an ordinary C++ class or struct value type. Class is reserved for a
-// type that also has object-runtime semantics; only the RObject registration in a
-// later stage marks a type as Class. C++ itself cannot tell 'class' from 'struct',
-// so the kind is chosen by the registration, not guessed from the type.
+// Struct is an ordinary C++ class or struct value type. Class is a type that also
+// has object-runtime semantics: an RObject subclass whose RCLASS registrar contributed
+// it here. C++ itself cannot tell 'class' from 'struct', so the kind is chosen by the
+// registration, not guessed from the type. A Class describes engine-managed objects,
+// which is why object registration leaves Operations empty: only FObjectRegistry's
+// factory may construct one, never the generic value operations.
 //
 // Enum exists from the first stage so an enum can be described by its underlying
 // value type without pretending to be a struct with no properties. Enum value

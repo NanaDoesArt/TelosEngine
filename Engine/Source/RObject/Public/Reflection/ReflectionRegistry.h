@@ -5,6 +5,7 @@
 #include "Templates/TypeName.h"
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 // Result of a type registration.
 //
@@ -84,6 +85,9 @@ public:
     // for built-in values and for types whose members are registered separately. A type
     // with reflected members uses the property builder instead, which fills Properties
     // before calling RegisterType(FTypeInfo).
+    //
+    // ETypeKind::Class deliberately gets no value operations: its instances are engine
+    // objects, constructed through FObjectRegistry's factory, never through metadata.
     template <typename T>
     ETypeRegistrationResult RegisterType(const FString& ModuleName, ETypeKind Kind)
     {
@@ -95,8 +99,11 @@ public:
         Info.Kind = Kind;
         Info.Size = sizeof(T);
         Info.Alignment = alignof(T);
-        Info.Operations = TTypeOperationsFor<T>::Make();
-        return RegisterType(Info);
+        if (Kind != ETypeKind::Class)
+        {
+            Info.Operations = TTypeOperationsFor<T>::Make();
+        }
+        return RegisterType(std::move(Info));
     }
 
     // Null when the name is not registered. Name is matched exactly; the registry keys
