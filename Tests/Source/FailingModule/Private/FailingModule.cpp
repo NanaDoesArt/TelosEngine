@@ -30,13 +30,13 @@ public:
         FObjectRegistry& Registry = FObjectRegistry::Get();
         FModuleManager& Modules = FModuleManager::Get();
 
-        const FString ModuleName = VENGINE_CURRENT_MODULE_NAME;
+        const FString ModuleName = TELOS_CURRENT_MODULE_NAME;
 
         // The module must still be in the manager while ShutdownModule runs.
         if (!Modules.IsModuleUnloading(ModuleName) ||
             Modules.IsModuleLoaded(ModuleName))
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Fatal,
                 "[FailingModuleTest] FAILED: Module manager state is invalid "
@@ -51,7 +51,7 @@ public:
 
         if (!PrefixInfo)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Fatal,
                 "[FailingModuleTest] FAILED: Valid prefix metadata was "
@@ -62,7 +62,7 @@ public:
 
         if (PrefixInfo->GetOwningModule() != ModuleName)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Fatal,
                 "[FailingModuleTest] FAILED: Prefix class has an unexpected "
@@ -71,7 +71,7 @@ public:
             std::abort();
         }
 
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Info,
             "[FailingModuleTest] PASSED: Partial registration survived "

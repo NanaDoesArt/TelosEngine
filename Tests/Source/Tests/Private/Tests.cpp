@@ -17,10 +17,10 @@ namespace
     {
         if (!bCondition)
         {
-            VENGINE_LOG(LogCore, Fatal, "[CoreTests] FAILED ({}): {}", TestName, Detail);
+            TELOS_LOG(LogCore, Fatal, "[CoreTests] FAILED ({}): {}", TestName, Detail);
             std::abort();
         }
-        VENGINE_LOG(LogCore, Info, "[CoreTests] PASSED ({}): {}", TestName, Detail);
+        TELOS_LOG(LogCore, Info, "[CoreTests] PASSED ({}): {}", TestName, Detail);
     }
 
     class FTestLeafEntity : public RObject
@@ -199,7 +199,7 @@ class FTestsModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
+        TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
         FObjectRegistry& Registry = FObjectRegistry::Get();
 
         // 1. Startup Creation & Weak-Pointer Invalidation
@@ -692,7 +692,7 @@ public:
         // 14. Reflection: metadata, registration, inspection, visitation, code generation
         RunReflectionTests(&VerifyCheck);
 
-        VENGINE_LOG(LogCore, Info, "[Tests] All in-module assertions PASSED!");
+        TELOS_LOG(LogCore, Info, "[Tests] All in-module assertions PASSED!");
         return true;
     }
 
@@ -704,7 +704,7 @@ public:
             "FailingModuleCleanupVerified",
             "FailingModule prefix class was unregistered cleanly during deferred shutdown."
         );
-        VENGINE_LOG(LogCore, Info, "[Tests] Test suite finished cleanly!");
+        TELOS_LOG(LogCore, Info, "[Tests] Test suite finished cleanly!");
     }
 };
 

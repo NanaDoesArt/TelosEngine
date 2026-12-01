@@ -44,8 +44,8 @@ class Core_API FLog
 DECLARE_LOG_CATEGORY_EXTERN(Core_API, LogCore, Info)
 DECLARE_LOG_CATEGORY_EXTERN(Core_API, LogTemp, Info)
 
-// Main logging macro: VENGINE_LOG(LogCore, Info, "Loaded {} modules", Count)
-#define VENGINE_LOG(Category, Verbosity, FormatStr, ...) \
+// Main logging macro: TELOS_LOG(LogCore, Info, "Loaded {} modules", Count)
+#define TELOS_LOG(Category, Verbosity, FormatStr, ...) \
     do \
     { \
         if (ELogVerbosity::Verbosity >= (Category).DefaultVerbosity) \

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(VEngine LANGUAGES CXX)
+project(TelosEngine LANGUAGES CXX)
 
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -22,7 +22,7 @@ endif()
 # configure, so they must not be committed. If you already have a .gitignore, add those two lines by hand.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitignore")
     file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/.gitignore"
-            "# VEngine Automated Git Ignore\n"
+            "# Telos Automated Git Ignore\n"
             "Intermediate/\n"
             "Build/\n"
             ".idea/\n"

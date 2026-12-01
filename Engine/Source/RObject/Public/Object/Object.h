@@ -197,7 +197,7 @@ T* NewObject()
         // Which DLL compiled this call decides the owner. That is the point: the object cannot
         // outlive the code that made it. The runtime owns the scope; the module manager does not
         // know that objects exist.
-        Owner = Registry.GetOrCreateModuleScope(FString(VENGINE_CURRENT_MODULE_NAME));
+        Owner = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
     }
     if (!Owner)
     {
@@ -232,12 +232,12 @@ struct TObjectRegistrar
                     != EClassRegistrationResult::Failed;
             },
 
-            // VENGINE_CURRENT_MODULE_NAME is expanded in the module that compiled this copy
+            // TELOS_CURRENT_MODULE_NAME is expanded in the module that compiled this copy
             // of the registrar, which is exactly the module that owns this entry.
             []() -> bool
             {
                 return FObjectRegistry::Get().UnregisterClass<TClass>(
-                    VENGINE_CURRENT_MODULE_NAME
+                    TELOS_CURRENT_MODULE_NAME
                 );
             }
         });

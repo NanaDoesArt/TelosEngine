@@ -111,11 +111,11 @@ namespace
         ConsoleRouter = std::make_shared<spdlog::sinks::dist_sink_mt>();
         ApplyConsoleRouting();
 
-        auto FileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>("Saved/Logs/VEngine.log", true);
+        auto FileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>("Saved/Logs/Telos.log", true);
         FileSink->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] %v");
 
         EngineLogger = std::make_shared<spdlog::logger>(
-            "VEngine",
+            "Telos",
             spdlog::sinks_init_list{ ConsoleRouter, FileSink }
         );
         EngineLogger->set_level(spdlog::level::trace);

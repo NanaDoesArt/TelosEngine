@@ -111,7 +111,7 @@ bool FModuleManager::RegisterRuntime(
 {
     if (GIsDispatchingRuntimeCallbacks)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Runtime registration rejected during a runtime callback."
@@ -121,7 +121,7 @@ bool FModuleManager::RegisterRuntime(
 
     if (OwnerModule.IsEmpty() || !Runtime)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Invalid runtime registration."
@@ -137,7 +137,7 @@ bool FModuleManager::RegisterRuntime(
         OwnerRecord->State != EModuleState::Loading ||
         !OwnerRecord->Instance)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Runtime owner '{}' is not in its registration phase.",
@@ -156,7 +156,7 @@ bool FModuleManager::RegisterRuntime(
 
         if (Existing.OwnerModule == OwnerModule)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Module '{}' already owns a different runtime.",
@@ -169,7 +169,7 @@ bool FModuleManager::RegisterRuntime(
 
     Runtimes.Add({ OwnerModule, Runtime, {} });
 
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Info,
         "[ModuleManager] Registered runtime owned by '{}'.",
@@ -188,7 +188,7 @@ void FModuleManager::UnregisterRuntime(IModuleRuntime* Runtime)
 
     if (GIsDispatchingRuntimeCallbacks)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Runtime unregistration rejected during a runtime callback."
@@ -285,7 +285,7 @@ bool FModuleManager::NotifyModuleLoaded(const FString& ModuleName)
     {
         if (!Entry.Runtime)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Encountered a null runtime registration."
@@ -325,7 +325,7 @@ bool FModuleManager::NotifyModuleLoaded(const FString& ModuleName)
         }
         catch (...)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Runtime owned by '{}' threw while "
@@ -337,7 +337,7 @@ bool FModuleManager::NotifyModuleLoaded(const FString& ModuleName)
 
         if (!bSuccess)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Runtime owned by '{}' rejected module '{}'.",
@@ -421,7 +421,7 @@ bool FModuleManager::NotifyModuleTeardown(
         }
         catch (...)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Runtime owned by '{}' threw while "
@@ -433,7 +433,7 @@ bool FModuleManager::NotifyModuleTeardown(
 
         if (!bSuccess)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Runtime owned by '{}' could not "
@@ -457,7 +457,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 {
     if (GIsDispatchingRuntimeCallbacks)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Module loading rejected during a runtime callback."
@@ -467,7 +467,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (ModuleName.IsEmpty())
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Cannot load a module with an empty name."
@@ -483,7 +483,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
                 return Existing->Instance;
 
             case EModuleState::Loading:
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ModuleManager] Recursive load rejected for '{}'.",
@@ -494,7 +494,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
             case EModuleState::Stopping:
             case EModuleState::Detaching:
             case EModuleState::Attaching:
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Warning,
                     "[ModuleManager] Cannot load '{}' during a lifecycle transition.",
@@ -503,7 +503,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
                 return nullptr;
 
             case EModuleState::Failed:
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ModuleManager] Previous load of '{}' failed. "
@@ -513,7 +513,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
                 return nullptr;
 
             case EModuleState::Detached:
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ModuleManager] Reattachment of '{}' is not implemented yet.",
@@ -527,7 +527,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!Handle)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Failed to load shared library '{}'.",
@@ -572,7 +572,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     // StartupModule() are processed.
     if (!NotifyModuleLoaded(ModuleName))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Runtime initialization failed for '{}'.",
@@ -589,7 +589,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!CreateFunc)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] CreateModule() export not found in '{}'.",
@@ -608,7 +608,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     }
     catch (...)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] CreateModule() threw for '{}'.",
@@ -621,7 +621,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!ModuleInstance)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] CreateModule() returned null for '{}'.",
@@ -638,7 +638,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     {
         // The module record must not disappear while its own load is active.
         // Do not free the DLL here: the module instance was created from it.
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ModuleManager] Module record disappeared during creation of '{}'.",
@@ -662,7 +662,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     }
     catch (...)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] StartupModule() threw for '{}'.",
@@ -674,7 +674,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!Record || Record->Handle != Handle || Record->Instance != ModuleInstance)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ModuleManager] Module record changed during startup of '{}'.",
@@ -686,7 +686,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!bStarted)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Startup failed for '{}'. "
@@ -705,7 +705,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         LoadOrder.Add(ModuleName);
     }
 
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Info,
         "[ModuleManager] Loaded module '{}'.",
@@ -725,7 +725,7 @@ bool FModuleManager::UnloadModule(
 {
     if (GIsDispatchingRuntimeCallbacks)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Module unloading rejected during a runtime callback."
@@ -742,7 +742,7 @@ bool FModuleManager::UnloadModule(
 
     if (InitialRecord->bUnloadInProgress)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Warning,
             "[ModuleManager] Recursive unload rejected for '{}'.",
@@ -753,7 +753,7 @@ bool FModuleManager::UnloadModule(
 
     if (InitialRecord->State == EModuleState::Loading)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Warning,
             "[ModuleManager] Cannot unload '{}' while it is loading.",
@@ -766,7 +766,7 @@ bool FModuleManager::UnloadModule(
         InitialRecord->State == EModuleState::Attaching ||
         InitialRecord->State == EModuleState::Detaching)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Invalid unload transition for '{}'.",
@@ -784,7 +784,7 @@ bool FModuleManager::UnloadModule(
     {
         if (!CanDetachModule(ModuleName))
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Warning,
                 "[ModuleManager] Module '{}' rejected hot detach.",
@@ -793,7 +793,7 @@ bool FModuleManager::UnloadModule(
             return false;
         }
 
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Hot detach is not enabled yet. "
@@ -810,7 +810,7 @@ bool FModuleManager::UnloadModule(
 
         if (HasServicedModules(ModuleName, &BlockingModule))
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Cannot unload runtime owner '{}' while "
@@ -833,7 +833,7 @@ bool FModuleManager::UnloadModule(
 
     if (!Handle)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Module '{}' has no valid DLL handle.",
@@ -844,7 +844,7 @@ bool FModuleManager::UnloadModule(
 
     if (InitialRecord->bShutdownFailed)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Cannot unload '{}': ShutdownModule() previously "
@@ -886,7 +886,7 @@ bool FModuleManager::UnloadModule(
                 Record->bShutdownFailed = true;
             }
 
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] ShutdownModule() threw for '{}'. "
@@ -911,7 +911,7 @@ bool FModuleManager::UnloadModule(
 
     if (!NotifyModuleTeardown(ModuleName, EModuleTeardownMode::Destroy))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ModuleManager] Runtime teardown failed for '{}'. "
@@ -947,7 +947,7 @@ bool FModuleManager::UnloadModule(
         }
         catch (...)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] FinalizeModule() threw for '{}'.",
@@ -957,7 +957,7 @@ bool FModuleManager::UnloadModule(
 
         if (!bFinalized)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Finalization of '{}' did not complete. "
@@ -993,7 +993,7 @@ bool FModuleManager::UnloadModule(
 
     if (!Record || Record->Handle != Handle || Record->Instance != Instance)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ModuleManager] Module record changed during destruction of '{}'.",
@@ -1016,7 +1016,7 @@ bool FModuleManager::UnloadModule(
     // its serviced-module relationship anymore.
     RemoveServicedModule(ModuleName);
 
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Info,
         "[ModuleManager] Unloaded module '{}'.",
@@ -1040,7 +1040,7 @@ void FModuleManager::UnloadAllModules()
 
         if (!UnloadModule(LastModule, EModuleTeardownMode::Destroy))
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ModuleManager] Aborting remaining unloads because '{}' "

@@ -14,13 +14,13 @@ class FSurfaceModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Engine_Surface] Module started!");
+        TELOS_LOG(LogCore, Info, "[Engine_Surface] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Engine_Surface] Module shutting down!");
+        TELOS_LOG(LogCore, Info, "[Engine_Surface] Module shutting down!");
     }
 };
 

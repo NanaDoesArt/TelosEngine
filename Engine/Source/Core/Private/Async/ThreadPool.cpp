@@ -34,7 +34,7 @@ void FThreadPool::Init(uint32_t NumThreads)
     FScopeLock Lock(PoolMutex);
     if (State != EPoolState::Stopped)
     {
-        VENGINE_LOG(LogCore, Warning, "[ThreadPool] Init() ignored because pool is not in Stopped state.");
+        TELOS_LOG(LogCore, Warning, "[ThreadPool] Init() ignored because pool is not in Stopped state.");
         return;
     }
 
@@ -48,7 +48,7 @@ void FThreadPool::Init(uint32_t NumThreads)
 
     Impl = MakeShared<FImpl>(NumThreads);
     State = EPoolState::Running;
-    VENGINE_LOG(LogCore, Info, "[ThreadPool] Initialized with {} worker threads.", NumThreads);
+    TELOS_LOG(LogCore, Info, "[ThreadPool] Initialized with {} worker threads.", NumThreads);
 }
 
 void FThreadPool::Shutdown()
@@ -62,7 +62,7 @@ void FThreadPool::Shutdown()
         }
         if (GIsPoolWorkerThread || std::this_thread::get_id() != OwningThreadID)
         {
-            VENGINE_LOG(LogCore, Fatal, "[ThreadPool] Shutdown() must only be called from the owning thread!");
+            TELOS_LOG(LogCore, Fatal, "[ThreadPool] Shutdown() must only be called from the owning thread!");
         }
         if (State == EPoolState::Stopping)
         {
@@ -85,7 +85,7 @@ void FThreadPool::Shutdown()
         State = EPoolState::Stopped;
     }
 
-    VENGINE_LOG(LogCore, Info, "[ThreadPool] Drained and shut down cleanly.");
+    TELOS_LOG(LogCore, Info, "[ThreadPool] Drained and shut down cleanly.");
 }
 
 bool FThreadPool::Submit(FAsyncTaskDelegate Task)
@@ -93,7 +93,7 @@ bool FThreadPool::Submit(FAsyncTaskDelegate Task)
     FScopeLock Lock(PoolMutex);
     if (State != EPoolState::Running || !Impl)
     {
-        VENGINE_LOG(LogCore, Warning, "[ThreadPool] Rejected task submission (pool is not Running).");
+        TELOS_LOG(LogCore, Warning, "[ThreadPool] Rejected task submission (pool is not Running).");
         return false;
     }
 
@@ -108,7 +108,7 @@ void FThreadPool::WaitForAll()
 {
     if (GIsPoolWorkerThread)
     {
-        VENGINE_LOG(LogCore, Fatal, "[ThreadPool] Deadlock prevented: worker thread called WaitForAll()!");
+        TELOS_LOG(LogCore, Fatal, "[ThreadPool] Deadlock prevented: worker thread called WaitForAll()!");
     }
 
     TSharedPtr<FImpl> LocalPool;

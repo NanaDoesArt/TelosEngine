@@ -7,13 +7,13 @@ class FEngineModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Engine_Engine] Module started!");
+        TELOS_LOG(LogCore, Info, "[Engine_Engine] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Engine_Engine] Module shutting down!");
+        TELOS_LOG(LogCore, Info, "[Engine_Engine] Module shutting down!");
     }
 };
 

@@ -7,13 +7,13 @@ class FEditorModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Editor_Editor] Module started!");
+        TELOS_LOG(LogCore, Info, "[Editor_Editor] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Editor_Editor] Module shutting down!");
+        TELOS_LOG(LogCore, Info, "[Editor_Editor] Module shutting down!");
     }
 };
 

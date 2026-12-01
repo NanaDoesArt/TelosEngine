@@ -38,7 +38,7 @@ namespace
             // by the same lazy path inside NewObject<T>().
             if (!FObjectRegistry::Get().GetOrCreateModuleScope(ModuleName))
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ObjectRuntime] Failed to create the lifetime scope for '{}'.",
@@ -59,7 +59,7 @@ namespace
             if (!bWarnedAboutDetach)
             {
                 bWarnedAboutDetach = true;
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Warning,
                     "[ObjectRuntime] Hot detach is disabled: property capture is not implemented, "
@@ -77,7 +77,7 @@ namespace
             {
                 // Unreachable while CanDetachModule() returns false. Kept as a hard stop so a
                 // future caller cannot free a library whose state was never captured.
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ObjectRuntime] Refusing to detach '{}' at teardown: capture support is missing.",
@@ -119,7 +119,7 @@ namespace
             {
                 // Unreachable while the preflight above passes. Kept as a hard stop rather than
                 // dropping class records after their types have already been removed.
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ObjectRuntime] Class teardown of '{}' failed after a successful preflight.",
@@ -173,7 +173,7 @@ bool RegisterObjectRuntime(const char* OwnerModule)
 
     if (Runtime.GetOwner() != Owner)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRuntime] Already owned by '{}'; refusing a second registration from '{}'.",
@@ -191,7 +191,7 @@ bool RegisterObjectRuntime(const char* OwnerModule)
 
     if (!FModuleManager::Get().RegisterRuntime(Owner, &Runtime))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRuntime] Failed to register the object runtime."

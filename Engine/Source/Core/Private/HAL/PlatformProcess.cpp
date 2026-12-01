@@ -13,7 +13,7 @@ void* FPlatformProcess::GetDllHandle(const FString& ModuleName)
 {
     // Convert "Engine_Core" or "Engine::Core" -> "Engine-Core"
     FString FormattedName = ModuleName;
-    // (Or pass "Engine_Core" from manifest and format "VEngine-Engine-Core")
+    // (Or pass "Engine_Core" from manifest and format "Telos-Engine-Core")
     std::string Raw(FormattedName.CStr());
     for (size_t pos = 0; (pos = Raw.find("::", pos)) != std::string::npos; )
     {
@@ -25,13 +25,13 @@ void* FPlatformProcess::GetDllHandle(const FString& ModuleName)
     }
 
 #if defined(_WIN32)
-    FString FileName = FString("VEngine-") + Raw.c_str() + ".dll";
+    FString FileName = FString("Telos-") + Raw.c_str() + ".dll";
     return static_cast<void*>(LoadLibraryA(FileName.CStr()));
 #elif defined(__APPLE__)
-    FString FileName = FString("libVEngine-") + Raw.c_str() + ".dylib";
+    FString FileName = FString("libTelos-") + Raw.c_str() + ".dylib";
     return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
 #else
-    FString FileName = FString("libVEngine-") + Raw.c_str() + ".so";
+    FString FileName = FString("libTelos-") + Raw.c_str() + ".so";
     return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
 #endif
 }

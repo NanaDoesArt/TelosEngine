@@ -8,13 +8,13 @@
 #include <new>
 
 #ifdef _WIN32
-    #define VENGINE_DLLEXPORT __declspec(dllexport)
+    #define TELOS_DLLEXPORT __declspec(dllexport)
 #else
-    #define VENGINE_DLLEXPORT __attribute__((visibility("default")))
+    #define TELOS_DLLEXPORT __attribute__((visibility("default")))
 #endif
 
-#ifndef VENGINE_CURRENT_MODULE_NAME
-    #define VENGINE_CURRENT_MODULE_NAME "UnknownModule"
+#ifndef TELOS_CURRENT_MODULE_NAME
+    #define TELOS_CURRENT_MODULE_NAME "UnknownModule"
 #endif
 
 // ==============================================================================
@@ -321,7 +321,7 @@ struct FModuleClassRegistry
             { \
                 return false; \
             } \
-            if (!FModuleClassRegistry::RegisterAll(VENGINE_CURRENT_MODULE_NAME)) \
+            if (!FModuleClassRegistry::RegisterAll(TELOS_CURRENT_MODULE_NAME)) \
             { \
                 return false; \
             } \
@@ -340,7 +340,7 @@ struct FModuleClassRegistry
     return FModuleClassRegistry::UnregisterAll(); \
 }\
     }; \
-    extern "C" VENGINE_DLLEXPORT IModuleInterface* CreateModule() \
+    extern "C" TELOS_DLLEXPORT IModuleInterface* CreateModule() \
     { \
         return new FAutoRegisteredModuleWrapper(); \
     }

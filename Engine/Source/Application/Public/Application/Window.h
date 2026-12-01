@@ -15,7 +15,7 @@ class FPlatformWindow;
 struct FWindowDefinition
 {
     // UTF-8. The game decides its own title; the engine never guesses it.
-    FString Title = "VEngine";
+    FString Title = "Telos";
 
     // Window size in screen coordinates, not pixels. On a high-DPI display the framebuffer is
     // larger; that difference is exactly why FWindow exposes both sizes.

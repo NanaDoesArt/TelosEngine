@@ -7,13 +7,13 @@ class FGameModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Game_Game] Module started!");
+        TELOS_LOG(LogCore, Info, "[Game_Game] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        VENGINE_LOG(LogCore, Info, "[Game_Game] Module shutting down!");
+        TELOS_LOG(LogCore, Info, "[Game_Game] Module shutting down!");
     }
 };
 

@@ -65,7 +65,7 @@ namespace ReflectionCodegen
     {
         if (Type.SourceTypeName.IsEmpty())
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Warning,
                 "[ReflectionCodegen] Cannot emit '{}': the descriptor carries no source type token. "
@@ -79,7 +79,7 @@ namespace ReflectionCodegen
         {
             if (Property.SourceOwnerName.IsEmpty() || Property.SourceMemberName.IsEmpty())
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Warning,
                     "[ReflectionCodegen] Cannot emit '{}': property '{}' carries no source tokens.",
@@ -93,7 +93,7 @@ namespace ReflectionCodegen
         const char* Kind = KindToken(Type.Kind);
         if (!Kind)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Warning,
                 "[ReflectionCodegen] Cannot emit '{}': the descriptor has no valid kind.",

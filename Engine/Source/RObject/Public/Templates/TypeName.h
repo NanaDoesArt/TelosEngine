@@ -28,9 +28,9 @@
 // ==============================================================================
 
 #if defined(_MSC_VER)
-    #define VENGINE_FUNCTION_SIGNATURE __FUNCSIG__
+    #define TELOS_FUNCTION_SIGNATURE __FUNCSIG__
 #else
-    #define VENGINE_FUNCTION_SIGNATURE __PRETTY_FUNCTION__
+    #define TELOS_FUNCTION_SIGNATURE __PRETTY_FUNCTION__
 #endif
 
 // Parses the compiler's signature string, strips the class-key and any anonymous
@@ -43,6 +43,6 @@ const char* QualifiedTypeName()
 {
     // A pointer, not a string object: nothing runs at DLL unload, and the storage lives
     // in Core, which outlives every other module.
-    static const char* Cached = InternQualifiedTypeName(VENGINE_FUNCTION_SIGNATURE);
+    static const char* Cached = InternQualifiedTypeName(TELOS_FUNCTION_SIGNATURE);
     return Cached;
 }

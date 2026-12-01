@@ -337,7 +337,7 @@ public:
         // class that already exists. Reject it before either registry changes.
         if (std::strcmp(TClass::StaticClassName(), QualifiedTypeName<TClass>()) != 0)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ObjectRegistry] Refusing to register '{}': its StaticClassName() is '{}'. "
@@ -361,7 +361,7 @@ public:
         const FTypeInfo* TypeInfo = FReflectionRegistry::Get().FindType<TClass>();
         if (!TypeInfo)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ObjectRegistry] Registered the type of '{}' but could not find it back.",
@@ -519,7 +519,7 @@ private:
 
     // Classes owned by this name can never match a real module, so bootstrap classes never
     // block a module from unloading and never appear in leak audits.
-    static constexpr const char* BootstrapModuleName = "VEngine.Bootstrap";
+    static constexpr const char* BootstrapModuleName = "Telos.Bootstrap";
 
     // FClassInfo* is handed out and cached in several places: FClassInfo::SuperClass, the
     // FClassInfo* stored on every live object, and FLiveInstanceRecord::ClassInfo. Those pointers

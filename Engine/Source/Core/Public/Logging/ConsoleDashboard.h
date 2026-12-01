@@ -11,7 +11,7 @@
 // formats it, so this stays a view with no dependency on the object registry or the module manager.
 struct FDashboardStats
 {
-    const char* Title = "VENGINE";
+    const char* Title = "TELOS";
     const char* Status = "";
 
     uint64_t FrameNumber = 0;

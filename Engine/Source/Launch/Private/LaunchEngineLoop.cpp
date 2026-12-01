@@ -27,7 +27,7 @@ int FEngineLoop::PreInit(int, char*[])
     FrameHistoryNext = 0;
     FrameHistoryMilliseconds.fill(0.0);
 
-    VENGINE_LOG(LogCore, Info, "[Launch] Engine PreInit...");
+    TELOS_LOG(LogCore, Info, "[Launch] Engine PreInit...");
     FObjectRegistry::Get().BindGameThread();
     FPlatformTime::InitTiming();
     FThreadPool::Get().Init();
@@ -36,7 +36,7 @@ int FEngineLoop::PreInit(int, char*[])
 
 int FEngineLoop::Init()
 {
-    VENGINE_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
+    TELOS_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
 
     auto GetModulesFunc = reinterpret_cast<GetBootModulesFn>(
         FPlatformProcess::GetMainExecutableExport("GetBootModules")
@@ -44,7 +44,7 @@ int FEngineLoop::Init()
 
     if (!GetModulesFunc)
     {
-        VENGINE_LOG(LogCore, Error, "[Launch] Fatal: GetBootModules() not found in host executable.");
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootModules() not found in host executable.");
         return 1;
     }
 
@@ -55,7 +55,7 @@ int FEngineLoop::Init()
     {
         if (!FModuleManager::Get().LoadModule(Modules[Index]))
         {
-            VENGINE_LOG(LogCore, Error, "[Launch] Fatal: Required boot module '{}' failed to load. Aborting startup.", Modules[Index]);
+            TELOS_LOG(LogCore, Error, "[Launch] Fatal: Required boot module '{}' failed to load. Aborting startup.", Modules[Index]);
             // Return error directly; EngineMain() calls Exit() which drains FThreadPool before unloading modules
             return 2;
         }
@@ -69,7 +69,7 @@ int FEngineLoop::Init()
         ? std::format("{:.0f} FPS", TargetFrameRate)
         : std::string("uncapped");
 
-    VENGINE_LOG(LogCore, Info, "[Launch] Main loop started: {}. Press Ctrl+C to stop.", CapText);
+    TELOS_LOG(LogCore, Info, "[Launch] Main loop started: {}. Press Ctrl+C to stop.", CapText);
 
     return 0;
 }
@@ -129,7 +129,7 @@ void FEngineLoop::Exit()
     // append below the last dashboard frame instead of being swallowed by it.
     FConsoleDashboard::Get().Disable();
 
-    VENGINE_LOG(LogCore, Info, "[Launch] Engine Exit: Draining async tasks & unloading modules...");
+    TELOS_LOG(LogCore, Info, "[Launch] Engine Exit: Draining async tasks & unloading modules...");
 
     // 1. Drain worker pool first so no background task runs while module DLLs unload
     FThreadPool::Get().Shutdown();
@@ -141,7 +141,7 @@ void FEngineLoop::Exit()
     //    the deleters live in those DLLs.
     FObjectRegistry::Get().Shutdown();
 
-    VENGINE_LOG(LogCore, Info, "[Launch] Engine stopped after {} frame(s).", FrameNumber);
+    TELOS_LOG(LogCore, Info, "[Launch] Engine stopped after {} frame(s).", FrameNumber);
 
     // Last: flushes the log file and drops the logger. Nothing may log after this point.
     FLog::Shutdown();
@@ -152,7 +152,7 @@ void FEngineLoop::UpdateDashboard()
     const FObjectRegistry& Registry = FObjectRegistry::Get();
 
     FDashboardStats Stats;
-    Stats.Title = "VENGINE";
+    Stats.Title = "TELOS";
     Stats.Status = "RUNNING";
     Stats.FrameNumber = FrameNumber;
     Stats.Fps = SmoothedDeltaSeconds > 0.0 ? 1.0 / SmoothedDeltaSeconds : 0.0;

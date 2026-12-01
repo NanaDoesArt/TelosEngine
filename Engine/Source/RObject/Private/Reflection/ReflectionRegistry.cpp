@@ -11,7 +11,7 @@ namespace
     // belong to this module's library and this module must release them before it is freed.
     // The module name comes from the build definition rather than a literal so a renamed
     // module folder does not silently leave orphaned metadata behind.
-    constexpr const char* BuiltinModuleName = VENGINE_CURRENT_MODULE_NAME;
+    constexpr const char* BuiltinModuleName = TELOS_CURRENT_MODULE_NAME;
 
     // ==========================================================================
     // Process-wide storage
@@ -165,7 +165,7 @@ namespace
 
         if (Existing.Functions.Num() != Incoming.Functions.Num())
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Function count mismatch for '{}': '{}' registered {}, '{}' registered {}. "
@@ -186,7 +186,7 @@ namespace
 
             if (Registered.Name != Candidate.Name)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Function mismatch for '{}' at index {}: '{}' registered '{}', '{}' registered '{}'. "
@@ -208,7 +208,7 @@ namespace
                 Registered.bReturnsRValueReference != Candidate.bReturnsRValueReference ||
                 Registered.bReturnsPointer != Candidate.bReturnsPointer)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Function '{}' of '{}' does not have the same qualifiers according to '{}' and '{}'. "
@@ -223,7 +223,7 @@ namespace
 
             if (std::strcmp(FunctionReturnIdentity(Registered), FunctionReturnIdentity(Candidate)) != 0)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Function '{}' of '{}' has return type '{}' according to '{}', but '{}' according to '{}'. "
@@ -240,7 +240,7 @@ namespace
 
             if (Registered.Parameters.Num() != Candidate.Parameters.Num())
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Function '{}' of '{}' has {} parameter(s) according to '{}' and {} according to '{}'. "
@@ -267,7 +267,7 @@ namespace
                     RegisteredParameter.bIsPointer != CandidateParameter.bIsPointer ||
                     std::strcmp(ParameterIdentity(RegisteredParameter), ParameterIdentity(CandidateParameter)) != 0)
                 {
-                    VENGINE_LOG(
+                    TELOS_LOG(
                         LogCore,
                         Error,
                         "[ReflectionRegistry] Parameter {} of function '{}' of '{}' differs between '{}' and '{}'. "
@@ -298,7 +298,7 @@ namespace
 
         if (Existing.Kind != Incoming.Kind)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Kind mismatch for '{}': '{}' registered it as {}, '{}' as {}. "
@@ -314,7 +314,7 @@ namespace
 
         if (Existing.Size != Incoming.Size || Existing.Alignment != Incoming.Alignment)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Layout mismatch for '{}': '{}' registered sizeof={} align={}, "
@@ -332,7 +332,7 @@ namespace
 
         if (Existing.Properties.Num() != Incoming.Properties.Num())
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Property count mismatch for '{}': '{}' registered {}, '{}' registered {}. "
@@ -353,7 +353,7 @@ namespace
 
             if (Registered.Name != Candidate.Name)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Property mismatch for '{}' at index {}: '{}' registered '{}', '{}' registered '{}'. "
@@ -370,7 +370,7 @@ namespace
 
             if (std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Property '{}' of '{}' has type '{}' according to '{}', but '{}' according to '{}'. "
@@ -387,7 +387,7 @@ namespace
 
             if (Registered.IsReadOnly() != Candidate.IsReadOnly())
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Property '{}' of '{}' is {} according to '{}' and {} according to '{}'. "
@@ -406,7 +406,7 @@ namespace
             // differently even though the member pointer is the same.
             if (Registered.Reference != Candidate.Reference)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Property '{}' of '{}' is {} according to '{}' and {} according to '{}'. "
@@ -491,7 +491,7 @@ namespace
 
                 if (Blocker)
                 {
-                    VENGINE_LOG(
+                    TELOS_LOG(
                         LogCore,
                         Warning,
                         "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: {} '{}'{} of '{}' (module '{}') refers to it. "
@@ -583,7 +583,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
     if (Info.Name.IsEmpty())
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ReflectionRegistry] Refusing to register a type with no name (module '{}').",
@@ -594,7 +594,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
     if (Info.OwningModule.IsEmpty())
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ReflectionRegistry] Refusing to register '{}': it has no owning module, so nothing could ever unregister it.",
@@ -607,7 +607,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
     {
         // sizeof is never zero for a complete object type. A descriptor that says
         // otherwise was not built by a type-aware registration.
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ReflectionRegistry] Refusing to register '{}': it describes no storage (sizeof={}, alignof={}).",
@@ -628,7 +628,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
         if (Property.Name.IsEmpty())
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': property at index {} has no name.",
@@ -640,7 +640,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
         if (!Property.GetConst)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has no const accessor.",
@@ -652,7 +652,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
         if (Property.Reference == EPropertyReference::None && !Property.Type && !Property.TypeName)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' carries no type identity.",
@@ -666,7 +666,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         // it call a null accessor. Accept neither half.
         if (Property.Reference != EPropertyReference::None && !Property.ResolveReference)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' is marked as an engine reference but has no accessor.",
@@ -678,7 +678,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
         if (Property.Reference == EPropertyReference::None && Property.ResolveReference)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has a reference accessor but is not marked as a reference.",
@@ -699,7 +699,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             const FPropertyInfo& Other = Info.Properties[OtherIndex];
             if (Other.Name == Property.Name)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Refusing to register '{}': properties '{}' and '{}' have the same name.",
@@ -721,7 +721,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
         if (Function.Name.IsEmpty())
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': function at index {} has no name.",
@@ -733,7 +733,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
         if (Function.bReturnsVoid && Function.ReturnTypeName)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ReflectionRegistry] Refusing to register '{}': function '{}' is marked void but carries return type '{}'.",
@@ -749,7 +749,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             const FFunctionInfo& Other = Info.Functions[OtherIndex];
             if (Other.Name == Function.Name)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Error,
                     "[ReflectionRegistry] Refusing to register '{}': functions '{}' and '{}' have the same name. "
@@ -773,7 +773,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         // A header-defined type is compiled into every module that includes it, so a
         // second descriptor is expected. The first registrant owns the metadata; its
         // module boots first because including the header requires depending on it.
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Verbose,
             "[ReflectionRegistry] '{}' already registered by '{}'; ignoring the duplicate from '{}'.",
@@ -795,7 +795,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
     // module-load-time operation; the quadratic scan is not on a hot path.
     ResolveTypeReferences();
 
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Verbose,
         "[ReflectionRegistry] Registered type '{}' (module '{}').",
@@ -856,7 +856,7 @@ bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& Mod
         FTypeReference Reference;
         if (FindTypeReference(Other, *Existing, Reference))
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                LogCore,
                Warning,
                "[ReflectionRegistry] Delaying unregistration of type '{}': {} '{}' of '{}' (module '{}') still refers to it.",
@@ -871,7 +871,7 @@ bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& Mod
     }
 
     Storage().Types.Remove(Name);
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Verbose,
         "[ReflectionRegistry] Unregistered type '{}' (module '{}').",
@@ -905,7 +905,7 @@ bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
     for (const FString& Name : Removable)
     {
         Storage().Types.Remove(Name);
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Verbose,
             "[ReflectionRegistry] Unregistered type '{}' (module '{}').",

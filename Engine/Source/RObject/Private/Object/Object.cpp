@@ -196,7 +196,7 @@ void FObjectRegistry::CheckGameThread(const char* Operation) const
 {
     if (!IsOnGameThread())
     {
-        VENGINE_LOG(LogCore, Fatal, "[ObjectRegistry] Thread violation: '{}' called off the Game Thread!", Operation);
+        TELOS_LOG(LogCore, Fatal, "[ObjectRegistry] Thread violation: '{}' called off the Game Thread!", Operation);
     }
 }
 
@@ -208,7 +208,7 @@ void AddClassInterface(
 {
     if (!InterfaceName || !*InterfaceName || !GetAddress)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Ignoring an invalid interface registration on '{}'.",
@@ -250,7 +250,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
 
     if (!Factory)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Cannot register '{}': factory is empty.",
@@ -266,7 +266,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     const FTypeInfo* RegisteredType = Reflection.FindType(TypeInfo.Name);
     if (RegisteredType != &TypeInfo || TypeInfo.Kind != ETypeKind::Class)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Cannot register '{}': the descriptor is not the registered Class type owned by FReflectionRegistry.",
@@ -283,7 +283,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     {
         if (Existing->SuperClassName == SuperName)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Verbose,
                 "[ObjectRegistry] '{}' already registered by '{}'; ignoring duplicate registration from '{}'.",
@@ -296,7 +296,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         }
 
         // Same name, different base class: two different classes fighting over one name.
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Class name collision for '{}': module '{}' registered it with base '{}', module '{}' tried to register it with base '{}'.",
@@ -314,7 +314,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     // still names it.
     if (TypeInfo.OwningModule != ModuleName)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Cannot register '{}' for module '{}': its type is owned by '{}'. "
@@ -373,7 +373,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     // outer can still end up here.
     if (DestroyUnownedDefaultSubobjects(Context, ClassInfo->ClassDefaultObject) > 0)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Registration of '{}' rejected: its default object constructor created objects that are not owned by the default object.",
@@ -387,7 +387,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
 
     if (!SuperName.IsEmpty() && !ClassInfo->SuperClass)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] '{}' (module '{}') declares base class '{}', which is not registered. "
@@ -398,7 +398,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         );
     }
 
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Info,
         "[ObjectRegistry] Registered: {} (Super: {}, Module: {})",
@@ -441,7 +441,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
         const FClassInfo& Other = Pair.second;
         if (Other.SuperClass == ClassInfo)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Warning,
                 "[ObjectRegistry] Delaying unregistration of '{}': subclass '{}' (module '{}') is still registered.",
@@ -462,7 +462,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
     {
         if (ClassInfo->LiveInstanceCount != 0)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Fatal,
                 "[ObjectRegistry] Cannot unregister '{}': {} live instances remain.",
@@ -511,7 +511,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
 
     if (ForeignOwner)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ObjectRegistry] Cannot unregister '{}': the default object of '{}' (module '{}') still owns {} object(s) of this class. Unload that module first.",
@@ -537,7 +537,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
     }
     if (ClassInfo->DefaultSubobjectCount != 0)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ObjectRegistry] Corrupted default subobject accounting for '{}': {} remain after destroying default objects.",
@@ -549,7 +549,7 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
 
     Classes.Remove(Name);
     ResolveSuperClasses();
-    VENGINE_LOG(LogCore, Info, "[ObjectRegistry] Unregistered: {}", Name.CStr());
+    TELOS_LOG(LogCore, Info, "[ObjectRegistry] Unregistered: {}", Name.CStr());
     return true;
 }
 
@@ -573,7 +573,7 @@ bool FObjectRegistry::CanUnregisterModuleClasses(const FString& ModuleName) cons
             const FClassInfo& Other = OtherPair.second;
             if (Other.SuperClass == &ClassInfo && Other.GetOwningModule() != ModuleName)
             {
-                VENGINE_LOG(
+                TELOS_LOG(
                     LogCore,
                     Warning,
                     "[ObjectRegistry] Class '{}' of module '{}' cannot be unregistered: subclass '{}' (module '{}') is still registered.",
@@ -603,7 +603,7 @@ bool FObjectRegistry::CanUnregisterModuleClasses(const FString& ModuleName) cons
 
                 if (Record.OwnerClass->GetOwningModule() != ModuleName)
                 {
-                    VENGINE_LOG(
+                    TELOS_LOG(
                         LogCore,
                         Warning,
                         "[ObjectRegistry] Class '{}' of module '{}' cannot be unregistered: the default object of '{}' (module '{}') still owns {} object(s) of this class.",
@@ -716,7 +716,7 @@ int32_t FObjectRegistry::DestroyUnownedDefaultSubobjects(FCdoBuildContext& Conte
             continue;
         }
 
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] '{}' was created while constructing the default object of '{}' but is not owned by it. Destroying it.",
@@ -743,7 +743,7 @@ RObject* FObjectRegistry::ConstructInternal(FClassInfo* Info, RObject* InOuter)
     // A default object constructor that creates an object of its own class would recurse forever
     if (ActiveCdoContext && ActiveCdoContext->OwnerClass == Info)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] The default object constructor of '{}' tried to create another '{}'. This would recurse endlessly.",
@@ -781,7 +781,7 @@ RObject* FObjectRegistry::ConstructObjectOfType(const FString& Name, RObject* In
     // NewObject) and this is the runtime backstop for hand-rolled calls.
     if (!InOuter)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Refusing to construct '{}' without an outer. NewObject<T>() picks an owner from context; nothing may be created without one.",
@@ -792,20 +792,20 @@ RObject* FObjectRegistry::ConstructObjectOfType(const FString& Name, RObject* In
 
     if (!RequiredBaseClass)
     {
-        VENGINE_LOG(LogCore, Error, "[ObjectRegistry] Typed construction rejected for '{}': target base class is not registered.", Name.CStr());
+        TELOS_LOG(LogCore, Error, "[ObjectRegistry] Typed construction rejected for '{}': target base class is not registered.", Name.CStr());
         return nullptr;
     }
 
     FClassInfo* Info = Classes.Find(Name);
     if (!Info || !Info->Factory)
     {
-        VENGINE_LOG(LogCore, Error, "[ObjectRegistry] Failed to construct unknown class: {}", Name.CStr());
+        TELOS_LOG(LogCore, Error, "[ObjectRegistry] Failed to construct unknown class: {}", Name.CStr());
         return nullptr;
     }
 
     if (!Info->IsChildOf(RequiredBaseClass))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Type mismatch: requested '{}' is not a child of '{}'.",
@@ -824,7 +824,7 @@ RObject* FObjectRegistry::ConstructObjectByName(const FString& Name, RObject* In
 
     if (!InOuter)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Refusing to construct '{}' without an outer. NewObject<T>() picks an owner from context; nothing may be created without one.",
@@ -836,7 +836,7 @@ RObject* FObjectRegistry::ConstructObjectByName(const FString& Name, RObject* In
     FClassInfo* Info = Classes.Find(Name);
     if (!Info || !Info->Factory)
     {
-        VENGINE_LOG(LogCore, Error, "[ObjectRegistry] Failed to construct unknown class: {}", Name.CStr());
+        TELOS_LOG(LogCore, Error, "[ObjectRegistry] Failed to construct unknown class: {}", Name.CStr());
         return nullptr;
     }
 
@@ -902,7 +902,7 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
 
     if (!TargetClass || UniqueID == 0 || !Instance)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ObjectRegistry] Invalid object construction. Objects may only be created through NewObject<T>() or a registry factory."
@@ -988,7 +988,7 @@ void FObjectRegistry::UnregisterInstance(uint64_t UniqueID)
     {
         if (*Counter <= 0)
         {
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Fatal,
                 "[ObjectRegistry] Corrupted live instance accounting for '{}': count is already {}.",
@@ -1041,7 +1041,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
 
     if (RegisterClass<RObject>(BootstrapModuleName) == EClassRegistrationResult::Failed)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ObjectRegistry] Failed to register the bootstrap class 'RObject'."
@@ -1051,7 +1051,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
 
     if (RegisterClass<FObjectScope>(BootstrapModuleName) == EClassRegistrationResult::Failed)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ObjectRegistry] Failed to register the bootstrap class '{}'.",
@@ -1077,7 +1077,7 @@ void FObjectRegistry::Shutdown()
     for (const auto& Pair : ModuleScopes)
     {
         const FObjectScope* Scope = static_cast<const FObjectScope*>(Pair.second);
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Module '{}' was never unloaded; its lifetime scope (ID: {}) "
@@ -1122,7 +1122,7 @@ RObject* FObjectRegistry::GetOrCreateModuleScope(const FString& ModuleName)
     // begins, however, destructors must not recreate the scope.
     if (FModuleManager::Get().IsModuleUnloading(ModuleName))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Refused to create a lifetime scope for '{}' during teardown.",
@@ -1134,7 +1134,7 @@ RObject* FObjectRegistry::GetOrCreateModuleScope(const FString& ModuleName)
     RObject* Scope = CreateScope(ModuleName);
     if (!Scope)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Failed to create the lifetime scope for '{}'.",
@@ -1167,7 +1167,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
     int32_t LiveCount = 0;
     if (HasLiveInstancesForModule(ModuleName, &LiveCount))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] '{}' still has {} live object(s) after its scope was released. "
@@ -1192,7 +1192,7 @@ RObject* FObjectRegistry::CreateScope(const FString& ScopeName)
     if (!ScopeClass || !ScopeClass->Factory)
     {
         // Unreachable: EnsureBootstrapClasses() registers it or aborts. Kept as a backstop.
-        VENGINE_LOG(LogCore, Fatal, "[ObjectRegistry] '{}' is not registered; cannot create a lifetime scope.", FObjectScope::StaticClassName());
+        TELOS_LOG(LogCore, Fatal, "[ObjectRegistry] '{}' is not registered; cannot create a lifetime scope.", FObjectScope::StaticClassName());
         return nullptr;
     }
 
@@ -1202,12 +1202,12 @@ RObject* FObjectRegistry::CreateScope(const FString& ScopeName)
     FObjectScope* Scope = static_cast<FObjectScope*>(ConstructInternal(ScopeClass, nullptr));
     if (!Scope)
     {
-        VENGINE_LOG(LogCore, Fatal, "[ObjectRegistry] Failed to construct the lifetime scope '{}'.", ScopeName.CStr());
+        TELOS_LOG(LogCore, Fatal, "[ObjectRegistry] Failed to construct the lifetime scope '{}'.", ScopeName.CStr());
         return nullptr;
     }
 
     Scope->ScopeName = ScopeName;
-    VENGINE_LOG(LogCore, Verbose, "[ObjectRegistry] Created lifetime scope '{}' (ID: {})", ScopeName.CStr(), Scope->GetUniqueID());
+    TELOS_LOG(LogCore, Verbose, "[ObjectRegistry] Created lifetime scope '{}' (ID: {})", ScopeName.CStr(), Scope->GetUniqueID());
     return Scope;
 }
 
@@ -1222,7 +1222,7 @@ void FObjectRegistry::DestroyScope(RObject* Scope)
     const FClassInfo* ScopeClass = Classes.Find(FObjectScope::StaticClassName());
     if (!ScopeClass || !Scope->IsA(ScopeClass))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Fatal,
             "[ObjectRegistry] DestroyScope() was given an object of class '{}', which is not a lifetime scope.",
@@ -1235,7 +1235,7 @@ void FObjectRegistry::DestroyScope(RObject* Scope)
     if (Children != 0)
     {
         const FObjectScope* Named = static_cast<const FObjectScope*>(Scope);
-        VENGINE_LOG(LogCore, Verbose, "[ObjectRegistry] Lifetime scope '{}' is taking {} object(s) with it.", Named->ScopeName.CStr(), Children);
+        TELOS_LOG(LogCore, Verbose, "[ObjectRegistry] Lifetime scope '{}' is taking {} object(s) with it.", Named->ScopeName.CStr(), Children);
     }
 
     delete Scope;   // cascades through DestroyChildren()
@@ -1263,7 +1263,7 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
         if (Record.ClassInfo == ScopeClass)
         {
             const FObjectScope* Scope = static_cast<const FObjectScope*>(Record.Instance);
-            VENGINE_LOG(
+            TELOS_LOG(
                 LogCore,
                 Error,
                 "[ObjectRegistry] Leaked lifetime scope at {}: '{}' (ID: {}) still owns {} object(s). Its module was never unloaded.",
@@ -1277,7 +1277,7 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
         }
 
         const RObject* Outer = Record.Instance->GetOuter();
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Leaked object at {}: '{}' (ID: {}, outer: '{}/{}'). Nothing owns it, so it lives until process exit.",
@@ -1292,7 +1292,7 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
 
     if (Survivors != 0)
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] {} object(s) leaked at {}. Objects that cross a module boundary need a TWeakObjectPtr, not a raw pointer.",
@@ -1316,7 +1316,7 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
 
     if (IsClassDefaultObject(Obj->GetUniqueID()))
     {
-        VENGINE_LOG(LogCore, Error, "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.", Obj->GetClassName());
+        TELOS_LOG(LogCore, Error, "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.", Obj->GetClassName());
         return;
     }
 
@@ -1369,7 +1369,7 @@ void RObject::SetOuter(RObject* InOuter)
     {
         if (Ancestor == this)
         {
-            VENGINE_LOG(LogCore, Warning, "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {})", GetClassName(), UniqueID);
+            TELOS_LOG(LogCore, Warning, "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {})", GetClassName(), UniqueID);
             return;
         }
     }

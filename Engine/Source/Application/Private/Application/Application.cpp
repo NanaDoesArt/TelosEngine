@@ -33,13 +33,13 @@ bool FApplication::EnsureInitialized()
     PlatformApplication.Reset(CreatePlatformApplication());
     if (!PlatformApplication.IsValid())
     {
-        VENGINE_LOG(LogCore, Error, "[Application] The platform backend could not be created.");
+        TELOS_LOG(LogCore, Error, "[Application] The platform backend could not be created.");
         return false;
     }
 
     if (!PlatformApplication->Initialize())
     {
-        VENGINE_LOG(LogCore, Error, "[Application] The platform backend failed to initialise.");
+        TELOS_LOG(LogCore, Error, "[Application] The platform backend failed to initialise.");
         PlatformApplication.Reset();
         return false;
     }
@@ -63,7 +63,7 @@ FWindow* FApplication::CreateWindow(const FWindowDefinition& Definition)
     FWindow* Window = new FWindow(PlatformApplication.Get(), PlatformWindow, Definition);
     Windows.Add(Window);
 
-    VENGINE_LOG(
+    TELOS_LOG(
         LogCore,
         Info,
         "[Application] Opened window '{}' ({}x{}).",
@@ -87,7 +87,7 @@ void FApplication::DestroyWindow(FWindow* Window)
     // before it can be deleted.
     if (!Windows.Remove(Window))
     {
-        VENGINE_LOG(
+        TELOS_LOG(
             LogCore,
             Warning,
             "[Application] DestroyWindow() was given a window this application does not own; ignoring it."

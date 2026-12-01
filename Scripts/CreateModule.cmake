@@ -75,5 +75,5 @@ file(WRITE "${MOD_DIR}/Build.cmake"
         ")\n"
 )
 
-message(STATUS "[VEngine] Created module '${PROJ_NAME}::${MOD_NAME}' (Phase: ${PHASE}).")
-message(STATUS "[VEngine] Reload CMake to generate Public/${MOD_NAME}.h and Private/${MOD_NAME}.cpp.")
+message(STATUS "[Telos] Created module '${PROJ_NAME}::${MOD_NAME}' (Phase: ${PHASE}).")
+message(STATUS "[Telos] Reload CMake to generate Public/${MOD_NAME}.h and Private/${MOD_NAME}.cpp.")

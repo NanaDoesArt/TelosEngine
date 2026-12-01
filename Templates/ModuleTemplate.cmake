@@ -11,7 +11,7 @@ get_filename_component(MODULE_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
 
 if(NOT MODULE_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR
-            "[VEngine] Module folder '${MODULE_NAME}' is not a valid C++ identifier. "
+            "[Telos] Module folder '${MODULE_NAME}' is not a valid C++ identifier. "
             "The folder name becomes the class name F${MODULE_NAME}Module, so rename the folder.")
 endif()
 
@@ -54,12 +54,12 @@ if(NOT EXISTS "${MODULE_CORE_CPP}")
             "public:\n"
             "    bool StartupModule() override\n"
             "    {\n"
-            "        VENGINE_LOG(LogCore, Info, \"[${QUALIFIED_MODULE_NAME}] Module started!\");\n"
+            "        TELOS_LOG(LogCore, Info, \"[${QUALIFIED_MODULE_NAME}] Module started!\");\n"
             "        return true;\n"
             "    }\n\n"
             "    void ShutdownModule() override\n"
             "    {\n"
-            "        VENGINE_LOG(LogCore, Info, \"[${QUALIFIED_MODULE_NAME}] Module shutting down!\");\n"
+            "        TELOS_LOG(LogCore, Info, \"[${QUALIFIED_MODULE_NAME}] Module shutting down!\");\n"
             "    }\n"
             "};\n\n"
             "IMPLEMENT_MODULE(F${MODULE_NAME}Module)\n"
@@ -81,7 +81,7 @@ list(REMOVE_ITEM PUBLIC_DEPENDENCY_MODULES  "${SELF_ALIAS}" "${UNIQUE_TARGET_NAM
 list(REMOVE_ITEM PRIVATE_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
 
 # Register Module Metadata for Topological Boot Sorting & Phase Validation
-set_property(GLOBAL APPEND PROPERTY "VENGINE_ALL_REGISTERED_MODULES" "${UNIQUE_TARGET_NAME}")
+set_property(GLOBAL APPEND PROPERTY "TELOS_ALL_REGISTERED_MODULES" "${UNIQUE_TARGET_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_QUALIFIED_NAME" "${QUALIFIED_MODULE_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PHASE" "${LOADING_PHASE}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_DEPS" "${PUBLIC_DEPENDENCY_MODULES};${PRIVATE_DEPENDENCY_MODULES}")
@@ -93,12 +93,12 @@ file(GLOB_RECURSE HEADER_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${PUBLI
 # Target Runtime Registration
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
-        VENGINE_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
+        TELOS_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
 )
 add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
 
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
-        OUTPUT_NAME "VEngine-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
+        OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
         FOLDER "Modules/${PARENT_PROJECT_NAME}"
 )
 

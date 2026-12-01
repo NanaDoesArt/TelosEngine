@@ -56,5 +56,5 @@ file(WRITE "${MOD_DIR}/Build.cmake"
         ")\n"
 )
 
-message(STATUS "[VEngine] Created project '${PROJ_NAME}' (${TARGET_TYPE}) with default module '${PROJ_NAME}::${PROJ_NAME}'.")
-message(STATUS "[VEngine] Reload CMake to add it to your IDE.")
+message(STATUS "[Telos] Created project '${PROJ_NAME}' (${TARGET_TYPE}) with default module '${PROJ_NAME}::${PROJ_NAME}'.")
+message(STATUS "[Telos] Reload CMake to add it to your IDE.")

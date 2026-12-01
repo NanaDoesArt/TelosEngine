@@ -15,13 +15,13 @@ public:
     WGameObject()
     {
         OnHealthChanged.Broadcast(Health);
-        VENGINE_LOG( LogCore, Info, "Entity created!");
+        TELOS_LOG( LogCore, Info, "Entity created!");
     }
 
     float Health = 10.0f;
     void Test()
     {
-        VENGINE_LOG(LogCore, Info, "Game Entity Test");
+        TELOS_LOG(LogCore, Info, "Game Entity Test");
         WGameObject* GEPtr = NewObject<WGameObject>(this);
         TArray<FString> Names = {"name 1","name 2","name 3"};
     };

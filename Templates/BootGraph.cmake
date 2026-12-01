@@ -6,7 +6,7 @@ function(vengine_phase_rank PHASE OUT_RANK)
     elseif(PHASE STREQUAL "PostEngineInit")
         set(${OUT_RANK} 2 PARENT_SCOPE)
     else()
-        message(FATAL_ERROR "[VEngine] Invalid LOADING_PHASE '${PHASE}'. Must be PreDefault, Default, or PostEngineInit.")
+        message(FATAL_ERROR "[Telos] Invalid LOADING_PHASE '${PHASE}'. Must be PreDefault, Default, or PostEngineInit.")
     endif()
 endfunction()
 
@@ -16,17 +16,17 @@ function(vengine_visit_module TARGET_MOD)
         return()
     endif()
 
-    get_property(VISITING GLOBAL PROPERTY VENGINE_VISITING)
+    get_property(VISITING GLOBAL PROPERTY TELOS_VISITING)
     if("${TARGET_MOD}" IN_LIST VISITING)
-        message(FATAL_ERROR "[VEngine] Circular module dependency detected involving '${TARGET_MOD}'!")
+        message(FATAL_ERROR "[Telos] Circular module dependency detected involving '${TARGET_MOD}'!")
     endif()
 
-    get_property(VISITED GLOBAL PROPERTY VENGINE_VISITED)
+    get_property(VISITED GLOBAL PROPERTY TELOS_VISITED)
     if("${TARGET_MOD}" IN_LIST VISITED)
         return()
     endif()
 
-    set_property(GLOBAL APPEND PROPERTY VENGINE_VISITING "${TARGET_MOD}")
+    set_property(GLOBAL APPEND PROPERTY TELOS_VISITING "${TARGET_MOD}")
 
     get_property(MOD_PHASE GLOBAL PROPERTY "${TARGET_MOD}_PHASE")
     vengine_phase_rank("${MOD_PHASE}" MOD_RANK)
@@ -41,29 +41,29 @@ function(vengine_visit_module TARGET_MOD)
             get_property(DEP_PHASE GLOBAL PROPERTY "${DEP_TARGET}_PHASE")
             vengine_phase_rank("${DEP_PHASE}" DEP_RANK)
             if(DEP_RANK GREATER MOD_RANK)
-                message(FATAL_ERROR "[VEngine] Boot phase inversion: '${TARGET_MOD}' (${MOD_PHASE}) depends on '${DEP_TARGET}' (${DEP_PHASE}), which loads later!")
+                message(FATAL_ERROR "[Telos] Boot phase inversion: '${TARGET_MOD}' (${MOD_PHASE}) depends on '${DEP_TARGET}' (${DEP_PHASE}), which loads later!")
             endif()
             vengine_visit_module("${DEP_TARGET}")
         endif()
     endforeach()
 
     list(REMOVE_ITEM VISITING "${TARGET_MOD}")
-    set_property(GLOBAL PROPERTY VENGINE_VISITING "${VISITING}")
-    set_property(GLOBAL APPEND PROPERTY VENGINE_VISITED "${TARGET_MOD}")
-    set_property(GLOBAL APPEND PROPERTY VENGINE_CLOSURE_TARGETS "${TARGET_MOD}")
+    set_property(GLOBAL PROPERTY TELOS_VISITING "${VISITING}")
+    set_property(GLOBAL APPEND PROPERTY TELOS_VISITED "${TARGET_MOD}")
+    set_property(GLOBAL APPEND PROPERTY TELOS_CLOSURE_TARGETS "${TARGET_MOD}")
 endfunction()
 
 # Generates the cross-platform C++ boot manifest & main() entry point
 function(vengine_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
-    set_property(GLOBAL PROPERTY VENGINE_VISITED "")
-    set_property(GLOBAL PROPERTY VENGINE_VISITING "")
-    set_property(GLOBAL PROPERTY VENGINE_CLOSURE_TARGETS "")
+    set_property(GLOBAL PROPERTY TELOS_VISITED "")
+    set_property(GLOBAL PROPERTY TELOS_VISITING "")
+    set_property(GLOBAL PROPERTY TELOS_CLOSURE_TARGETS "")
 
     foreach(MOD_TARGET ${SEED_MODULES})
         vengine_visit_module("${MOD_TARGET}")
     endforeach()
 
-    get_property(CLOSURE_TARGETS GLOBAL PROPERTY VENGINE_CLOSURE_TARGETS)
+    get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
     set(SORTED_BOOT_MODULES "")
 
     foreach(PHASE PreDefault Default PostEngineInit)
@@ -82,21 +82,21 @@ function(vengine_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
     file(CONFIGURE OUTPUT "${STUB_FILE}" @ONLY NEWLINE_STYLE UNIX CONTENT [=[
 // Auto-generated dependency-sorted boot manifest & entry stub
 #if defined(_WIN32)
-  #define VENGINE_EXPORT __declspec(dllexport)
-  #define VENGINE_IMPORT __declspec(dllimport)
+  #define TELOS_EXPORT __declspec(dllexport)
+  #define TELOS_IMPORT __declspec(dllimport)
 #else
-  #define VENGINE_EXPORT __attribute__((visibility("default")))
-  #define VENGINE_IMPORT
+  #define TELOS_EXPORT __attribute__((visibility("default")))
+  #define TELOS_IMPORT
 #endif
 
-extern "C" VENGINE_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
-extern "C" VENGINE_EXPORT const char* const* GetBootModules(int* OutCount)
+extern "C" TELOS_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
+extern "C" TELOS_EXPORT const char* const* GetBootModules(int* OutCount)
 {
     static const char* Modules[] = { @BOOT_ARRAY_STR@ };
     *OutCount = sizeof(Modules) / sizeof(Modules[0]);
     return Modules;
 }
-extern "C" VENGINE_IMPORT int EngineMain(int argc, char* argv[]);
+extern "C" TELOS_IMPORT int EngineMain(int argc, char* argv[]);
 
 int main(int argc, char* argv[])
 {
