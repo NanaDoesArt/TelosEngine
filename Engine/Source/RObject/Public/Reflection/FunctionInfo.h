@@ -1,0 +1,181 @@
+﻿#pragma once
+#include "Containers/Array.h"
+#include "Containers/String.h"
+#include <cstdint>
+#include <initializer_list>
+
+struct FTypeInfo;
+
+// ==============================================================================
+// Reflected function metadata
+//
+// A property names a value slot. A function names executable C++ code, which is a
+// bigger promise: the metadata has to describe the signature before anything can
+// safely call it, and the call itself has to cross a type-erased boundary.
+//
+// This header describes functions. It does not know how to invoke them: the
+// type-erased entry point is a function pointer in FFunctionInfo, and the template
+// that builds it lives in FunctionInvocation.h. Keeping the two apart lets a type
+// describe a function whose signature the invoker does not support yet. That is the
+// "describable first, invokable second" split: FFunctionInfo::Invoke may be null,
+// and a consumer must check it before calling.
+//
+// Nothing here knows about RObject, Lua or script visibility. Those are consumers
+// of the metadata, not part of the description.
+// ==============================================================================
+
+// One parameter of a reflected function.
+//
+// Type is the value type the consumer cares about, with top-level cv and the
+// pointer/reference decoration removed:
+//
+//     void SetHealth(float Value)          -> Type float
+//     void SetName(const FString& Name)    -> Type FString, bIsConst, bIsReference
+//     void Apply(RObject* Target)          -> Type RObject, bIsPointer
+//
+// TypeName is the interned identity used to resolve Type after every module has
+// registered, exactly like FPropertyInfo::TypeName. A parameter whose value type is
+// void (void*, const void*) carries no TypeName: there is no registered void type.
+//
+// Name is the authored parameter name. C++ does not expose it through ordinary
+// type information, so a registration supplies it explicitly; it is empty when the
+// caller has no name (the code generator can fill it later).
+struct FParameterInfo
+{
+    FString Name;
+
+    // Interned identity of the value type, produced by the registration helper.
+    // Null for a void pointee. Provenance and lookup key, never owned by the module.
+    const char* TypeName = nullptr;
+
+    // Resolved metadata for TypeName. Null while the value type is not registered,
+    // and always null for a void pointee.
+    const FTypeInfo* Type = nullptr;
+
+    // True for 'const T', 'const T&' and 'const T*': the callee cannot modify the value
+    // through this parameter.
+    bool bIsConst = false;
+
+    // True for any reference parameter. bIsRValueReference distinguishes 'T&' from 'T&&'.
+    bool bIsReference = false;
+    bool bIsRValueReference = false;
+
+    // True for a pointer parameter. Type is the pointee type, not the pointer type.
+    bool bIsPointer = false;
+};
+
+// One argument at the type-erased call boundary.
+//
+// Data points at a correctly constructed value of Type. For a value parameter it
+// points at the value; for a 'T&' or 'const T&' parameter it points at the referred
+// object; for a pointer parameter it points at the pointer itself. The generated
+// invoker knows the real parameter type and reads through the matching shape.
+//
+// Type is descriptive and may be null. When it is non-null, the invoker compares it
+// with the parameter's expected type and refuses a mismatch rather than reinterpreting
+// unrelated storage.
+struct FArgument
+{
+    const FTypeInfo* Type = nullptr;
+    const void* Data = nullptr;
+};
+
+// The argument list for one invocation. The caller owns the storage each Data points
+// at and must keep it alive for the duration of the call.
+struct FArgumentList
+{
+    TArray<FArgument> Values;
+
+    FArgumentList() = default;
+    FArgumentList(std::initializer_list<FArgument> Init) : Values(Init) {}
+
+    void Add(const FTypeInfo* Type, const void* Data)
+    {
+        Values.Add(FArgument{ Type, Data });
+    }
+
+    int32_t Num() const { return Values.Num(); }
+
+    const FArgument& operator[](int32_t Index) const { return Values[Index]; }
+};
+
+// Storage for a function's result.
+//
+// Data points at caller-owned storage. Its meaning follows the function's return
+// metadata:
+//   - void:              unused, may be null.
+//   - value T:           uninitialized storage for one T. The invoker placement-news
+//                        the result into it and sets bConstructed.
+//   - T* / const T*:     storage for one pointer. The invoker writes the pointer.
+//   - T& / const T&:     storage for one object pointer. The invoker writes the
+//                        address of the referred object; it does not own it.
+//
+// bConstructed is set only for the value case, so a caller knows whether it has to
+// run the type's destructor.
+struct FReturnValue
+{
+    void* Data = nullptr;
+    bool bConstructed = false;
+};
+
+// The type-erased invocation entry point. Instance is the object the member
+// function is called on; Arguments and ReturnValue are described above.
+//
+// Returns false when the call cannot be made safely: wrong argument count, missing
+// storage, an argument whose Type disagrees with the parameter, or a signature the
+// invoker does not support. A function whose Invoke is null is describable but not
+// invokable.
+using FInvokeFunction = bool (*)(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue);
+
+// One reflected function.
+//
+// Name is the identity used by FindFunction. SourceOwnerName and SourceFunctionName
+// are the authored tokens, kept for code generation; they are provenance, not identity.
+//
+// ReturnTypeName/ReturnType follow the same split as parameters. bReturnsVoid marks a
+// void function, for which both are null. For a pointer or reference return, ReturnType
+// is the pointee/referent value type and the matching flag says which shape the result
+// storage holds.
+struct FFunctionInfo
+{
+    FString Name;
+
+    FString SourceOwnerName;
+    FString SourceFunctionName;
+
+    const char* ReturnTypeName = nullptr;
+    const FTypeInfo* ReturnType = nullptr;
+
+    bool bReturnsVoid = false;
+    bool bReturnsConst = false;
+    bool bReturnsReference = false;
+    bool bReturnsRValueReference = false;
+    bool bReturnsPointer = false;
+
+    // True for a const member function: the invoker calls it through a const instance.
+    bool bIsConst = false;
+
+    TArray<FParameterInfo> Parameters;
+
+    // Null when the function is describable but its signature is not invokable yet.
+    FInvokeFunction Invoke = nullptr;
+
+    bool IsInvokable() const { return Invoke != nullptr; }
+
+    const FParameterInfo* FindParameter(const char* ParameterName) const
+    {
+        if (!ParameterName)
+        {
+            return nullptr;
+        }
+
+        for (const FParameterInfo& Parameter : Parameters)
+        {
+            if (Parameter.Name == ParameterName)
+            {
+                return &Parameter;
+            }
+        }
+        return nullptr;
+    }
+};

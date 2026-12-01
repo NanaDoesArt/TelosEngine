@@ -151,10 +151,14 @@ public:
     bool CanUnregisterModuleTypes(const FString& ModuleName) const;
 
 
-    // Fills FPropertyInfo::Type for every property whose TypeName is now registered.
-    // Called after each registration; also public so a caller can retry explicitly and
-    // inspect what remains.
-    void ResolveProperties();
+    // Fills FPropertyInfo::Type and function ReturnType/parameter Type for every
+    // reference whose TypeName is now registered. Called after each registration; also
+    // public so a caller can retry explicitly and inspect what remains.
+    void ResolveTypeReferences();
+
+    // Kept as the name existing callers use. Resolves both properties and functions.
+    void ResolveProperties() { ResolveTypeReferences(); }
+
 
     // Number of registered properties whose Type is still null because their member type
     // has not been registered. Engine types have none; a nonzero count after a module's
@@ -162,6 +166,11 @@ public:
     // is not supported yet). Engine references are not counted: they have no declared member
     // type to resolve, so a null Type is their normal state.
     int32_t CountUnresolvedProperties() const;
+    
+    // Number of function return types and parameter types still waiting for their value
+    // type to be registered. A void return and a void pointee have no type to resolve and
+    // are not counted.
+    int32_t CountUnresolvedFunctionTypes() const;
 
     int32_t GetRegisteredTypeCount() const;
 };

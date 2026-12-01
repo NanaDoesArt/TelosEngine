@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "FunctionInfo.h"
+
 // ==============================================================================
 // Reflected type kinds
 //
@@ -78,6 +80,7 @@ struct FTypeInfo
     FTypeOperations Operations;
 
     TArray<FPropertyInfo> Properties;
+    TArray<FFunctionInfo> Functions;
 
     // Returns null when the property does not exist. The pointer is valid until the
     // type's metadata is removed or replaced by a new registration; registered
@@ -94,6 +97,26 @@ struct FTypeInfo
             if (Property.Name == PropertyName)
             {
                 return &Property;
+            }
+        }
+
+        return nullptr;
+    }
+    // Returns null when the function does not exist. Only the functions this type
+    // declared are stored here; an RObject class finds inherited functions by walking
+    // FClassInfo's super-class chain, not by copying them into every subclass.
+    const FFunctionInfo* FindFunction(const char* FunctionName) const
+    {
+        if (!FunctionName)
+        {
+            return nullptr;
+        }
+
+        for (const FFunctionInfo& Function : Functions)
+        {
+            if (Function.Name == FunctionName)
+            {
+                return &Function;
             }
         }
 

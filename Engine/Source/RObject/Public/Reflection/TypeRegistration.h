@@ -4,6 +4,7 @@
 #include "Containers/String.h"
 #include "Reflection/PropertyInfo.h"
 #include "Reflection/TypeInfo.h"
+#include "Reflection/FunctionInvocation.h"
 #include "Reflection/ReflectionRegistry.h"
 #include "Templates/TypeName.h"
 #include <initializer_list>
@@ -57,6 +58,105 @@
 #define RREFLECT_PROPERTY_REF(TYPE, MemberName, PropertyName) \
     MakeEngineReference<TYPE, &TYPE::MemberName>(PropertyName, #TYPE, #MemberName)
 
+// ==============================================================================
+// Reflected functions
+//
+// RREFLECT_FUNCTION has two contexts, mirroring the two ways a type enters reflection.
+//
+// Inside an RCLASS body, after the member functions have been declared, it contributes
+// a function to the class's own type metadata:
+//
+//     class APlayer : public RObject
+//     {
+//         RCLASS(APlayer)
+//     public:
+//         void ApplyDamage(float Amount);
+//         float GetHealth() const;
+//         RREFLECT_FUNCTION(ApplyDamage)
+//         RREFLECT_FUNCTION(GetHealth)
+//     };
+//
+// At namespace scope, it produces a descriptor for an ordinary type's registration:
+//
+//     RREFLECT_TYPE_WITH_MEMBERS(
+//         FCalculator,
+//         "Game_Telos",
+//         ETypeKind::Struct,
+//         RREFLECT_FUNCTION(FCalculator, Add)
+//     );
+//
+// The in-class form appends to a per-class list populated during static initialization.
+// The registrar runs later, when the module loads, so the list is complete by the time
+// RegisterClass<TClass>() reads it.
+// ==============================================================================
+
+// Holds the functions an RCLASS class declared with the in-class RREFLECT_FUNCTION form.
+// The list is per module, like the class's registrar: each DLL builds its own copy from
+// the same header. RegisterClass<TClass>() copies it into the type descriptor; the type
+// registry owns the copy from then on.
+template <typename TClass>
+struct TClassReflection
+{
+    static TArray<FFunctionInfo>& GetFunctions()
+    {
+        static TArray<FFunctionInfo> Functions;
+        return Functions;
+    }
+
+    static bool AddFunction(FFunctionInfo Function)
+    {
+        GetFunctions().Add(std::move(Function));
+        return true;
+    }
+};
+
+// One argument form: in-class registration. ThisClass is installed by RCLASS.
+#define RREFLECT_FUNCTION_1(FunctionName) \
+    inline static const bool bReflectedFunction_##FunctionName = \
+        TClassReflection<ThisClass>::AddFunction( \
+            MakeFunction<ThisClass, &ThisClass::FunctionName>( \
+                #FunctionName, \
+                QualifiedTypeName<ThisClass>(), \
+                #FunctionName))
+
+// Two argument form: namespace-scope descriptor. TYPE is the reflected owner.
+#define RREFLECT_FUNCTION_2(TYPE, FunctionName) \
+    MakeFunction<TYPE, &TYPE::FunctionName>(#FunctionName, #TYPE, #FunctionName)
+
+// Three argument form: namespace-scope descriptor with a display name.
+#define RREFLECT_FUNCTION_3(TYPE, FunctionName, DisplayName) \
+    MakeFunction<TYPE, &TYPE::FunctionName>(DisplayName, #TYPE, #FunctionName)
+
+#define RREFLECT_FUNCTION_SELECT(_1, _2, _3, NAME, ...) NAME
+
+// Dispatches on argument count. The one-argument form is only valid inside a class
+// that already expanded RCLASS.
+#define RREFLECT_FUNCTION(...) \
+    RREFLECT_FUNCTION_SELECT(__VA_ARGS__, RREFLECT_FUNCTION_3, RREFLECT_FUNCTION_2, RREFLECT_FUNCTION_1)(__VA_ARGS__)
+
+// In-class function with a display name that differs from the C++ identifier.
+#define RREFLECT_FUNCTION_NAMED(FunctionName, DisplayName) \
+    inline static const bool bReflectedFunction_##FunctionName = \
+        TClassReflection<ThisClass>::AddFunction( \
+            MakeFunction<ThisClass, &ThisClass::FunctionName>( \
+                DisplayName, \
+                QualifiedTypeName<ThisClass>(), \
+                #FunctionName))
+
+// In-class function with explicit parameter names. Pass one name per parameter.
+#define RREFLECT_FUNCTION_CLASS_PARAMETERS(FunctionName, DisplayName, ...) \
+    inline static const bool bReflectedFunction_##FunctionName = \
+        TClassReflection<ThisClass>::AddFunction( \
+            MakeFunction<ThisClass, &ThisClass::FunctionName>( \
+                DisplayName, \
+                QualifiedTypeName<ThisClass>(), \
+                #FunctionName, \
+                __VA_ARGS__))
+
+// Namespace-scope descriptor with explicit parameter names.
+#define RREFLECT_FUNCTION_PARAMETERS(TYPE, FunctionName, DisplayName, ...) \
+    MakeFunction<TYPE, &TYPE::FunctionName>(DisplayName, #TYPE, #FunctionName, __VA_ARGS__)
+
 // Registers T as an ordinary value type with no properties.
 #define RREFLECT_TYPE(T, ModuleName) \
     RegisterReflectedType<T>(FString(ModuleName), ETypeKind::Struct, #T)
@@ -70,6 +170,12 @@
 // The registry resolves the member types of the properties once all registrations have
 // arrived, so property order does not need to match the order members are declared in.
 #define RREFLECT_TYPE_WITH_PROPERTIES(T, ModuleName, Kind, ...) \
+    RegisterReflectedType<T>(FString(ModuleName), Kind, #T, __VA_ARGS__)
+
+// Registers T with a mixed list of properties and functions. Each RREFLECT_PROPERTY(...)
+// and each RREFLECT_FUNCTION(T, Name) becomes one descriptor; the registration helper
+// separates them into the two arrays FTypeInfo stores.
+#define RREFLECT_TYPE_WITH_MEMBERS(T, ModuleName, Kind, ...) \
     RegisterReflectedType<T>(FString(ModuleName), Kind, #T, __VA_ARGS__)
 
 // Turns a reflected owner type and a pointer to one of its members into a property
@@ -150,11 +256,45 @@ FPropertyInfo MakeEngineReference(const char* PropertyName, const char* SourceOw
     return Property;
 }
 
+// ==============================================================================
+// Member accumulation
+//
+// A registration site writes one flat list of RREFLECT_PROPERTY and RREFLECT_FUNCTION
+// descriptors. The builder separates them by type, so the author does not have to
+// maintain two parallel lists and the type descriptor keeps properties and functions
+// in their own arrays.
+// ==============================================================================
+
+struct FReflectedTypeMembers
+{
+    TArray<FPropertyInfo> Properties;
+    TArray<FFunctionInfo> Functions;
+};
+
+inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FPropertyInfo Property)
+{
+    Members.Properties.Add(std::move(Property));
+}
+
+inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FFunctionInfo Function)
+{
+    Members.Functions.Add(std::move(Function));
+}
+
+// The RCLASS path supplies the per-class function list as one value rather than as a
+// variadic expansion, because it is built at static initialization time.
+inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, TArray<FFunctionInfo> Functions)
+{
+    for (FFunctionInfo& Function : Functions)
+    {
+        Members.Functions.Add(std::move(Function));
+    }
+}
 
 // Registers one reflected type: its compiler-derived name, kind, size, alignment and
-// operations, plus a property list built by the caller. The registry validates the whole
-// descriptor (including the property list) before storing it; a descriptor that fails
-// validation never reaches the table.
+// operations, plus the property and function list built by the caller. The registry
+// validates the whole descriptor (including both member lists) before storing it; a
+// descriptor that fails validation never reaches the table.
 //
 // A Class type gets no value operations on purpose. Its instances are objects with an
 // owner and a registry-issued identity, so constructing one through FTypeOperations would
@@ -164,9 +304,12 @@ FPropertyInfo MakeEngineReference(const char* PropertyName, const char* SourceOw
 // generation. It is provenance, not identity: Name is what the registry looks types up by.
 // An RCLASS registration passes null: the declaration the generator would have to re-emit
 // is RCLASS, not a generic type-registration macro, and inventing one is worse than refusing.
-template <typename T, typename... TProperties>
-ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKind Kind, const char* SourceTypeName, TProperties... Properties)
+template <typename T, typename... TMembers>
+ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKind Kind, const char* SourceTypeName, TMembers... Members)
 {
+    FReflectedTypeMembers Reflected;
+    (AccumulateReflectedMember(Reflected, std::move(Members)), ...);
+    
     FTypeInfo Info;
     Info.Name = QualifiedTypeName<T>();
     Info.SourceTypeName = SourceTypeName;
@@ -178,7 +321,8 @@ ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKi
     {
         Info.Operations = TTypeOperationsFor<T>::Make();
     }
-    Info.Properties = TArray<FPropertyInfo>(std::initializer_list<FPropertyInfo>{ Properties... });
+    Info.Properties = std::move(Reflected.Properties);
+    Info.Functions = std::move(Reflected.Functions);
 
     return FReflectionRegistry::Get().RegisterType(std::move(Info));
 }

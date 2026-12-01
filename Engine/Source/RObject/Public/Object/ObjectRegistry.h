@@ -99,6 +99,31 @@ struct FClassInfo
         }
         return nullptr;
     }
+    
+    // Finds a function on this class or any ancestor. Inherited functions are discovered
+    // through the same super-class walk as properties; they are never copied into every
+    // subclass's metadata. The returned pointer stays valid while the owning class's type
+    // metadata is registered.
+    const FFunctionInfo* FindFunction(const char* FunctionName) const
+    {
+        if (!FunctionName)
+        {
+            return nullptr;
+        }
+
+        for (const FClassInfo* Current = this; Current; Current = Current->SuperClass)
+        {
+            if (Current->TypeInfo)
+            {
+                if (const FFunctionInfo* Found = Current->TypeInfo->FindFunction(FunctionName))
+                {
+                    return Found;
+                }
+            }
+        }
+        return nullptr;
+    }
+
 
     bool IsChildOf(const FClassInfo* Other) const
     {

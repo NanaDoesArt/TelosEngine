@@ -88,6 +88,204 @@ namespace
         }
         return false;
     }
+    
+     const char* ParameterIdentity(const FParameterInfo& Parameter)
+    {
+        if (Parameter.TypeName)
+        {
+            return Parameter.TypeName;
+        }
+        return Parameter.Type ? Parameter.Type->Name.CStr() : "";
+    }
+
+    const char* FunctionReturnIdentity(const FFunctionInfo& Function)
+    {
+        if (Function.ReturnTypeName)
+        {
+            return Function.ReturnTypeName;
+        }
+        return Function.ReturnType ? Function.ReturnType->Name.CStr() : "";
+    }
+
+    // What a registered type refers to, so unregistration can refuse before erasing a
+    // type another descriptor still points at. Properties and both halves of a function
+    // signature hold FTypeInfo* exactly the same way.
+    struct FTypeReference
+    {
+        const char* Kind = nullptr;
+        const char* Name = nullptr;
+        const char* Detail = nullptr;
+    };
+
+    bool FindTypeReference(const FTypeInfo& Referrer, const FTypeInfo& Candidate, FTypeReference& OutReference)
+    {
+        for (const FPropertyInfo& Property : Referrer.Properties)
+        {
+            if (PropertyRefersTo(Property, Candidate))
+            {
+                OutReference = { "property", Property.Name.CStr(), nullptr };
+                return true;
+            }
+        }
+
+        for (const FFunctionInfo& Function : Referrer.Functions)
+        {
+            if (Function.ReturnType == &Candidate ||
+                (Function.ReturnTypeName &&
+                 std::strcmp(Function.ReturnTypeName, Candidate.Name.CStr()) == 0))
+            {
+                OutReference = { "return type of function", Function.Name.CStr(), nullptr };
+                return true;
+            }
+
+            for (const FParameterInfo& Parameter : Function.Parameters)
+            {
+                if (Parameter.Type == &Candidate ||
+                    (Parameter.TypeName &&
+                     std::strcmp(Parameter.TypeName, Candidate.Name.CStr()) == 0))
+                {
+                    OutReference = {
+                        "parameter type of function",
+                        Function.Name.CStr(),
+                        Parameter.Name.IsEmpty() ? nullptr : Parameter.Name.CStr()
+                    };
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // Function descriptors agree only when they describe the same signature. The invoke
+    // pointer is not compared: every module instantiates its own copy of the same template.
+    bool FunctionsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
+    {
+        const char* Name = Existing.Name.CStr();
+
+        if (Existing.Functions.Num() != Incoming.Functions.Num())
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Function count mismatch for '{}': '{}' registered {}, '{}' registered {}. "
+                "Rebuild every module against the same headers.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.Functions.Num(),
+                Incoming.OwningModule.CStr(),
+                Incoming.Functions.Num()
+            );
+            return false;
+        }
+
+        for (int32_t Index = 0; Index < Existing.Functions.Num(); ++Index)
+        {
+            const FFunctionInfo& Registered = Existing.Functions[Index];
+            const FFunctionInfo& Candidate = Incoming.Functions[Index];
+
+            if (Registered.Name != Candidate.Name)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function mismatch for '{}' at index {}: '{}' registered '{}', '{}' registered '{}'. "
+                    "Function order is part of the descriptor. Rebuild every module against the same headers.",
+                    Name,
+                    Index,
+                    Existing.OwningModule.CStr(),
+                    Registered.Name.CStr(),
+                    Incoming.OwningModule.CStr(),
+                    Candidate.Name.CStr()
+                );
+                return false;
+            }
+
+            if (Registered.bIsConst != Candidate.bIsConst ||
+                Registered.bReturnsVoid != Candidate.bReturnsVoid ||
+                Registered.bReturnsConst != Candidate.bReturnsConst ||
+                Registered.bReturnsReference != Candidate.bReturnsReference ||
+                Registered.bReturnsRValueReference != Candidate.bReturnsRValueReference ||
+                Registered.bReturnsPointer != Candidate.bReturnsPointer)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' does not have the same qualifiers according to '{}' and '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Existing.OwningModule.CStr(),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            if (std::strcmp(FunctionReturnIdentity(Registered), FunctionReturnIdentity(Candidate)) != 0)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has return type '{}' according to '{}', but '{}' according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    FunctionReturnIdentity(Registered),
+                    Existing.OwningModule.CStr(),
+                    FunctionReturnIdentity(Candidate),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            if (Registered.Parameters.Num() != Candidate.Parameters.Num())
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has {} parameter(s) according to '{}' and {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Registered.Parameters.Num(),
+                    Existing.OwningModule.CStr(),
+                    Candidate.Parameters.Num(),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            for (int32_t ParameterIndex = 0; ParameterIndex < Registered.Parameters.Num(); ++ParameterIndex)
+            {
+                const FParameterInfo& RegisteredParameter = Registered.Parameters[ParameterIndex];
+                const FParameterInfo& CandidateParameter = Candidate.Parameters[ParameterIndex];
+
+                if (RegisteredParameter.Name != CandidateParameter.Name ||
+                    RegisteredParameter.bIsConst != CandidateParameter.bIsConst ||
+                    RegisteredParameter.bIsReference != CandidateParameter.bIsReference ||
+                    RegisteredParameter.bIsRValueReference != CandidateParameter.bIsRValueReference ||
+                    RegisteredParameter.bIsPointer != CandidateParameter.bIsPointer ||
+                    std::strcmp(ParameterIdentity(RegisteredParameter), ParameterIdentity(CandidateParameter)) != 0)
+                {
+                    VENGINE_LOG(
+                        LogCore,
+                        Error,
+                        "[ReflectionRegistry] Parameter {} of function '{}' of '{}' differs between '{}' and '{}'. "
+                        "Rebuild every module against the same headers.",
+                        ParameterIndex,
+                        Registered.Name.CStr(),
+                        Name,
+                        Existing.OwningModule.CStr(),
+                        Incoming.OwningModule.CStr()
+                    );
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
 
     // Two registrations of one name describe the same type only when they agree on
     // everything a consumer can observe without running code. Function pointers are
@@ -224,7 +422,7 @@ namespace
             }
         }
 
-        return true;
+        return FunctionsAgree(Existing, Incoming);
     }
     
     // ==========================================================================
@@ -274,7 +472,7 @@ namespace
                 }
 
                 const FTypeInfo* Blocker = nullptr;
-                const FPropertyInfo* BlockingProperty = nullptr;
+                FTypeReference BlockingReference;
 
                 for (const auto& Pair : Storage().Types)
                 {
@@ -284,18 +482,9 @@ namespace
                     }
 
                     const FTypeInfo& Referrer = Pair.second;
-                    for (const FPropertyInfo& Property : Referrer.Properties)
+                    if (FindTypeReference(Referrer, *Candidate, BlockingReference))
                     {
-                        if (PropertyRefersTo(Property, *Candidate))
-                        {
-                            Blocker = &Referrer;
-                            BlockingProperty = &Property;
-                            break;
-                        }
-                    }
-
-                    if (Blocker)
-                    {
+                        Blocker = &Referrer;
                         break;
                     }
                 }
@@ -305,11 +494,13 @@ namespace
                     VENGINE_LOG(
                         LogCore,
                         Warning,
-                        "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: property '{}' of '{}' (module '{}') refers to it. "
+                        "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: {} '{}'{} of '{}' (module '{}') refers to it. "
                         "Unregister the referring type first.",
                         CandidateName.CStr(),
                         ModuleName.CStr(),
-                        BlockingProperty->Name.CStr(),
+                        BlockingReference.Kind,
+                        BlockingReference.Name,
+                        BlockingReference.Detail ? " (parameter)" : "",
                         Blocker->Name.CStr(),
                         Blocker->OwningModule.CStr()
                     );
@@ -520,6 +711,57 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             }
         }
     }
+    
+    // Function names are the lookup key, so duplicates are ambiguous for the same reason
+    // duplicate property names are. Invoke may be null: the metadata describes the
+    // signature even when the invocation layer does not support it yet.
+    for (int32_t Index = 0; Index < Info.Functions.Num(); ++Index)
+    {
+        const FFunctionInfo& Function = Info.Functions[Index];
+
+        if (Function.Name.IsEmpty())
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': function at index {} has no name.",
+                Info.Name.CStr(),
+                Index
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Function.bReturnsVoid && Function.ReturnTypeName)
+        {
+            VENGINE_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' is marked void but carries return type '{}'.",
+                Info.Name.CStr(),
+                Function.Name.CStr(),
+                Function.ReturnTypeName
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        for (int32_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
+        {
+            const FFunctionInfo& Other = Info.Functions[OtherIndex];
+            if (Other.Name == Function.Name)
+            {
+                VENGINE_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': functions '{}' and '{}' have the same name. "
+                    "Overloaded functions need distinct reflected names.",
+                    Info.Name.CStr(),
+                    Other.Name.CStr(),
+                    Function.Name.CStr()
+                );
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+    }
 
     if (const FTypeInfo* Existing = Storage().Types.Find(Info.Name))
     {
@@ -551,7 +793,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
     // Member types may have been registered after the type that names them, so resolve
     // every property that is still waiting, not just the new type's. Registration is a
     // module-load-time operation; the quadratic scan is not on a hot path.
-    ResolveProperties();
+    ResolveTypeReferences();
 
     VENGINE_LOG(
         LogCore,
@@ -598,10 +840,11 @@ bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& Mod
         return true;
     }
 
-    // A live property holds FTypeInfo* for its member type. Removing this type now would
-    // leave that pointer dangling while the referring type is still findable. Refuse and
-    // let the caller retry after the referring type is gone. Same-module referrers are
-    // included: module unregistration retries until a pass makes no progress.
+    // A live property or function signature holds FTypeInfo* for its value type. Removing
+    // this type now would leave that pointer dangling while the referring type is still
+    // findable. Refuse and let the caller retry after the referring type is gone.
+    // Same-module referrers are included: module unregistration retries until a pass makes
+    // no progress.
     for (const auto& Pair : Storage().Types)
     {
         const FTypeInfo& Other = Pair.second;
@@ -610,21 +853,20 @@ bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& Mod
             continue;
         }
 
-        for (const FPropertyInfo& Property : Other.Properties)
+        FTypeReference Reference;
+        if (FindTypeReference(Other, *Existing, Reference))
         {
-            if (PropertyRefersTo(Property, *Existing))
-            {
-                VENGINE_LOG(
-                    LogCore,
-                    Warning,
-                    "[ReflectionRegistry] Delaying unregistration of type '{}': property '{}' of '{}' (module '{}') still refers to it.",
-                    Name.CStr(),
-                    Property.Name.CStr(),
-                    Other.Name.CStr(),
-                    Other.OwningModule.CStr()
-                );
-                return false;
-            }
+            VENGINE_LOG(
+               LogCore,
+               Warning,
+               "[ReflectionRegistry] Delaying unregistration of type '{}': {} '{}' of '{}' (module '{}') still refers to it.",
+               Name.CStr(),
+               Reference.Kind,
+               Reference.Name,
+               Other.Name.CStr(),
+               Other.OwningModule.CStr()
+           );
+            return false;
         }
     }
 
@@ -682,7 +924,7 @@ bool FReflectionRegistry::CanUnregisterModuleTypes(const FString& ModuleName) co
 }
 
 
-void FReflectionRegistry::ResolveProperties()
+void FReflectionRegistry::ResolveTypeReferences()
 {
     for (auto& Pair : Storage().Types)
     {
@@ -695,6 +937,21 @@ void FReflectionRegistry::ResolveProperties()
             }
 
             Property.Type = Storage().Types.Find(FString(Property.TypeName));
+        }
+        for (FFunctionInfo& Function : Type.Functions)
+        {
+            if (!Function.ReturnType && Function.ReturnTypeName)
+            {
+                Function.ReturnType = Storage().Types.Find(FString(Function.ReturnTypeName));
+            }
+
+            for (FParameterInfo& Parameter : Function.Parameters)
+            {
+                if (!Parameter.Type && Parameter.TypeName)
+                {
+                    Parameter.Type = Storage().Types.Find(FString(Parameter.TypeName));
+                }
+            }
         }
     }
 }
@@ -716,6 +973,32 @@ int32_t FReflectionRegistry::CountUnresolvedProperties() const
     }
     return Count;
 }
+
+int32_t FReflectionRegistry::CountUnresolvedFunctionTypes() const
+{
+    int32_t Count = 0;
+    for (const auto& Pair : Storage().Types)
+    {
+        for (const FFunctionInfo& Function : Pair.second.Functions)
+        {
+            // A void return has no type identity to resolve; a void pointee has none either.
+            if (!Function.ReturnType && Function.ReturnTypeName)
+            {
+                ++Count;
+            }
+
+            for (const FParameterInfo& Parameter : Function.Parameters)
+            {
+                if (!Parameter.Type && Parameter.TypeName)
+                {
+                    ++Count;
+                }
+            }
+        }
+    }
+    return Count;
+}
+
 
 int32_t FReflectionRegistry::GetRegisteredTypeCount() const
 {
