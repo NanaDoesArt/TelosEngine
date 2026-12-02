@@ -64,22 +64,43 @@ struct FParameterInfo
     bool bIsPointer = false;
 };
 
+// How one argument's storage is represented at the type-erased call boundary.
+//
+// A pointer and the value it points at have the same reflected value type, so Type
+// alone cannot tell the invoker what Data points at. Kind records the shape the caller
+// supplied; the invoker refuses an argument whose shape does not match the parameter.
+enum class EArgumentKind : uint8_t
+{
+    Value,      // Data points at a value of Type.
+    Reference,  // Data points at an object of Type, for a T& or const T& parameter.
+    Pointer     // Data points at a pointer variable whose pointee type is Type.
+};
+
 // One argument at the type-erased call boundary.
 //
-// Data points at a correctly constructed value of Type. For a value parameter it
-// points at the value; for a 'T&' or 'const T&' parameter it points at the referred
-// object; for a pointer parameter it points at the pointer itself. The generated
-// invoker knows the real parameter type and reads through the matching shape.
+// Data points at caller-owned storage whose shape Kind describes. For a value parameter
+// it points at the value; for a 'T&' or 'const T&' parameter it points at the referred
+// object; for a pointer parameter it points at the pointer itself. The generated invoker
+// knows the real parameter type and reads through the matching shape.
 //
 // Type is required whenever the parameter's value type can be described (everything
 // except a void pointee). The invoker compares it with the parameter's expected type and
 // refuses a null or mismatched Type rather than reinterpreting unrelated storage, so a
-// double can never be read as a float. Build arguments with MakeArgument(), which takes
-// the type from the registry.
+// double can never be read as a float.
+//
+// bIsConst records the access the caller granted: a const reference referent or a const
+// pointer pointee. A mutable T& or T* parameter refuses a const argument, because the
+// callee could otherwise write through storage the caller declared constant. A by-value
+// parameter receives a copy, so it accepts either.
+//
+// Build arguments with MakeArgument(), which takes the type and shape from the C++
+// declaration, or with FArgumentList::Add() for a deliberately raw descriptor.
 struct FArgument
 {
     const FTypeInfo* Type = nullptr;
     const void* Data = nullptr;
+    EArgumentKind Kind = EArgumentKind::Value;
+    bool bIsConst = false;
 };
 
 // The argument list for one invocation. The caller owns the storage each Data points
@@ -91,9 +112,16 @@ struct FArgumentList
     FArgumentList() = default;
     FArgumentList(std::initializer_list<FArgument> Init) : Values(Init) {}
 
-    void Add(const FTypeInfo* Type, const void* Data)
+    // Raw form for hand-built descriptors. The default is a value slot; a caller that
+    // passes a pointer or a reference must set Kind (and bIsConst for a const argument)
+    // so the invoker can validate the shape.
+    void Add(
+        const FTypeInfo* Type,
+        const void* Data,
+        EArgumentKind Kind = EArgumentKind::Value,
+        bool bIsConst = false)
     {
-        Values.Add(FArgument{ Type, Data });
+        Values.Add(FArgument{ Type, Data, Kind, bIsConst });
     }
 
     void Add(const FArgument& Argument)
@@ -119,10 +147,21 @@ struct FArgumentList
 //
 // bConstructed is set only for the value case, so a caller knows whether it has to
 // run the type's destructor.
+//
+// A return slot is single-use while bConstructed is true. The invoker refuses to reuse
+// a slot that still reports a constructed value instead of constructing a second value
+// over the first. After the caller destroys the value through the return type's Destruct
+// operation, it calls Reset() to make the slot reusable. Reset() deliberately does not
+// destroy anything: clearing the flag without releasing the value would leak it, so that
+// responsibility stays with the caller.
 struct FReturnValue
 {
     void* Data = nullptr;
     bool bConstructed = false;
+
+    // Clears bConstructed. The caller must already have destroyed any value it owned
+    // through the return type's Destruct operation before calling this.
+    void Reset() { bConstructed = false; }
 };
 
 // The type-erased invocation entry point. Instance is the object the member
@@ -139,6 +178,11 @@ using FInvokeFunction = bool (*)(void* Instance, const FArgumentList& Arguments,
 // Name is the identity used by FindFunction. SourceOwnerName and SourceFunctionName
 // are the authored tokens, kept for code generation; they are provenance, not identity.
 //
+// SourceSignature holds the exact member-pointer signature when the registration named
+// an overload ("int32_t (FCalculator::*)(int32_t) const"). It is empty for a plain
+// RREFLECT_FUNCTION. A descriptor with a signature can be re-emitted with the overload
+// macro, where a bare member pointer would be ambiguous to the compiler.
+//
 // ReturnTypeName/ReturnType follow the same split as parameters. bReturnsVoid marks a
 // void function, for which both are null. For a pointer or reference return, ReturnType
 // is the pointee/referent value type and the matching flag says which shape the result
@@ -149,6 +193,7 @@ struct FFunctionInfo
 
     FString SourceOwnerName;
     FString SourceFunctionName;
+    FString SourceSignature;
 
     const char* ReturnTypeName = nullptr;
     const FTypeInfo* ReturnType = nullptr;
@@ -166,6 +211,11 @@ struct FFunctionInfo
 
     // Null when the function is describable but its signature is not invokable yet.
     FInvokeFunction Invoke = nullptr;
+
+    // Null when Invoke is set. When the invocation layer does not support the signature,
+    // this names the first unsupported part, so a consumer can explain why without
+    // re-deriving the signature traits. Hand-built descriptors may leave it null.
+    const char* NonInvokableReason = nullptr;
 
     bool IsInvokable() const { return Invoke != nullptr; }
 

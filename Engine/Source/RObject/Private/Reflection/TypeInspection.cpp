@@ -177,6 +177,12 @@ namespace ReflectionInspection
 
             Text.Append(" invokable ");
             Text.Append(Function.IsInvokable() ? "true" : "false");
+            if (!Function.IsInvokable() && Function.NonInvokableReason)
+            {
+                Text.Append(" (");
+                Text.Append(Function.NonInvokableReason);
+                Text.Append(")");
+            }
 
             const std::size_t Unresolved = CountUnresolved(Function);
             if (Unresolved > 0)

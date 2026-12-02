@@ -171,14 +171,25 @@ struct TClassReflection
 //     RREFLECT_FUNCTION_OVERLOAD(Scale, "ScaleFloat", float (ThisClass::*)(float) const);
 //
 // The signature is the variadic tail so that commas inside it are safe. The variable name
-// carries __COUNTER__ because two overloads share one C++ identifier.
+// carries __COUNTER__ because two overloads share one C++ identifier. The signature tokens are
+// recorded on the descriptor so code generation can select the same overload again.
 #define RREFLECT_FUNCTION_OVERLOAD(FunctionName, DisplayName, ...) \
     inline static const bool TELOS_REFLECT_CONCAT(bReflectedOverload_##FunctionName##_, __COUNTER__) = \
         TClassReflection<ThisClass>::AddFunction( \
-            MakeOwnedFunction<ThisClass, static_cast<__VA_ARGS__>(&ThisClass::FunctionName)>( \
+            MakeOwnedOverloadFunction<ThisClass, static_cast<__VA_ARGS__>(&ThisClass::FunctionName)>( \
                 DisplayName, \
                 QualifiedTypeName<ThisClass>(), \
-                #FunctionName))
+                #FunctionName, \
+                #__VA_ARGS__))
+
+// Namespace-scope registration of one overload. Same contract as the in-class form, but it
+// produces a descriptor for RREFLECT_TYPE_WITH_MEMBERS instead of appending to a class list.
+#define RREFLECT_FUNCTION_OVERLOAD_OF(TYPE, FunctionName, DisplayName, ...) \
+    MakeOverloadFunction<TYPE, static_cast<__VA_ARGS__>(&TYPE::FunctionName)>( \
+        DisplayName, \
+        #TYPE, \
+        #FunctionName, \
+        #__VA_ARGS__)
 
 // Registers T as an ordinary value type with no properties.
 #define RREFLECT_TYPE(T, ModuleName) \

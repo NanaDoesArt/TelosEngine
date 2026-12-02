@@ -1,6 +1,12 @@
-
 #include "RObject.h"
 #include "InterfaceTest.h"
+#include "FunctionReflectionShared.h"
+
+#include "Logging/Log.h"
+#include "Object/ObjectRegistry.h"
+#include "Reflection/ReflectionRegistry.h"
+
+#include <cstring>
 
 class FInterfaceLifetimeProbe
     : public RObject
@@ -21,6 +27,73 @@ class FInterfaceLifetimeModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
+        // This module compiled its own copy of FunctionReflectionShared.h. The Tests module
+        // loaded first and owns FSharedFunctionObject, so registering it here must be accepted
+        // as an agreeing duplicate. A Failed result means the two copies disagree about the
+        // function list; a Registered result means the boot order assumption is broken.
+        const EClassRegistrationResult SharedResult =
+            FObjectRegistry::Get().RegisterClass<FSharedFunctionObject>(TELOS_CURRENT_MODULE_NAME);
+
+        if (SharedResult != EClassRegistrationResult::AlreadyRegistered)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[InterfaceLifetimeTest] FSharedFunctionObject registered as a new class ({}), "
+                "expected an agreeing duplicate from the Tests module.",
+                static_cast<int32_t>(SharedResult)
+            );
+            return false;
+        }
+
+        const FTypeInfo* SharedType =
+            FReflectionRegistry::Get().FindType<FSharedFunctionObject>();
+        if (!SharedType || SharedType->Functions.Num() != 4)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[InterfaceLifetimeTest] FSharedFunctionObject has {}, expected 4 reflected functions.",
+                SharedType ? SharedType->Functions.Num() : 0
+            );
+            return false;
+        }
+
+        const char* const ExpectedNames[] = { "Add", "Reset", "Touch", "GetValue" };
+        for (int32_t Index = 0; Index < SharedType->Functions.Num(); ++Index)
+        {
+            if (SharedType->Functions[Index].Name != ExpectedNames[Index])
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[InterfaceLifetimeTest] FSharedFunctionObject function {} is '{}', expected '{}'.",
+                    Index,
+                    SharedType->Functions[Index].Name.CStr(),
+                    ExpectedNames[Index]
+                );
+                return false;
+            }
+        }
+
+        if (SharedType->Functions[0].Parameters.Num() != 2 ||
+            std::strcmp(
+                SharedType->Functions[0].Parameters[0].TypeName
+                    ? SharedType->Functions[0].Parameters[0].TypeName
+                    : "",
+                QualifiedTypeName<int32_t>()) != 0 ||
+            !SharedType->Functions[1].bReturnsVoid ||
+            !SharedType->Functions[3].bIsConst)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[InterfaceLifetimeTest] FSharedFunctionObject function signatures disagree with the "
+                "shared header's expected shape."
+            );
+            return false;
+        }
+
         return true;
     }
 };

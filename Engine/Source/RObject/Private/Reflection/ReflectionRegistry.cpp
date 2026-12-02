@@ -62,6 +62,249 @@ namespace
         return "unknown";
     }
 
+    // Every invariant a function descriptor must satisfy before it enters the table. The
+    // template-generated descriptors are consistent by construction, but RegisterType(FTypeInfo)
+    // is a public entry point and must not trust its caller. The checks mirror the flags the
+    // invoker and the inspector read; a descriptor that fails one is a defect, not data.
+    bool ValidateFunction(const FFunctionInfo& Function, const FString& TypeName)
+    {
+        const char* FunctionName = Function.Name.CStr();
+
+        if (Function.Name.IsEmpty())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': a function has no name.",
+                TypeName.CStr()
+            );
+            return false;
+        }
+
+        if (Function.bReturnsVoid)
+        {
+            if (Function.ReturnTypeName || Function.ReturnType ||
+                Function.bReturnsConst || Function.bReturnsReference ||
+                Function.bReturnsRValueReference || Function.bReturnsPointer)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' is marked void but "
+                    "describes a return type or return qualifiers.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+        }
+        else
+        {
+            if (Function.bReturnsPointer && Function.bReturnsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' returns both a pointer "
+                    "and a reference.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+
+            if (Function.bReturnsRValueReference && !Function.bReturnsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' has an rvalue-reference "
+                    "return flag without a reference flag.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+
+            // A pointer to void has no value type identity and no resolved type; every other
+            // non-void return must carry one or the other.
+            const bool bVoidPointee =
+                Function.bReturnsPointer && !Function.ReturnTypeName && !Function.ReturnType;
+            if (!Function.ReturnTypeName && !Function.ReturnType && !bVoidPointee)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' has a non-void return "
+                    "with no return type identity.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+        }
+
+        if (Function.Invoke && Function.NonInvokableReason)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' has an invoker and also "
+                "reports why it is not invokable.",
+                TypeName.CStr(),
+                FunctionName
+            );
+            return false;
+        }
+
+        if (Function.Invoke && Function.bReturnsRValueReference)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' has an invoker but returns "
+                "an rvalue reference.",
+                TypeName.CStr(),
+                FunctionName
+            );
+            return false;
+        }
+
+        for (int32_t ParameterIndex = 0; ParameterIndex < Function.Parameters.Num(); ++ParameterIndex)
+        {
+            const FParameterInfo& Parameter = Function.Parameters[ParameterIndex];
+
+            if (Parameter.bIsPointer && Parameter.bIsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' is both "
+                    "a pointer and a reference.",
+                    TypeName.CStr(),
+                    ParameterIndex,
+                    FunctionName
+                );
+                return false;
+            }
+
+            if (Parameter.bIsRValueReference && !Parameter.bIsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' has an "
+                    "rvalue-reference flag without a reference flag.",
+                    TypeName.CStr(),
+                    ParameterIndex,
+                    FunctionName
+                );
+                return false;
+            }
+
+            // Same void-pointee exception as the return type: a void* parameter has no value
+            // type to name, while a pointer to an unregistered type still carries TypeName.
+            const bool bVoidPointee =
+                Parameter.bIsPointer && !Parameter.TypeName && !Parameter.Type;
+            if (!Parameter.TypeName && !Parameter.Type && !bVoidPointee)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' carries "
+                    "no type identity.",
+                    TypeName.CStr(),
+                    ParameterIndex,
+                    FunctionName
+                );
+                return false;
+            }
+
+            if (Function.Invoke && Parameter.bIsRValueReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' has an invoker but "
+                    "parameter {} is an rvalue reference.",
+                    TypeName.CStr(),
+                    FunctionName,
+                    ParameterIndex
+                );
+                return false;
+            }
+
+            if (!Parameter.Name.IsEmpty())
+            {
+                for (int32_t OtherIndex = 0; OtherIndex < ParameterIndex; ++OtherIndex)
+                {
+                    if (Function.Parameters[OtherIndex].Name == Parameter.Name)
+                    {
+                        TELOS_LOG(
+                            LogCore,
+                            Error,
+                            "[ReflectionRegistry] Refusing to register '{}': parameters {} and {} of function "
+                            "'{}' share the name '{}'.",
+                            TypeName.CStr(),
+                            OtherIndex,
+                            ParameterIndex,
+                            FunctionName,
+                            Parameter.Name.CStr()
+                        );
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    const char* OperationState(bool bPresent)
+    {
+        return bPresent ? "present" : "absent";
+    }
+
+    // Two registrations of one type must agree on which operations the type supports. The
+    // function pointers themselves differ between modules (each instantiates its own copy), so
+    // only presence is compared, exactly as with the invoker pointers on functions.
+    bool OperationsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
+    {
+        const bool bSameConstruct =
+            (Existing.Operations.Construct != nullptr) == (Incoming.Operations.Construct != nullptr);
+        const bool bSameDestruct =
+            (Existing.Operations.Destruct != nullptr) == (Incoming.Operations.Destruct != nullptr);
+        const bool bSameCopy =
+            (Existing.Operations.Copy != nullptr) == (Incoming.Operations.Copy != nullptr);
+        const bool bSameIdentical =
+            (Existing.Operations.Identical != nullptr) == (Incoming.Operations.Identical != nullptr);
+
+        if (bSameConstruct && bSameDestruct && bSameCopy && bSameIdentical)
+        {
+            return true;
+        }
+
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Operation capability mismatch for '{}': '{}' reports Construct={}, "
+            "Destruct={}, Copy={}, Identical={}; '{}' reports Construct={}, Destruct={}, Copy={}, Identical={}. "
+            "Rebuild every module against the same headers.",
+            Existing.Name.CStr(),
+            Existing.OwningModule.CStr(),
+            OperationState(Existing.Operations.Construct != nullptr),
+            OperationState(Existing.Operations.Destruct != nullptr),
+            OperationState(Existing.Operations.Copy != nullptr),
+            OperationState(Existing.Operations.Identical != nullptr),
+            Incoming.OwningModule.CStr(),
+            OperationState(Incoming.Operations.Construct != nullptr),
+            OperationState(Incoming.Operations.Destruct != nullptr),
+            OperationState(Incoming.Operations.Copy != nullptr),
+            OperationState(Incoming.Operations.Identical != nullptr)
+        );
+        return false;
+    }
+
 
     // The identity a property uses to name its member type. A descriptor built from
     // TMemberProperty always carries TypeName; a hand-built one may instead point Type
@@ -221,6 +464,26 @@ namespace
                 return false;
             }
 
+            // Invokability is a capability derived from the signature. One module supporting a
+            // signature while another describes it but cannot call it is an ODR-level difference
+            // in what the reflected type promises, even though the descriptor text matches.
+            if (Registered.IsInvokable() != Candidate.IsInvokable())
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' is {} according to '{}' but {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Registered.IsInvokable() ? "invokable" : "not invokable",
+                    Existing.OwningModule.CStr(),
+                    Candidate.IsInvokable() ? "invokable" : "not invokable",
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
             if (std::strcmp(FunctionReturnIdentity(Registered), FunctionReturnIdentity(Candidate)) != 0)
             {
                 TELOS_LOG(
@@ -327,6 +590,11 @@ namespace
                 Incoming.Size,
                 Incoming.Alignment
             );
+            return false;
+        }
+
+        if (!OperationsAgree(Existing, Incoming))
+        {
             return false;
         }
 
@@ -712,35 +980,16 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         }
     }
     
-    // Function names are the lookup key, so duplicates are ambiguous for the same reason
-    // duplicate property names are. Invoke may be null: the metadata describes the
-    // signature even when the invocation layer does not support it yet.
+    // Every function descriptor is validated on its own first: names, return shape, parameter
+    // shapes and the invoker/reason pair. Then the lookup key is checked for duplicates.
+    // Invoke may be null: the metadata describes the signature even when the invocation layer
+    // does not support it yet.
     for (int32_t Index = 0; Index < Info.Functions.Num(); ++Index)
     {
         const FFunctionInfo& Function = Info.Functions[Index];
 
-        if (Function.Name.IsEmpty())
+        if (!ValidateFunction(Function, Info.Name))
         {
-            TELOS_LOG(
-                LogCore,
-                Error,
-                "[ReflectionRegistry] Refusing to register '{}': function at index {} has no name.",
-                Info.Name.CStr(),
-                Index
-            );
-            return ETypeRegistrationResult::Failed;
-        }
-
-        if (Function.bReturnsVoid && Function.ReturnTypeName)
-        {
-            TELOS_LOG(
-                LogCore,
-                Error,
-                "[ReflectionRegistry] Refusing to register '{}': function '{}' is marked void but carries return type '{}'.",
-                Info.Name.CStr(),
-                Function.Name.CStr(),
-                Function.ReturnTypeName
-            );
             return ETypeRegistrationResult::Failed;
         }
 

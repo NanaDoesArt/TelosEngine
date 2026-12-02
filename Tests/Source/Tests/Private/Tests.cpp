@@ -10,6 +10,7 @@
 #include "InterfaceTest.h"
 #include "ReflectionTests.h"
 #include "FunctionReflectionTests.h"
+#include "FunctionReflectionShared.h"
 #include "Reflection/ReflectionRegistry.h"
 
 namespace
@@ -501,6 +502,57 @@ public:
 
     VerifyLoadedInterface();
 
+    // The fixture module also compiled FunctionReflectionShared.h. Its copy of the class
+    // must register as an agreeing duplicate, and the Tests-owned metadata must remain in
+    // charge before and after the fixture module unloads.
+    auto VerifySharedFunctionRegistration = [&]()
+    {
+        const FClassInfo* Shared = Registry.FindClass(FSharedFunctionObject::StaticClassName());
+
+        VerifyCheck(
+            Shared != nullptr && Shared->GetTypeInfo() != nullptr,
+            "SharedFunctionClassRegistered",
+            "The class declared in the shared header is registered."
+        );
+
+        VerifyCheck(
+            Shared != nullptr && Shared->GetOwningModule() == "Tests_Tests",
+            "SharedFunctionOwnerIsFirstModule",
+            "The first module to load owns the shared class metadata."
+        );
+
+        const FTypeInfo* Type = Shared ? Shared->GetTypeInfo() : nullptr;
+        VerifyCheck(
+            Type != nullptr && Type->Functions.Num() == 4,
+            "SharedFunctionCount",
+            "Both modules agree on the shared class's function count."
+        );
+
+        VerifyCheck(
+            Type != nullptr &&
+            Type->Functions.Num() == 4 &&
+            Type->Functions[0].Name == "Add" &&
+            Type->Functions[1].Name == "Reset" &&
+            Type->Functions[2].Name == "Touch" &&
+            Type->Functions[3].Name == "GetValue",
+            "SharedFunctionOrder",
+            "Both modules agree on the shared class's function names and ordering."
+        );
+
+        VerifyCheck(
+            Type != nullptr &&
+            Type->Functions.Num() == 4 &&
+            Type->Functions[0].Parameters.Num() == 2 &&
+            Type->Functions[0].ReturnTypeName == QualifiedTypeName<int32_t>() &&
+            Type->Functions[1].bReturnsVoid &&
+            Type->Functions[3].bIsConst,
+            "SharedFunctionSignatures",
+            "Both modules agree on the shared class's function signatures."
+        );
+    };
+
+    VerifySharedFunctionRegistration();
+
     // Unload must unregister the class and its thunk before FreeDllHandle().
     VerifyCheck(
         Modules.UnloadModule(ModuleName),
@@ -520,6 +572,14 @@ public:
         "The fixture class metadata was removed during unload."
     );
 
+    // The shared class belongs to the Tests module, so the fixture module's unload must not
+    // remove it.
+    VerifyCheck(
+        Registry.FindClass(FSharedFunctionObject::StaticClassName()) != nullptr,
+        "SharedFunctionSurvivesOtherModuleUnload",
+        "A class owned by another loaded module survives an unrelated module's unload."
+    );
+
     // Load the same DLL again. This creates a new registration and a new thunk.
     VerifyCheck(
         Modules.LoadModule(ModuleName) != nullptr,
@@ -528,6 +588,7 @@ public:
     );
 
     VerifyLoadedInterface();
+    VerifySharedFunctionRegistration();
 
     VerifyCheck(
         Modules.UnloadModule(ModuleName),

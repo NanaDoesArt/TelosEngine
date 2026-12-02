@@ -1,5 +1,6 @@
 #include "Tests.h"
 #include "FunctionReflectionTests.h"
+#include "FunctionReflectionShared.h"
 
 #include "Containers/String.h"
 #include "Object/Object.h"
@@ -85,6 +86,39 @@ namespace FunctionReflectionTest
     {
         RObject* Target = nullptr;
         void Touch() {}
+    };
+
+    // Overloads registered with the signature-carrying macro. The signature is what makes
+    // code generation unambiguous even when only one member of the overload set is reflected.
+    struct FEmitOverloadSample
+    {
+        int32_t Scale(int32_t Value) const { return Value; }
+        float Scale(float Value) const { return Value; }
+    };
+
+    // Argument shape: a pointer value and the value it points at share one reflected value
+    // type, so invocation has to validate the representation, not only the type name.
+    struct FArgumentShape
+    {
+        int32_t Value = 0;
+
+        void SetPointer(int32_t* P) { Value = P ? *P : -1; }
+        void SetConstPointer(const int32_t* P) { Value = P ? *P : -1; }
+        void SetValue(int32_t V) { Value = V; }
+        void SetMutableReference(int32_t& V) { V += 1; Value = V; }
+        void SetConstReference(const int32_t& V) { Value = V; }
+    };
+
+    // Descriptor validation fixtures. FInvalidFunctionType never registers; each invalid
+    // descriptor is rejected before it can enter the table.
+    struct FInvalidFunctionType
+    {
+        int32_t Value = 0;
+    };
+
+    struct FVoidPointerFunctionType
+    {
+        int32_t Value = 0;
     };
 
     // ==========================================================================
@@ -252,6 +286,43 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
     }
 
     {
+        // A return slot that still reports a constructed value is refused, not overwritten.
+        // After the caller destroys the value and calls Reset(), the slot is reusable.
+        alignas(FString) unsigned char Storage[sizeof(FString)];
+        FReturnValue Return;
+        Return.Data = Storage;
+
+        FString Prefix = "Hi-";
+        FArgumentList Arguments;
+        Arguments.Add(MakeArgument(Prefix));
+        const FFunctionInfo MakeLabel = RREFLECT_FUNCTION(FFnPlayer, MakeLabel);
+
+        FUNCTION_CHECK(MakeLabel.Call(&Player, Arguments, Return));
+        FUNCTION_CHECK(Return.bConstructed);
+        FUNCTION_CHECK(!MakeLabel.Call(&Player, Arguments, Return));   // would double-construct
+
+        const FTypeInfo* StringType = Registry.FindType<FString>();
+        FUNCTION_CHECK(StringType != nullptr && StringType->Operations.Destruct != nullptr);
+        StringType->Operations.Destruct(Storage);
+        Return.Reset();
+        FUNCTION_CHECK(MakeLabel.Call(&Player, Arguments, Return));
+        FUNCTION_CHECK(Return.bConstructed);
+        StringType->Operations.Destruct(Storage);
+        Return.Reset();
+
+        // A void function does not clear a dirty slot by itself: the sticky flag is a hard
+        // stop until the caller releases the value and resets.
+        float Amount = 1.0f;
+        FArgumentList DamageArguments;
+        DamageArguments.Add(MakeArgument(Amount));
+        Return.bConstructed = true;
+        FUNCTION_CHECK(!Damage.Call(&Player, DamageArguments, Return));
+        Return.Reset();
+        FUNCTION_CHECK(Damage.Call(&Player, DamageArguments, Return));
+        FUNCTION_CHECK(!Return.bConstructed);
+    }
+
+    {
         // Non-const T& parameter: the callee writes through the caller's object.
         float Out = 0.0f;
         FArgumentList Arguments;
@@ -316,6 +387,70 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         PayloadArguments.Add(MakeArgument(Payload));
         FUNCTION_CHECK(MakeArgument(Payload).Type == nullptr);
         FUNCTION_CHECK(!SetPayload.Call(&Player, PayloadArguments, NoReturn));
+    }
+
+    // ---- Argument shape: value, reference, pointer, and constness ---------------
+    {
+        const FFunctionInfo SetPointer = RREFLECT_FUNCTION(FArgumentShape, SetPointer);
+        const FFunctionInfo SetConstPointer = RREFLECT_FUNCTION(FArgumentShape, SetConstPointer);
+        const FFunctionInfo SetValue = RREFLECT_FUNCTION(FArgumentShape, SetValue);
+        const FFunctionInfo SetMutableReference = RREFLECT_FUNCTION(FArgumentShape, SetMutableReference);
+        const FFunctionInfo SetConstReference = RREFLECT_FUNCTION(FArgumentShape, SetConstReference);
+
+        FArgumentShape Target;
+        int32_t IntValue = 7;
+        int32_t* Pointer = &IntValue;
+        const int32_t* ConstPointer = &IntValue;
+
+        // Pointer storage is required by a pointer parameter, and accepted.
+        FArgumentList PointerArgument;
+        PointerArgument.Add(MakeArgument(Pointer));
+        FUNCTION_CHECK(MakeArgument(Pointer).Kind == EArgumentKind::Pointer);
+        FUNCTION_CHECK(MakeArgument(Pointer).Type == Registry.FindType<int32_t>());
+        FUNCTION_CHECK(SetPointer.Call(&Target, PointerArgument, NoReturn));
+        FUNCTION_CHECK(Target.Value == 7);
+
+        // A const pointee cannot bind to a mutable pointer parameter.
+        FArgumentList ConstPointerArgument;
+        ConstPointerArgument.Add(MakeArgument(ConstPointer));
+        FUNCTION_CHECK(MakeArgument(ConstPointer).bIsConst);
+        FUNCTION_CHECK(!SetPointer.Call(&Target, ConstPointerArgument, NoReturn));
+        FUNCTION_CHECK(SetConstPointer.Call(&Target, ConstPointerArgument, NoReturn));
+
+        // The value itself (reference storage) is rejected for a pointer parameter: it must not
+        // be read as if its first bytes were a pointer.
+        FArgumentList ValueAsPointer;
+        ValueAsPointer.Add(MakeArgument(IntValue));
+        FUNCTION_CHECK(!SetPointer.Call(&Target, ValueAsPointer, NoReturn));
+
+        // A pointer is not an ordinary value either.
+        FArgumentList PointerAsValue;
+        PointerAsValue.Add(MakeArgument(Pointer));
+        FUNCTION_CHECK(!SetValue.Call(&Target, PointerAsValue, NoReturn));
+
+        // Value parameters accept reference storage because the invoker copies the value.
+        FArgumentList ValueArgument;
+        ValueArgument.Add(MakeArgument(IntValue));
+        FUNCTION_CHECK(SetValue.Call(&Target, ValueArgument, NoReturn));
+        FUNCTION_CHECK(Target.Value == 7);
+
+        // Mutable reference storage is required to write back through a T& parameter.
+        int32_t Mutable = 10;
+        FArgumentList MutableArgument;
+        MutableArgument.Add(MakeArgument(Mutable));
+        FUNCTION_CHECK(MakeArgument(Mutable).Kind == EArgumentKind::Reference);
+        FUNCTION_CHECK(!MakeArgument(Mutable).bIsConst);
+        FUNCTION_CHECK(SetMutableReference.Call(&Target, MutableArgument, NoReturn));
+        FUNCTION_CHECK(Mutable == 11 && Target.Value == 11);
+
+        // A genuinely const object cannot be passed to a mutable reference parameter.
+        const int32_t ConstValue = 20;
+        FArgumentList ConstValueArgument;
+        ConstValueArgument.Add(MakeArgument(ConstValue));
+        FUNCTION_CHECK(MakeArgument(ConstValue).bIsConst);
+        FUNCTION_CHECK(!SetMutableReference.Call(&Target, ConstValueArgument, NoReturn));
+        FUNCTION_CHECK(SetConstReference.Call(&Target, ConstValueArgument, NoReturn));
+        FUNCTION_CHECK(ConstValue == 20);
     }
 
     // ---- Checked wrappers ------------------------------------------------------
@@ -403,9 +538,16 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         OtherSignature.Functions[0] = MakeFunction<FFnPlayer, &FFnPlayer::GetHealth>("ApplyDamage", "FFnPlayer", "GetHealth");
         FUNCTION_CHECK(Registry.RegisterType(OtherSignature) == ETypeRegistrationResult::Failed);
 
+        // Capabilities are part of the contract even though each module's operation pointers
+        // differ. Dropping one must be detected, not silently inherited from the first module.
+        FTypeInfo FewerOperations = *PlayerType;
+        FewerOperations.Operations.Copy = nullptr;
+        FUNCTION_CHECK(Registry.RegisterType(FewerOperations) == ETypeRegistrationResult::Failed);
+
         // The rejected descriptors did not replace the original.
         FUNCTION_CHECK(Registry.FindType<FFnPlayer>() == PlayerType);
         FUNCTION_CHECK(PlayerType->Functions.Num() == 4);
+        FUNCTION_CHECK(PlayerType->Operations.Copy != nullptr);
     }
 
     // ---- Validation: names are the lookup key -----------------------------------
@@ -425,6 +567,107 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
             "FDupNames",
             MakeFunction<FDupNames, &FDupNames::First>("", "FDupNames", "First"));
         FUNCTION_CHECK(Unnamed == ETypeRegistrationResult::Failed);
+    }
+
+    // ---- Validation: every function invariant, including hand-built descriptors ----
+    {
+        auto RegisterInvalid = [&](const FFunctionInfo& Function)
+        {
+            return RegisterReflectedType<FInvalidFunctionType>(
+                "Tests_Tests",
+                ETypeKind::Struct,
+                "FInvalidFunctionType",
+                Function);
+        };
+
+        FFunctionInfo NoName;
+        NoName.bReturnsVoid = true;
+        FUNCTION_CHECK(RegisterInvalid(NoName) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo VoidWithReturnType;
+        VoidWithReturnType.Name = "VoidWithReturnType";
+        VoidWithReturnType.bReturnsVoid = true;
+        VoidWithReturnType.ReturnTypeName = QualifiedTypeName<int32_t>();
+        FUNCTION_CHECK(RegisterInvalid(VoidWithReturnType) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo MissingReturnType;
+        MissingReturnType.Name = "MissingReturnType";
+        FUNCTION_CHECK(RegisterInvalid(MissingReturnType) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo ReturnShapeConflict;
+        ReturnShapeConflict.Name = "ReturnShapeConflict";
+        ReturnShapeConflict.bReturnsPointer = true;
+        ReturnShapeConflict.bReturnsReference = true;
+        ReturnShapeConflict.ReturnTypeName = QualifiedTypeName<int32_t>();
+        FUNCTION_CHECK(RegisterInvalid(ReturnShapeConflict) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo MissingParameterType;
+        MissingParameterType.Name = "MissingParameterType";
+        MissingParameterType.bReturnsVoid = true;
+        MissingParameterType.Parameters.Add(FParameterInfo{});
+        FUNCTION_CHECK(RegisterInvalid(MissingParameterType) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo ParameterShapeConflict;
+        ParameterShapeConflict.Name = "ParameterShapeConflict";
+        ParameterShapeConflict.bReturnsVoid = true;
+        FParameterInfo BothPointerAndReference;
+        BothPointerAndReference.TypeName = QualifiedTypeName<int32_t>();
+        BothPointerAndReference.bIsPointer = true;
+        BothPointerAndReference.bIsReference = true;
+        ParameterShapeConflict.Parameters.Add(BothPointerAndReference);
+        FUNCTION_CHECK(RegisterInvalid(ParameterShapeConflict) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo RvalueFlagWithoutReference;
+        RvalueFlagWithoutReference.Name = "RvalueFlagWithoutReference";
+        RvalueFlagWithoutReference.bReturnsVoid = true;
+        FParameterInfo RvalueFlag;
+        RvalueFlag.TypeName = QualifiedTypeName<int32_t>();
+        RvalueFlag.bIsRValueReference = true;
+        RvalueFlagWithoutReference.Parameters.Add(RvalueFlag);
+        FUNCTION_CHECK(RegisterInvalid(RvalueFlagWithoutReference) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo DuplicateParameterNames;
+        DuplicateParameterNames.Name = "DuplicateParameterNames";
+        DuplicateParameterNames.bReturnsVoid = true;
+        FParameterInfo FirstParameter;
+        FirstParameter.Name = "Value";
+        FirstParameter.TypeName = QualifiedTypeName<int32_t>();
+        FParameterInfo SecondParameter;
+        SecondParameter.Name = "Value";
+        SecondParameter.TypeName = QualifiedTypeName<int32_t>();
+        DuplicateParameterNames.Parameters.Add(FirstParameter);
+        DuplicateParameterNames.Parameters.Add(SecondParameter);
+        FUNCTION_CHECK(RegisterInvalid(DuplicateParameterNames) == ETypeRegistrationResult::Failed);
+
+        // An invokable descriptor cannot also carry an unsupported signature or a reason.
+        FFunctionInfo InvokableRvalueParameter =
+            MakeFunction<FFnPlayer, &FFnPlayer::ApplyDamage>(
+                "ApplyDamage", "FFnPlayer", "ApplyDamage");
+        InvokableRvalueParameter.Parameters[0].bIsReference = true;
+        InvokableRvalueParameter.Parameters[0].bIsRValueReference = true;
+        FUNCTION_CHECK(RegisterInvalid(InvokableRvalueParameter) == ETypeRegistrationResult::Failed);
+
+        FFunctionInfo InvokableWithReason =
+            MakeFunction<FFnPlayer, &FFnPlayer::ApplyDamage>(
+                "ApplyDamage", "FFnPlayer", "ApplyDamage");
+        InvokableWithReason.NonInvokableReason = "contradiction";
+        FUNCTION_CHECK(RegisterInvalid(InvokableWithReason) == ETypeRegistrationResult::Failed);
+
+        FUNCTION_CHECK(Registry.FindType<FInvalidFunctionType>() == nullptr);
+
+        // A void* parameter carries no value type identity by design and is valid.
+        FFunctionInfo VoidPointerParameter;
+        VoidPointerParameter.Name = "VoidPointerParameter";
+        VoidPointerParameter.bReturnsVoid = true;
+        FParameterInfo VoidPointer;
+        VoidPointer.bIsPointer = true;
+        VoidPointerParameter.Parameters.Add(VoidPointer);
+        FUNCTION_CHECK(RegisterReflectedType<FVoidPointerFunctionType>(
+            "Tests_Tests",
+            ETypeKind::Struct,
+            "FVoidPointerFunctionType",
+            VoidPointerParameter) == ETypeRegistrationResult::Registered);
+        FUNCTION_CHECK(Registry.UnregisterType<FVoidPointerFunctionType>("Tests_Tests"));
     }
 
     // ---- Inspection and code generation of functions ----------------------------
@@ -448,6 +691,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(Described.Contains("function ReadHealth() const -> float invokable true"));
         FUNCTION_CHECK(Described.Contains("function Reset() -> void invokable true"));
         FUNCTION_CHECK(Described.Contains("function Consume(FString&&) -> void invokable false"));
+        FUNCTION_CHECK(Described.Contains("(rvalue-reference parameter)"));
         FUNCTION_CHECK(!Described.Contains("unresolved"));
 
         // Code generation: the shortest form that reproduces each function, one list, no trailing comma.
@@ -476,6 +720,25 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(Emitted.Contains("    RREFLECT_PROPERTY_REF(FEmitReference, Target, \"Target\"),\n"));
         FUNCTION_CHECK(!Emitted.Contains("    RREFLECT_PROPERTY(FEmitReference"));
         FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitReference, Touch)\n);"));
+    }
+
+    {
+        // A signature-carrying overload descriptor can be re-emitted unambiguously, even when
+        // two reflected functions share one source identifier.
+        FUNCTION_CHECK(RREFLECT_TYPE_WITH_MEMBERS(
+            FEmitOverloadSample,
+            "Tests_Tests",
+            ETypeKind::Struct,
+            RREFLECT_FUNCTION_OVERLOAD_OF(FEmitOverloadSample, Scale, "ScaleInt", int32_t (FEmitOverloadSample::*)(int32_t) const),
+            RREFLECT_FUNCTION_OVERLOAD_OF(FEmitOverloadSample, Scale, "ScaleFloat", float (FEmitOverloadSample::*)(float) const)) == ETypeRegistrationResult::Registered);
+
+        const FString Emitted = ReflectionCodegen::EmitRegistration(*Registry.FindType<FEmitOverloadSample>());
+        FUNCTION_CHECK(Emitted.Contains(
+            "    RREFLECT_FUNCTION_OVERLOAD_OF(FEmitOverloadSample, Scale, \"ScaleInt\", "
+            "int32_t (FEmitOverloadSample::*)(int32_t) const),\n"));
+        FUNCTION_CHECK(Emitted.Contains(
+            "    RREFLECT_FUNCTION_OVERLOAD_OF(FEmitOverloadSample, Scale, \"ScaleFloat\", "
+            "float (FEmitOverloadSample::*)(float) const)\n);"));
     }
 
     {
@@ -508,6 +771,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
 
     FUNCTION_CHECK(Registry.UnregisterType<FEmitSample>("Tests_Tests"));
     FUNCTION_CHECK(Registry.UnregisterType<FEmitReference>("Tests_Tests"));
+    FUNCTION_CHECK(Registry.UnregisterType<FEmitOverloadSample>("Tests_Tests"));
     FUNCTION_CHECK(Registry.UnregisterType<FEmitOverloaded>("Tests_Tests"));
     FUNCTION_CHECK(Registry.UnregisterType<FDupNames>("Tests_Tests"));
 
@@ -563,6 +827,11 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(ChildClass->FindFunction("ScaleInt")->Call(AsBase, IntArguments, IntReturn));
         FUNCTION_CHECK(IntResult == 8);
 
+        // Release the constructed int result so the return slot is reusable. Otherwise the next
+        // call would be refused by the lifetime guard rather than by the argument-type check
+        // this block is about.
+        IntReturn.Reset();
+
         float FloatValue = 2.0f;
         float FloatResult = 0.0f;
         FArgumentList FloatArguments;
@@ -582,6 +851,34 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(!ChildClass->FindFunction("ScaleInt")->Call(AsBase, FloatArguments, IntReturn));
 
         Destroy(Child);
+    }
+
+    // ---- A class in a shared header registered by more than one module ----------
+    //
+    // FunctionReflectionShared.h is included by two translation units of this module and by
+    // Tests_InterfaceLifetimeTest, which the suite loads and unloads twice. The class is owned
+    // by the first module; every later registration used its own TClassReflection list and had
+    // to agree with the metadata below. The interface-lifetime checks prove the duplicate was
+    // accepted during those loads; this block proves the surviving descriptor is the expected
+    // one and that repeated loads did not duplicate or reorder the functions.
+    {
+        const FTypeInfo* SharedType = Registry.FindType<FSharedFunctionObject>();
+        FUNCTION_CHECK(SharedType != nullptr);
+        FUNCTION_CHECK(SharedType->OwningModule == "Tests_Tests");
+        FUNCTION_CHECK(SharedType->Functions.Num() == 4);
+        FUNCTION_CHECK(SharedType->Functions[0].Name == "Add");
+        FUNCTION_CHECK(SharedType->Functions[1].Name == "Reset");
+        FUNCTION_CHECK(SharedType->Functions[2].Name == "Touch");
+        FUNCTION_CHECK(SharedType->Functions[3].Name == "GetValue");
+        FUNCTION_CHECK(SharedType->Functions[0].Parameters.Num() == 2);
+        FUNCTION_CHECK(SharedType->Functions[0].ReturnTypeName == QualifiedTypeName<int32_t>());
+        FUNCTION_CHECK(SharedType->Functions[1].bReturnsVoid);
+        FUNCTION_CHECK(SharedType->Functions[3].bIsConst);
+
+        const FClassInfo* SharedClass = Objects.FindClass(FSharedFunctionObject::StaticClassName());
+        FUNCTION_CHECK(SharedClass != nullptr);
+        FUNCTION_CHECK(SharedClass->GetTypeInfo() == SharedType);
+        FUNCTION_CHECK(SharedClass->GetFunctions().Num() == 4);
     }
 }
 

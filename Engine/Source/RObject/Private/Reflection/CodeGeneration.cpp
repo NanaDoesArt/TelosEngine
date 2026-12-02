@@ -74,6 +74,22 @@ namespace
     // parenthesis (the caller decides between "," and nothing).
     void AppendFunctionOpen(FString& Text, const FFunctionInfo& Function)
     {
+        // A recorded signature selects a single overload unambiguously. Emit it even when the
+        // source identifier is not shared, because the compiler cannot resolve a bare member
+        // pointer for a function that is itself one member of an overload set.
+        if (!Function.SourceSignature.IsEmpty())
+        {
+            Text.Append("    RREFLECT_FUNCTION_OVERLOAD_OF(");
+            Text.Append(Function.SourceOwnerName.CStr());
+            Text.Append(", ");
+            Text.Append(Function.SourceFunctionName.CStr());
+            Text.Append(", ");
+            AppendQuoted(Text, Function.Name.CStr());
+            Text.Append(", ");
+            Text.Append(Function.SourceSignature.CStr());
+            return;
+        }
+
         if (HasParameterNames(Function))
         {
             // Every parameter gets a string, including the ones whose name is empty: the macro
@@ -150,19 +166,20 @@ namespace ReflectionCodegen
                 return FString();
             }
 
-            // Two functions with one source identifier are an overload set. The descriptor does
-            // not record the signature, so the member pointer cannot be named.
+            // Two functions with one source identifier are an overload set. The descriptor can
+            // only be re-emitted when both sides record the signature that selects them.
             for (int32_t Other = Index + 1; Other < Type.Functions.Num(); ++Other)
             {
                 const FFunctionInfo& Candidate = Type.Functions[Other];
                 if (Candidate.SourceOwnerName == Function.SourceOwnerName &&
-                    Candidate.SourceFunctionName == Function.SourceFunctionName)
+                    Candidate.SourceFunctionName == Function.SourceFunctionName &&
+                    (Function.SourceSignature.IsEmpty() || Candidate.SourceSignature.IsEmpty()))
                 {
                     TELOS_LOG(
                         LogCore,
                         Warning,
-                        "[ReflectionCodegen] Cannot emit '{}': '{}' and '{}' are overloads of '{}', and the descriptor "
-                        "does not record which signature each one is.",
+                        "[ReflectionCodegen] Cannot emit '{}': '{}' and '{}' are overloads of '{}', and at least "
+                        "one descriptor does not record which signature it is.",
                         Type.Name.CStr(),
                         Function.Name.CStr(),
                         Candidate.Name.CStr(),

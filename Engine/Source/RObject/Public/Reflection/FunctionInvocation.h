@@ -168,6 +168,83 @@ namespace FunctionReflectionDetail
         }
     }
 
+    // Why a return type is outside the invoker's supported set. Only called when
+    // IsSupportedReturn<TReturn>() is false, so every branch names a real limitation.
+    template <typename TReturn>
+    constexpr const char* ReturnReason()
+    {
+        if constexpr (std::is_rvalue_reference_v<TReturn>)
+        {
+            return "rvalue-reference return";
+        }
+        else if constexpr (std::is_lvalue_reference_v<TReturn>)
+        {
+            return "unsupported reference return";
+        }
+        else if constexpr (std::is_pointer_v<TReturn>)
+        {
+            return "unsupported pointer return";
+        }
+        else
+        {
+            return "unsupported return type";
+        }
+    }
+
+    // Why one parameter is outside the invoker's supported set, or null when it is
+    // supported. Mirrors IsSupportedParameter() branch for branch so the reason and the
+    // decision cannot drift apart.
+    template <typename TParam>
+    constexpr const char* ParameterReason()
+    {
+        using TNoReference = std::remove_reference_t<TParam>;
+
+        if constexpr (std::is_rvalue_reference_v<TParam>)
+        {
+            return "rvalue-reference parameter";
+        }
+        else if constexpr (std::is_lvalue_reference_v<TParam>)
+        {
+            using TValue = std::remove_cv_t<TNoReference>;
+            return (std::is_object_v<TValue> && !std::is_array_v<TValue>)
+                ? nullptr
+                : "unsupported reference parameter";
+        }
+        else if constexpr (std::is_pointer_v<TNoReference>)
+        {
+            using TPointee = std::remove_pointer_t<TNoReference>;
+            if constexpr (std::is_void_v<TPointee>)
+            {
+                return nullptr;
+            }
+            else
+            {
+                return (std::is_object_v<std::remove_cv_t<TPointee>> &&
+                        !std::is_array_v<std::remove_cv_t<TPointee>> &&
+                        !std::is_function_v<TPointee>)
+                    ? nullptr
+                    : "unsupported pointer parameter";
+            }
+        }
+        else
+        {
+            return (std::is_object_v<TNoReference> &&
+                    !std::is_array_v<TNoReference> &&
+                    !std::is_function_v<TNoReference> &&
+                    std::is_copy_constructible_v<TNoReference>)
+                ? nullptr
+                : "by-value parameter that is not copy-constructible";
+        }
+    }
+
+    template <typename... TParams>
+    constexpr const char* FirstUnsupportedParameterReason()
+    {
+        const char* Result = nullptr;
+        ((Result = Result ? Result : ParameterReason<TParams>()), ...);
+        return Result;
+    }
+
     template <bool bConstMember, typename TReturn, typename TDeclaringClass, typename... TParams>
     struct TMemberFunctionTraitsBase
     {
@@ -187,6 +264,18 @@ namespace FunctionReflectionDetail
 
         static constexpr bool bInvokable =
             IsSupportedReturn<TReturnType>() && (IsSupportedParameter<TParams>() && ...);
+
+        static constexpr const char* NonInvokableReason()
+        {
+            if constexpr (!IsSupportedReturn<TReturnType>())
+            {
+                return ReturnReason<TReturnType>();
+            }
+            else
+            {
+                return FirstUnsupportedParameterReason<TParams...>();
+            }
+        }
 
         template <std::size_t Index>
         using TParam = typename TTypeAt<Index, TParams...>::Type;
@@ -256,7 +345,9 @@ namespace FunctionReflectionDetail
             return false;
         }
 
+        using TNoReference = std::remove_reference_t<TParam>;
         using TValue = TValueTypeOf<TParam>;
+
         if constexpr (IsDescribableValueType<TValue>())
         {
             // The type is mandatory: an untyped argument would be reinterpreted as TValue
@@ -269,7 +360,60 @@ namespace FunctionReflectionDetail
             }
         }
 
-        return true;
+        // The shape is as important as the type: an FObject value and an FObject* share the
+        // FObject type, but only one of them is pointer storage. Check the representation
+        // before GetArgument() reads through Data.
+        if constexpr (std::is_pointer_v<TNoReference>)
+        {
+            if (Argument.Kind != EArgumentKind::Pointer)
+            {
+                return false;
+            }
+
+            // A mutable pointee cannot be supplied through a const pointer: the callee would
+            // be allowed to write through storage the caller declared read-only.
+            using TPointee = std::remove_pointer_t<TNoReference>;
+            if constexpr (!std::is_const_v<TPointee>)
+            {
+                if (Argument.bIsConst)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        else if constexpr (std::is_lvalue_reference_v<TParam>)
+        {
+            if (Argument.Kind != EArgumentKind::Reference)
+            {
+                return false;
+            }
+
+            // Same rule for a mutable T&: a genuinely const object must not become writable
+            // through the type-erased boundary.
+            using TReferent = std::remove_reference_t<TParam>;
+            if constexpr (!std::is_const_v<TReferent>)
+            {
+                if (Argument.bIsConst)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        else if constexpr (!std::is_reference_v<TParam>)
+        {
+            // By value: the invoker copies, so either a value slot or a reference slot is
+            // safe. A pointer slot is not: Data would point at a pointer variable, not at a T.
+            return Argument.Kind == EArgumentKind::Value ||
+                Argument.Kind == EArgumentKind::Reference;
+        }
+        else
+        {
+            // Rvalue references are describable but not invokable. This branch is unreachable
+            // for an invokable signature; keep it false if that ever changes.
+            return false;
+        }
     }
 
     template <typename TParam>
@@ -343,7 +487,7 @@ namespace FunctionReflectionDetail
         }
         else
         {
-            if (!ReturnValue.Data)
+            if (!ReturnValue.Data || ReturnValue.bConstructed)
             {
                 return false;
             }
@@ -414,6 +558,14 @@ bool InvokeMemberFunction(void* Instance, const FArgumentList& Arguments, FRetur
             return false;
         }
 
+        // A slot that still reports a constructed value is not reusable. Refuse instead of
+        // writing a second result over the first; the caller releases the value and calls
+        // FReturnValue::Reset() before trying again.
+        if (ReturnValue.bConstructed)
+        {
+            return false;
+        }
+
         return FunctionReflectionDetail::InvokeWithIndices<TOwner, FunctionPointer>(
             Instance,
             Arguments,
@@ -477,6 +629,10 @@ FFunctionInfo MakeFunction(
     {
         Info.Invoke = &InvokeMemberFunction<TOwner, FunctionPointer>;
     }
+    else
+    {
+        Info.NonInvokableReason = TTraits::NonInvokableReason();
+    }
 
     return Info;
 }
@@ -500,8 +656,40 @@ FFunctionInfo MakeOwnedFunction(
         FunctionName, SourceOwnerName, SourceFunctionName, ParameterNames...);
 }
 
-// Builds one call-site argument whose Type comes from the registry. Pass the value exactly as
-// the parameter takes it:
+// Describes one overload selected by an explicit member-pointer signature. The signature
+// tokens are recorded on the descriptor so code generation can re-emit the same selection
+// instead of a bare member pointer, which the compiler would find ambiguous.
+template <typename TOwner, auto FunctionPointer>
+FFunctionInfo MakeOverloadFunction(
+    const char* FunctionName,
+    const char* SourceOwnerName,
+    const char* SourceFunctionName,
+    const char* SourceSignature)
+{
+    FFunctionInfo Info = MakeFunction<TOwner, FunctionPointer>(
+        FunctionName, SourceOwnerName, SourceFunctionName);
+    Info.SourceSignature = SourceSignature;
+    return Info;
+}
+
+// In-class overload form: the signature must name a function TOwner declares itself.
+template <typename TOwner, auto FunctionPointer>
+FFunctionInfo MakeOwnedOverloadFunction(
+    const char* FunctionName,
+    const char* SourceOwnerName,
+    const char* SourceFunctionName,
+    const char* SourceSignature)
+{
+    using TTraits = TMemberFunctionTraits<std::remove_cv_t<decltype(FunctionPointer)>>;
+    static_assert(std::is_same_v<typename TTraits::TClass, TOwner>,
+        "An in-class RREFLECT_FUNCTION_OVERLOAD must name a function this class declares.");
+
+    return MakeOverloadFunction<TOwner, FunctionPointer>(
+        FunctionName, SourceOwnerName, SourceFunctionName, SourceSignature);
+}
+
+// Builds one call-site argument whose Type and shape come from the C++ declaration. Pass the
+// value exactly as the parameter takes it:
 //
 //     float Amount = 25.0f;
 //     FArgumentList Args;
@@ -510,23 +698,40 @@ FFunctionInfo MakeOwnedFunction(
 //     RObject* Target = ...;
 //     Args.Add(MakeArgument(Target));          // RObject* / const RObject* parameters
 //
-// For a pointer parameter the argument points at the pointer variable, and Type is the pointee
-// type. Type is null when that type is not registered; Invoke refuses such an argument. A
-// temporary is rejected at compile time because the argument must outlive the call.
+// For a pointer parameter the argument points at the pointer variable, Kind is Pointer, and
+// Type is the pointee type. For an object it points at the object, Kind is Reference, and
+// bIsConst records whether the caller's object is const. Type is null when the value type is
+// not registered; Invoke refuses such an argument. A temporary is rejected at compile time
+// because the argument storage must outlive the call.
 template <typename T>
-FArgument MakeArgument(const T& Value)
+FArgument MakeArgument(T&& Value)
 {
-    using TValue = FunctionReflectionDetail::TValueTypeOf<T>;
+    static_assert(std::is_lvalue_reference_v<T>,
+        "MakeArgument() takes an lvalue: the argument storage must outlive the call. "
+        "Store the value in a named variable first.");
+
+    using TStorage = std::remove_reference_t<T>;
+    using TPlain = std::remove_cv_t<TStorage>;
+    using TValue = FunctionReflectionDetail::TValueTypeOf<TPlain>;
 
     FArgument Argument;
-    Argument.Data = &Value;
+    Argument.Data = std::addressof(Value);
+
+    if constexpr (std::is_pointer_v<TPlain>)
+    {
+        Argument.Kind = EArgumentKind::Pointer;
+        Argument.bIsConst = std::is_const_v<std::remove_pointer_t<TPlain>>;
+    }
+    else
+    {
+        Argument.Kind = EArgumentKind::Reference;
+        Argument.bIsConst = std::is_const_v<TStorage>;
+    }
+
     if constexpr (FunctionReflectionDetail::IsDescribableValueType<TValue>())
     {
         Argument.Type = FReflectionRegistry::Get().FindType<TValue>();
     }
     return Argument;
 }
-
-template <typename T>
-FArgument MakeArgument(const T&&) = delete;
 
