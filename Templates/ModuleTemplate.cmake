@@ -100,6 +100,14 @@ add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
         OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
         FOLDER "Modules/${PARENT_PROJECT_NAME}"
+        # Each module must keep its own copy of the inline functions and classes it instantiates
+        # (IMPLEMENT_MODULE's wrapper, TClassReflection<T>, RCLASS registrars). Windows DLLs do
+        # that by default. On Linux/macOS, default-visibility symbols with the same name are
+        # merged across shared libraries at load time, so one module's copy would serve all of
+        # them. Hidden by default; the generated <Module>_API macro exports what is meant to be
+        # shared.
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
 )
 
 include(GenerateExportHeader)
@@ -115,9 +123,14 @@ target_include_directories(${UNIQUE_TARGET_NAME}
         PRIVATE "${PRIVATE_DIR}"
 )
 
-target_precompile_headers(${UNIQUE_TARGET_NAME} PRIVATE "${MODULE_CORE_H}")
-if(PRECOMPILE_HEADERS)
-    target_precompile_headers(${UNIQUE_TARGET_NAME} PRIVATE ${PRECOMPILE_HEADERS})
+# GCC does not keep '#pragma once' state across a precompiled header: a header that went in through
+# the PCH is defined a second time when a .cpp includes it again ("multiple definition of ...").
+# Skip the PCH on GCC until the headers use classic include guards. MSVC and Clang are fine.
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_precompile_headers(${UNIQUE_TARGET_NAME} PRIVATE "${MODULE_CORE_H}")
+    if(PRECOMPILE_HEADERS)
+        target_precompile_headers(${UNIQUE_TARGET_NAME} PRIVATE ${PRECOMPILE_HEADERS})
+    endif()
 endif()
 
 if(PUBLIC_DEPENDENCY_MODULES)

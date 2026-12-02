@@ -185,7 +185,10 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     REFLECT_CHECK(Registry.FindType("int") == IntType);
     REFLECT_CHECK(Registry.FindType(FString("int")) == IntType);
     REFLECT_CHECK(Registry.FindType<const int&>() == IntType);
-    REFLECT_CHECK(Registry.FindType<int64_t>() == Registry.FindType<long long>());
+    // int64_t is 'long long' on Windows but 'long' on Linux, so it is not the same registered type as
+    // 'long long' everywhere. What must hold on every platform is that it resolves at all.
+    REFLECT_CHECK(Registry.FindType<int64_t>() != nullptr);
+    REFLECT_CHECK(Registry.FindType<int64_t>()->Size == sizeof(int64_t));
     REFLECT_CHECK(Registry.FindType("NotAType") == nullptr);
     REFLECT_CHECK(Registry.FindType(static_cast<const char*>(nullptr)) == nullptr);
 

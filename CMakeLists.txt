@@ -8,6 +8,11 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_OBJECT_PATH_MAX 240)
+
+# Every module is a shared library, and the third-party libraries (mimalloc, EASTL, spdlog) are
+# static libraries linked into them. On Linux/macOS that requires position-independent code;
+# Windows has no such requirement, so the setting costs nothing there.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Allow Linux (.so) and macOS (.dylib) executables to load modules from their own folder
 if(APPLE)
     set(CMAKE_BUILD_RPATH "@executable_path")
