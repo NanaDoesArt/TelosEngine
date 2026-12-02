@@ -4,8 +4,10 @@
 #include "Containers/String.h"
 #include "Object/Object.h"
 #include "Object/ObjectRegistry.h"
+#include "Reflection/CodeGeneration.h"
 #include "Reflection/FunctionInvocation.h"
 #include "Reflection/ReflectionRegistry.h"
+#include "Reflection/TypeInspection.h"
 #include "Reflection/TypeRegistration.h"
 
 #include <cstdint>
@@ -60,6 +62,29 @@ namespace FunctionReflectionTest
     {
         void First() {}
         void Second() {}
+    };
+
+    // Code generation and inspection fixtures.
+    struct FEmitSample
+    {
+        float Health = 100.0f;
+
+        void ApplyDamage(float Amount) { Health -= Amount; }
+        float GetHealth() const { return Health; }
+        void Reset() { Health = 100.0f; }
+        void Consume(FString&&) {}
+    };
+
+    struct FEmitOverloaded
+    {
+        int32_t Scale(int32_t Value) const { return Value; }
+        float Scale(float Value) const { return Value; }
+    };
+
+    struct FEmitReference
+    {
+        RObject* Target = nullptr;
+        void Touch() {}
     };
 
     // ==========================================================================
@@ -337,9 +362,21 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
     FUNCTION_CHECK(RegisteredSetPayload->Parameters[0].Type == nullptr);
     FUNCTION_CHECK(Registry.CountUnresolvedFunctionTypes() == UnresolvedBefore + 1);
 
+    {
+        // Inspection says so too, on the function line that names the missing type.
+        const FString Text = ReflectionInspection::Describe(*PlayerType);
+        FUNCTION_CHECK(Text.Contains("function ApplyDamage(float) -> void invokable true"));
+        FUNCTION_CHECK(Text.Contains("function GetHealth() const -> float invokable true"));
+        FUNCTION_CHECK(Text.Contains("function Increment() -> void invokable true"));
+        FUNCTION_CHECK(Text.Contains("function SetPayload(const FunctionReflectionTest::FPayload&) -> void invokable true unresolved 1"));
+    }
+
     FUNCTION_CHECK(Registry.RegisterType<FPayload>("Tests_Tests", ETypeKind::Struct) == ETypeRegistrationResult::Registered);
     FUNCTION_CHECK(RegisteredSetPayload->Parameters[0].Type == Registry.FindType<FPayload>());
     FUNCTION_CHECK(Registry.CountUnresolvedFunctionTypes() == UnresolvedBefore);
+    FUNCTION_CHECK(!ReflectionInspection::Describe(*PlayerType).Contains("unresolved"));
+    FUNCTION_CHECK(ReflectionInspection::Describe(*PlayerType).Contains(
+        "function SetPayload(const FunctionReflectionTest::FPayload&) -> void invokable true"));
 
     {
         // With the type registered, the same call now goes through.
@@ -389,6 +426,90 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
             MakeFunction<FDupNames, &FDupNames::First>("", "FDupNames", "First"));
         FUNCTION_CHECK(Unnamed == ETypeRegistrationResult::Failed);
     }
+
+    // ---- Inspection and code generation of functions ----------------------------
+    FUNCTION_CHECK(RREFLECT_TYPE_WITH_MEMBERS(
+        FEmitSample,
+        "Tests_Tests",
+        ETypeKind::Struct,
+        RREFLECT_PROPERTY(FEmitSample, Health, "Health"),
+        RREFLECT_FUNCTION_PARAMETERS(FEmitSample, ApplyDamage, "ApplyDamage", "Amount"),
+        RREFLECT_FUNCTION(FEmitSample, GetHealth, "ReadHealth"),
+        RREFLECT_FUNCTION(FEmitSample, Reset),
+        RREFLECT_FUNCTION(FEmitSample, Consume)) == ETypeRegistrationResult::Registered);
+
+    {
+        const FTypeInfo* SampleType = Registry.FindType<FEmitSample>();
+        FUNCTION_CHECK(SampleType != nullptr);
+
+        // Inspection: parameter names, renamed functions, const, and an unsupported signature.
+        const FString Described = ReflectionInspection::Describe(*SampleType);
+        FUNCTION_CHECK(Described.Contains("function ApplyDamage(float Amount) -> void invokable true"));
+        FUNCTION_CHECK(Described.Contains("function ReadHealth() const -> float invokable true"));
+        FUNCTION_CHECK(Described.Contains("function Reset() -> void invokable true"));
+        FUNCTION_CHECK(Described.Contains("function Consume(FString&&) -> void invokable false"));
+        FUNCTION_CHECK(!Described.Contains("unresolved"));
+
+        // Code generation: the shortest form that reproduces each function, one list, no trailing comma.
+        const FString Emitted = ReflectionCodegen::EmitRegistration(*SampleType);
+        FUNCTION_CHECK(Emitted.Contains("RREFLECT_TYPE_WITH_MEMBERS(\n    FEmitSample,\n"));
+        FUNCTION_CHECK(Emitted.Contains("    ETypeKind::Struct,\n"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_PROPERTY(FEmitSample, Health, \"Health\"),\n"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION_PARAMETERS(FEmitSample, ApplyDamage, \"ApplyDamage\", \"Amount\"),\n"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, GetHealth, \"ReadHealth\"),\n"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, Reset),\n"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, Consume)\n);"));
+        FUNCTION_CHECK(!Emitted.Contains(",\n);"));
+        FUNCTION_CHECK(!Emitted.Contains("RREFLECT_TYPE_WITH_PROPERTIES("));
+    }
+
+    {
+        // A reference property keeps its marking when it is emitted next to a function.
+        FUNCTION_CHECK(RREFLECT_TYPE_WITH_MEMBERS(
+            FEmitReference,
+            "Tests_Tests",
+            ETypeKind::Struct,
+            RREFLECT_PROPERTY_REF(FEmitReference, Target, "Target"),
+            RREFLECT_FUNCTION(FEmitReference, Touch)) == ETypeRegistrationResult::Registered);
+
+        const FString Emitted = ReflectionCodegen::EmitRegistration(*Registry.FindType<FEmitReference>());
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_PROPERTY_REF(FEmitReference, Target, \"Target\"),\n"));
+        FUNCTION_CHECK(!Emitted.Contains("    RREFLECT_PROPERTY(FEmitReference"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitReference, Touch)\n);"));
+    }
+
+    {
+        // Overloads share one source identifier, which a descriptor cannot disambiguate: refused.
+        FUNCTION_CHECK(RegisterReflectedType<FEmitOverloaded>(
+            "Tests_Tests",
+            ETypeKind::Struct,
+            "FEmitOverloaded",
+            MakeFunction<FEmitOverloaded, static_cast<int32_t (FEmitOverloaded::*)(int32_t) const>(&FEmitOverloaded::Scale)>(
+                "ScaleInt", "FEmitOverloaded", "Scale"),
+            MakeFunction<FEmitOverloaded, static_cast<float (FEmitOverloaded::*)(float) const>(&FEmitOverloaded::Scale)>(
+                "ScaleFloat", "FEmitOverloaded", "Scale")) == ETypeRegistrationResult::Registered);
+        FUNCTION_CHECK(ReflectionCodegen::EmitRegistration(*Registry.FindType<FEmitOverloaded>()).IsEmpty());
+
+        // Inspection still describes them, one line each.
+        const FString Described = ReflectionInspection::Describe(*Registry.FindType<FEmitOverloaded>());
+        FUNCTION_CHECK(Described.Contains("function ScaleInt(int) const -> int invokable true"));
+        FUNCTION_CHECK(Described.Contains("function ScaleFloat(float) const -> float invokable true"));
+    }
+
+    {
+        // A function built by hand carries no source tokens: refused, like a property without any.
+        FUNCTION_CHECK(RegisterReflectedType<FDupNames>(
+            "Tests_Tests",
+            ETypeKind::Struct,
+            "FDupNames",
+            MakeFunction<FDupNames, &FDupNames::First>("First", "", "")) == ETypeRegistrationResult::Registered);
+        FUNCTION_CHECK(ReflectionCodegen::EmitRegistration(*Registry.FindType<FDupNames>()).IsEmpty());
+    }
+
+    FUNCTION_CHECK(Registry.UnregisterType<FEmitSample>("Tests_Tests"));
+    FUNCTION_CHECK(Registry.UnregisterType<FEmitReference>("Tests_Tests"));
+    FUNCTION_CHECK(Registry.UnregisterType<FEmitOverloaded>("Tests_Tests"));
+    FUNCTION_CHECK(Registry.UnregisterType<FDupNames>("Tests_Tests"));
 
     // ---- A type a function signature names cannot leave first -------------------
     FUNCTION_CHECK(!Registry.UnregisterType<FPayload>("Tests_Tests"));

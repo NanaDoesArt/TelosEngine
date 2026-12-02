@@ -28,6 +28,61 @@ namespace
         std::snprintf(Buffer, sizeof(Buffer), "%zu", Value);
         return FString(Buffer);
     }
+
+    // The value type's name: the registered descriptor's when it has resolved, otherwise the
+    // interned name the registration helper recorded. Null means a void pointee.
+    const char* ValueTypeName(const FTypeInfo* Type, const char* TypeName)
+    {
+        if (Type)
+        {
+            return Type->Name.CStr();
+        }
+        return TypeName ? TypeName : "void";
+    }
+
+    // '[const ]<Type>[*|&|&&]', the way the parameter or result is declared.
+    FString SpellType(const char* Name, bool bConst, bool bPointer, bool bReference, bool bRValueReference)
+    {
+        FString Text;
+        if (bConst)
+        {
+            Text.Append("const ");
+        }
+        Text.Append(Name);
+        if (bPointer)
+        {
+            Text.Append("*");
+        }
+        if (bRValueReference)
+        {
+            Text.Append("&&");
+        }
+        else if (bReference)
+        {
+            Text.Append("&");
+        }
+        return Text;
+    }
+
+    // Counts the parameter and return types that are named but not registered, the same rule
+    // FReflectionRegistry::CountUnresolvedFunctionTypes() applies. A void result and a void
+    // pointee have no name, so they never count.
+    std::size_t CountUnresolved(const FFunctionInfo& Function)
+    {
+        std::size_t Count = 0;
+        if (!Function.ReturnType && Function.ReturnTypeName)
+        {
+            ++Count;
+        }
+        for (const FParameterInfo& Parameter : Function.Parameters)
+        {
+            if (!Parameter.Type && Parameter.TypeName)
+            {
+                ++Count;
+            }
+        }
+        return Count;
+    }
 }
 
 namespace ReflectionInspection
@@ -69,6 +124,66 @@ namespace ReflectionInspection
 
             Text.Append(" read-only ");
             Text.Append(Property.IsReadOnly() ? "true" : "false");
+        }
+
+        for (const FFunctionInfo& Function : Type.Functions)
+        {
+            Text.Append("\n  function ");
+            Text.Append(Function.Name.CStr());
+            Text.Append("(");
+
+            for (int32_t Index = 0; Index < Function.Parameters.Num(); ++Index)
+            {
+                const FParameterInfo& Parameter = Function.Parameters[Index];
+                if (Index > 0)
+                {
+                    Text.Append(", ");
+                }
+
+                Text.Append(SpellType(
+                    ValueTypeName(Parameter.Type, Parameter.TypeName),
+                    Parameter.bIsConst,
+                    Parameter.bIsPointer,
+                    Parameter.bIsReference,
+                    Parameter.bIsRValueReference).CStr());
+
+                if (!Parameter.Name.IsEmpty())
+                {
+                    Text.Append(" ");
+                    Text.Append(Parameter.Name.CStr());
+                }
+            }
+
+            Text.Append(")");
+            if (Function.bIsConst)
+            {
+                Text.Append(" const");
+            }
+
+            Text.Append(" -> ");
+            if (Function.bReturnsVoid)
+            {
+                Text.Append("void");
+            }
+            else
+            {
+                Text.Append(SpellType(
+                    ValueTypeName(Function.ReturnType, Function.ReturnTypeName),
+                    Function.bReturnsConst,
+                    Function.bReturnsPointer,
+                    Function.bReturnsReference,
+                    Function.bReturnsRValueReference).CStr());
+            }
+
+            Text.Append(" invokable ");
+            Text.Append(Function.IsInvokable() ? "true" : "false");
+
+            const std::size_t Unresolved = CountUnresolved(Function);
+            if (Unresolved > 0)
+            {
+                Text.Append(" unresolved ");
+                Text.Append(NumberToString(Unresolved).CStr());
+            }
         }
 
         return Text;

@@ -57,6 +57,51 @@ namespace
         }
         Text.Append("\"");
     }
+
+    bool HasParameterNames(const FFunctionInfo& Function)
+    {
+        for (const FParameterInfo& Parameter : Function.Parameters)
+        {
+            if (!Parameter.Name.IsEmpty())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Appends one function in the shortest macro form that reproduces it, without the closing
+    // parenthesis (the caller decides between "," and nothing).
+    void AppendFunctionOpen(FString& Text, const FFunctionInfo& Function)
+    {
+        if (HasParameterNames(Function))
+        {
+            // Every parameter gets a string, including the ones whose name is empty: the macro
+            // takes one name per parameter or none at all.
+            Text.Append("    RREFLECT_FUNCTION_PARAMETERS(");
+            Text.Append(Function.SourceOwnerName.CStr());
+            Text.Append(", ");
+            Text.Append(Function.SourceFunctionName.CStr());
+            Text.Append(", ");
+            AppendQuoted(Text, Function.Name.CStr());
+            for (const FParameterInfo& Parameter : Function.Parameters)
+            {
+                Text.Append(", ");
+                AppendQuoted(Text, Parameter.Name.CStr());
+            }
+            return;
+        }
+
+        Text.Append("    RREFLECT_FUNCTION(");
+        Text.Append(Function.SourceOwnerName.CStr());
+        Text.Append(", ");
+        Text.Append(Function.SourceFunctionName.CStr());
+        if (!(Function.Name == Function.SourceFunctionName.CStr()))
+        {
+            Text.Append(", ");
+            AppendQuoted(Text, Function.Name.CStr());
+        }
+    }
 }
 
 namespace ReflectionCodegen
@@ -90,6 +135,44 @@ namespace ReflectionCodegen
             }
         }
 
+        for (int32_t Index = 0; Index < Type.Functions.Num(); ++Index)
+        {
+            const FFunctionInfo& Function = Type.Functions[Index];
+            if (Function.SourceOwnerName.IsEmpty() || Function.SourceFunctionName.IsEmpty())
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Warning,
+                    "[ReflectionCodegen] Cannot emit '{}': function '{}' carries no source tokens.",
+                    Type.Name.CStr(),
+                    Function.Name.CStr()
+                );
+                return FString();
+            }
+
+            // Two functions with one source identifier are an overload set. The descriptor does
+            // not record the signature, so the member pointer cannot be named.
+            for (int32_t Other = Index + 1; Other < Type.Functions.Num(); ++Other)
+            {
+                const FFunctionInfo& Candidate = Type.Functions[Other];
+                if (Candidate.SourceOwnerName == Function.SourceOwnerName &&
+                    Candidate.SourceFunctionName == Function.SourceFunctionName)
+                {
+                    TELOS_LOG(
+                        LogCore,
+                        Warning,
+                        "[ReflectionCodegen] Cannot emit '{}': '{}' and '{}' are overloads of '{}', and the descriptor "
+                        "does not record which signature each one is.",
+                        Type.Name.CStr(),
+                        Function.Name.CStr(),
+                        Candidate.Name.CStr(),
+                        Function.SourceFunctionName.CStr()
+                    );
+                    return FString();
+                }
+            }
+        }
+
         const char* Kind = KindToken(Type.Kind);
         if (!Kind)
         {
@@ -110,30 +193,64 @@ namespace ReflectionCodegen
         Text.Append("').\n");
 
         const bool bHasProperties = Type.Properties.Num() > 0;
-        Text.Append(bHasProperties ? "RREFLECT_TYPE_WITH_PROPERTIES(\n    " : "RREFLECT_TYPE_WITH_KIND(\n    ");
+        const bool bHasFunctions = Type.Functions.Num() > 0;
+
+        // WITH_PROPERTIES is kept for property-only types so existing output does not change;
+        // WITH_MEMBERS accepts both lists.
+        const char* Opening = "RREFLECT_TYPE_WITH_KIND(\n    ";
+        if (bHasFunctions)
+        {
+            Opening = "RREFLECT_TYPE_WITH_MEMBERS(\n    ";
+        }
+        else if (bHasProperties)
+        {
+            Opening = "RREFLECT_TYPE_WITH_PROPERTIES(\n    ";
+        }
+
+        Text.Append(Opening);
         Text.Append(Type.SourceTypeName.CStr());
         Text.Append(",\n    ");
         AppendQuoted(Text, Type.OwningModule.CStr());
         Text.Append(",\n    ETypeKind::");
         Text.Append(Kind);
 
-        if (!bHasProperties)
+        if (!bHasProperties && !bHasFunctions)
         {
             Text.Append("\n);\n");
             return Text;
         }
 
         Text.Append(",\n");
-        for (int32_t Index = 0; Index < Type.Properties.Num(); ++Index)
+
+        // One list for both kinds of member: only the very last entry has no trailing comma.
+        const int32_t EntryCount = Type.Properties.Num() + Type.Functions.Num();
+        int32_t Emitted = 0;
+        const auto EndEntry = [&Text, &Emitted, EntryCount]()
         {
-            const FPropertyInfo& Property = Type.Properties[Index];
-            Text.Append("    RREFLECT_PROPERTY(");
+            ++Emitted;
+            Text.Append(Emitted < EntryCount ? "),\n" : ")\n");
+        };
+
+        for (const FPropertyInfo& Property : Type.Properties)
+        {
+            // A reference property must come back as a reference property: re-emitted as a plain
+            // value it would register a different member.
+            Text.Append(
+                Property.Reference != EPropertyReference::None
+                    ? "    RREFLECT_PROPERTY_REF("
+                    : "    RREFLECT_PROPERTY(");
             Text.Append(Property.SourceOwnerName.CStr());
             Text.Append(", ");
             Text.Append(Property.SourceMemberName.CStr());
             Text.Append(", ");
             AppendQuoted(Text, Property.Name.CStr());
-            Text.Append(Index + 1 < Type.Properties.Num() ? "),\n" : ")\n");
+            EndEntry();
+        }
+
+        for (const FFunctionInfo& Function : Type.Functions)
+        {
+            AppendFunctionOpen(Text, Function);
+            EndEntry();
         }
 
         Text.Append(");\n");

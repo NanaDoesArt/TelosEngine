@@ -71,9 +71,11 @@ struct FParameterInfo
 // object; for a pointer parameter it points at the pointer itself. The generated
 // invoker knows the real parameter type and reads through the matching shape.
 //
-// Type is descriptive and may be null. When it is non-null, the invoker compares it
-// with the parameter's expected type and refuses a mismatch rather than reinterpreting
-// unrelated storage.
+// Type is required whenever the parameter's value type can be described (everything
+// except a void pointee). The invoker compares it with the parameter's expected type and
+// refuses a null or mismatched Type rather than reinterpreting unrelated storage, so a
+// double can never be read as a float. Build arguments with MakeArgument(), which takes
+// the type from the registry.
 struct FArgument
 {
     const FTypeInfo* Type = nullptr;
