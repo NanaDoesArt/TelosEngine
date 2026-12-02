@@ -25,6 +25,20 @@ namespace
         Text.Append(One);
     }
 
+    // '\ooo' with exactly three octal digits. Unlike '\x', an octal escape stops after
+    // three digits, so a following '0'-'9', 'a'-'f' or 'A'-'F' cannot silently extend it.
+    void AppendOctalEscape(FString& Text, char Value)
+    {
+        const unsigned int Byte = static_cast<unsigned char>(Value);
+        char Escape[5];
+        Escape[0] = '\\';
+        Escape[1] = static_cast<char>('0' + ((Byte >> 6) & 0x7));
+        Escape[2] = static_cast<char>('0' + ((Byte >> 3) & 0x7));
+        Escape[3] = static_cast<char>('0' + (Byte & 0x7));
+        Escape[4] = '\0';
+        Text.Append(Escape);
+    }
+
     // Appends Value as a C++ string literal. Property names and module names are
     // author-supplied text, so a quote, a backslash or a control character must not be
     // able to break out of the literal and produce invalid source.
@@ -51,11 +65,41 @@ namespace
                 Text.Append("\\t");
                 break;
             default:
-                AppendChar(Text, *Cursor);
+                if (static_cast<unsigned char>(*Cursor) < 0x20 ||
+                    static_cast<unsigned char>(*Cursor) == 0x7F)
+                {
+                    AppendOctalEscape(Text, *Cursor);
+                }
+                else
+                {
+                    AppendChar(Text, *Cursor);
+                }
                 break;
             }
         }
         Text.Append("\"");
+    }
+
+    // Appends Value as inert text for a generated comment. Comments are display-only, so
+    // the text may be lossy; it must never start a new source line, continue one with a
+    // trailing backslash, or form a comment terminator. Control characters and backslashes
+    // become spaces, and a '*' followed by '/' gets a space between the two.
+    void AppendCommentText(FString& Text, const char* Value)
+    {
+        char Previous = '\0';
+        for (const char* Cursor = Value; *Cursor; ++Cursor)
+        {
+            const unsigned char Byte = static_cast<unsigned char>(*Cursor);
+            const char Character =
+                (Byte < 0x20 || Byte == 0x7F || *Cursor == '\\') ? ' ' : *Cursor;
+
+            if (Previous == '*' && Character == '/')
+            {
+                AppendChar(Text, ' ');
+            }
+            AppendChar(Text, Character);
+            Previous = Character;
+        }
     }
 
     bool HasParameterNames(const FFunctionInfo& Function)
@@ -204,9 +248,9 @@ namespace ReflectionCodegen
 
         FString Text;
         Text.Append("// Reflection registration for '");
-        Text.Append(Type.Name.CStr());
+        AppendCommentText(Text, Type.Name.CStr());
         Text.Append("' (module '");
-        Text.Append(Type.OwningModule.CStr());
+        AppendCommentText(Text, Type.OwningModule.CStr());
         Text.Append("').\n");
 
         const bool bHasProperties = Type.Properties.Num() > 0;

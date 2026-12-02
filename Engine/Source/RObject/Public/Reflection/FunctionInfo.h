@@ -171,6 +171,12 @@ struct FReturnValue
 // storage, an argument whose Type disagrees with the parameter, or a signature the
 // invoker does not support. A function whose Invoke is null is describable but not
 // invokable.
+//
+// Exceptions do not cross this boundary. An implementation that throws is treated as a
+// failed call: the invoker catches the exception, leaves the return slot unconstructed,
+// and returns false. (A noexcept function that throws still terminates, as the language
+// requires.) A consumer that needs the exception's identity must not route it through
+// reflection.
 using FInvokeFunction = bool (*)(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue);
 
 // One reflected function.

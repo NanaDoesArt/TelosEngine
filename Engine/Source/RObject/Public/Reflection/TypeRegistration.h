@@ -88,6 +88,26 @@
 // The in-class form appends to a per-class list populated during static initialization.
 // The registrar runs later, when the module loads, so the list is complete by the time
 // RegisterClass<TClass>() reads it.
+//
+// The whole surface, so a reader does not have to infer it from the definitions below:
+//
+//   Macro                          Context        Produces
+//   RREFLECT_FUNCTION(Name)        in class       one class-list entry, display name = Name
+//   RREFLECT_FUNCTION(T, Name)     namespace      one descriptor, display name = Name
+//   RREFLECT_FUNCTION(T, N, D)     namespace      one descriptor, display name = D
+//   RREFLECT_FUNCTION_NAMED(N, D)  in class       one class-list entry, display name = D
+//   RREFLECT_FUNCTION_CLASS_PARAMETERS(N, D, ...)
+//                                  in class       as NAMED, plus explicit parameter names
+//   RREFLECT_FUNCTION_PARAMETERS(T, N, D, ...)
+//                                  namespace      as the 3-argument form, plus parameter names
+//   RREFLECT_FUNCTION_OVERLOAD(N, D, Signature)
+//                                  in class       one class-list entry selected by Signature
+//   RREFLECT_FUNCTION_OVERLOAD_OF(T, N, D, Signature)
+//                                  namespace      one descriptor selected by Signature
+//
+// The split is by context, not by capability: in-class forms append to TClassReflection,
+// namespace-scope forms return an FFunctionInfo the registration macro consumes. Both paths
+// end in the same FFunctionInfo and the same registry validation.
 // ==============================================================================
 
 // Holds the functions an RCLASS class declared with the in-class RREFLECT_FUNCTION form.

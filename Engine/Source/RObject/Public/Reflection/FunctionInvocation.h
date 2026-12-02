@@ -32,6 +32,11 @@
 // move-only by-value parameter is still *describable*; MakeFunction leaves Invoke
 // null for it. That keeps metadata honest without pretending the call layer supports
 // every signature on day one.
+//
+// Exceptions are contained here. A reflected function runs inside a catch-all in the
+// invoker, so a throwing implementation reports a failed call instead of unwinding
+// through code that only knows FInvokeFunction. The return slot is left unconstructed
+// in that case; a caller may retry once it has released any value it already owned.
 // ==============================================================================
 
 namespace FunctionReflectionDetail
@@ -566,12 +571,24 @@ bool InvokeMemberFunction(void* Instance, const FArgumentList& Arguments, FRetur
             return false;
         }
 
-        return FunctionReflectionDetail::InvokeWithIndices<TOwner, FunctionPointer>(
-            Instance,
-            Arguments,
-            ReturnValue,
-            std::make_index_sequence<TTraits::ParameterCount>{}
-        );
+        // Contain exceptions at the type-erased boundary: a caller that only sees
+        // FInvokeFunction cannot know which exception types a reflected body may throw.
+        // A throw is reported as a failed call. If a value return's copy constructor
+        // throws, placement new did not complete, so bConstructed stays false and the
+        // caller owns no value.
+        try
+        {
+            return FunctionReflectionDetail::InvokeWithIndices<TOwner, FunctionPointer>(
+                Instance,
+                Arguments,
+                ReturnValue,
+                std::make_index_sequence<TTraits::ParameterCount>{}
+            );
+        }
+        catch (...)
+        {
+            return false;
+        }
     }
 }
 

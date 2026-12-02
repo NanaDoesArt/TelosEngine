@@ -12,6 +12,7 @@
 #include "Reflection/TypeRegistration.h"
 
 #include <cstdint>
+#include <stdexcept>
 
 namespace FunctionReflectionTest
 {
@@ -119,6 +120,16 @@ namespace FunctionReflectionTest
     struct FVoidPointerFunctionType
     {
         int32_t Value = 0;
+    };
+
+    // Throwing implementations: the invoker must contain them at the boundary.
+    struct FThrowingFunctions
+    {
+        int32_t Calls = 0;
+
+        int32_t ThrowValue() { ++Calls; throw std::runtime_error("reflected throw"); }
+        void ThrowVoid() { ++Calls; throw 42; }
+        int32_t AddOne(int32_t Value) const { return Value + 1; }
     };
 
     // ==========================================================================
@@ -464,6 +475,36 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(!TakeRvalue.Call(&Player, NoArguments, NoReturn));      // described, not invokable
     }
 
+    // ---- Exceptions stay behind the type-erased boundary -----------------------
+    {
+        const FFunctionInfo ThrowValue = RREFLECT_FUNCTION(FThrowingFunctions, ThrowValue);
+        const FFunctionInfo ThrowVoid = RREFLECT_FUNCTION(FThrowingFunctions, ThrowVoid);
+        const FFunctionInfo AddOne = RREFLECT_FUNCTION(FThrowingFunctions, AddOne);
+
+        FThrowingFunctions Target;
+        int32_t Result = 0;
+        FReturnValue Return;
+        Return.Data = &Result;
+
+        // A value-returning throw reports failure and constructs nothing in the slot, so the
+        // caller does not believe it owns an object it would have to destroy.
+        FUNCTION_CHECK(!ThrowValue.Call(&Target, NoArguments, Return));
+        FUNCTION_CHECK(Target.Calls == 1);
+        FUNCTION_CHECK(!Return.bConstructed);
+
+        // A void function that throws is contained the same way.
+        FUNCTION_CHECK(!ThrowVoid.Call(&Target, NoArguments, NoReturn));
+        FUNCTION_CHECK(Target.Calls == 2);
+
+        // The boundary remains usable after a throw: the same slot accepts the next result.
+        int32_t Value = 4;
+        FArgumentList Arguments;
+        Arguments.Add(MakeArgument(Value));
+        FUNCTION_CHECK(AddOne.Call(&Target, Arguments, Return));
+        FUNCTION_CHECK(Result == 5);
+        FUNCTION_CHECK(Return.bConstructed);
+    }
+
     // ---- Registration with functions, resolution and teardown order -------------
     FUNCTION_CHECK(RREFLECT_TYPE_WITH_MEMBERS(
         FFnPlayer,
@@ -767,6 +808,33 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
             "FDupNames",
             MakeFunction<FDupNames, &FDupNames::First>("First", "", "")) == ETypeRegistrationResult::Registered);
         FUNCTION_CHECK(ReflectionCodegen::EmitRegistration(*Registry.FindType<FDupNames>()).IsEmpty());
+    }
+
+    {
+        // Names are author-supplied text. A module name with a newline, a comment terminator
+        // and a backslash must not break the generated literal or let the generated comment
+        // continue onto another line.
+        FTypeInfo ControlCharacters;
+        ControlCharacters.Name = "FControlCharacterEmit";
+        ControlCharacters.SourceTypeName = "FControlCharacterEmit";
+        ControlCharacters.OwningModule = FString("Bad\nModule*/End\\");
+        ControlCharacters.Kind = ETypeKind::Struct;
+        ControlCharacters.Size = 1;
+        ControlCharacters.Alignment = 1;
+        FUNCTION_CHECK(Registry.RegisterType(ControlCharacters) == ETypeRegistrationResult::Registered);
+
+        const FString Emitted = ReflectionCodegen::EmitRegistration(
+            *Registry.FindType(FString("FControlCharacterEmit")));
+
+        // The literal keeps the newline and the backslash escaped.
+        FUNCTION_CHECK(Emitted.Contains("\"Bad\\nModule*/End\\\\\""));
+        // The comment has no raw newline or trailing backslash, and its terminator is broken.
+        FUNCTION_CHECK(Emitted.Contains(
+            "// Reflection registration for 'FControlCharacterEmit' (module 'Bad Module* /End ').\n"));
+
+        FUNCTION_CHECK(Registry.UnregisterType(
+            FString("FControlCharacterEmit"),
+            FString("Bad\nModule*/End\\")));
     }
 
     FUNCTION_CHECK(Registry.UnregisterType<FEmitSample>("Tests_Tests"));
