@@ -9,6 +9,7 @@
 #include <cstring>
 #include "InterfaceTest.h"
 #include "ReflectionTests.h"
+#include "FunctionReflectionTests.h"
 #include "Reflection/ReflectionRegistry.h"
 
 namespace
@@ -691,6 +692,9 @@ public:
         
         // 14. Reflection: metadata, registration, inspection, visitation, code generation
         RunReflectionTests(&VerifyCheck);
+
+        // 15. Function reflection: description, invocation, registration, RObject classes
+        RunFunctionReflectionTests(&VerifyCheck);
 
         TELOS_LOG(LogCore, Info, "[Tests] All in-module assertions PASSED!");
         return true;

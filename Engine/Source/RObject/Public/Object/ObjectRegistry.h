@@ -75,6 +75,7 @@ struct FClassInfo
     std::size_t GetAlignment() const { return TypeInfo->Alignment; }
     ETypeKind GetKind() const { return TypeInfo->Kind; }
     const TArray<FPropertyInfo>& GetProperties() const { return TypeInfo->Properties; }
+    const TArray<FFunctionInfo>& GetFunctions() const { return TypeInfo->Functions; }
 
     // Finds a property on this class or any ancestor. The type metadata holds only the
     // properties declared by that one class, so the super-class walk is what makes an
@@ -351,7 +352,14 @@ public:
         // Delegate the description to the existing generic path. No source token: the
         // declaration to re-emit is RCLASS, not RREFLECT_TYPE_WITH_KIND.
         const ETypeRegistrationResult TypeResult =
-            RegisterReflectedType<TClass>(ModuleName, ETypeKind::Class, nullptr);
+            RegisterReflectedType<TClass>(
+                ModuleName,
+                ETypeKind::Class,
+                nullptr,
+                // The functions the class declared with the in-class RREFLECT_FUNCTION forms.
+                // Passed as an lvalue so the per-module list is copied, not moved: it must
+                // survive for a later registration of the same class.
+                TClassReflection<TClass>::GetFunctions());
 
         if (TypeResult == ETypeRegistrationResult::Failed)
         {

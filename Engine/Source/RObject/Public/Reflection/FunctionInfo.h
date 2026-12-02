@@ -94,6 +94,11 @@ struct FArgumentList
         Values.Add(FArgument{ Type, Data });
     }
 
+    void Add(const FArgument& Argument)
+    {
+        Values.Add(Argument);
+    }
+
     int32_t Num() const { return Values.Num(); }
 
     const FArgument& operator[](int32_t Index) const { return Values[Index]; }
@@ -161,6 +166,22 @@ struct FFunctionInfo
     FInvokeFunction Invoke = nullptr;
 
     bool IsInvokable() const { return Invoke != nullptr; }
+
+    // Checked entry points. Prefer these to calling Invoke directly: a function that is
+    // described but not invokable (Invoke == null) simply reports failure instead of crashing.
+    //
+    // Instance is the address of the type the function was registered on (TOwner), never the
+    // address of one of its bases.
+    bool Call(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue) const
+    {
+        return Invoke != nullptr && Invoke(Instance, Arguments, ReturnValue);
+    }
+
+    // For an instance the caller only holds by const: only const-qualified functions may run.
+    bool CallConst(const void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue) const
+    {
+        return bIsConst && Call(const_cast<void*>(Instance), Arguments, ReturnValue);
+    }
 
     const FParameterInfo* FindParameter(const char* ParameterName) const
     {

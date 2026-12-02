@@ -1,9 +1,11 @@
 ﻿#pragma once
 #include "Reflection/FunctionInfo.h"
+#include "Reflection/ReflectionRegistry.h"
 #include "Reflection/TypeInfo.h"
 #include "Templates/TypeName.h"
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -203,8 +205,22 @@ namespace FunctionReflectionDetail
     };
 }
 
+namespace FunctionReflectionDetail
+{
+    template <typename>
+    inline constexpr bool TAlwaysFalse = false;
+}
+
+// Anything that is not a pointer to a non-static member function of a supported shape lands
+// here, so the error names the problem instead of reporting an incomplete type.
 template <typename TFunctionPointer>
-struct TMemberFunctionTraits;
+struct TMemberFunctionTraits
+{
+    static_assert(FunctionReflectionDetail::TAlwaysFalse<TFunctionPointer>,
+        "A reflected function must be a pointer to a non-static member function, optionally const "
+        "and/or noexcept. Volatile, ref-qualified and C-variadic member functions are not supported. "
+        "For an overloaded name, cast to the exact signature.");
+};
 
 template <typename TReturn, typename TClass, typename... TParams>
 struct TMemberFunctionTraits<TReturn (TClass::*)(TParams...)>
@@ -243,7 +259,10 @@ namespace FunctionReflectionDetail
         using TValue = TValueTypeOf<TParam>;
         if constexpr (IsDescribableValueType<TValue>())
         {
-            if (Argument.Type &&
+            // The type is mandatory: an untyped argument would be reinterpreted as TValue
+            // without any check (a double read as a float, for example). Build arguments with
+            // MakeArgument() so the type always comes from the registry.
+            if (!Argument.Type ||
                 std::strcmp(Argument.Type->Name.CStr(), QualifiedTypeName<TValue>()) != 0)
             {
                 return false;
@@ -303,11 +322,11 @@ namespace FunctionReflectionDetail
             using TValue = std::remove_reference_t<TReturn>;
             if constexpr (std::is_const_v<TValue>)
             {
-                *static_cast<const void**>(ReturnValue.Data) = static_cast<const void*>(&Result);
+                *static_cast<const void**>(ReturnValue.Data) = static_cast<const void*>(std::addressof(Result));
             }
             else
             {
-                *static_cast<void**>(ReturnValue.Data) = static_cast<void*>(&Result);
+                *static_cast<void**>(ReturnValue.Data) = static_cast<void*>(std::addressof(Result));
             }
             return true;
         }
@@ -335,7 +354,7 @@ namespace FunctionReflectionDetail
         }
     }
 
-    template <auto FunctionPointer, std::size_t... Indices>
+    template <typename TOwner, auto FunctionPointer, std::size_t... Indices>
     bool InvokeWithIndices(
         void* Instance,
         const FArgumentList& Arguments,
@@ -351,9 +370,12 @@ namespace FunctionReflectionDetail
             return false;
         }
 
+        // Instance is the address of TOwner, the type the function was registered on. Go
+        // through TOwner so the compiler applies the base-subobject offset when the function
+        // is declared on a base that does not sit at offset zero (multiple inheritance).
         if constexpr (TTraits::bIsConst)
         {
-            const TClass* Object = static_cast<const TClass*>(Instance);
+            const TClass* Object = static_cast<const TClass*>(static_cast<const TOwner*>(Instance));
             return CallAndStore<FunctionPointer>(
                 *Object,
                 ReturnValue,
@@ -363,7 +385,7 @@ namespace FunctionReflectionDetail
         }
         else
         {
-            TClass* Object = static_cast<TClass*>(Instance);
+            TClass* Object = static_cast<TClass*>(static_cast<TOwner*>(Instance));
             return CallAndStore<FunctionPointer>(
                 *Object,
                 ReturnValue,
@@ -376,7 +398,7 @@ namespace FunctionReflectionDetail
 
 // The single type-erased entry point for one member function. The template knows the
 // real signature; everything outside sees only FInvokeFunction.
-template <auto FunctionPointer>
+template <typename TOwner, auto FunctionPointer>
 bool InvokeMemberFunction(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue)
 {
     using TTraits = TMemberFunctionTraits<std::remove_cv_t<decltype(FunctionPointer)>>;
@@ -392,7 +414,7 @@ bool InvokeMemberFunction(void* Instance, const FArgumentList& Arguments, FRetur
             return false;
         }
 
-        return FunctionReflectionDetail::InvokeWithIndices<FunctionPointer>(
+        return FunctionReflectionDetail::InvokeWithIndices<TOwner, FunctionPointer>(
             Instance,
             Arguments,
             ReturnValue,
@@ -453,8 +475,58 @@ FFunctionInfo MakeFunction(
 
     if constexpr (TTraits::bInvokable)
     {
-        Info.Invoke = &InvokeMemberFunction<FunctionPointer>;
+        Info.Invoke = &InvokeMemberFunction<TOwner, FunctionPointer>;
     }
 
     return Info;
 }
+
+// Describes a function that TOwner declares itself. This is what the in-class
+// RREFLECT_FUNCTION forms use: a class lists the functions it declares, and a subclass finds
+// inherited ones through FClassInfo::FindFunction's super-class walk instead of carrying copies.
+template <typename TOwner, auto FunctionPointer, typename... TParameterNames>
+FFunctionInfo MakeOwnedFunction(
+    const char* FunctionName,
+    const char* SourceOwnerName,
+    const char* SourceFunctionName,
+    TParameterNames... ParameterNames)
+{
+    using TTraits = TMemberFunctionTraits<std::remove_cv_t<decltype(FunctionPointer)>>;
+    static_assert(std::is_same_v<typename TTraits::TClass, TOwner>,
+        "An in-class RREFLECT_FUNCTION must name a function this class declares. An inherited "
+        "function is found through the super-class chain and is not registered again.");
+
+    return MakeFunction<TOwner, FunctionPointer>(
+        FunctionName, SourceOwnerName, SourceFunctionName, ParameterNames...);
+}
+
+// Builds one call-site argument whose Type comes from the registry. Pass the value exactly as
+// the parameter takes it:
+//
+//     float Amount = 25.0f;
+//     FArgumentList Args;
+//     Args.Add(MakeArgument(Amount));          // float, const float&, float& parameters
+//
+//     RObject* Target = ...;
+//     Args.Add(MakeArgument(Target));          // RObject* / const RObject* parameters
+//
+// For a pointer parameter the argument points at the pointer variable, and Type is the pointee
+// type. Type is null when that type is not registered; Invoke refuses such an argument. A
+// temporary is rejected at compile time because the argument must outlive the call.
+template <typename T>
+FArgument MakeArgument(const T& Value)
+{
+    using TValue = FunctionReflectionDetail::TValueTypeOf<T>;
+
+    FArgument Argument;
+    Argument.Data = &Value;
+    if constexpr (FunctionReflectionDetail::IsDescribableValueType<TValue>())
+    {
+        Argument.Type = FReflectionRegistry::Get().FindType<TValue>();
+    }
+    return Argument;
+}
+
+template <typename T>
+FArgument MakeArgument(const T&&) = delete;
+

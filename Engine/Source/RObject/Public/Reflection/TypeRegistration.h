@@ -114,7 +114,7 @@ struct TClassReflection
 #define RREFLECT_FUNCTION_1(FunctionName) \
     inline static const bool bReflectedFunction_##FunctionName = \
         TClassReflection<ThisClass>::AddFunction( \
-            MakeFunction<ThisClass, &ThisClass::FunctionName>( \
+            MakeOwnedFunction<ThisClass, &ThisClass::FunctionName>( \
                 #FunctionName, \
                 QualifiedTypeName<ThisClass>(), \
                 #FunctionName))
@@ -138,7 +138,7 @@ struct TClassReflection
 #define RREFLECT_FUNCTION_NAMED(FunctionName, DisplayName) \
     inline static const bool bReflectedFunction_##FunctionName = \
         TClassReflection<ThisClass>::AddFunction( \
-            MakeFunction<ThisClass, &ThisClass::FunctionName>( \
+            MakeOwnedFunction<ThisClass, &ThisClass::FunctionName>( \
                 DisplayName, \
                 QualifiedTypeName<ThisClass>(), \
                 #FunctionName))
@@ -147,7 +147,7 @@ struct TClassReflection
 #define RREFLECT_FUNCTION_CLASS_PARAMETERS(FunctionName, DisplayName, ...) \
     inline static const bool bReflectedFunction_##FunctionName = \
         TClassReflection<ThisClass>::AddFunction( \
-            MakeFunction<ThisClass, &ThisClass::FunctionName>( \
+            MakeOwnedFunction<ThisClass, &ThisClass::FunctionName>( \
                 DisplayName, \
                 QualifiedTypeName<ThisClass>(), \
                 #FunctionName, \
@@ -156,6 +156,29 @@ struct TClassReflection
 // Namespace-scope descriptor with explicit parameter names.
 #define RREFLECT_FUNCTION_PARAMETERS(TYPE, FunctionName, DisplayName, ...) \
     MakeFunction<TYPE, &TYPE::FunctionName>(DisplayName, #TYPE, #FunctionName, __VA_ARGS__)
+
+#define TELOS_REFLECT_CONCAT_IMPL(A, B) A##B
+#define TELOS_REFLECT_CONCAT(A, B) TELOS_REFLECT_CONCAT_IMPL(A, B)
+
+// In-class registration of one overload. The one-argument form cannot name an overloaded
+// function (the member pointer is ambiguous), so this form takes the exact signature and a
+// display name that is unique within the class. The registry rejects two functions with the same
+// reflected name, so each overload needs its own display name.
+//
+//     int Scale(int Value) const;
+//     float Scale(float Value) const;
+//     RREFLECT_FUNCTION_OVERLOAD(Scale, "ScaleInt",   int   (ThisClass::*)(int)   const);
+//     RREFLECT_FUNCTION_OVERLOAD(Scale, "ScaleFloat", float (ThisClass::*)(float) const);
+//
+// The signature is the variadic tail so that commas inside it are safe. The variable name
+// carries __COUNTER__ because two overloads share one C++ identifier.
+#define RREFLECT_FUNCTION_OVERLOAD(FunctionName, DisplayName, ...) \
+    inline static const bool TELOS_REFLECT_CONCAT(bReflectedOverload_##FunctionName##_, __COUNTER__) = \
+        TClassReflection<ThisClass>::AddFunction( \
+            MakeOwnedFunction<ThisClass, static_cast<__VA_ARGS__>(&ThisClass::FunctionName)>( \
+                DisplayName, \
+                QualifiedTypeName<ThisClass>(), \
+                #FunctionName))
 
 // Registers T as an ordinary value type with no properties.
 #define RREFLECT_TYPE(T, ModuleName) \
