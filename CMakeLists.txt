@@ -7,6 +7,14 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The reflection macros dispatch on their argument count. MSVC's traditional preprocessor
+# treats __VA_ARGS__ as one unexpanded token when it is forwarded to another macro, so
+# RREFLECT_FUNCTION(Owner, Member) would select the one-argument form. The conformant
+# preprocessor expands arguments left to right as C++20 requires.
+if(MSVC)
+    add_compile_options(/Zc:preprocessor)
+endif()
+
 set(CMAKE_OBJECT_PATH_MAX 240)
 
 # Every module is a shared library, and the third-party libraries (mimalloc, EASTL, spdlog) are
