@@ -1,5 +1,12 @@
 ﻿include(FetchContent)
 
+# Every module is a SHARED library that links its third-party code in statically. RmlUi's CMake defaults
+# BUILD_SHARED_LIBS to ON, and FreeType follows the same standard option, so it is pinned here before any
+# dependency is configured to keep a single answer for the whole tree. The engine's own modules name SHARED
+# explicitly in ModuleTemplate.cmake and are unaffected.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+
 # 1. Memory Allocator (microsoft/mimalloc)
 set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -44,15 +51,23 @@ FetchContent_Declare(
         GIT_SHALLOW ON
 )
 
-# 5. Windowing (glfw/glfw)
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# 5. Windowing & Input (libsdl-org/SDL)
+#
+# The window carries no graphics context: SDL is used as a bare OS window, and bgfx (below) is handed the
+# native window handle and owns its own device and swapchain. SDL is linked statically, so it must be linked
+# by exactly one module (the platform layer); a second module linking it would get its own copy of SDL's
+# global state.
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
-        glfw
-        GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG 3.5.1
+        SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG release-3.4.20
         GIT_SHALLOW ON
 )
 
@@ -76,15 +91,88 @@ FetchContent_Declare(
         SOURCE_SUBDIR "cmake/no-consumer-build"
 )
 
-FetchContent_MakeAvailable(mimalloc EASTL spdlog thread_pool glfw rtm)
+# 7. Font Rasterization (freetype/freetype) - RmlUi's font engine.
+#
+# RmlUi looks FreeType up with find_package() and then only checks that the Freetype::Freetype target
+# exists, so the fetched copy is handed over by defining that target before RmlUi is configured (below).
+# The optional codecs are disabled so the result does not depend on which libraries happen to be
+# installed on the build machine.
+set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 
-set_target_properties(
-        glfw
-        uninstall
-        update_mappings
-        PROPERTIES
-        FOLDER "ThirdParty"
+FetchContent_Declare(
+        freetype
+        GIT_REPOSITORY https://github.com/freetype/freetype.git
+        GIT_TAG VER-2-14-3
+        GIT_SHALLOW ON
 )
+
+# 8. UI (mikke89/RmlUi)
+#
+# Only the core library and the debugger are built. RmlUi's bundled backends (RmlUi/Backends) are samples
+# meant to be copied and adapted, not linked, so no RMLUI_BACKEND is selected: the platform half (system
+# interface, input) belongs to the window layer and the render interface to the renderer.
+set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+        RmlUi
+        GIT_REPOSITORY https://github.com/mikke89/RmlUi.git
+        GIT_TAG 6.3
+        GIT_SHALLOW ON
+)
+
+# 9. Rendering (bkaradzic/bgfx.cmake, which carries bgfx, bx and bimg)
+#
+# Fetched as the project's release tarball, not with git: bgfx.cmake derives its version number by counting
+# git commits, which fails on a shallow clone and makes a full clone (with three submodules) heavy. The
+# tarball already contains the submodule sources and is pinned by hash. It is about 130 MB, downloaded once.
+#
+# BGFX_BUILD_TOOLS stays ON so shaderc is built for compiling shaders; it makes the first build noticeably
+# longer, so turn it off if you compile shaders another way. Examples, tests and install rules are off.
+set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
+set(BGFX_CUSTOM_TARGETS OFF CACHE BOOL "" FORCE)
+set(BGFX_LIBRARY_TYPE "STATIC" CACHE STRING "" FORCE)
+
+# CMake 3.24+ wants the extraction timestamp behaviour stated for URL downloads (policy CMP0135); older
+# versions do not know the option, so it is only passed where it exists.
+set(TELOS_URL_TIMESTAMP_ARG "")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(TELOS_URL_TIMESTAMP_ARG DOWNLOAD_EXTRACT_TIMESTAMP ON)
+endif()
+
+FetchContent_Declare(
+        bgfx
+        URL https://github.com/bkaradzic/bgfx.cmake/releases/download/v1.168.9637-616/bgfx.cmake.v1.168.9637-616.tar.gz
+        URL_HASH SHA256=5e1b548ec5616e5898ad97614da33bb233ed6d9674d13834f4098e434301899a
+        ${TELOS_URL_TIMESTAMP_ARG}
+)
+
+FetchContent_MakeAvailable(mimalloc EASTL spdlog thread_pool SDL3 rtm freetype)
+
+# Hand the fetched FreeType to RmlUi, which expects the Freetype::Freetype target a find_package() would define.
+if(NOT TARGET Freetype::Freetype)
+    add_library(Freetype::Freetype ALIAS freetype)
+endif()
+
+FetchContent_MakeAvailable(RmlUi bgfx)
+
+# Group the third-party targets so they stay out of the way in IDE project trees. A target that a given
+# platform or option set does not create is skipped.
+foreach(_telos_third_party_target
+        SDL3-static
+        freetype
+        rmlui_core rmlui_debugger
+        bgfx bx bimg bimg_decode bimg_encode tint l-smash example-common geometryv texturev
+        shaderc texturec geometryc bin2c glslang spirv-cross spirv-opt)
+    if(TARGET ${_telos_third_party_target})
+        set_target_properties(${_telos_third_party_target} PROPERTIES FOLDER "ThirdParty")
+    endif()
+endforeach()
 
 # RTM is header-only: one INTERFACE target, no artifact to link.
 #

@@ -60,4 +60,4 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
-vengine_orchestrate_workspace()
+telos_orchestrate_workspace()

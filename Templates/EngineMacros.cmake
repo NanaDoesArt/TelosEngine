@@ -1,7 +1,7 @@
 ﻿include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
-function(vengine_orchestrate_workspace)
+function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
     set(DISCOVERED_PROJECTS "")
@@ -31,6 +31,6 @@ function(vengine_orchestrate_workspace)
 
     # 3. Assemble Executable & Library packaging targets
     foreach(PROJ ${DISCOVERED_PROJECTS})
-        vengine_package_project("${PROJ}")
+        telos_package_project("${PROJ}")
     endforeach()
 endfunction()

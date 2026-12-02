@@ -1,4 +1,4 @@
-function(vengine_phase_rank PHASE OUT_RANK)
+function(telos_phase_rank PHASE OUT_RANK)
     if(PHASE STREQUAL "PreDefault")
         set(${OUT_RANK} 0 PARENT_SCOPE)
     elseif(PHASE STREQUAL "Default")
@@ -11,7 +11,7 @@ function(vengine_phase_rank PHASE OUT_RANK)
 endfunction()
 
 # Recursive DFS with cycle detection, phase-order validation, and transitive closure collection
-function(vengine_visit_module TARGET_MOD)
+function(telos_visit_module TARGET_MOD)
     if(NOT TARGET "${TARGET_MOD}")
         return()
     endif()
@@ -29,7 +29,7 @@ function(vengine_visit_module TARGET_MOD)
     set_property(GLOBAL APPEND PROPERTY TELOS_VISITING "${TARGET_MOD}")
 
     get_property(MOD_PHASE GLOBAL PROPERTY "${TARGET_MOD}_PHASE")
-    vengine_phase_rank("${MOD_PHASE}" MOD_RANK)
+    telos_phase_rank("${MOD_PHASE}" MOD_RANK)
 
     get_property(MOD_DEPS GLOBAL PROPERTY "${TARGET_MOD}_DEPS")
     foreach(DEP ${MOD_DEPS})
@@ -39,11 +39,11 @@ function(vengine_visit_module TARGET_MOD)
         string(REPLACE "::" "_" DEP_TARGET "Module_${DEP}")
         if(TARGET "${DEP_TARGET}")
             get_property(DEP_PHASE GLOBAL PROPERTY "${DEP_TARGET}_PHASE")
-            vengine_phase_rank("${DEP_PHASE}" DEP_RANK)
+            telos_phase_rank("${DEP_PHASE}" DEP_RANK)
             if(DEP_RANK GREATER MOD_RANK)
                 message(FATAL_ERROR "[Telos] Boot phase inversion: '${TARGET_MOD}' (${MOD_PHASE}) depends on '${DEP_TARGET}' (${DEP_PHASE}), which loads later!")
             endif()
-            vengine_visit_module("${DEP_TARGET}")
+            telos_visit_module("${DEP_TARGET}")
         endif()
     endforeach()
 
@@ -54,13 +54,13 @@ function(vengine_visit_module TARGET_MOD)
 endfunction()
 
 # Generates the cross-platform C++ boot manifest & main() entry point
-function(vengine_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
+function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
     set_property(GLOBAL PROPERTY TELOS_VISITED "")
     set_property(GLOBAL PROPERTY TELOS_VISITING "")
     set_property(GLOBAL PROPERTY TELOS_CLOSURE_TARGETS "")
 
     foreach(MOD_TARGET ${SEED_MODULES})
-        vengine_visit_module("${MOD_TARGET}")
+        telos_visit_module("${MOD_TARGET}")
     endforeach()
 
     get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)

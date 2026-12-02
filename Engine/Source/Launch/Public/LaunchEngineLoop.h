@@ -26,7 +26,7 @@ public:
 
     // Frames per second the loop paces itself to; 0 means uncapped. This is engine policy, not a
     // launch option: it stays a constant until there is a settings system a project can write to.
-    static constexpr double TargetFrameRate = 60.0;
+    static constexpr double TargetFrameRate = 0;
 
 private:
     void UpdateDashboard();

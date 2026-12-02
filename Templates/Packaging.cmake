@@ -1,4 +1,4 @@
-function(vengine_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
+function(telos_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
     set(VALID_TARGETS ${MODULE_TARGETS})
     list(REMOVE_DUPLICATES VALID_TARGETS)
 
@@ -27,7 +27,7 @@ function(vengine_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
 endfunction()
 
 # Assembles a single EXECUTABLE or LIBRARY project target (both produce dependency-complete packages)
-function(vengine_package_project PROJ)
+function(telos_package_project PROJ)
     get_property(TARGET_TYPE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_TARGET_TYPE")
     get_property(ENTRY_POINT_MODULE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_ENTRY_POINT")
     get_property(PROJ_MODULES GLOBAL PROPERTY "${PROJ}_COMPILED_MODULES")
@@ -48,7 +48,7 @@ function(vengine_package_project PROJ)
         set(SEED_MODULES ${PROJ_MODULES} "${ENTRY_TARGET}")
         list(REMOVE_DUPLICATES SEED_MODULES)
 
-        vengine_generate_launcher_stub("${PROJ}" "${SEED_MODULES}" LAUNCHER_STUB)
+        telos_generate_launcher_stub("${PROJ}" "${SEED_MODULES}" LAUNCHER_STUB)
         get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
 
         add_executable(${PROJ} "${LAUNCHER_STUB}")
@@ -67,11 +67,11 @@ function(vengine_package_project PROJ)
                 target_include_directories(${PROJ} PRIVATE $<TARGET_PROPERTY:${MOD_TARGET},INTERFACE_INCLUDE_DIRECTORIES>)
             endforeach()
 
-            vengine_create_staging_target("${PROJ}" "${CLOSURE_TARGETS}" "${PROJ_OUT_DIR}")
+            telos_create_staging_target("${PROJ}" "${CLOSURE_TARGETS}" "${PROJ_OUT_DIR}")
         endif()
 
         set_target_properties(${PROJ} PROPERTIES
-                FOLDER "Projects"
+                #FOLDER "Projects"
                 RUNTIME_OUTPUT_DIRECTORY "${PROJ_OUT_DIR}"
                 RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/Build/Binaries/Debug/${PROJ}"
                 RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/Build/Binaries/Release/${PROJ}"
@@ -88,13 +88,13 @@ function(vengine_package_project PROJ)
         set_property(GLOBAL PROPERTY TELOS_VISITING "")
         set_property(GLOBAL PROPERTY TELOS_CLOSURE_TARGETS "")
         foreach(MOD_TARGET ${PROJ_MODULES})
-            vengine_visit_module("${MOD_TARGET}")
+            telos_visit_module("${MOD_TARGET}")
         endforeach()
         get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
 
         if(CLOSURE_TARGETS)
             add_dependencies(${PROJ} ${CLOSURE_TARGETS})
-            vengine_create_staging_target("${PROJ}" "${CLOSURE_TARGETS}" "${PROJ_OUT_DIR}")
+            telos_create_staging_target("${PROJ}" "${CLOSURE_TARGETS}" "${PROJ_OUT_DIR}")
         endif()
     else()
         message(FATAL_ERROR "[${PROJ}] Unknown TARGET_TYPE '${TARGET_TYPE}' in ${PROJ}/Target.cmake (use EXECUTABLE or LIBRARY)")
