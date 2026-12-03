@@ -67,6 +67,7 @@ struct FTypeInfo
     FString Name;
 
     // Canonical engine-facing identity: /Script/<OwningModule>.<Namespace>.<Type>.
+    // Reserved characters in the module segment are percent-encoded (e.g. '.' -> '%2E').
     // Source-file location is deliberately excluded. Renaming the type/namespace or
     // moving it to another module changes the path; moving its source file does not.
     FString Path;
