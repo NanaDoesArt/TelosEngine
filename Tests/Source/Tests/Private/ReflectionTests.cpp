@@ -478,6 +478,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         FreeInfo.Alignment = alignof(FAtomicFree);
         FreeInfo.Operations = TTypeOperationsFor<FAtomicFree>::Make();
         REFLECT_CHECK(Registry.RegisterType(FreeInfo) == ETypeRegistrationResult::Registered);
+        REFLECT_CHECK(
+            Registry.FindTypeByPath("/Script/Tests%2EAtomic.ReflectionTest.FAtomicFree") ==
+            Registry.FindType<FAtomicFree>(),
+            "Module path segments are escaped without losing lookup identity."
+        );
 
         FTypeInfo PinnedInfo;
         PinnedInfo.Name = QualifiedTypeName<FAtomicPinned>();
