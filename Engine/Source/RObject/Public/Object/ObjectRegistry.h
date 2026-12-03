@@ -35,8 +35,8 @@ enum class EClassRegistrationResult : uint8_t
 // There is one description of the type, and FReflectionRegistry owns it. FClassInfo stores a
 // pointer to that FTypeInfo and adds only the facts the object runtime owns: the base class,
 // the factory, the default object, interfaces, instance accounting and the construction-site
-// bookkeeping. Name, OwningModule, Kind, Size, Alignment, Properties and Operations are read
-// through TypeInfo; none of them is copied here.
+// bookkeeping. Name, Path, OwningModule, Kind, Size, Alignment, Properties and Operations
+// are read through TypeInfo; none of them is copied here.
 //
 // The dependency is one-directional: the object system knows reflection, reflection knows
 // nothing about objects. TObjectRegistrar is the meeting point: it contributes the class to
@@ -70,6 +70,7 @@ struct FClassInfo
 
     const FTypeInfo* GetTypeInfo() const { return TypeInfo; }
     const FString& GetName() const { return TypeInfo->Name; }
+    const FString& GetPath() const { return TypeInfo->Path; }
     const FString& GetOwningModule() const { return TypeInfo->OwningModule; }
     std::size_t GetSize() const { return TypeInfo->Size; }
     std::size_t GetAlignment() const { return TypeInfo->Alignment; }
@@ -438,6 +439,7 @@ public:
 
     const RObject* GetCDO(const FString& Name) const;
     const FClassInfo* FindClass(const FString& Name) const;
+    const FClassInfo* FindClassByPath(const FString& Path) const;
 
     // True while code of this module is still in use by something the module will not clean up by itself:
     //  - ordinary instances of the module's classes, and
