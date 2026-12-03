@@ -78,13 +78,6 @@ bool FWindow::IsVisible() const
     return PlatformWindow && PlatformWindow->IsVisible();
 }
 
-void FWindow::Present()
-{
-    if (PlatformWindow)
-    {
-        PlatformWindow->Present();
-    }
-}
 
 bool FWindow::ShouldClose() const
 {

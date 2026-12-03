@@ -37,7 +37,7 @@ bool FApplication::EnsureInitialized()
         return false;
     }
 
-    if (!PlatformApplication->Initialize())
+    if (!PlatformApplication->Initialize(bHeadless))
     {
         TELOS_LOG(LogCore, Error, "[Application] The platform backend failed to initialise.");
         PlatformApplication.Reset();
@@ -105,7 +105,7 @@ void FApplication::PumpEvents()
         return;
     }
 
-    PlatformApplication->PumpMessages();
+    PlatformApplication->PumpMessages(PendingEvents);
 
     // Single-window exit policy: closing a window ends the process. Multi-window support will
     // replace this with a per-window decision, which is why the policy lives here and not in
@@ -120,16 +120,6 @@ void FApplication::PumpEvents()
     }
 }
 
-void FApplication::Present()
-{
-    for (FWindow* Window : Windows)
-    {
-        if (Window->IsVisible())
-        {
-            Window->Present();
-        }
-    }
-}
 
 void FApplication::Shutdown()
 {

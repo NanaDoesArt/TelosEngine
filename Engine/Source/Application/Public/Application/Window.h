@@ -1,7 +1,9 @@
 ﻿#pragma once
 #include "ApplicationAPI.h"
+#include "Application/ApplicationEvent.h"
 #include "Containers/String.h"
 #include "HAL/Platform.h"
+#include "Platform/NativeWindowHandle.h"
 
 class FPlatformApplication;
 class FPlatformWindow;
@@ -9,7 +11,7 @@ class FPlatformWindow;
 // ==============================================================================
 // Everything a caller may ask for when opening a window.
 //
-// Plain data: no behaviour, no platform types, no GLFW. The backend reads it once when the
+// Plain data: no behaviour, no platform types, no SDL. The backend reads it once when the
 // window is created and keeps its own copy, so mutating a definition afterwards does nothing.
 // ==============================================================================
 struct FWindowDefinition
@@ -24,11 +26,6 @@ struct FWindowDefinition
 
     bool bResizable = true;
     bool bVisible = true;
-
-    // Placeholder frame colour. Until a renderer module exists, the backend clears the window
-    // to this colour so an otherwise empty window is visibly alive. It moves to a viewport or
-    // camera when drawing is real, which is why it is not part of the general window state.
-    float ClearColor[3] = { 0.05f, 0.06f, 0.08f };
 };
 
 // ==============================================================================
@@ -39,8 +36,8 @@ struct FWindowDefinition
 // destructor is private: a stray delete would leave FApplication with a dangling entry and
 // orphan the OS window.
 //
-// Everything that is per-window later (viewport, swap chain, input state, cursor) belongs
-// here rather than in FApplication.
+// A window never draws and never presents: the OS window is only a place for a renderer to
+// attach a swap chain, through GetNativeWindowHandle().
 // ==============================================================================
 class Application_API FWindow
 {
@@ -54,8 +51,16 @@ public:
     // what was requested, not the current size: use GetSize() for the live value.
     const FWindowDefinition& GetDefinition() const { return Definition; }
 
-    // GLFWwindow* today; HWND / NSWindow* under another backend. Opaque on purpose: only the
-    // renderer (and, later, input adapters) may look behind it.
+    // The id events carry to say "this window". Valid for the window's lifetime.
+    FWindowId GetId() const;
+
+    // What a renderer needs to attach a swap chain: a plain description of the OS window
+    // (HWND, NSWindow*, X11 Window + Display, wl_surface + wl_display). Kind is None for a
+    // headless window.
+    FNativeWindowHandle GetNativeWindowHandle() const;
+
+    // The backend's own handle (an SDL_Window* today). Opaque on purpose: only code that
+    // knows the backend may use it. Renderers use GetNativeWindowHandle() instead.
     void* GetNativeHandle() const;
 
     void SetTitle(const FString& Title);
@@ -67,21 +72,35 @@ public:
     // viewport or swap chain must use.
     void GetFramebufferSize(int32& OutWidth, int32& OutHeight) const;
 
+    // Framebuffer pixels per window coordinate. Mouse positions arrive in window coordinates;
+    // multiply by this to get pixels.
+    float GetPixelDensity() const;
+
+    // The OS display scale for this window (1.0 = 100%, 1.5 = 150%). What UI should scale by so
+    // that things keep their physical size across monitors.
+    float GetContentScale() const;
+
     void Show();
     void Hide();
     bool IsVisible() const;
 
-    // Publishes this window's back buffer. The loop calls it once per frame, after the frame's
-    // simulation and UI work, so the window always shows the frame that was just produced.
-    void Present();
-
-    // True once the user (or the OS) asked to close the window. FApplication turns this into a
-    // process exit request; callers only read it.
+    // True once the user (or the OS) asked to close the window. Callers only read it; what
+    // closing means (exit, hide, destroy) is the layer above's decision.
     bool ShouldClose() const;
 
     // Asks the OS to close this window, exactly as clicking its close button would. The frame
-    // that is running finishes; FApplication then requests process exit.
+    // that is running finishes; the close arrives as a WindowCloseRequested event.
     void RequestClose();
+
+    // Text input. A text field turns this on while it has focus: it brings up the on-screen
+    // keyboard where there is one, and routes IME composition to the application. While it is off,
+    // typing produces KeyDown/KeyUp only, never TextInput.
+    void SetTextInputActive(bool bActive);
+    bool IsTextInputActive() const;
+
+    // Where the caret is, in window coordinates, so the OS can place the IME candidate window next
+    // to it. CursorOffset is the caret's offset inside the rectangle.
+    void SetTextInputArea(int32 X, int32 Y, int32 Width, int32 Height, int32 CursorOffset);
 
 private:
     friend class FApplication;
