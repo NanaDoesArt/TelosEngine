@@ -1,6 +1,6 @@
 # Module Build Dependencies & Boot Stage
 # Loading Phases: PreDefault, Default, PostEngineInit
-set(LOADING_PHASE "Default")
+set(LOADING_PHASE "PreDefault")
 
 # Surface's public API exposes Core types and the platform-neutral Application window.
 set(PUBLIC_DEPENDENCY_MODULES

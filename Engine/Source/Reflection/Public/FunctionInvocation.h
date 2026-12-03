@@ -1,7 +1,7 @@
 ﻿#pragma once
-#include "Reflection/FunctionInfo.h"
-#include "Reflection/ReflectionRegistry.h"
-#include "Reflection/TypeInfo.h"
+#include "FunctionInfo.h"
+#include "ReflectionRegistry.h"
+#include "TypeInfo.h"
 #include "Templates/TypeName.h"
 #include <cstddef>
 #include <cstring>

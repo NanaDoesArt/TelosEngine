@@ -1,8 +1,8 @@
 ﻿#pragma once
 #include "Containers/Array.h"
 #include "Containers/String.h"
-#include "Reflection/PropertyInfo.h"
-#include "Reflection/TypeOperations.h"
+#include "PropertyInfo.h"
+#include "TypeOperations.h"
 #include <cstddef>
 #include <cstdint>
 

@@ -1,7 +1,7 @@
 ﻿#pragma once
-#include "RObjectAPI.h"
+#include "ReflectionAPI.h"
 #include "Containers/String.h"
-#include "Reflection/TypeInfo.h"
+#include "TypeInfo.h"
 
 namespace ReflectionInspection
 {
@@ -25,5 +25,5 @@ namespace ReflectionInspection
     // parameter and return types that are named but not registered yet, matching
     // CountUnresolvedFunctionTypes(). 'invokable false' means the signature is described but
     // the invoker does not support it (FFunctionInfo::Invoke is null).
-    RObject_API FString Describe(const FTypeInfo& Type);
+    Reflection_API FString Describe(const FTypeInfo& Type);
 }

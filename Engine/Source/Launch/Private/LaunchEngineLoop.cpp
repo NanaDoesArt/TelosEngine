@@ -5,6 +5,8 @@
 #include "Logging/ConsoleDashboard.h"
 #include "Modules/ModuleManager.h"
 #include "Object/ObjectRegistry.h"
+#include "Application/SurfaceApplication.h"
+#include "Window/SurfaceWindow.h"
 
 #include <algorithm>
 #include <format>

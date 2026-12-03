@@ -10,6 +10,7 @@ set(PRIVATE_DEPENDENCY_MODULES
     # Hide internal engine wrapper dependencies securely
         Engine::Core
         Engine::RObject
+        Engine::Surface
 )
 
 set(THIRD_PARTY_DEPENDENCIES

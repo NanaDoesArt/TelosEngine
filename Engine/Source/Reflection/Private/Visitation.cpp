@@ -3,7 +3,7 @@
 
 namespace ReflectionVisitation
 {
-    RObject_API int32_t VisitEngineReferences(const FTypeInfo& Type, void* Value, FEngineReferenceVisitor Visitor)
+    Reflection_API int32_t VisitEngineReferences(const FTypeInfo& Type, void* Value, FEngineReferenceVisitor Visitor)
     {
         int32_t Visited = 0;
         if (!Value)

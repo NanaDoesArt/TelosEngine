@@ -201,7 +201,7 @@ namespace
 
 namespace ReflectionCodegen
 {
-    RObject_API FString EmitRegistration(const FTypeInfo& Type)
+    Reflection_API FString EmitRegistration(const FTypeInfo& Type)
     {
         if (Type.SourceTypeName.IsEmpty())
         {

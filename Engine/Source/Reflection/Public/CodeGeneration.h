@@ -1,7 +1,7 @@
 ﻿#pragma once
-#include "RObjectAPI.h"
+#include "ReflectionAPI.h"
 #include "Containers/String.h"
-#include "Reflection/TypeInfo.h"
+#include "TypeInfo.h"
 
 namespace ReflectionCodegen
 {
@@ -56,5 +56,5 @@ namespace ReflectionCodegen
     //
     // Pure: reads metadata and returns text. The only side effect is a warning log when the
     // descriptor cannot be emitted, so a caller can tell a refusal from an empty type.
-    RObject_API FString EmitRegistration(const FTypeInfo& Type);
+    Reflection_API FString EmitRegistration(const FTypeInfo& Type);
 }

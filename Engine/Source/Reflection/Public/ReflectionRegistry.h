@@ -1,7 +1,7 @@
 ﻿#pragma once
-#include "RObjectAPI.h"
+#include "ReflectionAPI.h"
 #include "Containers/String.h"
-#include "Reflection/TypeInfo.h"
+#include "TypeInfo.h"
 #include "Templates/TypeName.h"
 #include <cstdint>
 #include <type_traits>
@@ -67,7 +67,7 @@ namespace ReflectionRegistryDetail
 // unload must re-query it afterwards.
 // ==============================================================================
 
-class RObject_API FReflectionRegistry
+class Reflection_API FReflectionRegistry
 {
 public:
     static FReflectionRegistry& Get();

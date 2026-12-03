@@ -1,8 +1,8 @@
 ﻿#pragma once
-#include "RObjectAPI.h"
+#include "ReflectionAPI.h"
 #include "Containers/String.h"
-#include "Reflection/PropertyInfo.h"
-#include "Reflection/TypeInfo.h"
+#include "PropertyInfo.h"
+#include "TypeInfo.h"
 
 class RObject;
 
@@ -37,5 +37,5 @@ namespace ReflectionVisitation
     //
     // The visitor is optional, matching the optional-operation discipline of the rest of the
     // reflection layer. A null visitor makes the walk a counting-only pass.
-    RObject_API int32_t VisitEngineReferences(const FTypeInfo& Type, void* Value, FEngineReferenceVisitor Visitor);
+    Reflection_API int32_t VisitEngineReferences(const FTypeInfo& Type, void* Value, FEngineReferenceVisitor Visitor);
 }

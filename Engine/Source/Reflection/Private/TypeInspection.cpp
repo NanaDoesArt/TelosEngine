@@ -5,7 +5,7 @@
 
 namespace
 {
-    // Internal to this translation unit: not exported, so it must not carry RObject_API.
+    // Internal to this translation unit: not exported, so it must not carry Reflection_API.
     const char* KindName(ETypeKind Kind)
     {
         switch (Kind)
@@ -87,7 +87,7 @@ namespace
 
 namespace ReflectionInspection
 {
-    RObject_API FString Describe(const FTypeInfo& Type)
+    Reflection_API FString Describe(const FTypeInfo& Type)
     {
         FString Text;
         Text.Append("Type ");

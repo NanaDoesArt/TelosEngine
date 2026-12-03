@@ -1,11 +1,11 @@
 ﻿#pragma once
-#include "RObjectAPI.h"
+#include "ReflectionAPI.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
-#include "Reflection/PropertyInfo.h"
-#include "Reflection/TypeInfo.h"
-#include "Reflection/FunctionInvocation.h"
-#include "Reflection/ReflectionRegistry.h"
+#include "PropertyInfo.h"
+#include "TypeInfo.h"
+#include "FunctionInvocation.h"
+#include "ReflectionRegistry.h"
 #include "Templates/TypeName.h"
 #include <initializer_list>
 #include <utility>

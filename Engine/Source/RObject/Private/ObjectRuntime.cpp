@@ -2,7 +2,7 @@
 #include "Object/ObjectRegistry.h"
 #include "Modules/ModuleManager.h"
 #include "Logging/Log.h"
-#include "Reflection/ReflectionRegistry.h"
+#include "ReflectionRegistry.h"
 
 namespace
 {
