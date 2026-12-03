@@ -30,6 +30,9 @@ public:
     uint64_t GetMaxStringBytes() const { return MaxStringBytes; }
     void SetMaxStringBytes(uint64_t MaxBytes) { MaxStringBytes = MaxBytes; }
 
+    uint64_t GetMaxContainerElements() const { return MaxContainerElements; }
+    void SetMaxContainerElements(uint64_t MaxElements) { MaxContainerElements = MaxElements; }
+
     // FString is encoded as a uint32 byte count followed by UTF-8 bytes without a
     // terminator. The archive does not validate or normalize UTF-8.
     void SerializeString(FString& Value);
@@ -37,4 +40,5 @@ public:
 protected:
     bool bError = false;
     uint64_t MaxStringBytes = 64ull * 1024ull * 1024ull;
+    uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
 };

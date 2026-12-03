@@ -34,12 +34,31 @@ namespace ReflectionVisitation
                 continue;
             }
 
-            if (!Property.Type)
+            if (Property.Array.IsArray())
             {
-                // The member type is not registered (or is an array, which is not supported
-                // yet); there is nothing to visit through it.
+                if (!Property.Array.ElementType || !Property.Array.Num || !Property.Array.GetConst)
+                    continue;
+
+                const FTypeInfo& ElementType = *Property.Array.ElementType;
+                if (ElementType.Kind != ETypeKind::Struct && ElementType.Kind != ETypeKind::Class)
+                    continue;
+
+                const void* ArrayAddress = Property.GetConst(Value);
+                if (!ArrayAddress)
+                    continue;
+
+                const int32_t ElementCount = Property.Array.Num(ArrayAddress);
+                for (int32_t Index = 0; Index < ElementCount; ++Index)
+                {
+                    const void* Element = Property.Array.GetConst(ArrayAddress, Index);
+                    if (Element)
+                        Visited += VisitEngineReferences(ElementType, const_cast<void*>(Element), Visitor);
+                }
                 continue;
             }
+
+            if (!Property.Type)
+                continue;
 
             const FTypeInfo& MemberType = *Property.Type;
 

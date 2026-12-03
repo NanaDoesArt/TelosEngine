@@ -426,15 +426,12 @@ namespace
 
     bool PropertyRefersTo(const FPropertyInfo& Property, const FTypeInfo& Type)
     {
-        if (Property.Type == &Type)
-        {
+        if (Property.Type == &Type || Property.Array.ElementType == &Type)
             return true;
-        }
-        if (Property.TypeName)
-        {
-            return std::strcmp(Property.TypeName, Type.Name.CStr()) == 0;
-        }
-        return false;
+        if (Property.TypeName && std::strcmp(Property.TypeName, Type.Name.CStr()) == 0)
+            return true;
+        return Property.Array.ElementTypeName &&
+            std::strcmp(Property.Array.ElementTypeName, Type.Name.CStr()) == 0;
     }
     
      const char* ParameterIdentity(const FParameterInfo& Parameter)
@@ -790,7 +787,19 @@ namespace
                 return false;
             }
 
-            if (std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
+            const bool bSameArrayElement =
+                (!Registered.Array.ElementTypeName && !Candidate.Array.ElementTypeName) ||
+                (Registered.Array.ElementTypeName && Candidate.Array.ElementTypeName &&
+                 std::strcmp(Registered.Array.ElementTypeName, Candidate.Array.ElementTypeName) == 0);
+            const bool bSameArrayShape =
+                (Registered.Array.IsArray() == Candidate.Array.IsArray()) &&
+                bSameArrayElement &&
+                ((Registered.Array.Num != nullptr) == (Candidate.Array.Num != nullptr)) &&
+                ((Registered.Array.GetConst != nullptr) == (Candidate.Array.GetConst != nullptr)) &&
+                ((Registered.Array.GetMutable != nullptr) == (Candidate.Array.GetMutable != nullptr)) &&
+                ((Registered.Array.Clear != nullptr) == (Candidate.Array.Clear != nullptr)) &&
+                ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr));
+            if (!bSameArrayShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
             {
                 TELOS_LOG(
                     LogCore,
@@ -1117,10 +1126,33 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             return ETypeRegistrationResult::Failed;
         }
 
-        if (!IsResolvedTypeConsistent(Property.TypeName, Property.Type))
+        if (!IsResolvedTypeConsistent(Property.TypeName, Property.Type) ||
+            !IsResolvedTypeConsistent(Property.Array.ElementTypeName, Property.Array.ElementType))
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has a type pointer that does not resolve to its declared type name.",
+                Info.Name.CStr(), Property.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Array.IsArray())
+        {
+            if (!Property.Array.Num || !Property.Array.GetConst || !Property.Array.GetMutable ||
+                !Property.Array.Clear || !Property.Array.ElementTypeName || !*Property.Array.ElementTypeName ||
+                Property.Type || Property.Reference != EPropertyReference::None ||
+                Property.ResolveReference)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': array property '{}' has incomplete or conflicting metadata.",
+                    Info.Name.CStr(), Property.Name.CStr());
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+        else if (Property.Array.ElementType || Property.Array.Num || Property.Array.GetConst ||
+                 Property.Array.GetMutable || Property.Array.Clear || Property.Array.AddDefault)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has array operations without an element type.",
                 Info.Name.CStr(), Property.Name.CStr());
             return ETypeRegistrationResult::Failed;
         }
@@ -1425,10 +1457,15 @@ void FReflectionRegistry::ResolveTypeReferences()
         FTypeInfo& Type = Pair.second;
         for (FPropertyInfo& Property : Type.Properties)
         {
-            if (Property.Type || !Property.TypeName)
+            if (Property.Array.IsArray())
             {
+                if (!Property.Array.ElementType && Property.Array.ElementTypeName)
+                    Property.Array.ElementType = Storage().Types.Find(FString(Property.Array.ElementTypeName));
                 continue;
             }
+
+            if (Property.Type || !Property.TypeName)
+                continue;
 
             Property.Type = Storage().Types.Find(FString(Property.TypeName));
         }
@@ -1459,7 +1496,11 @@ int32_t FReflectionRegistry::CountUnresolvedProperties() const
         {
             // An engine reference never resolves a member type: its referent is a runtime
             // value, not a declared type. It is not unresolved, it is untyped by design.
-            if (!Property.Type && Property.Reference == EPropertyReference::None)
+            if (Property.Array.IsArray())
+            {
+                if (!Property.Array.ElementType) ++Count;
+            }
+            else if (!Property.Type && Property.Reference == EPropertyReference::None)
             {
                 ++Count;
             }

@@ -26,11 +26,9 @@ enum class ETypeRegistrationResult : uint8_t
 
 namespace ReflectionRegistryDetail
 {
-    // Only ordinary object types are values the registry can describe. Arrays need an
-    // element/count descriptor that does not exist yet, and TTypeOperationsFor cannot
-    // copy or compare an array without decaying it to a pointer. A member of array type
-    // may still appear in a property list; its Type stays unresolved until array support
-    // arrives, which is visible through CountUnresolvedProperties().
+    // This helper registers standalone value types, not container specializations.
+    // TArray<T> properties carry their own element metadata and type-erased accessors;
+    // a TArray itself is not registered as an ordinary reflected value type.
     template <typename T>
     constexpr void ValidateValueType()
     {
@@ -182,11 +180,9 @@ public:
     void ResolveProperties() { ResolveTypeReferences(); }
 
 
-    // Number of registered properties whose Type is still null because their member type
-    // has not been registered. Engine types have none; a nonzero count after a module's
-    // registrations usually means a member type was never registered, or is an array (which
-    // is not supported yet). Engine references are not counted: they have no declared member
-    // type to resolve, so a null Type is their normal state.
+    // Number of registered properties whose value type (or array element type) is still
+    // unresolved. Engine references are not counted: they have no declared member type to
+    // resolve, so a null Type is their normal state.
     int32_t CountUnresolvedProperties() const;
     
     // Number of function return types and parameter types still waiting for their value

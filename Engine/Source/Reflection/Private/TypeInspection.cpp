@@ -124,6 +124,13 @@ namespace ReflectionInspection
                 // property of the value at run time.
                 Text.Append("engine object");
             }
+            else if (Property.Array.IsArray())
+            {
+                Text.Append("array of ");
+                Text.Append(Property.Array.ElementType
+                    ? Property.Array.ElementType->Name.CStr()
+                    : (Property.Array.ElementTypeName ? Property.Array.ElementTypeName : "<unresolved>"));
+            }
             else
             {
                 Text.Append("type ");

@@ -2,9 +2,12 @@
 #include "Templates/TypeName.h"
 
 #include <cstring>
+#include <limits>
 
 namespace
 {
+    bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
+
     bool SerializePrimitive(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
         if (!Value)
@@ -51,20 +54,14 @@ namespace
             return false;
         }
 
-        // C++ enums have the same size, value representation and alignment as their
-        // underlying type. Copy through a real integer object to reuse archive endian logic.
         TUnderlying Encoded{};
         if (Archive.IsSaving())
-        {
             std::memcpy(&Encoded, Value, sizeof(TUnderlying));
-        }
 
         Archive << Encoded;
 
         if (Archive.IsLoading() && !Archive.IsError())
-        {
             std::memcpy(Value, &Encoded, sizeof(TUnderlying));
-        }
 
         return !Archive.IsError();
     }
@@ -79,9 +76,7 @@ namespace
 
 #define SERIALIZE_ENUM_UNDERLYING(UnderlyingType) \
         if (Type.EnumUnderlyingTypeName == QualifiedTypeName<UnderlyingType>()) \
-        { \
-            return SerializeEnumAs<UnderlyingType>(Archive, Value, Type); \
-        }
+            return SerializeEnumAs<UnderlyingType>(Archive, Value, Type);
 
         SERIALIZE_ENUM_UNDERLYING(char)
         SERIALIZE_ENUM_UNDERLYING(signed char)
@@ -105,6 +100,85 @@ namespace
         return false;
     }
 
+    bool IsSupportedPrimitiveType(const FTypeInfo& Type)
+    {
+        return Type.Name == QualifiedTypeName<bool>() ||
+            Type.Name == QualifiedTypeName<int8_t>() ||
+            Type.Name == QualifiedTypeName<uint8_t>() ||
+            Type.Name == QualifiedTypeName<int16_t>() ||
+            Type.Name == QualifiedTypeName<uint16_t>() ||
+            Type.Name == QualifiedTypeName<int32_t>() ||
+            Type.Name == QualifiedTypeName<uint32_t>() ||
+            Type.Name == QualifiedTypeName<int64_t>() ||
+            Type.Name == QualifiedTypeName<uint64_t>() ||
+            Type.Name == QualifiedTypeName<float>() ||
+            Type.Name == QualifiedTypeName<double>();
+    }
+
+    bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array)
+    {
+        if (!Value || !Array.IsArray() || !Array.ElementType ||
+            !Array.Num || !Array.GetConst || !Array.Clear ||
+            Array.ElementType->Kind == ETypeKind::Class ||
+            (Array.ElementType->Kind == ETypeKind::Primitive && !IsSupportedPrimitiveType(*Array.ElementType)))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        uint32_t Count = 0;
+        if (Archive.IsSaving())
+        {
+            const int32_t Num = Array.Num(Value);
+            if (Num < 0 || static_cast<uint64_t>(Num) > Archive.GetMaxContainerElements())
+            {
+                Archive.SetError();
+                return false;
+            }
+            Count = static_cast<uint32_t>(Num);
+        }
+
+        Archive << Count;
+        if (Archive.IsError())
+            return false;
+
+        if (Archive.IsLoading())
+        {
+            if (static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements() ||
+                Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+                !Array.AddDefault)
+            {
+                Archive.SetError();
+                return false;
+            }
+
+            // A load replaces the destination array. If a later element fails, the archive
+            // reports failure and the array may contain the successfully decoded prefix.
+            Array.Clear(Value);
+            for (uint32_t Index = 0; Index < Count; ++Index)
+            {
+                void* Element = Array.AddDefault(Value);
+                if (!Element || !SerializeValue(Archive, Element, *Array.ElementType))
+                {
+                    Archive.SetError();
+                    return false;
+                }
+            }
+            return !Archive.IsError();
+        }
+
+        for (uint32_t Index = 0; Index < Count; ++Index)
+        {
+            const void* Element = Array.GetConst(Value, static_cast<int32_t>(Index));
+            if (!Element || !SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType))
+            {
+                Archive.SetError();
+                return false;
+            }
+        }
+        return !Archive.IsError();
+    }
+
     bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
         if (!Value || Type.Kind != ETypeKind::Struct)
@@ -114,7 +188,6 @@ namespace
         }
 
         // FString is a reflected struct with a deliberately opaque implementation.
-        // Its public serialization contract is its string value, not its internal layout.
         if (Type.Name == QualifiedTypeName<FString>())
         {
             Archive << *static_cast<FString*>(Value);
@@ -126,8 +199,7 @@ namespace
             if (Archive.IsError())
                 return false;
 
-            if (Property.Reference != EPropertyReference::None ||
-                !Property.GetConst || !Property.Type)
+            if (Property.Reference != EPropertyReference::None || !Property.GetConst)
             {
                 Archive.SetError();
                 return false;
@@ -135,9 +207,7 @@ namespace
 
             void* MemberValue = nullptr;
             if (Archive.IsSaving())
-            {
                 MemberValue = const_cast<void*>(Property.GetConst(Value));
-            }
             else
             {
                 if (!Property.GetMutable)
@@ -154,31 +224,41 @@ namespace
                 return false;
             }
 
-            switch (Property.Type->Kind)
+            if (Property.Array.IsArray())
             {
-                case ETypeKind::Primitive:
-                    if (!SerializePrimitive(Archive, MemberValue, *Property.Type))
-                        return false;
-                    break;
-
-                case ETypeKind::Enum:
-                    if (!SerializeEnum(Archive, MemberValue, *Property.Type))
-                        return false;
-                    break;
-
-                case ETypeKind::Struct:
-                    if (!SerializeStruct(Archive, MemberValue, *Property.Type))
-                        return false;
-                    break;
-
-                case ETypeKind::Class:
-                default:
-                    Archive.SetError();
+                if (!SerializeArray(Archive, MemberValue, Property.Array))
                     return false;
+                continue;
             }
+
+            if (!Property.Type || !SerializeValue(Archive, MemberValue, *Property.Type))
+                return false;
         }
 
         return !Archive.IsError();
+    }
+
+    bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    {
+        if (!Value || Archive.IsError())
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        switch (Type.Kind)
+        {
+            case ETypeKind::Primitive:
+                return SerializePrimitive(Archive, Value, Type);
+            case ETypeKind::Enum:
+                return SerializeEnum(Archive, Value, Type);
+            case ETypeKind::Struct:
+                return SerializeStruct(Archive, Value, Type);
+            case ETypeKind::Class:
+            default:
+                Archive.SetError();
+                return false;
+        }
     }
 }
 
@@ -190,14 +270,11 @@ bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type)
         return false;
     }
 
-    if (Type.Kind == ETypeKind::Enum)
-        return SerializeEnum(Archive, Value, Type);
-
-    if (Type.Kind != ETypeKind::Struct)
+    if (Type.Kind != ETypeKind::Struct && Type.Kind != ETypeKind::Enum)
     {
         Archive.SetError();
         return false;
     }
 
-    return SerializeStruct(Archive, Value, Type);
+    return SerializeValue(Archive, Value, Type);
 }
