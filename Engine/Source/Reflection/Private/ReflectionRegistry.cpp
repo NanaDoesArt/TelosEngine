@@ -84,6 +84,29 @@ namespace
         return Path;
     }
 
+    bool IsSupportedEnumUnderlyingType(const char* TypeName)
+    {
+        if (!TypeName)
+            return false;
+#define IS_ENUM_UNDERLYING(T) (std::strcmp(TypeName, QualifiedTypeName<T>()) == 0)
+        return IS_ENUM_UNDERLYING(char) ||
+               IS_ENUM_UNDERLYING(signed char) ||
+               IS_ENUM_UNDERLYING(unsigned char) ||
+               IS_ENUM_UNDERLYING(wchar_t) ||
+               IS_ENUM_UNDERLYING(char8_t) ||
+               IS_ENUM_UNDERLYING(char16_t) ||
+               IS_ENUM_UNDERLYING(char32_t) ||
+               IS_ENUM_UNDERLYING(short) ||
+               IS_ENUM_UNDERLYING(unsigned short) ||
+               IS_ENUM_UNDERLYING(int) ||
+               IS_ENUM_UNDERLYING(unsigned int) ||
+               IS_ENUM_UNDERLYING(long) ||
+               IS_ENUM_UNDERLYING(unsigned long) ||
+               IS_ENUM_UNDERLYING(long long) ||
+               IS_ENUM_UNDERLYING(unsigned long long);
+#undef IS_ENUM_UNDERLYING
+    }
+
     const char* DescribeKind(ETypeKind Kind)
     {
         switch (Kind)
@@ -678,7 +701,11 @@ namespace
             return false;
         }
 
-        if (Existing.EnumUnderlyingTypeName != Incoming.EnumUnderlyingTypeName ||
+        const bool bSameUnderlyingName =
+            (!Existing.EnumUnderlyingTypeName && !Incoming.EnumUnderlyingTypeName) ||
+            (Existing.EnumUnderlyingTypeName && Incoming.EnumUnderlyingTypeName &&
+             std::strcmp(Existing.EnumUnderlyingTypeName, Incoming.EnumUnderlyingTypeName) == 0);
+        if (!bSameUnderlyingName ||
             Existing.EnumUnderlyingSize != Incoming.EnumUnderlyingSize ||
             Existing.bEnumUnderlyingSigned != Incoming.bEnumUnderlyingSigned)
         {
@@ -1015,7 +1042,9 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
     if (Info.Kind == ETypeKind::Enum)
     {
-        if (!Info.EnumUnderlyingTypeName || Info.EnumUnderlyingSize == 0 ||
+        if (!Info.EnumUnderlyingTypeName ||
+            !IsSupportedEnumUnderlyingType(Info.EnumUnderlyingTypeName) ||
+            Info.EnumUnderlyingSize == 0 ||
             Info.EnumUnderlyingSize != Info.Size)
         {
             TELOS_LOG(LogCore, Error,
