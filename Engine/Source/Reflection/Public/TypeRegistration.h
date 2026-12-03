@@ -369,6 +369,7 @@ ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKi
     Info.SourceTypeName = SourceTypeName;
     Info.OwningModule = ModuleName;
     Info.Kind = Kind;
+    ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);
     Info.Size = sizeof(T);
     Info.Alignment = alignof(T);
     if (Kind != ETypeKind::Class)

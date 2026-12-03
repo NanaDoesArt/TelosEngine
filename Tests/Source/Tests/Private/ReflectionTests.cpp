@@ -23,6 +23,10 @@ namespace ReflectionTest
         Blue
     };
 
+    enum class EDefaultMode { Idle, Active };
+    enum class EUnsignedQuality : uint8_t { Low, High };
+    enum class ESignedOffset : int16_t { Negative, Positive };
+
     struct FInner
     {
         int32_t Value = 0;
@@ -80,6 +84,9 @@ namespace ReflectionTest
         FSerializableNested Nested;
         FString Label;
         bool bEnabled = false;
+        EDefaultMode Mode = EDefaultMode::Idle;
+        EUnsignedQuality Quality = EUnsignedQuality::Low;
+        ESignedOffset Offset = ESignedOffset::Negative;
     };
 
     struct FEmpty
@@ -573,6 +580,21 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     }
 
     // ---- Reflected value serialization ----------------------------------------
+    RREFLECT_TYPE_WITH_KIND(ReflectionTest::EDefaultMode, "Tests_Tests", ETypeKind::Enum);
+    RREFLECT_TYPE_WITH_KIND(ReflectionTest::EUnsignedQuality, "Tests_Tests", ETypeKind::Enum);
+    RREFLECT_TYPE_WITH_KIND(ReflectionTest::ESignedOffset, "Tests_Tests", ETypeKind::Enum);
+
+    const FTypeInfo* DefaultModeType = Registry.FindType<EDefaultMode>();
+    const FTypeInfo* UnsignedQualityType = Registry.FindType<EUnsignedQuality>();
+    const FTypeInfo* SignedOffsetType = Registry.FindType<ESignedOffset>();
+    REFLECT_CHECK(DefaultModeType && DefaultModeType->EnumUnderlyingTypeName == QualifiedTypeName<int>());
+    REFLECT_CHECK(UnsignedQualityType && UnsignedQualityType->EnumUnderlyingTypeName == QualifiedTypeName<uint8_t>());
+    REFLECT_CHECK(SignedOffsetType && SignedOffsetType->EnumUnderlyingTypeName == QualifiedTypeName<int16_t>());
+    REFLECT_CHECK(DefaultModeType->EnumUnderlyingSize == sizeof(int));
+    REFLECT_CHECK(UnsignedQualityType->EnumUnderlyingSize == sizeof(uint8_t));
+    REFLECT_CHECK(SignedOffsetType->EnumUnderlyingSize == sizeof(int16_t));
+    REFLECT_CHECK(SignedOffsetType->bEnumUnderlyingSigned);
+
     RREFLECT_TYPE_WITH_PROPERTIES(
         ReflectionTest::FSerializableNested,
         "Tests_Tests",
@@ -587,7 +609,10 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         ETypeKind::Struct,
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Nested, "Nested"),
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Label, "Label"),
-        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, bEnabled, "bEnabled")
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, bEnabled, "bEnabled"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Mode, "Mode"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Quality, "Quality"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Offset, "Offset")
     );
 
     {
@@ -596,6 +621,9 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Source.Nested.Seed = 0xA1B2C3D4u;
         Source.Label = FString("reflected save data");
         Source.bEnabled = true;
+        Source.Mode = static_cast<EDefaultMode>(123456);
+        Source.Quality = static_cast<EUnsignedQuality>(250);
+        Source.Offset = static_cast<ESignedOffset>(-1234);
 
         TArray<uint8_t> Bytes;
         {
@@ -609,6 +637,9 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Restored.Nested.Seed = 0;
         Restored.Label = FString("old");
         Restored.bEnabled = false;
+        Restored.Mode = EDefaultMode::Idle;
+        Restored.Quality = EUnsignedQuality::Low;
+        Restored.Offset = ESignedOffset::Negative;
 
         {
             FMemoryReader Reader(Bytes);
@@ -620,6 +651,24 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Restored.Nested.Seed == Source.Nested.Seed);
         REFLECT_CHECK(Restored.Label == Source.Label);
         REFLECT_CHECK(Restored.bEnabled == Source.bEnabled);
+        REFLECT_CHECK(Restored.Mode == Source.Mode);
+        REFLECT_CHECK(Restored.Quality == Source.Quality);
+        REFLECT_CHECK(Restored.Offset == Source.Offset);
+
+        EUnsignedQuality StandaloneSource = static_cast<EUnsignedQuality>(211);
+        TArray<uint8_t> EnumBytes;
+        { FMemoryWriter EnumWriter(EnumBytes); REFLECT_CHECK(SerializeReflected(EnumWriter, StandaloneSource)); }
+        EUnsignedQuality StandaloneRestored = EUnsignedQuality::Low;
+        {
+            FMemoryReader EnumReader(EnumBytes);
+            REFLECT_CHECK(SerializeReflected(EnumReader, StandaloneRestored));
+            REFLECT_CHECK(EnumReader.IsAtEnd() && !EnumReader.IsError());
+        }
+        REFLECT_CHECK(StandaloneRestored == StandaloneSource);
+
+        const FString EnumDescription = ReflectionInspection::Describe(*SignedOffsetType);
+        REFLECT_CHECK(EnumDescription.Contains("underlying short"));
+        REFLECT_CHECK(EnumDescription.Contains("signed"));
 
         // Engine references are intentionally not serialized as ordinary member values.
         FVisitable VisitValue;
@@ -731,11 +780,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(EmptyText.Contains("ETypeKind::Class"));
     }
 
-    // Seven types stay registered under Tests_Tests for the module teardown pass to
-    // remove: FPlayerData, FSerializableNested, FSerializableRoot, FEmpty,
-    // FEngineObjectRef, FVisitable and FVisitableTree.
+    // Ten types stay registered under Tests_Tests for the module teardown pass to
+    // remove: FPlayerData, three enum fixtures, FSerializableNested, FSerializableRoot,
+    // FEmpty, FEngineObjectRef, FVisitable and FVisitableTree.
     REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
-    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 7);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 10);
 }
 
 #undef REFLECT_CHECK

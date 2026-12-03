@@ -678,6 +678,21 @@ namespace
             return false;
         }
 
+        if (Existing.EnumUnderlyingTypeName != Incoming.EnumUnderlyingTypeName ||
+            Existing.EnumUnderlyingSize != Incoming.EnumUnderlyingSize ||
+            Existing.bEnumUnderlyingSigned != Incoming.bEnumUnderlyingSigned)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Enum underlying-type metadata mismatch for '{}': '{}' registered '{}' ({} bytes, {}), '{}' registered '{}' ({} bytes, {}). Rebuild every module against the same headers.",
+                Name, Existing.OwningModule.CStr(),
+                Existing.EnumUnderlyingTypeName ? Existing.EnumUnderlyingTypeName : "<none>",
+                Existing.EnumUnderlyingSize, Existing.bEnumUnderlyingSigned ? "signed" : "unsigned",
+                Incoming.OwningModule.CStr(),
+                Incoming.EnumUnderlyingTypeName ? Incoming.EnumUnderlyingTypeName : "<none>",
+                Incoming.EnumUnderlyingSize, Incoming.bEnumUnderlyingSigned ? "signed" : "unsigned");
+            return false;
+        }
+
         if (Existing.Size != Incoming.Size || Existing.Alignment != Incoming.Alignment)
         {
             TELOS_LOG(
@@ -997,6 +1012,34 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::Failed;
     }
     Info.Path = ExpectedPath;
+
+    if (Info.Kind == ETypeKind::Enum)
+    {
+        if (!Info.EnumUnderlyingTypeName || Info.EnumUnderlyingSize == 0 ||
+            Info.EnumUnderlyingSize != Info.Size)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register enum '{}': its underlying type metadata is missing or inconsistent.",
+                Info.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+        const FTypeInfo* UnderlyingType = Storage().Types.Find(FString(Info.EnumUnderlyingTypeName));
+        if (!UnderlyingType || UnderlyingType->Kind != ETypeKind::Primitive ||
+            UnderlyingType->Size != Info.EnumUnderlyingSize)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register enum '{}': underlying type '{}' is not a registered primitive of the expected size.",
+                Info.Name.CStr(), Info.EnumUnderlyingTypeName);
+            return ETypeRegistrationResult::Failed;
+        }
+    }
+    else if (Info.EnumUnderlyingTypeName || Info.EnumUnderlyingSize != 0 || Info.bEnumUnderlyingSigned)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing to register non-enum '{}': enum underlying-type metadata was supplied.",
+            Info.Name.CStr());
+        return ETypeRegistrationResult::Failed;
+    }
 
     if (Info.Size == 0 || Info.Alignment == 0)
     {
