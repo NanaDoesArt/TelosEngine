@@ -57,6 +57,34 @@ namespace ReflectionVisitation
                 continue;
             }
 
+            if (Property.Map.IsMap())
+            {
+                if (!Property.Map.ValueType || !Property.Map.ForEach)
+                    continue;
+                const FTypeInfo& ValueType = *Property.Map.ValueType;
+                if (ValueType.Kind != ETypeKind::Struct && ValueType.Kind != ETypeKind::Class)
+                    continue;
+                const void* MapAddress = Property.GetConst(Value);
+                if (!MapAddress)
+                    continue;
+                struct FMapVisitContext
+                {
+                    const FTypeInfo* Type;
+                    FEngineReferenceVisitor Visitor;
+                    int32_t Count;
+                } Context{ &ValueType, Visitor, 0 };
+                Property.Map.ForEach(MapAddress,
+                    [](const void*, const void* MapValue, void* RawContext)
+                    {
+                        auto& Visit = *static_cast<FMapVisitContext*>(RawContext);
+                        if (MapValue)
+                            Visit.Count += VisitEngineReferences(*Visit.Type, const_cast<void*>(MapValue), Visit.Visitor);
+                    },
+                    &Context);
+                Visited += Context.Count;
+                continue;
+            }
+
             if (!Property.Type)
                 continue;
 

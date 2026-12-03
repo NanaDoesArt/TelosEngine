@@ -426,12 +426,16 @@ namespace
 
     bool PropertyRefersTo(const FPropertyInfo& Property, const FTypeInfo& Type)
     {
-        if (Property.Type == &Type || Property.Array.ElementType == &Type)
+        if (Property.Type == &Type || Property.Array.ElementType == &Type ||
+            Property.Map.KeyType == &Type || Property.Map.ValueType == &Type)
             return true;
         if (Property.TypeName && std::strcmp(Property.TypeName, Type.Name.CStr()) == 0)
             return true;
-        return Property.Array.ElementTypeName &&
-            std::strcmp(Property.Array.ElementTypeName, Type.Name.CStr()) == 0;
+        if (Property.Array.ElementTypeName &&
+            std::strcmp(Property.Array.ElementTypeName, Type.Name.CStr()) == 0)
+            return true;
+        return (Property.Map.KeyTypeName && std::strcmp(Property.Map.KeyTypeName, Type.Name.CStr()) == 0) ||
+               (Property.Map.ValueTypeName && std::strcmp(Property.Map.ValueTypeName, Type.Name.CStr()) == 0);
     }
     
      const char* ParameterIdentity(const FParameterInfo& Parameter)
@@ -799,7 +803,19 @@ namespace
                 ((Registered.Array.GetMutable != nullptr) == (Candidate.Array.GetMutable != nullptr)) &&
                 ((Registered.Array.Clear != nullptr) == (Candidate.Array.Clear != nullptr)) &&
                 ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr));
-            if (!bSameArrayShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
+            const bool bSameMapTypes =
+                OptionalTextEquals(Registered.Map.KeyTypeName, Candidate.Map.KeyTypeName) &&
+                OptionalTextEquals(Registered.Map.ValueTypeName, Candidate.Map.ValueTypeName);
+            const bool bSameMapShape =
+                (Registered.Map.IsMap() == Candidate.Map.IsMap()) && bSameMapTypes &&
+                ((Registered.Map.Num != nullptr) == (Candidate.Map.Num != nullptr)) &&
+                ((Registered.Map.ForEach != nullptr) == (Candidate.Map.ForEach != nullptr)) &&
+                ((Registered.Map.Clear != nullptr) == (Candidate.Map.Clear != nullptr)) &&
+                ((Registered.Map.Contains != nullptr) == (Candidate.Map.Contains != nullptr)) &&
+                ((Registered.Map.FindOrAdd != nullptr) == (Candidate.Map.FindOrAdd != nullptr)) &&
+                ((Registered.Map.CreateKey != nullptr) == (Candidate.Map.CreateKey != nullptr)) &&
+                ((Registered.Map.DestroyKey != nullptr) == (Candidate.Map.DestroyKey != nullptr));
+            if (!bSameArrayShape || !bSameMapShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
             {
                 TELOS_LOG(
                     LogCore,
@@ -1127,7 +1143,9 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         }
 
         if (!IsResolvedTypeConsistent(Property.TypeName, Property.Type) ||
-            !IsResolvedTypeConsistent(Property.Array.ElementTypeName, Property.Array.ElementType))
+            !IsResolvedTypeConsistent(Property.Array.ElementTypeName, Property.Array.ElementType) ||
+            !IsResolvedTypeConsistent(Property.Map.KeyTypeName, Property.Map.KeyType) ||
+            !IsResolvedTypeConsistent(Property.Map.ValueTypeName, Property.Map.ValueType))
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has a type pointer that does not resolve to its declared type name.",
@@ -1153,6 +1171,32 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has array operations without an element type.",
+                Info.Name.CStr(), Property.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Map.IsMap())
+        {
+            if (!Property.Map.KeyTypeName || !*Property.Map.KeyTypeName ||
+                !Property.Map.ValueTypeName || !*Property.Map.ValueTypeName ||
+                !Property.Map.Num || !Property.Map.ForEach || !Property.Map.Clear ||
+                !Property.Map.Contains || !Property.Map.FindOrAdd ||
+                !Property.Map.CreateKey || !Property.Map.DestroyKey ||
+                Property.Array.IsArray() || Property.Type ||
+                Property.Reference != EPropertyReference::None || Property.ResolveReference)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': map property '{}' has incomplete or conflicting metadata.",
+                    Info.Name.CStr(), Property.Name.CStr());
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+        else if (Property.Map.KeyType || Property.Map.ValueType || Property.Map.Num ||
+                 Property.Map.ForEach || Property.Map.Clear || Property.Map.Contains ||
+                 Property.Map.FindOrAdd || Property.Map.CreateKey || Property.Map.DestroyKey)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has map operations without key/value type identities.",
                 Info.Name.CStr(), Property.Name.CStr());
             return ETypeRegistrationResult::Failed;
         }
@@ -1463,6 +1507,14 @@ void FReflectionRegistry::ResolveTypeReferences()
                     Property.Array.ElementType = Storage().Types.Find(FString(Property.Array.ElementTypeName));
                 continue;
             }
+            if (Property.Map.IsMap())
+            {
+                if (!Property.Map.KeyType && Property.Map.KeyTypeName)
+                    Property.Map.KeyType = Storage().Types.Find(FString(Property.Map.KeyTypeName));
+                if (!Property.Map.ValueType && Property.Map.ValueTypeName)
+                    Property.Map.ValueType = Storage().Types.Find(FString(Property.Map.ValueTypeName));
+                continue;
+            }
 
             if (Property.Type || !Property.TypeName)
                 continue;
@@ -1499,6 +1551,11 @@ int32_t FReflectionRegistry::CountUnresolvedProperties() const
             if (Property.Array.IsArray())
             {
                 if (!Property.Array.ElementType) ++Count;
+            }
+            else if (Property.Map.IsMap())
+            {
+                if (!Property.Map.KeyType) ++Count;
+                if (!Property.Map.ValueType) ++Count;
             }
             else if (!Property.Type && Property.Reference == EPropertyReference::None)
             {
