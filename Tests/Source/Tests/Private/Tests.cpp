@@ -238,8 +238,10 @@ public:
             const FClassInfo* OuterClass = Registry.FindClass(FNestedConstructorEntity::StaticClassName());
             VerifyCheck(LeafClass != nullptr && OuterClass != nullptr, "NestedClassesRegistered", "Both nested-construction classes are registered.");
 
-            const FClassInfo* LeafClassByPath = Registry.FindClassByPath(LeafClass->GetPath());
+            const FClassInfo* LeafClassByPath =
+                LeafClass ? Registry.FindClassByPath(LeafClass->GetPath()) : nullptr;
             VerifyCheck(
+                LeafClass != nullptr &&
                 LeafClassByPath == LeafClass &&
                 FReflectionRegistry::Get().FindTypeByPath(LeafClass->GetPath()) == LeafClass->GetTypeInfo(),
                 "ClassPathLookup",
