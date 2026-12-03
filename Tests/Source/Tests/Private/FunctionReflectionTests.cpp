@@ -75,6 +75,8 @@ namespace FunctionReflectionTest
         float GetHealth() const { return Health; }
         void Reset() { Health = 100.0f; }
         void Consume(FString&&) {}
+        using FCallback = void(*)();
+        void ConsumeCallback(FCallback&) {}
     };
 
     struct FEmitOverloaded
@@ -538,6 +540,9 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         PointerToConstArgument.Add(MakeArgument(PointerToConst));
         FUNCTION_CHECK(MakeArgument(PointerToConst).bIsConst);
         FUNCTION_CHECK(!Rebind->Call(&Target, PointerToConstArgument, NoReturn));
+        // A mutable int* variable cannot bind to const int*&: the callee could store a
+        // pointer-to-const into storage whose declared type is int*.
+        FUNCTION_CHECK(!RebindConstPointee->Call(&Target, MutablePointerArgument, NoReturn));
         FUNCTION_CHECK(RebindConstPointee->Call(&Target, PointerToConstArgument, NoReturn));
         FUNCTION_CHECK(PointerToConst == &Target.ConstReplacement);
         FUNCTION_CHECK(Target.Observed == Target.ConstReplacement);
@@ -827,7 +832,8 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         RREFLECT_FUNCTION_PARAMETERS(FEmitSample, ApplyDamage, "ApplyDamage", "Amount"),
         RREFLECT_FUNCTION(FEmitSample, GetHealth, "ReadHealth"),
         RREFLECT_FUNCTION(FEmitSample, Reset),
-        RREFLECT_FUNCTION(FEmitSample, Consume)) == ETypeRegistrationResult::Registered);
+        RREFLECT_FUNCTION(FEmitSample, Consume),
+        RREFLECT_FUNCTION(FEmitSample, ConsumeCallback)) == ETypeRegistrationResult::Registered);
 
     {
         const FTypeInfo* SampleType = Registry.FindType<FEmitSample>();
@@ -839,7 +845,9 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(Described.Contains("function ReadHealth() const -> float invokable true"));
         FUNCTION_CHECK(Described.Contains("function Reset() -> void invokable true"));
         FUNCTION_CHECK(Described.Contains("function Consume(FString&&) -> void invokable false"));
+        FUNCTION_CHECK(Described.Contains("function ConsumeCallback(void*&) -> void invokable false"));
         FUNCTION_CHECK(Described.Contains("(rvalue-reference parameter)"));
+        FUNCTION_CHECK(Described.Contains("(unsupported pointer-reference parameter)"));
         FUNCTION_CHECK(!Described.Contains("unresolved"));
 
         // Code generation: the shortest form that reproduces each function, one list, no trailing comma.
@@ -850,7 +858,8 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION_PARAMETERS(FEmitSample, ApplyDamage, \"ApplyDamage\", \"Amount\"),\n"));
         FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, GetHealth, \"ReadHealth\"),\n"));
         FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, Reset),\n"));
-        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, Consume)\n);"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, Consume),\n"));
+        FUNCTION_CHECK(Emitted.Contains("    RREFLECT_FUNCTION(FEmitSample, ConsumeCallback)\n);"));
         FUNCTION_CHECK(!Emitted.Contains(",\n);"));
         FUNCTION_CHECK(!Emitted.Contains("RREFLECT_TYPE_WITH_PROPERTIES("));
     }
@@ -894,6 +903,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
 
     // A signature-carrying overload descriptor can be re-emitted unambiguously, even when
     // two reflected functions share one source identifier.
+    {
         FUNCTION_CHECK(RREFLECT_TYPE_WITH_MEMBERS(
             FEmitOverloadSample,
             "Tests_Tests",

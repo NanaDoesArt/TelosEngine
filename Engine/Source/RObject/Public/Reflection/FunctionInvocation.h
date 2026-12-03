@@ -140,10 +140,25 @@ namespace FunctionReflectionDetail
         {
             return false;
         }
+        else if constexpr (std::is_lvalue_reference_v<TParam> &&
+                           std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            using TPointee = std::remove_pointer_t<std::remove_cv_t<TNoReference>>;
+            if constexpr (std::is_void_v<TPointee>)
+            {
+                return true;
+            }
+            else
+            {
+                return std::is_object_v<std::remove_cv_t<TPointee>> &&
+                    !std::is_array_v<std::remove_cv_t<TPointee>> &&
+                    !std::is_function_v<TPointee>;
+            }
+        }
         else if constexpr (std::is_lvalue_reference_v<TParam>)
         {
             using TValue = std::remove_cv_t<TNoReference>;
-            return std::is_object_v<TValue> && !std::is_array_v<TValue>;
+            return std::is_object_v<TValue> && !std::is_array_v<TValue> && !std::is_function_v<TValue>;
         }
         else if constexpr (std::is_pointer_v<TNoReference>)
         {
@@ -239,10 +254,27 @@ namespace FunctionReflectionDetail
         {
             return "rvalue-reference parameter";
         }
+        else if constexpr (std::is_lvalue_reference_v<TParam> &&
+                           std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            using TPointee = std::remove_pointer_t<std::remove_cv_t<TNoReference>>;
+            if constexpr (std::is_void_v<TPointee>)
+            {
+                return nullptr;
+            }
+            else
+            {
+                return (std::is_object_v<std::remove_cv_t<TPointee>> &&
+                        !std::is_array_v<std::remove_cv_t<TPointee>> &&
+                        !std::is_function_v<TPointee>)
+                    ? nullptr
+                    : "unsupported pointer-reference parameter";
+            }
+        }
         else if constexpr (std::is_lvalue_reference_v<TParam>)
         {
             using TValue = std::remove_cv_t<TNoReference>;
-            return (std::is_object_v<TValue> && !std::is_array_v<TValue>)
+            return (std::is_object_v<TValue> && !std::is_array_v<TValue> && !std::is_function_v<TValue>)
                 ? nullptr
                 : "unsupported reference parameter";
         }
@@ -776,11 +808,12 @@ FFunctionInfo MakeOwnedOverloadFunction(
 //     RObject* Target = ...;
 //     Args.Add(MakeArgument(Target));          // RObject* / const RObject* parameters
 //
-// For a pointer parameter the argument points at the pointer variable, Kind is Pointer, and
-// Type is the pointee type. For an object it points at the object, Kind is Reference, and
-// bIsConst records whether the caller's object is const. Type is null when the value type is
-// not registered; Invoke refuses such an argument. A temporary is rejected at compile time
-// because the argument storage must outlive the call.
+// For a pointer or pointer-reference parameter the argument points at the pointer variable,
+// Kind is Pointer, and Type is the pointee type. For an object it points at the object, Kind
+// is Reference, and bIsConst records whether the caller's object is const. Pointer arguments
+// also record top-level pointer constness for reference binding. Type is null when the value
+// type is not registered; Invoke refuses such an argument. Temporaries are rejected because
+// the argument storage must outlive the call.
 template <typename T>
 FArgument MakeArgument(T&& Value)
 {
