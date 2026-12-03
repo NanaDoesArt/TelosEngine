@@ -9,7 +9,6 @@
 class Surface_API FSurfaceApplication
 {
 public:
-    // Explicit process-wide lifetime. Create() is idempotent; Get() requires Create().
     static void Create();
     static void Destroy();
     static FSurfaceApplication& Get();
@@ -23,16 +22,11 @@ public:
     void Shutdown();
     void Tick();
 
-    // Creates and attaches the native window, then registers the SurfaceWindow as a root.
-    // The caller and application both retain a shared reference.
     bool AddWindow(const TSharedRef<SurfaceWindow>& Window, bool bShowImmediately = true);
     bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);
 
     SurfaceWindow* FindWindow(FWindowId Id) const;
     const TArray<TSharedPtr<SurfaceWindow>>& GetWindows() const { return Windows; }
-
-    // Tick() pumps the platform and queues translated events here. Draining is explicit until
-    // the widget input/focus dispatch contract is implemented.
     void DrainEvents(TArray<FApplicationEvent>& OutEvents);
 
     bool IsInitialized() const { return bInitialized; }
@@ -44,4 +38,5 @@ private:
     TArray<TSharedPtr<SurfaceWindow>> Windows;
     TArray<FApplicationEvent> PendingEvents;
     bool bInitialized = false;
+    bool bPreviousAutoExitOnWindowClose = true;
 };

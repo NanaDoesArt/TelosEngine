@@ -27,7 +27,6 @@ void FSurfaceApplication::Destroy()
 
     FSurfaceApplication* Application = GSurfaceApplication;
     GSurfaceApplication = nullptr;
-
     Application->Shutdown();
     delete Application;
 }
@@ -50,15 +49,16 @@ void FSurfaceApplication::Initialize()
         return;
     }
 
-    // Surface owns the close policy for its top-level windows. Closing one window must not
-    // implicitly request process exit; the host application decides that policy.
-    FApplication::Get().SetAutoExitOnWindowClose(false);
+    FApplication& Application = FApplication::Get();
+    bPreviousAutoExitOnWindowClose = Application.GetAutoExitOnWindowClose();
+    Application.SetAutoExitOnWindowClose(false);
     bInitialized = true;
 }
 
 void FSurfaceApplication::Shutdown()
 {
-    // Detach and destroy native windows before releasing the Surface roots.
+    // Surface windows must release their native FWindows before the Application backend shuts
+    // down. FApplication remains independently owned by the Application module.
     while (!Windows.IsEmpty())
     {
         TSharedPtr<SurfaceWindow> Window = Windows[Windows.Num() - 1];
@@ -73,6 +73,12 @@ void FSurfaceApplication::Shutdown()
     }
 
     PendingEvents.Empty();
+
+    if (bInitialized)
+    {
+        FApplication::Get().SetAutoExitOnWindowClose(bPreviousAutoExitOnWindowClose);
+    }
+
     bInitialized = false;
 }
 
@@ -84,11 +90,6 @@ bool FSurfaceApplication::AddWindow(
     {
         TELOS_LOG(LogCore, Error,
             "[Surface] Cannot add a window before FSurfaceApplication::Initialize().");
-        return false;
-    }
-
-    if (!Window.Get())
-    {
         return false;
     }
 
@@ -135,11 +136,6 @@ bool FSurfaceApplication::AddWindow(
 
 bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
 {
-    if (!Window.Get())
-    {
-        return false;
-    }
-
     for (int32 Index = 0; Index < Windows.Num(); ++Index)
     {
         if (Windows[Index].Get() != Window.Get())

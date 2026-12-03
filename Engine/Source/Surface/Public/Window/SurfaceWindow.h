@@ -8,8 +8,6 @@
 
 class FSurfaceApplication;
 
-// Declarative properties for a top-level Surface window. These are deliberately independent
-// of SDL and other platform backends.
 struct FSurfaceWindowDefinition
 {
     FString Title = "Surface Window";
@@ -55,9 +53,6 @@ private:
         Result.Width = static_cast<int32>(Definition.ClientSize.X);
         Result.Height = static_cast<int32>(Definition.ClientSize.Y);
         Result.bResizable = Definition.bResizable;
-
-        // The Surface application decides when to show the native window, after it has
-        // registered the SurfaceWindow and attached the native handle.
         Result.bVisible = false;
         return Result;
     }
@@ -69,13 +64,11 @@ private:
     FWindow* NativeWindow = nullptr; // FApplication owns the native FWindow.
 };
 
-// Fluent construction. Build() creates the widget-tree root, but does not create an OS window;
-// AddWindow() performs that attachment once the Surface application is initialized.
 template <typename TSurface>
 class TSurfaceBuilder
 {
     static_assert(std::is_same_v<TSurface, SurfaceWindow>,
-        "The current Surface builder supports SurfaceWindow; other widget types can be added as their construction contracts are defined.");
+        "The current Surface builder supports SurfaceWindow; other widget types can be added when their construction contracts are defined.");
 
 public:
     TSurfaceBuilder& Title(const FString& InTitle)
