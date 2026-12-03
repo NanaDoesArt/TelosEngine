@@ -10,6 +10,33 @@
 #include <type_traits>
 #include <utility>
 
+inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value) const
+{
+    if (!Value.bConstructed) return true;
+
+    const FTypeInfo* ResolvedType = ReturnType;
+    if (!ResolvedType && ReturnTypeName)
+    {
+        ResolvedType = FReflectionRegistry::Get().FindType(ReturnTypeName);
+    }
+    return ResolvedType && DestroyReturnValue(Value, *ResolvedType);
+}
+
+inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value, const FTypeInfo& ValueType) const
+{
+    if (!Value.bConstructed) return true;
+    if (bReturnsVoid || bReturnsPointer || bReturnsReference || !Value.Data ||
+        (ReturnType && ReturnType != &ValueType) ||
+        (ReturnTypeName && std::strcmp(ReturnTypeName, ValueType.Name.CStr()) != 0) ||
+        !ValueType.Operations.Destruct)
+    {
+        return false;
+    }
+    ValueType.Operations.Destruct(Value.Data);
+    Value.bConstructed = false;
+    return true;
+}
+
 // ==============================================================================
 // Building and invoking reflected member functions
 //
@@ -58,7 +85,8 @@ namespace FunctionReflectionDetail
     // 'const T&' -> T, 'const T*' -> T, 'T&&' -> T. Top-level cv is removed; the
     // pointee/referent constness is recorded separately in a flag.
     template <typename T>
-    using TValueTypeOf = std::remove_cv_t<std::remove_pointer_t<std::remove_reference_t<T>>>;
+    using TValueTypeOf = std::remove_cv_t<
+        std::remove_pointer_t<std::remove_cv_t<std::remove_reference_t<T>>>>;
 
     template <typename T>
     constexpr bool IsDescribableValueType()
@@ -75,8 +103,11 @@ namespace FunctionReflectionDetail
         FParameterInfo Info;
         Info.bIsReference = std::is_reference_v<TParam>;
         Info.bIsRValueReference = std::is_rvalue_reference_v<TParam>;
-        Info.bIsPointer = std::is_pointer_v<TNoReference>;
-        Info.bIsConst = std::is_const_v<std::remove_pointer_t<TNoReference>>;
+        Info.bIsPointer = std::is_pointer_v<std::remove_cv_t<TNoReference>>;
+        Info.bIsPointerConst = Info.bIsPointer && std::is_const_v<TNoReference>;
+        Info.bIsConst = Info.bIsPointer
+            ? std::is_const_v<std::remove_pointer_t<std::remove_cv_t<TNoReference>>>
+            : std::is_const_v<TNoReference>;
 
         if constexpr (IsDescribableValueType<TValue>())
         {
@@ -368,7 +399,31 @@ namespace FunctionReflectionDetail
         // The shape is as important as the type: an FObject value and an FObject* share the
         // FObject type, but only one of them is pointer storage. Check the representation
         // before GetArgument() reads through Data.
-        if constexpr (std::is_pointer_v<TNoReference>)
+        if constexpr (std::is_lvalue_reference_v<TParam> &&
+                      std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            // A pointer reference aliases the caller's pointer object. Its storage shape is
+            // still Pointer, but pointee constness must match exactly: T*& cannot bind to
+            // const T*& because doing so could write a const pointer into a mutable pointer.
+            if (Argument.Kind != EArgumentKind::Pointer)
+            {
+                return false;
+            }
+
+            using TPointer = TNoReference;
+            using TPointee = std::remove_pointer_t<std::remove_cv_t<TPointer>>;
+            if (Argument.bIsConst != std::is_const_v<TPointee>)
+            {
+                return false;
+            }
+            // Adding top-level const is safe; removing it is not.
+            if constexpr (!std::is_const_v<TPointer>)
+            {
+                if (Argument.bIsPointerConst) return false;
+            }
+            return true;
+        }
+        else if constexpr (std::is_pointer_v<std::remove_cv_t<TNoReference>>)
         {
             if (Argument.Kind != EArgumentKind::Pointer)
             {
@@ -426,7 +481,13 @@ namespace FunctionReflectionDetail
     {
         using TNoReference = std::remove_reference_t<TParam>;
 
-        if constexpr (std::is_lvalue_reference_v<TParam>)
+        if constexpr (std::is_lvalue_reference_v<TParam> &&
+                      std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            // Preserve top-level pointer constness for T* const&.
+            return *static_cast<TNoReference*>(const_cast<void*>(Argument.Data));
+        }
+        else if constexpr (std::is_lvalue_reference_v<TParam>)
         {
             using TValue = std::remove_reference_t<TParam>;
             if constexpr (std::is_const_v<TValue>)
@@ -738,6 +799,7 @@ FArgument MakeArgument(T&& Value)
     {
         Argument.Kind = EArgumentKind::Pointer;
         Argument.bIsConst = std::is_const_v<std::remove_pointer_t<TPlain>>;
+        Argument.bIsPointerConst = std::is_const_v<TStorage>;
     }
     else
     {

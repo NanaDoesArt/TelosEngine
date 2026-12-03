@@ -62,6 +62,22 @@ namespace
         return "unknown";
     }
 
+    bool IsResolvedTypeConsistent(const char* TypeName, const FTypeInfo* Type)
+    {
+        if (!Type) return true;
+
+        // Do not dereference an arbitrary caller-supplied pointer. First establish that it
+        // is one of this registry's live descriptors, then compare its stable key/name.
+        for (const auto& Pair : Storage().Types)
+        {
+            if (&Pair.second == Type)
+            {
+                return !TypeName || std::strcmp(Pair.first.CStr(), TypeName) == 0;
+            }
+        }
+        return false;
+    }
+
     // Every invariant a function descriptor must satisfy before it enters the table. The
     // template-generated descriptors are consistent by construction, but RegisterType(FTypeInfo)
     // is a public entry point and must not trust its caller. The checks mirror the flags the
@@ -144,6 +160,14 @@ namespace
             }
         }
 
+        if (!IsResolvedTypeConsistent(Function.ReturnTypeName, Function.ReturnType))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' has a return type pointer that does not resolve to its declared type name.",
+                TypeName.CStr(), FunctionName);
+            return false;
+        }
+
         if (Function.Invoke && Function.NonInvokableReason)
         {
             TELOS_LOG(
@@ -174,17 +198,11 @@ namespace
         {
             const FParameterInfo& Parameter = Function.Parameters[ParameterIndex];
 
-            if (Parameter.bIsPointer && Parameter.bIsReference)
+            if (Parameter.bIsPointerConst && (!Parameter.bIsPointer || !Parameter.bIsReference))
             {
-                TELOS_LOG(
-                    LogCore,
-                    Error,
-                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' is both "
-                    "a pointer and a reference.",
-                    TypeName.CStr(),
-                    ParameterIndex,
-                    FunctionName
-                );
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' has top-level pointer constness without being a pointer reference.",
+                    TypeName.CStr(), ParameterIndex, FunctionName);
                 return false;
             }
 
@@ -199,6 +217,14 @@ namespace
                     ParameterIndex,
                     FunctionName
                 );
+                return false;
+            }
+
+            if (!IsResolvedTypeConsistent(Parameter.TypeName, Parameter.Type))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' has a type pointer that does not resolve to its declared type name.",
+                    TypeName.CStr(), ParameterIndex, FunctionName);
                 return false;
             }
 
@@ -258,6 +284,12 @@ namespace
         }
 
         return true;
+    }
+
+    bool OptionalTextEquals(const char* A, const char* B)
+    {
+        if (!A || !*A) return !B || !*B;
+        return B && std::strcmp(A, B) == 0;
     }
 
     const char* OperationState(bool bPresent)
@@ -444,6 +476,17 @@ namespace
                 return false;
             }
 
+            if (Registered.SourceOwnerName != Candidate.SourceOwnerName ||
+                Registered.SourceFunctionName != Candidate.SourceFunctionName ||
+                Registered.SourceSignature != Candidate.SourceSignature ||
+                !OptionalTextEquals(Registered.NonInvokableReason, Candidate.NonInvokableReason))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has different source/code-generation metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+
             if (Registered.bIsConst != Candidate.bIsConst ||
                 Registered.bReturnsVoid != Candidate.bReturnsVoid ||
                 Registered.bReturnsConst != Candidate.bReturnsConst ||
@@ -528,6 +571,7 @@ namespace
                     RegisteredParameter.bIsReference != CandidateParameter.bIsReference ||
                     RegisteredParameter.bIsRValueReference != CandidateParameter.bIsRValueReference ||
                     RegisteredParameter.bIsPointer != CandidateParameter.bIsPointer ||
+                    RegisteredParameter.bIsPointerConst != CandidateParameter.bIsPointerConst ||
                     std::strcmp(ParameterIdentity(RegisteredParameter), ParameterIdentity(CandidateParameter)) != 0)
                 {
                     TELOS_LOG(
@@ -558,6 +602,15 @@ namespace
     bool DescriptorsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
     {
         const char* Name = Existing.Name.CStr();
+
+        if (Existing.SourceTypeName != Incoming.SourceTypeName)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Source type token mismatch for '{}': '{}' recorded '{}', '{}' recorded '{}'. Rebuild every module against the same headers.",
+                Name, Existing.OwningModule.CStr(), Existing.SourceTypeName.CStr(),
+                Incoming.OwningModule.CStr(), Incoming.SourceTypeName.CStr());
+            return false;
+        }
 
         if (Existing.Kind != Incoming.Kind)
         {
@@ -633,6 +686,15 @@ namespace
                     Incoming.OwningModule.CStr(),
                     Candidate.Name.CStr()
                 );
+                return false;
+            }
+
+            if (Registered.SourceOwnerName != Candidate.SourceOwnerName ||
+                Registered.SourceMemberName != Candidate.SourceMemberName)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' has different source/code-generation metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
                 return false;
             }
 
@@ -915,6 +977,14 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 Info.Name.CStr(),
                 Property.Name.CStr()
             );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (!IsResolvedTypeConsistent(Property.TypeName, Property.Type))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has a type pointer that does not resolve to its declared type name.",
+                Info.Name.CStr(), Property.Name.CStr());
             return ETypeRegistrationResult::Failed;
         }
 

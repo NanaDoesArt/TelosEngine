@@ -52,8 +52,8 @@ struct FParameterInfo
     // and always null for a void pointee.
     const FTypeInfo* Type = nullptr;
 
-    // True for 'const T', 'const T&' and 'const T*': the callee cannot modify the value
-    // through this parameter.
+    // True for 'const T', 'const T&' and 'const T*': the callee cannot modify the
+    // referent or pointee through this parameter.
     bool bIsConst = false;
 
     // True for any reference parameter. bIsRValueReference distinguishes 'T&' from 'T&&'.
@@ -62,6 +62,10 @@ struct FParameterInfo
 
     // True for a pointer parameter. Type is the pointee type, not the pointer type.
     bool bIsPointer = false;
+
+    // True for a top-level const pointer in a reference parameter (T* const&).
+    // Distinct from bIsConst, which describes pointee constness (const T*&).
+    bool bIsPointerConst = false;
 };
 
 // How one argument's storage is represented at the type-erased call boundary.
@@ -88,10 +92,9 @@ enum class EArgumentKind : uint8_t
 // refuses a null or mismatched Type rather than reinterpreting unrelated storage, so a
 // double can never be read as a float.
 //
-// bIsConst records the access the caller granted: a const reference referent or a const
-// pointer pointee. A mutable T& or T* parameter refuses a const argument, because the
-// callee could otherwise write through storage the caller declared constant. A by-value
-// parameter receives a copy, so it accepts either.
+// bIsConst records referent/pointee constness. bIsPointerConst records whether the
+// pointer variable itself is const, which matters when binding T*&. A by-value parameter
+// receives a copy, so it accepts const source storage when the pointee contract permits it.
 //
 // Build arguments with MakeArgument(), which takes the type and shape from the C++
 // declaration, or with FArgumentList::Add() for a deliberately raw descriptor.
@@ -101,6 +104,7 @@ struct FArgument
     const void* Data = nullptr;
     EArgumentKind Kind = EArgumentKind::Value;
     bool bIsConst = false;
+    bool bIsPointerConst = false;
 };
 
 // The argument list for one invocation. The caller owns the storage each Data points
@@ -113,15 +117,16 @@ struct FArgumentList
     FArgumentList(std::initializer_list<FArgument> Init) : Values(Init) {}
 
     // Raw form for hand-built descriptors. The default is a value slot; a caller that
-    // passes a pointer or a reference must set Kind (and bIsConst for a const argument)
-    // so the invoker can validate the shape.
+    // passes a pointer or a reference must set Kind and the relevant const flags so the
+    // invoker can validate pointee and pointer-variable constness.
     void Add(
         const FTypeInfo* Type,
         const void* Data,
         EArgumentKind Kind = EArgumentKind::Value,
-        bool bIsConst = false)
+        bool bIsConst = false,
+        bool bIsPointerConst = false)
     {
-        Values.Add(FArgument{ Type, Data, Kind, bIsConst });
+        Values.Add(FArgument{ Type, Data, Kind, bIsConst, bIsPointerConst });
     }
 
     void Add(const FArgument& Argument)
@@ -159,8 +164,9 @@ struct FReturnValue
     void* Data = nullptr;
     bool bConstructed = false;
 
-    // Clears bConstructed. The caller must already have destroyed any value it owned
-    // through the return type's Destruct operation before calling this.
+    // Clears bConstructed without destroying storage. Use only after the caller has already
+    // destroyed the value through the return type's Destruct operation. Prefer
+    // FFunctionInfo::DestroyReturnValue(), which validates the return type and performs both.
     void Reset() { bConstructed = false; }
 };
 
@@ -240,6 +246,12 @@ struct FFunctionInfo
     {
         return bIsConst && Call(const_cast<void*>(Instance), Arguments, ReturnValue);
     }
+
+    // Destroys a constructed value result through its reflected type operations. Returns
+    // false without changing the slot if the return type is unresolved or has no destructor.
+    // The explicit-type overload also supports a MakeFunction() descriptor not yet registered.
+    bool DestroyReturnValue(FReturnValue& Value) const;
+    bool DestroyReturnValue(FReturnValue& Value, const FTypeInfo& ValueType) const;
 
     const FParameterInfo* FindParameter(const char* ParameterName) const
     {

@@ -1,5 +1,7 @@
 ﻿#include "Reflection/CodeGeneration.h"
 #include "Logging/Log.h"
+#include <cstddef>
+#include <cstring>
 
 namespace
 {
@@ -80,6 +82,39 @@ namespace
         Text.Append("\"");
     }
 
+    bool IsIdentifierCharacter(char Character)
+    {
+        return (Character >= 'a' && Character <= 'z') ||
+            (Character >= 'A' && Character <= 'Z') ||
+            (Character >= '0' && Character <= '9') || Character == '_';
+    }
+
+    // In-class overload signatures are captured inside the class, where ThisClass is
+    // available. Generated registration is emitted at namespace scope, so replace that
+    // identifier token with the recorded, fully-qualified owner name.
+    void AppendOwnerQualifiedSignature(FString& Text, const FString& Signature, const FString& OwnerName)
+    {
+        constexpr char Token[] = "ThisClass";
+        constexpr std::size_t TokenLength = sizeof(Token) - 1;
+        const char* Source = Signature.CStr();
+        for (std::size_t Index = 0; Source[Index] != '\0';)
+        {
+            const bool bTokenMatches = std::strncmp(Source + Index, Token, TokenLength) == 0;
+            const bool bLeftBoundary = Index == 0 || !IsIdentifierCharacter(Source[Index - 1]);
+            const bool bRightBoundary = bTokenMatches && !IsIdentifierCharacter(Source[Index + TokenLength]);
+            if (bTokenMatches && bLeftBoundary && bRightBoundary)
+            {
+                Text.Append(OwnerName.CStr());
+                Index += TokenLength;
+            }
+            else
+            {
+                AppendChar(Text, Source[Index]);
+                ++Index;
+            }
+        }
+    }
+
     // Appends Value as inert text for a generated comment. Comments are display-only, so
     // the text may be lossy; it must never start a new source line, continue one with a
     // trailing backslash, or form a comment terminator. Control characters and backslashes
@@ -130,7 +165,7 @@ namespace
             Text.Append(", ");
             AppendQuoted(Text, Function.Name.CStr());
             Text.Append(", ");
-            Text.Append(Function.SourceSignature.CStr());
+            AppendOwnerQualifiedSignature(Text, Function.SourceSignature, Function.SourceOwnerName);
             return;
         }
 
