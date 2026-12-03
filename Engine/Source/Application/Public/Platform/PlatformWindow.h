@@ -1,8 +1,7 @@
 ﻿#pragma once
 #include "ApplicationAPI.h"
-#include "NativeWindowHandle.h"
-#include "Application/ApplicationEvent.h"
 #include "HAL/NativeWindowHandle.h"
+#include "Application/ApplicationEvent.h"
 #include "HAL/Platform.h"
 
 // ==============================================================================

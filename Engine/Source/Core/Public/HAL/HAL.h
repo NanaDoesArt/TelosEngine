@@ -5,4 +5,5 @@
 #include "Window.h"
 #include "Application.h"
 #include "PlatformProcess.h"
+#include "NativeWindowHandle.h"
 #include "Console.h"

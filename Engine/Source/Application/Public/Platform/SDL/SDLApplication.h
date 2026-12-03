@@ -9,6 +9,3 @@ class FPlatformApplication;
 // any backend in the engine goes through FApplication.
 FPlatformApplication* CreateSDLApplication();
 
-inline FPlatformApplication* CreateSDLApplication()
-{
-}

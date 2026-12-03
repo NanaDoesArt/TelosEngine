@@ -3,7 +3,7 @@
 #include "Application/ApplicationEvent.h"
 #include "Containers/String.h"
 #include "HAL/Platform.h"
-#include "Platform/NativeWindowHandle.h"
+#include "HAL/NativeWindowHandle.h"
 
 class FPlatformApplication;
 class FPlatformWindow;

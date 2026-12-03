@@ -101,13 +101,38 @@ struct FApplicationEvent
                Type == EApplicationEventType::MouseButtonUp || Type == EApplicationEventType::MouseWheel;
     }
 
-    static FApplicationEvent MakeKey(FWindowId Window, bool bDown, EKey Key, EKeyModifier Modifiers = EKeyModifier::None)
+    // Convenience overload for injected events where the caller only knows
+    // the logical key. PhysicalKey remains Unknown rather than pretending
+    // that the logical key identifies a physical keyboard position.
+    static FApplicationEvent MakeKey(
+        FWindowId Window,
+        bool bDown,
+        EKey Key,
+        EKeyModifier Modifiers = EKeyModifier::None)
+    {
+        return MakeKey(
+            Window,
+            bDown,
+            Key,
+            EKey::Unknown,
+            Modifiers);
+    }
+
+    // Full overload for platform backends that know both key identities.
+    static FApplicationEvent MakeKey(
+        FWindowId Window,
+        bool bDown,
+        EKey Key,
+        EKey PhysicalKey,
+        EKeyModifier Modifiers = EKeyModifier::None)
     {
         FApplicationEvent Event;
-        Event.Type = bDown ? EApplicationEventType::KeyDown : EApplicationEventType::KeyUp;
+        Event.Type = bDown
+            ? EApplicationEventType::KeyDown
+            : EApplicationEventType::KeyUp;
         Event.WindowId = Window;
         Event.Key = Key;
-        Event.PhysicalKey = Key;
+        Event.PhysicalKey = PhysicalKey;
         Event.Modifiers = Modifiers;
         return Event;
     }
@@ -164,6 +189,27 @@ struct FApplicationEvent
     {
         FApplicationEvent Event;
         Event.Type = EApplicationEventType::WindowResized;
+        Event.WindowId = Window;
+        Event.Width = Width;
+        Event.Height = Height;
+        Event.FramebufferWidth = FramebufferWidth;
+        Event.FramebufferHeight = FramebufferHeight;
+        Event.PixelDensity = PixelDensity;
+        Event.ContentScale = ContentScale;
+        return Event;
+    }
+    
+    static FApplicationEvent MakeScaleChanged(
+    FWindowId Window,
+    int32_t Width,
+    int32_t Height,
+    int32_t FramebufferWidth,
+    int32_t FramebufferHeight,
+    float PixelDensity = 1.0f,
+    float ContentScale = 1.0f)
+    {
+        FApplicationEvent Event;
+        Event.Type = EApplicationEventType::WindowScaleChanged;
         Event.WindowId = Window;
         Event.Width = Width;
         Event.Height = Height;

@@ -1,12 +1,12 @@
 ﻿#include "Application/Application.h"
+
 #include "Platform/PlatformApplication.h"
+#include "Platform/PlatformWindow.h"
 #include "Platform/PlatformBackend.h"
 #include "Logging/Log.h"
 
 FApplication& FApplication::Get()
 {
-    // Function-local static: constructed on first use, destroyed when this DLL unloads.
-    // Shutdown() runs first (module teardown), so that destruction is a no-op.
     static FApplication Instance;
     return Instance;
 }
@@ -23,6 +23,20 @@ bool FApplication::IsInitialized() const
     return PlatformApplication.IsValid();
 }
 
+void FApplication::SetHeadless(bool bInHeadless)
+{
+    if (PlatformApplication.IsValid() || !Windows.IsEmpty())
+    {
+        TELOS_LOG(
+            LogCore,
+            Warning,
+            "[Application] SetHeadless() must be called before initialization.");
+        return;
+    }
+
+    bHeadless = bInHeadless;
+}
+
 bool FApplication::EnsureInitialized()
 {
     if (PlatformApplication.IsValid())
@@ -31,15 +45,23 @@ bool FApplication::EnsureInitialized()
     }
 
     PlatformApplication.Reset(CreatePlatformApplication());
+
     if (!PlatformApplication.IsValid())
     {
-        TELOS_LOG(LogCore, Error, "[Application] The platform backend could not be created.");
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[Application] Failed to create the platform backend.");
         return false;
     }
 
     if (!PlatformApplication->Initialize(bHeadless))
     {
-        TELOS_LOG(LogCore, Error, "[Application] The platform backend failed to initialise.");
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[Application] Platform backend initialization failed.");
+
         PlatformApplication.Reset();
         return false;
     }
@@ -49,28 +71,42 @@ bool FApplication::EnsureInitialized()
 
 FWindow* FApplication::CreateWindow(const FWindowDefinition& Definition)
 {
+    if (Definition.Width <= 0 || Definition.Height <= 0)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[Application] Cannot create a window with invalid dimensions.");
+        return nullptr;
+    }
+
     if (!EnsureInitialized())
     {
         return nullptr;
     }
 
-    FPlatformWindow* PlatformWindow = PlatformApplication->CreateWindow(Definition);
+    FPlatformWindow* PlatformWindow =
+        PlatformApplication->CreateWindow(Definition);
+
     if (!PlatformWindow)
     {
         return nullptr;
     }
 
-    FWindow* Window = new FWindow(PlatformApplication.Get(), PlatformWindow, Definition);
+    FWindow* Window = new FWindow(
+        PlatformApplication.Get(),
+        PlatformWindow,
+        Definition);
+
     Windows.Add(Window);
 
     TELOS_LOG(
         LogCore,
         Info,
-        "[Application] Opened window '{}' ({}x{}).",
+        "[Application] Created window '{}' ({}x{}).",
         Definition.Title.CStr(),
         Definition.Width,
-        Definition.Height
-    );
+        Definition.Height);
 
     return Window;
 }
@@ -82,20 +118,34 @@ void FApplication::DestroyWindow(FWindow* Window)
         return;
     }
 
-    // Remove first: it makes the window unreachable from Present()/PumpEvents() while its
-    // destructor tears the OS object down, and it is also how a foreign pointer is caught
-    // before it can be deleted.
     if (!Windows.Remove(Window))
     {
         TELOS_LOG(
             LogCore,
             Warning,
-            "[Application] DestroyWindow() was given a window this application does not own; ignoring it."
-        );
+            "[Application] Attempted to destroy a window not owned by this application.");
         return;
     }
 
     delete Window;
+}
+
+FWindow* FApplication::FindWindow(FWindowId Id) const
+{
+    if (Id == InvalidWindowId)
+    {
+        return nullptr;
+    }
+
+    for (FWindow* Window : Windows)
+    {
+        if (Window && Window->GetId() == Id)
+        {
+            return Window;
+        }
+    }
+
+    return nullptr;
 }
 
 void FApplication::PumpEvents()
@@ -107,30 +157,93 @@ void FApplication::PumpEvents()
 
     PlatformApplication->PumpMessages(PendingEvents);
 
-    // Single-window exit policy: closing a window ends the process. Multi-window support will
-    // replace this with a per-window decision, which is why the policy lives here and not in
-    // the backend.
-    for (FWindow* Window : Windows)
+    for (const FApplicationEvent& Event : PendingEvents)
     {
-        if (Window->ShouldClose())
+        if (Event.Type == EApplicationEventType::QuitRequested)
         {
             bExitRequested = true;
-            break;
+            return;
+        }
+
+        if (bAutoExitOnWindowClose &&
+            Event.Type == EApplicationEventType::WindowCloseRequested)
+        {
+            bExitRequested = true;
+            return;
+        }
+    }
+
+    if (bAutoExitOnWindowClose)
+    {
+        for (const FWindow* Window : Windows)
+        {
+            if (Window && Window->ShouldClose())
+            {
+                bExitRequested = true;
+                return;
+            }
         }
     }
 }
 
+void FApplication::DrainEvents(TArray<FApplicationEvent>& Out)
+{
+    for (FApplicationEvent& Event : PendingEvents)
+    {
+        Out.Add(eastl::move(Event));
+    }
+
+    PendingEvents.Empty();
+}
+
+void FApplication::InjectEvent(const FApplicationEvent& Event)
+{
+    PendingEvents.Add(Event);
+
+    if (Event.Type == EApplicationEventType::QuitRequested)
+    {
+        bExitRequested = true;
+    }
+    else if (Event.Type == EApplicationEventType::WindowCloseRequested &&
+             bAutoExitOnWindowClose)
+    {
+        bExitRequested = true;
+    }
+}
+
+FString FApplication::GetClipboardText()
+{
+    return PlatformApplication.IsValid()
+        ? PlatformApplication->GetClipboardText()
+        : FString();
+}
+
+void FApplication::SetClipboardText(const FString& Text)
+{
+    if (PlatformApplication.IsValid())
+    {
+        PlatformApplication->SetClipboardText(Text.CStr());
+    }
+}
+
+void FApplication::SetCursor(ECursorType Cursor)
+{
+    if (PlatformApplication.IsValid())
+    {
+        PlatformApplication->SetCursor(Cursor);
+    }
+}
 
 void FApplication::Shutdown()
 {
-    // Windows first: the backend must not terminate the platform while they exist. Deleting
-    // through the array (rather than through DestroyWindow()) avoids mutating it mid-loop;
-    // each window's destructor still asks the backend to destroy its OS object.
+    // Destroy windows before shutting down the backend.
     for (FWindow* Window : Windows)
     {
         delete Window;
     }
+
     Windows.Empty();
+    PendingEvents.Empty();
 
     if (PlatformApplication.IsValid())
     {
