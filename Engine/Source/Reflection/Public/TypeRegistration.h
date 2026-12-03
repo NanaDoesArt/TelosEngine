@@ -250,10 +250,32 @@ FPropertyInfo MakeProperty(const char* PropertyName)
     if constexpr (TArrayTraits::bIsArray)
     {
         using TElement = typename TArrayTraits::ElementType;
-        static_assert(!PropertyAccessorDetail::TArrayTraits<TElement>::bIsArray, "Nested TArray properties are not supported yet.");
+        static_assert(!PropertyAccessorDetail::TArrayTraits<TElement>::bIsArray &&
+                      !PropertyAccessorDetail::TMapTraits<TElement>::bIsMap,
+            "Nested reflected containers are not supported yet.");
         static_assert(!std::is_array_v<TElement> && !std::is_pointer_v<TElement> && !std::is_reference_v<TElement> && !std::is_const_v<TElement> && !std::is_volatile_v<TElement>,
             "TArray elements must be ordinary reflected value types.");
         Property.Array = PropertyAccessorDetail::TArrayOperations<TElement>::Make();
+    }
+
+    using TMapTraits = PropertyAccessorDetail::TMapTraits<TValueType>;
+    if constexpr (TMapTraits::bIsMap)
+    {
+        using TKey = typename TMapTraits::KeyType;
+        using TValue = typename TMapTraits::ValueType;
+        static_assert(!PropertyAccessorDetail::TMapTraits<TKey>::bIsMap &&
+                      !PropertyAccessorDetail::TMapTraits<TValue>::bIsMap &&
+                      !PropertyAccessorDetail::TArrayTraits<TKey>::bIsArray &&
+                      !PropertyAccessorDetail::TArrayTraits<TValue>::bIsArray,
+            "Nested reflected containers are not supported yet.");
+        static_assert(!std::is_pointer_v<TKey> && !std::is_reference_v<TKey> &&
+                      !std::is_const_v<TKey> && !std::is_volatile_v<TKey> &&
+                      !std::is_pointer_v<TValue> && !std::is_reference_v<TValue> &&
+                      !std::is_const_v<TValue> && !std::is_volatile_v<TValue>,
+            "TMap keys and values must be ordinary value types.");
+        static_assert(std::is_default_constructible_v<TKey> && std::is_default_constructible_v<TValue>,
+            "TMap keys and values must be default constructible for reflected loading.");
+        Property.Map = PropertyAccessorDetail::TMapOperations<TKey, TValue>::Make();
     }
 
     if constexpr (!TProperty::bIsReadOnly)

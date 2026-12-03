@@ -79,6 +79,11 @@ namespace ReflectionTest
         uint32_t Seed = 0;
     };
 
+    struct FMapOnly
+    {
+        TMap<int32_t, int32_t> Values;
+    };
+
     struct FSerializableRoot
     {
         FSerializableNested Nested;
@@ -91,6 +96,8 @@ namespace ReflectionTest
         TArray<FSerializableNested> History;
         TArray<ESignedOffset> Offsets;
         TArray<uint8_t> EmptyValues;
+        TMap<FString, int32_t> Scores;
+        TMap<int32_t, FSerializableNested> Records;
     };
 
     struct FEmpty
@@ -121,6 +128,7 @@ namespace ReflectionTest
     {
         FVisitable Child;
         TArray<FVisitable> Children;
+        TMap<int32_t, FVisitable> NamedChildren;
     };
     // ==========================================================================
     // Atomic-teardown fixture: two types in one module, one of them referred to from
@@ -609,6 +617,13 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     );
 
     RREFLECT_TYPE_WITH_PROPERTIES(
+        ReflectionTest::FMapOnly,
+        "Tests_Tests",
+        ETypeKind::Struct,
+        RREFLECT_PROPERTY(ReflectionTest::FMapOnly, Values, "Values")
+    );
+
+    RREFLECT_TYPE_WITH_PROPERTIES(
         ReflectionTest::FSerializableRoot,
         "Tests_Tests",
         ETypeKind::Struct,
@@ -621,7 +636,9 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Values, "Values"),
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, History, "History"),
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Offsets, "Offsets"),
-        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, EmptyValues, "EmptyValues")
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, EmptyValues, "EmptyValues"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Scores, "Scores"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Records, "Records")
     );
 
     {
@@ -630,6 +647,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(RootType->FindProperty("Values")->Array.ElementType == Registry.FindType<int32_t>());
         REFLECT_CHECK(RootType->FindProperty("History")->Array.ElementType == Registry.FindType<FSerializableNested>());
         REFLECT_CHECK(RootType->FindProperty("Offsets")->Array.ElementType == Registry.FindType<ESignedOffset>());
+        REFLECT_CHECK(RootType->FindProperty("Scores")->Map.KeyType == Registry.FindType<FString>());
+        REFLECT_CHECK(RootType->FindProperty("Scores")->Map.ValueType == Registry.FindType<int32_t>());
+        REFLECT_CHECK(RootType->FindProperty("Records")->Map.KeyType == Registry.FindType<int32_t>());
+        REFLECT_CHECK(RootType->FindProperty("Records")->Map.ValueType == Registry.FindType<FSerializableNested>());
+        REFLECT_CHECK(ReflectionInspection::Describe(*RootType).Contains("map<"));
     }
     {
         FSerializableRoot Source;
@@ -651,6 +673,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         SecondHistory.Seed = 0xFEDCBA98u;
         Source.Offsets.Add(ESignedOffset::Negative);
         Source.Offsets.Add(static_cast<ESignedOffset>(-1234));
+        Source.Scores.Add(FString("combat"), 12);
+        Source.Scores.Add(FString("exploration"), 37);
+        Source.Scores.Add(FString("quests"), 5);
+        Source.Records.Add(7, FirstHistory);
+        Source.Records.Add(42, SecondHistory);
 
         TArray<uint8_t> Bytes;
         {
@@ -671,6 +698,8 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Restored.History.Emplace().Seed = 999;
         Restored.Offsets.Add(ESignedOffset::Positive);
         Restored.EmptyValues.Add(77);
+        Restored.Scores.Add(FString("stale"), 999);
+        Restored.Records.Add(-1, FSerializableNested{});
 
         {
             FMemoryReader Reader(Bytes);
@@ -694,6 +723,17 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Restored.Offsets[0] == ESignedOffset::Negative);
         REFLECT_CHECK(static_cast<int16_t>(Restored.Offsets[1]) == -1234);
         REFLECT_CHECK(Restored.EmptyValues.IsEmpty());
+        REFLECT_CHECK(Restored.Scores.Num() == 3);
+        REFLECT_CHECK(Restored.Scores.Find(FString("combat")) && *Restored.Scores.Find(FString("combat")) == 12);
+        REFLECT_CHECK(Restored.Scores.Find(FString("exploration")) && *Restored.Scores.Find(FString("exploration")) == 37);
+        REFLECT_CHECK(Restored.Scores.Find(FString("quests")) && *Restored.Scores.Find(FString("quests")) == 5);
+        REFLECT_CHECK(!Restored.Scores.Contains(FString("stale")));
+        REFLECT_CHECK(Restored.Records.Num() == 2);
+        const FSerializableNested* RestoredRecordA = Restored.Records.Find(7);
+        const FSerializableNested* RestoredRecordB = Restored.Records.Find(42);
+        REFLECT_CHECK(RestoredRecordA && RestoredRecordA->Exposure == 0.125f && RestoredRecordA->Seed == 0x12345678u);
+        REFLECT_CHECK(RestoredRecordB && RestoredRecordB->Exposure == 9.5f && RestoredRecordB->Seed == 0xFEDCBA98u);
+        REFLECT_CHECK(!Restored.Records.Contains(-1));
 
         // Reject excessive element counts before changing the destination array.
         {
@@ -704,6 +744,59 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
             REFLECT_CHECK(!SerializeReflected(Reader, Limited));
             REFLECT_CHECK(Reader.IsError());
             REFLECT_CHECK(Limited.Values.Num() == 1 && Limited.Values[0] == 111);
+        }
+
+        // Map count limits are checked before the destination map is cleared.
+        {
+            FMapOnly MapSource;
+            MapSource.Values.Add(1, 10);
+            MapSource.Values.Add(2, 20);
+            MapSource.Values.Add(3, 30);
+            TArray<uint8_t> MapBytes;
+            FMemoryWriter MapWriter(MapBytes);
+            REFLECT_CHECK(SerializeReflected(MapWriter, MapSource));
+
+            FMapOnly MapDestination;
+            MapDestination.Values.Add(99, 999);
+            FMemoryReader LimitedMapReader(MapBytes);
+            LimitedMapReader.SetMaxContainerElements(2);
+            REFLECT_CHECK(!SerializeReflected(LimitedMapReader, MapDestination));
+            REFLECT_CHECK(LimitedMapReader.IsError());
+            REFLECT_CHECK(MapDestination.Values.Num() == 1);
+            REFLECT_CHECK(MapDestination.Values.Find(99) && *MapDestination.Values.Find(99) == 999);
+        }
+
+        // An empty map replaces a destination that already contains entries.
+        {
+            FMapOnly EmptyMapSource;
+            TArray<uint8_t> EmptyMapBytes;
+            FMemoryWriter EmptyMapWriter(EmptyMapBytes);
+            REFLECT_CHECK(SerializeReflected(EmptyMapWriter, EmptyMapSource));
+            FMapOnly EmptyMapDestination;
+            EmptyMapDestination.Values.Add(5, 50);
+            FMemoryReader EmptyMapReader(EmptyMapBytes);
+            REFLECT_CHECK(SerializeReflected(EmptyMapReader, EmptyMapDestination));
+            REFLECT_CHECK(EmptyMapDestination.Values.IsEmpty());
+        }
+
+        // Duplicate keys in a malformed archive are rejected rather than overwritten.
+        {
+            TArray<uint8_t> DuplicateKeyBytes;
+            FMemoryWriter DuplicateWriter(DuplicateKeyBytes);
+            uint32_t EntryCount = 2;
+            int32_t KeyA = 7, ValueA = 70, KeyB = 7, ValueB = 700;
+            DuplicateWriter << EntryCount;
+            DuplicateWriter << KeyA;
+            DuplicateWriter << ValueA;
+            DuplicateWriter << KeyB;
+            DuplicateWriter << ValueB;
+
+            FMapOnly DuplicateDestination;
+            FMemoryReader DuplicateReader(DuplicateKeyBytes);
+            REFLECT_CHECK(!SerializeReflected(DuplicateReader, DuplicateDestination));
+            REFLECT_CHECK(DuplicateReader.IsError());
+            REFLECT_CHECK(DuplicateDestination.Values.Num() == 1);
+            REFLECT_CHECK(DuplicateDestination.Values.Find(7) && *DuplicateDestination.Values.Find(7) == 70);
         }
 
         EUnsignedQuality StandaloneSource = static_cast<EUnsignedQuality>(211);
@@ -776,6 +869,7 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         VisitableTreeInfo.Operations = TTypeOperationsFor<FVisitableTree>::Make();
         VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::Child>("Child"));
         VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::Children>("Children"));
+        VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::NamedChildren>("NamedChildren"));
         REFLECT_CHECK(Registry.RegisterType(VisitableTreeInfo) == ETypeRegistrationResult::Registered);
 
         FEngineObjectRef EngineRef;
@@ -790,9 +884,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Tree.Child = FVisitable{};
         Tree.Children.Emplace();
         Tree.Children.Emplace();
+        Tree.NamedChildren.Add(10, FVisitable{});
+        Tree.NamedChildren.Add(20, FVisitable{});
         Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitableTree>(), &Tree, &CountEngineReference);
-        REFLECT_CHECK(Visited == 3);
-        REFLECT_CHECK(GVisitorCalls == 3);
+        REFLECT_CHECK(Visited == 5);
+        REFLECT_CHECK(GVisitorCalls == 5);
         GVisitorCalls = 0;
 
         // A null visitor still counts references; it just cannot observe them.
@@ -834,11 +930,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(EmptyText.Contains("ETypeKind::Class"));
     }
 
-    // Ten types stay registered under Tests_Tests for the module teardown pass to
+    // Eleven types stay registered under Tests_Tests for the module teardown pass to
     // remove: FPlayerData, three enum fixtures, FSerializableNested, FSerializableRoot,
-    // FEmpty, FEngineObjectRef, FVisitable and FVisitableTree.
+    // FMapOnly, FEmpty, FEngineObjectRef, FVisitable and FVisitableTree.
     REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
-    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 10);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 11);
 }
 
 #undef REFLECT_CHECK

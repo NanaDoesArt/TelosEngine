@@ -179,6 +179,123 @@ namespace
         return !Archive.IsError();
     }
 
+    bool IsSupportedMapValueType(const FTypeInfo& Type)
+    {
+        if (Type.Kind == ETypeKind::Class)
+            return false;
+        if (Type.Kind == ETypeKind::Primitive)
+            return IsSupportedPrimitiveType(Type);
+        if (Type.Kind == ETypeKind::Enum)
+            return Type.EnumUnderlyingTypeName != nullptr;
+        return Type.Kind == ETypeKind::Struct;
+    }
+
+    struct FMapSaveContext
+    {
+        FArchive* Archive;
+        const FTypeInfo* KeyType;
+        const FTypeInfo* ValueType;
+        uint32_t SerializedCount = 0;
+    };
+
+    void SerializeMapEntry(const void* Key, const void* Value, void* RawContext)
+    {
+        auto& Context = *static_cast<FMapSaveContext*>(RawContext);
+        if (Context.Archive->IsError())
+            return;
+        if (!Key || !Value ||
+            !SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType) ||
+            !SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType))
+        {
+            Context.Archive->SetError();
+            return;
+        }
+        ++Context.SerializedCount;
+    }
+
+    bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map)
+    {
+        if (!Value || !Map.IsMap() || !Map.KeyType || !Map.ValueType ||
+            !Map.Num || !Map.ForEach || !Map.Clear || !Map.Contains ||
+            !Map.FindOrAdd || !Map.CreateKey || !Map.DestroyKey ||
+            !IsSupportedMapValueType(*Map.KeyType) ||
+            !IsSupportedMapValueType(*Map.ValueType))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        uint32_t Count = 0;
+        if (Archive.IsSaving())
+        {
+            const int32_t Num = Map.Num(Value);
+            if (Num < 0 || static_cast<uint64_t>(Num) > Archive.GetMaxContainerElements())
+            {
+                Archive.SetError();
+                return false;
+            }
+            Count = static_cast<uint32_t>(Num);
+        }
+
+        Archive << Count;
+        if (Archive.IsError())
+            return false;
+
+        if (Archive.IsSaving())
+        {
+            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, 0 };
+            Map.ForEach(Value, &SerializeMapEntry, &Context);
+            if (!Archive.IsError() && Context.SerializedCount != Count)
+                Archive.SetError();
+            return !Archive.IsError();
+        }
+
+        if (static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements() ||
+            Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        // The destination is replaced only after the count has passed its safety bound.
+        Map.Clear(Value);
+        for (uint32_t Index = 0; Index < Count; ++Index)
+        {
+            void* Key = Map.CreateKey();
+            if (!Key)
+            {
+                Archive.SetError();
+                return false;
+            }
+
+            const bool bKeyDecoded = SerializeValue(Archive, Key, *Map.KeyType);
+            if (!bKeyDecoded)
+            {
+                Map.DestroyKey(Key);
+                return false;
+            }
+
+            if (Map.Contains(Value, Key))
+            {
+                // Duplicate serialized keys are malformed; silently overwriting would
+                // make the decoded result depend on the order of the archive entries.
+                Map.DestroyKey(Key);
+                Archive.SetError();
+                return false;
+            }
+
+            void* MappedValue = Map.FindOrAdd(Value, Key);
+            Map.DestroyKey(Key);
+            if (!MappedValue || !SerializeValue(Archive, MappedValue, *Map.ValueType))
+            {
+                Archive.SetError();
+                return false;
+            }
+        }
+
+        return !Archive.IsError();
+    }
+
     bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
         if (!Value || Type.Kind != ETypeKind::Struct)
@@ -227,6 +344,12 @@ namespace
             if (Property.Array.IsArray())
             {
                 if (!SerializeArray(Archive, MemberValue, Property.Array))
+                    return false;
+                continue;
+            }
+            if (Property.Map.IsMap())
+            {
+                if (!SerializeMap(Archive, MemberValue, Property.Map))
                     return false;
                 continue;
             }

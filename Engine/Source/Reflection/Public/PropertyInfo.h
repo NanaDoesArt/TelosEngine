@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Containers/String.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Templates/TypeName.h"
 #include <type_traits>
 
@@ -21,8 +22,87 @@ struct FArrayPropertyInfo
     bool IsArray() const { return ElementTypeName != nullptr; }
 };
 
+
+// Type-erased operations for a reflected TMap<TKey, TValue> property.
+struct FMapPropertyInfo
+{
+    const char* KeyTypeName = nullptr;
+    const char* ValueTypeName = nullptr;
+    const FTypeInfo* KeyType = nullptr;
+    const FTypeInfo* ValueType = nullptr;
+
+    using FEntryVisitor = void (*)(const void*, const void*, void*);
+    int32_t (*Num)(const void*) = nullptr;
+    void (*ForEach)(const void*, FEntryVisitor, void*) = nullptr;
+    void (*Clear)(void*) = nullptr;
+    bool (*Contains)(const void*, const void*) = nullptr;
+    void* (*FindOrAdd)(void*, const void*) = nullptr;
+    void* (*CreateKey)() = nullptr;
+    void (*DestroyKey)(void*) = nullptr;
+
+    bool IsMap() const { return KeyTypeName != nullptr || ValueTypeName != nullptr; }
+};
+
 namespace PropertyAccessorDetail
 {
+    template <typename T> struct TMapTraits { static constexpr bool bIsMap = false; };
+    template <typename K, typename V> struct TMapTraits<TMap<K, V>>
+    {
+        static constexpr bool bIsMap = true;
+        using KeyType = K;
+        using ValueType = V;
+    };
+
+    template <typename K, typename V>
+    struct TMapOperations
+    {
+        static int32_t Num(const void* Value)
+        {
+            return static_cast<const TMap<K, V>*>(Value)->Num();
+        }
+        static void ForEach(const void* Value, FMapPropertyInfo::FEntryVisitor Visitor, void* Context)
+        {
+            if (!Visitor) return;
+            for (const auto& Pair : *static_cast<const TMap<K, V>*>(Value))
+                Visitor(&Pair.first, &Pair.second, Context);
+        }
+        static void Clear(void* Value)
+        {
+            static_cast<TMap<K, V>*>(Value)->Empty();
+        }
+        static bool Contains(const void* Value, const void* Key)
+        {
+            return Value && Key && static_cast<const TMap<K, V>*>(Value)->Contains(*static_cast<const K*>(Key));
+        }
+        static void* FindOrAdd(void* Value, const void* Key)
+        {
+            return Value && Key ? &static_cast<TMap<K, V>*>(Value)->FindOrAdd(*static_cast<const K*>(Key)) : nullptr;
+        }
+        static void* CreateKey()
+        {
+            if constexpr (std::is_default_constructible_v<K>) return new K();
+            return nullptr;
+        }
+        static void DestroyKey(void* Key)
+        {
+            delete static_cast<K*>(Key);
+        }
+        static FMapPropertyInfo Make()
+        {
+            FMapPropertyInfo Info;
+            Info.KeyTypeName = QualifiedTypeName<K>();
+            Info.ValueTypeName = QualifiedTypeName<V>();
+            Info.Num = &Num;
+            Info.ForEach = &ForEach;
+            Info.Clear = &Clear;
+            Info.Contains = &Contains;
+            Info.FindOrAdd = &FindOrAdd;
+            Info.CreateKey = &CreateKey;
+            Info.DestroyKey = &DestroyKey;
+            return Info;
+        }
+    };
+
     template <typename T> struct TArrayTraits { static constexpr bool bIsArray = false; };
     template <typename T> struct TArrayTraits<TArray<T>>
     {
@@ -153,6 +233,9 @@ struct FPropertyInfo
     // Present for TArray<T> members. TypeName still identifies the declared container;
     // ElementTypeName/ElementType identify the value stored in each slot.
     FArrayPropertyInfo Array;
+
+    // Present for TMap<TKey, TValue> members.
+    FMapPropertyInfo Map;
 
     // What the member's value names, if anything. None for an ordinary value member.
     EPropertyReference Reference = EPropertyReference::None;

@@ -131,6 +131,18 @@ namespace ReflectionInspection
                     ? Property.Array.ElementType->Name.CStr()
                     : (Property.Array.ElementTypeName ? Property.Array.ElementTypeName : "<unresolved>"));
             }
+            else if (Property.Map.IsMap())
+            {
+                Text.Append("map<");
+                Text.Append(Property.Map.KeyType
+                    ? Property.Map.KeyType->Name.CStr()
+                    : (Property.Map.KeyTypeName ? Property.Map.KeyTypeName : "<unresolved>"));
+                Text.Append(", ");
+                Text.Append(Property.Map.ValueType
+                    ? Property.Map.ValueType->Name.CStr()
+                    : (Property.Map.ValueTypeName ? Property.Map.ValueTypeName : "<unresolved>"));
+                Text.Append(">");
+            }
             else
             {
                 Text.Append("type ");

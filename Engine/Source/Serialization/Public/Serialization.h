@@ -106,11 +106,13 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
 }
 
 // Serializes an ordinary reflected struct by visiting its registered properties, or
-// an enum using its registered C++ underlying integer type. TArray<T> properties are
-// encoded as a uint32 element count followed by each element. The archive's
-// MaxContainerElements limit bounds allocation during loading. ETypeKind::Class
-// (engine-managed objects), engine-object references, unresolved properties, and
-// unsupported primitive types fail. A failed array load may leave a decoded prefix.
+// an enum using its registered C++ underlying integer type. TArray<T> and TMap<K, V>
+// properties are encoded with a uint32 element count followed by their contents.
+// TMap iteration order is unspecified, so its byte representation is not canonical.
+// Duplicate keys in an input archive are rejected. MaxContainerElements bounds both
+// containers during loading. ETypeKind::Class (engine-managed objects), engine-object
+// references, unresolved properties, and unsupported primitive types fail. Failed
+// container loads may leave a decoded prefix.
 Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type);
 
 template <typename T>
