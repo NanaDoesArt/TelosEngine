@@ -8,6 +8,7 @@
 #include "Surface.h"
 #include "Core.h"
 #include "Modules/ModuleInterface.h"
+#include "Application/SurfaceApplication.h"
 
 class FSurfaceModule : public IModuleInterface
 {
@@ -20,6 +21,7 @@ public:
 
     void ShutdownModule() override
     {
+        FSurfaceApplication::Destroy();
         TELOS_LOG(LogCore, Info, "[Engine_Surface] Module shutting down!");
     }
 };

@@ -2,6 +2,7 @@
 #include <EASTL/shared_ptr.h>
 #include <EASTL/weak_ptr.h>
 #include <EASTL/unique_ptr.h>
+#include <cassert>
 #include <cstdint>
 #include <type_traits>
 
@@ -9,6 +10,9 @@ class Object;
 
 template <typename T>
 class TWeakPtr;
+
+template <typename T>
+class TSharedRef;
 
 template <typename T>
 class TSharedPtr
@@ -53,10 +57,58 @@ private:
     template <typename U>
     friend class TWeakPtr;
 
+    template <typename U>
+    friend class TSharedRef;
+
     template <typename U, typename... Args>
     friend TSharedPtr<U> MakeShared(Args&&... args);
 
     eastl::shared_ptr<T> Ptr;
+};
+
+// A non-null shared handle. Unlike TSharedPtr, it cannot be default-constructed or reset.
+// Use TSharedPtr when an empty state is meaningful.
+template <typename T>
+class TSharedRef
+{
+public:
+    TSharedRef() = delete;
+
+    explicit TSharedRef(const TSharedPtr<T>& InPtr)
+        : Ptr(InPtr)
+    {
+        assert(Ptr.IsValid() && "TSharedRef cannot wrap an empty TSharedPtr.");
+    }
+
+    TSharedRef(const TSharedRef&) = default;
+    TSharedRef& operator=(const TSharedRef&) = default;
+    // A shared reference remains non-null even when the source is an rvalue. Moving it
+    // therefore behaves like copying the shared ownership handle.
+    TSharedRef(TSharedRef&& Other) noexcept : Ptr(Other.Ptr) {}
+    TSharedRef& operator=(TSharedRef&& Other) noexcept
+    {
+        Ptr = Other.Ptr;
+        return *this;
+    }
+
+    template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived*, T*>>>
+    TSharedRef(const TSharedRef<Derived>& Other)
+        : Ptr(Other.Ptr)
+    {
+    }
+
+    T* Get() const { return Ptr.Get(); }
+    T* operator->() const { return Ptr.Get(); }
+    T& operator*() const { return *Ptr; }
+
+    TSharedPtr<T> ToSharedPtr() const { return Ptr; }
+    int32_t GetSharedReferenceCount() const { return Ptr.GetSharedReferenceCount(); }
+
+private:
+    template <typename U>
+    friend class TSharedRef;
+
+    TSharedPtr<T> Ptr;
 };
 
 template <typename T>
@@ -128,6 +180,12 @@ TSharedPtr<T> MakeShared(Args&&... args)
 {
     static_assert(!std::is_base_of_v<Object, T>, "RObject subclasses cannot use MakeShared! Use NewObject<T>(Outer) instead.");
     return TSharedPtr<T>(eastl::make_shared<T>(eastl::forward<Args>(args)...));
+}
+
+template <typename T, typename... Args>
+TSharedRef<T> MakeSharedRef(Args&&... args)
+{
+    return TSharedRef<T>(MakeShared<T>(eastl::forward<Args>(args)...));
 }
 
 template <typename T, typename... Args>

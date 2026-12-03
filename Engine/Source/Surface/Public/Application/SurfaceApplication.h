@@ -1,32 +1,42 @@
-﻿#pragma once
+#pragma once
+
+#include "SurfaceAPI.h"
+#include "Application/ApplicationEvent.h"
+#include "Containers/Array.h"
+#include "Templates/SmartPointer.h"
 #include "Window/SurfaceWindow.h"
 
-class FSurfaceApplication
+class Surface_API FSurfaceApplication
 {
 public:
     static void Create();
     static void Destroy();
+    static FSurfaceApplication& Get();
 
-    static FSurfaceApplication* Get();
+    FSurfaceApplication(const FSurfaceApplication&) = delete;
+    FSurfaceApplication& operator=(const FSurfaceApplication&) = delete;
+    FSurfaceApplication(FSurfaceApplication&&) = delete;
+    FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-public:
     void Initialize();
     void Shutdown();
-    
     void Tick();
 
-    void AddWindow(TSharedPtr<FWindow> Window);
+    bool AddWindow(const TSharedRef<SurfaceWindow>& Window, bool bShowImmediately = true);
+    bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);
 
-    void DestroyWindow(TSharedPtr<FWindow> Window);
+    SurfaceWindow* FindWindow(FWindowId Id) const;
+    const TArray<TSharedPtr<SurfaceWindow>>& GetWindows() const { return Windows; }
+    void DrainEvents(TArray<FApplicationEvent>& OutEvents);
 
     bool IsInitialized() const { return bInitialized; }
 
 private:
     FSurfaceApplication() = default;
-    ~FSurfaceApplication() = default;
+    ~FSurfaceApplication();
 
-private:
+    TArray<TSharedPtr<SurfaceWindow>> Windows;
+    TArray<FApplicationEvent> PendingEvents;
     bool bInitialized = false;
-
-    // Window management
+    bool bPreviousAutoExitOnWindowClose = true;
 };
