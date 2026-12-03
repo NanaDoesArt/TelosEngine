@@ -10,6 +10,36 @@
 #include <type_traits>
 #include <utility>
 
+inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value) const
+{
+    if (!Value.bConstructed) return true;
+    if (!ReturnTypeName) return false;
+
+    // Resolve by the stable name first. Never dereference a caller-supplied ReturnType
+    // pointer until the registry has independently established the matching descriptor.
+    const FTypeInfo* ResolvedType = FReflectionRegistry::Get().FindType(ReturnTypeName);
+    if (!ResolvedType || (ReturnType && ReturnType != ResolvedType))
+    {
+        return false;
+    }
+    return DestroyReturnValue(Value, *ResolvedType);
+}
+
+inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value, const FTypeInfo& ValueType) const
+{
+    if (!Value.bConstructed) return true;
+    if (bReturnsVoid || bReturnsPointer || bReturnsReference || !Value.Data ||
+        (ReturnType && ReturnType != &ValueType) ||
+        (ReturnTypeName && std::strcmp(ReturnTypeName, ValueType.Name.CStr()) != 0) ||
+        !ValueType.Operations.Destruct)
+    {
+        return false;
+    }
+    ValueType.Operations.Destruct(Value.Data);
+    Value.bConstructed = false;
+    return true;
+}
+
 // ==============================================================================
 // Building and invoking reflected member functions
 //
@@ -58,7 +88,8 @@ namespace FunctionReflectionDetail
     // 'const T&' -> T, 'const T*' -> T, 'T&&' -> T. Top-level cv is removed; the
     // pointee/referent constness is recorded separately in a flag.
     template <typename T>
-    using TValueTypeOf = std::remove_cv_t<std::remove_pointer_t<std::remove_reference_t<T>>>;
+    using TValueTypeOf = std::remove_cv_t<
+        std::remove_pointer_t<std::remove_cv_t<std::remove_reference_t<T>>>>;
 
     template <typename T>
     constexpr bool IsDescribableValueType()
@@ -75,8 +106,11 @@ namespace FunctionReflectionDetail
         FParameterInfo Info;
         Info.bIsReference = std::is_reference_v<TParam>;
         Info.bIsRValueReference = std::is_rvalue_reference_v<TParam>;
-        Info.bIsPointer = std::is_pointer_v<TNoReference>;
-        Info.bIsConst = std::is_const_v<std::remove_pointer_t<TNoReference>>;
+        Info.bIsPointer = std::is_pointer_v<std::remove_cv_t<TNoReference>>;
+        Info.bIsPointerConst = Info.bIsPointer && std::is_const_v<TNoReference>;
+        Info.bIsConst = Info.bIsPointer
+            ? std::is_const_v<std::remove_pointer_t<std::remove_cv_t<TNoReference>>>
+            : std::is_const_v<TNoReference>;
 
         if constexpr (IsDescribableValueType<TValue>())
         {
@@ -109,10 +143,25 @@ namespace FunctionReflectionDetail
         {
             return false;
         }
+        else if constexpr (std::is_lvalue_reference_v<TParam> &&
+                           std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            using TPointee = std::remove_pointer_t<std::remove_cv_t<TNoReference>>;
+            if constexpr (std::is_void_v<TPointee>)
+            {
+                return true;
+            }
+            else
+            {
+                return std::is_object_v<std::remove_cv_t<TPointee>> &&
+                    !std::is_array_v<std::remove_cv_t<TPointee>> &&
+                    !std::is_function_v<TPointee>;
+            }
+        }
         else if constexpr (std::is_lvalue_reference_v<TParam>)
         {
             using TValue = std::remove_cv_t<TNoReference>;
-            return std::is_object_v<TValue> && !std::is_array_v<TValue>;
+            return std::is_object_v<TValue> && !std::is_array_v<TValue> && !std::is_function_v<TValue>;
         }
         else if constexpr (std::is_pointer_v<TNoReference>)
         {
@@ -208,10 +257,27 @@ namespace FunctionReflectionDetail
         {
             return "rvalue-reference parameter";
         }
+        else if constexpr (std::is_lvalue_reference_v<TParam> &&
+                           std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            using TPointee = std::remove_pointer_t<std::remove_cv_t<TNoReference>>;
+            if constexpr (std::is_void_v<TPointee>)
+            {
+                return nullptr;
+            }
+            else
+            {
+                return (std::is_object_v<std::remove_cv_t<TPointee>> &&
+                        !std::is_array_v<std::remove_cv_t<TPointee>> &&
+                        !std::is_function_v<TPointee>)
+                    ? nullptr
+                    : "unsupported pointer-reference parameter";
+            }
+        }
         else if constexpr (std::is_lvalue_reference_v<TParam>)
         {
             using TValue = std::remove_cv_t<TNoReference>;
-            return (std::is_object_v<TValue> && !std::is_array_v<TValue>)
+            return (std::is_object_v<TValue> && !std::is_array_v<TValue> && !std::is_function_v<TValue>)
                 ? nullptr
                 : "unsupported reference parameter";
         }
@@ -368,7 +434,31 @@ namespace FunctionReflectionDetail
         // The shape is as important as the type: an FObject value and an FObject* share the
         // FObject type, but only one of them is pointer storage. Check the representation
         // before GetArgument() reads through Data.
-        if constexpr (std::is_pointer_v<TNoReference>)
+        if constexpr (std::is_lvalue_reference_v<TParam> &&
+                      std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            // A pointer reference aliases the caller's pointer object. Its storage shape is
+            // still Pointer, but pointee constness must match exactly: T*& cannot bind to
+            // const T*& because doing so could write a const pointer into a mutable pointer.
+            if (Argument.Kind != EArgumentKind::Pointer)
+            {
+                return false;
+            }
+
+            using TPointer = TNoReference;
+            using TPointee = std::remove_pointer_t<std::remove_cv_t<TPointer>>;
+            if (Argument.bIsConst != std::is_const_v<TPointee>)
+            {
+                return false;
+            }
+            // Adding top-level const is safe; removing it is not.
+            if constexpr (!std::is_const_v<TPointer>)
+            {
+                if (Argument.bIsPointerConst) return false;
+            }
+            return true;
+        }
+        else if constexpr (std::is_pointer_v<std::remove_cv_t<TNoReference>>)
         {
             if (Argument.Kind != EArgumentKind::Pointer)
             {
@@ -426,7 +516,13 @@ namespace FunctionReflectionDetail
     {
         using TNoReference = std::remove_reference_t<TParam>;
 
-        if constexpr (std::is_lvalue_reference_v<TParam>)
+        if constexpr (std::is_lvalue_reference_v<TParam> &&
+                      std::is_pointer_v<std::remove_cv_t<TNoReference>>)
+        {
+            // Preserve top-level pointer constness for T* const&.
+            return *static_cast<TNoReference*>(const_cast<void*>(Argument.Data));
+        }
+        else if constexpr (std::is_lvalue_reference_v<TParam>)
         {
             using TValue = std::remove_reference_t<TParam>;
             if constexpr (std::is_const_v<TValue>)
@@ -715,11 +811,12 @@ FFunctionInfo MakeOwnedOverloadFunction(
 //     RObject* Target = ...;
 //     Args.Add(MakeArgument(Target));          // RObject* / const RObject* parameters
 //
-// For a pointer parameter the argument points at the pointer variable, Kind is Pointer, and
-// Type is the pointee type. For an object it points at the object, Kind is Reference, and
-// bIsConst records whether the caller's object is const. Type is null when the value type is
-// not registered; Invoke refuses such an argument. A temporary is rejected at compile time
-// because the argument storage must outlive the call.
+// For a pointer or pointer-reference parameter the argument points at the pointer variable,
+// Kind is Pointer, and Type is the pointee type. For an object it points at the object, Kind
+// is Reference, and bIsConst records whether the caller's object is const. Pointer arguments
+// also record top-level pointer constness for reference binding. Type is null when the value
+// type is not registered; Invoke refuses such an argument. Temporaries are rejected because
+// the argument storage must outlive the call.
 template <typename T>
 FArgument MakeArgument(T&& Value)
 {
@@ -738,6 +835,7 @@ FArgument MakeArgument(T&& Value)
     {
         Argument.Kind = EArgumentKind::Pointer;
         Argument.bIsConst = std::is_const_v<std::remove_pointer_t<TPlain>>;
+        Argument.bIsPointerConst = std::is_const_v<TStorage>;
     }
     else
     {
