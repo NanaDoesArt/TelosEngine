@@ -13,13 +13,16 @@
 inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value) const
 {
     if (!Value.bConstructed) return true;
+    if (!ReturnTypeName) return false;
 
-    const FTypeInfo* ResolvedType = ReturnType;
-    if (!ResolvedType && ReturnTypeName)
+    // Resolve by the stable name first. Never dereference a caller-supplied ReturnType
+    // pointer until the registry has independently established the matching descriptor.
+    const FTypeInfo* ResolvedType = FReflectionRegistry::Get().FindType(ReturnTypeName);
+    if (!ResolvedType || (ReturnType && ReturnType != ResolvedType))
     {
-        ResolvedType = FReflectionRegistry::Get().FindType(ReturnTypeName);
+        return false;
     }
-    return ResolvedType && DestroyReturnValue(Value, *ResolvedType);
+    return DestroyReturnValue(Value, *ResolvedType);
 }
 
 inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value, const FTypeInfo& ValueType) const

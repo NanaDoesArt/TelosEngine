@@ -349,6 +349,10 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(Return.bConstructed); // failed calls preserve the live result
         FUNCTION_CHECK(!MakeLabel.DestroyReturnValue(Return, *Registry.FindType<float>()));
         FUNCTION_CHECK(Return.bConstructed);
+        FFunctionInfo MismatchedResolvedType = MakeLabel;
+        MismatchedResolvedType.ReturnType = Registry.FindType<float>();
+        FUNCTION_CHECK(!MismatchedResolvedType.DestroyReturnValue(Return));
+        FUNCTION_CHECK(Return.bConstructed);
         FUNCTION_CHECK(MakeLabel.DestroyReturnValue(Return)); // resolves ReturnTypeName through the registry
         FUNCTION_CHECK(!Return.bConstructed);
         FUNCTION_CHECK(MakeLabel.Call(&Player, Arguments, Return));
