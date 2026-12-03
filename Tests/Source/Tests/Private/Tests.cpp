@@ -238,6 +238,22 @@ public:
             const FClassInfo* OuterClass = Registry.FindClass(FNestedConstructorEntity::StaticClassName());
             VerifyCheck(LeafClass != nullptr && OuterClass != nullptr, "NestedClassesRegistered", "Both nested-construction classes are registered.");
 
+            VerifyCheck(
+                LeafClass && LeafClass->GetPath().Contains("/Script/"),
+                "ReflectedClassPath",
+                "Object class metadata exposes its canonical reflected path."
+            );
+            VerifyCheck(
+                LeafClass && Registry.FindClassByPath(LeafClass->GetPath()) == LeafClass,
+                "FindClassByPath",
+                "Object classes can be resolved by their canonical reflected path."
+            );
+            VerifyCheck(
+                Registry.FindClassByPath("/Script/Tests.DoesNotExist") == nullptr,
+                "FindClassByUnknownPath",
+                "Unknown reflected class paths resolve to null."
+            );
+
             const FClassInfo* LeafClassByPath = Registry.FindClassByPath(LeafClass->GetPath());
             VerifyCheck(
                 LeafClassByPath == LeafClass &&
