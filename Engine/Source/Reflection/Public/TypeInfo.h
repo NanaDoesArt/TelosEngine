@@ -83,6 +83,12 @@ struct FTypeInfo
 
     ETypeKind Kind = ETypeKind::Primitive;
 
+    // Exact C++ underlying integer type for ETypeKind::Enum. The name is interned in
+    // Core and remains valid across module boundaries. Non-enums leave these fields empty.
+    const char* EnumUnderlyingTypeName = nullptr;
+    std::size_t EnumUnderlyingSize = 0;
+    bool bEnumUnderlyingSigned = false;
+
     std::size_t Size = 0;
     std::size_t Alignment = 0;
 

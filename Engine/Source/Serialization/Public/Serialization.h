@@ -105,9 +105,10 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
     return Archive;
 }
 
-// Serializes an ordinary reflected struct by visiting its registered properties.
-// ETypeKind::Class (engine-managed objects), engine-object references, enums without
-// underlying-type metadata, unresolved properties, and unsupported primitive types fail.
+// Serializes an ordinary reflected struct by visiting its registered properties, or
+// an enum using its registered C++ underlying integer type. ETypeKind::Class
+// (engine-managed objects), engine-object references, unresolved properties, and
+// unsupported primitive types fail.
 Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type);
 
 template <typename T>

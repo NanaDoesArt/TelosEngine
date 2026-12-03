@@ -101,6 +101,17 @@ namespace ReflectionInspection
         Text.Append(" alignment ");
         Text.Append(NumberToString(Type.Alignment));
 
+        if (Type.Kind == ETypeKind::Enum)
+        {
+            Text.Append(" underlying ");
+            Text.Append(Type.EnumUnderlyingTypeName ? Type.EnumUnderlyingTypeName : "<unresolved>");
+            Text.Append(" (");
+            Text.Append(NumberToString(Type.EnumUnderlyingSize));
+            Text.Append(" bytes, ");
+            Text.Append(Type.bEnumUnderlyingSigned ? "signed" : "unsigned");
+            Text.Append(")");
+        }
+
         for (const FPropertyInfo& Property : Type.Properties)
         {
             Text.Append("\n  property ");

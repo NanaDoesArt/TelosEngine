@@ -45,6 +45,23 @@ namespace ReflectionRegistryDetail
         static_assert(!std::is_union_v<T>, "Union reflection is not supported yet.");
         static_assert(std::is_object_v<T>, "A reflected value type must be an object type.");
     }
+
+    template <typename T>
+    void PopulateEnumMetadata(FTypeInfo& Info)
+    {
+        if constexpr (std::is_enum_v<T>)
+        {
+            using TUnderlying = std::underlying_type_t<T>;
+            static_assert(std::is_integral_v<TUnderlying> && !std::is_same_v<TUnderlying, bool>,
+                "A reflected enum must use an integral underlying type.");
+            static_assert(sizeof(TUnderlying) == 1 || sizeof(TUnderlying) == 2 ||
+                          sizeof(TUnderlying) == 4 || sizeof(TUnderlying) == 8,
+                "Reflected enum underlying types must be 1, 2, 4, or 8 bytes.");
+            Info.EnumUnderlyingTypeName = QualifiedTypeName<TUnderlying>();
+            Info.EnumUnderlyingSize = sizeof(TUnderlying);
+            Info.bEnumUnderlyingSigned = std::is_signed_v<TUnderlying>;
+        }
+    }
 }
 
 // ==============================================================================
@@ -97,6 +114,7 @@ public:
         Info.Name = QualifiedTypeName<T>();
         Info.OwningModule = ModuleName;
         Info.Kind = Kind;
+        ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);
         Info.Size = sizeof(T);
         Info.Alignment = alignof(T);
         if (Kind != ETypeKind::Class)
