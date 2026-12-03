@@ -82,8 +82,14 @@ public:
 
     TSharedRef(const TSharedRef&) = default;
     TSharedRef& operator=(const TSharedRef&) = default;
-    TSharedRef(TSharedRef&&) noexcept = default;
-    TSharedRef& operator=(TSharedRef&&) noexcept = default;
+    // A shared reference remains non-null even when the source is an rvalue. Moving it
+    // therefore behaves like copying the shared ownership handle.
+    TSharedRef(TSharedRef&& Other) noexcept : Ptr(Other.Ptr) {}
+    TSharedRef& operator=(TSharedRef&& Other) noexcept
+    {
+        Ptr = Other.Ptr;
+        return *this;
+    }
 
     template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived*, T*>>>
     TSharedRef(const TSharedRef<Derived>& Other)

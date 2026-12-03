@@ -746,6 +746,12 @@ namespace
             return nullptr;
         }
 
+        FWindowId GetEngineWindowId(SDL_WindowID SDLId) const
+        {
+            FSDLWindow* Window = FindSDLWindow(SDLId);
+            return Window ? Window->GetId() : InvalidWindowId;
+        }
+
         void AddWindowMetricsEvent(
             FSDLWindow* Window,
             TArray<FApplicationEvent>& OutEvents)
@@ -857,9 +863,12 @@ namespace
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
             case SDL_EVENT_WINDOW_FOCUS_LOST:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.window.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 FApplicationEvent Output;
                 Output.Type = EApplicationEventType::WindowFocusChanged;
-                Output.WindowId = Event.window.windowID;
+                Output.WindowId = WindowId;
                 Output.bFocused =
                     Event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
                 OutEvents.Add(Output);
@@ -869,11 +878,14 @@ namespace
             case SDL_EVENT_WINDOW_MINIMIZED:
             case SDL_EVENT_WINDOW_RESTORED:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.window.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 FApplicationEvent Output;
                 Output.Type = Event.type == SDL_EVENT_WINDOW_MINIMIZED
                     ? EApplicationEventType::WindowMinimized
                     : EApplicationEventType::WindowRestored;
-                Output.WindowId = Event.window.windowID;
+                Output.WindowId = WindowId;
                 OutEvents.Add(Output);
                 break;
             }
@@ -881,11 +893,14 @@ namespace
             case SDL_EVENT_WINDOW_MOUSE_ENTER:
             case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.window.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 FApplicationEvent Output;
                 Output.Type = Event.type == SDL_EVENT_WINDOW_MOUSE_ENTER
                     ? EApplicationEventType::MouseEntered
                     : EApplicationEventType::MouseLeft;
-                Output.WindowId = Event.window.windowID;
+                Output.WindowId = WindowId;
                 OutEvents.Add(Output);
                 break;
             }
@@ -893,12 +908,15 @@ namespace
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.key.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 FApplicationEvent Output;
                 Output.Type = Event.type == SDL_EVENT_KEY_DOWN
                     ? EApplicationEventType::KeyDown
                     : EApplicationEventType::KeyUp;
 
-                Output.WindowId = Event.key.windowID;
+                Output.WindowId = WindowId;
                 Output.Key = TranslateKey(Event.key.key);
                 Output.PhysicalKey =
                     TranslatePhysicalKey(Event.key.scancode);
@@ -912,9 +930,12 @@ namespace
 
             case SDL_EVENT_TEXT_INPUT:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.text.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 FApplicationEvent Output;
                 Output.Type = EApplicationEventType::TextInput;
-                Output.WindowId = Event.text.windowID;
+                Output.WindowId = WindowId;
                 Output.Text = Event.text.text;
                 OutEvents.Add(Output);
                 break;
@@ -922,9 +943,12 @@ namespace
 
             case SDL_EVENT_TEXT_EDITING:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.edit.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 FApplicationEvent Output;
                 Output.Type = EApplicationEventType::TextEditing;
-                Output.WindowId = Event.edit.windowID;
+                Output.WindowId = WindowId;
                 Output.Text = Event.edit.text;
                 Output.TextStart = Event.edit.start;
                 Output.TextLength = Event.edit.length;
@@ -934,8 +958,11 @@ namespace
 
             case SDL_EVENT_MOUSE_MOTION:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.motion.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 OutEvents.Add(FApplicationEvent::MakeMouseMove(
-                    Event.motion.windowID,
+                    WindowId,
                     Event.motion.x,
                     Event.motion.y,
                     Event.motion.xrel,
@@ -946,8 +973,11 @@ namespace
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
             {
+                const FWindowId WindowId = GetEngineWindowId(Event.button.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 OutEvents.Add(FApplicationEvent::MakeMouseButton(
-                    Event.button.windowID,
+                    WindowId,
                     Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN,
                     TranslateMouseButton(Event.button.button),
                     Event.button.x,
@@ -967,8 +997,11 @@ namespace
                     Y = -Y;
                 }
 
+                const FWindowId WindowId = GetEngineWindowId(Event.wheel.windowID);
+                if (WindowId == InvalidWindowId) break;
+
                 OutEvents.Add(FApplicationEvent::MakeMouseWheel(
-                    Event.wheel.windowID,
+                    WindowId,
                     X,
                     Y,
                     Event.wheel.mouse_x,

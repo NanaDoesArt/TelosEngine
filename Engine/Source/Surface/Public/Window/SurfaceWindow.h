@@ -112,12 +112,24 @@ public:
         return MakeSharedRef<TSurface>(Definition);
     }
 
+    // Allows the concise form:
+    // TSharedRef<SurfaceWindow> Window = NewSurface(SurfaceWindow).Title(...);
+    operator TSharedRef<TSurface>() const
+    {
+        return Build();
+    }
+
 private:
     FSurfaceWindowDefinition Definition;
 };
 
 template <typename TSurface>
-TSurfaceBuilder<TSurface> NewSurface()
+TSurfaceBuilder<TSurface> NewSurfaceBuilder()
 {
     return TSurfaceBuilder<TSurface>();
 }
+
+// Type-token syntax is intentionally a macro because C++ cannot deduce a template
+// argument from an untyped type name in a function argument:
+// NewSurface(SurfaceWindow).Title(...);
+#define NewSurface(Type) NewSurfaceBuilder<Type>()
