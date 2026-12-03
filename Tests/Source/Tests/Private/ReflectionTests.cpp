@@ -472,7 +472,7 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         // before it erases anything.
         FTypeInfo FreeInfo;
         FreeInfo.Name = QualifiedTypeName<FAtomicFree>();
-        FreeInfo.OwningModule = "Tests_Atomic";
+        FreeInfo.OwningModule = "Tests.Atomic";
         FreeInfo.Kind = ETypeKind::Struct;
         FreeInfo.Size = sizeof(FAtomicFree);
         FreeInfo.Alignment = alignof(FAtomicFree);
@@ -481,7 +481,7 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
 
         FTypeInfo PinnedInfo;
         PinnedInfo.Name = QualifiedTypeName<FAtomicPinned>();
-        PinnedInfo.OwningModule = "Tests_Atomic";
+        PinnedInfo.OwningModule = "Tests.Atomic";
         PinnedInfo.Kind = ETypeKind::Struct;
         PinnedInfo.Size = sizeof(FAtomicPinned);
         PinnedInfo.Alignment = alignof(FAtomicPinned);
@@ -499,8 +499,8 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Registry.RegisterType(PinInfo) == ETypeRegistrationResult::Registered);
 
         // The preflight is the strongest statement: it says the whole module can go.
-        REFLECT_CHECK(!Registry.CanUnregisterModuleTypes("Tests_Atomic"));
-        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Atomic") == false);
+        REFLECT_CHECK(!Registry.CanUnregisterModuleTypes("Tests.Atomic"));
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests.Atomic") == false);
         REFLECT_CHECK(Registry.FindType<FAtomicFree>() != nullptr);
         REFLECT_CHECK(Registry.FindType<FAtomicPinned>() != nullptr);
         REFLECT_CHECK(Registry.FindType<FAtomicPinned>()->Size == sizeof(FAtomicPinned));
@@ -508,12 +508,12 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         
         // Once the referring module is gone, the preflight and the commit agree.
         REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_AtomicPin"));
-        REFLECT_CHECK(Registry.CanUnregisterModuleTypes("Tests_Atomic"));
-        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Atomic"));
+        REFLECT_CHECK(Registry.CanUnregisterModuleTypes("Tests.Atomic"));
+        REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests.Atomic"));
         REFLECT_CHECK(Registry.FindType<FAtomicFree>() == nullptr);
         REFLECT_CHECK(Registry.FindType<FAtomicPinned>() == nullptr);
-        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests_Atomic.ReflectionTest.FAtomicFree") == nullptr);
-        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests_Atomic.ReflectionTest.FAtomicPinned") == nullptr);
+        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests%2EAtomic.ReflectionTest.FAtomicFree") == nullptr);
+        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests%2EAtomic.ReflectionTest.FAtomicPinned") == nullptr);
         REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount);
     }
 
