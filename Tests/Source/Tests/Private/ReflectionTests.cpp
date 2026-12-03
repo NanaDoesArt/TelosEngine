@@ -5,6 +5,7 @@
 #include "ReflectionRegistry.h"
 #include "TypeInspection.h"
 #include "TypeRegistration.h"
+#include "Serialization.h"
 #include "Visitation.h"
 
 #include <cstdint>
@@ -66,6 +67,19 @@ namespace ReflectionTest
     {
         int32_t Health = 100;
         FString Name;
+    };
+
+    struct FSerializableNested
+    {
+        float Exposure = 1.0f;
+        uint32_t Seed = 0;
+    };
+
+    struct FSerializableRoot
+    {
+        FSerializableNested Nested;
+        FString Label;
+        bool bEnabled = false;
     };
 
     struct FEmpty
@@ -558,6 +572,70 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Description.Contains("read-only false"));
     }
 
+    // ---- Reflected value serialization ----------------------------------------
+    RREFLECT_TYPE_WITH_PROPERTIES(
+        ReflectionTest::FSerializableNested,
+        "Tests_Tests",
+        ETypeKind::Struct,
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableNested, Exposure, "Exposure"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableNested, Seed, "Seed")
+    );
+
+    RREFLECT_TYPE_WITH_PROPERTIES(
+        ReflectionTest::FSerializableRoot,
+        "Tests_Tests",
+        ETypeKind::Struct,
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Nested, "Nested"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Label, "Label"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, bEnabled, "bEnabled")
+    );
+
+    {
+        FSerializableRoot Source;
+        Source.Nested.Exposure = 2.75f;
+        Source.Nested.Seed = 0xA1B2C3D4u;
+        Source.Label = FString("reflected save data");
+        Source.bEnabled = true;
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            REFLECT_CHECK(SerializeReflected(Writer, Source));
+            REFLECT_CHECK(!Writer.IsError());
+        }
+
+        FSerializableRoot Restored;
+        Restored.Nested.Exposure = -1.0f;
+        Restored.Nested.Seed = 0;
+        Restored.Label = FString("old");
+        Restored.bEnabled = false;
+
+        {
+            FMemoryReader Reader(Bytes);
+            REFLECT_CHECK(SerializeReflected(Reader, Restored));
+            REFLECT_CHECK(!Reader.IsError() && Reader.IsAtEnd());
+        }
+
+        REFLECT_CHECK(Restored.Nested.Exposure == Source.Nested.Exposure);
+        REFLECT_CHECK(Restored.Nested.Seed == Source.Nested.Seed);
+        REFLECT_CHECK(Restored.Label == Source.Label);
+        REFLECT_CHECK(Restored.bEnabled == Source.bEnabled);
+
+        // Engine references are intentionally not serialized as ordinary member values.
+        FVisitable VisitValue;
+        TArray<uint8_t> ReferenceBytes;
+        FMemoryWriter ReferenceWriter(ReferenceBytes);
+        REFLECT_CHECK(!SerializeReflected(ReferenceWriter, &VisitValue, *Registry.FindType<FVisitable>()));
+        REFLECT_CHECK(ReferenceWriter.IsError());
+
+        // A class-kind descriptor is never accepted by the generic value serializer.
+        FEmpty ClassValue;
+        TArray<uint8_t> ClassBytes;
+        FMemoryWriter ClassWriter(ClassBytes);
+        REFLECT_CHECK(!SerializeReflected(ClassWriter, &ClassValue, *Registry.FindType<FEmpty>()));
+        REFLECT_CHECK(ClassWriter.IsError());
+    }
+
     // ---- Reference visitation --------------------------------------------------
     {
         FTypeInfo LeafInfo;
@@ -653,10 +731,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(EmptyText.Contains("ETypeKind::Class"));
     }
 
-    // Five types stay registered under Tests_Tests for the module teardown pass to
-    // remove: FPlayerData, FEmpty, FEngineObjectRef, FVisitable and FVisitableTree.
+    // Seven types stay registered under Tests_Tests for the module teardown pass to
+    // remove: FPlayerData, FSerializableNested, FSerializableRoot, FEmpty,
+    // FEngineObjectRef, FVisitable and FVisitableTree.
     REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
-    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 5);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 7);
 }
 
 #undef REFLECT_CHECK
