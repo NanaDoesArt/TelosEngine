@@ -38,11 +38,32 @@ namespace
     }
 
     // Example: Game::Characters::Player -> /Script/Game.Characters.Player.
+    // Reserved path-segment characters in module names are percent-encoded so a module
+    // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
     // Source-file location is deliberately not part of reflected type identity.
     FString MakeReflectedTypePath(const FString& ModuleName, const FString& TypeName)
     {
         FString Path("/Script/");
-        Path.Append(ModuleName);
+
+        const char* ModuleCursor = ModuleName.CStr();
+        while (*ModuleCursor)
+        {
+            switch (*ModuleCursor)
+            {
+            case '%': Path.Append("%25"); break;
+            case '.': Path.Append("%2E"); break;
+            case '/': Path.Append("%2F"); break;
+            case '\\': Path.Append("%5C"); break;
+            default:
+            {
+                const char Character[2] = { *ModuleCursor, '\0' };
+                Path.Append(Character);
+                break;
+            }
+            }
+            ++ModuleCursor;
+        }
+
         Path.Append(".");
 
         const char* Cursor = TypeName.CStr();
@@ -958,21 +979,6 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             Error,
             "[ReflectionRegistry] Refusing to register '{}': it has no owning module, so nothing could ever unregister it.",
             Info.Name.CStr()
-        );
-        return ETypeRegistrationResult::Failed;
-    }
-
-    // The module is one path segment. Reject separators and dots rather than allowing
-    // ambiguous boundaries between the module and the reflected C++ type.
-    if (Info.OwningModule.Contains("/") || Info.OwningModule.Contains("\\") ||
-        Info.OwningModule.Contains("."))
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ReflectionRegistry] Refusing to register '{}': module name '{}' is not a valid reflected-path segment.",
-            Info.Name.CStr(),
-            Info.OwningModule.CStr()
         );
         return ETypeRegistrationResult::Failed;
     }
