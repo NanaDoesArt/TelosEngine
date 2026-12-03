@@ -245,6 +245,17 @@ FPropertyInfo MakeProperty(const char* PropertyName)
     Property.TypeName = TProperty::TypeName();
     Property.GetConst = &TProperty::GetConst;
 
+    using TValueType = typename TProperty::TValueType;
+    using TArrayTraits = PropertyAccessorDetail::TArrayTraits<TValueType>;
+    if constexpr (TArrayTraits::bIsArray)
+    {
+        using TElement = typename TArrayTraits::ElementType;
+        static_assert(!PropertyAccessorDetail::TArrayTraits<TElement>::bIsArray, "Nested TArray properties are not supported yet.");
+        static_assert(!std::is_array_v<TElement> && !std::is_pointer_v<TElement> && !std::is_reference_v<TElement> && !std::is_const_v<TElement> && !std::is_volatile_v<TElement>,
+            "TArray elements must be ordinary reflected value types.");
+        Property.Array = PropertyAccessorDetail::TArrayOperations<TElement>::Make();
+    }
+
     if constexpr (!TProperty::bIsReadOnly)
     {
         Property.GetMutable = &TProperty::GetMutable;

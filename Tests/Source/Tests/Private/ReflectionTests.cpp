@@ -87,6 +87,10 @@ namespace ReflectionTest
         EDefaultMode Mode = EDefaultMode::Idle;
         EUnsignedQuality Quality = EUnsignedQuality::Low;
         ESignedOffset Offset = ESignedOffset::Negative;
+        TArray<int32_t> Values;
+        TArray<FSerializableNested> History;
+        TArray<ESignedOffset> Offsets;
+        TArray<uint8_t> EmptyValues;
     };
 
     struct FEmpty
@@ -116,6 +120,7 @@ namespace ReflectionTest
     struct FVisitableTree
     {
         FVisitable Child;
+        TArray<FVisitable> Children;
     };
     // ==========================================================================
     // Atomic-teardown fixture: two types in one module, one of them referred to from
@@ -612,9 +617,20 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, bEnabled, "bEnabled"),
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Mode, "Mode"),
         RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Quality, "Quality"),
-        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Offset, "Offset")
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Offset, "Offset"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Values, "Values"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, History, "History"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, Offsets, "Offsets"),
+        RREFLECT_PROPERTY(ReflectionTest::FSerializableRoot, EmptyValues, "EmptyValues")
     );
 
+    {
+        const FTypeInfo* RootType = Registry.FindType<FSerializableRoot>();
+        REFLECT_CHECK(RootType != nullptr);
+        REFLECT_CHECK(RootType->FindProperty("Values")->Array.ElementType == Registry.FindType<int32_t>());
+        REFLECT_CHECK(RootType->FindProperty("History")->Array.ElementType == Registry.FindType<FSerializableNested>());
+        REFLECT_CHECK(RootType->FindProperty("Offsets")->Array.ElementType == Registry.FindType<ESignedOffset>());
+    }
     {
         FSerializableRoot Source;
         Source.Nested.Exposure = 2.75f;
@@ -624,6 +640,17 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Source.Mode = static_cast<EDefaultMode>(123456);
         Source.Quality = static_cast<EUnsignedQuality>(250);
         Source.Offset = static_cast<ESignedOffset>(-1234);
+        Source.Values.Add(-17);
+        Source.Values.Add(0);
+        Source.Values.Add(2048);
+        FSerializableNested& FirstHistory = Source.History.Emplace();
+        FirstHistory.Exposure = 0.125f;
+        FirstHistory.Seed = 0x12345678u;
+        FSerializableNested& SecondHistory = Source.History.Emplace();
+        SecondHistory.Exposure = 9.5f;
+        SecondHistory.Seed = 0xFEDCBA98u;
+        Source.Offsets.Add(ESignedOffset::Negative);
+        Source.Offsets.Add(static_cast<ESignedOffset>(-1234));
 
         TArray<uint8_t> Bytes;
         {
@@ -640,6 +667,10 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Restored.Mode = EDefaultMode::Idle;
         Restored.Quality = EUnsignedQuality::Low;
         Restored.Offset = ESignedOffset::Negative;
+        Restored.Values.Add(999);
+        Restored.History.Emplace().Seed = 999;
+        Restored.Offsets.Add(ESignedOffset::Positive);
+        Restored.EmptyValues.Add(77);
 
         {
             FMemoryReader Reader(Bytes);
@@ -654,6 +685,26 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Restored.Mode == Source.Mode);
         REFLECT_CHECK(Restored.Quality == Source.Quality);
         REFLECT_CHECK(Restored.Offset == Source.Offset);
+        REFLECT_CHECK(Restored.Values.Num() == 3);
+        REFLECT_CHECK(Restored.Values[0] == -17 && Restored.Values[1] == 0 && Restored.Values[2] == 2048);
+        REFLECT_CHECK(Restored.History.Num() == 2);
+        REFLECT_CHECK(Restored.History[0].Exposure == 0.125f && Restored.History[0].Seed == 0x12345678u);
+        REFLECT_CHECK(Restored.History[1].Exposure == 9.5f && Restored.History[1].Seed == 0xFEDCBA98u);
+        REFLECT_CHECK(Restored.Offsets.Num() == 2);
+        REFLECT_CHECK(Restored.Offsets[0] == ESignedOffset::Negative);
+        REFLECT_CHECK(static_cast<int16_t>(Restored.Offsets[1]) == -1234);
+        REFLECT_CHECK(Restored.EmptyValues.IsEmpty());
+
+        // Reject excessive element counts before changing the destination array.
+        {
+            FSerializableRoot Limited;
+            Limited.Values.Add(111);
+            FMemoryReader Reader(Bytes);
+            Reader.SetMaxContainerElements(2);
+            REFLECT_CHECK(!SerializeReflected(Reader, Limited));
+            REFLECT_CHECK(Reader.IsError());
+            REFLECT_CHECK(Limited.Values.Num() == 1 && Limited.Values[0] == 111);
+        }
 
         EUnsignedQuality StandaloneSource = static_cast<EUnsignedQuality>(211);
         TArray<uint8_t> EnumBytes;
@@ -724,6 +775,7 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         VisitableTreeInfo.Alignment = alignof(FVisitableTree);
         VisitableTreeInfo.Operations = TTypeOperationsFor<FVisitableTree>::Make();
         VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::Child>("Child"));
+        VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::Children>("Children"));
         REFLECT_CHECK(Registry.RegisterType(VisitableTreeInfo) == ETypeRegistrationResult::Registered);
 
         FEngineObjectRef EngineRef;
@@ -736,9 +788,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
 
         FVisitableTree Tree;
         Tree.Child = FVisitable{};
+        Tree.Children.Emplace();
+        Tree.Children.Emplace();
         Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitableTree>(), &Tree, &CountEngineReference);
-        REFLECT_CHECK(Visited == 1);
-        REFLECT_CHECK(GVisitorCalls == 1);
+        REFLECT_CHECK(Visited == 3);
+        REFLECT_CHECK(GVisitorCalls == 3);
         GVisitorCalls = 0;
 
         // A null visitor still counts references; it just cannot observe them.

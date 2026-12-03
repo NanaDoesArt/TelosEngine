@@ -32,8 +32,8 @@ namespace ReflectionVisitation
     // traversed depth-first without the caller having to know the shape by hand.
     //
     // Member types that have not been registered yet (unresolved properties), primitive and
-    // enum members, and array members (not supported yet) produce no visits;
-    // CountUnresolvedProperties() reports the unresolved ones.
+    // enum members produce no visits. Arrays of reflected structs/classes are traversed element
+    // by element; unresolved array element types are reported by CountUnresolvedProperties().
     //
     // The visitor is optional, matching the optional-operation discipline of the rest of the
     // reflection layer. A null visitor makes the walk a counting-only pass.

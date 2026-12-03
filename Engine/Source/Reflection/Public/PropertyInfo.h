@@ -1,9 +1,77 @@
 ﻿#pragma once
 #include "Containers/String.h"
+#include "Containers/Array.h"
 #include "Templates/TypeName.h"
 #include <type_traits>
 
 struct FTypeInfo;
+
+// Type-erased operations for a reflected TArray<T> property. The callbacks are instantiated
+// in the module that owns the containing reflected type and are removed with that metadata.
+struct FArrayPropertyInfo
+{
+    const char* ElementTypeName = nullptr;
+    const FTypeInfo* ElementType = nullptr;
+    int32_t (*Num)(const void*) = nullptr;
+    const void* (*GetConst)(const void*, int32_t) = nullptr;
+    void* (*GetMutable)(void*, int32_t) = nullptr;
+    void (*Clear)(void*) = nullptr;
+    void* (*AddDefault)(void*) = nullptr;
+
+    bool IsArray() const { return ElementTypeName != nullptr; }
+};
+
+namespace PropertyAccessorDetail
+{
+    template <typename T> struct TArrayTraits { static constexpr bool bIsArray = false; };
+    template <typename T> struct TArrayTraits<TArray<T>>
+    {
+        static constexpr bool bIsArray = true;
+        using ElementType = T;
+    };
+
+    template <typename T>
+    struct TArrayOperations
+    {
+        static int32_t Num(const void* Value)
+        {
+            return static_cast<const TArray<T>*>(Value)->Num();
+        }
+        static const void* GetConst(const void* Value, int32_t Index)
+        {
+            const TArray<T>& Array = *static_cast<const TArray<T>*>(Value);
+            return Array.IsValidIndex(Index) ? &Array[Index] : nullptr;
+        }
+        static void* GetMutable(void* Value, int32_t Index)
+        {
+            TArray<T>& Array = *static_cast<TArray<T>*>(Value);
+            return Array.IsValidIndex(Index) ? &Array[Index] : nullptr;
+        }
+        static void Clear(void* Value)
+        {
+            static_cast<TArray<T>*>(Value)->Empty();
+        }
+        static void* AddDefault(void* Value)
+        {
+            if constexpr (std::is_default_constructible_v<T>)
+                return &static_cast<TArray<T>*>(Value)->Emplace();
+            else
+                return nullptr;
+        }
+        static FArrayPropertyInfo Make()
+        {
+            FArrayPropertyInfo Info;
+            Info.ElementTypeName = QualifiedTypeName<T>();
+            Info.Num = &Num;
+            Info.GetConst = &GetConst;
+            Info.GetMutable = &GetMutable;
+            Info.Clear = &Clear;
+            if constexpr (std::is_default_constructible_v<T>)
+                Info.AddDefault = &AddDefault;
+            return Info;
+        }
+    };
+}
 
 // References between values
 //
@@ -82,6 +150,10 @@ struct FPropertyInfo
     // Instance -> member address. Always present.
     const void* (*GetConst)(const void* Instance) = nullptr;
     
+    // Present for TArray<T> members. TypeName still identifies the declared container;
+    // ElementTypeName/ElementType identify the value stored in each slot.
+    FArrayPropertyInfo Array;
+
     // What the member's value names, if anything. None for an ordinary value member.
     EPropertyReference Reference = EPropertyReference::None;
 
