@@ -764,15 +764,16 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         MissingParameterType.Parameters.Add(FParameterInfo{});
         FUNCTION_CHECK(RegisterInvalid(MissingParameterType) == ETypeRegistrationResult::Failed);
 
-        FFunctionInfo ParameterShapeConflict;
-        ParameterShapeConflict.Name = "ParameterShapeConflict";
-        ParameterShapeConflict.bReturnsVoid = true;
-        FParameterInfo BothPointerAndReference;
-        BothPointerAndReference.TypeName = QualifiedTypeName<int32_t>();
-        BothPointerAndReference.bIsPointer = true;
-        BothPointerAndReference.bIsReference = true;
-        ParameterShapeConflict.Parameters.Add(BothPointerAndReference);
-        FUNCTION_CHECK(RegisterInvalid(ParameterShapeConflict) == ETypeRegistrationResult::Failed);
+        // Pointer + reference is a valid shape for T*& / T* const& / const T*&.
+        // What is invalid is top-level pointer constness without a pointer-reference.
+        FFunctionInfo PointerConstWithoutPointerReference;
+        PointerConstWithoutPointerReference.Name = "PointerConstWithoutPointerReference";
+        PointerConstWithoutPointerReference.bReturnsVoid = true;
+        FParameterInfo InvalidPointerConst;
+        InvalidPointerConst.TypeName = QualifiedTypeName<int32_t>();
+        InvalidPointerConst.bIsPointerConst = true;
+        PointerConstWithoutPointerReference.Parameters.Add(InvalidPointerConst);
+        FUNCTION_CHECK(RegisterInvalid(PointerConstWithoutPointerReference) == ETypeRegistrationResult::Failed);
 
         FFunctionInfo RvalueFlagWithoutReference;
         RvalueFlagWithoutReference.Name = "RvalueFlagWithoutReference";
