@@ -3,6 +3,7 @@
 
 #include "Containers/Map.h"
 #include "Containers/String.h"
+#include "Templates/TypeName.h"
 
 namespace
 {
