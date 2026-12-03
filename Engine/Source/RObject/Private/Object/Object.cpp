@@ -1,4 +1,5 @@
 ﻿#include "Object/Object.h"
+#include "ReflectionRegistry.h"
 #include "Logging/Log.h"
 #include <algorithm>
 #include <atomic>
@@ -747,6 +748,14 @@ const FClassInfo* FObjectRegistry::FindClass(const FString& Name) const
 {
     CheckGameThread("FindClass");
     return Classes.Find(Name);
+}
+
+const FClassInfo* FObjectRegistry::FindClassByPath(const FString& Path) const
+{
+    CheckGameThread("FindClassByPath");
+
+    const FTypeInfo* Type = FReflectionRegistry::Get().FindTypeByPath(Path);
+    return Type ? Classes.Find(Type->Name) : nullptr;
 }
 
 

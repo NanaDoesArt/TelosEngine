@@ -51,9 +51,10 @@ enum class ETypeKind : uint8_t
 // dangle. The pointers themselves still belong to the module that instantiated
 // TTypeOperationsFor; the registry removes the type before that library is freed.
 //
-// Name and OwningModule are FString copies owned by the registry. They must not be
+// Name, Path and OwningModule are FString copies owned by the registry. They must not be
 // pointers to literals in the declaring module, because the metadata can outlive a
-// consumer's view of that module during teardown.
+// consumer's view of that module during teardown. Path is assigned by the registry from
+// the first successful registration's owning module and compiler-qualified type name.
 //
 // Properties are in declaration order as the registration supplied them. They are
 // not sorted: an inspector or serializer that wants a stable order can sort names,
@@ -62,7 +63,15 @@ enum class ETypeKind : uint8_t
 
 struct FTypeInfo
 {
+    // Compiler-qualified C++ type name. This remains the registry's internal key.
     FString Name;
+
+    // Canonical engine-facing identity: /Script/<OwningModule>.<Namespace>.<Type>.
+    // Reserved characters in the module segment are percent-encoded (e.g. '.' -> '%2E').
+    // Source-file location is deliberately excluded. Renaming the type/namespace or
+    // moving it to another module changes the path; moving its source file does not.
+    FString Path;
+
     FString OwningModule;
 
     // The C++ token written at the registration site ("FPlayerData", "RegistryTest::FOuter"),

@@ -26,12 +26,62 @@ namespace
     struct FReflectionStorage
     {
         TMap<FString, FTypeInfo> Types;
+        // Path lookup stores the internal key rather than a descriptor pointer, avoiding
+        // a second pointer-lifetime invariant.
+        TMap<FString, FString> TypesByPath;
     };
 
     FReflectionStorage& Storage()
     {
         static FReflectionStorage Instance;
         return Instance;
+    }
+
+    // Example: Game::Characters::Player -> /Script/Game.Characters.Player.
+    // Reserved path-segment characters in module names are percent-encoded so a module
+    // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
+    // Source-file location is deliberately not part of reflected type identity.
+    FString MakeReflectedTypePath(const FString& ModuleName, const FString& TypeName)
+    {
+        FString Path("/Script/");
+
+        const char* ModuleCursor = ModuleName.CStr();
+        while (*ModuleCursor)
+        {
+            switch (*ModuleCursor)
+            {
+            case '%': Path.Append("%25"); break;
+            case '.': Path.Append("%2E"); break;
+            case '/': Path.Append("%2F"); break;
+            case '\\': Path.Append("%5C"); break;
+            default:
+            {
+                const char Character[2] = { *ModuleCursor, '\0' };
+                Path.Append(Character);
+                break;
+            }
+            }
+            ++ModuleCursor;
+        }
+
+        Path.Append(".");
+
+        const char* Cursor = TypeName.CStr();
+        while (*Cursor)
+        {
+            if (Cursor[0] == ':' && Cursor[1] == ':')
+            {
+                Path.Append(".");
+                Cursor += 2;
+                continue;
+            }
+
+            const char Character[2] = { *Cursor, '\0' };
+            Path.Append(Character);
+            ++Cursor;
+        }
+
+        return Path;
     }
 
     const char* DescribeKind(ETypeKind Kind)
@@ -933,6 +983,21 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::Failed;
     }
 
+    const FString ExpectedPath = MakeReflectedTypePath(Info.OwningModule, Info.Name);
+    if (!Info.Path.IsEmpty() && Info.Path != ExpectedPath)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Refusing to register '{}': supplied reflected path '{}' does not match canonical path '{}'.",
+            Info.Name.CStr(),
+            Info.Path.CStr(),
+            ExpectedPath.CStr()
+        );
+        return ETypeRegistrationResult::Failed;
+    }
+    Info.Path = ExpectedPath;
+
     if (Info.Size == 0 || Info.Alignment == 0)
     {
         // sizeof is never zero for a complete object type. A descriptor that says
@@ -1103,11 +1168,29 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::AlreadyRegistered;
     }
 
+    // A path must identify exactly one registered C++ type.
+    if (const FString* ExistingName = Storage().TypesByPath.Find(Info.Path))
+    {
+        if (*ExistingName != Info.Name)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': reflected path '{}' is already claimed by '{}'.",
+                Info.Name.CStr(),
+                Info.Path.CStr(),
+                ExistingName->CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+    }
+
     // Keep the name for the log line: the descriptor is moved into the table below.
     const FString RegisteredName = Info.Name;
 
     FTypeInfo& Registered = Storage().Types.FindOrAdd(Info.Name);
     Registered = std::move(Info);
+    Storage().TypesByPath.Add(Registered.Path, Registered.Name);
 
     // Member types may have been registered after the type that names them, so resolve
     // every property that is still waiting, not just the new type's. Registration is a
@@ -1136,6 +1219,21 @@ const FTypeInfo* FReflectionRegistry::FindType(const char* Name) const
         return nullptr;
     }
     return FindType(FString(Name));
+}
+
+const FTypeInfo* FReflectionRegistry::FindTypeByPath(const FString& Path) const
+{
+    const FString* Name = Storage().TypesByPath.Find(Path);
+    return Name ? Storage().Types.Find(*Name) : nullptr;
+}
+
+const FTypeInfo* FReflectionRegistry::FindTypeByPath(const char* Path) const
+{
+    if (!Path || !*Path)
+    {
+        return nullptr;
+    }
+    return FindTypeByPath(FString(Path));
 }
 
 bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& ModuleName)
@@ -1189,6 +1287,7 @@ bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& Mod
         }
     }
 
+    Storage().TypesByPath.Remove(Existing->Path);
     Storage().Types.Remove(Name);
     TELOS_LOG(
         LogCore,
@@ -1223,6 +1322,10 @@ bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
 
     for (const FString& Name : Removable)
     {
+        if (const FTypeInfo* Type = Storage().Types.Find(Name))
+        {
+            Storage().TypesByPath.Remove(Type->Path);
+        }
         Storage().Types.Remove(Name);
         TELOS_LOG(
             LogCore,
