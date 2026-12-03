@@ -12,6 +12,7 @@
 #include "FunctionReflectionTests.h"
 #include "FunctionReflectionShared.h"
 #include "ReflectionRegistry.h"
+#include "Serialization.h"
 
 namespace
 {
@@ -203,6 +204,64 @@ public:
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
         FObjectRegistry& Registry = FObjectRegistry::Get();
+
+        // 0. Serialization archives: portable scalar encoding, strings, and bounds checks
+        {
+            TArray<uint8_t> Bytes;
+            int32_t SourceSigned = -1234567;
+            uint64_t SourceUnsigned = 0xFEDCBA9876543210ull;
+            float SourceFloat = -123.5f;
+            bool SourceBool = true;
+            FString SourceString("Telos serialization");
+
+            {
+                FMemoryWriter Writer(Bytes);
+                Writer << SourceSigned;
+                Writer << SourceUnsigned;
+                Writer << SourceFloat;
+                Writer << SourceBool;
+                Writer << SourceString;
+                VerifyCheck(!Writer.IsError() && Writer.GetPosition() == Bytes.Num(),
+                    "SerializationWrite", "Memory archive wrote all values without an error.");
+            }
+
+            int32_t LoadedSigned = 0;
+            uint64_t LoadedUnsigned = 0;
+            float LoadedFloat = 0.0f;
+            bool LoadedBool = false;
+            FString LoadedString;
+
+            {
+                FMemoryReader Reader(Bytes);
+                Reader << LoadedSigned;
+                Reader << LoadedUnsigned;
+                Reader << LoadedFloat;
+                Reader << LoadedBool;
+                Reader << LoadedString;
+
+                VerifyCheck(
+                    !Reader.IsError() && Reader.IsAtEnd() &&
+                    LoadedSigned == SourceSigned &&
+                    LoadedUnsigned == SourceUnsigned &&
+                    LoadedFloat == SourceFloat &&
+                    LoadedBool == SourceBool &&
+                    LoadedString == SourceString,
+                    "SerializationRoundTrip",
+                    "Signed and unsigned integers, floating point, bool, and FString round-trip."
+                );
+            }
+
+            TArray<uint8_t> TruncatedBytes;
+            TruncatedBytes.Add(0x42);
+            FMemoryReader TruncatedReader(TruncatedBytes);
+            uint32_t UnchangedValue = 0xAABBCCDDu;
+            TruncatedReader << UnchangedValue;
+            VerifyCheck(
+                TruncatedReader.IsError() && UnchangedValue == 0xAABBCCDDu,
+                "SerializationBoundsCheck",
+                "A truncated read fails without partially modifying the destination value."
+            );
+        }
 
         // 1. Startup Creation & Weak-Pointer Invalidation
         {
