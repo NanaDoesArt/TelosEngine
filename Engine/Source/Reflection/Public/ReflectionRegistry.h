@@ -111,6 +111,10 @@ public:
     const FTypeInfo* FindType(const char* Name) const;
     const FTypeInfo* FindType(const FString& Name) const;
 
+    // Finds a registered type by its canonical path, e.g. /Script/Game.Characters.Player.
+    const FTypeInfo* FindTypeByPath(const char* Path) const;
+    const FTypeInfo* FindTypeByPath(const FString& Path) const;
+
     // cv-qualifiers and references are stripped: 'const int' names the same reflected
     // value type as 'int'.
     template <typename T>
