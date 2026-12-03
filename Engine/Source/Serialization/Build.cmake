@@ -2,9 +2,10 @@
 # Loading Phases: PreDefault, Default, PostEngineInit
 set(LOADING_PHASE "PreDefault")
 
-# Archive interfaces expose Core containers and strings to consumers.
+# Public serialization APIs expose Core containers and Reflection type metadata.
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
+        Engine::Reflection
 )
 
 set(PRIVATE_DEPENDENCY_MODULES

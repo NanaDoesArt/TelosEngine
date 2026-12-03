@@ -3,6 +3,7 @@
 #include "SerializationAPI.h"
 #include "Archive.h"
 #include "MemoryArchive.h"
+#include "ReflectionRegistry.h"
 #include <bit>
 #include <concepts>
 #include <cstdint>
@@ -102,4 +103,21 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
 {
     if (!Value.Serialize(Archive)) Archive.SetError();
     return Archive;
+}
+
+// Serializes an ordinary reflected struct by visiting its registered properties.
+// ETypeKind::Class (engine-managed objects), engine-object references, enums without
+// underlying-type metadata, unresolved properties, and unsupported primitive types fail.
+Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type);
+
+template <typename T>
+bool SerializeReflected(FArchive& Archive, T& Value)
+{
+    const FTypeInfo* Type = FReflectionRegistry::Get().FindType<T>();
+    if (!Type)
+    {
+        Archive.SetError();
+        return false;
+    }
+    return SerializeReflected(Archive, &Value, *Type);
 }
