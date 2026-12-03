@@ -180,6 +180,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     REFLECT_CHECK(IntType->Size == sizeof(int));
     REFLECT_CHECK(IntType->Alignment == alignof(int));
     REFLECT_CHECK(IntType->Kind == ETypeKind::Primitive);
+    REFLECT_CHECK(IntType->Path.Contains("/Script/"));
+    REFLECT_CHECK(Registry.FindTypeByPath(IntType->Path) == IntType);
+    REFLECT_CHECK(Registry.FindTypeByPath(IntType->Path.CStr()) == IntType);
+    REFLECT_CHECK(Registry.FindTypeByPath("/Script/DoesNotExist.Type") == nullptr);
+    REFLECT_CHECK(Registry.FindTypeByPath(static_cast<const char*>(nullptr)) == nullptr);
     REFLECT_CHECK(IntType->Properties.Num() == 0);
     REFLECT_CHECK(!IntType->OwningModule.IsEmpty());
     REFLECT_CHECK(Registry.FindType("int") == IntType);
@@ -225,6 +230,8 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     REFLECT_CHECK(Outer != nullptr);
     REFLECT_CHECK(Outer->Name == QualifiedTypeName<FOuter>());
     REFLECT_CHECK(Outer->OwningModule == "Tests_First");
+    REFLECT_CHECK(Outer->Path == "/Script/Tests_First.ReflectionTest.FOuter");
+    REFLECT_CHECK(Registry.FindTypeByPath(Outer->Path) == Outer);
     REFLECT_CHECK(Outer->Kind == ETypeKind::Struct);
     REFLECT_CHECK(Outer->Size == sizeof(FOuter));
     REFLECT_CHECK(Outer->Alignment == alignof(FOuter));
@@ -505,6 +512,8 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Registry.UnregisterModuleTypes("Tests_Atomic"));
         REFLECT_CHECK(Registry.FindType<FAtomicFree>() == nullptr);
         REFLECT_CHECK(Registry.FindType<FAtomicPinned>() == nullptr);
+        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests_Atomic.ReflectionTest.FAtomicFree") == nullptr);
+        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests_Atomic.ReflectionTest.FAtomicPinned") == nullptr);
         REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount);
     }
 
@@ -522,6 +531,8 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         const FTypeInfo* PlayerType = Registry.FindType<FPlayerData>();
         REFLECT_CHECK(PlayerType != nullptr);
         REFLECT_CHECK(PlayerType->Kind == ETypeKind::Struct);
+        REFLECT_CHECK(PlayerType->Path == "/Script/Tests_Tests.ReflectionTest.FPlayerData");
+        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests_Tests.ReflectionTest.FPlayerData") == PlayerType);
         REFLECT_CHECK(PlayerType->Size == sizeof(FPlayerData));
         REFLECT_CHECK(PlayerType->Alignment == alignof(FPlayerData));
         REFLECT_CHECK(PlayerType->Properties.Num() == 2);
