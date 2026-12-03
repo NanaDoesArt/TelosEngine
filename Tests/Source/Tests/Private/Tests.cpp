@@ -11,7 +11,7 @@
 #include "ReflectionTests.h"
 #include "FunctionReflectionTests.h"
 #include "FunctionReflectionShared.h"
-#include "Reflection/ReflectionRegistry.h"
+#include "ReflectionRegistry.h"
 
 namespace
 {

@@ -5,11 +5,11 @@
 #include "Containers/String.h"
 #include "Object/Object.h"
 #include "Object/ObjectRegistry.h"
-#include "Reflection/CodeGeneration.h"
-#include "Reflection/FunctionInvocation.h"
-#include "Reflection/ReflectionRegistry.h"
-#include "Reflection/TypeInspection.h"
-#include "Reflection/TypeRegistration.h"
+#include "CodeGeneration.h"
+#include "FunctionInvocation.h"
+#include "ReflectionRegistry.h"
+#include "TypeInspection.h"
+#include "TypeRegistration.h"
 
 #include <cstdint>
 #include <stdexcept>

@@ -1,11 +1,11 @@
 ﻿#include "Tests.h"
 #include "ReflectionTests.h"
 
-#include "Reflection/CodeGeneration.h"
-#include "Reflection/ReflectionRegistry.h"
-#include "Reflection/TypeInspection.h"
-#include "Reflection/TypeRegistration.h"
-#include "Reflection/Visitation.h"
+#include "CodeGeneration.h"
+#include "ReflectionRegistry.h"
+#include "TypeInspection.h"
+#include "TypeRegistration.h"
+#include "Visitation.h"
 
 #include <cstdint>
 

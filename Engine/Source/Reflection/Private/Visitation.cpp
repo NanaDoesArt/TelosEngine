@@ -1,4 +1,4 @@
-﻿#include "Reflection/Visitation.h"
+﻿#include "Visitation.h"
 #include "Logging/Log.h"
 
 namespace ReflectionVisitation

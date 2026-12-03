@@ -1,4 +1,4 @@
-﻿#include "Reflection/TypeInspection.h"
+﻿#include "TypeInspection.h"
 #include "Containers/String.h"
 #include "Logging/Log.h"
 #include <cstdio>

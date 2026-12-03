@@ -10,7 +10,7 @@
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleInterface.h"
 #include "ObjectRuntime.h"
-#include "Reflection/ReflectionRegistry.h"
+#include "ReflectionRegistry.h"
 
 class FRObjectModule : public IModuleInterface
 {

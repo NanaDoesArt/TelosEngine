@@ -4,7 +4,7 @@
 
 #include "Logging/Log.h"
 #include "Object/ObjectRegistry.h"
-#include "Reflection/ReflectionRegistry.h"
+#include "ReflectionRegistry.h"
 
 #include <cstring>
 
