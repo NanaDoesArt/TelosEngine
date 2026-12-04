@@ -67,6 +67,8 @@ if(NOT EXISTS "${MODULE_CORE_CPP}")
 endif()
 
 set(LOADING_PHASE "PostEngineInit")
+# Lifetime policy is an advanced opt-in. Ordinary modules default to Unloadable.
+set(MODULE_LIFETIME_POLICY "Unloadable")
 set(PUBLIC_DEPENDENCY_MODULES "")
 set(PRIVATE_DEPENDENCY_MODULES "")
 # Optional compile-only dependencies. These expose another module's public headers
@@ -80,6 +82,15 @@ set(PRECOMPILE_HEADERS "")
 set(RUNTIME_ONLY_DEPENDENCY_MODULES "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
+
+if(NOT MODULE_LIFETIME_POLICY MATCHES "^(Resident|Unloadable|Reloadable)$")
+    message(FATAL_ERROR
+            "[Telos] Module '${QUALIFIED_MODULE_NAME}' has invalid MODULE_LIFETIME_POLICY "
+            "'${MODULE_LIFETIME_POLICY}'. Use Resident, Unloadable, or Reloadable.")
+endif()
+
+# Author-declared minimum policy; BootGraph resolves native dependency constraints later.
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_DECLARED_LIFETIME_POLICY" "${MODULE_LIFETIME_POLICY}")
 
 # Automated Self-Link Protection Pass
 set(SELF_ALIAS  "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
