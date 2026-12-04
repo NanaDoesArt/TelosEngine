@@ -98,7 +98,7 @@ class Core_API FModuleManager
         }
     };
     
-    bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode, bool bProcessShutdown);
+    bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode);
     void RemoveServicedModule(const FString& ModuleName);
     bool HasServicedModules(const FString& OwnerModule,FString* OutFirstModule = nullptr) const;
     bool NotifyModuleLoaded(const FString& ModuleName);
