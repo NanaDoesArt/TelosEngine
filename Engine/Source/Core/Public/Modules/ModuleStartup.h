@@ -35,9 +35,10 @@ struct FModuleStartupRegistry
         TArray<FEntry>& Entries = GetEntries();
         for (const FEntry& Existing : Entries)
         {
-            if (Existing.Startup == Startup)
+            if (Existing.SourceLine == SourceLine &&
+                std::strcmp(Existing.SourceFile, SourceFile) == 0)
             {
-                return true;
+                return Existing.Startup == Startup;
             }
         }
 
