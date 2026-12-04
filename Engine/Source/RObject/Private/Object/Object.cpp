@@ -224,6 +224,23 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         return EClassRegistrationResult::Failed;
     }
 
+    // A class must never enter the registry with an unresolved superclass. Resolve this
+    // before inserting metadata or constructing a CDO, so failure leaves both registries
+    // unchanged and cannot expose a temporarily broken inheritance graph.
+    if (!SuperName.IsEmpty() && !Classes.Find(SuperName))
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Refusing to register '{}' (module '{}'): base class '{}' is not registered. "
+            "The base module must boot first; check the module dependency.",
+            TypeInfo.Name.CStr(),
+            ModuleName.CStr(),
+            SuperName.CStr()
+        );
+        return EClassRegistrationResult::Deferred;
+    }
+
     FClassInfo NewClass;
     NewClass.TypeInfo = &TypeInfo;
     NewClass.SuperClassName = SuperName;
@@ -281,19 +298,6 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         Classes.Remove(TypeInfo.Name);
         ResolveSuperClasses();
         return EClassRegistrationResult::Failed;
-    }
-
-    if (!SuperName.IsEmpty() && !ClassInfo->SuperClass)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] '{}' (module '{}') declares base class '{}', which is not registered. "
-            "The base module must boot first; check the module dependency.",
-            TypeInfo.Name.CStr(),
-            ModuleName.CStr(),
-            SuperName.CStr()
-        );
     }
 
     TELOS_LOG(
@@ -675,56 +679,76 @@ RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObjec
 {
     CheckGameThread("ConstructObjectOfClass");
 
-    // Every object must have an owner. This is the compile-time rule (no default argument on
-    // NewObject) and this is the runtime backstop for hand-rolled calls.
+    // Class handles are non-owning registry addresses. Establish membership by address before
+    // reading any field: a caller may be holding a stale pointer after module unregistration.
+    FClassInfo* Info = nullptr;
+    if (Class)
+    {
+        for (auto& Pair : Classes)
+        {
+            if (&Pair.second == Class)
+            {
+                Info = &Pair.second;
+                break;
+            }
+        }
+    }
+
+    FClassInfo* RequiredBase = nullptr;
+    if (RequiredBaseClass)
+    {
+        for (auto& Pair : Classes)
+        {
+            if (&Pair.second == RequiredBaseClass)
+            {
+                RequiredBase = &Pair.second;
+                break;
+            }
+        }
+    }
+
+    // Validate handles before error reporting so arbitrary caller-supplied addresses are never
+    // dereferenced, including when the caller also omitted the outer.
     if (!InOuter)
     {
         TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Refusing to construct '{}' without an outer. NewObject<T>() picks an owner from context; nothing may be created without one.",
-            Class ? Class->GetName().CStr() : "<null class>"
+            Info ? Info->GetName().CStr() : "<invalid class handle>"
         );
         return nullptr;
     }
 
-    if (!Class)
+    if (!Info || !Info->Factory)
     {
-        TELOS_LOG(LogCore, Error, "[ObjectRegistry] Refusing to construct a null class.");
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Refusing to construct a class: the supplied class handle is null, stale, or not constructible."
+        );
         return nullptr;
     }
 
-    if (!RequiredBaseClass)
+    if (!RequiredBase)
     {
         TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Typed construction rejected for '{}': target base class is not registered.",
-            Class->GetName().CStr()
+            Info->GetName().CStr()
         );
         return nullptr;
     }
 
-    FClassInfo* Info = Classes.Find(Class->GetName());
-    if (Info != Class || !Info->Factory)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] Refusing to construct '{}': the class handle is not the registered, constructible class.",
-            Class->GetName().CStr()
-        );
-        return nullptr;
-    }
-
-    if (!Info->IsChildOf(RequiredBaseClass))
+    if (!Info->IsChildOf(RequiredBase))
     {
         TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] Type mismatch: requested '{}' is not a child of '{}'.",
             Info->GetName().CStr(),
-            RequiredBaseClass->GetName().CStr()
+            RequiredBase->GetName().CStr()
         );
         return nullptr;
     }
@@ -1122,13 +1146,60 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
 {
     CheckGameThread("ReleaseModuleObjects");
 
-    // Remove the entry before destroying the scope. This prevents reentrant lookups from
-    // returning a scope that is already being destroyed.
-    if (RObject** Found = ModuleScopes.Find(ModuleName))
-    {
-        RObject* Scope = *Found;
-        ModuleScopes.Remove(ModuleName);
+    RObject* const* Found = ModuleScopes.Find(ModuleName);
+    const bool bHasScope = Found != nullptr;
+    RObject* Scope = Found ? *Found : nullptr;
 
+    // Preflight every live instance of a class owned by this module. Ordinary instances beneath
+    // this module's scope will be destroyed with it; instances in another scope must block the
+    // unload. Foreign CDO subobjects are checked here too, so this method is safe on its own.
+    // This pass is read-only: a failed release leaves the scope and its children untouched.
+    for (const auto& ClassPair : Classes)
+    {
+        const FClassInfo& ClassInfo = ClassPair.second;
+        if (ClassInfo.GetOwningModule() != ModuleName)
+        {
+            continue;
+        }
+
+        for (const auto& InstancePair : LiveInstances)
+        {
+            const FLiveInstanceRecord& Record = InstancePair.second;
+            if (Record.ClassInfo != &ClassInfo || Record.Kind == EInstanceKind::ClassDefaultObject)
+            {
+                continue;
+            }
+
+            if (Record.Kind == EInstanceKind::DefaultSubobject)
+            {
+                if (Record.OwnerClass && Record.OwnerClass->GetOwningModule() == ModuleName)
+                {
+                    continue;
+                }
+            }
+            else if (Scope && Record.Instance && IsOwnedBy(Record.Instance, Scope))
+            {
+                continue;
+            }
+
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ObjectRegistry] Cannot release objects for '{}': instance of '{}' (ID: {}) "
+                "is not owned by that module's lifetime scope. The module must remain loaded.",
+                ModuleName.CStr(),
+                ClassInfo.GetName().CStr(),
+                Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first
+            );
+            return false;
+        }
+    }
+
+    // No externally-owned instances remain. Remove the entry before destroying the scope so
+    // reentrant lookups cannot return a scope that is already being destroyed.
+    if (bHasScope)
+    {
+        ModuleScopes.Remove(ModuleName);
         if (Scope)
         {
             DestroyScope(Scope);
@@ -1138,12 +1209,12 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
     int32_t LiveCount = 0;
     if (HasLiveInstancesForModule(ModuleName, &LiveCount))
     {
+        // This is now an invariant failure rather than an expected unload refusal.
         TELOS_LOG(
             LogCore,
             Error,
             "[ObjectRegistry] '{}' still has {} live object(s) after its scope was released. "
-            "They belong to classes this module declared but are owned elsewhere. "
-            "The library and its class metadata must remain loaded.",
+            "The object registry's ownership accounting is inconsistent.",
             ModuleName.CStr(),
             LiveCount
         );

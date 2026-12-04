@@ -6,6 +6,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Templates/TypeName.h"
+#include "Templates/SmartPointer.h"
 #include "Archive.h"
 #include <cstddef>
 #include <cstdint>
@@ -104,6 +105,11 @@ private:
     FClassInfo* ClassInfo = nullptr;   // set by FObjectRegistry::RegisterInstance
 };
 
+// RObject and every complete derived type are engine-managed. Declare this specialization
+// after RObject is complete so std::is_base_of is well-formed.
+template <typename T>
+struct TIsRObjectType<T, std::enable_if_t<std::is_base_of_v<RObject, std::remove_cv_t<T>>>> : std::true_type {};
+
 namespace PropertyAccessorDetail
 {
     // Engine references are stored as pointers to RObject or to a subclass. The canonical
@@ -183,7 +189,10 @@ To* Cast(From* Src)
     {
         static_assert(std::is_base_of_v<RObject, From>,
             "Cast<RObjectSubclass>() requires an RObject source.");
-        return Src->template IsA<To>() ? static_cast<To*>(Src) : nullptr;
+        // Normalize through the RObject subobject. This supports base-typed sources and
+        // multiple inheritance where RObject is not the first base.
+        RObject* Object = static_cast<RObject*>(Src);
+        return Object->template IsA<To>() ? static_cast<To*>(Object) : nullptr;
     }
     else
     {
@@ -293,8 +302,10 @@ struct TObjectRegistrar
         FModuleClassRegistry::GetEntries().Add({
             [](const FString& ModuleName) -> bool
             {
-                return FObjectRegistry::Get().RegisterClass<TClass>(ModuleName)
-                    != EClassRegistrationResult::Failed;
+                const EClassRegistrationResult Result =
+                    FObjectRegistry::Get().RegisterClass<TClass>(ModuleName);
+                return Result == EClassRegistrationResult::Registered ||
+                    Result == EClassRegistrationResult::AlreadyRegistered;
             },
 
             // TELOS_CURRENT_MODULE_NAME is expanded in the module that compiled this copy

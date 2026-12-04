@@ -18,15 +18,15 @@ class RObject;
 
 // Result of a class registration.
 //
-// Registered and AlreadyRegistered are both success: a class declared in a header is
-// compiled into every module that includes it, so the registration legitimately arrives
-// more than once and the extra copies must be accepted and ignored. The
-// distinction matters for one thing only: interfaces are attached to the class exactly
-// once, by the call that actually created the metadata.
+// Registered and AlreadyRegistered are success: a class declared in a header is compiled into
+// every module that includes it, so repeated registrations are accepted and ignored.
+// Deferred means its declared superclass has not registered yet; the module contribution
+// registry retries it after other entries have had a chance to register. Failed is permanent.
 enum class EClassRegistrationResult : uint8_t
 {
     Registered,
     AlreadyRegistered,
+    Deferred,
     Failed
 };
 
@@ -258,8 +258,9 @@ public:
     // ==========================================================================
     RObject* GetOrCreateModuleScope(const FString& ModuleName);
 
-    // Destroys the module's scope and reports whether instances of its classes still exist
-    // elsewhere. The module's library must remain loaded if any survive.
+    // Preflights every instance of the module's classes before mutation. If an instance is
+    // owned outside the module's scope, returns false and leaves the scope untouched. Otherwise
+    // destroys the scope and returns true. Foreign CDO subobjects are checked here as well.
     bool ReleaseModuleObjects(const FString& ModuleName);
 
     // Low-level runtime registration. TypeInfo must be the descriptor FReflectionRegistry
@@ -310,9 +311,8 @@ public:
     // True when UnregisterModuleClasses(ModuleName) would remove every class the module owns
     // and return true. Never mutates anything. Checks the pins that ReleaseModuleObjects()
     // cannot clear: a subclass in another module, or a default subobject sitting inside another
-    // module's default object. Ordinary instances are not checked here because
-    // ReleaseModuleObjects() is responsible for destroying the module's own scope and reports
-    // survivors in foreign scopes.
+    // module's default object. Ordinary instances are checked separately by ReleaseModuleObjects()
+    // before that method destroys the module's scope.
     bool CanUnregisterModuleClasses(const FString& ModuleName) const;
 
     // Removes every class this module owns, retrying across base/subclass pairs the same way

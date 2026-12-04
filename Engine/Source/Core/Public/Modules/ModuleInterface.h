@@ -200,17 +200,46 @@ struct FModuleClassRegistry
         TArray<FEntry>& Entries = GetEntries();
         int32_t& RegisteredCount = GetRegisteredCount();
 
-        for (int32_t i = RegisteredCount; i < Entries.Num(); ++i)
+        // Class registration can depend on another class in the same module. Static
+        // initialization order across translation units is unspecified, so a subclass may
+        // arrive before its base. Keep unsuccessful entries pending and retry them after
+        // every pass that made progress. A genuinely missing base or other hard failure makes
+        // no progress and fails module startup without discarding successful registrations.
+        while (RegisteredCount < Entries.Num())
         {
-            if (Entries[i].Register &&
-                !Entries[i].Register(ModuleName))
+            const int32_t PreviousRegisteredCount = RegisteredCount;
+            TArray<FEntry> NextEntries;
+
+            for (int32_t Index = 0; Index < PreviousRegisteredCount; ++Index)
             {
-                // Successfully registered entries remain registered.
-                // Deferred shutdown will clean them up.
-                return false;
+                NextEntries.Add(Entries[Index]);
             }
 
-            ++RegisteredCount;
+            TArray<FEntry> PendingEntries;
+            const int32_t EntryCount = Entries.Num();
+            for (int32_t Index = PreviousRegisteredCount; Index < EntryCount; ++Index)
+            {
+                const FEntry& Entry = Entries[Index];
+                if (Entry.Register && !Entry.Register(ModuleName))
+                {
+                    PendingEntries.Add(Entry);
+                    continue;
+                }
+
+                NextEntries.Add(Entry);
+                ++RegisteredCount;
+            }
+
+            for (const FEntry& Entry : PendingEntries)
+            {
+                NextEntries.Add(Entry);
+            }
+            Entries = NextEntries;
+
+            if (RegisteredCount == PreviousRegisteredCount)
+            {
+                return false;
+            }
         }
 
         return true;

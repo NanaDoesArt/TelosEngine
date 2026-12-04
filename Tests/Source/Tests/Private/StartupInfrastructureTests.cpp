@@ -116,6 +116,17 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
 {
     using namespace StartupInfrastructureTest;
 
+    static_assert(TIsRObjectType<FTestEngineBase>::value,
+        "RObject-derived classes must be recognized by Core smart-pointer ownership traits.");
+    static_assert(TIsRObjectType<FTestEngineSubclass>::value,
+        "The ownership trait must recognize indirect RObject subclasses.");
+
+    Verify(
+        TIsRObjectType<FTestEngineBase>::value && TIsRObjectType<FTestEngineSubclass>::value,
+        "RObjectSmartPointerTrait",
+        "Core's ownership trait recognizes direct and indirect RObject subclasses."
+    );
+
     // 1. INI reader: sections, comments, whitespace, quotes, duplicates, and malformed input.
     {
         FConfigFile Config;
@@ -247,6 +258,26 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "NewObject<T>(Outer, Class) rejects a class unrelated to T."
         );
 
+        const FClassInfo* InvalidClassHandle = reinterpret_cast<const FClassInfo*>(std::uintptr_t{ 1 });
+        Verify(
+            NewObject<FTestEngineBase>(Outer, InvalidClassHandle) == nullptr,
+            "NewObjectByClassRejectsInvalidHandle",
+            "Typed construction rejects an invalid class handle without dereferencing it."
+        );
+
+        Verify(
+            Cast<FTestEngineSubclass>(AsBase) == static_cast<FTestEngineSubclass*>(AsBase),
+            "CastFromBasePointerToDerived",
+            "A reflected class cast works when the source is typed as an ancestor."
+        );
+        FTestOtherEngine* OtherObject = NewObject<FTestOtherEngine>(Outer);
+        Verify(
+            Cast<FTestEngineSubclass>(OtherObject) == nullptr,
+            "CastRejectsUnrelatedClass",
+            "A reflected class cast returns null for an unrelated runtime class."
+        );
+
+        Destroy(OtherObject);
         Destroy(AsBase);
         Destroy(Outer);
     }
@@ -443,6 +474,11 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "OffsetObjectReflectionAddress",
             "GetReflectionAddress() recovers the complete-object address from the RObject base."
         );
+        Verify(
+            Cast<FTestOffsetEngine>(AsObject) == Complete,
+            "OffsetClassCastAdjustsPointer",
+            "A reflected cast adjusts from a non-first RObject base to the complete derived object."
+        );
 
         const FPropertyInfo Reference =
             MakeEngineReference<FTestReferenceHolder, &FTestReferenceHolder::Engine>("Engine");
@@ -549,7 +585,34 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
     }
 
-    // 11. The container's advertised limit is part of its contract, not an aspiration.
+    // 11. A failed module-scope release must be non-mutating when another scope owns an
+    //     instance of one of the module's classes.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        RObject* ModuleScope = Registry.GetOrCreateModuleScope("Tests_Tests");
+        RObject* ExternalScope = Registry.GetOrCreateModuleScope("ExternalLifetimeTest");
+        FTestEngineBase* ExternallyOwned = NewObject<FTestEngineBase>(ExternalScope);
+
+        const bool bReleased = Registry.ReleaseModuleObjects("Tests_Tests");
+        Verify(
+            ModuleScope != nullptr && ExternalScope != nullptr && ExternallyOwned != nullptr &&
+            !bReleased &&
+            Registry.GetOrCreateModuleScope("Tests_Tests") == ModuleScope &&
+            Registry.FindClass(FTestEngineBase::StaticClassName()) != nullptr &&
+            ExternallyOwned->GetClass() == Registry.FindClass(FTestEngineBase::StaticClassName()),
+            "ModuleScopeReleaseIsAtomic",
+            "A foreign-owned instance blocks release without destroying the module scope or its class metadata."
+        );
+
+        Destroy(ExternallyOwned);
+        Verify(
+            Registry.ReleaseModuleObjects("ExternalLifetimeTest"),
+            "ExternalLifetimeScopeReleased",
+            "The temporary foreign owner scope can be released after its child is destroyed."
+        );
+    }
+
+    // 12. The container's advertised limit is part of its contract, not an aspiration.
     {
         Verify(
             TArray<int32_t>::MaxSize == 2147483647 &&
