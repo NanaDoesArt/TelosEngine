@@ -1088,18 +1088,55 @@ void FObjectRegistry::Shutdown()
     }
     bShutdownExecuted = true;
 
-    // Every module that can create objects depends on the Object module, so all of them have
-    // unloaded by the time this runs. A scope that is still in the map means a module was never
-    // unloaded. Its library may already be gone, so the scope is reported, not destroyed.
+    // Resident modules intentionally remain mapped until process termination, so their
+    // ordinary unload callbacks never release their object scopes. We can safely release
+    // those scopes now: the modules are still loaded, and ReleaseModuleObjects() performs
+    // the same ownership preflight used by normal module teardown.
+    //
+    // Do not do this for nonresident or unknown modules. A nonresident module may already
+    // have been unmapped after a failed/partial teardown, and destroying its objects could
+    // dispatch destructors into unloaded code. Such scopes remain diagnostic failures.
+    std::vector<FString> ResidentModules;
+    FModuleManager& Modules = FModuleManager::Get();
+    for (const auto& Pair : ModuleScopes)
+    {
+        if (Modules.GetModuleLifetimePolicy(Pair.first) == EModuleLifetimePolicy::Resident)
+        {
+            ResidentModules.push_back(Pair.first);
+        }
+    }
+
+    for (const FString& ModuleName : ResidentModules)
+    {
+        if (!ReleaseModuleObjects(ModuleName))
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ObjectRegistry] Could not release the lifetime scope for resident module '{}'.",
+                ModuleName.CStr()
+            );
+        }
+    }
+
+    // Anything still present is either a nonresident module that failed to unload or a
+    // module whose lifetime policy is unknown. Keep the scope alive through the audit so
+    // it is counted and reported, then discard the registry's lookup entries.
     for (const auto& Pair : ModuleScopes)
     {
         const FObjectScope* Scope = static_cast<const FObjectScope*>(Pair.second);
+        const EModuleLifetimePolicy Policy = Modules.GetModuleLifetimePolicy(Pair.first);
+        const char* PolicyName =
+            Policy == EModuleLifetimePolicy::Resident ? "Resident (release failed)" :
+            Policy == EModuleLifetimePolicy::Unknown ? "Unknown" :
+            "NonResident";
         TELOS_LOG(
             LogCore,
             Error,
-            "[ObjectRegistry] Module '{}' was never unloaded; its lifetime scope (ID: {}) "
-            "still owns {} object(s).",
+            "[ObjectRegistry] Lifetime scope for module '{}' survived object runtime shutdown "
+            "(policy: {}, scope ID: {}, {} child object(s)).",
             Pair.first.CStr(),
+            PolicyName,
             Scope->GetUniqueID(),
             Scope->GetChildren().Num()
         );
@@ -1330,7 +1367,7 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
             TELOS_LOG(
                 LogCore,
                 Error,
-                "[ObjectRegistry] Leaked lifetime scope at {}: '{}' (ID: {}) still owns {} object(s). Its module was never unloaded.",
+                "[ObjectRegistry] Lifetime scope survived at {}: '{}' (ID: {}) still owns {} object(s). Its teardown did not release the scope.",
                 Phase,
                 Scope->ScopeName.CStr(),
                 Pair.first,
