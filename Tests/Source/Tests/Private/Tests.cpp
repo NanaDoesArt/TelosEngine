@@ -719,16 +719,32 @@ public:
         "The test runtime received the first teardown attempt."
     );
 
-    // Unload must unregister the class and its thunk before FreeDllHandle().
+    // Runtime teardown now succeeds, but the fixture deliberately leaves one
+    // contribution registered for a later retry. Author FinalizeModule has already
+    // succeeded and must not be called again.
     VerifyCheck(
-        Modules.UnloadModule(ModuleName),
-        "InterfaceLifetimeFirstUnload",
-        "The fixture module unloads successfully after runtime teardown is retried."
+        !Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeFinalizationDeferred",
+        "A blocked contribution keeps the fixture DLL loaded after author finalization."
     );
     VerifyCheck(
         GTestModuleRuntime.GetTeardownAttempts() == 2,
         "InterfaceLifetimeTeardownRetried",
-        "The runtime whose teardown failed is called again on the next unload attempt."
+        "The runtime whose teardown failed is retried, while its successful callback is remembered."
+    );
+
+    // The third attempt must skip the already-successful author finalizer and retry
+    // only contribution unregistration. The fixture's author finalizer rejects a
+    // second call, so success proves the wrapper retained its completion state.
+    VerifyCheck(
+        Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeFinalizationNotRepeated",
+        "The module unloads after contribution unregistration succeeds without rerunning author finalization."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 2,
+        "InterfaceLifetimeSuccessfulTeardownNotRepeated",
+        "A runtime that already completed teardown is not called again on finalization retry."
     );
 
     VerifyCheck(
