@@ -339,6 +339,15 @@ public:
                 "The probe module released the transferred handle and the object was destroyed exactly once."
             );
         }
+        // A provider cannot be unloaded while its dependent is still mapped.
+        // Tests_Tests declares Tests_AllocatorProbe as a native dependency, and
+        // this assertion runs from Tests_Tests::StartupModule() itself.
+        VerifyCheck(
+            !FModuleManager::Get().UnloadModule("Tests_AllocatorProbe"),
+            "ModuleDependencyUnloadBlocked",
+            "A provider remains mapped while a dependent module is still starting."
+        );
+
         FObjectRegistry& Registry = FObjectRegistry::Get();
 
         // 0. Serialization archives: portable scalar encoding, strings, and bounds checks
