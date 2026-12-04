@@ -1,4 +1,9 @@
 ﻿#include "Visitation.h"
+#include "Logging/Log.h"
+
+#include <mutex>
+#include <string>
+#include <unordered_set>
 
 namespace ReflectionVisitation
 {
@@ -15,12 +20,50 @@ namespace ReflectionVisitation
             return Type && (Type->Kind == ETypeKind::Struct || Type->Kind == ETypeKind::Class);
         }
 
+        // A named but unresolved type may be a legitimate forward reference while
+        // modules are still loading. Warn only when visitation actually encounters it,
+        // and only once per role/name, so a missing registration is visible without
+        // flooding the log every time an object is traversed.
+        void WarnUnresolvedTypeOnce(const char* TypeName, const char* Role)
+        {
+            if (!TypeName || !*TypeName)
+            {
+                return;
+            }
+
+            static std::mutex WarningMutex;
+            static std::unordered_set<std::string> WarnedTypes;
+            const std::string Key = std::string(Role) + ":" + TypeName;
+
+            bool bShouldLog = false;
+            {
+                std::lock_guard<std::mutex> Lock(WarningMutex);
+                bShouldLog = WarnedTypes.insert(Key).second;
+            }
+
+            if (bShouldLog)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Warning,
+                    "[ReflectionVisitation] Cannot traverse {} '{}': the reflected type is not registered.",
+                    Role,
+                    TypeName
+                );
+            }
+        }
+
         int32_t VisitArray(
             const FPropertyInfo& Property,
             const void* Value,
             FReferenceVisitor Visitor,
             void* Context)
         {
+            if (!Property.Array.ElementType && Property.Array.ElementTypeName)
+            {
+                WarnUnresolvedTypeOnce(Property.Array.ElementTypeName, "array element type");
+            }
+
             if (!Property.Array.CanSave() || !IsComposite(Property.Array.ElementType) ||
                 !Property.GetConst)
             {
@@ -67,6 +110,15 @@ namespace ReflectionVisitation
         {
             // ForEach is enough to enumerate; the write-side operations are not needed to
             // traverse. CanSave() checks the read capability without implying load support.
+            if (!Property.Map.KeyType && Property.Map.KeyTypeName)
+            {
+                WarnUnresolvedTypeOnce(Property.Map.KeyTypeName, "map key type");
+            }
+            if (!Property.Map.ValueType && Property.Map.ValueTypeName)
+            {
+                WarnUnresolvedTypeOnce(Property.Map.ValueTypeName, "map value type");
+            }
+
             if (!Property.Map.CanSave() || !Property.GetConst)
             {
                 return 0;
@@ -169,6 +221,10 @@ namespace ReflectionVisitation
 
                 if (!Property.Type || !Property.GetConst)
                 {
+                    if (!Property.Type && Property.TypeName)
+                    {
+                        WarnUnresolvedTypeOnce(Property.TypeName, "property type");
+                    }
                     continue;
                 }
 

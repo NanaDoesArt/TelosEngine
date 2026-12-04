@@ -26,7 +26,7 @@ The intended policy has three levels. These are represented by `EModuleLifetimeP
 
 `Reloadable` is a stronger promise than `Unloadable`. A module must not be called reloadable merely because its DLL can be opened and closed.
 
-The module template defaults `MODULE_LIFETIME_POLICY` to `Unloadable`, so ordinary modules require no extra configuration. `Core` and `Launch` declare themselves `Resident`. The generated wrapper publishes the CMake-resolved effective policy in the API table; module authors do not duplicate that policy in C++. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
+The module template defaults `MODULE_LIFETIME_POLICY` to `Unloadable`, so ordinary modules require no extra configuration. `Core`, `Reflection`, and `Launch` declare themselves `Resident`. Reflection owns the built-in type descriptors and their operation pointers, so its image must remain mapped while other modules use that metadata. The generated wrapper publishes the CMake-resolved effective policy in the API table; module authors do not duplicate that policy in C++. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
 
 ### Suggested initial classification
 
@@ -240,6 +240,7 @@ Therefore the initial policy should keep the process host and the code that driv
 
 The current code already provides:
 - a versioned exported C function table via `TelosGetModuleAPI()`, validated before module creation;
+- a versioned `FBootGraphV1` host-to-launcher contract, validated before boot modules are loaded;
 - a generated `Project::ModuleAPI` interface target for public headers and transitive compile usage requirements, without a native link to the module DLL;
 - optional public/private compile-only module dependency declarations that resolve to API targets and do not affect runtime boot order;
 - an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
@@ -249,7 +250,7 @@ The current code already provides:
 - cached policy queries through `FModuleManager::GetModuleLifetimePolicy()`;
 - runtime unload rejection for `Resident` modules;
 - reverse-order bulk unloading that retains resident modules until process termination;
-- explicit `Resident` declarations for `Core` and `Launch`;
+- explicit `Resident` declarations for `Core`, `Reflection`, and `Launch`;
 - CMake-generated default module entry points, with focused engine-managed startup callbacks for exceptional initialization;
 - typed modular feature discovery with provider-owned registrations withdrawn when shutdown begins;
 - manager-owned module records and load order;

@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Object/Object.h"
+#include "Templates/WeakObjectPtr.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleApi.h"
 #include "Object/ObjectSerialization.h"
@@ -150,6 +151,11 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "Core advertises a resident lifetime because it owns process-wide services."
         );
         Verify(
+            Modules.GetModuleLifetimePolicy("Engine_Reflection") == EModuleLifetimePolicy::Resident,
+            "ReflectionModuleIsResident",
+            "Reflection owns built-in type descriptors and operation pointers that must remain mapped while other modules use them."
+        );
+        Verify(
             Modules.GetModuleLifetimePolicy("Tests_Tests") == EModuleLifetimePolicy::Unloadable,
             "ModulesDefaultToUnloadable",
             "Modules that do not override the policy default to unloadable."
@@ -183,6 +189,35 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         "RObjectSmartPointerTrait",
         "Core's ownership trait recognizes direct and indirect RObject subclasses."
     );
+
+    // Weak object handles are identity-based, non-owning keys. Their hash remains
+    // stable after the target is destroyed, while IsValid() reflects object lifetime.
+    {
+        TWeakObjectPtr<FTestEngineSubclass> EmptyWeak;
+        Verify(
+            EmptyWeak == nullptr,
+            "WeakObjectPtrNullComparison",
+            "An empty weak object handle compares equal to nullptr."
+        );
+
+        FTestEngineSubclass* Target = NewObject<FTestEngineSubclass>();
+        TWeakObjectPtr<FTestEngineSubclass> Weak(Target);
+        TMap<TWeakObjectPtr<FTestEngineSubclass>, int32_t> WeakMap;
+        WeakMap.Add(Weak, 42);
+        const int32_t* FoundValue = WeakMap.Find(Weak);
+        Verify(
+            Target != nullptr && FoundValue && *FoundValue == 42,
+            "WeakObjectPtrHashKey",
+            "A weak object handle can be used as a TMap key."
+        );
+
+        Destroy(Target);
+        Verify(
+            !Weak.IsValid() && WeakMap.Find(Weak) != nullptr,
+            "WeakObjectPtrStableIdentityAfterDestroy",
+            "Destroying the object expires the handle without changing its identity or map hash."
+        );
+    }
 
     // 1. INI reader: sections, comments, whitespace, quotes, duplicates, and malformed input.
     {

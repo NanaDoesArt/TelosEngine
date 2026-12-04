@@ -201,6 +201,16 @@ namespace
     class FTestModuleRuntime final : public IModuleRuntime
     {
     public:
+        void FailNextLoadFor(const FString& ModuleName)
+        {
+            LoadModule = ModuleName;
+            RetryModule = ModuleName;
+            LoadAttempts = 0;
+            TeardownAttempts = 0;
+            bFailNextLoad = true;
+            bFailNextTeardown = false;
+        }
+
         void FailNextTeardownFor(const FString& ModuleName)
         {
             RetryModule = ModuleName;
@@ -208,9 +218,31 @@ namespace
             bFailNextTeardown = true;
         }
 
+        int32_t GetLoadAttempts() const
+        {
+            return LoadAttempts;
+        }
+
         int32_t GetTeardownAttempts() const
         {
             return TeardownAttempts;
+        }
+
+        bool OnModuleLoaded(const FString& ModuleName) override
+        {
+            if (ModuleName != LoadModule)
+            {
+                return true;
+            }
+
+            ++LoadAttempts;
+            if (bFailNextLoad)
+            {
+                bFailNextLoad = false;
+                return false;
+            }
+
+            return true;
         }
 
         bool OnModuleTeardown(
@@ -234,8 +266,11 @@ namespace
         }
 
     private:
+        FString LoadModule;
         FString RetryModule;
+        int32_t LoadAttempts = 0;
         int32_t TeardownAttempts = 0;
+        bool bFailNextLoad = false;
         bool bFailNextTeardown = false;
     };
 
@@ -600,6 +635,32 @@ public:
 
     FModuleManager& Modules = FModuleManager::Get();
 
+    // A runtime can partially prepare a module and then reject its load. The manager
+    // must roll that notification back immediately, and a later unload must not repeat
+    // a teardown callback that already succeeded.
+    GTestModuleRuntime.FailNextLoadFor(FString(ModuleName));
+    VerifyCheck(
+        Modules.LoadModule(ModuleName) == nullptr,
+        "InterfaceLifetimeRuntimeLoadRejected",
+        "The fixture runtime can reject a module before its startup entry point runs."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetLoadAttempts() == 1 &&
+        GTestModuleRuntime.GetTeardownAttempts() == 1,
+        "InterfaceLifetimeFailedLoadRolledBack",
+        "A failed runtime load notification is paired with one successful teardown notification."
+    );
+    VerifyCheck(
+        Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeFailedLoadRecordCleaned",
+        "The failed load record can be removed without repeating completed runtime teardown."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 1,
+        "InterfaceLifetimeFailedLoadTeardownNotRepeated",
+        "Cleanup of the failed load does not notify a runtime twice."
+    );
+
     auto VerifyLoadedInterface = [&]()
     {
         const FClassInfo* Info = Registry.FindClass(ClassName);
@@ -670,6 +731,14 @@ public:
                 "ModularFeatureTypedDiscovery",
                 "A consumer discovers and calls the provider through its abstract feature interface."
             );
+
+            TSharedPtr<int32_t> CrossModuleShared = Features[0]->CreateSharedValue();
+            VerifyCheck(
+                CrossModuleShared && *CrossModuleShared == 0x5A17,
+                "CrossModuleSharedAllocation",
+                "The consumer can release a shared allocation created by the provider through Core's process-wide allocator."
+            );
+            CrossModuleShared.Reset();
         }
     };
 

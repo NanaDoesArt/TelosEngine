@@ -2,6 +2,7 @@
 
 #include "Object/Interface.h"
 #include "Modules/ModularFeature.h"
+#include "Templates/SmartPointer.h"
 
 class IInterfaceLifetimeProbe
 {
@@ -22,4 +23,5 @@ public:
     }
 
     virtual int32_t GetFeatureValue() const = 0;
+    virtual TSharedPtr<int32_t> CreateSharedValue() const = 0;
 };

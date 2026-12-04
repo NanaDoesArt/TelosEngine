@@ -9,7 +9,7 @@ struct Core_API FPlatformProcess
     static void FreeDllHandle(void* DllHandle);
     static void* GetDllExport(void* DllHandle, const char* ProcName);
 
-    // Looks up an exported symbol from the running host executable (e.g., GetBootModules)
+    // Looks up an exported symbol from the running host executable (e.g., GetBootGraphV1)
     static void* GetMainExecutableExport(const char* ProcName);
 
     // Returns the absolute path to the running executable, or an empty string on failure.

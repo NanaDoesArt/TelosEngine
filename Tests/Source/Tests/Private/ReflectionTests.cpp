@@ -250,6 +250,7 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     REFLECT_CHECK(IntType->Size == sizeof(int));
     REFLECT_CHECK(IntType->Alignment == alignof(int));
     REFLECT_CHECK(IntType->Kind == ETypeKind::Primitive);
+    REFLECT_CHECK(IntType->OwningModule == "Engine_Reflection");
     REFLECT_CHECK(IntType->Path.Contains("/Script/"));
     REFLECT_CHECK(Registry.FindTypeByPath(IntType->Path) == IntType);
     REFLECT_CHECK(Registry.FindTypeByPath(IntType->Path.CStr()) == IntType);

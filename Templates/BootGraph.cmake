@@ -161,11 +161,18 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
 #endif
 
 extern "C" TELOS_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
-extern "C" TELOS_EXPORT const char* const* GetBootModules(int* OutCount)
+#include "Modules/BootGraph.h"
+
+extern "C" TELOS_EXPORT const FBootGraphV1* GetBootGraphV1(std::uint32_t RequestedVersion)
 {
-    static const char* Modules[] = { @BOOT_ARRAY_STR@ };
-    *OutCount = sizeof(Modules) / sizeof(Modules[0]);
-    return Modules;
+    static const char* const Modules[] = { @BOOT_ARRAY_STR@ };
+    static const FBootGraphV1 BootGraph{
+        TELOS_BOOT_GRAPH_ABI_VERSION,
+        static_cast<std::uint32_t>(sizeof(FBootGraphV1)),
+        static_cast<std::int32_t>(sizeof(Modules) / sizeof(Modules[0])),
+        Modules
+    };
+    return RequestedVersion == TELOS_BOOT_GRAPH_ABI_VERSION ? &BootGraph : nullptr;
 }
 extern "C" TELOS_IMPORT int EngineMain(int argc, char* argv[]);
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "Object/Object.h"
 #include <cstdint>
+#include <cstddef>
 #include "Object/ObjectRegistry.h"
 
 template <typename T>
@@ -33,6 +34,7 @@ public:
     }
 
     bool IsValid() const { return Get() != nullptr; }
+    uint64_t GetUniqueID() const { return ObjectUniqueID; }
     explicit operator bool() const { return IsValid(); }
     void Reset() { ObjectUniqueID = 0; }
 
@@ -41,7 +43,21 @@ public:
 
     bool operator==(const TWeakObjectPtr& Other) const { return ObjectUniqueID == Other.ObjectUniqueID; }
     bool operator!=(const TWeakObjectPtr& Other) const { return ObjectUniqueID != Other.ObjectUniqueID; }
+    bool operator==(std::nullptr_t) const { return ObjectUniqueID == 0; }
+    bool operator!=(std::nullptr_t) const { return ObjectUniqueID != 0; }
 
 private:
     uint64_t ObjectUniqueID = 0;
 };
+
+namespace eastl
+{
+    template <typename T>
+    struct hash<TWeakObjectPtr<T>>
+    {
+        std::size_t operator()(const TWeakObjectPtr<T>& Pointer) const
+        {
+            return static_cast<std::size_t>(Pointer.GetUniqueID());
+        }
+    };
+}

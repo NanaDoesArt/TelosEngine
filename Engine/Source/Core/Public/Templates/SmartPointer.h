@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <type_traits>
 
-// Specialized by the object module for engine-managed object hierarchies.
+// Specialized by the object module for engine-managed object hierarchies. The trait is
+// consulted only at ownership-creation entry points after T is complete; destructors
+// must not inspect it because a forward-declared T may be destroyed in another translation unit.
 template <typename T, typename = void>
 struct TIsRObjectType : std::false_type {};
 
@@ -25,13 +27,14 @@ public:
     TSharedPtr(std::nullptr_t) : Ptr(nullptr) {}
     explicit TSharedPtr(T* RawPtr) : Ptr(RawPtr)
     {
+        static_assert(sizeof(T) > 0, "Raw-pointer ownership requires a complete type.");
         static_assert(!TIsRObjectType<T>::value, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
     }
 
-    ~TSharedPtr()
-    {
-        static_assert(!TIsRObjectType<T>::value, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
-    }
+    // Do not put the RObject trait assertion here: a handle to a forward-declared
+    // type may be destroyed in a translation unit that has not included Object.h.
+    // Ownership entry points enforce the rule once T is complete.
+    ~TSharedPtr() = default;
 
     TSharedPtr(const TSharedPtr&) = default;
     TSharedPtr& operator=(const TSharedPtr&) = default;
@@ -121,13 +124,11 @@ public:
     TWeakPtr() = default;
     TWeakPtr(const TSharedPtr<T>& Shared) : Ptr(Shared.Ptr)
     {
+        static_assert(sizeof(T) > 0, "Creating a weak shared pointer requires a complete type.");
         static_assert(!TIsRObjectType<T>::value, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
     }
 
-    ~TWeakPtr()
-    {
-        static_assert(!TIsRObjectType<T>::value, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
-    }
+    ~TWeakPtr() = default;
 
     TWeakPtr(const TWeakPtr&) = default;
     TWeakPtr& operator=(const TWeakPtr&) = default;
@@ -150,13 +151,11 @@ public:
     TUniquePtr(std::nullptr_t) : Ptr(nullptr) {}
     explicit TUniquePtr(T* RawPtr) : Ptr(RawPtr)
     {
+        static_assert(sizeof(T) > 0, "Raw-pointer ownership requires a complete type.");
         static_assert(!TIsRObjectType<T>::value, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
     }
 
-    ~TUniquePtr()
-    {
-        static_assert(!TIsRObjectType<T>::value, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
-    }
+    ~TUniquePtr() = default;
 
     TUniquePtr(const TUniquePtr&) = delete;
     TUniquePtr& operator=(const TUniquePtr&) = delete;
@@ -172,7 +171,12 @@ public:
     T& operator*() const { return *Ptr; }
 
     T* Release() { return Ptr.release(); }
-    void Reset(T* NewPtr = nullptr) { Ptr.reset(NewPtr); }
+    void Reset(T* NewPtr = nullptr)
+    {
+        static_assert(sizeof(T) > 0, "Raw-pointer ownership requires a complete type.");
+        static_assert(!TIsRObjectType<T>::value, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
+        Ptr.reset(NewPtr);
+    }
 
 private:
     eastl::unique_ptr<T> Ptr;
@@ -181,6 +185,7 @@ private:
 template <typename T, typename... Args>
 TSharedPtr<T> MakeShared(Args&&... args)
 {
+    static_assert(sizeof(T) > 0, "MakeShared requires a complete type.");
     static_assert(!TIsRObjectType<T>::value, "RObject subclasses cannot use MakeShared! Use NewObject<T>(Outer) instead.");
     return TSharedPtr<T>(eastl::make_shared<T>(eastl::forward<Args>(args)...));
 }
@@ -194,6 +199,7 @@ TSharedRef<T> MakeSharedRef(Args&&... args)
 template <typename T, typename... Args>
 TUniquePtr<T> MakeUnique(Args&&... args)
 {
+    static_assert(sizeof(T) > 0, "MakeUnique requires a complete type.");
     static_assert(!TIsRObjectType<T>::value, "RObject subclasses cannot use MakeUnique! Use NewObject<T>(Outer) instead.");
     return TUniquePtr<T>(new T(eastl::forward<Args>(args)...));
 }

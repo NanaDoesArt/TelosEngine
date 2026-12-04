@@ -77,7 +77,7 @@ function(telos_package_project PROJ)
         add_executable(${PROJ} "${LAUNCHER_STUB}")
         target_link_libraries(${PROJ} PRIVATE ${ENTRY_POINT_MODULE})
 
-        # The engine finds GetBootModules() inside the host executable by name. On Windows the
+        # The engine finds GetBootGraphV1() inside the host executable by name. On Windows the
         # __declspec(dllexport) on the stub is enough; on Linux/macOS the executable must also be
         # linked to export its symbols (-rdynamic), or the lookup fails at startup.
         if(NOT WIN32)
