@@ -13,7 +13,7 @@ get_filename_component(MODULE_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
 if(NOT MODULE_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR
             "[Telos] Module folder '${MODULE_NAME}' is not a valid C++ identifier. "
-            "The folder name becomes the class name F${MODULE_NAME}Module, so rename the folder.")
+            "The folder name becomes the module name, so rename the folder.")
 endif()
 
 set(QUALIFIED_MODULE_NAME "${PARENT_PROJECT_NAME}_${MODULE_NAME}")
@@ -103,9 +103,9 @@ if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
     file(MAKE_DIRECTORY "${MODULE_GENERATED_DIR}")
     set(MODULE_ENTRY_POINT_CPP "${MODULE_GENERATED_DIR}/ModuleEntryPoint.cpp")
     file(WRITE "${MODULE_ENTRY_POINT_CPP}"
-        "#include \"Modules/ModuleInterface.h\"\\n"
-        "class FDefaultModuleImpl final : public IModuleInterface {};\\n"
-        "IMPLEMENT_MODULE(FDefaultModuleImpl)\\n"
+        "#include \"Modules/ModuleInterface.h\"\n"
+        "class FDefaultModuleImpl final : public IModuleInterface {};\n"
+        "IMPLEMENT_MODULE(FDefaultModuleImpl)\n"
     )
     list(APPEND SOURCE_FILES "${MODULE_ENTRY_POINT_CPP}")
 endif()
