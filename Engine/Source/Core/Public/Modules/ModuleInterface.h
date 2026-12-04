@@ -146,6 +146,8 @@ public:
     virtual ~IModuleInterface() = default;
 
     // Establishes foundational registration required by automatic classes.
+    // The generated IMPLEMENT_MODULE wrapper invokes this before startup callbacks
+    // and automatic class registration.
     virtual bool PrepareModule() { return true; }
 
     // May be called after either full or partial StartupModule().
@@ -333,6 +335,9 @@ struct FModuleClassRegistry
     #define TELOS_MODULE_LIFETIME_POLICY_VALUE 2
 #endif
 
+// Each module defines its replacement allocation operators, but all of them route through
+// FMemory exported by Core. mimalloc is linked into Core, giving every module one process-wide
+// allocation heap rather than a private allocator instance per DLL.
 #define IMPLEMENT_MODULE(ModuleClass) \
     void* operator new(size_t size) \
     { \
@@ -358,6 +363,14 @@ struct FModuleClassRegistry
         if (!Ptr) throw std::bad_alloc(); \
         return Ptr; \
     } \
+    void* operator new(size_t size, const std::nothrow_t&) noexcept { return FMemory::Malloc(size); } \
+    void* operator new[](size_t size, const std::nothrow_t&) noexcept { return FMemory::Malloc(size); } \
+    void* operator new(size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return FMemory::Malloc(size, static_cast<uint32_t>(al)); } \
+    void* operator new[](size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return FMemory::Malloc(size, static_cast<uint32_t>(al)); } \
+    void operator delete(void* ptr, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+    void operator delete[](void* ptr, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+    void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+    void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
     void operator delete(void* ptr) noexcept                   { FMemory::Free(ptr); } \
     void operator delete[](void* ptr) noexcept                 { FMemory::Free(ptr); } \
     void operator delete(void* ptr, size_t) noexcept           { FMemory::Free(ptr); } \

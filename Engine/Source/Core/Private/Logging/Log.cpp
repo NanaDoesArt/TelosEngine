@@ -1,5 +1,6 @@
 #include "Logging/Log.h"
 #include "Logging/ConsoleDashboard.h"
+#include "HAL/PlatformProcess.h"
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/base_sink.h>
@@ -101,7 +102,12 @@ namespace
             return;
         }
 
-        std::filesystem::create_directories("Saved/Logs");
+        const std::filesystem::path ExecutablePath(FPlatformProcess::GetExecutablePath().CStr());
+        const std::filesystem::path ExecutableDirectory = ExecutablePath.has_parent_path()
+            ? ExecutablePath.parent_path()
+            : std::filesystem::current_path();
+        const std::filesystem::path LogDirectory = ExecutableDirectory / "Saved" / "Logs";
+        std::filesystem::create_directories(LogDirectory);
 
         ConsoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
         ConsoleSink->set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
@@ -111,7 +117,8 @@ namespace
         ConsoleRouter = std::make_shared<spdlog::sinks::dist_sink_mt>();
         ApplyConsoleRouting();
 
-        auto FileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>("Saved/Logs/Telos.log", true);
+        const std::filesystem::path LogFilePath = LogDirectory / "Telos.log";
+        auto FileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(LogFilePath.string(), true);
         FileSink->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] %v");
 
         EngineLogger = std::make_shared<spdlog::logger>(

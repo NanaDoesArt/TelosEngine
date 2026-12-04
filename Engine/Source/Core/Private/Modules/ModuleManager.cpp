@@ -706,6 +706,8 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     LoadedModules.Add(ModuleName, NewRecord);
 
+    bool bRuntimeNotificationAttempted = false;
+
     auto MarkFailed = [&](bool bStartupWasEntered)
     {
         if (FModuleRecord* Record = LoadedModules.Find(ModuleName))
@@ -718,6 +720,15 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
             {
                 Record->bShutdownExecuted = true;
             }
+        }
+
+        // A module that fails before its startup entry point is entered must undo
+        // any runtime state established by NotifyModuleLoaded(). Mark it Failed
+        // first so runtime cleanup observes the correct transition state. If
+        // startup was entered, normal unload ordering performs shutdown first.
+        if (bRuntimeNotificationAttempted && !bStartupWasEntered)
+        {
+            NotifyModuleTeardown(ModuleName, EModuleTeardownMode::Destroy);
         }
 
         // Add only after the load attempt has finished. Nested dependencies
@@ -738,21 +749,6 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         }
         MarkFailed(false);
     };
-
-    // Runtime state is established before module contributions and
-    // StartupModule() are processed.
-    if (!NotifyModuleLoaded(ModuleName))
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ModuleManager] Runtime initialization failed for '{}'.",
-            ModuleName.CStr()
-        );
-
-        MarkFailed(false);
-        return nullptr;
-    }
 
     auto GetModuleApi = reinterpret_cast<FGetModuleAPIFn>(
         FPlatformProcess::GetDllExport(Handle, "TelosGetModuleAPI")
@@ -820,6 +816,23 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     // Once the table is validated, its policy is trustworthy even if instance
     // creation later fails. This allows safe cleanup of failed unloadable modules.
     ApiRecord->LifetimePolicy = static_cast<EModuleLifetimePolicy>(Api->LifetimePolicy);
+
+    // Do not publish a module to engine runtimes until its ABI and lifetime
+    // contract have been validated. This must still precede StartupModule(),
+    // because runtimes prepare per-module state before author startup runs.
+    bRuntimeNotificationAttempted = true;
+    if (!NotifyModuleLoaded(ModuleName))
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ModuleManager] Runtime initialization failed for '{}'.",
+            ModuleName.CStr()
+        );
+
+        MarkFailed(false);
+        return nullptr;
+    }
 
     void* ModuleObject = nullptr;
     try

@@ -520,6 +520,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FUNCTION_CHECK(Rebind->Parameters[0].bIsPointer && Rebind->Parameters[0].bIsReference);
         FUNCTION_CHECK(!Rebind->Parameters[0].bIsPointerConst && !Rebind->Parameters[0].bIsConst);
         FUNCTION_CHECK(ReadFixed->Parameters[0].bIsPointerConst && !ReadFixed->Parameters[0].bIsConst);
+        FUNCTION_CHECK(ReflectionInspection::Describe(*Type).Contains("int* const& Value"));
         FUNCTION_CHECK(!RebindConstPointee->Parameters[0].bIsPointerConst && RebindConstPointee->Parameters[0].bIsConst);
         FUNCTION_CHECK(Rebind->IsInvokable() && ReadFixed->IsInvokable() && RebindConstPointee->IsInvokable());
 

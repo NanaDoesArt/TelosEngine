@@ -125,7 +125,7 @@ class Core_API FModuleManager
     struct FUnloadGuard
     {
         FModuleManager& Manager;
-        const FString& ModuleName;
+        FString ModuleName;
 
         FUnloadGuard(FModuleManager& InManager, const FString& InModuleName)
             : Manager(InManager), ModuleName(InModuleName)

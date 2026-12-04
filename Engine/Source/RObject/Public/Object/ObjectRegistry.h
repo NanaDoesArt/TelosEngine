@@ -483,14 +483,18 @@ public:
     // without a separate creation function. Engine internals; call sites use NewObject<T>(). 
     RObject* GetConstructionSite() const;
 
-    // O(1) counters for the console dashboard and diagnostics. Class default objects are metadata,
-    // and every successfully registered class has exactly one (a class whose default object failed
-    // to build is rolled back with it), so they cancel out here. Never use these to decide whether
-    // a module can unload: that is HasLiveInstancesForModule().
+    // Dashboard/diagnostic count of ordinary live objects. Class default objects and their
+    // owned default subobjects are excluded. Never use this to decide whether a module can
+    // unload: that is HasLiveInstancesForModule().
     int32_t GetLiveObjectCount() const
     {
         CheckGameThread("GetLiveObjectCount");
-        return LiveInstances.Num() - Classes.Num();
+        int32_t LiveCount = 0;
+        for (const auto& Pair : Classes)
+        {
+            LiveCount += Pair.second.LiveInstanceCount;
+        }
+        return LiveCount;
     }
 
     int32_t GetRegisteredClassCount() const

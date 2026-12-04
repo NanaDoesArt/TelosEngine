@@ -25,7 +25,7 @@ void FFramePacer::Reset(double NowSeconds)
         : 0.0;
 }
 
-void FFramePacer::Pace(double FrameStartSeconds)
+void FFramePacer::Pace(double FirstFrameStartSeconds)
 {
     if (FrameIntervalSeconds <= 0.0)
     {
@@ -34,7 +34,7 @@ void FFramePacer::Pace(double FrameStartSeconds)
 
     if (NextFrameDeadlineSeconds <= 0.0)
     {
-        NextFrameDeadlineSeconds = FrameStartSeconds + FrameIntervalSeconds;
+        NextFrameDeadlineSeconds = FirstFrameStartSeconds + FrameIntervalSeconds;
     }
 
     double RemainingSeconds = NextFrameDeadlineSeconds - FPlatformTime::Seconds();

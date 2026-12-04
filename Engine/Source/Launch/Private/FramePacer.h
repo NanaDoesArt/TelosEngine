@@ -7,7 +7,8 @@ public:
 
     void SetTargetFrameRate(double FramesPerSecond);
     void Reset(double NowSeconds);
-    void Pace(double FrameStartSeconds);
+    // FirstFrameStartSeconds seeds the deadline only if Reset() has not already done so.
+    void Pace(double FirstFrameStartSeconds);
 
     double GetTargetFrameRate() const { return TargetFrameRate; }
 

@@ -20,10 +20,13 @@ class Core_API FThreadPool
 
     static FThreadPool& Get();
 
-    // Must be called from the owning (Main/Launch) thread
+    // Must be called from the owning (Main/Launch) thread.
     void Init(uint32_t NumThreads = 0);
 
-    // Transitions Running -> Stopping, drains all workers outside the lock, then sets Stopped
+    // Must be called from the owning (Main/Launch) thread. The implementation enforces
+    // this with Fatal logging, whose contract is to terminate the process; preserve that
+    // termination behavior if the logging backend is ever replaced.
+    // Transitions Running -> Stopping, drains all workers outside the lock, then sets Stopped.
     void Shutdown();
 
     // Returns false unless State == Running

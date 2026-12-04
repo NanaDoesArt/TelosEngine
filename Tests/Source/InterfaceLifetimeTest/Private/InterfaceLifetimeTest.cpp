@@ -20,6 +20,11 @@ namespace
         {
             return 0x5A17;
         }
+
+        TSharedPtr<int32_t> CreateSharedValue() const override
+        {
+            return MakeShared<int32_t>(0x5A17);
+        }
     };
 
     FInterfaceLifetimeFeature GInterfaceLifetimeFeature;

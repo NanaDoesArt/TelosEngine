@@ -273,8 +273,6 @@ FPropertyInfo MakeProperty(const char* PropertyName)
                       !std::is_pointer_v<TValue> && !std::is_reference_v<TValue> &&
                       !std::is_const_v<TValue> && !std::is_volatile_v<TValue>,
             "TMap keys and values must be ordinary value types.");
-        static_assert(std::is_default_constructible_v<TKey> && std::is_default_constructible_v<TValue>,
-            "TMap keys and values must be default constructible for reflected loading.");
         Property.Map = PropertyAccessorDetail::TMapOperations<TKey, TValue>::Make();
     }
 

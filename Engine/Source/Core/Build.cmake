@@ -21,7 +21,8 @@ set(PUBLIC_THIRD_PARTY_DEPENDENCIES
 )
 
 set(THIRD_PARTY_DEPENDENCIES
-        # External libraries fetched in Project/Dependencies.cmake
+        # Core is the sole owner of mimalloc. Every module's replacement new/delete
+        # operators route through the exported FMemory functions in this resident module.
         mimalloc-static
         spdlog
         BS_thread_pool

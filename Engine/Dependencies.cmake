@@ -1,9 +1,9 @@
 ﻿include(FetchContent)
 
-# Every module is a SHARED library that links its third-party code in statically. RmlUi's CMake defaults
-# BUILD_SHARED_LIBS to ON, and FreeType follows the same standard option, so it is pinned here before any
-# dependency is configured to keep a single answer for the whole tree. The engine's own modules name SHARED
-# explicitly in ModuleTemplate.cmake and are unaffected.
+# RmlUi's CMake defaults BUILD_SHARED_LIBS to ON, and FreeType follows the same standard option,
+# so it is pinned here before any dependency is configured to keep a single answer for the whole tree.
+# Engine modules are explicitly SHARED in ModuleTemplate.cmake; individual dependencies are linked
+# only by the module that owns their process-wide state (for example, mimalloc by Core).
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 

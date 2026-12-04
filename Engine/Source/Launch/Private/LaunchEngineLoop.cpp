@@ -1,4 +1,5 @@
 #include "LaunchEngineLoop.h"
+#include "Modules/BootGraph.h"
 
 #include "Core.h"
 #include "Config/ConfigSystem.h"
@@ -20,8 +21,6 @@
 FEngineLoop GEngineLoop;
 
 FEngineLoop::~FEngineLoop() = default;
-
-using GetBootModulesFn = const char* const* (*)(int*);
 
 namespace
 {
@@ -190,24 +189,33 @@ int32 FEngineLoop::Init()
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
 
-    auto GetModulesFunc = reinterpret_cast<GetBootModulesFn>(
-        FPlatformProcess::GetMainExecutableExport("GetBootModules")
+    auto GetBootGraph = reinterpret_cast<FGetBootGraphV1Fn>(
+        FPlatformProcess::GetMainExecutableExport("GetBootGraphV1")
     );
 
-    if (!GetModulesFunc)
+    if (!GetBootGraph)
     {
-        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootModules() not found in host executable.");
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootGraphV1() not found in host executable.");
         return 2;
     }
 
-    int ModuleCount = 0;
-    const char* const* Modules = GetModulesFunc(&ModuleCount);
-
-    for (int Index = 0; Index < ModuleCount; ++Index)
+    const FBootGraphV1* BootGraph = GetBootGraph(TELOS_BOOT_GRAPH_ABI_VERSION);
+    if (!BootGraph ||
+        BootGraph->AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
+        BootGraph->StructSize < sizeof(FBootGraphV1) ||
+        BootGraph->ModuleCount < 0 ||
+        (BootGraph->ModuleCount > 0 && !BootGraph->Modules))
     {
-        if (!FModuleManager::Get().LoadModule(Modules[Index]))
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: host executable returned an incompatible boot graph.");
+        return 2;
+    }
+
+    for (std::int32_t Index = 0; Index < BootGraph->ModuleCount; ++Index)
+    {
+        const char* ModuleName = BootGraph->Modules[Index];
+        if (!ModuleName || !FModuleManager::Get().LoadModule(FString(ModuleName)))
         {
-            TELOS_LOG(LogCore, Error, "[Launch] Fatal: Required boot module '{}' failed to load. Aborting startup.", Modules[Index]);
+            TELOS_LOG(LogCore, Error, "[Launch] Fatal: Required boot module '{}' failed to load. Aborting startup.", ModuleName ? ModuleName : "<null>");
             return 3;
         }
     }

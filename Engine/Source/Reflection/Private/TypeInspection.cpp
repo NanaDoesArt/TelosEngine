@@ -41,7 +41,7 @@ namespace
     }
 
     // '[const ]<Type>[*|&|&&]', the way the parameter or result is declared.
-    FString SpellType(const char* Name, bool bConst, bool bPointer, bool bReference, bool bRValueReference)
+    FString SpellType(const char* Name, bool bConst, bool bPointer, bool bPointerConst, bool bReference, bool bRValueReference)
     {
         FString Text;
         if (bConst)
@@ -52,6 +52,10 @@ namespace
         if (bPointer)
         {
             Text.Append("*");
+            if (bPointerConst)
+            {
+                Text.Append(" const");
+            }
         }
         if (bRValueReference)
         {
@@ -174,6 +178,7 @@ namespace ReflectionInspection
                     ValueTypeName(Parameter.Type, Parameter.TypeName),
                     Parameter.bIsConst,
                     Parameter.bIsPointer,
+                    Parameter.bIsPointerConst,
                     Parameter.bIsReference,
                     Parameter.bIsRValueReference).CStr());
 
@@ -201,6 +206,7 @@ namespace ReflectionInspection
                     ValueTypeName(Function.ReturnType, Function.ReturnTypeName),
                     Function.bReturnsConst,
                     Function.bReturnsPointer,
+                    false,
                     Function.bReturnsReference,
                     Function.bReturnsRValueReference).CStr());
             }
