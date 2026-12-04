@@ -20,7 +20,5 @@ void REngine::Shutdown()
 
 void REngine::Tick(float DeltaSeconds)
 {
-    // Per-frame diagnostics are trace-level: at the default Info verbosity this is filtered,
-    // so a running game does not write one line per frame.
-    TELOS_LOG(LogCore, Trace, "[Engine] Engine Ticking...");
+
 }
