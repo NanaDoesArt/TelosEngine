@@ -24,6 +24,11 @@ namespace
         }
 
         SERIALIZE_REFLECTED_PRIMITIVE(bool)
+        SERIALIZE_REFLECTED_PRIMITIVE(char)
+        SERIALIZE_REFLECTED_PRIMITIVE(wchar_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char8_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char16_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char32_t)
         SERIALIZE_REFLECTED_PRIMITIVE(int8_t)
         SERIALIZE_REFLECTED_PRIMITIVE(uint8_t)
         SERIALIZE_REFLECTED_PRIMITIVE(int16_t)
@@ -103,6 +108,11 @@ namespace
     bool IsSupportedPrimitiveType(const FTypeInfo& Type)
     {
         return Type.Name == QualifiedTypeName<bool>() ||
+            Type.Name == QualifiedTypeName<char>() ||
+            Type.Name == QualifiedTypeName<wchar_t>() ||
+            Type.Name == QualifiedTypeName<char8_t>() ||
+            Type.Name == QualifiedTypeName<char16_t>() ||
+            Type.Name == QualifiedTypeName<char32_t>() ||
             Type.Name == QualifiedTypeName<int8_t>() ||
             Type.Name == QualifiedTypeName<uint8_t>() ||
             Type.Name == QualifiedTypeName<int16_t>() ||

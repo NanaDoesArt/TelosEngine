@@ -1006,7 +1006,6 @@ namespace
         Registry.RegisterType<unsigned long long>(BuiltinModuleName, ETypeKind::Primitive);
         Registry.RegisterType<float>(BuiltinModuleName, ETypeKind::Primitive);
         Registry.RegisterType<double>(BuiltinModuleName, ETypeKind::Primitive);
-        Registry.RegisterType<long double>(BuiltinModuleName, ETypeKind::Primitive);
 
         Registry.RegisterType<FString>(BuiltinModuleName, ETypeKind::Struct);
     }

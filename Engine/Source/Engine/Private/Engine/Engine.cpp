@@ -1,6 +1,7 @@
 ﻿#include "Engine/Engine.h"
 
 #include "Application/SurfaceApplication.h"
+#include "Application/ApplicationEvent.h"
 
 void REngine::Serialize(FArchive& Ar)
 {
@@ -24,10 +25,24 @@ void REngine::Shutdown()
 
 void REngine::Tick(const FFrameTime& FrameTime)
 {
-    FSurfaceApplication::Get().Tick();
+    FSurfaceApplication& Application = FSurfaceApplication::Get();
+    Application.Tick();
 
-    if (FSurfaceApplication::Get().IsExitRequested())
+    // Surface owns the pending queue. Drain it every frame and forward each event
+    // through the engine extension point so an unhandled event cannot accumulate.
+    TArray<FApplicationEvent> Events;
+    Application.DrainEvents(Events);
+    for (const FApplicationEvent& Event : Events)
+    {
+        OnApplicationEvent(Event);
+    }
+
+    if (Application.IsExitRequested())
     {
         RequestExit();
     }
+}
+
+void REngine::OnApplicationEvent(const FApplicationEvent&)
+{
 }
