@@ -35,7 +35,7 @@ The module template defaults `MODULE_LIFETIME_POLICY` to `Unloadable`, so ordina
 - **Unloadable systems:** optional tools, editor panels, backends, and project modules that can fully destroy their state.
 - **Reloadable systems (future):** only modules for which the runtime can prove that no executable or data reference into the old image survives detach.
 
-The initial implementation should classify conservatively. A module can be promoted to a more permissive policy only after its ownership and dependency behavior is demonstrated by tests.
+The initial implementation should classify conservatively. A module should be assigned a less restrictive policy only after its ownership and dependency behavior is demonstrated by tests.
 
 ## 3. Native dependencies versus runtime dependencies
 
@@ -193,7 +193,7 @@ These gaps are intentional work items, not capabilities to assume.
 
 ## 9. Implementation sequence
 
-1. Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.
+1. ~~Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.~~ Implemented: CMake derives effective resident lifetime from native dependencies and rejects incompatible reloadable dependencies.
 2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
