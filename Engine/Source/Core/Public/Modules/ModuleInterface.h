@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "CoreAPI.h"
+#include "Modules/ModuleApi.h"
 #include "HAL/Memory.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
@@ -160,14 +161,6 @@ public:
     //
     // Implementations should be retry-safe if they can return false.
     virtual bool FinalizeModule() { return true; }
-
-    // Lifetime policy is queried once after CreateModule() and cached by the manager.
-    // Resident modules remain mapped for the process lifetime. Reloadable modules
-    // additionally opt into a future detach/reattach protocol; detach is not enabled yet.
-    virtual EModuleLifetimePolicy GetLifetimePolicy() const
-    {
-        return EModuleLifetimePolicy::Unloadable;
-    }
 
     // Hot reload opt-in.
     //
@@ -369,21 +362,15 @@ struct FModuleClassRegistry
     { \
         bool bAuthorFinalizationExecuted = false; \
     public: \
-        EModuleLifetimePolicy GetLifetimePolicy() const override \
-        { \
-            return static_cast<EModuleLifetimePolicy>(TELOS_MODULE_LIFETIME_POLICY_VALUE); \
-        } \
         bool StartupModule() override \
         { \
-            if (!ModuleClass::PrepareModule()) \
+            try \
             { \
-                return false; \
+                if (!ModuleClass::PrepareModule()) return false; \
+                if (!FModuleClassRegistry::RegisterAll(TELOS_CURRENT_MODULE_NAME)) return false; \
+                return ModuleClass::StartupModule(); \
             } \
-            if (!FModuleClassRegistry::RegisterAll(TELOS_CURRENT_MODULE_NAME)) \
-            { \
-                return false; \
-            } \
-            return ModuleClass::StartupModule(); \
+            catch (...) { return false; } \
         } \
         void ShutdownModule() override \
         { \
@@ -393,16 +380,61 @@ struct FModuleClassRegistry
         { \
             if (!bAuthorFinalizationExecuted) \
             { \
-                if (!ModuleClass::FinalizeModule()) \
-                { \
-                    return false; \
-                } \
+                if (!ModuleClass::FinalizeModule()) return false; \
                 bAuthorFinalizationExecuted = true; \
             } \
             return FModuleClassRegistry::UnregisterAll(); \
         } \
+        bool SupportsDetach() const override \
+        { \
+            return ModuleClass::SupportsDetach(); \
+        } \
     }; \
-    extern "C" TELOS_DLLEXPORT IModuleInterface* CreateModule() \
+    static void* TelosCreateModuleInstance() \
     { \
-        return new FAutoRegisteredModuleWrapper(); \
+        try { return new FAutoRegisteredModuleWrapper(); } \
+        catch (...) { return nullptr; } \
+    } \
+    static void TelosDestroyModuleInstance(void* Instance) \
+    { \
+        try { delete static_cast<FAutoRegisteredModuleWrapper*>(Instance); } \
+        catch (...) {} \
+    } \
+    static uint8_t TelosStartupModule(void* Instance) \
+    { \
+        try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->StartupModule() ? 1 : 0; } \
+        catch (...) { return 0; } \
+    } \
+    static uint8_t TelosShutdownModule(void* Instance) \
+    { \
+        try { static_cast<FAutoRegisteredModuleWrapper*>(Instance)->ShutdownModule(); return 1; } \
+        catch (...) { return 0; } \
+    } \
+    static uint8_t TelosFinalizeModule(void* Instance) \
+    { \
+        try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->FinalizeModule() ? 1 : 0; } \
+        catch (...) { return 0; } \
+    } \
+    static uint8_t TelosModuleSupportsDetach(const void* Instance) \
+    { \
+        try { return static_cast<const FAutoRegisteredModuleWrapper*>(Instance)->SupportsDetach() ? 1 : 0; } \
+        catch (...) { return 0; } \
+    } \
+    extern "C" TELOS_DLLEXPORT const FModuleApiV1* TelosGetModuleApi(uint32_t RequestedAbiVersion) \
+    { \
+        if (RequestedAbiVersion != TELOS_MODULE_ABI_VERSION) return nullptr; \
+        static const FModuleApiV1 Api = \
+        { \
+            TELOS_MODULE_ABI_VERSION, \
+            static_cast<uint32_t>(sizeof(FModuleApiV1)), \
+            TELOS_CURRENT_MODULE_NAME, \
+            TELOS_MODULE_LIFETIME_POLICY_VALUE, \
+            &TelosCreateModuleInstance, \
+            &TelosDestroyModuleInstance, \
+            &TelosStartupModule, \
+            &TelosShutdownModule, \
+            &TelosFinalizeModule, \
+            &TelosModuleSupportsDetach \
+        }; \
+        return &Api; \
     }
