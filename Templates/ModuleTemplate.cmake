@@ -104,7 +104,7 @@ if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
     set(MODULE_ENTRY_POINT_CPP "${MODULE_GENERATED_DIR}/ModuleEntryPoint.cpp")
     file(WRITE "${MODULE_ENTRY_POINT_CPP}"
         "#include \"Modules/ModuleInterface.h\"\n"
-        "class FDefaultModuleImpl final : public IModuleInterface {};\n"
+        "class FDefaultModuleImpl : public IModuleInterface {};\n"
         "IMPLEMENT_MODULE(FDefaultModuleImpl)\n"
     )
     list(APPEND SOURCE_FILES "${MODULE_ENTRY_POINT_CPP}")
