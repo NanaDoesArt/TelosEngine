@@ -47,8 +47,6 @@ private:
         Shutdown
     };
 
-    void ProcessApplicationEvents();
-
     std::string ConfiguredEngineClass;
     std::string EngineConfigPath;
 
