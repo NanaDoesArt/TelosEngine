@@ -736,9 +736,9 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
-    if (Api->LifetimePolicy != static_cast<uint32_t>(EModuleLifetimePolicy::Resident) &&
-        Api->LifetimePolicy != static_cast<uint32_t>(EModuleLifetimePolicy::Unloadable) &&
-        Api->LifetimePolicy != static_cast<uint32_t>(EModuleLifetimePolicy::Reloadable))
+    if (Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RESIDENT &&
+        Api->LifetimePolicy != TELOS_MODULE_LIFETIME_UNLOADABLE &&
+        Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RELOADABLE)
     {
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] Module '{}' returned an invalid lifetime policy.",
