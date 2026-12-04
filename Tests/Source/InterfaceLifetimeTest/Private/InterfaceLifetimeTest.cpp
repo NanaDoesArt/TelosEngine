@@ -1,4 +1,5 @@
 #include "RObject.h"
+#include "Modules/ModuleInterface.h"
 #include "InterfaceTest.h"
 #include "FunctionReflectionShared.h"
 
