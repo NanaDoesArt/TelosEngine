@@ -498,7 +498,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         Destroy(Outer);
     }
 
-    // 9. Complete-object pointer convention: reflection accessors receive the most-derived
+    // 10. Complete-object pointer convention: reflection accessors receive the most-derived
     //    address even when RObject is not the first base.
     {
         FObjectRegistry& Registry = FObjectRegistry::Get();
@@ -542,7 +542,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         Destroy(Complete);
     }
 
-    // 10. Arrays record save and load capabilities separately. A non-default-constructible
+    // 11. Arrays record save and load capabilities separately. A non-default-constructible
     //     element can be written but not reconstructed into an empty destination.
     {
         FReflectionRegistry& Registry = FReflectionRegistry::Get();
@@ -633,7 +633,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
     }
 
-    // 11. A failed module-scope release must be non-mutating when another scope owns an
+    // 12. A failed module-scope release must be non-mutating when another scope owns an
     //     instance of one of the module's classes.
     {
         FObjectRegistry& Registry = FObjectRegistry::Get();
