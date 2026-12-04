@@ -664,6 +664,17 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         }
     };
 
+    // If the binary cannot provide a trustworthy ABI table, its lifetime is
+    // unknown. Pin it for the process rather than guessing that it is unloadable.
+    auto MarkAbiFailure = [&]()
+    {
+        if (FModuleRecord* Record = LoadedModules.Find(ModuleName))
+        {
+            Record->LifetimePolicy = EModuleLifetimePolicy::Resident;
+        }
+        MarkFailed(false);
+    };
+
     // Runtime state is established before module contributions and
     // StartupModule() are processed.
     if (!NotifyModuleLoaded(ModuleName))
@@ -688,7 +699,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] TelosGetModuleApi() export not found in '{}'.",
             ModuleName.CStr());
-        MarkFailed(false);
+        MarkAbiFailure();
         return nullptr;
     }
 
@@ -702,7 +713,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] Module API query threw for '{}'.",
             ModuleName.CStr());
-        MarkFailed(false);
+        MarkAbiFailure();
         return nullptr;
     }
 
@@ -721,7 +732,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] Module '{}' returned an incompatible or incomplete API table.",
             ModuleName.CStr());
-        MarkFailed(false);
+        MarkAbiFailure();
         return nullptr;
     }
 
@@ -732,7 +743,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] Module '{}' returned an invalid lifetime policy.",
             ModuleName.CStr());
-        MarkFailed(false);
+        MarkAbiFailure();
         return nullptr;
     }
 
@@ -786,7 +797,6 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     }
 
     Record->Instance = ModuleInstance;
-    Record->LifetimePolicy = static_cast<EModuleLifetimePolicy>(Api->LifetimePolicy);
 
     bool bStarted = false;
 
