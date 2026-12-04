@@ -61,16 +61,21 @@ class Core_API FModuleManager
     bool RegisterModularFeature(const FString& FeatureName, IModularFeature* Feature);
 
     template <typename TFeature>
+    bool RegisterModularFeature(TFeature* Feature)
+    {
+        return Feature && RegisterModularFeature(
+            FString(TFeature::GetModularFeatureName()), Feature);
+    }
+
+    template <typename TFeature>
     TArray<TFeature*> GetModularFeatures() const
     {
         TArray<TFeature*> Result;
-        const FString FeatureName = TFeature::GetModularFeatureName();
-        for (const FModularFeatureRecord& Entry : ModularFeatures)
+        const TArray<IModularFeature*> Features =
+            GetModularFeaturesByName(FString(TFeature::GetModularFeatureName()));
+        for (IModularFeature* Feature : Features)
         {
-            if (Entry.FeatureName == FeatureName && Entry.Feature)
-            {
-                Result.Add(static_cast<TFeature*>(Entry.Feature));
-            }
+            Result.Add(static_cast<TFeature*>(Feature));
         }
         return Result;
     }
@@ -131,6 +136,7 @@ class Core_API FModuleManager
         }
     };
     
+    TArray<IModularFeature*> GetModularFeaturesByName(const FString& FeatureName) const;
     bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode);
     void RemoveServicedModule(const FString& ModuleName);
     bool HasServicedModules(const FString& OwnerModule,FString* OutFirstModule = nullptr) const;
