@@ -56,7 +56,12 @@ This is especially important for the current graph: `Launch` links to `Engine`, 
 The CMake dependency model keeps the common case deliberately simple:
 
 - `PUBLIC_DEPENDENCY_MODULES` and `PRIVATE_DEPENDENCY_MODULES` remain the normal declarations. They provide the required compile/link usage requirements **and** imply runtime startup ordering.
-- `RUNTIME_ONLY_DEPENDENCY_MODULES` is an optional list for modules that must be loaded first but whose symbols and headers are not consumed by this module. It contributes to boot ordering and the packaged runtime closure, but does not create a native shared-library link edge.
+- `RUNTIME_ONLY_DEPENDENCY_MODULES` is an optional list for modules that must be loaded first but whose symbols and headers are not consumed by this module. It contributes to boot ordering and the packaged runtime closure, but does not create a native shared-library link edge. Names use the same `Project::Module` form as normal module dependencies:
+  ```cmake
+  set(RUNTIME_ONLY_DEPENDENCY_MODULES
+      Engine::Diagnostics
+  )
+  ```
 - Third-party dependency lists remain native CMake link dependencies; they are not module-loader dependencies.
 
 This is additive: existing module `Build.cmake` files need no edits. The module-creation script emits the optional list empty by default, so a new module still builds with zero additional dependency configuration. The boot graph validates names, detects cycles, checks loading phases, and includes runtime-only dependencies in the staged package closure.
