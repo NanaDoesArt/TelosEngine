@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <type_traits>
 
-class Object;
+// Specialized by the object module for engine-managed object hierarchies.
+template <typename T, typename = void>
+struct TIsRObjectType : std::false_type {};
+
 
 template <typename T>
 class TWeakPtr;
@@ -22,12 +25,12 @@ public:
     TSharedPtr(std::nullptr_t) : Ptr(nullptr) {}
     explicit TSharedPtr(T* RawPtr) : Ptr(RawPtr)
     {
-        static_assert(!std::is_base_of_v<Object, T>, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
+        static_assert(!TIsRObjectType<T>::value, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
     }
 
     ~TSharedPtr()
     {
-        static_assert(!std::is_base_of_v<Object, T>, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
+        static_assert(!TIsRObjectType<T>::value, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
     }
 
     TSharedPtr(const TSharedPtr&) = default;
@@ -118,12 +121,12 @@ public:
     TWeakPtr() = default;
     TWeakPtr(const TSharedPtr<T>& Shared) : Ptr(Shared.Ptr)
     {
-        static_assert(!std::is_base_of_v<Object, T>, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
+        static_assert(!TIsRObjectType<T>::value, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
     }
 
     ~TWeakPtr()
     {
-        static_assert(!std::is_base_of_v<Object, T>, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
+        static_assert(!TIsRObjectType<T>::value, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
     }
 
     TWeakPtr(const TWeakPtr&) = default;
@@ -147,12 +150,12 @@ public:
     TUniquePtr(std::nullptr_t) : Ptr(nullptr) {}
     explicit TUniquePtr(T* RawPtr) : Ptr(RawPtr)
     {
-        static_assert(!std::is_base_of_v<Object, T>, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
+        static_assert(!TIsRObjectType<T>::value, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
     }
 
     ~TUniquePtr()
     {
-        static_assert(!std::is_base_of_v<Object, T>, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
+        static_assert(!TIsRObjectType<T>::value, "TUniquePtr cannot manage RObject subclasses! Use NewObject<T>(Outer) instead.");
     }
 
     TUniquePtr(const TUniquePtr&) = delete;
@@ -178,7 +181,7 @@ private:
 template <typename T, typename... Args>
 TSharedPtr<T> MakeShared(Args&&... args)
 {
-    static_assert(!std::is_base_of_v<Object, T>, "RObject subclasses cannot use MakeShared! Use NewObject<T>(Outer) instead.");
+    static_assert(!TIsRObjectType<T>::value, "RObject subclasses cannot use MakeShared! Use NewObject<T>(Outer) instead.");
     return TSharedPtr<T>(eastl::make_shared<T>(eastl::forward<Args>(args)...));
 }
 
@@ -191,6 +194,6 @@ TSharedRef<T> MakeSharedRef(Args&&... args)
 template <typename T, typename... Args>
 TUniquePtr<T> MakeUnique(Args&&... args)
 {
-    static_assert(!std::is_base_of_v<Object, T>, "RObject subclasses cannot use MakeUnique! Use NewObject<T>(Outer) instead.");
+    static_assert(!TIsRObjectType<T>::value, "RObject subclasses cannot use MakeUnique! Use NewObject<T>(Outer) instead.");
     return TUniquePtr<T>(new T(eastl::forward<Args>(args)...));
 }
