@@ -514,19 +514,20 @@ bool FModuleManager::HasLoadedDependents(
     const FString& ModuleName,
     FString* OutFirstDependent) const
 {
-    // A mapped dependent blocks unload even if its startup or teardown failed.
-    // Its code may still hold references into the provider image.
-    for (const FString& CandidateName : LoadOrder)
+    // Inspect the records directly rather than LoadOrder: the module whose
+    // StartupModule() is currently executing has a mapped record before it is
+    // appended to the completed load order.
+    for (const auto& Entry : LoadedModules)
     {
-        if (CandidateName == ModuleName)
+        const FString& CandidateName = Entry.first;
+        const FModuleRecord& Candidate = Entry.second;
+        if (CandidateName == ModuleName || !Candidate.Handle)
         {
             continue;
         }
 
-        const FModuleRecord* Candidate = LoadedModules.Find(CandidateName);
         const TArray<FString>* Dependencies = ModuleDependencies.Find(CandidateName);
-        if (!Candidate || !Candidate->Handle || !Dependencies ||
-            !Dependencies->Contains(ModuleName))
+        if (!Dependencies || !Dependencies->Contains(ModuleName))
         {
             continue;
         }
