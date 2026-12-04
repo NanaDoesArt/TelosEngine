@@ -36,6 +36,10 @@ enum class EModuleLifetimePolicy : uint8_t
     Reloadable
 };
 
+static_assert(static_cast<uint32_t>(EModuleLifetimePolicy::Resident) == TELOS_MODULE_LIFETIME_RESIDENT);
+static_assert(static_cast<uint32_t>(EModuleLifetimePolicy::Unloadable) == TELOS_MODULE_LIFETIME_UNLOADABLE);
+static_assert(static_cast<uint32_t>(EModuleLifetimePolicy::Reloadable) == TELOS_MODULE_LIFETIME_RELOADABLE);
+
 // What the loader currently knows about a module.
 //
 // Loading / Started / Stopping / Failed are the ordinary lifecycle.
