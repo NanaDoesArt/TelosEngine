@@ -38,7 +38,21 @@ bool SaveObject(FArchive& Ar, RObject* Object)
         return false;
     }
 
-    Object->Serialize(Ar);
+    try
+    {
+        Object->Serialize(Ar);
+    }
+    catch (...)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectSerialization] '{}' threw while serializing.",
+            Class->GetPath().CStr()
+        );
+        Ar.SetError();
+    }
+
     return !Ar.IsError();
 }
 
