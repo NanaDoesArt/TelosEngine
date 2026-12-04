@@ -21,8 +21,10 @@ class Core_API FModuleManager
     // runtime owns this module's implementation, or when any runtime cannot capture the
     // state. The default is the ordinary, permanent unload.
     bool UnloadModule(const FString& ModuleName, EModuleTeardownMode Mode = EModuleTeardownMode::Destroy);
-    // Returns false on the first module that cannot be safely unloaded. A failed
-    // bulk unload is retryable; callers must keep global services alive until true.
+    // Unloads non-resident modules in reverse load order. Resident modules remain
+    // registered and mapped until process termination. Returns false on the first
+    // module that cannot be safely unloaded; callers must keep global services alive
+    // until true so a failed teardown can be retried.
     bool UnloadAllModules();
 
     bool IsModuleLoaded(const FString& ModuleName) const;
