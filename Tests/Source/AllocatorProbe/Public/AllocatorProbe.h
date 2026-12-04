@@ -25,3 +25,6 @@ struct FAllocatorProbeObject
 // separate DLL. Releasing it here exercises cross-module shared ownership teardown.
 AllocatorProbe_API void ReleaseSharedPointerInProbeModule(
     TSharedPtr<FAllocatorProbeObject> Value);
+
+// Explicitly pairs allocation in the Tests DLL with deletion in this DLL.
+AllocatorProbe_API void DestroyRawObjectInProbeModule(FAllocatorProbeObject* Value);
