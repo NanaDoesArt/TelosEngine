@@ -2,11 +2,60 @@
 #include "Modules/ModuleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Logging/Log.h"
-
-using CreateModuleFn = IModuleInterface* (*)();
+#include <cstring>
 
 namespace
 {
+    struct FModuleApiCallFailure {};
+
+    // Host-owned adapter: module authors still implement IModuleInterface, but the
+    // manager only talks to this host-side object. Every call into the DLL is made
+    // through the versioned POD function table, and destruction is paired in the DLL.
+    class FModuleInstanceAdapter final : public IModuleInterface
+    {
+    public:
+        FModuleInstanceAdapter(const FModuleApiV1* InApi, void* InInstance)
+            : Api(InApi), ModuleInstance(InInstance)
+        {
+        }
+
+        ~FModuleInstanceAdapter() override
+        {
+            if (ModuleInstance && Api && Api->DestroyInstance)
+            {
+                Api->DestroyInstance(ModuleInstance);
+                ModuleInstance = nullptr;
+            }
+        }
+
+        bool StartupModule() override
+        {
+            return Api->Startup(ModuleInstance) != 0;
+        }
+
+        void ShutdownModule() override
+        {
+            if (Api->Shutdown(ModuleInstance) == 0)
+            {
+                throw FModuleApiCallFailure{};
+            }
+        }
+
+        bool FinalizeModule() override
+        {
+            return Api->Finalize(ModuleInstance) != 0;
+        }
+
+        bool SupportsDetach() const override
+        {
+            return Api->SupportsDetach(ModuleInstance) != 0;
+        }
+
+    private:
+        const FModuleApiV1* Api = nullptr;
+        void* ModuleInstance = nullptr;
+    };
+
     // ModuleManager currently assumes that lifecycle operations are serialized.
     // Runtime callbacks must not recursively load/unload modules or modify the
     // runtime registration list.
@@ -615,6 +664,17 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         }
     };
 
+    // If the binary cannot provide a trustworthy ABI table, its lifetime is
+    // unknown. Pin it for the process rather than guessing that it is unloadable.
+    auto MarkAbiFailure = [&]()
+    {
+        if (FModuleRecord* Record = LoadedModules.Find(ModuleName))
+        {
+            Record->LifetimePolicy = EModuleLifetimePolicy::Resident;
+        }
+        MarkFailed(false);
+    };
+
     // Runtime state is established before module contributions and
     // StartupModule() are processed.
     if (!NotifyModuleLoaded(ModuleName))
@@ -630,51 +690,107 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
-    auto CreateFunc = reinterpret_cast<CreateModuleFn>(
-        FPlatformProcess::GetDllExport(Handle, "CreateModule")
+    auto GetModuleApi = reinterpret_cast<FGetModuleApiFn>(
+        FPlatformProcess::GetDllExport(Handle, "TelosGetModuleApi")
     );
 
-    if (!CreateFunc)
+    if (!GetModuleApi)
     {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ModuleManager] CreateModule() export not found in '{}'.",
-            ModuleName.CStr()
-        );
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] TelosGetModuleApi() export not found in '{}'.",
+            ModuleName.CStr());
+        MarkAbiFailure();
+        return nullptr;
+    }
 
+    const FModuleApiV1* Api = nullptr;
+    try
+    {
+        Api = GetModuleApi(TELOS_MODULE_ABI_VERSION);
+    }
+    catch (...)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Module API query threw for '{}'.",
+            ModuleName.CStr());
+        MarkAbiFailure();
+        return nullptr;
+    }
+
+    if (!Api ||
+        Api->AbiVersion != TELOS_MODULE_ABI_VERSION ||
+        Api->StructSize < sizeof(FModuleApiV1) ||
+        !Api->ModuleName ||
+        std::strcmp(Api->ModuleName, ModuleName.CStr()) != 0 ||
+        !Api->CreateInstance ||
+        !Api->DestroyInstance ||
+        !Api->Startup ||
+        !Api->Shutdown ||
+        !Api->Finalize ||
+        !Api->SupportsDetach)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Module '{}' returned an incompatible or incomplete API table.",
+            ModuleName.CStr());
+        MarkAbiFailure();
+        return nullptr;
+    }
+
+    if (Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RESIDENT &&
+        Api->LifetimePolicy != TELOS_MODULE_LIFETIME_UNLOADABLE &&
+        Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RELOADABLE)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Module '{}' returned an invalid lifetime policy.",
+            ModuleName.CStr());
+        MarkAbiFailure();
+        return nullptr;
+    }
+
+    FModuleRecord* ApiRecord = LoadedModules.Find(ModuleName);
+    if (!ApiRecord || ApiRecord->Handle != Handle)
+    {
+        MarkAbiFailure();
+        return nullptr;
+    }
+    // Once the table is validated, its policy is trustworthy even if instance
+    // creation later fails. This allows safe cleanup of failed unloadable modules.
+    ApiRecord->LifetimePolicy = static_cast<EModuleLifetimePolicy>(Api->LifetimePolicy);
+
+    void* ModuleObject = nullptr;
+    try
+    {
+        ModuleObject = Api->CreateInstance();
+    }
+    catch (...)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Module '{}' threw while creating its implementation.",
+            ModuleName.CStr());
+        MarkFailed(false);
+        return nullptr;
+    }
+
+    if (!ModuleObject)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Module '{}' failed to create its implementation.",
+            ModuleName.CStr());
         MarkFailed(false);
         return nullptr;
     }
 
     IModuleInterface* ModuleInstance = nullptr;
-
     try
     {
-        ModuleInstance = CreateFunc();
+        ModuleInstance = new FModuleInstanceAdapter(Api, ModuleObject);
     }
     catch (...)
     {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ModuleManager] CreateModule() threw for '{}'.",
-            ModuleName.CStr()
-        );
-
-        MarkFailed(false);
-        return nullptr;
-    }
-
-    if (!ModuleInstance)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ModuleManager] CreateModule() returned null for '{}'.",
-            ModuleName.CStr()
-        );
-
+        Api->DestroyInstance(ModuleObject);
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Failed to allocate the host adapter for '{}'.",
+            ModuleName.CStr());
         MarkFailed(false);
         return nullptr;
     }
@@ -683,50 +799,14 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!Record || Record->Handle != Handle)
     {
-        // The module record must not disappear while its own load is active.
-        // Do not free the DLL here: the module instance was created from it.
-        TELOS_LOG(
-            LogCore,
-            Fatal,
+        delete ModuleInstance;
+        TELOS_LOG(LogCore, Fatal,
             "[ModuleManager] Module record disappeared during creation of '{}'.",
-            ModuleName.CStr()
-        );
-
+            ModuleName.CStr());
         return nullptr;
     }
 
     Record->Instance = ModuleInstance;
-
-    try
-    {
-        Record->LifetimePolicy = ModuleInstance->GetLifetimePolicy();
-    }
-    catch (...)
-    {
-        TELOS_LOG(LogCore, Error, "[ModuleManager] GetLifetimePolicy() threw for '{}'.", ModuleName.CStr());
-        Record->LifetimePolicy = EModuleLifetimePolicy::Resident;
-        MarkFailed(false);
-        return nullptr;
-    }
-
-    if (Record->LifetimePolicy != EModuleLifetimePolicy::Unknown &&
-        Record->LifetimePolicy != EModuleLifetimePolicy::Resident &&
-        Record->LifetimePolicy != EModuleLifetimePolicy::Unloadable &&
-        Record->LifetimePolicy != EModuleLifetimePolicy::Reloadable)
-    {
-        TELOS_LOG(LogCore, Error, "[ModuleManager] Module '{}' returned an invalid lifetime policy value.", ModuleName.CStr());
-        Record->LifetimePolicy = EModuleLifetimePolicy::Resident;
-        MarkFailed(false);
-        return nullptr;
-    }
-
-    if (Record->LifetimePolicy == EModuleLifetimePolicy::Unknown)
-    {
-        TELOS_LOG(LogCore, Error, "[ModuleManager] Module '{}' returned an invalid/unknown lifetime policy.", ModuleName.CStr());
-        Record->LifetimePolicy = EModuleLifetimePolicy::Resident;
-        MarkFailed(false);
-        return nullptr;
-    }
 
     bool bStarted = false;
 

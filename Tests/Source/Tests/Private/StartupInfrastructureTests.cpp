@@ -5,6 +5,7 @@
 #include "Containers/String.h"
 #include "Object/Object.h"
 #include "Modules/ModuleManager.h"
+#include "Modules/ModuleApi.h"
 #include "Object/ObjectSerialization.h"
 #include "ReflectionRegistry.h"
 #include "Serialization.h"
@@ -122,9 +123,23 @@ namespace StartupInfrastructureTest
     };
 }
 
+static_assert(TELOS_MODULE_ABI_VERSION == 1u,
+    "The engine tests must compile against the expected versioned module ABI.");
+
 void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
 {
     using namespace StartupInfrastructureTest;
+
+    // Loading this module itself exercises the exported API query, table validation,
+    // opaque instance creation, and host-side lifecycle adapter.
+    {
+        FModuleManager& Modules = FModuleManager::Get();
+        Verify(
+            Modules.IsModuleLoaded("Tests_Tests"),
+            "ModuleLoadsThroughVersionedApi",
+            "The test module was created and started through the versioned module API."
+        );
+    }
 
     // 0. Module lifetime policy is explicit and enforced before teardown starts.
     {
