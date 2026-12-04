@@ -215,7 +215,7 @@ namespace
 
         bool OnModuleTeardown(
             const FString& ModuleName,
-            EModuleTeardownMode Mode) override
+            EModuleTeardownMode) override
         {
             if (ModuleName != RetryModule)
             {
