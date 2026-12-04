@@ -2,6 +2,12 @@
 
 #include <cstdint>
 
+#if defined(_WIN32)
+    #define TELOS_MODULE_CALL __cdecl
+#else
+    #define TELOS_MODULE_CALL
+#endif
+
 // This header intentionally contains no engine containers, C++ classes, STL types,
 // exceptions, or ownership-bearing smart pointers. It defines the binary handshake
 // between the process host and a module image.
@@ -19,14 +25,14 @@ struct FModuleApiV1
 
     // All objects are opaque to the host. Creation and destruction are paired
     // inside the module image that owns the concrete C++ type.
-    void* (*CreateInstance)();
-    void (*DestroyInstance)(void* Instance);
+    void* (TELOS_MODULE_CALL *CreateInstance)();
+    void (TELOS_MODULE_CALL *DestroyInstance)(void* Instance);
 
     // Return 1 for success and 0 for failure. No exception may cross this table.
-    uint8_t (*Startup)(void* Instance);
-    uint8_t (*Shutdown)(void* Instance);
-    uint8_t (*Finalize)(void* Instance);
-    uint8_t (*SupportsDetach)(const void* Instance);
+    uint8_t (TELOS_MODULE_CALL *Startup)(void* Instance);
+    uint8_t (TELOS_MODULE_CALL *Shutdown)(void* Instance);
+    uint8_t (TELOS_MODULE_CALL *Finalize)(void* Instance);
+    uint8_t (TELOS_MODULE_CALL *SupportsDetach)(const void* Instance);
 };
 
-using FGetModuleApiFn = const FModuleApiV1* (*)(uint32_t RequestedAbiVersion);
+using FGetModuleApiFn = const FModuleApiV1* (TELOS_MODULE_CALL *)(uint32_t RequestedAbiVersion);
