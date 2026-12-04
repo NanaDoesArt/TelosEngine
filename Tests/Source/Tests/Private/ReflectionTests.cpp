@@ -605,8 +605,8 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         const FTypeInfo* PlayerType = Registry.FindType<FPlayerData>();
         REFLECT_CHECK(PlayerType != nullptr);
         REFLECT_CHECK(PlayerType->Kind == ETypeKind::Struct);
-        REFLECT_CHECK(PlayerType->Path == "/Script/Tests_Tests.ReflectionTest.FPlayerData");
-        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests_Tests.ReflectionTest.FPlayerData") == PlayerType);
+        REFLECT_CHECK(PlayerType->Path == "/Script/Tests::Tests.ReflectionTest.FPlayerData");
+        REFLECT_CHECK(Registry.FindTypeByPath("/Script/Tests::Tests.ReflectionTest.FPlayerData") == PlayerType);
         REFLECT_CHECK(PlayerType->Size == sizeof(FPlayerData));
         REFLECT_CHECK(PlayerType->Alignment == alignof(FPlayerData));
         REFLECT_CHECK(PlayerType->Properties.Num() == 2);

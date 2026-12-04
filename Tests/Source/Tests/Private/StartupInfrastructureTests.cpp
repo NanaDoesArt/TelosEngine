@@ -47,6 +47,15 @@ namespace StartupInfrastructureTest
         }
     };
 
+    // A third level verifies that typed resolution accepts arbitrary descendants,
+    // not merely direct children of the requested base.
+    class FTestEngineSpecialization : public FTestEngineSubclass
+    {
+        RCLASS(FTestEngineSpecialization)
+    public:
+        FTestEngineSpecialization() = default;
+    };
+
     // Unrelated to FTestEngineBase on purpose: it exercises the required-base rejection.
     class FTestOtherEngine : public RObject
     {
@@ -134,7 +143,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         const bool bParsed = FConfigFile::Parse(FString(
             "; project settings\n"
             "[Engine]\n"
-            "EngineClass = \"/Script/Game.Game.WGameEngine\"\n"
+            "EngineClass = \"/Script/Game::Game.WGameEngine\"\n"
             "\n"
             "[engine]\n"
             "ENGINECLASS=Second\n"
@@ -189,10 +198,13 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         FObjectRegistry& Registry = FObjectRegistry::Get();
         const FClassInfo* Base = Registry.FindClass(FTestEngineBase::StaticClassName());
         const FClassInfo* Derived = Registry.FindClass(FTestEngineSubclass::StaticClassName());
+        const FClassInfo* Specialization = Registry.FindClass(FTestEngineSpecialization::StaticClassName());
         const FClassInfo* Other = Registry.FindClass(FTestOtherEngine::StaticClassName());
 
         Verify(
-            Base != nullptr && Derived != nullptr && Other != nullptr && Derived->SuperClass == Base,
+            Base != nullptr && Derived != nullptr && Specialization != nullptr &&
+            Other != nullptr && Derived->SuperClass == Base &&
+            Specialization->SuperClass == Derived,
             "StartupClassesRegistered",
             "The test engine hierarchy is registered and linked through FClassInfo::SuperClass."
         );
@@ -205,6 +217,15 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             Derived != nullptr && Registry.ResolveClass(Derived->GetName()) == Derived,
             "ResolveClassByName",
             "The compiler-qualified C++ name resolves to its class."
+        );
+        Verify(
+            Specialization != nullptr &&
+            Specialization->GetPath() == "/Script/Tests::Tests.StartupInfrastructureTest.FTestEngineSpecialization" &&
+            Specialization->GetOwningModule() == "Tests_Tests" &&
+            Registry.ResolveClass<FTestEngineBase>(Specialization->GetPath()) == Specialization &&
+            Registry.ResolveClass<FTestEngineSubclass>(Specialization->GetPath()) == Specialization,
+            "ResolveClassTypedAcceptsDeepDescendant",
+            "Canonical paths use Project::Module, and typed resolution accepts a descendant several levels below the required base."
         );
         Verify(
             Base != nullptr && Derived != nullptr &&
@@ -230,7 +251,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             (NamespacedRegistration == ETypeRegistrationResult::Registered ||
              NamespacedRegistration == ETypeRegistrationResult::AlreadyRegistered) &&
             NamespacedType != nullptr &&
-            NamespacedType->Path == "/Script/Tests_Tests.StartupInfrastructureTest.FTestNamespacedValue" &&
+            NamespacedType->Path == "/Script/Tests::Tests.StartupInfrastructureTest.FTestNamespacedValue" &&
             Registry.FindTypeByPath(NamespacedType->Path) == NamespacedType,
             "CanonicalNamespacedTypePath",
             "The canonical path keeps the module and C++ namespace as separate segments."

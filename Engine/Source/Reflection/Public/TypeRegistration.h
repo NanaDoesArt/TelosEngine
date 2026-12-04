@@ -401,6 +401,7 @@ ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKi
     Info.Name = QualifiedTypeName<T>();
     Info.SourceTypeName = SourceTypeName;
     Info.OwningModule = ModuleName;
+    Info.CanonicalModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
     Info.Kind = Kind;
     ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);
     Info.Size = sizeof(T);
