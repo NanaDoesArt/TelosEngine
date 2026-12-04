@@ -2,8 +2,8 @@
 #include "EngineAPI.h"
 #include "Object/Object.h"
 #include "Archive.h"
+#include "Delegates/Delegate.h"
 
-class IEngineLoop;
 
 class REngine: public RObject
 {
@@ -13,11 +13,13 @@ public:
     Engine_API virtual void Serialize(FArchive& Ar) override;
     //RObject Interface end.
     
-    Engine_API virtual void Init(IEngineLoop* InEngineLoop);
+    Engine_API virtual void Init();
     Engine_API virtual void Start();
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(float DeltaSeconds);
 public:
-    class IEngineLoop* EngineLoop = nullptr;
+    DECLARE_EVENT(REngine, FOnExitRequested);
+    FOnExitRequested OnExitRequested;
+    void RequestExit() { OnExitRequested.Broadcast(); }
 };
 extern Engine_API class REngine* GEngine;

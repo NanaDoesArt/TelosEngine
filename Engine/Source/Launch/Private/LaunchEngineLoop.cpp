@@ -3,7 +3,8 @@
 #include "Config/ConfigFile.h"
 #include "HAL/PlatformProcess.h"
 #include "Async/ThreadPool.h"
-#include "Logging/ConsoleDashboard.h"
+#include "Diagnostics/EngineDiagnostics.h"
+#include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
 #include "Object/ObjectRegistry.h"
 #include "Application/SurfaceApplication.h"
@@ -13,10 +14,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <string>
 #include <system_error>
 
 FEngineLoop GEngineLoop;
+
+FEngineLoop::~FEngineLoop() = default;
 
 using GetBootModulesFn = const char* const* (*)(int*);
 
@@ -49,7 +53,7 @@ namespace
 
     // Resolves Config/Engine.ini. An explicit path (argument or environment variable) must
     // exist; the default search is allowed to find nothing, in which case the loop boots
-    // plain REngine.
+    // RDefaultEngine.
     bool ResolveEngineConfigPath(int argc, char* argv[], std::string& OutPath, std::string& OutError)
     {
         OutPath.clear();
@@ -139,15 +143,9 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     bExitRequested.store(false, std::memory_order_relaxed);
     FrameNumber = 0;
     LastTickTimeSeconds = 0.0;
-    SmoothedDeltaSeconds = 0.0;
-    WorstDeltaSeconds = 0.0;
-    WorstWindowStartSeconds = 0.0;
-    WorstReportedSeconds = 0.0;
-    FrameHistoryCount = 0;
-    FrameHistoryNext = 0;
-    FrameHistoryMilliseconds.fill(0.0);
     ConfiguredEngineClass.clear();
     EngineConfigPath.clear();
+    Diagnostics.reset();
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine PreInit...");
     FObjectRegistry::Get().BindGameThread();
@@ -184,12 +182,12 @@ int FEngineLoop::PreInit(int argc, char* argv[])
             Info,
             "[Launch] Engine config '{}': EngineClass={}",
             EngineConfigPath.c_str(),
-            ConfiguredEngineClass.empty() ? "REngine" : ConfiguredEngineClass.c_str()
+            ConfiguredEngineClass.empty() ? "RDefaultEngine" : ConfiguredEngineClass.c_str()
         );
     }
     else
     {
-        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using REngine.");
+        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using RDefaultEngine.");
     }
 
     return 0;
@@ -265,12 +263,13 @@ int32 FEngineLoop::Init()
         return 5;
     }
 
-    GEngine->Init(this);
+    GEngine->Init();
+    EngineExitHandle = GEngine->OnExitRequested.AddRaw(this, &FEngineLoop::RequestExit);
     GEngine->Start();
     
-    StartTimeSeconds = FPlatformTime::Seconds();
     LastTickTimeSeconds = 0.0;
-    WorstWindowStartSeconds = StartTimeSeconds;
+    Diagnostics = std::make_unique<FEngineDiagnostics>();
+    Diagnostics->BeginSession(FPlatformTime::Seconds());
 
     const std::string CapText = TargetFrameRate > 0.0
         ? std::format("{:.0f} FPS", TargetFrameRate)
@@ -292,41 +291,19 @@ void FEngineLoop::Tick()
     }
     LastTickTimeSeconds = FrameStart;
 
-    if (DeltaSeconds > MaxDeltaSeconds)
-    {
-        DeltaSeconds = MaxDeltaSeconds;
-    }
+    const double RawDeltaSeconds = DeltaSeconds;
+    // A debugger break or stalled disk must not become one enormous simulation step. Keep the
+    // raw elapsed time for diagnostics so the hitch remains visible in the frame trace.
+    constexpr double MaxSimulationDeltaSeconds = 0.25;
+    const double SimulationDeltaSeconds = std::min(DeltaSeconds, MaxSimulationDeltaSeconds);
 
     ++FrameNumber;
+    GEngine->Tick(static_cast<float>(SimulationDeltaSeconds));
 
-    if (DeltaSeconds > 0.0)
+    if (Diagnostics)
     {
-        SmoothedDeltaSeconds = (SmoothedDeltaSeconds <= 0.0)
-            ? DeltaSeconds
-            : SmoothedDeltaSeconds + (DeltaSeconds - SmoothedDeltaSeconds) * DeltaSmoothing;
+        Diagnostics->Tick(FrameNumber, RawDeltaSeconds, FrameStart);
     }
-
-    WorstDeltaSeconds = std::max(WorstDeltaSeconds, DeltaSeconds);
-    if (FrameStart - WorstWindowStartSeconds >= 1.0)
-    {
-        WorstReportedSeconds = WorstDeltaSeconds;
-        WorstDeltaSeconds = 0.0;
-        WorstWindowStartSeconds = FrameStart;
-    }
-
-    FrameHistoryMilliseconds[FrameHistoryNext] = DeltaSeconds * 1000.0;
-    FrameHistoryNext = (FrameHistoryNext + 1) % FrameHistorySize;
-    if (FrameHistoryCount < FrameHistorySize)
-    {
-        ++FrameHistoryCount;
-    }
-    
-    GEngine->Tick(DeltaSeconds);
-    
-    // 2. The console dashboard. TryEnable() is a no-op once it has succeeded, and stays off when
-    //    stdout is redirected, so this needs no switch: the console is simply the current front-end.
-    FConsoleDashboard::Get().TryEnable();
-    UpdateDashboard();
 
     // 3. Frame cap. Sleeping here keeps the CPU idle instead of spinning a full core.
     ThrottleFrame(FrameStart);
@@ -337,6 +314,10 @@ void FEngineLoop::Exit()
     if (GEngine)
     {
         GEngine->Shutdown();
+        if (EngineExitHandle.IsValid())
+        {
+            GEngine->OnExitRequested.Remove(EngineExitHandle);
+        }
 
         // Destroy the engine root before modules unload. A configured engine subclass lives in
         // a later-booting module, so leaving the instance in the Launch module's scope would
@@ -347,7 +328,11 @@ void FEngineLoop::Exit()
 
     // Hand the console back before shutdown logging starts, so those lines are plain text and
     // append below the last dashboard frame instead of being swallowed by it.
-    FConsoleDashboard::Get().Disable();
+    if (Diagnostics)
+    {
+        Diagnostics->Shutdown();
+        Diagnostics.reset();
+    }
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine Exit: Draining async tasks & unloading modules...");
 
@@ -365,38 +350,6 @@ void FEngineLoop::Exit()
 
     // Last: flushes the log file and drops the logger. Nothing may log after this point.
     FLog::Shutdown();
-}
-
-void FEngineLoop::UpdateDashboard()
-{
-    const FObjectRegistry& Registry = FObjectRegistry::Get();
-
-    FDashboardStats Stats;
-    Stats.Title = "TELOS";
-    Stats.Status = "RUNNING";
-    Stats.FrameNumber = FrameNumber;
-    Stats.Fps = SmoothedDeltaSeconds > 0.0 ? 1.0 / SmoothedDeltaSeconds : 0.0;
-    Stats.FrameMilliseconds = SmoothedDeltaSeconds * 1000.0;
-    // Before the first full second has elapsed there is no completed window yet, so report the
-    // worst frame seen so far instead of a hard zero.
-    Stats.WorstFrameMilliseconds = std::max(WorstReportedSeconds, WorstDeltaSeconds) * 1000.0;
-    Stats.UptimeSeconds = FPlatformTime::Seconds() - StartTimeSeconds;
-    Stats.LiveObjects = Registry.GetLiveObjectCount();
-    Stats.RegisteredClasses = Registry.GetRegisteredClassCount();
-    Stats.LoadedModules = FModuleManager::Get().GetLoadedModuleCount();
-    Stats.WorkerThreads = static_cast<int32_t>(FThreadPool::Get().GetThreadCount());
-
-    // Rotate the ring so the graph reads oldest -> newest.
-    std::array<double, FrameHistorySize> Ordered{};
-    for (int32_t Index = 0; Index < FrameHistoryCount; ++Index)
-    {
-        Ordered[Index] = FrameHistoryMilliseconds[
-            (FrameHistoryNext + FrameHistorySize - FrameHistoryCount + Index) % FrameHistorySize];
-    }
-    Stats.FrameHistory = Ordered.data();
-    Stats.FrameHistoryCount = FrameHistoryCount;
-
-    FConsoleDashboard::Get().Render(Stats);
 }
 
 void FEngineLoop::ThrottleFrame(double FrameStartSeconds)

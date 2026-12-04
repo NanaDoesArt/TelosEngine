@@ -2,6 +2,8 @@
 #include "Containers/Array.h"
 #include "Templates/SmartPointer.h"
 #include <EASTL/functional.h>
+#include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <type_traits>
 
@@ -17,8 +19,8 @@ struct FDelegateHandle
 
     static FDelegateHandle Generate()
     {
-        static uint64_t NextID = 1;
-        return FDelegateHandle{ NextID++ };
+        static std::atomic<uint64_t> NextID{ 1 };
+        return FDelegateHandle{ NextID.fetch_add(1, std::memory_order_relaxed) };
     }
 };
 
@@ -57,16 +59,13 @@ public:
     template <typename UserClass>
     void BindSP(const TSharedPtr<UserClass>& InObject, RetType (UserClass::*InMethod)(ParamTypes...))
     {
+        static_assert(std::is_void_v<RetType>, "BindSP currently supports void-returning delegates only.");
         TWeakPtr<UserClass> WeakObj = InObject;
-        Callback = [WeakObj, InMethod](ParamTypes... Args) -> RetType
+        Callback = [WeakObj, InMethod](ParamTypes... Args)
         {
             if (TSharedPtr<UserClass> Pinned = WeakObj.Pin())
             {
-                return (Pinned.Get()->*InMethod)(eastl::forward<ParamTypes>(Args)...);
-            }
-            if constexpr (!std::is_void_v<RetType>)
-            {
-                return RetType{};
+                (Pinned.Get()->*InMethod)(eastl::forward<ParamTypes>(Args)...);
             }
         };
     }
@@ -76,6 +75,7 @@ public:
 
     RetType Execute(ParamTypes... Args) const
     {
+        assert(IsBound() && "Attempted to execute an unbound delegate.");
         return Callback(eastl::forward<ParamTypes>(Args)...);
     }
 
@@ -159,7 +159,7 @@ public:
 
     void Broadcast(ParamTypes... Args) const
     {
-        // Iterate over a snapshot copy so listeners can safely unbind themselves during Broadcast
+        // Snapshot semantics: mutations during broadcast affect the next broadcast, not this one.
         TArray<FBindingEntry> Snapshot = Bindings;
         for (const FBindingEntry& Entry : Snapshot)
         {
@@ -178,13 +178,32 @@ private:
 };
 
 template <typename OwningType, typename... ParamTypes>
-class TEvent : public TMulticastDelegate<ParamTypes...>
+class TEvent
 {
     friend OwningType;
 
+public:
+    using FDelegate = TDelegate<void(ParamTypes...)>;
+    FDelegateHandle Add(FDelegate&& InDelegate) { return Delegate.Add(eastl::move(InDelegate)); }
+
+    template <typename Functor>
+    FDelegateHandle AddLambda(Functor&& InFunctor) { return Delegate.AddLambda(eastl::forward<Functor>(InFunctor)); }
+
+    template <typename UserClass>
+    FDelegateHandle AddRaw(UserClass* InObject, void (UserClass::*InMethod)(ParamTypes...))
+    { return Delegate.AddRaw(InObject, InMethod); }
+
+    template <typename UserClass>
+    FDelegateHandle AddSP(const TSharedPtr<UserClass>& InObject, void (UserClass::*InMethod)(ParamTypes...))
+    { return Delegate.AddSP(InObject, InMethod); }
+
+    bool Remove(FDelegateHandle& Handle) { return Delegate.Remove(Handle); }
+    void Clear() { Delegate.Clear(); }
+    bool IsBound() const { return Delegate.IsBound(); }
+
 private:
-    // Inherit Broadcast() as PRIVATE so only OwningType can trigger the event!
-    using TMulticastDelegate<ParamTypes...>::Broadcast;
+    void Broadcast(ParamTypes... Args) const { Delegate.Broadcast(Args...); }
+    TMulticastDelegate<ParamTypes...> Delegate;
 };
 
 #define DECLARE_DELEGATE(DelegateName) using DelegateName = TDelegate<void()>;

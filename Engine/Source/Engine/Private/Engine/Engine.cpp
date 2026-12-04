@@ -5,9 +5,8 @@ void REngine::Serialize(FArchive& Ar)
     Super::Serialize(Ar);
 }
 
-void REngine::Init(IEngineLoop* InEngineLoop)
+void REngine::Init()
 {
-    EngineLoop = InEngineLoop;
 }
 
 void REngine::Start()
