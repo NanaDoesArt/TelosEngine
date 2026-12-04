@@ -92,12 +92,12 @@ FModuleManager& FModuleManager::Get()
 }
 
 // ============================================================================
- // Boot graph registration
- // ============================================================================
+// Boot graph registration
+// ============================================================================
 
 bool FModuleManager::RegisterBootGraph(const FBootGraphV2& BootGraph)
 {
-    if (GIsDispatchingRuntimeCallbacks || LoadedModules.Num() != 0 ||
+    if (GIsDispatchingRuntimeCallbacks || LoadedModules.Num() != 0 || ModuleDependencies.Num() != 0 ||
         BootGraph.AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
         BootGraph.StructSize < sizeof(FBootGraphV2) ||
         BootGraph.ModuleCount < 0 ||
