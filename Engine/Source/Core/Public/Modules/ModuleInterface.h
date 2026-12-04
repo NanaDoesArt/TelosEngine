@@ -134,10 +134,11 @@ public:
 };
 
 // ==============================================================================
-// Module author interface
+// Internal module lifecycle bridge
 //
-// Signatures never change: generated module boilerplate must keep compiling.
-// New capabilities are additive virtuals with safe defaults.
+// Ordinary module authors do not implement this interface: CMake generates the
+// default implementation and the C ABI wrapper. It remains available for engine
+// internals and specialized modules that genuinely need custom lifecycle hooks.
 // ==============================================================================
 class IModuleInterface
 {
