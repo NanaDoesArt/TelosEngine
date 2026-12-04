@@ -5,7 +5,7 @@ class RDefaultEngine : public REngine
 {
     RCLASS(RDefaultEngine)
 public:
-    Engine_API virtual void Init(IEngineLoop* InEngineLoop) override;
+    Engine_API virtual void Init() override;
     Engine_API virtual void Shutdown() override;
     Engine_API virtual void Start() override;
     Engine_API virtual void Tick(float DeltaSeconds) override;

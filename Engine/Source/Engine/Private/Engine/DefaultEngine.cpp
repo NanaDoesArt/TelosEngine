@@ -1,8 +1,8 @@
 ﻿#include "Engine/DefaultEngine.h"
 
-void RDefaultEngine::Init(IEngineLoop* InEngineLoop)
+void RDefaultEngine::Init()
 {
-    Super::Init(InEngineLoop);
+    Super::Init();
     TELOS_LOG(LogCore, Info, "[DefaultEngine] DefaultEngine Class is being initialized!");
 }
 
