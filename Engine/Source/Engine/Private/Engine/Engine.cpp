@@ -10,7 +10,7 @@ void REngine::Serialize(FArchive& Ar)
 void REngine::Init()
 {
     FSurfaceApplication::Create();
-    GetSurfaceApplication().Initialize();
+    FSurfaceApplication::Get().Initialize();
 }
 
 void REngine::Start()
@@ -24,16 +24,10 @@ void REngine::Shutdown()
 
 void REngine::Tick(const FFrameTime& FrameTime)
 {
-    FSurfaceApplication& SurfaceApplication = GetSurfaceApplication();
-    SurfaceApplication.Tick();
+    FSurfaceApplication::Get().Tick();
 
-    if (SurfaceApplication.IsExitRequested())
+    if (FSurfaceApplication::Get().IsExitRequested())
     {
         RequestExit();
     }
-}
-
-FSurfaceApplication& REngine::GetSurfaceApplication()
-{
-    return FSurfaceApplication::Get();
 }
