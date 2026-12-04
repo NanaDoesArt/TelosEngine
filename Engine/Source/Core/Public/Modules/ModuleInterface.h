@@ -2,6 +2,7 @@
 
 #include "CoreAPI.h"
 #include "Modules/ModuleApi.h"
+#include "Modules/ModuleStartup.h"
 #include "HAL/Memory.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
@@ -371,6 +372,7 @@ struct FModuleClassRegistry
             try \
             { \
                 if (!ModuleClass::PrepareModule()) return false; \
+                if (!FModuleStartupRegistry::RunAll(TELOS_CURRENT_MODULE_NAME)) return false; \
                 if (!FModuleClassRegistry::RegisterAll(TELOS_CURRENT_MODULE_NAME)) return false; \
                 return ModuleClass::StartupModule(); \
             } \
