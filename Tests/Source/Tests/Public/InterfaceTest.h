@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object/Interface.h"
+#include "Modules/ModularFeature.h"
 
 class IInterfaceLifetimeProbe
 {
