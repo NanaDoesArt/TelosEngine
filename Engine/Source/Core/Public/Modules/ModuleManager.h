@@ -43,6 +43,10 @@ class Core_API FModuleManager
     // Counts modules whose library is loaded and started. Detached records are not loaded.
     int32_t GetLoadedModuleCount() const;
 
+    // Counts every still-mapped non-resident module image, including failed or partially
+    // torn-down records. A successful host shutdown must leave this at zero.
+    int32_t GetRemainingNonResidentModuleCount() const;
+
     // ==========================================================================
     // Engine runtimes.
     //

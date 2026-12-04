@@ -75,7 +75,9 @@ function(telos_package_project PROJ)
         get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
 
         add_executable(${PROJ} "${LAUNCHER_STUB}")
-        target_link_libraries(${PROJ} PRIVATE ${ENTRY_POINT_MODULE})
+        # The generated host entry point performs a post-EngineMain shutdown check
+        # through ModuleManager, so it directly imports the resident Core API.
+        target_link_libraries(${PROJ} PRIVATE ${ENTRY_POINT_MODULE} Engine::Core)
 
         # The engine finds GetBootGraphV1() inside the host executable by name. On Windows the
         # __declspec(dllexport) on the stub is enough; on Linux/macOS the executable must also be

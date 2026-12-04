@@ -1,5 +1,6 @@
 #include "Tests.h"
 #include "Core.h"
+#include "Engine/Engine.h"
 #include "Object/Object.h"
 #include "Templates/WeakObjectPtr.h"
 #include "Modules/ModuleInterface.h"
@@ -14,6 +15,18 @@
 #include "StartupInfrastructureTests.h"
 #include "ReflectionRegistry.h"
 #include "Serialization.h"
+
+class RTestsShutdownEngine final : public REngine
+{
+    RCLASS(RTestsShutdownEngine)
+public:
+    void Init() override
+    {
+        // Tests run during module startup. Request exit immediately after the boot
+        // graph finishes loading so EngineMain() exercises its normal shutdown path.
+        RequestExit();
+    }
+};
 
 namespace
 {
