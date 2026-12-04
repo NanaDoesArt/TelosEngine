@@ -32,11 +32,21 @@ function(telos_visit_module TARGET_MOD)
     telos_phase_rank("${MOD_PHASE}" MOD_RANK)
 
     get_property(MOD_DEPS GLOBAL PROPERTY "${TARGET_MOD}_DEPS")
+    get_property(MOD_RUNTIME_ONLY_DEPS GLOBAL PROPERTY "${TARGET_MOD}_RUNTIME_ONLY_DEPS")
+    list(APPEND MOD_DEPS ${MOD_RUNTIME_ONLY_DEPS})
+    list(REMOVE_DUPLICATES MOD_DEPS)
+
     foreach(DEP ${MOD_DEPS})
         if(NOT DEP)
             continue()
         endif()
         string(REPLACE "::" "_" DEP_TARGET "Module_${DEP}")
+        if(NOT TARGET "${DEP_TARGET}")
+            message(FATAL_ERROR
+                    "[Telos] Module '${TARGET_MOD}' declares dependency '${DEP}', "
+                    "but module target '${DEP_TARGET}' does not exist. Check the dependency name.")
+        endif()
+
         if(TARGET "${DEP_TARGET}")
             get_property(DEP_PHASE GLOBAL PROPERTY "${DEP_TARGET}_PHASE")
             telos_phase_rank("${DEP_PHASE}" DEP_RANK)
