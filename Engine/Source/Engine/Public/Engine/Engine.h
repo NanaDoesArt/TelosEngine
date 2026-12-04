@@ -6,6 +6,8 @@
 #include "Engine/FrameTime.h"
 
 
+struct FApplicationEvent;
+
 class REngine: public RObject
 {
     RCLASS(REngine)
@@ -18,6 +20,10 @@ public:
     Engine_API virtual void Start();
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
+
+    // Receives platform-agnostic input/window events after the platform queue is pumped.
+    // Override in a project engine to route them to input, UI, and gameplay systems.
+    Engine_API virtual void OnApplicationEvent(const FApplicationEvent& Event);
 
 public:
     DECLARE_EVENT(REngine, FOnExitRequested);

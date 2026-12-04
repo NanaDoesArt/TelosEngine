@@ -1071,7 +1071,7 @@ bool FModuleManager::UnloadModule(
 // Unload all
 // ============================================================================
 
-void FModuleManager::UnloadAllModules()
+bool FModuleManager::UnloadAllModules()
 {
     // LoadOrder is dependency order: dependencies are loaded before dependents.
     // Therefore unload in reverse order.
@@ -1090,7 +1090,9 @@ void FModuleManager::UnloadAllModules()
                 LastModule.CStr()
             );
 
-            return;
+            return false;
         }
     }
+
+    return true;
 }

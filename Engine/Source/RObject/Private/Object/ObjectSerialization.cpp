@@ -38,7 +38,21 @@ bool SaveObject(FArchive& Ar, RObject* Object)
         return false;
     }
 
-    Object->Serialize(Ar);
+    try
+    {
+        Object->Serialize(Ar);
+    }
+    catch (...)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectSerialization] '{}' threw while serializing.",
+            Class->GetPath().CStr()
+        );
+        Ar.SetError();
+    }
+
     return !Ar.IsError();
 }
 
@@ -116,6 +130,20 @@ bool LoadObject(
     }
 
     FObjectRegistry& Registry = FObjectRegistry::Get();
+
+    // These are non-owning handles supplied by the caller. Validate their identity
+    // against registry-owned records before comparing or dereferencing them: a class
+    // descriptor may have been invalidated by its module unloading.
+    if ((RequiredBaseClass && !Registry.IsRegisteredClass(RequiredBaseClass)) ||
+        (RequiredExactClass && !Registry.IsRegisteredClass(RequiredExactClass)))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectSerialization] Refusing to load '{}': a required class handle is stale or unregistered.",
+            ClassPath.CStr());
+        Ar.SetError();
+        return false;
+    }
+
     const FClassInfo* Class = Registry.ResolveClass(ClassPath);
     if (!Class)
     {

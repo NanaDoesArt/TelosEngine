@@ -24,6 +24,21 @@ namespace
         }
 
         SERIALIZE_REFLECTED_PRIMITIVE(bool)
+        SERIALIZE_REFLECTED_PRIMITIVE(char)
+        SERIALIZE_REFLECTED_PRIMITIVE(signed char)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned char)
+        SERIALIZE_REFLECTED_PRIMITIVE(wchar_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char8_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char16_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char32_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(short)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned short)
+        SERIALIZE_REFLECTED_PRIMITIVE(int)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned int)
+        SERIALIZE_REFLECTED_PRIMITIVE(long)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned long)
+        SERIALIZE_REFLECTED_PRIMITIVE(long long)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned long long)
         SERIALIZE_REFLECTED_PRIMITIVE(int8_t)
         SERIALIZE_REFLECTED_PRIMITIVE(uint8_t)
         SERIALIZE_REFLECTED_PRIMITIVE(int16_t)
@@ -103,6 +118,21 @@ namespace
     bool IsSupportedPrimitiveType(const FTypeInfo& Type)
     {
         return Type.Name == QualifiedTypeName<bool>() ||
+            Type.Name == QualifiedTypeName<char>() ||
+            Type.Name == QualifiedTypeName<signed char>() ||
+            Type.Name == QualifiedTypeName<unsigned char>() ||
+            Type.Name == QualifiedTypeName<wchar_t>() ||
+            Type.Name == QualifiedTypeName<char8_t>() ||
+            Type.Name == QualifiedTypeName<char16_t>() ||
+            Type.Name == QualifiedTypeName<char32_t>() ||
+            Type.Name == QualifiedTypeName<short>() ||
+            Type.Name == QualifiedTypeName<unsigned short>() ||
+            Type.Name == QualifiedTypeName<int>() ||
+            Type.Name == QualifiedTypeName<unsigned int>() ||
+            Type.Name == QualifiedTypeName<long>() ||
+            Type.Name == QualifiedTypeName<unsigned long>() ||
+            Type.Name == QualifiedTypeName<long long>() ||
+            Type.Name == QualifiedTypeName<unsigned long long>() ||
             Type.Name == QualifiedTypeName<int8_t>() ||
             Type.Name == QualifiedTypeName<uint8_t>() ||
             Type.Name == QualifiedTypeName<int16_t>() ||

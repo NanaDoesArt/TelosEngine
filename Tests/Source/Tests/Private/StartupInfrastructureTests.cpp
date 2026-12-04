@@ -423,7 +423,55 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         Destroy(Outer);
     }
 
-    // 8. An unsupported record version is rejected instead of being guessed at.
+    // 8. Required class handles are non-owning and must be validated before use.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+        FTestEngineSubclass* Source = NewObject<FTestEngineSubclass>(Outer);
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            Verify(
+                SaveObject(Writer, Source) && !Writer.IsError(),
+                "ObjectSaveForInvalidClassHandle",
+                "A valid object record is available for stale-handle validation."
+            );
+        }
+
+        const FClassInfo* InvalidClassHandle =
+            reinterpret_cast<const FClassInfo*>(std::uintptr_t{ 1 });
+
+        FTestEngineBase* Loaded = nullptr;
+        FMemoryReader BaseReader(Bytes);
+        const bool bBaseLoaded = LoadObject<FTestEngineBase>(
+            BaseReader, Loaded, Outer, InvalidClassHandle);
+        Verify(
+            !bBaseLoaded && Loaded == nullptr && BaseReader.IsError(),
+            "ObjectLoadRejectsInvalidBaseHandle",
+            "LoadObject rejects an unregistered required base handle without dereferencing it."
+        );
+
+        FMemoryReader ExactReader(Bytes);
+        const bool bExactLoaded = LoadObject<FTestEngineBase>(
+            ExactReader, Loaded, Outer, nullptr, InvalidClassHandle);
+        Verify(
+            !bExactLoaded && Loaded == nullptr && ExactReader.IsError(),
+            "ObjectLoadRejectsInvalidExactHandle",
+            "LoadObject rejects an unregistered exact-class handle without dereferencing it."
+        );
+
+        Verify(
+            Registry.IsRegisteredClass(Source->GetClass()),
+            "ObjectRegistryRecognizesLiveClassHandle",
+            "The registry recognizes a live class descriptor."
+        );
+
+        Destroy(Source);
+        Destroy(Outer);
+    }
+
+    // 9. An unsupported record version is rejected instead of being guessed at.
     {
         FTestEngineBase* Outer = NewObject<FTestEngineBase>();
 
@@ -450,7 +498,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         Destroy(Outer);
     }
 
-    // 9. Complete-object pointer convention: reflection accessors receive the most-derived
+    // 10. Complete-object pointer convention: reflection accessors receive the most-derived
     //    address even when RObject is not the first base.
     {
         FObjectRegistry& Registry = FObjectRegistry::Get();
@@ -494,7 +542,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         Destroy(Complete);
     }
 
-    // 10. Arrays record save and load capabilities separately. A non-default-constructible
+    // 11. Arrays record save and load capabilities separately. A non-default-constructible
     //     element can be written but not reconstructed into an empty destination.
     {
         FReflectionRegistry& Registry = FReflectionRegistry::Get();
@@ -585,7 +633,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
     }
 
-    // 11. A failed module-scope release must be non-mutating when another scope owns an
+    // 12. A failed module-scope release must be non-mutating when another scope owns an
     //     instance of one of the module's classes.
     {
         FObjectRegistry& Registry = FObjectRegistry::Get();

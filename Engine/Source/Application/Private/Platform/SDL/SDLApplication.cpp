@@ -159,6 +159,40 @@ namespace
         case SDL_SCANCODE_LGUI: return EKey::LeftSuper;
         case SDL_SCANCODE_RGUI: return EKey::RightSuper;
 
+        case SDL_SCANCODE_MINUS: return EKey::Minus;
+        case SDL_SCANCODE_EQUALS: return EKey::Equals;
+        case SDL_SCANCODE_LEFTBRACKET: return EKey::LeftBracket;
+        case SDL_SCANCODE_RIGHTBRACKET: return EKey::RightBracket;
+        case SDL_SCANCODE_BACKSLASH: return EKey::Backslash;
+        case SDL_SCANCODE_SEMICOLON: return EKey::Semicolon;
+        case SDL_SCANCODE_APOSTROPHE: return EKey::Apostrophe;
+        case SDL_SCANCODE_GRAVE: return EKey::Grave;
+        case SDL_SCANCODE_COMMA: return EKey::Comma;
+        case SDL_SCANCODE_PERIOD: return EKey::Period;
+        case SDL_SCANCODE_SLASH: return EKey::Slash;
+
+        case SDL_SCANCODE_KP_0: return EKey::Numpad0;
+        case SDL_SCANCODE_KP_1: return EKey::Numpad1;
+        case SDL_SCANCODE_KP_2: return EKey::Numpad2;
+        case SDL_SCANCODE_KP_3: return EKey::Numpad3;
+        case SDL_SCANCODE_KP_4: return EKey::Numpad4;
+        case SDL_SCANCODE_KP_5: return EKey::Numpad5;
+        case SDL_SCANCODE_KP_6: return EKey::Numpad6;
+        case SDL_SCANCODE_KP_7: return EKey::Numpad7;
+        case SDL_SCANCODE_KP_8: return EKey::Numpad8;
+        case SDL_SCANCODE_KP_9: return EKey::Numpad9;
+        case SDL_SCANCODE_KP_DIVIDE: return EKey::NumpadDivide;
+        case SDL_SCANCODE_KP_MULTIPLY: return EKey::NumpadMultiply;
+        case SDL_SCANCODE_KP_MINUS: return EKey::NumpadMinus;
+        case SDL_SCANCODE_KP_PLUS: return EKey::NumpadPlus;
+        case SDL_SCANCODE_KP_ENTER: return EKey::NumpadEnter;
+        case SDL_SCANCODE_KP_PERIOD: return EKey::NumpadPeriod;
+
+        case SDL_SCANCODE_PRINTSCREEN: return EKey::PrintScreen;
+        case SDL_SCANCODE_SCROLLLOCK: return EKey::ScrollLock;
+        case SDL_SCANCODE_PAUSE: return EKey::Pause;
+        case SDL_SCANCODE_APPLICATION: return EKey::Menu;
+
         default: return EKey::Unknown;
         }
     }
@@ -192,7 +226,7 @@ namespace
         case SDL_BUTTON_MIDDLE: return EMouseButton::Middle;
         case SDL_BUTTON_X1: return EMouseButton::Back;
         case SDL_BUTTON_X2: return EMouseButton::Forward;
-        default: return EMouseButton::Left;
+        default: return EMouseButton::Count;
         }
     }
 
@@ -976,10 +1010,13 @@ namespace
                 const FWindowId WindowId = GetEngineWindowId(Event.button.windowID);
                 if (WindowId == InvalidWindowId) break;
 
+                const EMouseButton Button = TranslateMouseButton(Event.button.button);
+                if (Button == EMouseButton::Count) break;
+
                 OutEvents.Add(FApplicationEvent::MakeMouseButton(
                     WindowId,
                     Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN,
-                    TranslateMouseButton(Event.button.button),
+                    Button,
                     Event.button.x,
                     Event.button.y,
                     Event.button.clicks));
