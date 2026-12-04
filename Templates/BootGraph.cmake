@@ -195,7 +195,7 @@ int main(int argc, char* argv[])
     {
         std::fprintf(
             stderr,
-            "[Telos] Host shutdown left %d non-resident module image(s) mapped.\\n",
+            "[Telos] Host shutdown left %d non-resident module image(s) mapped.\n",
             RemainingModules
         );
         return 70;
