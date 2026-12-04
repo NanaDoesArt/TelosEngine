@@ -156,6 +156,27 @@ int32_t FModuleManager::GetLoadedModuleCount() const
     return Count;
 }
 
+int32_t FModuleManager::GetRemainingNonResidentModuleCount() const
+{
+    int32_t Count = 0;
+
+    // LoadOrder also tracks failed loads after their runtime notification or startup
+    // was entered. Count mapped records, not only Started modules: a failed teardown
+    // must be visible to the host after EngineMain() returns.
+    for (const FString& ModuleName : LoadOrder)
+    {
+        const FModuleRecord* Record = LoadedModules.Find(ModuleName);
+        if (Record &&
+            Record->Handle != nullptr &&
+            Record->LifetimePolicy != EModuleLifetimePolicy::Resident)
+        {
+            ++Count;
+        }
+    }
+
+    return Count;
+}
+
 // ============================================================================
 // Runtime registration
 // ============================================================================
