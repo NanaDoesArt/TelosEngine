@@ -706,7 +706,7 @@ public:
     VerifySharedFunctionRegistration();
 
     // Force one runtime to refuse teardown. The first attempt must retain the
-    // module; the second must retry the failed callback and finish unloading.
+    // module; the second retries that callback and reaches contribution finalization.
     GTestModuleRuntime.FailNextTeardownFor(FString(ModuleName));
     VerifyCheck(
         !Modules.UnloadModule(ModuleName),
