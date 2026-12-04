@@ -62,20 +62,10 @@ function(telos_visit_module TARGET_MOD)
 endfunction()
 
 # Resolve the lifetime that is actually safe for each native module image.
-# A native dependency must remain mapped at least as long as its dependent.
+# Resident images pin their native dependency closure for the process lifetime.
+# Reloadable images may depend only on Resident or Reloadable images; that
+# stronger promise is never inferred for a dependency that did not declare it.
 # API-only and runtime-only dependencies are intentionally excluded.
-function(telos_lifetime_rank IN_POLICY OUT_RANK)
-    if(IN_POLICY STREQUAL "Unloadable")
-        set(${OUT_RANK} 0 PARENT_SCOPE)
-    elseif(IN_POLICY STREQUAL "Reloadable")
-        set(${OUT_RANK} 1 PARENT_SCOPE)
-    elseif(IN_POLICY STREQUAL "Resident")
-        set(${OUT_RANK} 2 PARENT_SCOPE)
-    else()
-        message(FATAL_ERROR "[Telos] Unknown module lifetime policy '${IN_POLICY}'.")
-    endif()
-endfunction()
-
 function(telos_resolve_module_lifetime_policies)
     get_property(MODULES GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
     foreach(MODULE IN LISTS MODULES)
@@ -83,13 +73,13 @@ function(telos_resolve_module_lifetime_policies)
         set_property(GLOBAL PROPERTY "${MODULE}_EFFECTIVE_LIFETIME_POLICY" "${DECLARED}")
     endforeach()
 
-    # Propagate longer lifetimes through the native dependency graph to a fixed point.
+    # Propagate Resident through native dependencies to a fixed point. This
+    # captures the actual OS-loader pinning caused by process-resident images.
     set(CHANGED TRUE)
     while(CHANGED)
         set(CHANGED FALSE)
         foreach(MODULE IN LISTS MODULES)
             get_property(MODULE_POLICY GLOBAL PROPERTY "${MODULE}_EFFECTIVE_LIFETIME_POLICY")
-            telos_lifetime_rank("${MODULE_POLICY}" MODULE_RANK)
             get_property(NATIVE_DEPS GLOBAL PROPERTY "${MODULE}_DEPS")
             foreach(DEP IN LISTS NATIVE_DEPS)
                 if(NOT DEP)
@@ -102,12 +92,17 @@ function(telos_resolve_module_lifetime_policies)
                             "but target '${DEP_TARGET}' does not exist.")
                 endif()
                 get_property(DEP_POLICY GLOBAL PROPERTY "${DEP_TARGET}_EFFECTIVE_LIFETIME_POLICY")
-                telos_lifetime_rank("${DEP_POLICY}" DEP_RANK)
-                if(DEP_RANK LESS MODULE_RANK)
-                    set_property(GLOBAL PROPERTY "${DEP_TARGET}_EFFECTIVE_LIFETIME_POLICY" "${MODULE_POLICY}")
-                    message(STATUS "[Telos] Promoting '${DEP_TARGET}' from ${DEP_POLICY} to ${MODULE_POLICY} "
-                            "because native dependent '${MODULE}' has the longer lifetime.")
+
+                if(MODULE_POLICY STREQUAL "Resident" AND NOT DEP_POLICY STREQUAL "Resident")
+                    set_property(GLOBAL PROPERTY "${DEP_TARGET}_EFFECTIVE_LIFETIME_POLICY" "Resident")
+                    message(STATUS "[Telos] Promoting '${DEP_TARGET}' from ${DEP_POLICY} to Resident "
+                            "because native dependent '${MODULE}' is resident.")
                     set(CHANGED TRUE)
+                elseif(MODULE_POLICY STREQUAL "Reloadable" AND DEP_POLICY STREQUAL "Unloadable")
+                    message(FATAL_ERROR
+                            "[Telos] Reloadable module '${MODULE}' natively depends on unloadable module "
+                            "'${DEP_TARGET}'. Declare the dependency Reloadable too, or use an API-only "
+                            "dependency if no DLL symbols are imported.")
                 endif()
             endforeach()
         endforeach()
