@@ -342,10 +342,12 @@ public:
         // A provider cannot be unloaded while its dependent is still mapped.
         // Tests_Tests declares Tests_AllocatorProbe as a native dependency, and
         // this assertion runs from Tests_Tests::StartupModule() itself.
+        FModuleManager& ModuleManager = FModuleManager::Get();
+        const bool bProviderUnloaded = ModuleManager.UnloadModule("Tests_AllocatorProbe");
         VerifyCheck(
-            !FModuleManager::Get().UnloadModule("Tests_AllocatorProbe"),
+            !bProviderUnloaded && ModuleManager.IsModuleLoaded("Tests_AllocatorProbe"),
             "ModuleDependencyUnloadBlocked",
-            "A provider remains mapped while a dependent module is still starting."
+            "A provider remains loaded when a dependent module is still starting."
         );
 
         FObjectRegistry& Registry = FObjectRegistry::Get();
