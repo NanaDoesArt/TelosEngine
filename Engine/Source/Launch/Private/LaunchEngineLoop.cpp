@@ -363,7 +363,7 @@ void FEngineLoop::ProcessApplicationEvents()
 
 void FEngineLoop::Shutdown()
 {
-    if (State == EState::Shutdown)
+    if (State == EState::Uninitialized || State == EState::Shutdown)
     {
         return;
     }
