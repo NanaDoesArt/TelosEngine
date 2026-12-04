@@ -790,13 +790,12 @@ bool FModuleManager::UnloadModule(
     const FString& ModuleName,
     EModuleTeardownMode Mode)
 {
-    return UnloadModuleInternal(ModuleName, Mode, false);
+    return UnloadModuleInternal(ModuleName, Mode);
 }
 
 bool FModuleManager::UnloadModuleInternal(
     const FString& ModuleName,
-    EModuleTeardownMode Mode,
-    bool bProcessShutdown)
+    EModuleTeardownMode Mode)
 {
     if (GIsDispatchingRuntimeCallbacks)
     {
@@ -815,9 +814,9 @@ bool FModuleManager::UnloadModuleInternal(
         return false;
     }
 
-    // Resident modules provide process-wide services or host execution. They may
-    // be torn down during orderly process shutdown, but never by a runtime unload.
-    if (InitialRecord->LifetimePolicy == EModuleLifetimePolicy::Resident && !bProcessShutdown)
+    // Resident modules provide process-wide services or host execution. They remain
+    // mapped until the operating system tears down the process, even during orderly
+    // engine shutdown. UnloadAllModules() deliberately skips them.
     {
         TELOS_LOG(LogCore, Warning,
             "[ModuleManager] Refusing to unload resident module '{}' before process shutdown.",
@@ -1126,12 +1125,19 @@ bool FModuleManager::UnloadModuleInternal(
 bool FModuleManager::UnloadAllModules()
 {
     // LoadOrder is dependency order: dependencies are loaded before dependents.
-    // Therefore unload in reverse order.
-    while (!LoadOrder.IsEmpty())
+    // Therefore visit in reverse order. Resident modules are deliberately retained:
+    // their code backs process-wide services and may still be executing shutdown code.
+    for (int32_t Index = LoadOrder.Num() - 1; Index >= 0; --Index)
     {
-        const FString LastModule = LoadOrder[LoadOrder.Num() - 1];
+        const FString ModuleName = LoadOrder[Index];
+        const FModuleRecord* Record = LoadedModules.Find(ModuleName);
 
-        if (!UnloadModuleInternal(LastModule, EModuleTeardownMode::Destroy, true))
+        if (Record && Record->LifetimePolicy == EModuleLifetimePolicy::Resident)
+        {
+            continue;
+        }
+
+        if (!UnloadModuleInternal(ModuleName, EModuleTeardownMode::Destroy))
         {
             TELOS_LOG(
                 LogCore,
@@ -1139,9 +1145,8 @@ bool FModuleManager::UnloadAllModules()
                 "[ModuleManager] Aborting remaining unloads because '{}' "
                 "could not be safely unloaded. Lower-level dependencies "
                 "will remain loaded.",
-                LastModule.CStr()
+                ModuleName.CStr()
             );
-
             return false;
         }
     }
