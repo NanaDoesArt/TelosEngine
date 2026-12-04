@@ -53,13 +53,15 @@ For a genuinely replaceable module:
 
 This is especially important for the current graph: `Launch` links to `Engine`, `Core`, `RObject`, `Diagnostics`, and `Config`; `Engine` in turn links to several engine modules. Those links are appropriate for the current shared-library build, but they mean those modules are not independent hot-reload units merely because `FModuleManager` has a handle for each one.
 
-The first CMake change should therefore be an explicit distinction between:
-- compile/interface dependencies,
-- native link dependencies,
-- runtime module dependencies,
-- boot/resident dependencies.
+The CMake dependency model keeps the common case deliberately simple:
 
-Do not simply remove link dependencies: public headers and symbol imports still need a valid build/link strategy. The goal is to make the distinction explicit and enforce it, not to break the current build.
+- `PUBLIC_DEPENDENCY_MODULES` and `PRIVATE_DEPENDENCY_MODULES` remain the normal declarations. They provide the required compile/link usage requirements **and** imply runtime startup ordering.
+- `RUNTIME_ONLY_DEPENDENCY_MODULES` is an optional list for modules that must be loaded first but whose symbols and headers are not consumed by this module. It contributes to boot ordering and the packaged runtime closure, but does not create a native shared-library link edge.
+- Third-party dependency lists remain native CMake link dependencies; they are not module-loader dependencies.
+
+This is additive: existing module `Build.cmake` files need no edits. The module-creation script emits the optional list empty by default, so a new module still builds with zero additional dependency configuration. The boot graph validates names, detects cycles, checks loading phases, and includes runtime-only dependencies in the staged package closure.
+
+This is an initial separation, not proof of hot reload. Native module dependencies still pin their dependency images according to the platform loader. We have not yet split compile-only interface dependencies from native symbol imports, nor have we made CMake infer a module's C++ lifetime policy. Those require a sound API/export strategy; silently replacing a native link with an ordering edge would break code that imports symbols.
 
 ## 4. Module entry point and ABI boundary
 
@@ -144,6 +146,7 @@ Therefore the initial policy should keep the process host and the code that driv
 
 The current code already provides:
 - a shared-library module entry point via `CreateModule()`;
+- an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
 - `EModuleLifetimePolicy` metadata with a conservative `Unloadable` default;
 - cached policy queries through `FModuleManager::GetModuleLifetimePolicy()`;
 - runtime unload rejection for `Resident` modules;
@@ -170,7 +173,7 @@ These gaps are intentional work items, not capabilities to assume.
 
 ## 9. Implementation sequence
 
-1. Teach CMake to distinguish interface, native-link, runtime, and boot/resident dependencies; reject forbidden native edges from resident modules to replaceable modules.
+1. Define compile/interface-only dependencies and a reliable way to validate native-link edges against module lifetime policy, without requiring duplicate dependency declarations for ordinary modules.
 2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
