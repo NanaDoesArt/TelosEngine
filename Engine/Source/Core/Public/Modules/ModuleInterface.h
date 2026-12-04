@@ -108,7 +108,8 @@ public:
     //          runtime-owned data is discarded.
     //
     // false keeps the library (Destroy) or aborts the detach before the handle is
-    // freed (Detach). A retry is allowed.
+    // freed (Detach). A retry is allowed. A successful callback is remembered by
+    // ModuleManager and is not invoked again for that module during later retries.
     virtual bool OnModuleTeardown(const FString& ModuleName, EModuleTeardownMode Mode) = 0;
 
     // A detached module's library is back and its blueprints have merged. Called
