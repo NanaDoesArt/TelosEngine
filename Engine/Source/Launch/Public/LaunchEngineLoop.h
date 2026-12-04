@@ -31,7 +31,7 @@ public:
     // notices at the next frame boundary.
     void RequestExit() { bExitRequested.store(true, std::memory_order_relaxed); }
 
-    // Frames per second the loop paces itself to; 0 means uncapped. This is engine policy, not a
+    // Frames per second the application loop paces itself to; 0 means uncapped. This is host policy, not a
     // launch option: it stays a constant until there is a settings system a project can write to.
     static constexpr double TargetFrameRate = 60;
 

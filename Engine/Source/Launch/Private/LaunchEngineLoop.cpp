@@ -5,6 +5,7 @@
 #include "Async/ThreadPool.h"
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"
+#include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
 #include "Object/ObjectRegistry.h"
 #include "Application/SurfaceApplication.h"
@@ -145,6 +146,7 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     LastTickTimeSeconds = 0.0;
     ConfiguredEngineClass.clear();
     EngineConfigPath.clear();
+    Diagnostics.reset();
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine PreInit...");
     FObjectRegistry::Get().BindGameThread();

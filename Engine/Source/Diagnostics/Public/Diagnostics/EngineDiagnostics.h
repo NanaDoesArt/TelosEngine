@@ -2,7 +2,7 @@
 #include "DiagnosticsAPI.h"
 #include <cstdint>
 
-class FEngineDiagnostics
+class Diagnostics_API FEngineDiagnostics
 {
 public:
     void BeginSession(double StartTimeSeconds);
