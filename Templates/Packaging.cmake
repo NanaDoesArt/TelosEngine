@@ -1,3 +1,26 @@
+function(telos_stage_project_config PROJ OUT_DIR)
+    set(PROJECT_CONFIG_DIR "${CMAKE_SOURCE_DIR}/${PROJ}/Config")
+    if(NOT IS_DIRECTORY "${PROJECT_CONFIG_DIR}")
+        return()
+    endif()
+
+    # Track config files as dependencies so edits/additions are staged without relinking.
+    file(GLOB_RECURSE PROJECT_CONFIG_FILES CONFIGURE_DEPENDS
+            "${PROJECT_CONFIG_DIR}/*")
+
+    add_custom_target(StageConfig_${PROJ} ALL
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${OUT_DIR}/Config"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${PROJECT_CONFIG_DIR}"
+                    "${OUT_DIR}/Config"
+            DEPENDS ${PROJECT_CONFIG_FILES}
+            COMMENT "Staging ${PROJ}/Config next to its build output..."
+            VERBATIM
+    )
+    set_target_properties(StageConfig_${PROJ} PROPERTIES FOLDER "Packaging")
+    add_dependencies(${PROJ} StageConfig_${PROJ})
+endfunction()
+
 function(telos_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
     set(VALID_TARGETS ${MODULE_TARGETS})
     list(REMOVE_DUPLICATES VALID_TARGETS)
@@ -80,18 +103,6 @@ function(telos_package_project PROJ)
                 VS_DEBUGGER_WORKING_DIRECTORY "${PROJ_OUT_DIR}"
         )
 
-        # Project configuration travels with the executable. The engine loop searches
-        # <exe>/Config/Engine.ini, which is what a packaged game sees.
-        if(EXISTS "${CMAKE_SOURCE_DIR}/Config")
-            add_custom_command(TARGET ${PROJ} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_directory
-                            "${CMAKE_SOURCE_DIR}/Config"
-                            "${PROJ_OUT_DIR}/Config"
-                    COMMENT "Copying project Config/ next to ${PROJ}..."
-                    VERBATIM
-            )
-        endif()
-
     elseif(TARGET_TYPE STREQUAL "LIBRARY")
         message(STATUS "[Engine Packaging] Assembling self-contained library package target: ${PROJ}")
         add_custom_target(${PROJ})
@@ -111,4 +122,8 @@ function(telos_package_project PROJ)
     else()
         message(FATAL_ERROR "[${PROJ}] Unknown TARGET_TYPE '${TARGET_TYPE}' in ${PROJ}/Target.cmake (use EXECUTABLE or LIBRARY)")
     endif()
+
+    # Every project owns its config, regardless of whether it packages an executable
+    # or a library. This keeps Editor and Game settings independent.
+    telos_stage_project_config("${PROJ}" "${PROJ_OUT_DIR}")
 endfunction()

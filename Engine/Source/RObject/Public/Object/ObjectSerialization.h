@@ -15,7 +15,7 @@
 //
 //     uint32_t Tag       ('TOBJ')
 //     uint32_t Version
-//     FString  ClassPath (/Script/<Module>.<Type>)
+//     FString  ClassPath (/Script/<Module>.<Namespace>.<Type>)
 //     payload            (the class's Serialize)
 //
 // The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
@@ -64,6 +64,15 @@ bool LoadObject(
 
     const FClassInfo* RequiredBaseClass =
         FObjectRegistry::Get().FindClass(T::StaticClassName());
+
+    // Never degrade a typed load into an untyped load. The base class must be
+    // registered before the stored class identity can be checked safely.
+    if (!RequiredBaseClass)
+    {
+        OutObject = nullptr;
+        Ar.SetError();
+        return false;
+    }
 
     RObject* Loaded = nullptr;
     if (!LoadObject(Ar, Loaded, Outer, RequiredBaseClass, RequiredExactClass))

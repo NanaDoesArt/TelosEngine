@@ -84,10 +84,29 @@ namespace
             return true;
         }
 
-        // Development layout: the working directory is the project root or a build output
-        // directory below it. Walk up a few levels so running from the IDE and running the
-        // executable directly both find the same Config/Engine.ini.
+        // The executable's own project config must win over the current working
+        // directory. This prevents launching Game from an Editor/workspace directory
+        // from accidentally selecting another project's settings.
         std::error_code Error;
+        if (argc > 0 && argv[0] && argv[0][0] != '\0')
+        {
+            const std::filesystem::path Executable = std::filesystem::absolute(argv[0], Error);
+            if (!Error)
+            {
+                const std::filesystem::path Candidate =
+                    Executable.parent_path() / "Config" / "Engine.ini";
+                Error.clear();
+                if (std::filesystem::is_regular_file(Candidate, Error))
+                {
+                    OutPath = Candidate.string();
+                    return true;
+                }
+            }
+        }
+
+        // Development fallback: the working directory may be the project root or a
+        // build output directory below it. The executable-relative project config wins.
+        Error.clear();
         std::filesystem::path Directory = std::filesystem::current_path(Error);
         if (!Error)
         {
@@ -107,24 +126,6 @@ namespace
                     break;
                 }
                 Directory = Parent;
-            }
-        }
-
-        // Packaged layout: Config/ is copied next to the executable by the packaging target.
-        if (argc > 0 && argv[0] && argv[0][0] != '\0')
-        {
-            Error.clear();
-            const std::filesystem::path Executable = std::filesystem::absolute(argv[0], Error);
-            if (!Error)
-            {
-                const std::filesystem::path Candidate =
-                    Executable.parent_path() / "Config" / "Engine.ini";
-                Error.clear();
-                if (std::filesystem::is_regular_file(Candidate, Error))
-                {
-                    OutPath = Candidate.string();
-                    return true;
-                }
             }
         }
 

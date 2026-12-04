@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -70,6 +71,10 @@ FString FConfigFile::MakeKey(const char* Section, const char* Key)
 bool FConfigFile::LoadFromFile(const FString& Path, FConfigFile& Out, FString* OutError)
 {
     Out.Entries.Empty();
+    if (OutError)
+    {
+        OutError->Empty();
+    }
 
     if (Path.IsEmpty())
     {
@@ -109,6 +114,14 @@ bool FConfigFile::LoadFromFile(const FString& Path, FConfigFile& Out, FString* O
 bool FConfigFile::Parse(const FString& InText, FConfigFile& Out, FString* OutError)
 {
     Out.Entries.Empty();
+    if (OutError)
+    {
+        OutError->Empty();
+    }
+
+    // Parse into temporary storage. A malformed later line must never expose a
+    // partially parsed configuration to the caller.
+    FConfigFile Parsed;
 
     const std::string Text(InText.CStr(), static_cast<std::size_t>(InText.Len()));
     std::string CurrentSection;
@@ -135,6 +148,7 @@ bool FConfigFile::Parse(const FString& InText, FConfigFile& Out, FString* OutErr
             {
                 if (Trimmed.back() != ']')
                 {
+                    Out.Entries.Empty();
                     return Fail(OutError, LineNumber, "section header is missing ']'");
                 }
                 CurrentSection = NormalizeName(Trimmed.substr(1, Trimmed.size() - 2));
@@ -144,12 +158,14 @@ bool FConfigFile::Parse(const FString& InText, FConfigFile& Out, FString* OutErr
                 const std::size_t Equals = Trimmed.find('=');
                 if (Equals == std::string::npos)
                 {
+                    Out.Entries.Empty();
                     return Fail(OutError, LineNumber, "expected 'Key=Value'");
                 }
 
                 const std::string Key = NormalizeName(Trimmed.substr(0, Equals));
                 if (Key.empty())
                 {
+                    Out.Entries.Empty();
                     return Fail(OutError, LineNumber, "key is empty");
                 }
 
@@ -161,7 +177,7 @@ bool FConfigFile::Parse(const FString& InText, FConfigFile& Out, FString* OutErr
                     Value = Value.substr(1, Value.size() - 2);
                 }
 
-                Out.Entries.Add(MakeKey(CurrentSection.c_str(), Key.c_str()), FString(Value.c_str()));
+                Parsed.Entries.Add(MakeKey(CurrentSection.c_str(), Key.c_str()), FString(Value.c_str()));
             }
         }
 
@@ -172,6 +188,7 @@ bool FConfigFile::Parse(const FString& InText, FConfigFile& Out, FString* OutErr
         Cursor = LineEnd + 1;
     }
 
+    Out.Entries = std::move(Parsed.Entries);
     return true;
 }
 

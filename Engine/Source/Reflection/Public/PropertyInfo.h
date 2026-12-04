@@ -46,6 +46,8 @@ struct FMapPropertyInfo
     void* (*FindOrAdd)(void*, const void*) = nullptr;
     void* (*CreateKey)() = nullptr;
     void (*DestroyKey)(void*) = nullptr;
+    bool bCanCreateKey = false;
+    bool bCanDefaultConstructValue = false;
 
     bool IsMap() const { return KeyTypeName != nullptr || ValueTypeName != nullptr; }
 
@@ -55,7 +57,8 @@ struct FMapPropertyInfo
     bool CanLoad() const
     {
         return IsMap() && KeyType && ValueType && Clear && Contains &&
-               FindOrAdd && CreateKey && DestroyKey;
+               FindOrAdd && CreateKey && DestroyKey &&
+               bCanCreateKey && bCanDefaultConstructValue;
     }
 };
 
@@ -92,7 +95,13 @@ namespace PropertyAccessorDetail
         }
         static void* FindOrAdd(void* Value, const void* Key)
         {
-            return Value && Key ? &static_cast<TMap<K, V>*>(Value)->FindOrAdd(*static_cast<const K*>(Key)) : nullptr;
+            if constexpr (std::is_default_constructible_v<V>)
+            {
+                return Value && Key
+                    ? &static_cast<TMap<K, V>*>(Value)->FindOrAdd(*static_cast<const K*>(Key))
+                    : nullptr;
+            }
+            return nullptr;
         }
         static void* CreateKey()
         {
@@ -115,6 +124,8 @@ namespace PropertyAccessorDetail
             Info.FindOrAdd = &FindOrAdd;
             Info.CreateKey = &CreateKey;
             Info.DestroyKey = &DestroyKey;
+            Info.bCanCreateKey = std::is_default_constructible_v<K>;
+            Info.bCanDefaultConstructValue = std::is_default_constructible_v<V>;
             return Info;
         }
     };

@@ -86,6 +86,11 @@ namespace StartupInfrastructureTest
         FTestOffsetEngine* Engine = nullptr;
     };
 
+    struct FTestNamespacedValue
+    {
+        int32_t Value = 0;
+    };
+
     // No default constructor: registration can describe how to read and clear the array, but
     // it cannot provide AddDefault, so the array is save-only.
     struct FTestSaveOnlyElement
@@ -149,9 +154,17 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         FString Error;
         const bool bParsed = FConfigFile::Parse(FString("[Broken\nKey=Value\n"), Config, &Error);
         Verify(
-            !bParsed && !Error.IsEmpty(),
+            !bParsed && !Error.IsEmpty() && Config.Num() == 0,
             "ConfigMalformedRejected",
-            "A malformed section header is rejected with a diagnostic."
+            "A malformed section header is rejected without exposing partially parsed entries."
+        );
+
+        const bool bRecovered = FConfigFile::Parse(FString("[Engine]\nEngineClass=Recovered\n"), Config, &Error);
+        Verify(
+            bRecovered && Error.IsEmpty() &&
+            Config.GetValue("Engine", "EngineClass") == "Recovered",
+            "ConfigParseRecovery",
+            "A successful parse replaces prior state and clears a stale diagnostic."
         );
     }
 
@@ -192,6 +205,19 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             Registry.ResolveClass(FString("")) == nullptr,
             "ResolveClassEmpty",
             "An empty identity does not resolve."
+        );
+
+        const ETypeRegistrationResult NamespacedRegistration =
+            Registry.RegisterType<FTestNamespacedValue>("Tests_Tests", ETypeKind::Struct);
+        const FTypeInfo* NamespacedType = Registry.FindType<FTestNamespacedValue>();
+        Verify(
+            (NamespacedRegistration == ETypeRegistrationResult::Registered ||
+             NamespacedRegistration == ETypeRegistrationResult::AlreadyRegistered) &&
+            NamespacedType != nullptr &&
+            NamespacedType->Path == "/Script/Tests_Tests.StartupInfrastructureTest.FTestNamespacedValue" &&
+            Registry.FindTypeByPath(NamespacedType->Path) == NamespacedType,
+            "CanonicalNamespacedTypePath",
+            "The canonical path keeps the module and C++ namespace as separate segments."
         );
     }
 
