@@ -13,9 +13,10 @@ struct FSurfaceWindowDefinition
     FString Title = "Surface Window";
     FVector2D ClientSize = FVector2D(1280.0f, 720.0f);
 
+    // The current Application backend exposes resizability as its only portable window
+    // capability hint. Maximize/minimize button policies are platform-specific and are not
+    // represented here until the backend can implement them consistently.
     bool bResizable = true;
-    bool bSupportsMaximize = true;
-    bool bSupportsMinimize = true;
     bool bInitiallyVisible = true;
 };
 
@@ -80,18 +81,6 @@ public:
     TSurfaceBuilder& ClientSize(const FVector2D& InSize)
     {
         Definition.ClientSize = InSize;
-        return *this;
-    }
-
-    TSurfaceBuilder& SupportsMaximize(bool bEnabled)
-    {
-        Definition.bSupportsMaximize = bEnabled;
-        return *this;
-    }
-
-    TSurfaceBuilder& SupportsMinimize(bool bEnabled)
-    {
-        Definition.bSupportsMinimize = bEnabled;
         return *this;
     }
 
