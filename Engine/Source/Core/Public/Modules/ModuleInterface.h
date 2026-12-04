@@ -424,13 +424,13 @@ struct FModuleClassRegistry
         try { return static_cast<const FAutoRegisteredModuleWrapper*>(Instance)->SupportsDetach() ? 1 : 0; } \
         catch (...) { return 0; } \
     } \
-    extern "C" TELOS_DLLEXPORT const FModuleApiV1* TELOS_MODULE_CALL TelosGetModuleApi(uint32_t RequestedAbiVersion) \
+    extern "C" TELOS_DLLEXPORT const FModuleAPIV1* TELOS_MODULE_CALL TelosGetModuleAPI(uint32_t RequestedAbiVersion) \
     { \
         if (RequestedAbiVersion != TELOS_MODULE_ABI_VERSION) return nullptr; \
-        static const FModuleApiV1 Api = \
+        static const FModuleAPIV1 Api = \
         { \
             TELOS_MODULE_ABI_VERSION, \
-            static_cast<uint32_t>(sizeof(FModuleApiV1)), \
+            static_cast<uint32_t>(sizeof(FModuleAPIV1)), \
             TELOS_CURRENT_MODULE_NAME, \
             TELOS_MODULE_LIFETIME_POLICY_VALUE, \
             &TelosCreateModuleInstance, \
