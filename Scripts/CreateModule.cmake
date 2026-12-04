@@ -1,8 +1,7 @@
 # Usage: cmake -P Scripts/CreateModule.cmake -- <ProjectName> <ModuleName> [PreDefault|Default|PostEngineInit]
 #
-# Writes only Build.cmake. <Module>.h and <Module>.cpp are produced by
-# Templates/ModuleTemplate.cmake on the next configure, so the boilerplate exists in
-# exactly one place.
+# Writes only Build.cmake. <Module>.h is produced by Templates/ModuleTemplate.cmake
+# on the next configure. Ordinary modules need no author-written entry-point source.
 get_filename_component(ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 set(POS_ARGS "")
@@ -29,8 +28,8 @@ if(ARG_COUNT GREATER_EQUAL 3)
     list(GET POS_ARGS 2 PHASE)
 endif()
 
-# The module name becomes the folder name, the target Module_<Project>_<Name> and the
-# class name F<Name>Module, so it has to be a valid C++ identifier.
+# The module name becomes the folder name and target Module_<Project>_<Name>,
+# so it has to be a valid C++ identifier.
 if(NOT PROJ_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
     message(FATAL_ERROR "Project name '${PROJ_NAME}' is not a valid C++ identifier.")
 endif()
@@ -86,4 +85,4 @@ file(WRITE "${MOD_DIR}/Build.cmake"
 )
 
 message(STATUS "[Telos] Created module '${PROJ_NAME}::${MOD_NAME}' (Phase: ${PHASE}).")
-message(STATUS "[Telos] Reload CMake to generate Public/${MOD_NAME}.h and Private/${MOD_NAME}.cpp.")
+message(STATUS "[Telos] Reload CMake to generate Public/${MOD_NAME}.h and the default module entry point.")

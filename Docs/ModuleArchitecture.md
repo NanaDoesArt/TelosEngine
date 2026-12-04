@@ -91,7 +91,11 @@ The table currently contains:
 - create and destroy callbacks, paired inside the owning module image;
 - startup, shutdown, finalization, and detach-capability callbacks.
 
-`IModuleInterface` remains the module-authoring interface. The generated module wrapper implements it inside the module image. The host owns a small adapter that implements `IModuleInterface` and forwards lifecycle calls through the validated function table. The manager therefore retains its existing lifecycle flow without storing or deleting a module-defined C++ object across the binary boundary. The module creates and destroys its concrete C++ instance itself. `FModuleManager::LoadModule()` returns the host-owned lifecycle adapter; callers must not cast it to the module's concrete class.
+The lifecycle interface is an internal implementation detail, not a required module-authoring contract. For an ordinary module, CMake generates a tiny entry-point translation unit containing a default no-op implementation. The generated wrapper still performs automatic reflected-class registration and exports the same validated C ABI, but the module author writes no lifecycle class, no lifecycle overrides, and no `IMPLEMENT_MODULE` invocation.
+
+A specialized engine module may still define an explicit `IMPLEMENT_MODULE(YourModuleClass)` entry point when it genuinely needs custom initialization or teardown. This is an advanced escape hatch, not the normal module model. For example, the object-runtime module currently needs custom initialization to install its runtime. That exceptional requirement should not leak into every game or plugin module.
+
+The host owns a small adapter that implements the internal lifecycle interface and forwards calls through the validated function table. The manager therefore retains its existing lifecycle flow without storing or deleting a module-defined C++ object across the binary boundary. `FModuleManager::LoadModule()` returns the host-owned adapter; callers must not cast it to a module-specific implementation type.
 
 This is a versioned C ABI boundary, not a promise that independently built binaries are universally compatible. The host and module must still agree on platform, architecture, calling convention, and the documented ABI version. No STL containers, engine containers, C++ exceptions, RTTI objects, or C++ virtual objects cross the exported table.
 
@@ -165,7 +169,7 @@ The current code already provides:
 - runtime unload rejection for `Resident` modules;
 - reverse-order bulk unloading that retains resident modules until process termination;
 - explicit `Resident` declarations for `Core` and `Launch`;
-- `IModuleInterface` lifecycle hooks;
+- engine-internal lifecycle hooks behind the module ABI;
 - manager-owned module records and load order;
 - runtime registration through `IModuleRuntime`;
 - runtime owner/serviced-module tracking;
@@ -187,7 +191,7 @@ These gaps are intentional work items, not capabilities to assume.
 ## 9. Implementation sequence
 
 1. ~~Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.~~ Implemented: CMake derives effective resident lifetime from native dependencies and rejects incompatible reloadable dependencies.
-2. ~~Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.~~ Implemented: modules export a validated `FModuleAPIV1` table and the host forwards through a host-owned adapter.
+2. ~~Define the versioned exported API table.~~ Implemented: modules export a validated `FModuleAPIV1` table and the host forwards through a host-owned adapter. Ordinary modules now receive a CMake-generated default entry point and no longer implement a lifecycle interface.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
