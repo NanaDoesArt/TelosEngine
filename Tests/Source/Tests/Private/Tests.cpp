@@ -654,6 +654,27 @@ public:
 
     VerifyLoadedInterface();
 
+    auto VerifyInterfaceLifetimeFeature = [&](int32_t ExpectedCount)
+    {
+        const TArray<IInterfaceLifetimeFeature*> Features =
+            Modules.GetModularFeatures<IInterfaceLifetimeFeature>();
+        VerifyCheck(
+            Features.Num() == ExpectedCount,
+            "ModularFeatureRegistrationCount",
+            "The feature registry exposes exactly the implementations owned by loaded providers."
+        );
+        if (ExpectedCount == 1)
+        {
+            VerifyCheck(
+                Features[0]->GetFeatureValue() == 0x5A17,
+                "ModularFeatureTypedDiscovery",
+                "A consumer discovers and calls the provider through its abstract feature interface."
+            );
+        }
+    };
+
+    VerifyInterfaceLifetimeFeature(1);
+
     // The fixture module also compiled FunctionReflectionShared.h. Its copy of the class
     // must register as an agreeing duplicate, and the Tests-owned metadata must remain in
     // charge before and after the fixture module unloads.
@@ -718,6 +739,7 @@ public:
         "InterfaceLifetimeTeardownFirstAttempt",
         "The test runtime received the first teardown attempt."
     );
+    VerifyInterfaceLifetimeFeature(0);
 
     // Runtime teardown now succeeds, but the fixture deliberately leaves one
     // contribution registered for a later retry. Author FinalizeModule has already
@@ -752,6 +774,7 @@ public:
         "InterfaceLifetimeUnloaded",
         "The module is no longer loaded."
     );
+    VerifyInterfaceLifetimeFeature(0);
 
     VerifyCheck(
         Registry.FindClass(ClassName) == nullptr,
@@ -776,6 +799,7 @@ public:
 
     VerifyLoadedInterface();
     VerifySharedFunctionRegistration();
+    VerifyInterfaceLifetimeFeature(1);
 
     VerifyCheck(
         !Modules.UnloadModule(ModuleName),
@@ -803,6 +827,7 @@ public:
         "InterfaceLifetimeSecondCleanup",
         "The second unload also removes the class metadata."
     );
+    VerifyInterfaceLifetimeFeature(0);
 }
 
         // 11. Namespaced interfaces: same simple name, different types
