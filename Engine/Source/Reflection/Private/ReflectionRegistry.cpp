@@ -37,7 +37,8 @@ namespace
         return Instance;
     }
 
-    // Example: module Game + C++ type Game::Characters::Player -> /Script/Game.Game.Characters.Player.
+    // Example: module Game::Game + C++ type Game::Characters::Player
+    // -> /Script/Game::Game.Game.Characters.Player.
     // Reserved path-segment characters in module names are percent-encoded so a module
     // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
     // Source-file location is deliberately not part of reflected type identity.
@@ -1049,7 +1050,15 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::Failed;
     }
 
-    const FString ExpectedPath = MakeReflectedTypePath(Info.OwningModule, Info.Name);
+    if (Info.CanonicalModuleName.IsEmpty())
+    {
+        // The low-level descriptor API cannot infer the caller's build target.
+        // Template registration helpers set this explicitly from that module's
+        // compile definitions; hand-built descriptors default to their owner ID.
+        Info.CanonicalModuleName = Info.OwningModule;
+    }
+
+    const FString ExpectedPath = MakeReflectedTypePath(Info.CanonicalModuleName, Info.Name);
     if (!Info.Path.IsEmpty() && Info.Path != ExpectedPath)
     {
         TELOS_LOG(

@@ -51,10 +51,12 @@ enum class ETypeKind : uint8_t
 // dangle. The pointers themselves still belong to the module that instantiated
 // TTypeOperationsFor; the registry removes the type before that library is freed.
 //
-// Name, Path and OwningModule are FString copies owned by the registry. They must not be
-// pointers to literals in the declaring module, because the metadata can outlive a
-// consumer's view of that module during teardown. Path is assigned by the registry from
-// the first successful registration's owning module and compiler-qualified type name.
+// Name, Path, OwningModule and CanonicalModuleName are FString copies owned by the
+// registry. They must not point into module static storage. OwningModule is the internal
+// loader/lifetime identity; CanonicalModuleName is the stable project::module spelling used
+// in public reflected paths. Template registration fills it automatically; hand-built
+// descriptors may set it explicitly or leave it empty to use OwningModule. Path is assigned
+// from the effective module name and the C++ type name.
 //
 // Properties are in declaration order as the registration supplied them. They are
 // not sorted: an inspector or serializer that wants a stable order can sort names,
@@ -66,13 +68,17 @@ struct FTypeInfo
     // Compiler-qualified C++ type name. This remains the registry's internal key.
     FString Name;
 
-    // Canonical engine-facing identity: /Script/<OwningModule>.<Namespace>.<Type>.
+    // Canonical engine-facing identity: /Script/<CanonicalModule>.<Namespace>.<Type>.
     // Reserved characters in the module segment are percent-encoded (e.g. '.' -> '%2E').
     // Source-file location is deliberately excluded. Renaming the type/namespace or
     // moving it to another module changes the path; moving its source file does not.
     FString Path;
 
+    // Internal module identity used by the loader and lifetime system.
     FString OwningModule;
+
+    // Human-facing module identity used only in canonical reflected paths.
+    FString CanonicalModuleName;
 
     // The C++ token written at the registration site ("FPlayerData", "RegistryTest::FOuter"),
     // captured by the registration macros so a generator can re-emit the declaration.
