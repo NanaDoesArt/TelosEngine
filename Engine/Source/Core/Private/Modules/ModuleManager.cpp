@@ -234,7 +234,8 @@ bool FModuleManager::RegisterRuntime(
     return true;
 }
 
-bool FModuleManager::RegisterModularFeature(
+bool FModuleManager::RegisterModularFeatureInternal(
+    const FString& OwnerModule,
     const FString& FeatureName,
     IModularFeature* Feature)
 {
@@ -244,7 +245,6 @@ bool FModuleManager::RegisterModularFeature(
         return false;
     }
 
-    const FString OwnerModule(TELOS_CURRENT_MODULE_NAME);
     const FModuleRecord* OwnerRecord = LoadedModules.Find(OwnerModule);
     if (!OwnerRecord ||
         (OwnerRecord->State != EModuleState::Loading &&
