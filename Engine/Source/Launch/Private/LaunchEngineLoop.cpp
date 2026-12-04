@@ -4,6 +4,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Async/ThreadPool.h"
 #include "Diagnostics/EngineDiagnostics.h"
+#include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
 #include "Object/ObjectRegistry.h"
 #include "Application/SurfaceApplication.h"
@@ -52,7 +53,7 @@ namespace
 
     // Resolves Config/Engine.ini. An explicit path (argument or environment variable) must
     // exist; the default search is allowed to find nothing, in which case the loop boots
-    // plain REngine.
+    // RDefaultEngine.
     bool ResolveEngineConfigPath(int argc, char* argv[], std::string& OutPath, std::string& OutError)
     {
         OutPath.clear();
