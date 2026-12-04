@@ -278,6 +278,14 @@ bool FModuleManager::NotifyModuleLoaded(const FString& ModuleName)
 {
     FRuntimeCallbackGuard CallbackGuard;
 
+    // A new load/reattach starts a new runtime lifetime for this module. Any
+    // successful teardown marker from its previous lifetime must not suppress
+    // cleanup of state created by this one.
+    for (FRuntimeRecord& Runtime : Runtimes)
+    {
+        Runtime.TornDownModules.Remove(ModuleName);
+    }
+
     // Copy the records so no reference into Runtimes survives an external
     // callback. Registration changes are rejected while dispatching.
     const TArray<FRuntimeRecord> RuntimeSnapshot = Runtimes;
