@@ -327,15 +327,16 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "An empty identity does not resolve."
         );
 
+        FReflectionRegistry& Types = FReflectionRegistry::Get();
         const ETypeRegistrationResult NamespacedRegistration =
-            Registry.RegisterType<FTestNamespacedValue>("Tests_Tests", ETypeKind::Struct);
-        const FTypeInfo* NamespacedType = Registry.FindType<FTestNamespacedValue>();
+            Types.RegisterType<FTestNamespacedValue>("Tests_Tests", ETypeKind::Struct);
+        const FTypeInfo* NamespacedType = Types.FindType<FTestNamespacedValue>();
         Verify(
             (NamespacedRegistration == ETypeRegistrationResult::Registered ||
              NamespacedRegistration == ETypeRegistrationResult::AlreadyRegistered) &&
             NamespacedType != nullptr &&
             NamespacedType->Path == "/Script/Tests::Tests.StartupInfrastructureTest.FTestNamespacedValue" &&
-            Registry.FindTypeByPath(NamespacedType->Path) == NamespacedType,
+            Types.FindTypeByPath(NamespacedType->Path) == NamespacedType,
             "CanonicalNamespacedTypePath",
             "The canonical path keeps the module and C++ namespace as separate segments."
         );
@@ -546,23 +547,24 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         const FClassInfo* InvalidClassHandle =
             reinterpret_cast<const FClassInfo*>(std::uintptr_t{ 1 });
 
-        FTestEngineBase* Loaded = nullptr;
+        RObject* UntypedLoaded = nullptr;
         FMemoryReader BaseReader(Bytes);
-        const bool bBaseLoaded = LoadObject<FTestEngineBase>(
-            BaseReader, Loaded, Outer, InvalidClassHandle);
+        const bool bBaseLoaded = LoadObject(
+            BaseReader, UntypedLoaded, Outer, InvalidClassHandle, nullptr);
         Verify(
-            !bBaseLoaded && Loaded == nullptr && BaseReader.IsError(),
+            !bBaseLoaded && UntypedLoaded == nullptr && BaseReader.IsError(),
             "ObjectLoadRejectsInvalidBaseHandle",
-            "LoadObject rejects an unregistered required base handle without dereferencing it."
+            "The untyped LoadObject overload rejects an unregistered required-base handle without dereferencing it."
         );
 
+        FTestEngineBase* Loaded = nullptr;
         FMemoryReader ExactReader(Bytes);
         const bool bExactLoaded = LoadObject<FTestEngineBase>(
-            ExactReader, Loaded, Outer, nullptr, InvalidClassHandle);
+            ExactReader, Loaded, Outer, InvalidClassHandle);
         Verify(
             !bExactLoaded && Loaded == nullptr && ExactReader.IsError(),
             "ObjectLoadRejectsInvalidExactHandle",
-            "LoadObject rejects an unregistered exact-class handle without dereferencing it."
+            "The typed LoadObject overload rejects an unregistered exact-class handle without dereferencing it."
         );
 
         Verify(
