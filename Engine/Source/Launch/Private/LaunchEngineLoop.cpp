@@ -257,7 +257,7 @@ int32 FEngineLoop::Init()
 
     GEngine = EngineClass
         ? NewObject<REngine>(EngineOuter, EngineClass)
-        : NewObject<REngine>(EngineOuter);
+        : NewObject<RDefaultEngine>(EngineOuter);
 
     if (!GEngine)
     {
