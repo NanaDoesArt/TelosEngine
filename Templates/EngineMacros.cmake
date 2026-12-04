@@ -1,4 +1,4 @@
-﻿include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
 function(telos_orchestrate_workspace)
@@ -21,7 +21,20 @@ function(telos_orchestrate_workspace)
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
 
+        # Generate project build files and seed a default config for new projects.
+        # Never overwrite project-owned settings during subsequent CMake runs.
         configure_file("${TEMPLATE_DIR}/ProjectTemplate.cmake" "${ITEM_DIR}/CMakeLists.txt" COPYONLY)
+
+        set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
+        file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
+        set(DEFAULT_ENGINE_CONFIG "${PROJECT_CONFIG_DIR}/Engine.ini")
+        if(NOT EXISTS "${DEFAULT_ENGINE_CONFIG}")
+            configure_file(
+                    "${TEMPLATE_DIR}/Config/Engine.ini"
+                    "${DEFAULT_ENGINE_CONFIG}"
+                    COPYONLY
+            )
+        endif()
     endforeach()
 
     # 2. Configure all project subdirectories
