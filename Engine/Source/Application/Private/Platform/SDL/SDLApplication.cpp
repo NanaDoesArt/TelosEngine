@@ -192,7 +192,7 @@ namespace
         case SDL_BUTTON_MIDDLE: return EMouseButton::Middle;
         case SDL_BUTTON_X1: return EMouseButton::Back;
         case SDL_BUTTON_X2: return EMouseButton::Forward;
-        default: return EMouseButton::Left;
+        default: return EMouseButton::Count;
         }
     }
 
@@ -976,10 +976,13 @@ namespace
                 const FWindowId WindowId = GetEngineWindowId(Event.button.windowID);
                 if (WindowId == InvalidWindowId) break;
 
+                const EMouseButton Button = TranslateMouseButton(Event.button.button);
+                if (Button == EMouseButton::Count) break;
+
                 OutEvents.Add(FApplicationEvent::MakeMouseButton(
                     WindowId,
                     Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN,
-                    TranslateMouseButton(Event.button.button),
+                    Button,
                     Event.button.x,
                     Event.button.y,
                     Event.button.clicks));

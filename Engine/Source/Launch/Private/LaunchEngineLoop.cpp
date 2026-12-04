@@ -348,14 +348,22 @@ void FEngineLoop::Shutdown()
 
     FramePacer.reset();
 
+    // Keep the thread pool, object registry, and logger alive if a module refuses
+    // teardown. Module shutdown code may still need those services, and a later
+    // Shutdown() call must be able to retry the unload.
+    if (!FModuleManager::Get().UnloadAllModules())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Launch] Module teardown is incomplete. Global services remain alive; "
+            "Shutdown() may be called again to retry.");
+        return;
+    }
+
     if (bThreadPoolStarted)
     {
         FThreadPool::Get().Shutdown();
         bThreadPoolStarted = false;
     }
-
-    // Unload is safe even when startup failed partway through the boot-module list.
-    FModuleManager::Get().UnloadAllModules();
 
     if (bObjectRegistryBound)
     {

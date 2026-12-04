@@ -825,6 +825,28 @@ const FClassInfo* FObjectRegistry::FindClass(const FString& Name) const
     return Classes.Find(Name);
 }
 
+bool FObjectRegistry::IsRegisteredClass(const FClassInfo* Class) const
+{
+    CheckGameThread("IsRegisteredClass");
+
+    if (!Class)
+    {
+        return false;
+    }
+
+    // Compare addresses owned by the registry. Never inspect the supplied handle
+    // until its identity has been established.
+    for (const auto& Pair : Classes)
+    {
+        if (&Pair.second == Class)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 const FClassInfo* FObjectRegistry::FindClassByPath(const FString& Path) const
 {
     CheckGameThread("FindClassByPath");

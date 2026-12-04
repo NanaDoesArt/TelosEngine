@@ -445,6 +445,10 @@ public:
 
     const RObject* GetCDO(const FString& Name) const;
     const FClassInfo* FindClass(const FString& Name) const;
+
+    // Validates a non-owning class handle without dereferencing it. Handles become
+    // stale when their owning module unregisters its reflected class.
+    bool IsRegisteredClass(const FClassInfo* Class) const;
     const FClassInfo* FindClassByPath(const FString& Path) const;
 
     // Resolves a class identity: the canonical reflected path first (/Script/<Module>.<Type>),
