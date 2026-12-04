@@ -222,6 +222,7 @@ void FModuleManager::RemoveServicedModule(const FString& ModuleName)
     for (FRuntimeRecord& Runtime : Runtimes)
     {
         Runtime.ServicedModules.Remove(ModuleName);
+        Runtime.TornDownModules.Remove(ModuleName);
     }
 }
 
@@ -276,6 +277,14 @@ bool FModuleManager::HasRuntimeOwnedBy(const FString& ModuleName) const
 bool FModuleManager::NotifyModuleLoaded(const FString& ModuleName)
 {
     FRuntimeCallbackGuard CallbackGuard;
+
+    // A new load/reattach starts a new runtime lifetime for this module. Any
+    // successful teardown marker from its previous lifetime must not suppress
+    // cleanup of state created by this one.
+    for (FRuntimeRecord& Runtime : Runtimes)
+    {
+        Runtime.TornDownModules.Remove(ModuleName);
+    }
 
     // Copy the records so no reference into Runtimes survives an external
     // callback. Registration changes are rejected while dispatching.
@@ -397,16 +406,31 @@ bool FModuleManager::NotifyModuleTeardown(
 {
     FRuntimeCallbackGuard CallbackGuard;
 
+    // Copy the records so no reference into Runtimes survives an external
+    // callback. Registration changes are rejected while dispatching.
     const TArray<FRuntimeRecord> RuntimeSnapshot = Runtimes;
 
     bool bAllSucceeded = true;
 
-    // Do not stop at the first failure. Other runtimes may still be able
-    // to release their state safely.
-    //
-    // OnModuleTeardown must therefore be idempotent and retry-safe.
+    // Notify only runtimes that could have state for this module: runtimes that
+    // serviced it during load, plus the runtime implemented by the module itself.
+    // Successful callbacks are remembered independently so a later runtime
+    // failure does not make already-completed teardown run a second time.
     for (const FRuntimeRecord& Entry : RuntimeSnapshot)
     {
+        const bool bIsOwner = Entry.OwnerModule == ModuleName;
+        const bool bWasServiced = Entry.ServicedModules.Contains(ModuleName);
+
+        if (!bIsOwner && !bWasServiced)
+        {
+            continue;
+        }
+
+        if (Entry.TornDownModules.Contains(ModuleName))
+        {
+            continue;
+        }
+
         if (!Entry.Runtime)
         {
             bAllSucceeded = false;
@@ -431,7 +455,24 @@ bool FModuleManager::NotifyModuleTeardown(
             );
         }
 
-        if (!bSuccess)
+        if (bSuccess)
+        {
+            // Update the live record, not the snapshot. The callback guard
+            // guarantees the registration list cannot change during dispatch.
+            for (FRuntimeRecord& Registered : Runtimes)
+            {
+                if (Registered.Runtime == Entry.Runtime &&
+                    Registered.OwnerModule == Entry.OwnerModule)
+                {
+                    if (!Registered.TornDownModules.Contains(ModuleName))
+                    {
+                        Registered.TornDownModules.Add(ModuleName);
+                    }
+                    break;
+                }
+            }
+        }
+        else
         {
             TELOS_LOG(
                 LogCore,

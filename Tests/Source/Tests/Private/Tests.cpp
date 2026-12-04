@@ -196,11 +196,64 @@ namespace
         FTestUnloadDerived() = default;
     };
 
+    // A controllable runtime used to exercise ModuleManager's retry bookkeeping.
+    // It fails one teardown callback on demand, then succeeds on the next attempt.
+    class FTestModuleRuntime final : public IModuleRuntime
+    {
+    public:
+        void FailNextTeardownFor(const FString& ModuleName)
+        {
+            RetryModule = ModuleName;
+            TeardownAttempts = 0;
+            bFailNextTeardown = true;
+        }
+
+        int32_t GetTeardownAttempts() const
+        {
+            return TeardownAttempts;
+        }
+
+        bool OnModuleTeardown(
+            const FString& ModuleName,
+            EModuleTeardownMode) override
+        {
+            if (ModuleName != RetryModule)
+            {
+                return true;
+            }
+
+            ++TeardownAttempts;
+
+            if (bFailNextTeardown)
+            {
+                bFailNextTeardown = false;
+                return false;
+            }
+
+            return true;
+        }
+
+    private:
+        FString RetryModule;
+        int32_t TeardownAttempts = 0;
+        bool bFailNextTeardown = false;
+    };
+
+    FTestModuleRuntime GTestModuleRuntime;
+
 }
 
 class FTestsModule : public IModuleInterface
 {
 public:
+    bool PrepareModule() override
+    {
+        return FModuleManager::Get().RegisterRuntime(
+            TELOS_CURRENT_MODULE_NAME,
+            &GTestModuleRuntime
+        );
+    }
+
     bool StartupModule() override
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
@@ -652,11 +705,46 @@ public:
 
     VerifySharedFunctionRegistration();
 
-    // Unload must unregister the class and its thunk before FreeDllHandle().
+    // Force one runtime to refuse teardown. The first attempt must retain the
+    // module; the second retries that callback and reaches contribution finalization.
+    GTestModuleRuntime.FailNextTeardownFor(FString(ModuleName));
+    VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeFirstUnloadDeferred",
+        "A failed runtime teardown keeps the fixture module loaded for retry."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 1,
+        "InterfaceLifetimeTeardownFirstAttempt",
+        "The test runtime received the first teardown attempt."
+    );
+
+    // Runtime teardown now succeeds, but the fixture deliberately leaves one
+    // contribution registered for a later retry. Author FinalizeModule has already
+    // succeeded and must not be called again.
+    VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeFinalizationDeferred",
+        "A blocked contribution keeps the fixture DLL loaded after author finalization."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 2,
+        "InterfaceLifetimeTeardownRetried",
+        "The runtime whose teardown failed is retried, while its successful callback is remembered."
+    );
+
+    // The third attempt must skip the already-successful author finalizer and retry
+    // only contribution unregistration. The fixture's author finalizer rejects a
+    // second call, so success proves the wrapper retained its completion state.
     VerifyCheck(
         Modules.UnloadModule(ModuleName),
-        "InterfaceLifetimeFirstUnload",
-        "The fixture module unloads successfully."
+        "InterfaceLifetimeFinalizationNotRepeated",
+        "The module unloads after contribution unregistration succeeds without rerunning author finalization."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 2,
+        "InterfaceLifetimeSuccessfulTeardownNotRepeated",
+        "A runtime that already completed teardown is not called again on finalization retry."
     );
 
     VerifyCheck(
@@ -690,9 +778,24 @@ public:
     VerifySharedFunctionRegistration();
 
     VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeSecondUnloadDeferred",
+        "The second module instance also waits for its contribution-unregistration retry."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 3,
+        "InterfaceLifetimeSecondTeardownAttempt",
+        "The new module lifetime receives a fresh teardown callback."
+    );
+    VerifyCheck(
         Modules.UnloadModule(ModuleName),
         "InterfaceLifetimeSecondUnload",
-        "The fixture module unloads successfully a second time."
+        "The second module instance unloads after contribution unregistration is retried."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 3,
+        "InterfaceLifetimeSecondTeardownNotRepeated",
+        "The successful teardown callback is not repeated during the second finalization retry."
     );
 
     VerifyCheck(

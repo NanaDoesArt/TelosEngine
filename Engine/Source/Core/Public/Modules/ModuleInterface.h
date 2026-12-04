@@ -108,7 +108,8 @@ public:
     //          runtime-owned data is discarded.
     //
     // false keeps the library (Destroy) or aborts the detach before the handle is
-    // freed (Detach). A retry is allowed.
+    // freed (Detach). A retry is allowed. A successful callback is remembered by
+    // ModuleManager and is not invoked again for that module during later retries.
     virtual bool OnModuleTeardown(const FString& ModuleName, EModuleTeardownMode Mode) = 0;
 
     // A detached module's library is back and its blueprints have merged. Called
@@ -343,6 +344,7 @@ struct FModuleClassRegistry
     void operator delete[](void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); } \
     class FAutoRegisteredModuleWrapper : public ModuleClass \
     { \
+        bool bAuthorFinalizationExecuted = false; \
     public: \
         bool StartupModule() override \
         { \
@@ -362,12 +364,16 @@ struct FModuleClassRegistry
         } \
         bool FinalizeModule() override \
         { \
-            if (!ModuleClass::FinalizeModule()) \
+            if (!bAuthorFinalizationExecuted) \
             { \
-                return false; \
+                if (!ModuleClass::FinalizeModule()) \
+                { \
+                    return false; \
+                } \
+                bAuthorFinalizationExecuted = true; \
             } \
-    return FModuleClassRegistry::UnregisterAll(); \
-}\
+            return FModuleClassRegistry::UnregisterAll(); \
+        } \
     }; \
     extern "C" TELOS_DLLEXPORT IModuleInterface* CreateModule() \
     { \
