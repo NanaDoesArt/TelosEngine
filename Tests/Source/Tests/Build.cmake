@@ -74,8 +74,8 @@ foreach(_API_TARGET Engine::CoreAPI Engine::RObjectAPI)
         _telos_collect_compile_probe_includes("${_API_TARGET}" _TELOS_API_INCLUDES)
         # Bracket quoting preserves Windows paths and the semicolon-separated include list.
         file(APPEND "${_TELOS_COMPILE_TEST_TARGETS_FILE}"
-            "add_library(${_API_TARGET} INTERFACE IMPORTED)\\n"
-            "set_property(TARGET ${_API_TARGET} PROPERTY INTERFACE_INCLUDE_DIRECTORIES [==[${_TELOS_API_INCLUDES}]==])\\n"
+            "add_library(${_API_TARGET} INTERFACE IMPORTED)\n"
+            "set_property(TARGET ${_API_TARGET} PROPERTY INTERFACE_INCLUDE_DIRECTORIES [==[${_TELOS_API_INCLUDES}]==])\n"
         )
     endif()
 endforeach()
@@ -99,7 +99,7 @@ try_compile(
 if(NOT TELOS_INCOMPLETE_SHARED_HANDLE_COMPILES)
     message(FATAL_ERROR
         "[Telos] TSharedPtr must remain usable as an incomplete, non-owning handle. "
-        "Compile probe failed:\\n${TELOS_INCOMPLETE_SHARED_HANDLE_OUTPUT}")
+        "Compile probe failed:\n${TELOS_INCOMPLETE_SHARED_HANDLE_OUTPUT}")
 endif()
 
 try_compile(
@@ -117,7 +117,7 @@ endif()
 if(NOT TELOS_R_OBJECT_SHARED_OWNERSHIP_OUTPUT MATCHES
         "TSharedPtr cannot manage RObject subclasses")
     message(FATAL_ERROR
-        "[Telos] RObject ownership compile probe failed for an unexpected reason:\\n"
+        "[Telos] RObject ownership compile probe failed for an unexpected reason:\n"
         "${TELOS_R_OBJECT_SHARED_OWNERSHIP_OUTPUT}")
 endif()
 
