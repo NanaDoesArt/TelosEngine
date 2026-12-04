@@ -68,6 +68,11 @@ class Core_API FModuleManager
         // Modules for which this runtime was asked to initialize state.
         // They must finish unloading before the runtime owner can unload.
         TArray<FString> ServicedModules;
+
+        // Modules whose teardown callback completed successfully. Kept until the
+        // module is fully unloaded so a later finalization retry does not repeat
+        // destructive runtime work.
+        TArray<FString> TornDownModules;
     };
 
     struct FUnloadGuard
