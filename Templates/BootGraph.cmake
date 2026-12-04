@@ -61,11 +61,10 @@ function(telos_visit_module TARGET_MOD)
     set_property(GLOBAL APPEND PROPERTY TELOS_CLOSURE_TARGETS "${TARGET_MOD}")
 endfunction()
 
-# Resolve the lifetime that is actually safe for each native module image.
-# Resident images pin their native dependency closure for the process lifetime.
-# Reloadable images may depend only on Resident or Reloadable images; that
-# stronger promise is never inferred for a dependency that did not declare it.
-# API-only and runtime-only dependencies are intentionally excluded.
+# Resolve lifetimes across dependencies that must remain available at runtime.
+# A resident module pins both its native and runtime-only dependencies for the
+# process lifetime. Reloadable/native-link constraints remain limited to native
+# dependencies because runtime-only edges do not import symbols from the provider.
 function(telos_resolve_module_lifetime_policies)
     get_property(MODULES GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
     foreach(MODULE IN LISTS MODULES)
@@ -81,7 +80,9 @@ function(telos_resolve_module_lifetime_policies)
         foreach(MODULE IN LISTS MODULES)
             get_property(MODULE_POLICY GLOBAL PROPERTY "${MODULE}_EFFECTIVE_LIFETIME_POLICY")
             get_property(NATIVE_DEPS GLOBAL PROPERTY "${MODULE}_DEPS")
-            foreach(DEP IN LISTS NATIVE_DEPS)
+            get_property(RUNTIME_ONLY_DEPS GLOBAL PROPERTY "${MODULE}_RUNTIME_ONLY_DEPS")
+            set(LIFETIME_DEPS ${NATIVE_DEPS} ${RUNTIME_ONLY_DEPS})
+            foreach(DEP IN LISTS LIFETIME_DEPS)
                 if(NOT DEP)
                     continue()
                 endif()
@@ -96,7 +97,7 @@ function(telos_resolve_module_lifetime_policies)
                 if(MODULE_POLICY STREQUAL "Resident" AND NOT DEP_POLICY STREQUAL "Resident")
                     set_property(GLOBAL PROPERTY "${DEP_TARGET}_EFFECTIVE_LIFETIME_POLICY" "Resident")
                     message(STATUS "[Telos] Promoting '${DEP_TARGET}' from ${DEP_POLICY} to Resident "
-                            "because native dependent '${MODULE}' is resident.")
+                            "because runtime dependent '${MODULE}' is resident.")
                     set(CHANGED TRUE)
                 elseif(MODULE_POLICY STREQUAL "Reloadable" AND DEP_POLICY STREQUAL "Unloadable")
                     message(FATAL_ERROR
@@ -135,19 +136,59 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
     endforeach()
 
     get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
-    set(SORTED_BOOT_MODULES "")
+    set(BOOT_MODULE_RECORDS "")
+    set(BOOT_DEPENDENCY_ARRAYS "")
+    set(BOOT_MODULE_INDEX 0)
 
+    # Preserve direct runtime dependency edges in the host manifest. Both native
+    # and runtime-only dependencies participate; interface-only dependencies do not.
     foreach(PHASE PreDefault Default PostEngineInit)
         foreach(MOD_TARGET ${CLOSURE_TARGETS})
             get_property(MOD_PHASE GLOBAL PROPERTY "${MOD_TARGET}_PHASE")
-            if(MOD_PHASE STREQUAL "${PHASE}")
-                get_property(QUAL_NAME GLOBAL PROPERTY "${MOD_TARGET}_QUALIFIED_NAME")
-                list(APPEND SORTED_BOOT_MODULES "\"${QUAL_NAME}\"")
+            if(NOT MOD_PHASE STREQUAL "${PHASE}")
+                continue()
             endif()
+
+            get_property(QUAL_NAME GLOBAL PROPERTY "${MOD_TARGET}_QUALIFIED_NAME")
+            get_property(MOD_DEPS GLOBAL PROPERTY "${MOD_TARGET}_DEPS")
+            get_property(MOD_RUNTIME_ONLY_DEPS GLOBAL PROPERTY "${MOD_TARGET}_RUNTIME_ONLY_DEPS")
+            list(APPEND MOD_DEPS ${MOD_RUNTIME_ONLY_DEPS})
+            list(REMOVE_DUPLICATES MOD_DEPS)
+
+            set(DEPENDENCY_LITERALS "")
+            foreach(DEP IN LISTS MOD_DEPS)
+                if(NOT DEP)
+                    continue()
+                endif()
+                string(REPLACE "::" "_" DEP_TARGET "Module_${DEP}")
+                get_property(DEP_QUAL_NAME GLOBAL PROPERTY "${DEP_TARGET}_QUALIFIED_NAME")
+                if(NOT DEP_QUAL_NAME)
+                    message(FATAL_ERROR
+                            "[Telos] Cannot emit dependency '${DEP}' for module '${QUAL_NAME}': "
+                            "its qualified module name was not registered.")
+                endif()
+                list(APPEND DEPENDENCY_LITERALS "\" ${DEP_QUAL_NAME} \"")
+            endforeach()
+
+            list(LENGTH DEPENDENCY_LITERALS DEPENDENCY_COUNT)
+            if(DEPENDENCY_COUNT GREATER 0)
+                set(DEPENDENCY_ARRAY_NAME "ModuleDependencies_${BOOT_MODULE_INDEX}")
+                string(REPLACE ";" ", " DEPENDENCY_ARRAY_VALUES "${DEPENDENCY_LITERALS}")
+                list(APPEND BOOT_DEPENDENCY_ARRAYS
+                    "static const char* const ${DEPENDENCY_ARRAY_NAME}[] = { ${DEPENDENCY_ARRAY_VALUES} };")
+                set(DEPENDENCY_POINTER "${DEPENDENCY_ARRAY_NAME}")
+            else()
+                set(DEPENDENCY_POINTER "nullptr")
+            endif()
+
+            list(APPEND BOOT_MODULE_RECORDS
+                "{ \"${QUAL_NAME}\", ${DEPENDENCY_COUNT}, ${DEPENDENCY_POINTER} }")
+            math(EXPR BOOT_MODULE_INDEX "${BOOT_MODULE_INDEX} + 1")
         endforeach()
     endforeach()
 
-    string(REPLACE ";" ", " BOOT_ARRAY_STR "${SORTED_BOOT_MODULES}")
+    string(REPLACE ";" "\n" BOOT_DEPENDENCY_ARRAYS_STR "${BOOT_DEPENDENCY_ARRAYS}")
+    string(REPLACE ";" ",\n    " BOOT_MODULE_RECORDS_STR "${BOOT_MODULE_RECORDS}")
     set(STUB_FILE "${CMAKE_SOURCE_DIR}/Intermediate/Executable/${PROJ}.gen.cpp")
 
     file(CONFIGURE OUTPUT "${STUB_FILE}" @ONLY NEWLINE_STYLE UNIX CONTENT [=[
@@ -165,12 +206,15 @@ extern "C" TELOS_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
 #include "Modules/ModuleManager.h"
 #include <cstdio>
 
-extern "C" TELOS_EXPORT const FBootGraphV1* GetBootGraphV1(std::uint32_t RequestedVersion)
+extern "C" TELOS_EXPORT const FBootGraphV2* GetBootGraphV2(std::uint32_t RequestedVersion)
 {
-    static const char* const Modules[] = { @BOOT_ARRAY_STR@ };
-    static const FBootGraphV1 BootGraph{
+    @BOOT_DEPENDENCY_ARRAYS_STR@
+    static const FBootModuleV2 Modules[] = {
+    @BOOT_MODULE_RECORDS_STR@
+    };
+    static const FBootGraphV2 BootGraph{
         TELOS_BOOT_GRAPH_ABI_VERSION,
-        static_cast<std::uint32_t>(sizeof(FBootGraphV1)),
+        static_cast<std::uint32_t>(sizeof(FBootGraphV2)),
         static_cast<std::int32_t>(sizeof(Modules) / sizeof(Modules[0])),
         Modules
     };
