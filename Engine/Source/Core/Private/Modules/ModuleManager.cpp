@@ -709,6 +709,17 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
+    if (Record->LifetimePolicy != EModuleLifetimePolicy::Unknown &&
+        Record->LifetimePolicy != EModuleLifetimePolicy::Resident &&
+        Record->LifetimePolicy != EModuleLifetimePolicy::Unloadable &&
+        Record->LifetimePolicy != EModuleLifetimePolicy::Reloadable)
+    {
+        TELOS_LOG(LogCore, Error, "[ModuleManager] Module '{}' returned an invalid lifetime policy value.", ModuleName.CStr());
+        Record->LifetimePolicy = EModuleLifetimePolicy::Resident;
+        MarkFailed(false);
+        return nullptr;
+    }
+
     if (Record->LifetimePolicy == EModuleLifetimePolicy::Unknown)
     {
         TELOS_LOG(LogCore, Error, "[ModuleManager] Module '{}' returned an invalid/unknown lifetime policy.", ModuleName.CStr());
