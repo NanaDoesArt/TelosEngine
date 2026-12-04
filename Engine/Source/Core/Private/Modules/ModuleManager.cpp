@@ -907,6 +907,11 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!bStarted)
     {
+        // A startup callback may have registered features before a later
+        // callback or reflected contribution failed. Failed modules are not
+        // discoverable, even though their image remains mapped for cleanup.
+        RemoveModularFeaturesOwnedBy(ModuleName);
+
         TELOS_LOG(
             LogCore,
             Error,
