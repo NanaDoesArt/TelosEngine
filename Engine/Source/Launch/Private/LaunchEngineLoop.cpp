@@ -189,20 +189,20 @@ int32 FEngineLoop::Init()
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
 
-    auto GetBootGraph = reinterpret_cast<FGetBootGraphV1Fn>(
-        FPlatformProcess::GetMainExecutableExport("GetBootGraphV1")
+    auto GetBootGraph = reinterpret_cast<FGetBootGraphV2Fn>(
+        FPlatformProcess::GetMainExecutableExport("GetBootGraphV2")
     );
 
     if (!GetBootGraph)
     {
-        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootGraphV1() not found in host executable.");
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootGraphV2() not found in host executable.");
         return 2;
     }
 
-    const FBootGraphV1* BootGraph = GetBootGraph(TELOS_BOOT_GRAPH_ABI_VERSION);
+    const FBootGraphV2* BootGraph = GetBootGraph(TELOS_BOOT_GRAPH_ABI_VERSION);
     if (!BootGraph ||
         BootGraph->AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
-        BootGraph->StructSize < sizeof(FBootGraphV1) ||
+        BootGraph->StructSize < sizeof(FBootGraphV2) ||
         BootGraph->ModuleCount < 0 ||
         (BootGraph->ModuleCount > 0 && !BootGraph->Modules))
     {
@@ -210,9 +210,16 @@ int32 FEngineLoop::Init()
         return 2;
     }
 
+    if (!FModuleManager::Get().RegisterBootGraph(*BootGraph))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Launch] Fatal: host executable returned an invalid module dependency graph.");
+        return 2;
+    }
+
     for (std::int32_t Index = 0; Index < BootGraph->ModuleCount; ++Index)
     {
-        const char* ModuleName = BootGraph->Modules[Index];
+        const char* ModuleName = BootGraph->Modules[Index].ModuleName;
         if (!ModuleName || !FModuleManager::Get().LoadModule(FString(ModuleName)))
         {
             TELOS_LOG(LogCore, Error, "[Launch] Fatal: Required boot module '{}' failed to load. Aborting startup.", ModuleName ? ModuleName : "<null>");

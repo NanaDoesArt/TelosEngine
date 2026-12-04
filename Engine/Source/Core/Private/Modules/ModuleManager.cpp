@@ -92,6 +92,119 @@ FModuleManager& FModuleManager::Get()
 }
 
 // ============================================================================
+// Boot graph registration
+// ============================================================================
+
+bool FModuleManager::RegisterBootGraph(const FBootGraphV2& BootGraph)
+{
+    if (GIsDispatchingRuntimeCallbacks || LoadedModules.Num() != 0 || ModuleDependencies.Num() != 0 ||
+        BootGraph.AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
+        BootGraph.StructSize < sizeof(FBootGraphV2) ||
+        BootGraph.ModuleCount < 0 ||
+        (BootGraph.ModuleCount > 0 && !BootGraph.Modules))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Rejected an invalid or late boot dependency manifest.");
+        return false;
+    }
+
+    TMap<FString, TArray<FString>> NewDependencies;
+    TArray<FString> ModuleNames;
+
+    for (int32_t ModuleIndex = 0; ModuleIndex < BootGraph.ModuleCount; ++ModuleIndex)
+    {
+        const FBootModuleV2& Module = BootGraph.Modules[ModuleIndex];
+        if (!Module.ModuleName || Module.DependencyCount < 0 ||
+            (Module.DependencyCount > 0 && !Module.Dependencies))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ModuleManager] Boot manifest contains an invalid module record at index {}.",
+                ModuleIndex);
+            return false;
+        }
+
+        const FString ModuleName(Module.ModuleName);
+        if (ModuleName.IsEmpty() || NewDependencies.Contains(ModuleName))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ModuleManager] Boot manifest contains an empty or duplicate module name '{}'.",
+                ModuleName.CStr());
+            return false;
+        }
+
+        TArray<FString> Dependencies;
+        for (int32_t DependencyIndex = 0;
+             DependencyIndex < Module.DependencyCount;
+             ++DependencyIndex)
+        {
+            const char* DependencyName = Module.Dependencies[DependencyIndex];
+            if (!DependencyName)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ModuleManager] Module '{}' has a null dependency name.",
+                    ModuleName.CStr());
+                return false;
+            }
+
+            const FString Dependency(DependencyName);
+            if (Dependency.IsEmpty() || Dependency == ModuleName ||
+                Dependencies.Contains(Dependency))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ModuleManager] Module '{}' has an empty, self, or duplicate dependency '{}'.",
+                    ModuleName.CStr(),
+                    Dependency.CStr());
+                return false;
+            }
+
+            Dependencies.Add(Dependency);
+        }
+
+        ModuleNames.Add(ModuleName);
+        NewDependencies.Add(ModuleName, Dependencies);
+    }
+
+    // The generated manifest is dependency-sorted. Validate that contract as well:
+    // a dependency must be present and must precede its dependent in the load list.
+    for (int32_t ModuleIndex = 0; ModuleIndex < ModuleNames.Num(); ++ModuleIndex)
+    {
+        const FString& ModuleName = ModuleNames[ModuleIndex];
+        const TArray<FString>* Dependencies = NewDependencies.Find(ModuleName);
+        if (!Dependencies)
+        {
+            return false;
+        }
+
+        for (const FString& Dependency : *Dependencies)
+        {
+            int32_t DependencyIndex = -1;
+            for (int32_t CandidateIndex = 0;
+                 CandidateIndex < ModuleNames.Num();
+                 ++CandidateIndex)
+            {
+                if (ModuleNames[CandidateIndex] == Dependency)
+                {
+                    DependencyIndex = CandidateIndex;
+                    break;
+                }
+            }
+
+            if (DependencyIndex < 0 || DependencyIndex >= ModuleIndex)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ModuleManager] Boot manifest dependency '{}' for '{}' is missing or appears after its dependent.",
+                    Dependency.CStr(),
+                    ModuleName.CStr());
+                return false;
+            }
+        }
+    }
+
+    ModuleDependencies = NewDependencies;
+    return true;
+}
+
+// ============================================================================
 // Queries
 // ============================================================================
 
@@ -392,6 +505,38 @@ bool FModuleManager::HasServicedModules(
                 return true;
             }
         }
+    }
+
+    return false;
+}
+
+bool FModuleManager::HasLoadedDependents(
+    const FString& ModuleName,
+    FString* OutFirstDependent) const
+{
+    // Inspect the records directly rather than LoadOrder: the module whose
+    // StartupModule() is currently executing has a mapped record before it is
+    // appended to the completed load order.
+    for (const auto& Entry : LoadedModules)
+    {
+        const FString& CandidateName = Entry.first;
+        const FModuleRecord& Candidate = Entry.second;
+        if (CandidateName == ModuleName || !Candidate.Handle)
+        {
+            continue;
+        }
+
+        const TArray<FString>* Dependencies = ModuleDependencies.Find(CandidateName);
+        if (!Dependencies || !Dependencies->Contains(ModuleName))
+        {
+            continue;
+        }
+
+        if (OutFirstDependent)
+        {
+            *OutFirstDependent = CandidateName;
+        }
+        return true;
     }
 
     return false;
@@ -704,6 +849,17 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         }
     }
 
+    // Once a boot manifest is installed, only its declared module closure may
+    // be loaded. The generated boot order handles normal startup sequencing;
+    // explicit nested loads remain supported for modules already in that closure.
+    if (ModuleDependencies.Num() > 0 && !ModuleDependencies.Contains(ModuleName))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Cannot load '{}': it is not declared in the boot dependency manifest.",
+            ModuleName.CStr());
+        return nullptr;
+    }
+
     void* Handle = FPlatformProcess::GetDllHandle(ModuleName);
 
     if (!Handle)
@@ -1005,6 +1161,16 @@ bool FModuleManager::UnloadModuleInternal(
 
     if (!InitialRecord)
     {
+        return false;
+    }
+
+    FString BlockingDependent;
+    if (HasLoadedDependents(ModuleName, &BlockingDependent))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Cannot unload '{}': loaded module '{}' depends on it.",
+            ModuleName.CStr(),
+            BlockingDependent.CStr());
         return false;
     }
 
