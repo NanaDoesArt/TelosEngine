@@ -2,6 +2,7 @@
 
 #include "CoreAPI.h"
 #include "Modules/ModuleInterface.h"
+#include "Modules/BootGraph.h"
 #include "Modules/ModularFeature.h"
 #include "Containers/String.h"
 #include "Containers/Map.h"
@@ -17,7 +18,7 @@ class Core_API FModuleManager
     // Returns a host-owned lifecycle adapter, not the module's concrete C++ object.
     // Do not cast it to a module implementation type. Use a declared public API for
     // required dependencies or typed modular features for optional discovery.
-    IModuleInterface* LoadModule(const FString& ModuleName);
+    // Installs the executable-generated dependency manifest before any module is loaded.\n    // The manifest is validated atomically and remains authoritative for this process.\n    bool RegisterBootGraph(const FBootGraphV2& BootGraph);\n\n    IModuleInterface* LoadModule(const FString& ModuleName);
 
     // Destroy: unload the library and release the runtime state it produced.
     // Detach:  unload the library but keep the runtime state, for hot reload.
@@ -155,9 +156,9 @@ class Core_API FModuleManager
     bool NotifyModuleTeardown(const FString& ModuleName, EModuleTeardownMode Mode);
     void RemoveRuntimesOwnedBy(const FString& ModuleName);
     void RemoveModularFeaturesOwnedBy(const FString& ModuleName);
-    bool HasRuntimeOwnedBy(const FString& ModuleName) const;
+    bool HasRuntimeOwnedBy(const FString& ModuleName) const;\n    bool HasLoadedDependents(const FString& ModuleName, FString* OutFirstDependent = nullptr) const;
 
-    TMap<FString, FModuleRecord> LoadedModules;
+    TMap<FString, FModuleRecord> LoadedModules;\n    TMap<FString, TArray<FString>> ModuleDependencies;
     TArray<FRuntimeRecord> Runtimes;
     TArray<FModularFeatureRecord> ModularFeatures;
     TArray<FString> LoadOrder;
