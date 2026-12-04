@@ -187,7 +187,7 @@ bool FModuleManager::RegisterRuntime(
     FModuleRecord* OwnerRecord = LoadedModules.Find(OwnerModule);
 
     // Runtime registration belongs in the implementing module's
-    // PrepareModule() phase.
+    // engine-managed startup callback.
     if (!OwnerRecord ||
         OwnerRecord->State != EModuleState::Loading ||
         !OwnerRecord->Instance)
