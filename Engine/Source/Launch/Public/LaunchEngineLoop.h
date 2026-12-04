@@ -36,7 +36,7 @@ public:
         bExitRequested.store(true, std::memory_order_relaxed);
     }
 
-    static constexpr double TargetFrameRate = 60.0;
+    double TargetFrameRate = 60.0;
 
 private:
     enum class EState : uint8_t

@@ -1,7 +1,7 @@
 #include "LaunchEngineLoop.h"
 
 #include "Core.h"
-#include "Config/ConfigFile.h"
+#include "Config/ConfigSystem.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Async/ThreadPool.h"
@@ -153,6 +153,8 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     LastTickTimeSeconds = 0.0;
     ConfiguredEngineClass.clear();
     EngineConfigPath.clear();
+    TargetFrameRate = 60.0;
+    FConfigSystem::Get().Reset();
     EngineExitHandle.Reset();
     Diagnostics.reset();
     FramePacer.reset();
@@ -175,16 +177,16 @@ int FEngineLoop::PreInit(int argc, char* argv[])
 
     if (!ConfigPath.empty())
     {
-        FConfigFile Config;
         FString LoadError;
-        if (!FConfigFile::LoadFromFile(FString(ConfigPath.c_str()), Config, &LoadError))
+        if (!FConfigSystem::Get().LoadFromFile(FString(ConfigPath.c_str()), &LoadError))
         {
             TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", LoadError.CStr());
             return 4;
         }
 
         EngineConfigPath = ConfigPath;
-        const FString ConfiguredClass = Config.GetValue("Engine", "EngineClass");
+        const FString ConfiguredClass = FConfigSystem::Get().GetString("Engine", "EngineClass");
+        TargetFrameRate = FConfigSystem::Get().GetValue<double>("Engine", "FrameRate", 60.0);
         if (!ConfiguredClass.IsEmpty())
         {
             ConfiguredEngineClass = ConfiguredClass.CStr();

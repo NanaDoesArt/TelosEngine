@@ -6,8 +6,6 @@
 #include "Engine/FrameTime.h"
 
 
-class FSurfaceApplication;
-
 class REngine: public RObject
 {
     RCLASS(REngine)
@@ -21,8 +19,6 @@ public:
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
 
-    // Access the Surface application owned by this engine instance.
-    Engine_API FSurfaceApplication& GetSurfaceApplication();
 public:
     DECLARE_EVENT(REngine, FOnExitRequested);
     FOnExitRequested OnExitRequested;
