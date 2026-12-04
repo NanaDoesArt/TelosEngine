@@ -82,7 +82,7 @@ enum class EModuleTeardownMode : uint8_t
 //
 // Ownership and ordering:
 //
-//   fresh load:  OnModuleLoaded -> PrepareModule/registrations/StartupModule
+//   fresh load:  OnModuleLoaded -> PrepareModule/startup callbacks/registrations/StartupModule
 //   reattach:    OnModuleLoaded -> registrations -> OnModuleReattached -> StartupModule
 //   teardown:    [CanDetachModule] -> ShutdownModule -> OnModuleTeardown -> FinalizeModule (Destroy only)
 //
