@@ -51,7 +51,7 @@ class Core_API FModuleManager
     // callable until the owner's own teardown notification has run, then removes it before
     // FreeDllHandle. The manager never deletes a runtime; the owner does.
     //
-    // Register from the runtime owner's PrepareModule. It is a no-op for a runtime that is
+    // Register from the runtime owner's engine-managed startup callback. It is a no-op for a runtime that is
     // already registered.
     // ==========================================================================
     bool RegisterRuntime(const FString& OwnerModule, IModuleRuntime* Runtime);
