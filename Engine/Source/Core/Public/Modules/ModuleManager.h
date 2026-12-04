@@ -7,6 +7,7 @@
 #include "Containers/Map.h"
 #include "Containers/Array.h"
 #include <cstdint>
+#include <type_traits>
 
 class Core_API FModuleManager
 {
@@ -56,11 +57,13 @@ class Core_API FModuleManager
     bool RegisterRuntime(const FString& OwnerModule, IModuleRuntime* Runtime);
 
     // Publish an interface implementation from the calling module. The manager
-    // records its owner from TELOS_CURRENT_MODULE_NAME and removes all of that
-    // module's features before its shared library is released.
+    // records its owner from TELOS_CURRENT_MODULE_NAME at the call site and removes
+    // all of that module's features as soon as shutdown begins.
     template <typename TFeature>
     bool RegisterModularFeature(TFeature* Feature)
     {
+        static_assert(std::is_base_of<IModularFeature, TFeature>::value,
+            "A modular feature implementation must derive from IModularFeature.");
         return Feature && RegisterModularFeatureInternal(
             FString(TELOS_CURRENT_MODULE_NAME),
             FString(TFeature::GetModularFeatureName()),
@@ -70,6 +73,8 @@ class Core_API FModuleManager
     template <typename TFeature>
     TArray<TFeature*> GetModularFeatures() const
     {
+        static_assert(std::is_base_of<IModularFeature, TFeature>::value,
+            "A modular feature interface must derive from IModularFeature.");
         TArray<TFeature*> Result;
         const TArray<IModularFeature*> Features =
             GetModularFeaturesByName(FString(TFeature::GetModularFeatureName()));
