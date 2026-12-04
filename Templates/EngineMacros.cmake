@@ -42,6 +42,9 @@ function(telos_orchestrate_workspace)
         add_subdirectory(${PROJ})
     endforeach()
 
+    # Resolve native image lifetime constraints after every module has registered metadata.
+    telos_resolve_module_lifetime_policies()
+
     # 3. Assemble Executable & Library packaging targets
     foreach(PROJ ${DISCOVERED_PROJECTS})
         telos_package_project("${PROJ}")

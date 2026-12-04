@@ -329,6 +329,11 @@ struct FModuleClassRegistry
     }
 };
 
+#ifndef TELOS_MODULE_LIFETIME_POLICY_VALUE
+    // Non-generated consumers that only include this header use the conservative default.
+    #define TELOS_MODULE_LIFETIME_POLICY_VALUE 2
+#endif
+
 #define IMPLEMENT_MODULE(ModuleClass) \
     void* operator new(size_t size) \
     { \
@@ -364,6 +369,10 @@ struct FModuleClassRegistry
     { \
         bool bAuthorFinalizationExecuted = false; \
     public: \
+        EModuleLifetimePolicy GetLifetimePolicy() const override \
+        { \
+            return static_cast<EModuleLifetimePolicy>(TELOS_MODULE_LIFETIME_POLICY_VALUE); \
+        } \
         bool StartupModule() override \
         { \
             if (!ModuleClass::PrepareModule()) \

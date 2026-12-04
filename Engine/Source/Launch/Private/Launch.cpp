@@ -5,11 +5,6 @@
 class FLaunchModule : public IModuleInterface
 {
 public:
-    EModuleLifetimePolicy GetLifetimePolicy() const override
-    {
-        return EModuleLifetimePolicy::Resident;
-    }
-
     bool StartupModule() override
     {
         TELOS_LOG(LogCore, Info, "[Engine_Launch] Module started!");

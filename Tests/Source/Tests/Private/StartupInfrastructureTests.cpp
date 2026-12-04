@@ -139,6 +139,16 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "ModulesDefaultToUnloadable",
             "Modules that do not override the policy default to unloadable."
         );
+        Verify(
+            Modules.GetModuleLifetimePolicy("Engine_Engine") == EModuleLifetimePolicy::Resident,
+            "NativeDependenciesInheritResidentLifetime",
+            "A module natively linked by the resident Launch module is promoted to resident too."
+        );
+        Verify(
+            Modules.GetModuleLifetimePolicy("Engine_Surface") == EModuleLifetimePolicy::Resident,
+            "TransitiveNativeDependenciesInheritResidentLifetime",
+            "Native dependencies of a resident dependency are promoted transitively."
+        );
 
         const bool bCoreUnloaded = Modules.UnloadModule("Engine_Core");
         Verify(
