@@ -27,11 +27,11 @@ namespace
     constexpr int32_t LogoHeight = 5;
     constexpr int32_t LogoWidth = 42;
     constexpr const char* Logo[LogoHeight] = {
-        "V   V EEEEE N   N  GGGGG  IIIII N   N EEEEE",
-        "V   V E     NN  N G         I   NN  N E    ",
-        "V   V EEEE  N N N G   GG    I   N N N EEEE ",
-        " V V  E     N  NN G    G    I   N  NN E    ",
-        "  V   EEEEE N   N  GGGGG  IIIII N   N EEEEE",
+        "##### ##### #   #  #####  ##### #   # #####",
+        "  #   #     ##  # #         #   ##  # #    ",
+        "  #   ####  # # # #   ##    #   # # # #### ",
+        "  #   #     #  ## #    #    #   #  ## #    ",
+        "  #   ##### #   #  #####  ##### #   # #####",
     };
 
     // ==========================================================================
