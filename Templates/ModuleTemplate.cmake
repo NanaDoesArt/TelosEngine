@@ -89,7 +89,7 @@ if(NOT MODULE_LIFETIME_POLICY MATCHES "^(Resident|Unloadable|Reloadable)$")
             "'${MODULE_LIFETIME_POLICY}'. Use Resident, Unloadable, or Reloadable.")
 endif()
 
-# Author-declared minimum policy; BootGraph resolves native dependency constraints later.
+# Author-declared policy; BootGraph resolves native dependency constraints later.
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_DECLARED_LIFETIME_POLICY" "${MODULE_LIFETIME_POLICY}")
 
 # Automated Self-Link Protection Pass
