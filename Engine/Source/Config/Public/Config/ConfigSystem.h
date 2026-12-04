@@ -2,6 +2,8 @@
 #include "ConfigAPI.h"
 #include "Config/ConfigFile.h"
 #include <charconv>
+#include <cstddef>
+#include <string_view>
 #include <concepts>
 #include <system_error>
 #include <type_traits>
