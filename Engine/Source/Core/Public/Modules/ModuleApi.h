@@ -12,6 +12,11 @@
 // C++ classes, STL types, exceptions, or ownership-bearing smart pointers.
 #define TELOS_MODULE_ABI_VERSION 1u
 
+// Stable numeric values for FModuleApiV1::LifetimePolicy.
+#define TELOS_MODULE_LIFETIME_RESIDENT 1u
+#define TELOS_MODULE_LIFETIME_UNLOADABLE 2u
+#define TELOS_MODULE_LIFETIME_RELOADABLE 3u
+
 #ifdef __cplusplus
 extern "C" {
 #endif
