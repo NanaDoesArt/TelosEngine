@@ -10,7 +10,8 @@ set(PUBLIC_DEPENDENCY_MODULES
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
-    # Hide internal engine wrapper dependencies securely
+    # Configuration is consumed by the default engine, not exposed through Engine's public API.
+        Engine::Config
 )
 
 set(THIRD_PARTY_DEPENDENCIES

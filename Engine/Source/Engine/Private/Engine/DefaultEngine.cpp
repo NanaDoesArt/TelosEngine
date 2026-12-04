@@ -1,15 +1,68 @@
-﻿#include "Engine/DefaultEngine.h"
+#include "Engine/DefaultEngine.h"
 
 #include "Application/SurfaceApplication.h"
 #include "Window/SurfaceWindow.h"
+#include "Config/ConfigSystem.h"
 
 void RDefaultEngine::Init()
 {
     Super::Init();
 
-    TSharedRef<SurfaceWindow> MainWindow = NewSurface(SurfaceWindow)
-        .Title("Telos Engine")
-        .ClientSize(FVector2D(1280.0f, 720.0f));
+    FSurfaceWindowDefinition WindowDefinition;
+    WindowDefinition.Title = "Telos Engine";
+
+    FConfigSystem& Config = FConfigSystem::Get();
+
+    if (Config.HasValue("Window", "Title"))
+    {
+        Config.TryGetValue("Window", "Title", WindowDefinition.Title);
+    }
+
+    const int32 DefaultWidth = static_cast<int32>(WindowDefinition.ClientSize.X);
+    const int32 DefaultHeight = static_cast<int32>(WindowDefinition.ClientSize.Y);
+    int32 WindowWidth = DefaultWidth;
+    int32 WindowHeight = DefaultHeight;
+
+    if (Config.HasValue("Window", "Width") &&
+        !Config.TryGetValue("Window", "Width", WindowWidth))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[DefaultEngine] Invalid [Window] Width value; using default {}.",
+            DefaultWidth);
+        WindowWidth = DefaultWidth;
+    }
+
+    if (Config.HasValue("Window", "Height") &&
+        !Config.TryGetValue("Window", "Height", WindowHeight))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[DefaultEngine] Invalid [Window] Height value; using default {}.",
+            DefaultHeight);
+        WindowHeight = DefaultHeight;
+    }
+
+    if (WindowWidth <= 0)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[DefaultEngine] [Window] Width must be positive; using default {}.",
+            DefaultWidth);
+        WindowWidth = DefaultWidth;
+    }
+
+    if (WindowHeight <= 0)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[DefaultEngine] [Window] Height must be positive; using default {}.",
+            DefaultHeight);
+        WindowHeight = DefaultHeight;
+    }
+
+    WindowDefinition.ClientSize = FVector2D(
+        static_cast<float>(WindowWidth),
+        static_cast<float>(WindowHeight));
+
+    TSharedRef<SurfaceWindow> MainWindow =
+        MakeSharedRef<SurfaceWindow>(WindowDefinition);
 
     if (!FSurfaceApplication::Get().AddWindow(MainWindow))
     {
