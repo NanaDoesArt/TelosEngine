@@ -99,7 +99,7 @@ function(telos_resolve_module_lifetime_policies)
                     message(STATUS "[Telos] Promoting '${DEP_TARGET}' from ${DEP_POLICY} to Resident "
                             "because runtime dependent '${MODULE}' is resident.")
                     set(CHANGED TRUE)
-                elseif(MODULE_POLICY STREQUAL "Reloadable" AND DEP_POLICY STREQUAL "Unloadable")
+                elseif(MODULE_POLICY STREQUAL "Reloadable" AND DEP_POLICY STREQUAL "Unloadable" AND DEP IN_LIST NATIVE_DEPS)
                     message(FATAL_ERROR
                             "[Telos] Reloadable module '${MODULE}' natively depends on unloadable module "
                             "'${DEP_TARGET}'. Declare the dependency Reloadable too, or use an API-only "
