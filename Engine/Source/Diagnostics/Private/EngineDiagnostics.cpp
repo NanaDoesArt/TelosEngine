@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 
 void FEngineDiagnostics::BeginSession(double InStartTimeSeconds)
 {
