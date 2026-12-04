@@ -25,6 +25,16 @@
 // author reads one header and never a private one.
 // ==============================================================================
 
+// Whether a module may be removed while the host process remains alive.
+// Reloadable is a future capability; detach/reattach is not implemented yet.
+enum class EModuleLifetimePolicy : uint8_t
+{
+    Unknown,
+    Resident,
+    Unloadable,
+    Reloadable
+};
+
 // What the loader currently knows about a module.
 //
 // Loading / Started / Stopping / Failed are the ordinary lifecycle.
