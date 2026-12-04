@@ -408,6 +408,5 @@ void FEngineLoop::Shutdown()
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine stopped after {} frame(s).", FrameNumber);
     FLog::Shutdown();
-    bLoggerShutdown = true;
     State = EState::Shutdown;
 }
