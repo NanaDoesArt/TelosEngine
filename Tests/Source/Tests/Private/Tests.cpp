@@ -1,4 +1,5 @@
 #include "Tests.h"
+#include "AllocatorProbe.h"
 #include "Core.h"
 #include "Engine/Engine.h"
 #include "Object/Object.h"
@@ -6,6 +7,7 @@
 #include "Modules/ModuleInterface.h"
 #include "Modules/ModuleManager.h"
 #include <stdexcept>
+#include <utility>
 #include <cstdlib>
 #include <cstring>
 #include "InterfaceTest.h"
@@ -305,6 +307,25 @@ public:
     bool StartupModule() override
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
+
+        // Cross-module shared ownership: allocate the shared object in Tests_Tests,
+        // transfer its handle to AllocatorProbe, and release the final reference there.
+        {
+            int32_t DestroyCount = 0;
+            TSharedPtr<FAllocatorProbeObject> Shared = MakeShared<FAllocatorProbeObject>(&DestroyCount);
+            VerifyCheck(
+                Shared.IsValid() && Shared.GetSharedReferenceCount() == 1,
+                "CrossModuleSharedPointerCreated",
+                "The Tests module created the sole shared owner."
+            );
+
+            ReleaseSharedPointerInProbeModule(std::move(Shared));
+            VerifyCheck(
+                !Shared.IsValid() && DestroyCount == 1,
+                "CrossModuleSharedPointerReleased",
+                "The probe module released the transferred handle and the object was destroyed exactly once."
+            );
+        }
         FObjectRegistry& Registry = FObjectRegistry::Get();
 
         // 0. Serialization archives: portable scalar encoding, strings, and bounds checks
