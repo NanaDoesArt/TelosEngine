@@ -56,6 +56,12 @@ bool FModuleManager::IsModuleLoaded(const FString& ModuleName) const
         Record->Instance != nullptr;
 }
 
+EModuleLifetimePolicy FModuleManager::GetModuleLifetimePolicy(const FString& ModuleName) const
+{
+    const FModuleRecord* Record = LoadedModules.Find(ModuleName);
+    return Record ? Record->LifetimePolicy : EModuleLifetimePolicy::Unknown;
+}
+
 bool FModuleManager::IsModuleUnloading(const FString& ModuleName) const
 {
     const FModuleRecord* Record = LoadedModules.Find(ModuleName);
@@ -691,6 +697,24 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     Record->Instance = ModuleInstance;
 
+    try
+    {
+        Record->LifetimePolicy = ModuleInstance->GetLifetimePolicy();
+    }
+    catch (...)
+    {
+        TELOS_LOG(LogCore, Error, "[ModuleManager] GetLifetimePolicy() threw for '{}'.", ModuleName.CStr());
+        MarkFailed(false);
+        return nullptr;
+    }
+
+    if (Record->LifetimePolicy == EModuleLifetimePolicy::Unknown)
+    {
+        TELOS_LOG(LogCore, Error, "[ModuleManager] Module '{}' returned an invalid/unknown lifetime policy.", ModuleName.CStr());
+        MarkFailed(false);
+        return nullptr;
+    }
+
     bool bStarted = false;
 
     try
@@ -764,6 +788,14 @@ bool FModuleManager::UnloadModule(
     const FString& ModuleName,
     EModuleTeardownMode Mode)
 {
+    return UnloadModuleInternal(ModuleName, Mode, false);
+}
+
+bool FModuleManager::UnloadModuleInternal(
+    const FString& ModuleName,
+    EModuleTeardownMode Mode,
+    bool bProcessShutdown)
+{
     if (GIsDispatchingRuntimeCallbacks)
     {
         TELOS_LOG(
@@ -778,6 +810,24 @@ bool FModuleManager::UnloadModule(
 
     if (!InitialRecord)
     {
+        return false;
+    }
+
+    // Resident modules provide process-wide services or host execution. They may
+    // be torn down during orderly process shutdown, but never by a runtime unload.
+    if (InitialRecord->LifetimePolicy == EModuleLifetimePolicy::Resident && !bProcessShutdown)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[ModuleManager] Refusing to unload resident module '{}' before process shutdown.",
+            ModuleName.CStr());
+        return false;
+    }
+
+    if (InitialRecord->LifetimePolicy == EModuleLifetimePolicy::Unknown)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Refusing to unload '{}' because its lifetime policy is unknown.",
+            ModuleName.CStr());
         return false;
     }
 
@@ -1079,7 +1129,7 @@ bool FModuleManager::UnloadAllModules()
     {
         const FString LastModule = LoadOrder[LoadOrder.Num() - 1];
 
-        if (!UnloadModule(LastModule, EModuleTeardownMode::Destroy))
+        if (!UnloadModuleInternal(LastModule, EModuleTeardownMode::Destroy, true))
         {
             TELOS_LOG(
                 LogCore,
