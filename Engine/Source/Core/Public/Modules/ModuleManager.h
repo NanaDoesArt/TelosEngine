@@ -58,13 +58,13 @@ class Core_API FModuleManager
     // Publish an interface implementation from the calling module. The manager
     // records its owner from TELOS_CURRENT_MODULE_NAME and removes all of that
     // module's features before its shared library is released.
-    bool RegisterModularFeature(const FString& FeatureName, IModularFeature* Feature);
-
     template <typename TFeature>
     bool RegisterModularFeature(TFeature* Feature)
     {
-        return Feature && RegisterModularFeature(
-            FString(TFeature::GetModularFeatureName()), Feature);
+        return Feature && RegisterModularFeatureInternal(
+            FString(TELOS_CURRENT_MODULE_NAME),
+            FString(TFeature::GetModularFeatureName()),
+            Feature);
     }
 
     template <typename TFeature>
@@ -136,6 +136,7 @@ class Core_API FModuleManager
         }
     };
     
+    bool RegisterModularFeatureInternal(const FString& OwnerModule, const FString& FeatureName, IModularFeature* Feature);
     TArray<IModularFeature*> GetModularFeaturesByName(const FString& FeatureName) const;
     bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode);
     void RemoveServicedModule(const FString& ModuleName);
