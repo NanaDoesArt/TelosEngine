@@ -1,5 +1,7 @@
 #include "RObject.h"
 #include "Modules/ModuleInterface.h"
+#include "Modules/ModuleManager.h"
+#include "Modules/ModuleStartup.h"
 #include "InterfaceTest.h"
 #include "FunctionReflectionShared.h"
 
@@ -11,6 +13,24 @@
 
 namespace
 {
+    class FInterfaceLifetimeFeature final : public IInterfaceLifetimeFeature
+    {
+    public:
+        int32_t GetFeatureValue() const override
+        {
+            return 0x5A17;
+        }
+    };
+
+    FInterfaceLifetimeFeature GInterfaceLifetimeFeature;
+
+    bool RegisterInterfaceLifetimeFeature(const FString&)
+    {
+        return FModuleManager::Get().RegisterModularFeature(&GInterfaceLifetimeFeature);
+    }
+
+    REGISTER_MODULE_STARTUP(RegisterInterfaceLifetimeFeature)
+
     int32_t GUnregisterRetryAttempts = 0;
 
     bool RegisterFinalizeRetryProbe(const FString&)
