@@ -91,7 +91,7 @@ The table currently contains:
 - create and destroy callbacks, paired inside the owning module image;
 - startup, shutdown, finalization, and detach-capability callbacks.
 
-`IModuleInterface` remains the module-authoring interface. The generated module wrapper implements it inside the module image. The host owns a small adapter that implements `IModuleInterface` and forwards lifecycle calls through the validated function table. The manager therefore retains its existing lifecycle flow without storing or deleting a module-defined C++ object across the binary boundary. The module creates and destroys its concrete C++ instance itself.
+`IModuleInterface` remains the module-authoring interface. The generated module wrapper implements it inside the module image. The host owns a small adapter that implements `IModuleInterface` and forwards lifecycle calls through the validated function table. The manager therefore retains its existing lifecycle flow without storing or deleting a module-defined C++ object across the binary boundary. The module creates and destroys its concrete C++ instance itself. `FModuleManager::LoadModule()` returns the host-owned lifecycle adapter; callers must not cast it to the module's concrete class.
 
 This is a versioned C ABI boundary, not a promise that independently built binaries are universally compatible. The host and module must still agree on platform, architecture, calling convention, and the documented ABI version. No STL containers, engine containers, C++ exceptions, RTTI objects, or C++ virtual objects cross the exported table.
 
