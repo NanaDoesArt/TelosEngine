@@ -817,9 +817,10 @@ bool FModuleManager::UnloadModuleInternal(
     // Resident modules provide process-wide services or host execution. They remain
     // mapped until the operating system tears down the process, even during orderly
     // engine shutdown. UnloadAllModules() deliberately skips them.
+    if (InitialRecord->LifetimePolicy == EModuleLifetimePolicy::Resident)
     {
         TELOS_LOG(LogCore, Warning,
-            "[ModuleManager] Refusing to unload resident module '{}' before process shutdown.",
+            "[ModuleManager] Refusing to unload resident module '{}' while the host process is alive.",
             ModuleName.CStr());
         return false;
     }
