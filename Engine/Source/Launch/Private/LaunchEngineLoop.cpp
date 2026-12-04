@@ -5,7 +5,6 @@
 #include "Async/ThreadPool.h"
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"
-#include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
 #include "Object/ObjectRegistry.h"
 #include "Application/SurfaceApplication.h"
