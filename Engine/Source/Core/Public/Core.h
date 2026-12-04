@@ -16,8 +16,6 @@
 #include "Containers/Map.h"
 #include "Templates/SmartPointer.h"
 
-// Read-only project configuration (INI)
-#include "Config/ConfigFile.h"
 
 // Module Interface
 #include "Modules/ModuleInterface.h"

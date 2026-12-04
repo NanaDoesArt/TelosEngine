@@ -13,11 +13,9 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <filesystem>
 #include <format>
 #include <memory>
 #include <string>
-#include <system_error>
 
 FEngineLoop GEngineLoop;
 
@@ -54,9 +52,9 @@ namespace
         return {};
     }
 
-    // Resolves Config/Engine.ini. An explicit path (argument or environment variable) must
-    // exist; the default search is allowed to find nothing, in which case the loop boots
-    // RDefaultEngine.
+    // Resolves the project's packaged config location. Packaging stages Config/ next to
+    // the executable, so runtime behavior is independent of the process working directory.
+    // Explicit relative paths are intentionally interpreted relative to the working directory.
     bool ResolveEngineConfigPath(int argc, char* argv[], std::string& OutPath, std::string& OutError)
     {
         OutPath.clear();
@@ -77,63 +75,37 @@ namespace
 
         if (!Explicit.empty())
         {
-            std::error_code Error;
-            const std::filesystem::path Path(Explicit);
-            if (!std::filesystem::is_regular_file(Path, Error))
+            const FString AbsolutePath = FPaths::GetAbsolutePath(FString(Explicit.c_str()));
+            const FString Candidate = AbsolutePath.IsEmpty()
+                ? FString(Explicit.c_str())
+                : AbsolutePath;
+
+            if (!FPaths::IsRegularFile(Candidate))
             {
                 OutError = "Engine config file not found: " + Explicit;
                 return false;
             }
 
-            Error.clear();
-            const std::filesystem::path Absolute = std::filesystem::absolute(Path, Error);
-            OutPath = Error ? Path.string() : Absolute.string();
+            OutPath = Candidate.CStr();
             return true;
         }
 
-        // The executable's own project config must win over the current working
-        // directory. This prevents launching Game from an Editor/workspace directory
-        // from accidentally selecting another project's settings.
-        std::error_code Error;
-        if (argc > 0 && argv[0] && argv[0][0] != '\0')
+        const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
+        if (ExecutablePath.IsEmpty())
         {
-            const std::filesystem::path Executable = std::filesystem::absolute(argv[0], Error);
-            if (!Error)
-            {
-                const std::filesystem::path Candidate =
-                    Executable.parent_path() / "Config" / "Engine.ini";
-                Error.clear();
-                if (std::filesystem::is_regular_file(Candidate, Error))
-                {
-                    OutPath = Candidate.string();
-                    return true;
-                }
-            }
+            OutError = "Could not determine the running executable path.";
+            return false;
         }
 
-        // Development fallback: the working directory may be the project root or a
-        // build output directory below it. The executable-relative project config wins.
-        Error.clear();
-        std::filesystem::path Directory = std::filesystem::current_path(Error);
-        if (!Error)
-        {
-            for (int Depth = 0; Depth < 8 && !Directory.empty(); ++Depth)
-            {
-                const std::filesystem::path Candidate = Directory / "Config" / "Engine.ini";
-                Error.clear();
-                if (std::filesystem::is_regular_file(Candidate, Error))
-                {
-                    OutPath = Candidate.string();
-                    return true;
-                }
+        const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
+        const FString ConfigPath = FPaths::Combine(
+            FPaths::Combine(ExecutableDirectory, FString("Config")),
+            FString("Engine.ini")
+        );
 
-                const std::filesystem::path Parent = Directory.parent_path();
-                if (Parent == Directory)
-                {
-                    break;
-                }
-                Directory = Parent;
-            }
+        if (FPaths::IsRegularFile(ConfigPath))
+        {
+            OutPath = ConfigPath.CStr();
         }
 
         return true;

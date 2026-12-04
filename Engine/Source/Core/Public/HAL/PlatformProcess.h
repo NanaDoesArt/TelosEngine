@@ -12,6 +12,12 @@ struct Core_API FPlatformProcess
     // Looks up an exported symbol from the running host executable (e.g., GetBootModules)
     static void* GetMainExecutableExport(const char* ProcName);
 
+    // Returns the absolute path to the running executable, or an empty string on failure.
+    static FString GetExecutablePath();
+
+    // Returns the process current working directory, or an empty string on failure.
+    static FString GetWorkingDirectory();
+
     // Sleeps the calling thread. Negative values return immediately.
     static void SleepSeconds(double Seconds);
 };
