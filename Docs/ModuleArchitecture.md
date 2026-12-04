@@ -16,7 +16,7 @@ A successful unload must therefore mean all three lifetimes have reached a safe 
 
 ## 2. Module capability policy
 
-The intended policy has three levels. These are represented by `EModuleLifetimePolicy`. The author-declared policy lives in each module's `Build.cmake`; ordinary modules default to `Unloadable`. CMake resolves native dependency constraints after all targets are configured and generates the effective policy into the module's `IMPLEMENT_MODULE` wrapper. The manager queries that value once after `CreateModule()` and caches it.
+The intended policy has three levels. These are represented by `EModuleLifetimePolicy`. The author-declared policy lives in each module's `Build.cmake`; ordinary modules default to `Unloadable`. CMake resolves native dependency constraints after all targets are configured and generates the effective policy into the module's `IMPLEMENT_MODULE` wrapper. The manager validates and caches the policy field from the API table before creating the module instance.
 
 | Policy | Ordinary unload | Replace binary in-process | Meaning |
 | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ This is still not proof of hot reload. Native module dependencies still pin thei
 
 ## 4. Module entry point and ABI boundary
 
-Modules now export `TelosGetModuleApi(uint32_t RequestedAbiVersion)`, which returns a pointer to a static `FModuleApiV1` table when the requested ABI version is supported. The host validates the version, structure size, module name, lifetime policy, and every required function pointer before creating the module.
+Modules now export `TelosGetModuleApi(uint32_t RequestedAbiVersion)`, which returns a pointer to a static `FModuleApiV1` table when the requested ABI version is supported. The host validates the version, structure size, module name, lifetime policy, and every required function pointer before creating the module. If the export is missing or the table cannot be trusted, the manager treats the image as resident and retains it rather than guessing that it is safe to unload.
 
 The table contains only fixed-width integers, a null-terminated module-name string, opaque instance pointers, and function pointers with an explicit platform calling convention. Lifecycle callbacks return `uint8_t` success values; exceptions are caught inside the module before returning across the boundary. The table is append-only within an ABI version. An incompatible layout or calling-contract change requires a new ABI version.
 
