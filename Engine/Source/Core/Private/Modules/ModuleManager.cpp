@@ -850,29 +850,14 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     }
 
     // Once a boot manifest is installed, only its declared module closure may
-    // be loaded. Dynamic plugin manifests need their own registration path.
-    if (ModuleDependencies.Num() > 0)
+    // be loaded. The generated boot order handles normal startup sequencing;
+    // explicit nested loads remain supported for modules already in that closure.
+    if (ModuleDependencies.Num() > 0 && !ModuleDependencies.Contains(ModuleName))
     {
-        const TArray<FString>* Dependencies = ModuleDependencies.Find(ModuleName);
-        if (!Dependencies)
-        {
-            TELOS_LOG(LogCore, Error,
-                "[ModuleManager] Cannot load '{}': it is not declared in the boot dependency manifest.",
-                ModuleName.CStr());
-            return nullptr;
-        }
-
-        for (const FString& Dependency : *Dependencies)
-        {
-            if (!IsModuleLoaded(Dependency))
-            {
-                TELOS_LOG(LogCore, Error,
-                    "[ModuleManager] Cannot load '{}': required dependency '{}' is not loaded.",
-                    ModuleName.CStr(),
-                    Dependency.CStr());
-                return nullptr;
-            }
-        }
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Cannot load '{}': it is not declared in the boot dependency manifest.",
+            ModuleName.CStr());
+        return nullptr;
     }
 
     void* Handle = FPlatformProcess::GetDllHandle(ModuleName);
