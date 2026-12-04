@@ -12,6 +12,9 @@ class Core_API FModuleManager
     public:
     static FModuleManager& Get();
 
+    // Returns a host-owned lifecycle adapter, not the module's concrete C++ object.
+    // Do not cast it to a module implementation type; expose module-specific services
+    // through explicit engine interfaces instead.
     IModuleInterface* LoadModule(const FString& ModuleName);
 
     // Destroy: unload the library and release the runtime state it produced.
