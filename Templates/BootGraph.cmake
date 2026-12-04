@@ -138,7 +138,7 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
 
     get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
     set(BOOT_MODULE_RECORDS "")
-    set(BOOT_DEPENDENCY_ARRAYS "")
+    set(BOOT_DEPENDENCY_ARRAYS_STR "")
     set(BOOT_MODULE_INDEX 0)
 
     # Preserve direct runtime dependency edges in the host manifest. Both native
@@ -175,8 +175,10 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
             if(DEPENDENCY_COUNT GREATER 0)
                 set(DEPENDENCY_ARRAY_NAME "ModuleDependencies_${BOOT_MODULE_INDEX}")
                 string(REPLACE ";" ", " DEPENDENCY_ARRAY_VALUES "${DEPENDENCY_LITERALS}")
-                list(APPEND BOOT_DEPENDENCY_ARRAYS
-                    "static const char* const ${DEPENDENCY_ARRAY_NAME}[] = { ${DEPENDENCY_ARRAY_VALUES} };")
+                # Do not store C++ declarations in a CMake list: semicolons are
+                # CMake list separators and would be stripped when joining entries.
+                string(APPEND BOOT_DEPENDENCY_ARRAYS_STR
+                    "static const char* const ${DEPENDENCY_ARRAY_NAME}[] = { ${DEPENDENCY_ARRAY_VALUES} };\n")
                 set(DEPENDENCY_POINTER "${DEPENDENCY_ARRAY_NAME}")
             else()
                 set(DEPENDENCY_POINTER "nullptr")
@@ -188,7 +190,6 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
         endforeach()
     endforeach()
 
-    string(REPLACE ";" "\n" BOOT_DEPENDENCY_ARRAYS_STR "${BOOT_DEPENDENCY_ARRAYS}")
     string(REPLACE ";" ",\n    " BOOT_MODULE_RECORDS_STR "${BOOT_MODULE_RECORDS}")
     set(STUB_FILE "${CMAKE_SOURCE_DIR}/Intermediate/Executable/${PROJ}.gen.cpp")
 
