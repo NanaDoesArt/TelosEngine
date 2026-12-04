@@ -1,4 +1,4 @@
-﻿#include "Launch.h"
+#include "Launch.h"
 #include "LaunchEngineLoop.h"
 
 #if defined(_WIN32)
@@ -6,9 +6,8 @@
 
     namespace
     {
-        // Ctrl+C (and closing the console) requests a clean shutdown instead of terminating the
-        // process between two frames. The loop notices at the next frame boundary and unwinds
-        // normally: modules shut down, objects are audited, the log file is flushed.
+        // Platform handlers only signal the loop. All engine and module teardown stays
+        // on the main thread after Run() observes the request.
         BOOL WINAPI ConsoleInterruptHandler(DWORD EventType)
         {
             switch (EventType)
@@ -28,27 +27,27 @@
 #endif
 
 extern "C" Launch_API int EngineMain(int argc, char* argv[])
-    {
+{
 #if defined(_WIN32)
-        SetConsoleCtrlHandler(ConsoleInterruptHandler, TRUE);
+    SetConsoleCtrlHandler(ConsoleInterruptHandler, TRUE);
 #endif
 
-        int ErrorLevel = GEngineLoop.PreInit(argc, argv);
-        if (ErrorLevel != 0)
-        {
-            GEngineLoop.Exit();
-            return ErrorLevel;
-        }
-
+    int ErrorLevel = GEngineLoop.PreInit(argc, argv);
+    if (ErrorLevel == 0)
+    {
         ErrorLevel = GEngineLoop.Init();
-        if (ErrorLevel == 0)
-        {
-            while (!GEngineLoop.IsExitRequested())
-            {
-                GEngineLoop.Tick();
-            }
-        }
-
-        GEngineLoop.Exit();
-        return ErrorLevel;
     }
+
+    if (ErrorLevel == 0)
+    {
+        GEngineLoop.Run();
+    }
+
+    GEngineLoop.Shutdown();
+
+#if defined(_WIN32)
+    SetConsoleCtrlHandler(ConsoleInterruptHandler, FALSE);
+#endif
+
+    return ErrorLevel;
+}
