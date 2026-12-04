@@ -196,11 +196,64 @@ namespace
         FTestUnloadDerived() = default;
     };
 
+    // A controllable runtime used to exercise ModuleManager's retry bookkeeping.
+    // It fails one teardown callback on demand, then succeeds on the next attempt.
+    class FTestModuleRuntime final : public IModuleRuntime
+    {
+    public:
+        void FailNextTeardownFor(const FString& ModuleName)
+        {
+            RetryModule = ModuleName;
+            TeardownAttempts = 0;
+            bFailNextTeardown = true;
+        }
+
+        int32_t GetTeardownAttempts() const
+        {
+            return TeardownAttempts;
+        }
+
+        bool OnModuleTeardown(
+            const FString& ModuleName,
+            EModuleTeardownMode Mode) override
+        {
+            if (ModuleName != RetryModule)
+            {
+                return true;
+            }
+
+            ++TeardownAttempts;
+
+            if (bFailNextTeardown)
+            {
+                bFailNextTeardown = false;
+                return false;
+            }
+
+            return true;
+        }
+
+    private:
+        FString RetryModule;
+        int32_t TeardownAttempts = 0;
+        bool bFailNextTeardown = false;
+    };
+
+    FTestModuleRuntime GTestModuleRuntime;
+
 }
 
 class FTestsModule : public IModuleInterface
 {
 public:
+    bool PrepareModule() override
+    {
+        return FModuleManager::Get().RegisterRuntime(
+            TELOS_CURRENT_MODULE_NAME,
+            &GTestModuleRuntime
+        );
+    }
+
     bool StartupModule() override
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
@@ -652,11 +705,30 @@ public:
 
     VerifySharedFunctionRegistration();
 
+    // Force one runtime to refuse teardown. The first attempt must retain the
+    // module; the second must retry the failed callback and finish unloading.
+    GTestModuleRuntime.FailNextTeardownFor(FString(ModuleName));
+    VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeFirstUnloadDeferred",
+        "A failed runtime teardown keeps the fixture module loaded for retry."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 1,
+        "InterfaceLifetimeTeardownFirstAttempt",
+        "The test runtime received the first teardown attempt."
+    );
+
     // Unload must unregister the class and its thunk before FreeDllHandle().
     VerifyCheck(
         Modules.UnloadModule(ModuleName),
         "InterfaceLifetimeFirstUnload",
-        "The fixture module unloads successfully."
+        "The fixture module unloads successfully after runtime teardown is retried."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 2,
+        "InterfaceLifetimeTeardownRetried",
+        "The runtime whose teardown failed is called again on the next unload attempt."
     );
 
     VerifyCheck(
