@@ -274,7 +274,8 @@ These gaps are intentional work items, not capabilities to assume.
 
 1. ~~Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.~~ Implemented: CMake derives effective resident lifetime from native dependencies and rejects incompatible reloadable dependencies.
 2. ~~Define the versioned exported API table.~~ Implemented: modules export a validated `FModuleAPIV1` table and the host forwards through a host-owned adapter. Ordinary modules now receive a CMake-generated default entry point and no longer implement a lifecycle interface.
-3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
-4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
+3. ~~Remove RObject's custom lifecycle class and provide typed modular feature discovery.~~ Implemented: focused engine-managed startup callbacks install the object runtime; typed features are registered with their provider identity and withdrawn on startup failure or as shutdown begins. Cross-module discovery and cleanup across unload retries/reload are covered by the interface-lifetime test.
+4. Complete lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
+5. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
 Until those steps are complete, ordinary unload is supported subject to the manager's checks; hot reload is not.
