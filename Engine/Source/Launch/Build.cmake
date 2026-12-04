@@ -12,7 +12,6 @@ set(PRIVATE_DEPENDENCY_MODULES
         Engine::Core
         Engine::RObject
         Engine::Diagnostics
-        Engine::Application
 )
 
 set(THIRD_PARTY_DEPENDENCIES

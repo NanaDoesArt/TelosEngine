@@ -30,6 +30,7 @@ public:
     void DrainEvents(TArray<FApplicationEvent>& OutEvents);
 
     bool IsInitialized() const { return bInitialized; }
+    bool IsExitRequested() const;
 
 private:
     FSurfaceApplication() = default;

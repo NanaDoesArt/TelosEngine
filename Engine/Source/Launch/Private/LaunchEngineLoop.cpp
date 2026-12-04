@@ -5,7 +5,6 @@
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Async/ThreadPool.h"
-#include "Application/Application.h"
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
@@ -324,12 +323,6 @@ void FEngineLoop::TickFrame()
     }
 
     const double FrameStartSeconds = FPlatformTime::Seconds();
-    ProcessApplicationEvents();
-    if (IsExitRequested())
-    {
-        return;
-    }
-
     FFrameTime FrameTime;
     FrameTime.FrameNumber = ++FrameNumber;
     FrameTime.RealTimeSeconds = FrameStartSeconds;
@@ -350,16 +343,6 @@ void FEngineLoop::TickFrame()
     }
 }
 
-void FEngineLoop::ProcessApplicationEvents()
-{
-    FApplication& Application = FApplication::Get();
-    Application.PumpEvents();
-
-    if (Application.IsExitRequested())
-    {
-        RequestExit();
-    }
-}
 
 void FEngineLoop::Shutdown()
 {

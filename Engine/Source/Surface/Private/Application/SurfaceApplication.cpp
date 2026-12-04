@@ -186,6 +186,11 @@ void FSurfaceApplication::Tick()
     Application.DrainEvents(PendingEvents);
 }
 
+bool FSurfaceApplication::IsExitRequested() const
+{
+    return bInitialized && FApplication::Get().IsExitRequested();
+}
+
 void FSurfaceApplication::DrainEvents(TArray<FApplicationEvent>& OutEvents)
 {
     for (FApplicationEvent& Event : PendingEvents)
