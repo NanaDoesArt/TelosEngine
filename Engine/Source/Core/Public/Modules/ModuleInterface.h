@@ -390,37 +390,37 @@ struct FModuleClassRegistry
             return ModuleClass::SupportsDetach(); \
         } \
     }; \
-    static void* TelosCreateModuleInstance() \
+    static void* TELOS_MODULE_CALL TelosCreateModuleInstance() \
     { \
         try { return new FAutoRegisteredModuleWrapper(); } \
         catch (...) { return nullptr; } \
     } \
-    static void TelosDestroyModuleInstance(void* Instance) \
+    static void TELOS_MODULE_CALL TelosDestroyModuleInstance(void* Instance) \
     { \
         try { delete static_cast<FAutoRegisteredModuleWrapper*>(Instance); } \
         catch (...) {} \
     } \
-    static uint8_t TelosStartupModule(void* Instance) \
+    static uint8_t TELOS_MODULE_CALL TelosStartupModule(void* Instance) \
     { \
         try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->StartupModule() ? 1 : 0; } \
         catch (...) { return 0; } \
     } \
-    static uint8_t TelosShutdownModule(void* Instance) \
+    static uint8_t TELOS_MODULE_CALL TelosShutdownModule(void* Instance) \
     { \
         try { static_cast<FAutoRegisteredModuleWrapper*>(Instance)->ShutdownModule(); return 1; } \
         catch (...) { return 0; } \
     } \
-    static uint8_t TelosFinalizeModule(void* Instance) \
+    static uint8_t TELOS_MODULE_CALL TelosFinalizeModule(void* Instance) \
     { \
         try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->FinalizeModule() ? 1 : 0; } \
         catch (...) { return 0; } \
     } \
-    static uint8_t TelosModuleSupportsDetach(const void* Instance) \
+    static uint8_t TELOS_MODULE_CALL TelosModuleSupportsDetach(const void* Instance) \
     { \
         try { return static_cast<const FAutoRegisteredModuleWrapper*>(Instance)->SupportsDetach() ? 1 : 0; } \
         catch (...) { return 0; } \
     } \
-    extern "C" TELOS_DLLEXPORT const FModuleApiV1* TelosGetModuleApi(uint32_t RequestedAbiVersion) \
+    extern "C" TELOS_DLLEXPORT const FModuleApiV1* TELOS_MODULE_CALL TelosGetModuleApi(uint32_t RequestedAbiVersion) \
     { \
         if (RequestedAbiVersion != TELOS_MODULE_ABI_VERSION) return nullptr; \
         static const FModuleApiV1 Api = \
