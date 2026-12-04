@@ -747,6 +747,16 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
+    FModuleRecord* ApiRecord = LoadedModules.Find(ModuleName);
+    if (!ApiRecord || ApiRecord->Handle != Handle)
+    {
+        MarkAbiFailure();
+        return nullptr;
+    }
+    // Once the table is validated, its policy is trustworthy even if instance
+    // creation later fails. This allows safe cleanup of failed unloadable modules.
+    ApiRecord->LifetimePolicy = static_cast<EModuleLifetimePolicy>(Api->LifetimePolicy);
+
     void* ModuleObject = nullptr;
     try
     {
