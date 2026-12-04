@@ -1126,13 +1126,17 @@ void FObjectRegistry::Shutdown()
     {
         const FObjectScope* Scope = static_cast<const FObjectScope*>(Pair.second);
         const EModuleLifetimePolicy Policy = Modules.GetModuleLifetimePolicy(Pair.first);
+        const char* PolicyName =
+            Policy == EModuleLifetimePolicy::Resident ? "Resident (release failed)" :
+            Policy == EModuleLifetimePolicy::Unknown ? "Unknown" :
+            "NonResident";
         TELOS_LOG(
             LogCore,
             Error,
-            "[ObjectRegistry] Module '{}' was not unloaded before object runtime shutdown "
-            "(lifetime policy: {}, scope ID: {}, {} child object(s)).",
+            "[ObjectRegistry] Lifetime scope for module '{}' survived object runtime shutdown "
+            "(policy: {}, scope ID: {}, {} child object(s)).",
             Pair.first.CStr(),
-            Policy == EModuleLifetimePolicy::Unknown ? "Unknown" : "NonResident",
+            PolicyName,
             Scope->GetUniqueID(),
             Scope->GetChildren().Num()
         );
@@ -1363,7 +1367,7 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
             TELOS_LOG(
                 LogCore,
                 Error,
-                "[ObjectRegistry] Leaked lifetime scope at {}: '{}' (ID: {}) still owns {} object(s). Its module was never unloaded.",
+                "[ObjectRegistry] Lifetime scope survived at {}: '{}' (ID: {}) still owns {} object(s). Its teardown did not release the scope.",
                 Phase,
                 Scope->ScopeName.CStr(),
                 Pair.first,
