@@ -9,6 +9,7 @@ set(PUBLIC_DEPENDENCY_MODULES
 
 set(PRIVATE_DEPENDENCY_MODULES
         Engine::Serialization
+        Engine::Engine
 )
 
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES
