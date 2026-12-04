@@ -410,12 +410,6 @@ bool FModuleManager::NotifyModuleTeardown(
     // failure does not make already-completed teardown run a second time.
     for (const FRuntimeRecord& Entry : RuntimeSnapshot)
     {
-        if (!Entry.Runtime)
-        {
-            bAllSucceeded = false;
-            continue;
-        }
-
         const bool bIsOwner = Entry.OwnerModule == ModuleName;
         const bool bWasServiced = Entry.ServicedModules.Contains(ModuleName);
 
@@ -426,6 +420,12 @@ bool FModuleManager::NotifyModuleTeardown(
 
         if (Entry.TornDownModules.Contains(ModuleName))
         {
+            continue;
+        }
+
+        if (!Entry.Runtime)
+        {
+            bAllSucceeded = false;
             continue;
         }
 
