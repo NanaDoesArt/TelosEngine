@@ -6,6 +6,7 @@
 #include "HAL/Memory.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/Platform.h"
+#include "Misc/Paths.h"
 
 // Thread-Safe Categorized Logging
 #include "Logging/Log.h"
@@ -16,8 +17,6 @@
 #include "Containers/Map.h"
 #include "Templates/SmartPointer.h"
 
-// Read-only project configuration (INI)
-#include "Config/ConfigFile.h"
 
 // Module Interface
 #include "Modules/ModuleInterface.h"

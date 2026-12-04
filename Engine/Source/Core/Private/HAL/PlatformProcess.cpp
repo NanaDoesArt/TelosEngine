@@ -2,6 +2,16 @@
 
 #include <chrono>
 #include <thread>
+#include <filesystem>
+#include <system_error>
+#include <string>
+#include <vector>
+
+#if defined(__APPLE__)
+    #include <mach-o/dyld.h>
+#elif !defined(_WIN32)
+    #include <unistd.h>
+#endif
 
 #if defined(_WIN32)
     #include <Windows.h>
@@ -83,6 +93,66 @@ void* FPlatformProcess::GetMainExecutableExport(const char* ProcName)
     dlclose(MainHandle);
     return Symbol;
 #endif
+}
+
+
+FString FPlatformProcess::GetExecutablePath()
+{
+#if defined(_WIN32)
+    std::vector<char> Buffer(1024);
+    for (;;)
+    {
+        const DWORD Length = GetModuleFileNameA(nullptr, Buffer.data(), static_cast<DWORD>(Buffer.size()));
+        if (Length == 0)
+        {
+            return {};
+        }
+        if (Length < Buffer.size() - 1)
+        {
+            return FString(Buffer.data(), Length);
+        }
+        Buffer.resize(Buffer.size() * 2);
+    }
+#elif defined(__APPLE__)
+    uint32_t Size = 0;
+    _NSGetExecutablePath(nullptr, &Size);
+    if (Size == 0)
+    {
+        return {};
+    }
+
+    std::vector<char> Buffer(Size);
+    if (_NSGetExecutablePath(Buffer.data(), &Size) != 0)
+    {
+        return {};
+    }
+
+    std::error_code Error;
+    const std::filesystem::path Absolute = std::filesystem::absolute(Buffer.data(), Error);
+    return Error ? FString(Buffer.data()) : FString(Absolute.string().c_str());
+#else
+    std::vector<char> Buffer(1024);
+    for (;;)
+    {
+        const ssize_t Length = readlink("/proc/self/exe", Buffer.data(), Buffer.size());
+        if (Length < 0)
+        {
+            return {};
+        }
+        if (static_cast<size_t>(Length) < Buffer.size())
+        {
+            return FString(Buffer.data(), static_cast<size_t>(Length));
+        }
+        Buffer.resize(Buffer.size() * 2);
+    }
+#endif
+}
+
+FString FPlatformProcess::GetWorkingDirectory()
+{
+    std::error_code Error;
+    const std::filesystem::path Directory = std::filesystem::current_path(Error);
+    return Error ? FString() : FString(Directory.string().c_str());
 }
 
 void FPlatformProcess::SleepSeconds(double Seconds)
