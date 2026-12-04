@@ -187,7 +187,7 @@ bool FModuleManager::RegisterRuntime(
     FModuleRecord* OwnerRecord = LoadedModules.Find(OwnerModule);
 
     // Runtime registration belongs in the implementing module's
-    // PrepareModule() phase.
+    // engine-managed startup callback.
     if (!OwnerRecord ||
         OwnerRecord->State != EModuleState::Loading ||
         !OwnerRecord->Instance)
@@ -232,6 +232,70 @@ bool FModuleManager::RegisterRuntime(
     );
 
     return true;
+}
+
+bool FModuleManager::RegisterModularFeatureInternal(
+    const FString& OwnerModule,
+    const FString& FeatureName,
+    IModularFeature* Feature)
+{
+    if (GIsDispatchingRuntimeCallbacks || FeatureName.IsEmpty() || !Feature)
+    {
+        TELOS_LOG(LogCore, Error, "[ModuleManager] Invalid modular feature registration.");
+        return false;
+    }
+
+    const FModuleRecord* OwnerRecord = LoadedModules.Find(OwnerModule);
+    if (!OwnerRecord ||
+        !OwnerRecord->Instance ||
+        (OwnerRecord->State != EModuleState::Loading &&
+         OwnerRecord->State != EModuleState::Started))
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ModuleManager] Feature provider '{}' is not in a registration-capable state.",
+            OwnerModule.CStr()
+        );
+        return false;
+    }
+
+    for (const FModularFeatureRecord& Existing : ModularFeatures)
+    {
+        if (Existing.Feature == Feature)
+        {
+            return Existing.OwnerModule == OwnerModule &&
+                Existing.FeatureName == FeatureName;
+        }
+    }
+
+    ModularFeatures.Add({ FeatureName, OwnerModule, Feature });
+    return true;
+}
+
+TArray<IModularFeature*> FModuleManager::GetModularFeaturesByName(
+    const FString& FeatureName) const
+{
+    TArray<IModularFeature*> Result;
+    for (const FModularFeatureRecord& Entry : ModularFeatures)
+    {
+        if (Entry.FeatureName == FeatureName && Entry.Feature)
+        {
+            Result.Add(Entry.Feature);
+        }
+    }
+    return Result;
+}
+
+void FModuleManager::RemoveModularFeaturesOwnedBy(const FString& ModuleName)
+{
+    for (int32_t Index = ModularFeatures.Num() - 1; Index >= 0; --Index)
+    {
+        if (ModularFeatures[Index].OwnerModule == ModuleName)
+        {
+            ModularFeatures.RemoveAt(Index);
+        }
+    }
 }
 
 void FModuleManager::UnregisterRuntime(IModuleRuntime* Runtime)
@@ -844,6 +908,11 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!bStarted)
     {
+        // A startup callback may have registered features before a later
+        // callback or reflected contribution failed. Failed modules are not
+        // discoverable, even though their image remains mapped for cleanup.
+        RemoveModularFeaturesOwnedBy(ModuleName);
+
         TELOS_LOG(
             LogCore,
             Error,
@@ -1050,6 +1119,12 @@ bool FModuleManager::UnloadModuleInternal(
     }
 
     Record->State = EModuleState::Stopping;
+
+    // A feature implementation is a borrowed pointer into its provider image.
+    // Withdraw it as soon as shutdown begins, even if a later teardown stage
+    // fails and the library must remain mapped for a retry.
+    RemoveModularFeaturesOwnedBy(ModuleName);
+
 
     if (Instance && !Record->bShutdownExecuted)
     {

@@ -3,11 +3,11 @@
 set(LOADING_PHASE "Default")
 
 set(PUBLIC_DEPENDENCY_MODULES
+        Engine::Core
+        Engine::RObject
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
-        Engine::Core
-        Engine::RObject
         Engine::Serialization
 )
 

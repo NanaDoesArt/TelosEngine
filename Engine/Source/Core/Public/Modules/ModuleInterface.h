@@ -2,6 +2,7 @@
 
 #include "CoreAPI.h"
 #include "Modules/ModuleApi.h"
+#include "Modules/ModuleStartup.h"
 #include "HAL/Memory.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
@@ -81,7 +82,7 @@ enum class EModuleTeardownMode : uint8_t
 //
 // Ownership and ordering:
 //
-//   fresh load:  OnModuleLoaded -> PrepareModule/registrations/StartupModule
+//   fresh load:  OnModuleLoaded -> PrepareModule/startup callbacks/registrations/StartupModule
 //   reattach:    OnModuleLoaded -> registrations -> OnModuleReattached -> StartupModule
 //   teardown:    [CanDetachModule] -> ShutdownModule -> OnModuleTeardown -> FinalizeModule (Destroy only)
 //
@@ -133,10 +134,11 @@ public:
 };
 
 // ==============================================================================
-// Module author interface
+// Internal module lifecycle bridge
 //
-// Signatures never change: generated module boilerplate must keep compiling.
-// New capabilities are additive virtuals with safe defaults.
+// Ordinary module authors do not implement this interface: CMake generates the
+// default implementation and the C ABI wrapper. It remains available for engine
+// internals and specialized modules that genuinely need custom lifecycle hooks.
 // ==============================================================================
 class IModuleInterface
 {
@@ -371,6 +373,7 @@ struct FModuleClassRegistry
             try \
             { \
                 if (!ModuleClass::PrepareModule()) return false; \
+                if (!FModuleStartupRegistry::RunAll(TELOS_CURRENT_MODULE_NAME)) return false; \
                 if (!FModuleClassRegistry::RegisterAll(TELOS_CURRENT_MODULE_NAME)) return false; \
                 return ModuleClass::StartupModule(); \
             } \

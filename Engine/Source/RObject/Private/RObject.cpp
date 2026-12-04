@@ -1,39 +1,30 @@
-// ==============================================================================
-// MODULE BOILERPLATE - generated once by Templates/ModuleTemplate.cmake.
-//
-// This is where a module's lifecycle overrides live. The Object module is the one module
-// in the tree whose PrepareModule is not empty: it installs the engine's object runtime,
-// which is what makes every other module's objects possible.
-// ==============================================================================
 #include "RObject.h"
+
 #include "Core.h"
 #include "Modules/ModuleManager.h"
-#include "Modules/ModuleInterface.h"
+#include "Modules/ModuleStartup.h"
 #include "ObjectRuntime.h"
 #include "ReflectionRegistry.h"
 
-class FRObjectModule : public IModuleInterface
+namespace
 {
-public:
-    bool PrepareModule() override
+    // The object runtime is engine infrastructure, not a module lifecycle
+    // implementation. Register this narrow initialization task with the
+    // generated module wrapper; the module manager still owns its lifetime.
+    bool InitializeRObjectModule(const FString& ModuleName)
     {
-        TELOS_LOG(LogCore, Info, "[Engine_RObject] Preparing object runtime...");
+        TELOS_LOG(
+            LogCore,
+            Info,
+            "[Engine_RObject] Initializing object runtime..."
+        );
 
-        // Installs the built-in value types now, while the module that owns their operation
-        // pointers is starting, instead of the first time some other module looks a type up.
-        // The lazy path inside Get() stays as a backstop for static initialization, but the
-        // normal boot order no longer depends on who happens to touch the registry first.
+        // Install built-in value types before automatic class contributions
+        // are registered by the generated wrapper.
         FReflectionRegistry::Get();
 
-        // Installs the runtime and creates this module's own lifetime scope. The registry
-        // registers its bootstrap classes on first use; nothing here has to be kept in sync.
-        return RegisterObjectRuntime(TELOS_CURRENT_MODULE_NAME);
+        return RegisterObjectRuntime(ModuleName.CStr());
     }
 
-    void ShutdownModule() override
-    {
-        TELOS_LOG(LogCore, Info, "[Engine_RObject] Module shutting down!");
-    }
-};
-
-IMPLEMENT_MODULE(FRObjectModule)
+    REGISTER_MODULE_STARTUP(InitializeRObjectModule)
+}
