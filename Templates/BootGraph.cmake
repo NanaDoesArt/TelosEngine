@@ -64,15 +64,15 @@ endfunction()
 # Resolve the lifetime that is actually safe for each native module image.
 # A native dependency must remain mapped at least as long as its dependent.
 # API-only and runtime-only dependencies are intentionally excluded.
-function(telos_lifetime_rank POLICY OUT_RANK)
-    if(POLICY STREQUAL "Unloadable")
+function(telos_lifetime_rank IN_POLICY OUT_RANK)
+    if(IN_POLICY STREQUAL "Unloadable")
         set(${OUT_RANK} 0 PARENT_SCOPE)
-    elseif(POLICY STREQUAL "Reloadable")
+    elseif(IN_POLICY STREQUAL "Reloadable")
         set(${OUT_RANK} 1 PARENT_SCOPE)
-    elseif(POLICY STREQUAL "Resident")
+    elseif(IN_POLICY STREQUAL "Resident")
         set(${OUT_RANK} 2 PARENT_SCOPE)
     else()
-        message(FATAL_ERROR "[Telos] Unknown module lifetime policy '${POLICY}'.")
+        message(FATAL_ERROR "[Telos] Unknown module lifetime policy '${IN_POLICY}'.")
     endif()
 endfunction()
 
