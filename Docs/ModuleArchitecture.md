@@ -108,7 +108,88 @@ This is a versioned C ABI boundary, not a promise that independently built binar
 - Version every exported function table and validate the version and size before calling it.
 - Treat every function pointer, delegate target, vtable, custom deleter, and destructor originating in a module as a reference that prevents unloading until removed.
 
-## 5. Required teardown ordering
+## 5. Engine-managed startup and modular features
+
+Ordinary modules do not implement `IModuleInterface`. CMake generates the default ABI entry point and lifecycle adapter. When a module needs a small amount of initialization, it registers a focused startup callback instead of defining a module class:
+
+```cpp
+#include "Modules/ModuleManager.h"
+#include "Modules/ModuleStartup.h"
+
+namespace
+{
+    bool InitializeAudioModule(const FString& ModuleName)
+    {
+        // Register this module's features or engine-owned runtime contributions.
+        return true;
+    }
+
+    REGISTER_MODULE_STARTUP(InitializeAudioModule)
+}
+```
+
+The generated wrapper runs callbacks after its optional internal preparation hook and before automatic reflected-class registration. The callback receives the module's qualified name. A failed callback fails module startup and the normal manager cleanup path retains the DLL until its contributions can be safely removed.
+
+This mechanism is intentionally narrow: it has no matching author-defined shutdown interface. The module manager and engine runtimes own teardown. For example, the RObject module registers its object runtime through this startup callback; it no longer defines a custom lifecycle class merely to install that runtime.
+
+### Modular feature discovery
+
+A module can publish one or more implementations of an interface derived from `IModularFeature`:
+
+```cpp
+class IAudioDevice : public IModularFeature
+{
+public:
+    static const char* GetModularFeatureName()
+    {
+        return "AudioDevice";
+    }
+
+    virtual void SubmitAudio() = 0;
+};
+```
+
+The provider implements the interface and registers it during its startup callback:
+
+```cpp
+namespace
+{
+    class FSDLAudioDevice final : public IAudioDevice
+    {
+    public:
+        void SubmitAudio() override;
+    };
+
+    FSDLAudioDevice GAudioDevice;
+
+    bool InitializeAudioModule(const FString&)
+    {
+        return FModuleManager::Get().RegisterModularFeature(&GAudioDevice);
+    }
+
+    REGISTER_MODULE_STARTUP(InitializeAudioModule)
+}
+```
+
+A consumer discovers implementations without knowing their concrete types:
+
+```cpp
+TArray<IAudioDevice*> Devices =
+    FModuleManager::Get().GetModularFeatures<IAudioDevice>();
+
+for (IAudioDevice* Device : Devices)
+{
+    Device->SubmitAudio();
+}
+```
+
+The interface's feature name is its registry key. It must be stable and unique for that interface contract. Multiple providers may register implementations under the same key; discovery returns all currently registered implementations.
+
+Feature pointers are borrowed references into provider modules, not ownership handles. They may only be used while the provider remains loaded and must not be retained across unload/reload transitions. When provider shutdown begins, the manager withdraws all features owned by that module before invoking teardown stages that may eventually release the DLL. This withdrawal also happens when a later teardown stage fails: the provider image may remain mapped for retry, but new consumers can no longer discover it.
+
+The registry does not automatically keep a provider loaded on behalf of a consumer. If a consumer requires a provider to exist, declare the appropriate module dependency or handle the feature's absence. A future lease/handle mechanism can provide stronger lifetime guarantees if a real use case requires consumers to hold feature access across asynchronous work.
+
+## 6. Required teardown ordering
 
 The existing manager already follows a staged teardown for ordinary destruction. The intended invariant is:
 
@@ -126,7 +207,7 @@ The exact ordering between object destruction and metadata unregistration must r
 
 The manager currently serializes lifecycle operations and rejects runtime-list mutation during runtime callbacks. That is a deliberate constraint; this document does not imply thread-safe concurrent load/unload.
 
-## 6. Requirements for future detach and reattach
+## 7. Requirements for future detach and reattach
 
 A detach is not ordinary destruction with a different enum value. It must establish a strict boundary after which no code from the old image can execute.
 
@@ -147,7 +228,7 @@ Reattach must load a compatible new image, validate its ABI, register its contri
 
 The current `IModuleRuntime` callbacks and `SupportsDetach()` are useful foundations, but they do not yet satisfy this complete protocol. Keep detach disabled until all these conditions are implemented and tested.
 
-## 7. The Launch module and the process host
+## 8. The Launch module and the process host
 
 The current `FEngineLoop` implementation lives in the `Launch` module and owns `PreInit`, `Init`, `Run`, `TickFrame`, and `Shutdown`. The executable packaging path generates a launcher stub and links the selected entry-point module.
 
@@ -155,7 +236,7 @@ The engine loop must not be unloaded while execution is inside its code. For exa
 
 Therefore the initial policy should keep the process host and the code that drives the outermost loop resident for the duration of the process. If later we want replaceable engine-loop implementation, move the call boundary into a permanently mapped host: the host may call one engine-loop operation, regain control after it returns, and only then consider replacing that implementation. This is an architectural option, not a claim that Unreal Engine uses this exact arrangement.
 
-## 8. What is implemented today
+## 9. What is implemented today
 
 The current code already provides:
 - a versioned exported C function table via `TelosGetModuleAPI()`, validated before module creation;
@@ -169,7 +250,8 @@ The current code already provides:
 - runtime unload rejection for `Resident` modules;
 - reverse-order bulk unloading that retains resident modules until process termination;
 - explicit `Resident` declarations for `Core` and `Launch`;
-- engine-internal lifecycle hooks behind the module ABI;
+- CMake-generated default module entry points, with focused engine-managed startup callbacks for exceptional initialization;
+- typed modular feature discovery with provider-owned registrations withdrawn when shutdown begins;
 - manager-owned module records and load order;
 - runtime registration through `IModuleRuntime`;
 - runtime owner/serviced-module tracking;
@@ -188,7 +270,7 @@ The current code does **not** yet provide:
 
 These gaps are intentional work items, not capabilities to assume.
 
-## 9. Implementation sequence
+## 10. Implementation sequence
 
 1. ~~Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.~~ Implemented: CMake derives effective resident lifetime from native dependencies and rejects incompatible reloadable dependencies.
 2. ~~Define the versioned exported API table.~~ Implemented: modules export a validated `FModuleAPIV1` table and the host forwards through a host-owned adapter. Ordinary modules now receive a CMake-generated default entry point and no longer implement a lifecycle interface.
