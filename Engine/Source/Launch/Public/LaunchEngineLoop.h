@@ -1,55 +1,68 @@
-﻿#pragma once
+#pragma once
 
 #include <atomic>
 #include <cstdint>
-#include <string>
 #include <memory>
+#include <string>
+
 #include <Engine/Engine.h>
 
-// The engine loop. There is exactly one, and its *loop* behaviour is not configurable at
-// runtime: a shipped game receives whatever arguments the player passes, so a launch switch
-// that changed pacing or shutdown would be a player-facing control surface. Project identity
-// (which REngine subclass boots) is read from Config/Engine.ini during PreInit; see
-// PreInit() for the search order.
+class FEngineDiagnostics;
+class FFramePacer;
+
+// Owns the process-level lifecycle and application frame cadence. Simulation scheduling
+// belongs to the world layer, not this host loop.
 class FEngineLoop
 {
 public:
-    // argc/argv are accepted because the platform entry point hands them over, and a project will
-    // eventually need them (map to open, replay file). Nothing reads them today.
     int PreInit(int argc, char* argv[]);
-    
     int32 Init();
-    void Tick();
+    void Run();
+    void TickFrame();
+    void Shutdown();
+
     ~FEngineLoop();
-    
-    
-    void Exit();
 
-    bool IsExitRequested() const { return bExitRequested.load(std::memory_order_relaxed); }
+    bool IsExitRequested() const
+    {
+        return bExitRequested.load(std::memory_order_relaxed);
+    }
 
-    // Safe from any thread. The Windows console handler runs on its own thread, and the loop
-    // notices at the next frame boundary.
-    void RequestExit() { bExitRequested.store(true, std::memory_order_relaxed); }
+    // Safe from any thread. Platform shutdown handlers only signal; cleanup occurs
+    // on the engine thread at the next frame boundary.
+    void RequestExit()
+    {
+        bExitRequested.store(true, std::memory_order_relaxed);
+    }
 
-    // Frames per second the application loop paces itself to; 0 means uncapped. This is host policy, not a
-    // launch option: it stays a constant until there is a settings system a project can write to.
-    static constexpr double TargetFrameRate = 60;
+    static constexpr double TargetFrameRate = 60.0;
 
 private:
-    void ThrottleFrame(double FrameStartSeconds);
+    enum class EState : uint8_t
+    {
+        Uninitialized,
+        PreInitialized,
+        Initialized,
+        Shutdown
+    };
 
-    // Concrete REngine subclass named by Config/Engine.ini. Empty selects RDefaultEngine.
+    void ProcessApplicationEvents();
+
     std::string ConfiguredEngineClass;
-    // Resolved config path, for diagnostics. Empty when no config file was found.
     std::string EngineConfigPath;
 
     std::atomic<bool> bExitRequested{ false };
+    EState State = EState::Uninitialized;
+    bool bThreadPoolStarted = false;
+    bool bObjectRegistryBound = false;
+    bool bLoggerShutdown = false;
 
     uint64_t FrameNumber = 0;
     double LastTickTimeSeconds = 0.0;
+
     FDelegateHandle EngineExitHandle;
-    std::unique_ptr<class FEngineDiagnostics> Diagnostics;
+    std::unique_ptr<FEngineDiagnostics> Diagnostics;
+    std::unique_ptr<FFramePacer> FramePacer;
 };
 
-// Locked inside Launch (no Launch_API) so Game/Editor modules cannot call it directly
 extern FEngineLoop GEngineLoop;
