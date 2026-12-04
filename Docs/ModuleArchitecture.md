@@ -170,10 +170,9 @@ These gaps are intentional work items, not capabilities to assume.
 
 ## 9. Implementation sequence
 
-1. Add explicit module capability metadata and enforce the conservative unload rules in the manager.
-2. Teach CMake to distinguish interface, native-link, runtime, and boot/resident dependencies; reject forbidden native edges from resident modules to replaceable modules.
-3. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
-4. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
-5. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
+1. Teach CMake to distinguish interface, native-link, runtime, and boot/resident dependencies; reject forbidden native edges from resident modules to replaceable modules.
+2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
+3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
+4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
 Until those steps are complete, ordinary unload is supported subject to the manager's checks; hot reload is not.
