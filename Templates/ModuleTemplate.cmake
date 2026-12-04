@@ -72,6 +72,8 @@ set(PRIVATE_DEPENDENCY_MODULES "")
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES "")
 set(THIRD_PARTY_DEPENDENCIES "")
 set(PRECOMPILE_HEADERS "")
+# Optional ordering dependency: included in boot/package closure, not native linking.
+set(RUNTIME_ONLY_DEPENDENCY_MODULES "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 
@@ -79,12 +81,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 set(SELF_ALIAS  "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
 list(REMOVE_ITEM PUBLIC_DEPENDENCY_MODULES  "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
 list(REMOVE_ITEM PRIVATE_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
+list(REMOVE_ITEM RUNTIME_ONLY_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
 
 # Register Module Metadata for Topological Boot Sorting & Phase Validation
 set_property(GLOBAL APPEND PROPERTY "TELOS_ALL_REGISTERED_MODULES" "${UNIQUE_TARGET_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_QUALIFIED_NAME" "${QUALIFIED_MODULE_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PHASE" "${LOADING_PHASE}")
+# Existing public/private dependencies are both native link dependencies and runtime
+# ordering dependencies. Runtime-only dependencies extend the boot/package graph without
+# creating an OS-level shared-library dependency.
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_DEPS" "${PUBLIC_DEPENDENCY_MODULES};${PRIVATE_DEPENDENCY_MODULES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_RUNTIME_ONLY_DEPS" "${RUNTIME_ONLY_DEPENDENCY_MODULES}")
 
 # Harvest Source & Header Files
 file(GLOB_RECURSE SOURCE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${PRIVATE_DIR}/*.cpp")
