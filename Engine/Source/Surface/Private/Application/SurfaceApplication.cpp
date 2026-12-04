@@ -188,7 +188,7 @@ void FSurfaceApplication::Tick()
 
 bool FSurfaceApplication::IsExitRequested() const
 {
-    return FApplication::Get().IsExitRequested();
+    return bInitialized && FApplication::Get().IsExitRequested();
 }
 
 void FSurfaceApplication::DrainEvents(TArray<FApplicationEvent>& OutEvents)
