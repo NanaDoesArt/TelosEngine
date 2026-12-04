@@ -2,6 +2,7 @@
 
 #include "CoreAPI.h"
 #include "Modules/ModuleInterface.h"
+#include "Modules/ModularFeature.h"
 #include "Containers/String.h"
 #include "Containers/Map.h"
 #include "Containers/Array.h"
@@ -53,6 +54,26 @@ class Core_API FModuleManager
     // already registered.
     // ==========================================================================
     bool RegisterRuntime(const FString& OwnerModule, IModuleRuntime* Runtime);
+
+    // Publish an interface implementation from the calling module. The manager
+    // records its owner from TELOS_CURRENT_MODULE_NAME and removes all of that
+    // module's features before its shared library is released.
+    bool RegisterModularFeature(const FString& FeatureName, IModularFeature* Feature);
+
+    template <typename TFeature>
+    TArray<TFeature*> GetModularFeatures() const
+    {
+        TArray<TFeature*> Result;
+        const FString FeatureName = TFeature::GetModularFeatureName();
+        for (const FModularFeatureRecord& Entry : ModularFeatures)
+        {
+            if (Entry.FeatureName == FeatureName && Entry.Feature)
+            {
+                Result.Add(static_cast<TFeature*>(Entry.Feature));
+            }
+        }
+        return Result;
+    }
     void UnregisterRuntime(IModuleRuntime* Runtime);
 
     private:
@@ -67,6 +88,13 @@ class Core_API FModuleManager
         bool bShutdownFailed = false;
         bool bFinalizationExecuted = false;
         bool bUnloadInProgress = false;
+    };
+
+    struct FModularFeatureRecord
+    {
+        FString FeatureName;
+        FString OwnerModule;
+        IModularFeature* Feature = nullptr;
     };
 
     struct FRuntimeRecord
@@ -110,9 +138,11 @@ class Core_API FModuleManager
     bool CanDetachModule(const FString& ModuleName) const;
     bool NotifyModuleTeardown(const FString& ModuleName, EModuleTeardownMode Mode);
     void RemoveRuntimesOwnedBy(const FString& ModuleName);
+    void RemoveModularFeaturesOwnedBy(const FString& ModuleName);
     bool HasRuntimeOwnedBy(const FString& ModuleName) const;
 
     TMap<FString, FModuleRecord> LoadedModules;
     TArray<FRuntimeRecord> Runtimes;
+    TArray<FModularFeatureRecord> ModularFeatures;
     TArray<FString> LoadOrder;
 };
