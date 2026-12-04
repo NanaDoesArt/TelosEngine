@@ -158,10 +158,6 @@ endforeach()
 if(PUBLIC_THIRD_PARTY_DEPENDENCIES)
     target_link_libraries(${API_TARGET} INTERFACE ${PUBLIC_THIRD_PARTY_DEPENDENCIES})
 endif()
-# Public compile-only module dependencies are re-exported transitively.
-foreach(DEP IN LISTS PUBLIC_INTERFACE_DEPENDENCY_MODULES)
-    target_link_libraries(${API_TARGET} INTERFACE "${DEP}API")
-endforeach()
 # Private compile-only dependencies are visible only while building this module.
 foreach(DEP IN LISTS PRIVATE_INTERFACE_DEPENDENCY_MODULES)
     target_link_libraries(${UNIQUE_TARGET_NAME} PRIVATE "${DEP}API")
