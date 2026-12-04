@@ -26,6 +26,7 @@ class Core_API FModuleManager
     bool UnloadAllModules();
 
     bool IsModuleLoaded(const FString& ModuleName) const;
+    EModuleLifetimePolicy GetModuleLifetimePolicy(const FString& ModuleName) const;
 
     // True while a module must not create new runtime state: it is stopping, has failed, or
     // its library is already gone but its detached representation remains.
@@ -55,6 +56,7 @@ class Core_API FModuleManager
         void* Handle = nullptr;
         IModuleInterface* Instance = nullptr;
         EModuleState State = EModuleState::Loading;
+        EModuleLifetimePolicy LifetimePolicy = EModuleLifetimePolicy::Unknown;
 
         bool bShutdownExecuted = false;
         bool bShutdownFailed = false;
@@ -96,6 +98,7 @@ class Core_API FModuleManager
         }
     };
     
+    bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode, bool bProcessShutdown);
     void RemoveServicedModule(const FString& ModuleName);
     bool HasServicedModules(const FString& OwnerModule,FString* OutFirstModule = nullptr) const;
     bool NotifyModuleLoaded(const FString& ModuleName);
