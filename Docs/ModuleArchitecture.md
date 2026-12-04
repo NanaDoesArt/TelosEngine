@@ -81,26 +81,19 @@ This is still not proof of hot reload. Native module dependencies still pin thei
 
 ## 4. Module entry point and ABI boundary
 
-Today each module exports `CreateModule()`, which returns an `IModuleInterface*`. The symbol has C linkage, but the returned object and its virtual interface are C++ ABI objects.
+Modules now export `TelosGetModuleApi(uint32_t RequestedAbiVersion)`, which returns a pointer to a static `FModuleApiV1` table when the requested ABI version is supported. The host validates the version, structure size, module name, lifetime policy, and every required function pointer before creating the module.
 
-That is acceptable while all modules are built together with a controlled compiler, standard library, runtime, and build configuration. It is not a fully stable plugin ABI across arbitrary compiler versions or independently built binaries.
+The table contains only fixed-width integers, a null-terminated module-name string, opaque instance pointers, and function pointers with an explicit platform calling convention. Lifecycle callbacks return `uint8_t` success values; exceptions are caught inside the module before returning across the boundary. The table is append-only within an ABI version. An incompatible layout or calling-contract change requires a new ABI version.
 
-A future versioned boundary should look conceptually like this:
-
-```cpp
-extern "C" TELOS_MODULE_EXPORT
-const FModuleApi* TelosGetModuleApi(uint32_t hostAbiVersion);
-```
-
-Where `FModuleApi` is a plain, versioned function table whose contract specifies:
+The table currently contains:
 - ABI version and structure size;
-- module name and capability flags;
-- create/start/stop/destroy operations;
-- optional state migration or detach/reattach operations;
-- host-owned allocation and deallocation functions, or explicit allocator pairing;
-- opaque handles instead of C++ standard-library or engine container types.
+- module name and CMake-generated effective lifetime policy;
+- create and destroy callbacks, paired inside the owning module image;
+- startup, shutdown, finalization, and detach-capability callbacks.
 
-This is a target contract, not a request to replace `IModuleInterface` immediately. A C++ interface can remain the convenient internal authoring API behind a thin exported C ABI adapter.
+`IModuleInterface` remains the module-authoring interface. The generated module wrapper implements it inside the module image. The host owns a small adapter that implements `IModuleInterface` and forwards lifecycle calls through the validated function table. The manager therefore retains its existing lifecycle flow without storing or deleting a module-defined C++ object across the binary boundary. The module creates and destroys its concrete C++ instance itself.
+
+This is a versioned C ABI boundary, not a promise that independently built binaries are universally compatible. The host and module must still agree on platform, architecture, calling convention, and the documented ABI version. No STL containers, engine containers, C++ exceptions, RTTI objects, or C++ virtual objects cross the exported table.
 
 ### Rules for any cross-image interface
 
@@ -161,7 +154,7 @@ Therefore the initial policy should keep the process host and the code that driv
 ## 8. What is implemented today
 
 The current code already provides:
-- a shared-library module entry point via `CreateModule()`;
+- a versioned exported C function table via `TelosGetModuleApi()`, validated before module creation;
 - a generated `Project::ModuleAPI` interface target for public headers and transitive compile usage requirements, without a native link to the module DLL;
 - optional public/private compile-only module dependency declarations that resolve to API targets and do not affect runtime boot order;
 - an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
@@ -183,7 +176,7 @@ The current code already provides:
 
 The current code does **not** yet provide:
 
-- a stable, versioned C ABI;
+- ABI versions beyond the initial `FModuleApiV1` contract;
 - a complete detach/reattach implementation;
 - proof that a module's native dependency closure can be physically unmapped;
 - automated validation that a module has no surviving code references;
