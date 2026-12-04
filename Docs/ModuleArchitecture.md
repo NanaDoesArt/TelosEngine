@@ -26,7 +26,7 @@ The intended policy has three levels. These are represented by `EModuleLifetimeP
 
 `Reloadable` is a stronger promise than `Unloadable`. A module must not be called reloadable merely because its DLL can be opened and closed.
 
-The module template defaults `MODULE_LIFETIME_POLICY` to `Unloadable`, so ordinary modules require no extra configuration. `Core` and `Launch` declare themselves `Resident`. The generated wrapper reports the CMake-resolved effective policy; module authors do not override `GetLifetimePolicy()` themselves. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
+The module template defaults `MODULE_LIFETIME_POLICY` to `Unloadable`, so ordinary modules require no extra configuration. `Core` and `Launch` declare themselves `Resident`. The generated wrapper publishes the CMake-resolved effective policy in the API table; module authors do not duplicate that policy in C++. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
 
 ### Suggested initial classification
 
