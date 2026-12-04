@@ -167,7 +167,7 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
                             "[Telos] Cannot emit dependency '${DEP}' for module '${QUAL_NAME}': "
                             "its qualified module name was not registered.")
                 endif()
-                list(APPEND DEPENDENCY_LITERALS "\" ${DEP_QUAL_NAME} \"")
+                list(APPEND DEPENDENCY_LITERALS "\"${DEP_QUAL_NAME}\"")
             endforeach()
 
             list(LENGTH DEPENDENCY_LITERALS DEPENDENCY_COUNT)
