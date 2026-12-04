@@ -6,6 +6,7 @@
 #include "HAL/Memory.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/Platform.h"
+#include "Misc/Paths.h"
 
 // Thread-Safe Categorized Logging
 #include "Logging/Log.h"
