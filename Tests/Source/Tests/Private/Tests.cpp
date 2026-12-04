@@ -778,9 +778,24 @@ public:
     VerifySharedFunctionRegistration();
 
     VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "InterfaceLifetimeSecondUnloadDeferred",
+        "The second module instance also waits for its contribution-unregistration retry."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 3,
+        "InterfaceLifetimeSecondTeardownAttempt",
+        "The new module lifetime receives a fresh teardown callback."
+    );
+    VerifyCheck(
         Modules.UnloadModule(ModuleName),
         "InterfaceLifetimeSecondUnload",
-        "The fixture module unloads successfully a second time."
+        "The second module instance unloads after contribution unregistration is retried."
+    );
+    VerifyCheck(
+        GTestModuleRuntime.GetTeardownAttempts() == 3,
+        "InterfaceLifetimeSecondTeardownNotRepeated",
+        "The successful teardown callback is not repeated during the second finalization retry."
     );
 
     VerifyCheck(
