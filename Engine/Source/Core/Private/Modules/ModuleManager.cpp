@@ -234,6 +234,69 @@ bool FModuleManager::RegisterRuntime(
     return true;
 }
 
+bool FModuleManager::RegisterModularFeature(
+    const FString& FeatureName,
+    IModularFeature* Feature)
+{
+    if (GIsDispatchingRuntimeCallbacks || FeatureName.IsEmpty() || !Feature)
+    {
+        TELOS_LOG(LogCore, Error, "[ModuleManager] Invalid modular feature registration.");
+        return false;
+    }
+
+    const FString OwnerModule(TELOS_CURRENT_MODULE_NAME);
+    const FModuleRecord* OwnerRecord = LoadedModules.Find(OwnerModule);
+    if (!OwnerRecord ||
+        (OwnerRecord->State != EModuleState::Loading &&
+         OwnerRecord->State != EModuleState::Started))
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ModuleManager] Feature provider '{}' is not in a registration-capable state.",
+            OwnerModule.CStr()
+        );
+        return false;
+    }
+
+    for (const FModularFeatureRecord& Existing : ModularFeatures)
+    {
+        if (Existing.Feature == Feature)
+        {
+            return Existing.OwnerModule == OwnerModule &&
+                Existing.FeatureName == FeatureName;
+        }
+    }
+
+    ModularFeatures.Add({ FeatureName, OwnerModule, Feature });
+    return true;
+}
+
+TArray<IModularFeature*> FModuleManager::GetModularFeaturesByName(
+    const FString& FeatureName) const
+{
+    TArray<IModularFeature*> Result;
+    for (const FModularFeatureRecord& Entry : ModularFeatures)
+    {
+        if (Entry.FeatureName == FeatureName && Entry.Feature)
+        {
+            Result.Add(Entry.Feature);
+        }
+    }
+    return Result;
+}
+
+void FModuleManager::RemoveModularFeaturesOwnedBy(const FString& ModuleName)
+{
+    for (int32_t Index = ModularFeatures.Num() - 1; Index >= 0; --Index)
+    {
+        if (ModularFeatures[Index].OwnerModule == ModuleName)
+        {
+            ModularFeatures.RemoveAt(Index);
+        }
+    }
+}
+
 void FModuleManager::UnregisterRuntime(IModuleRuntime* Runtime)
 {
     if (!Runtime)
@@ -1081,6 +1144,11 @@ bool FModuleManager::UnloadModuleInternal(
             return false;
         }
     }
+
+    // Feature implementations are borrowed pointers into the provider image.
+    // Stop publishing them after provider shutdown and before any teardown can
+    // eventually release that image.
+    RemoveModularFeaturesOwnedBy(ModuleName);
 
     // ------------------------------------------------------------------------
     // Phase 2: runtime teardown.
