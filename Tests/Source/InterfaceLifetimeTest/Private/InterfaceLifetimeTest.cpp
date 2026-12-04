@@ -8,6 +8,25 @@
 
 #include <cstring>
 
+namespace
+{
+    int32_t GUnregisterRetryAttempts = 0;
+
+    bool RegisterFinalizeRetryProbe(const FString&)
+    {
+        return true;
+    }
+
+    // UnregisterAll makes two passes when other contributions are removed in
+    // the first pass. Stay blocked through those two calls, then allow the next
+    // FinalizeModule retry to complete.
+    bool UnregisterFinalizeRetryProbe()
+    {
+        ++GUnregisterRetryAttempts;
+        return GUnregisterRetryAttempts >= 3;
+    }
+}
+
 class FInterfaceLifetimeProbe
     : public RObject
     , public IInterfaceLifetimeProbe
@@ -25,6 +44,16 @@ public:
 class FInterfaceLifetimeModule : public IModuleInterface
 {
 public:
+    bool PrepareModule() override
+    {
+        GUnregisterRetryAttempts = 0;
+        FModuleClassRegistry::GetEntries().Add({
+            &RegisterFinalizeRetryProbe,
+            &UnregisterFinalizeRetryProbe
+        });
+        return true;
+    }
+
     bool StartupModule() override
     {
         // This module compiled its own copy of FunctionReflectionShared.h. The Tests module
@@ -96,6 +125,18 @@ public:
 
         return true;
     }
+
+    bool FinalizeModule() override
+    {
+        ++FinalizeAttempts;
+        // A second author-finalization call is deliberately rejected. The
+        // generated wrapper must remember the first success while contribution
+        // unregistration is waiting for its retry.
+        return FinalizeAttempts == 1;
+    }
+
+private:
+    int32_t FinalizeAttempts = 0;
 };
 
 IMPLEMENT_MODULE(FInterfaceLifetimeModule)
