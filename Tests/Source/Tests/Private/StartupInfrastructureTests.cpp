@@ -131,14 +131,17 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
 {
     using namespace StartupInfrastructureTest;
 
-    // Loading this module itself exercises the exported API query, table validation,
-    // opaque instance creation, and host-side lifecycle adapter.
+    // This suite runs from Tests_Tests::StartupModule(). Reaching this point proves
+    // the host queried and validated the exported API, created the opaque module instance,
+    // and entered the adapter's Startup() callback. IsModuleLoaded() intentionally remains
+    // false until StartupModule() returns and the manager commits the Started state.
     {
         FModuleManager& Modules = FModuleManager::Get();
         Verify(
-            Modules.IsModuleLoaded("Tests_Tests"),
-            "ModuleLoadsThroughVersionedApi",
-            "The test module was created and started through the versioned module API."
+            Modules.GetModuleLifetimePolicy("Tests_Tests") == EModuleLifetimePolicy::Unloadable &&
+            !Modules.IsModuleUnloading("Tests_Tests"),
+            "ModuleStartsThroughVersionedApi",
+            "The versioned API was validated, the module instance was created, and StartupModule is executing."
         );
     }
 
