@@ -507,9 +507,9 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
     {
         FUNCTION_CHECK(RREFLECT_TYPE_WITH_MEMBERS(
             FPointerReferenceShape, "Tests_Tests", ETypeKind::Struct,
-            RREFLECT_FUNCTION(FPointerReferenceShape, Rebind),
-            RREFLECT_FUNCTION(FPointerReferenceShape, ReadFixed),
-            RREFLECT_FUNCTION(FPointerReferenceShape, RebindConstPointee)) == ETypeRegistrationResult::Registered);
+            RREFLECT_FUNCTION_PARAMETERS(FPointerReferenceShape, Rebind, "Rebind", "Value"),
+            RREFLECT_FUNCTION_PARAMETERS(FPointerReferenceShape, ReadFixed, "ReadFixed", "Value"),
+            RREFLECT_FUNCTION_PARAMETERS(FPointerReferenceShape, RebindConstPointee, "RebindConstPointee", "Value")) == ETypeRegistrationResult::Registered);
 
         const FTypeInfo* Type = Registry.FindType<FPointerReferenceShape>();
         FUNCTION_CHECK(Type != nullptr);
