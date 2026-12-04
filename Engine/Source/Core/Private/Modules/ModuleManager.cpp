@@ -1114,6 +1114,12 @@ bool FModuleManager::UnloadModuleInternal(
 
     Record->State = EModuleState::Stopping;
 
+    // A feature implementation is a borrowed pointer into its provider image.
+    // Withdraw it as soon as shutdown begins, even if a later teardown stage
+    // fails and the library must remain mapped for a retry.
+    RemoveModularFeaturesOwnedBy(ModuleName);
+
+
     if (Instance && !Record->bShutdownExecuted)
     {
         // Mark before calling external code. If it throws, we must not call
@@ -1144,11 +1150,6 @@ bool FModuleManager::UnloadModuleInternal(
             return false;
         }
     }
-
-    // Feature implementations are borrowed pointers into the provider image.
-    // Stop publishing them after provider shutdown and before any teardown can
-    // eventually release that image.
-    RemoveModularFeaturesOwnedBy(ModuleName);
 
     // ------------------------------------------------------------------------
     // Phase 2: runtime teardown.
