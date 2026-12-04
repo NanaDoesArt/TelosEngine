@@ -12,7 +12,7 @@
 // C++ classes, STL types, exceptions, or ownership-bearing smart pointers.
 #define TELOS_MODULE_ABI_VERSION 1u
 
-// Stable numeric values for FModuleApiV1::LifetimePolicy.
+// Stable numeric values for FModuleAPIV1::LifetimePolicy.
 #define TELOS_MODULE_LIFETIME_RESIDENT 1u
 #define TELOS_MODULE_LIFETIME_UNLOADABLE 2u
 #define TELOS_MODULE_LIFETIME_RELOADABLE 3u
@@ -23,7 +23,7 @@ extern "C" {
 
 // Keep the table append-only within an ABI version. Any incompatible layout or
 // calling-contract change requires a new ABI version.
-typedef struct FModuleApiV1
+typedef struct FModuleAPIV1
 {
     uint32_t AbiVersion;
     uint32_t StructSize;
@@ -40,9 +40,9 @@ typedef struct FModuleApiV1
     uint8_t (TELOS_MODULE_CALL *Shutdown)(void* Instance);
     uint8_t (TELOS_MODULE_CALL *Finalize)(void* Instance);
     uint8_t (TELOS_MODULE_CALL *SupportsDetach)(const void* Instance);
-} FModuleApiV1;
+} FModuleAPIV1;
 
-typedef const FModuleApiV1* (TELOS_MODULE_CALL *FGetModuleApiFn)(uint32_t RequestedAbiVersion);
+typedef const FModuleAPIV1* (TELOS_MODULE_CALL *FGetModuleAPIFn)(uint32_t RequestedAbiVersion);
 
 #ifdef __cplusplus
 }
