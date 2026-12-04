@@ -14,7 +14,7 @@ namespace
     class FModuleInstanceAdapter final : public IModuleInterface
     {
     public:
-        FModuleInstanceAdapter(const FModuleApiV1* InApi, void* InInstance)
+        FModuleInstanceAdapter(const FModuleAPIV1* InApi, void* InInstance)
             : Api(InApi), ModuleInstance(InInstance)
         {
         }
@@ -52,7 +52,7 @@ namespace
         }
 
     private:
-        const FModuleApiV1* Api = nullptr;
+        const FModuleAPIV1* Api = nullptr;
         void* ModuleInstance = nullptr;
     };
 
@@ -690,20 +690,20 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
-    auto GetModuleApi = reinterpret_cast<FGetModuleApiFn>(
-        FPlatformProcess::GetDllExport(Handle, "TelosGetModuleApi")
+    auto GetModuleApi = reinterpret_cast<FGetModuleAPIFn>(
+        FPlatformProcess::GetDllExport(Handle, "TelosGetModuleAPI")
     );
 
     if (!GetModuleApi)
     {
         TELOS_LOG(LogCore, Error,
-            "[ModuleManager] TelosGetModuleApi() export not found in '{}'.",
+            "[ModuleManager] TelosGetModuleAPI() export not found in '{}'.",
             ModuleName.CStr());
         MarkAbiFailure();
         return nullptr;
     }
 
-    const FModuleApiV1* Api = nullptr;
+    const FModuleAPIV1* Api = nullptr;
     try
     {
         Api = GetModuleApi(TELOS_MODULE_ABI_VERSION);
@@ -719,7 +719,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     if (!Api ||
         Api->AbiVersion != TELOS_MODULE_ABI_VERSION ||
-        Api->StructSize < sizeof(FModuleApiV1) ||
+        Api->StructSize < sizeof(FModuleAPIV1) ||
         !Api->ModuleName ||
         std::strcmp(Api->ModuleName, ModuleName.CStr()) != 0 ||
         !Api->CreateInstance ||
