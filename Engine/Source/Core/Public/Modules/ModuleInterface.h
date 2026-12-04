@@ -161,6 +161,14 @@ public:
     // Implementations should be retry-safe if they can return false.
     virtual bool FinalizeModule() { return true; }
 
+    // Lifetime policy is queried once after CreateModule() and cached by the manager.
+    // Resident modules remain mapped for the process lifetime. Reloadable modules
+    // additionally opt into a future detach/reattach protocol; detach is not enabled yet.
+    virtual EModuleLifetimePolicy GetLifetimePolicy() const
+    {
+        return EModuleLifetimePolicy::Unloadable;
+    }
+
     // Hot reload opt-in.
     //
     // A module may only be detached if its author says it holds no state that
