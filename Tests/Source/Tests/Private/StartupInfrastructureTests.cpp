@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Object/Object.h"
+#include "Modules/ModuleManager.h"
 #include "Object/ObjectSerialization.h"
 #include "ReflectionRegistry.h"
 #include "Serialization.h"
@@ -124,6 +125,28 @@ namespace StartupInfrastructureTest
 void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
 {
     using namespace StartupInfrastructureTest;
+
+    // 0. Module lifetime policy is explicit and enforced before teardown starts.
+    {
+        FModuleManager& Modules = FModuleManager::Get();
+        Verify(
+            Modules.GetModuleLifetimePolicy("Engine_Core") == EModuleLifetimePolicy::Resident,
+            "CoreModuleIsResident",
+            "Core advertises a resident lifetime because it owns process-wide services."
+        );
+        Verify(
+            Modules.GetModuleLifetimePolicy("Tests_Tests") == EModuleLifetimePolicy::Unloadable,
+            "ModulesDefaultToUnloadable",
+            "Modules that do not override the policy default to unloadable."
+        );
+
+        const bool bCoreUnloaded = Modules.UnloadModule("Engine_Core");
+        Verify(
+            !bCoreUnloaded && Modules.IsModuleLoaded("Engine_Core"),
+            "ResidentModuleCannotUnloadAtRuntime",
+            "A resident module rejects runtime unload without entering its teardown lifecycle."
+        );
+    }
 
     static_assert(TIsRObjectType<FTestEngineBase>::value,
         "RObject-derived classes must be recognized by Core smart-pointer ownership traits.");

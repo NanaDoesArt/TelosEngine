@@ -16,7 +16,7 @@ A successful unload must therefore mean all three lifetimes have reached a safe 
 
 ## 2. Module capability policy
 
-The intended policy has three levels. These are architectural categories; they are not yet an implemented runtime enum in this revision.
+The intended policy has three levels. These are now represented by `EModuleLifetimePolicy` and queried once from each module instance after `CreateModule()`. The manager caches the result in its module record.
 
 | Policy | Ordinary unload | Replace binary in-process | Meaning |
 | --- | --- | --- | --- |
@@ -26,12 +26,12 @@ The intended policy has three levels. These are architectural categories; they a
 
 `Reloadable` is a stronger promise than `Unloadable`. A module must not be called reloadable merely because its DLL can be opened and closed.
 
-Until policy enforcement is implemented, the current manager's unload API and `SupportsDetach()` are the operative behavior. In particular, `SupportsDetach()` is an opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` currently refuses to proceed because the reattachment lifecycle is not implemented.
+`IModuleInterface::GetLifetimePolicy()` defaults to `Unloadable`, so existing modules remain unloadable unless they explicitly opt into `Resident` or `Reloadable`. `Core` and `Launch` currently declare themselves `Resident`. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
 
 ### Suggested initial classification
 
 - **Resident process foundation:** executable host/bootstrap, allocator and platform primitives, logging needed during teardown, and the module manager itself.
-- **Resident engine runtime infrastructure:** reflection/object-runtime services that own metadata or runtime representations used by other modules. These may be shut down at process exit, but must outlive every module they service.
+- **Resident engine runtime infrastructure:** reflection/object-runtime services that own metadata or runtime representations used by other modules. They must outlive every module they service and remain mapped through process termination.
 - **Unloadable systems:** optional tools, editor panels, backends, and project modules that can fully destroy their state.
 - **Reloadable systems (future):** only modules for which the runtime can prove that no executable or data reference into the old image survives detach.
 
@@ -144,6 +144,11 @@ Therefore the initial policy should keep the process host and the code that driv
 
 The current code already provides:
 - a shared-library module entry point via `CreateModule()`;
+- `EModuleLifetimePolicy` metadata with a conservative `Unloadable` default;
+- cached policy queries through `FModuleManager::GetModuleLifetimePolicy()`;
+- runtime unload rejection for `Resident` modules;
+- reverse-order bulk unloading that retains resident modules until process termination;
+- explicit `Resident` declarations for `Core` and `Launch`;
 - `IModuleInterface` lifecycle hooks;
 - manager-owned module records and load order;
 - runtime registration through `IModuleRuntime`;
@@ -154,7 +159,7 @@ The current code already provides:
 - reverse-load-order bulk teardown.
 
 The current code does **not** yet provide:
-- enforced Resident/Unloadable/Reloadable policy metadata;
+
 - a stable, versioned C ABI;
 - a complete detach/reattach implementation;
 - proof that a module's native dependency closure can be physically unmapped;
@@ -165,10 +170,9 @@ These gaps are intentional work items, not capabilities to assume.
 
 ## 9. Implementation sequence
 
-1. Add explicit module capability metadata and enforce the conservative unload rules in the manager.
-2. Teach CMake to distinguish interface, native-link, runtime, and boot/resident dependencies; reject forbidden native edges from resident modules to replaceable modules.
-3. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
-4. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
-5. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
+1. Teach CMake to distinguish interface, native-link, runtime, and boot/resident dependencies; reject forbidden native edges from resident modules to replaceable modules.
+2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
+3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
+4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
 Until those steps are complete, ordinary unload is supported subject to the manager's checks; hot reload is not.

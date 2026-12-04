@@ -21,11 +21,14 @@ class Core_API FModuleManager
     // runtime owns this module's implementation, or when any runtime cannot capture the
     // state. The default is the ordinary, permanent unload.
     bool UnloadModule(const FString& ModuleName, EModuleTeardownMode Mode = EModuleTeardownMode::Destroy);
-    // Returns false on the first module that cannot be safely unloaded. A failed
-    // bulk unload is retryable; callers must keep global services alive until true.
+    // Unloads non-resident modules in reverse load order. Resident modules remain
+    // registered and mapped until process termination. Returns false on the first
+    // module that cannot be safely unloaded; callers must keep global services alive
+    // until true so a failed teardown can be retried.
     bool UnloadAllModules();
 
     bool IsModuleLoaded(const FString& ModuleName) const;
+    EModuleLifetimePolicy GetModuleLifetimePolicy(const FString& ModuleName) const;
 
     // True while a module must not create new runtime state: it is stopping, has failed, or
     // its library is already gone but its detached representation remains.
@@ -55,6 +58,7 @@ class Core_API FModuleManager
         void* Handle = nullptr;
         IModuleInterface* Instance = nullptr;
         EModuleState State = EModuleState::Loading;
+        EModuleLifetimePolicy LifetimePolicy = EModuleLifetimePolicy::Unknown;
 
         bool bShutdownExecuted = false;
         bool bShutdownFailed = false;
@@ -96,6 +100,7 @@ class Core_API FModuleManager
         }
     };
     
+    bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode);
     void RemoveServicedModule(const FString& ModuleName);
     bool HasServicedModules(const FString& OwnerModule,FString* OutFirstModule = nullptr) const;
     bool NotifyModuleLoaded(const FString& ModuleName);
