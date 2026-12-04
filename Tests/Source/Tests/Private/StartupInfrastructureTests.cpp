@@ -105,6 +105,11 @@ namespace StartupInfrastructureTest
     {
         TArray<FTestSaveOnlyElement> Items;
     };
+
+    struct FTestSaveOnlyMapHolder
+    {
+        TMap<int32_t, FTestSaveOnlyElement> Items;
+    };
 }
 
 void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
@@ -118,7 +123,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         const bool bParsed = FConfigFile::Parse(FString(
             "; project settings\n"
             "[Engine]\n"
-            "EngineClass = \"/Script/Game_Game.WGameEngine\"\n"
+            "EngineClass = \"/Script/Game.Game.WGameEngine\"\n"
             "\n"
             "[engine]\n"
             "ENGINECLASS=Second\n"
@@ -486,6 +491,29 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             Registry.RegisterType(HolderInfo) == ETypeRegistrationResult::Registered,
             "ArraySaveOnlyHolderRegistered",
             "The array's owner is registered."
+        );
+
+        FTypeInfo MapHolderInfo;
+        MapHolderInfo.Name = QualifiedTypeName<FTestSaveOnlyMapHolder>();
+        MapHolderInfo.OwningModule = "Tests_Tests";
+        MapHolderInfo.Kind = ETypeKind::Struct;
+        MapHolderInfo.Size = sizeof(FTestSaveOnlyMapHolder);
+        MapHolderInfo.Alignment = alignof(FTestSaveOnlyMapHolder);
+        MapHolderInfo.Operations = TTypeOperationsFor<FTestSaveOnlyMapHolder>::Make();
+        MapHolderInfo.Properties.Add(
+            MakeProperty<FTestSaveOnlyMapHolder, &FTestSaveOnlyMapHolder::Items>("Items"));
+        Verify(
+            Registry.RegisterType(MapHolderInfo) == ETypeRegistrationResult::Registered,
+            "MapSaveOnlyHolderRegistered",
+            "The map owner with a non-default-constructible mapped value is registered."
+        );
+
+        const FTypeInfo* MapHolderType = Registry.FindType<FTestSaveOnlyMapHolder>();
+        const FPropertyInfo* MapItems = MapHolderType ? MapHolderType->FindProperty("Items") : nullptr;
+        Verify(
+            MapItems != nullptr && MapItems->Map.CanSave() && !MapItems->Map.CanLoad(),
+            "MapSaveOnlyCapabilities",
+            "A map whose mapped value cannot be default-constructed reports save-only capability."
         );
 
         const FTypeInfo* HolderType = Registry.FindType<FTestSaveOnlyArrayHolder>();
