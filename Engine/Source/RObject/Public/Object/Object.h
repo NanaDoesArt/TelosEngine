@@ -6,6 +6,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Templates/TypeName.h"
+#include "Archive.h"
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -57,6 +58,8 @@ public:
     // an 'inline static' member in a header is one counter PER DLL, which produces
     // colliding object IDs across modules.
     static uint64_t AllocateUniqueID();
+    
+    virtual void Serialize(FArchive& Ar);
 
 protected:
     // Protected so that game code cannot construct an RObject anywhere but through the registry.

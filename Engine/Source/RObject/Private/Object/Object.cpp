@@ -62,6 +62,10 @@ uint64_t RObject::AllocateUniqueID()
     return GNextObjectID.fetch_add(1, std::memory_order_relaxed);
 }
 
+void RObject::Serialize(FArchive& Ar)
+{
+}
+
 // Everything the registry needs to know while one class default object is being constructed
 struct FObjectRegistry::FCdoBuildContext
 {

@@ -6,6 +6,7 @@ set(LOADING_PHASE "PreDefault")
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
         Engine::Reflection
+        Engine::Serialization
 )
 
 # Modules used only inside this module's Private/ .cpp files (hidden from consumers)

@@ -13,6 +13,7 @@
 #include <string>
 
 FEngineLoop GEngineLoop;
+
 using GetBootModulesFn = const char* const* (*)(int*);
 
 int FEngineLoop::PreInit(int, char*[])
@@ -36,7 +37,7 @@ int FEngineLoop::PreInit(int, char*[])
     return 0;
 }
 
-int FEngineLoop::Init()
+int32 FEngineLoop::Init()
 {
     TELOS_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
 
@@ -62,7 +63,13 @@ int FEngineLoop::Init()
             return 2;
         }
     }
+    
+    //TODO: Properly Serialized Engine from configuration file
+    GEngine = NewObject<REngine>();
 
+    GEngine->Init(this);
+    GEngine->Start();
+    
     StartTimeSeconds = FPlatformTime::Seconds();
     LastTickTimeSeconds = 0.0;
     WorstWindowStartSeconds = StartTimeSeconds;
@@ -116,6 +123,8 @@ void FEngineLoop::Tick()
         ++FrameHistoryCount;
     }
     
+    GEngine->Tick(DeltaSeconds);
+    
     // 2. The console dashboard. TryEnable() is a no-op once it has succeeded, and stays off when
     //    stdout is redirected, so this needs no switch: the console is simply the current front-end.
     FConsoleDashboard::Get().TryEnable();
@@ -127,6 +136,7 @@ void FEngineLoop::Tick()
 
 void FEngineLoop::Exit()
 {
+    GEngine->Shutdown();
     // Hand the console back before shutdown logging starts, so those lines are plain text and
     // append below the last dashboard frame instead of being swallowed by it.
     FConsoleDashboard::Get().Disable();

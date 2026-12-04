@@ -1,15 +1,16 @@
 # Module Build Dependencies & Boot Stage
 # Loading Phases: PreDefault, Default, PostEngineInit
-set(LOADING_PHASE "PostEngineInit")
+set(LOADING_PHASE "PreDefault")
 
 set(PUBLIC_DEPENDENCY_MODULES
     # Modules exposed publicly via headers
+        Engine::Core
+        Engine::RObject
+        Engine::Surface
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
     # Hide internal engine wrapper dependencies securely
-        Engine::Core
-        Engine::RObject
 )
 
 set(THIRD_PARTY_DEPENDENCIES

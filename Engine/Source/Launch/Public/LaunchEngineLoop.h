@@ -3,19 +3,24 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <TelosEngine.h>
 
 // The engine loop. There is exactly one, and its behaviour is not configurable from the command
 // line: a shipped game receives whatever arguments the player passes, so a launch switch that
 // changed the loop would be a player-facing control surface. Configuration lives in code (see
 // TargetFrameRate) until there is a real settings system behind it.
-class FEngineLoop
+class FEngineLoop : public IEngineLoop
 {
 public:
     // argc/argv are accepted because the platform entry point hands them over, and a project will
     // eventually need them (map to open, replay file). Nothing reads them today.
     int PreInit(int argc, char* argv[]);
-    int Init();
-    void Tick();
+    
+    //IEngineLoop Interface
+    int32 Init() override;
+    void Tick() override;
+    
+    
     void Exit();
 
     bool IsExitRequested() const { return bExitRequested.load(std::memory_order_relaxed); }
@@ -26,7 +31,7 @@ public:
 
     // Frames per second the loop paces itself to; 0 means uncapped. This is engine policy, not a
     // launch option: it stays a constant until there is a settings system a project can write to.
-    static constexpr double TargetFrameRate = 0;
+    static constexpr double TargetFrameRate = 60;
 
 private:
     void UpdateDashboard();
