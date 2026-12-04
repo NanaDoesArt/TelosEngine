@@ -159,7 +159,7 @@ The current code already provides:
 - reverse-load-order bulk teardown.
 
 The current code does **not** yet provide:
-- enforced Resident/Unloadable/Reloadable policy metadata;
+
 - a stable, versioned C ABI;
 - a complete detach/reattach implementation;
 - proof that a module's native dependency closure can be physically unmapped;
