@@ -72,8 +72,9 @@ function(telos_resolve_module_lifetime_policies)
         set_property(GLOBAL PROPERTY "${MODULE}_EFFECTIVE_LIFETIME_POLICY" "${DECLARED}")
     endforeach()
 
-    # Propagate Resident through native dependencies to a fixed point. This
-    # captures the actual OS-loader pinning caused by process-resident images.
+    # Propagate Resident through all runtime dependencies to a fixed point.
+    # Runtime-only edges do not pin the OS image automatically, but a resident
+    # consumer still requires the provider to remain available until process exit.
     set(CHANGED TRUE)
     while(CHANGED)
         set(CHANGED FALSE)
@@ -89,7 +90,7 @@ function(telos_resolve_module_lifetime_policies)
                 string(REPLACE "::" "_" DEP_TARGET "Module_${DEP}")
                 if(NOT TARGET "${DEP_TARGET}")
                     message(FATAL_ERROR
-                            "[Telos] Module '${MODULE}' declares native dependency '${DEP}', "
+                            "[Telos] Module '${MODULE}' declares runtime dependency '${DEP}', "
                             "but target '${DEP_TARGET}' does not exist.")
                 endif()
                 get_property(DEP_POLICY GLOBAL PROPERTY "${DEP_TARGET}_EFFECTIVE_LIFETIME_POLICY")
