@@ -4,3 +4,8 @@ void ReleaseSharedPointerInProbeModule(TSharedPtr<FAllocatorProbeObject> Value)
 {
     Value.Reset();
 }
+
+void DestroyRawObjectInProbeModule(FAllocatorProbeObject* Value)
+{
+    delete Value;
+}
