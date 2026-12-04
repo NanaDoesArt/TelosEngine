@@ -247,6 +247,7 @@ bool FModuleManager::RegisterModularFeatureInternal(
 
     const FModuleRecord* OwnerRecord = LoadedModules.Find(OwnerModule);
     if (!OwnerRecord ||
+        !OwnerRecord->Instance ||
         (OwnerRecord->State != EModuleState::Loading &&
          OwnerRecord->State != EModuleState::Started))
     {
