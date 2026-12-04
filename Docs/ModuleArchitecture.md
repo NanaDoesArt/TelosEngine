@@ -81,7 +81,7 @@ This is still not proof of hot reload. Native module dependencies still pin thei
 
 ## 4. Module entry point and ABI boundary
 
-Modules now export `TelosGetModuleApi(uint32_t RequestedAbiVersion)`, which returns a pointer to a static `FModuleApiV1` table when the requested ABI version is supported. The host validates the version, structure size, module name, lifetime policy, and every required function pointer before creating the module. If the export is missing or the table cannot be trusted, the manager treats the image as resident and retains it rather than guessing that it is safe to unload.
+Modules now export `TelosGetModuleAPI(uint32_t RequestedAbiVersion)`, which returns a pointer to a static `FModuleAPIV1` table when the requested ABI version is supported. The host validates the version, structure size, module name, lifetime policy, and every required function pointer before creating the module. If the export is missing or the table cannot be trusted, the manager treats the image as resident and retains it rather than guessing that it is safe to unload.
 
 The table contains only fixed-width integers, a null-terminated module-name string, opaque instance pointers, and function pointers with an explicit platform calling convention. Lifecycle callbacks return `uint8_t` success values; exceptions are caught inside the module before returning across the boundary. The table is append-only within an ABI version. An incompatible layout or calling-contract change requires a new ABI version.
 
@@ -154,7 +154,7 @@ Therefore the initial policy should keep the process host and the code that driv
 ## 8. What is implemented today
 
 The current code already provides:
-- a versioned exported C function table via `TelosGetModuleApi()`, validated before module creation;
+- a versioned exported C function table via `TelosGetModuleAPI()`, validated before module creation;
 - a generated `Project::ModuleAPI` interface target for public headers and transitive compile usage requirements, without a native link to the module DLL;
 - optional public/private compile-only module dependency declarations that resolve to API targets and do not affect runtime boot order;
 - an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
@@ -176,7 +176,7 @@ The current code already provides:
 
 The current code does **not** yet provide:
 
-- ABI versions beyond the initial `FModuleApiV1` contract;
+- ABI versions beyond the initial `FModuleAPIV1` contract;
 - a complete detach/reattach implementation;
 - proof that a module's native dependency closure can be physically unmapped;
 - automated validation that a module has no surviving code references;
@@ -187,7 +187,7 @@ These gaps are intentional work items, not capabilities to assume.
 ## 9. Implementation sequence
 
 1. ~~Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.~~ Implemented: CMake derives effective resident lifetime from native dependencies and rejects incompatible reloadable dependencies.
-2. ~~Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.~~ Implemented: modules export a validated `FModuleApiV1` table and the host forwards through a host-owned adapter.
+2. ~~Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.~~ Implemented: modules export a validated `FModuleAPIV1` table and the host forwards through a host-owned adapter.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
