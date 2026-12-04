@@ -308,6 +308,19 @@ public:
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
 
+        // Cross-module allocation: operator new runs in Tests_Tests while operator
+        // delete runs in the separate AllocatorProbe DLL. Both must use Core's shared heap.
+        {
+            int32_t DestroyCount = 0;
+            FAllocatorProbeObject* Raw = new FAllocatorProbeObject(&DestroyCount);
+            DestroyRawObjectInProbeModule(Raw);
+            VerifyCheck(
+                DestroyCount == 1,
+                "CrossModuleRawAllocationReleased",
+                "An object allocated in Tests_Tests was deleted in AllocatorProbe exactly once."
+            );
+        }
+
         // Cross-module shared ownership: allocate the shared object in Tests_Tests,
         // transfer its handle to AllocatorProbe, and release the final reference there.
         {
