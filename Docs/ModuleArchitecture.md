@@ -16,7 +16,7 @@ A successful unload must therefore mean all three lifetimes have reached a safe 
 
 ## 2. Module capability policy
 
-The intended policy has three levels. These are now represented by `EModuleLifetimePolicy` and queried once from each module instance after `CreateModule()`. The manager caches the result in its module record.
+The intended policy has three levels. These are represented by `EModuleLifetimePolicy`. The author-declared policy lives in each module's `Build.cmake`; ordinary modules default to `Unloadable`. CMake resolves native dependency constraints after all targets are configured and generates the effective policy into the module's `IMPLEMENT_MODULE` wrapper. The manager queries that value once after `CreateModule()` and caches it.
 
 | Policy | Ordinary unload | Replace binary in-process | Meaning |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ The intended policy has three levels. These are now represented by `EModuleLifet
 
 `Reloadable` is a stronger promise than `Unloadable`. A module must not be called reloadable merely because its DLL can be opened and closed.
 
-`IModuleInterface::GetLifetimePolicy()` defaults to `Unloadable`, so existing modules remain unloadable unless they explicitly opt into `Resident` or `Reloadable`. `Core` and `Launch` currently declare themselves `Resident`. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
+The module template defaults `MODULE_LIFETIME_POLICY` to `Unloadable`, so ordinary modules require no extra configuration. `Core` and `Launch` declare themselves `Resident`. The generated wrapper reports the CMake-resolved effective policy; module authors do not override `GetLifetimePolicy()` themselves. The manager rejects direct runtime unload of resident modules. `UnloadAllModules()` unloads non-resident modules in reverse load order but deliberately retains resident module records and native handles until process termination. `SupportsDetach()` remains a separate opt-in preflight, not proof that reattachment works: `UnloadModule(..., Detach)` still refuses to proceed because the reattachment lifecycle is not implemented.
 
 ### Suggested initial classification
 
@@ -43,14 +43,9 @@ TelosEngine currently builds modules as shared libraries. The generated module C
 
 That creates a **native dependency edge**. It is not the same thing as a dependency recorded in `FModuleManager`'s load order. A shared library can be kept mapped by the platform loader while another loaded library depends on it, even if the manager releases its own handle.
 
-For a genuinely replaceable module:
+Native dependency lifetime is resolved automatically. A module's native dependencies must remain mapped at least as long as the module itself. CMake propagates the longer effective lifetime from each dependent to its native dependencies, transitively. For example, because `Launch` is resident and natively links `Engine`, the effective policy of `Engine` and its native dependency closure is also resident. The declared policy remains unchanged; the generated runtime policy reflects the stricter effective lifetime. This prevents the manager from logically unloading a DLL that is still required by a resident image.
 
-- A resident module must not directly link against the replaceable module's import library/shared target.
-- The resident side should depend on a stable interface declared in resident headers.
-- The replaceable image should be opened by the module loader and queried for its exported entry point.
-- Runtime dependency ordering must be represented explicitly and unloaded in reverse order.
-- Build-time dependencies needed only for compilation must not silently become runtime import dependencies.
-
+For a genuinely replaceable module, avoid native links from resident code into replaceable code. Use a stable interface declared in resident headers, open the replaceable image through the module loader, and use API-only targets for compile-time header dependencies that do not require imported symbols.
 This is especially important for the current graph: `Launch` links to `Engine`, `Core`, `RObject`, `Diagnostics`, and `Config`; `Engine` in turn links to several engine modules. Those links are appropriate for the current shared-library build, but they mean those modules are not independent hot-reload units merely because `FModuleManager` has a handle for each one.
 
 The CMake dependency model keeps the common case deliberately simple:
@@ -170,7 +165,9 @@ The current code already provides:
 - a generated `Project::ModuleAPI` interface target for public headers and transitive compile usage requirements, without a native link to the module DLL;
 - optional public/private compile-only module dependency declarations that resolve to API targets and do not affect runtime boot order;
 - an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
-- `EModuleLifetimePolicy` metadata with a conservative `Unloadable` default;
+- `MODULE_LIFETIME_POLICY` metadata with a conservative `Unloadable` default;
+- transitive effective-lifetime promotion across native module dependencies;
+- generated wrapper policy values shared by CMake and `FModuleManager`;
 - cached policy queries through `FModuleManager::GetModuleLifetimePolicy()`;
 - runtime unload rejection for `Resident` modules;
 - reverse-order bulk unloading that retains resident modules until process termination;
@@ -196,7 +193,7 @@ These gaps are intentional work items, not capabilities to assume.
 
 ## 9. Implementation sequence
 
-1. Add reliable validation for native-link edges against module lifetime policy, without requiring duplicate dependency declarations for ordinary modules.
+1. Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.
 2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
