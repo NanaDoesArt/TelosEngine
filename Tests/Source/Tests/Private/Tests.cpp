@@ -928,6 +928,64 @@ public:
     VerifySharedFunctionRegistration();
     VerifyInterfaceLifetimeFeature(1);
 
+    // Keep handles created by the provider across attempted unloads. Strong ownership
+    // pins the managed object; weak ownership pins the EASTL control block after expiry.
+    const TArray<IInterfaceLifetimeFeature*> LifetimeFeatures =
+        Modules.GetModularFeatures<IInterfaceLifetimeFeature>();
+    TSharedPtr<int32_t> ProviderOwnedStrong =
+        LifetimeFeatures.Num() == 1
+            ? LifetimeFeatures[0]->CreateSharedValue()
+            : TSharedPtr<int32_t>();
+    TWeakPtr<int32_t> ProviderOwnedWeak(ProviderOwnedStrong);
+    TSharedPtr<int32_t> ProviderOwnedCopy;
+    ProviderOwnedCopy = ProviderOwnedStrong;
+    TSharedPtr<int32_t> ProviderOwnedMoved;
+    ProviderOwnedMoved = static_cast<TSharedPtr<int32_t>&&>(ProviderOwnedCopy);
+    TWeakPtr<int32_t> ProviderOwnedWeakCopy;
+    ProviderOwnedWeakCopy = ProviderOwnedWeak;
+    TWeakPtr<int32_t> ProviderOwnedWeakMoved;
+    ProviderOwnedWeakMoved = static_cast<TWeakPtr<int32_t>&&>(ProviderOwnedWeakCopy);
+    TSharedPtr<int32_t> ProviderOwnedPin = ProviderOwnedWeak.Pin();
+
+    VerifyCheck(
+        ProviderOwnedStrong && *ProviderOwnedStrong == 0x5A17 &&
+        ProviderOwnedCopy && *ProviderOwnedCopy == 0x5A17 &&
+        ProviderOwnedPin && *ProviderOwnedPin == 0x5A17,
+        "ProviderSharedHandleCreated",
+        "The provider creates a shared allocation that the consumer can retain and promote from weak ownership."
+    );
+    VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "StrongSharedHandleBlocksUnload",
+        "A strong shared handle prevents its originating module from unloading."
+    );
+
+    ProviderOwnedStrong.Reset();
+    VerifyCheck(
+        ProviderOwnedPin && *ProviderOwnedPin == 0x5A17,
+        "PinnedHandleRetainsObject",
+        "A promoted strong handle keeps the managed object alive after the original strong handle resets."
+    );
+    ProviderOwnedPin.Reset();
+    ProviderOwnedMoved.Reset();
+    VerifyCheck(
+        !ProviderOwnedWeak.Pin(),
+        "WeakSharedHandleExpired",
+        "The weak handle observes that the managed object has been destroyed."
+    );
+    VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "WeakSharedHandleBlocksUnload",
+        "The weak handle keeps the module mapped while EASTL's control block remains alive."
+    );
+    ProviderOwnedWeak.Reset();
+    VerifyCheck(
+        !Modules.UnloadModule(ModuleName),
+        "CopiedWeakHandleBlocksUnload",
+        "A copied weak handle independently retains the module's control block code."
+    );
+    ProviderOwnedWeakMoved.Reset();
+
     VerifyCheck(
         !Modules.UnloadModule(ModuleName),
         "InterfaceLifetimeSecondUnloadDeferred",

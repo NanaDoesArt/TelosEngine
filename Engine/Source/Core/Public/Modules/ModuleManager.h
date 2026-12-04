@@ -9,6 +9,7 @@
 #include "Containers/Array.h"
 #include <cstdint>
 #include <type_traits>
+#include <mutex>
 
 class Core_API FModuleManager
 {
@@ -46,6 +47,10 @@ class Core_API FModuleManager
     // its library is already gone but its detached representation remains.
     bool IsModuleUnloading(const FString& ModuleName) const;
     bool IsModuleDetached(const FString& ModuleName) const;
+
+    // Shared/weak handles use module leases to keep the originating image mapped
+    // until both the managed object and its control block have been destroyed.
+    int32_t GetModuleLeaseCount(const FString& ModuleName) const;
 
     // Counts modules whose library is loaded and started. Detached records are not loaded.
     int32_t GetLoadedModuleCount() const;
@@ -152,6 +157,10 @@ class Core_API FModuleManager
         }
     };
     
+    friend class FModuleLease;
+    bool AcquireModuleLease(const FString& ModuleName);
+    void ReleaseModuleLease(const FString& ModuleName);
+
     bool RegisterModularFeatureInternal(const FString& OwnerModule, const FString& FeatureName, IModularFeature* Feature);
     TArray<IModularFeature*> GetModularFeaturesByName(const FString& FeatureName) const;
     bool UnloadModuleInternal(const FString& ModuleName, EModuleTeardownMode Mode);
@@ -165,9 +174,38 @@ class Core_API FModuleManager
     bool HasRuntimeOwnedBy(const FString& ModuleName) const;
     bool HasLoadedDependents(const FString& ModuleName, FString* OutFirstDependent = nullptr) const;
 
+    struct FModuleLeaseRecord
+    {
+        int32_t Count = 0;
+        bool bAccepting = true;
+    };
+
+    mutable std::mutex ModuleLeaseMutex;
+    TMap<FString, FModuleLeaseRecord> ModuleLeaseRecords;
     TMap<FString, FModuleRecord> LoadedModules;
     TMap<FString, TArray<FString>> ModuleDependencies;
     TArray<FRuntimeRecord> Runtimes;
     TArray<FModularFeatureRecord> ModularFeatures;
     TArray<FString> LoadOrder;
+};
+// A host-side pin on the module whose code may be required by an owned object's
+// destructor or by EASTL's shared_ptr control-block finalizer.
+class Core_API FModuleLease
+{
+public:
+    FModuleLease() = default;
+    explicit FModuleLease(const FString& ModuleName);
+    FModuleLease(const FModuleLease& Other);
+    FModuleLease& operator=(const FModuleLease& Other);
+    FModuleLease(FModuleLease&& Other) noexcept;
+    FModuleLease& operator=(FModuleLease&& Other);
+    ~FModuleLease();
+
+    bool IsValid() const { return bAcquired; }
+    void Reset();
+    const FString& GetModuleName() const { return ModuleName; }
+
+private:
+    FString ModuleName;
+    bool bAcquired = false;
 };

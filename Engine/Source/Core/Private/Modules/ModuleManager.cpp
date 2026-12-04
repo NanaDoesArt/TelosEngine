@@ -3,6 +3,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Logging/Log.h"
 #include <cstring>
+#include <utility>
 
 namespace
 {
@@ -252,6 +253,110 @@ bool FModuleManager::IsModuleDetached(const FString& ModuleName) const
     const FModuleRecord* Record = LoadedModules.Find(ModuleName);
 
     return Record && Record->State == EModuleState::Detached;
+}
+
+bool FModuleManager::AcquireModuleLease(const FString& ModuleName)
+{
+    if (ModuleName.IsEmpty())
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+    FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
+    if (!Record || !Record->bAccepting)
+    {
+        return false;
+    }
+
+    ++Record->Count;
+    return true;
+}
+
+void FModuleManager::ReleaseModuleLease(const FString& ModuleName)
+{
+    if (ModuleName.IsEmpty())
+    {
+        return;
+    }
+
+    std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+    FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
+    if (!Record || Record->Count <= 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Ignored an unmatched shared-ownership lease release for '{}'.",
+            ModuleName.CStr());
+        return;
+    }
+
+    --Record->Count;
+}
+
+int32_t FModuleManager::GetModuleLeaseCount(const FString& ModuleName) const
+{
+    std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+    const FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
+    return Record ? Record->Count : 0;
+}
+
+FModuleLease::FModuleLease(const FString& InModuleName)
+    : ModuleName(InModuleName),
+      bAcquired(FModuleManager::Get().AcquireModuleLease(ModuleName))
+{
+}
+
+FModuleLease::FModuleLease(const FModuleLease& Other)
+    : ModuleName(Other.ModuleName),
+      bAcquired(Other.bAcquired &&
+          FModuleManager::Get().AcquireModuleLease(ModuleName))
+{
+}
+
+FModuleLease& FModuleLease::operator=(const FModuleLease& Other)
+{
+    if (this != &Other)
+    {
+        Reset();
+        ModuleName = Other.ModuleName;
+        bAcquired = Other.bAcquired &&
+            FModuleManager::Get().AcquireModuleLease(ModuleName);
+    }
+    return *this;
+}
+
+FModuleLease::FModuleLease(FModuleLease&& Other) noexcept
+    : ModuleName(std::move(Other.ModuleName)),
+      bAcquired(Other.bAcquired)
+{
+    Other.bAcquired = false;
+}
+
+FModuleLease& FModuleLease::operator=(FModuleLease&& Other)
+{
+    if (this != &Other)
+    {
+        Reset();
+        ModuleName = std::move(Other.ModuleName);
+        bAcquired = Other.bAcquired;
+        Other.bAcquired = false;
+    }
+    return *this;
+}
+
+FModuleLease::~FModuleLease()
+{
+    Reset();
+}
+
+void FModuleLease::Reset()
+{
+    if (bAcquired)
+    {
+        FModuleManager::Get().ReleaseModuleLease(ModuleName);
+        bAcquired = false;
+    }
+    ModuleName = FString();
 }
 
 int32_t FModuleManager::GetLoadedModuleCount() const
@@ -882,6 +987,10 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     NewRecord.State = EModuleState::Loading;
 
     LoadedModules.Add(ModuleName, NewRecord);
+    {
+        std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+        ModuleLeaseRecords.Add(ModuleName, FModuleLeaseRecord{});
+    }
 
     bool bRuntimeNotificationAttempted = false;
 
@@ -1276,7 +1385,32 @@ bool FModuleManager::UnloadModuleInternal(
         }
     }
 
-    InitialRecord->bUnloadInProgress = true;
+    // Close lease acquisition and inspect the outstanding count under the same
+    // lock. A pointer cannot appear between the count check and unload transition.
+    {
+        std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+        InitialRecord = LoadedModules.Find(ModuleName);
+        if (!InitialRecord || InitialRecord->bUnloadInProgress)
+        {
+            return false;
+        }
+
+        FModuleLeaseRecord* LeaseRecord = ModuleLeaseRecords.Find(ModuleName);
+        if (LeaseRecord && LeaseRecord->Count > 0)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ModuleManager] Cannot unload '{}': {} shared/weak ownership lease(s) remain.",
+                ModuleName.CStr(),
+                LeaseRecord->Count);
+            return false;
+        }
+
+        if (LeaseRecord)
+        {
+            LeaseRecord->bAccepting = false;
+        }
+        InitialRecord->bUnloadInProgress = true;
+    }
     FUnloadGuard UnloadGuard(*this, ModuleName);
 
     // Copy values before invoking external module code. Never keep a pointer
@@ -1470,6 +1604,10 @@ bool FModuleManager::UnloadModuleInternal(
     LoadOrder.Remove(ModuleName);
 
     FPlatformProcess::FreeDllHandle(Handle);
+    {
+        std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+        ModuleLeaseRecords.Remove(ModuleName);
+    }
     
     // The module is now completely gone. No runtime needs to retain
     // its serviced-module relationship anymore.
