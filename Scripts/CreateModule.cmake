@@ -72,6 +72,10 @@ file(WRITE "${MOD_DIR}/Build.cmake"
         "set(PUBLIC_THIRD_PARTY_DEPENDENCIES\n"
         ")\n\n"
         "set(THIRD_PARTY_DEPENDENCIES\n"
+        ")\n\n"
+        "# Optional: modules required at startup but not linked for imported symbols.\n"
+        "# These modules are included in boot order and packaged runtime closure only.\n"
+        "set(RUNTIME_ONLY_DEPENDENCY_MODULES\n"
         ")\n"
 )
 
