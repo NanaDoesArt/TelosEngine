@@ -1,14 +1,16 @@
-﻿#include "LaunchEngineLoop.h"
+#include "LaunchEngineLoop.h"
+
 #include "Core.h"
 #include "Config/ConfigFile.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 #include "Async/ThreadPool.h"
+#include "Application/Application.h"
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
 #include "Object/ObjectRegistry.h"
-#include "Application/SurfaceApplication.h"
-#include "Window/SurfaceWindow.h"
+#include "FramePacer.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -26,6 +28,8 @@ using GetBootModulesFn = const char* const* (*)(int*);
 
 namespace
 {
+    constexpr double MaxSimulationDeltaSeconds = 0.25;
+
     std::string GetArgumentValue(int argc, char* argv[], const char* Prefix)
     {
         const std::string PrefixString(Prefix ? Prefix : "");
@@ -139,18 +143,28 @@ namespace
 
 int FEngineLoop::PreInit(int argc, char* argv[])
 {
-    // A second PreInit (embedding, in-process tests) starts a fresh run, not a continuation.
+    if (State != EState::Uninitialized)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] PreInit() called when the engine loop is not uninitialized.");
+        return 1;
+    }
+
     bExitRequested.store(false, std::memory_order_relaxed);
     FrameNumber = 0;
     LastTickTimeSeconds = 0.0;
     ConfiguredEngineClass.clear();
     EngineConfigPath.clear();
+    EngineExitHandle.Reset();
     Diagnostics.reset();
+    FramePacer.reset();
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine PreInit...");
     FObjectRegistry::Get().BindGameThread();
+    bObjectRegistryBound = true;
     FPlatformTime::InitTiming();
     FThreadPool::Get().Init();
+    bThreadPoolStarted = true;
+    State = EState::PreInitialized;
 
     std::string ConfigPath;
     std::string ConfigError;
@@ -195,6 +209,12 @@ int FEngineLoop::PreInit(int argc, char* argv[])
 
 int32 FEngineLoop::Init()
 {
+    if (State != EState::PreInitialized)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Init() called before successful PreInit().");
+        return 1;
+    }
+
     TELOS_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
 
     auto GetModulesFunc = reinterpret_cast<GetBootModulesFn>(
@@ -204,7 +224,7 @@ int32 FEngineLoop::Init()
     if (!GetModulesFunc)
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootModules() not found in host executable.");
-        return 1;
+        return 2;
     }
 
     int ModuleCount = 0;
@@ -215,16 +235,12 @@ int32 FEngineLoop::Init()
         if (!FModuleManager::Get().LoadModule(Modules[Index]))
         {
             TELOS_LOG(LogCore, Error, "[Launch] Fatal: Required boot module '{}' failed to load. Aborting startup.", Modules[Index]);
-            // Return error directly; EngineMain() calls Exit() which drains FThreadPool before unloading modules
-            return 2;
+            return 3;
         }
     }
-    
-    // The configured class must be resolved after the boot modules are loaded: a class in an
-    // unloaded module does not exist yet. The config names either the canonical reflected path
-    // or the compiler-qualified C++ type name.
-    FObjectRegistry& Registry = FObjectRegistry::Get();
 
+    // Resolve configured types only after their boot modules have registered reflection metadata.
+    FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* EngineClass = nullptr;
     if (!ConfiguredEngineClass.empty())
     {
@@ -240,17 +256,15 @@ int32 FEngineLoop::Init()
                 EngineConfigPath.empty() ? "<command line>" : EngineConfigPath.c_str(),
                 REngine::StaticClassName()
             );
-            return 3;
+            return 4;
         }
     }
 
-    // Every object needs an owner. The Launch module cannot unload before the engine instance
-    // is destroyed, which is exactly the lifetime an engine root wants.
     RObject* EngineOuter = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
     if (!EngineOuter)
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: could not create the Launch module scope for GEngine.");
-        return 4;
+        return 5;
     }
 
     GEngine = EngineClass
@@ -260,57 +274,100 @@ int32 FEngineLoop::Init()
     if (!GEngine)
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: failed to construct the engine instance.");
-        return 5;
+        return 6;
     }
 
-    GEngine->Init();
+    // Subscribe before Init(): engine initialization itself is allowed to request shutdown.
     EngineExitHandle = GEngine->OnExitRequested.AddRaw(this, &FEngineLoop::RequestExit);
-    GEngine->Start();
-    
-    LastTickTimeSeconds = 0.0;
+    GEngine->Init();
+
+    if (!IsExitRequested())
+    {
+        GEngine->Start();
+    }
+
+    LastTickTimeSeconds = FPlatformTime::Seconds();
+    FramePacer = std::make_unique<FFramePacer>(TargetFrameRate);
+    FramePacer->Reset(LastTickTimeSeconds);
+
     Diagnostics = std::make_unique<FEngineDiagnostics>();
-    Diagnostics->BeginSession(FPlatformTime::Seconds());
+    Diagnostics->BeginSession(LastTickTimeSeconds);
+
+    State = EState::Initialized;
 
     const std::string CapText = TargetFrameRate > 0.0
         ? std::format("{:.0f} FPS", TargetFrameRate)
         : std::string("uncapped");
-
-    TELOS_LOG(LogCore, Info, "[Launch] Main loop started: {}. Press Ctrl+C to stop.", CapText);
+    TELOS_LOG(LogCore, Info, "[Launch] Main loop initialized: {}. Press Ctrl+C to stop.", CapText);
 
     return 0;
 }
 
-void FEngineLoop::Tick()
+void FEngineLoop::Run()
 {
-    const double FrameStart = FPlatformTime::Seconds();
-
-    double DeltaSeconds = 0.0;
-    if (LastTickTimeSeconds > 0.0)
+    if (State != EState::Initialized)
     {
-        DeltaSeconds = FrameStart - LastTickTimeSeconds;
+        return;
     }
-    LastTickTimeSeconds = FrameStart;
 
-    const double RawDeltaSeconds = DeltaSeconds;
-    // A debugger break or stalled disk must not become one enormous simulation step. Keep the
-    // raw elapsed time for diagnostics so the hitch remains visible in the frame trace.
-    constexpr double MaxSimulationDeltaSeconds = 0.25;
-    const double SimulationDeltaSeconds = std::min(DeltaSeconds, MaxSimulationDeltaSeconds);
+    while (!IsExitRequested() && GEngine)
+    {
+        TickFrame();
+    }
+}
 
-    ++FrameNumber;
-    GEngine->Tick(static_cast<float>(SimulationDeltaSeconds));
+void FEngineLoop::TickFrame()
+{
+    if (State != EState::Initialized || IsExitRequested() || !GEngine)
+    {
+        return;
+    }
+
+    const double FrameStartSeconds = FPlatformTime::Seconds();
+    ProcessApplicationEvents();
+    if (IsExitRequested())
+    {
+        return;
+    }
+
+    FFrameTime FrameTime;
+    FrameTime.FrameNumber = ++FrameNumber;
+    FrameTime.RealTimeSeconds = FrameStartSeconds;
+    FrameTime.RealDeltaSeconds = std::max(0.0, FrameStartSeconds - LastTickTimeSeconds);
+    FrameTime.DeltaSeconds = std::min(FrameTime.RealDeltaSeconds, MaxSimulationDeltaSeconds);
+    LastTickTimeSeconds = FrameStartSeconds;
+
+    GEngine->Tick(FrameTime);
 
     if (Diagnostics)
     {
-        Diagnostics->Tick(FrameNumber, RawDeltaSeconds, FrameStart);
+        Diagnostics->Tick(FrameTime.FrameNumber, FrameTime.RealDeltaSeconds, FrameTime.RealTimeSeconds);
     }
 
-    // 3. Frame cap. Sleeping here keeps the CPU idle instead of spinning a full core.
-    ThrottleFrame(FrameStart);
+    if (FramePacer)
+    {
+        FramePacer->Pace(FrameStartSeconds);
+    }
 }
 
-void FEngineLoop::Exit()
+void FEngineLoop::ProcessApplicationEvents()
 {
+    FApplication& Application = FApplication::Get();
+    Application.PumpEvents();
+
+    if (Application.IsExitRequested())
+    {
+        RequestExit();
+    }
+}
+
+void FEngineLoop::Shutdown()
+{
+    if (State == EState::Shutdown)
+    {
+        return;
+    }
+
     if (GEngine)
     {
         GEngine->Shutdown();
@@ -320,48 +377,37 @@ void FEngineLoop::Exit()
         }
 
         // Destroy the engine root before modules unload. A configured engine subclass lives in
-        // a later-booting module, so leaving the instance in the Launch module's scope would
-        // pin that module's classes and keep its DLL alive during teardown.
+        // a boot module, so its destructor and reflected metadata must remain loaded until here.
         Destroy(GEngine);
         GEngine = nullptr;
     }
+    EngineExitHandle.Reset();
 
-    // Hand the console back before shutdown logging starts, so those lines are plain text and
-    // append below the last dashboard frame instead of being swallowed by it.
     if (Diagnostics)
     {
         Diagnostics->Shutdown();
         Diagnostics.reset();
     }
 
-    TELOS_LOG(LogCore, Info, "[Launch] Engine Exit: Draining async tasks & unloading modules...");
+    FramePacer.reset();
 
-    // 1. Drain worker pool first so no background task runs while module DLLs unload
-    FThreadPool::Get().Shutdown();
+    if (bThreadPoolStarted)
+    {
+        FThreadPool::Get().Shutdown();
+        bThreadPoolStarted = false;
+    }
 
-    // 2. Unload all modules in reverse boot order (safe on partial startup or repeated calls)
+    // Unload is safe even when startup failed partway through the boot-module list.
     FModuleManager::Get().UnloadAllModules();
 
-    // 3. Audit survivors and destroy class default objects. Must run after every module is gone:
-    //    the deleters live in those DLLs.
-    FObjectRegistry::Get().Shutdown();
+    if (bObjectRegistryBound)
+    {
+        FObjectRegistry::Get().Shutdown();
+        bObjectRegistryBound = false;
+    }
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine stopped after {} frame(s).", FrameNumber);
-
-    // Last: flushes the log file and drops the logger. Nothing may log after this point.
     FLog::Shutdown();
-}
-
-void FEngineLoop::ThrottleFrame(double FrameStartSeconds)
-{
-    if (TargetFrameSeconds <= 0.0)
-    {
-        return;
-    }
-
-    const double Remaining = TargetFrameSeconds - (FPlatformTime::Seconds() - FrameStartSeconds);
-    if (Remaining > 0.0)
-    {
-        FPlatformProcess::SleepSeconds(Remaining);
-    }
+    bLoggerShutdown = true;
+    State = EState::Shutdown;
 }
