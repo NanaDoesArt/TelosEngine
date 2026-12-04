@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/String.h"
+#include <cstring>
 
 // Internal module initialization callbacks. Modules register narrow startup
 // functions instead of implementing a general-purpose lifecycle class.
@@ -11,32 +12,65 @@ struct FModuleStartupRegistry
 {
     using FStartupFn = bool(*)(const FString& ModuleName);
 
-    static TArray<FStartupFn>& GetEntries()
+    struct FEntry
     {
-        static TArray<FStartupFn> Entries;
+        const char* SourceFile;
+        int32_t SourceLine;
+        FStartupFn Startup;
+    };
+
+    static TArray<FEntry>& GetEntries()
+    {
+        static TArray<FEntry> Entries;
         return Entries;
     }
 
-    static bool Register(FStartupFn Startup)
+    static bool Register(const char* SourceFile, int32_t SourceLine, FStartupFn Startup)
     {
-        if (!Startup)
+        if (!SourceFile || !Startup)
         {
             return false;
         }
 
-        TArray<FStartupFn>& Entries = GetEntries();
-        if (!Entries.Contains(Startup))
+        TArray<FEntry>& Entries = GetEntries();
+        for (const FEntry& Existing : Entries)
         {
-            Entries.Add(Startup);
+            if (Existing.Startup == Startup)
+            {
+                return true;
+            }
         }
+
+        // Static initialization order across translation units is unspecified.
+        // Keep callbacks in a deterministic source-file/line order instead of
+        // making startup behavior depend on which global registrar ran first.
+        FEntry NewEntry{ SourceFile, SourceLine, Startup };
+        int32_t InsertAt = Entries.Num();
+        for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+        {
+            const int32_t FileOrder = std::strcmp(SourceFile, Entries[Index].SourceFile);
+            if (FileOrder < 0 ||
+                (FileOrder == 0 && SourceLine < Entries[Index].SourceLine))
+            {
+                InsertAt = Index;
+                break;
+            }
+        }
+
+        Entries.Add(NewEntry);
+        for (int32_t Index = Entries.Num() - 1; Index > InsertAt; --Index)
+        {
+            Entries[Index] = Entries[Index - 1];
+        }
+        Entries[InsertAt] = NewEntry;
         return true;
     }
 
     static bool RunAll(const FString& ModuleName)
     {
-        for (FStartupFn Startup : GetEntries())
+        for (const FEntry& Entry : GetEntries())
         {
-            if (!Startup || !Startup(ModuleName))
+            if (!Entry.Startup || !Entry.Startup(ModuleName))
             {
                 return false;
             }
@@ -48,9 +82,12 @@ struct FModuleStartupRegistry
 class FModuleStartupRegistrar
 {
 public:
-    explicit FModuleStartupRegistrar(FModuleStartupRegistry::FStartupFn Startup)
+    FModuleStartupRegistrar(
+        const char* SourceFile,
+        int32_t SourceLine,
+        FModuleStartupRegistry::FStartupFn Startup)
     {
-        FModuleStartupRegistry::Register(Startup);
+        FModuleStartupRegistry::Register(SourceFile, SourceLine, Startup);
     }
 };
 
@@ -61,6 +98,6 @@ public:
 #define REGISTER_MODULE_STARTUP(FunctionName) \
     namespace { \
         static FModuleStartupRegistrar TELOS_JOIN_MODULE_STARTUP(GModuleStartupRegistrar_, __LINE__)( \
-            &FunctionName \
+            __FILE__, __LINE__, &FunctionName \
         ); \
     }
