@@ -16,9 +16,9 @@ void RDefaultEngine::Start()
     REngine::Start();
 }
 
-void RDefaultEngine::Tick(float DeltaSeconds)
+void RDefaultEngine::Tick(const FFrameTime& FrameTime)
 {
-    Super::Tick(DeltaSeconds);
+    Super::Tick(FrameTime);
 }
 
 void RDefaultEngine::Serialize(FArchive& Ar)

@@ -17,7 +17,6 @@ void REngine::Shutdown()
 {
 }
 
-void REngine::Tick(float DeltaSeconds)
+void REngine::Tick(const FFrameTime& FrameTime)
 {
-
 }
