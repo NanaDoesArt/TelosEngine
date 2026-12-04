@@ -69,6 +69,10 @@ endif()
 set(LOADING_PHASE "PostEngineInit")
 set(PUBLIC_DEPENDENCY_MODULES "")
 set(PRIVATE_DEPENDENCY_MODULES "")
+# Optional compile-only dependencies. These expose another module's public headers
+# without linking its shared library or adding it to the runtime boot graph.
+set(PUBLIC_INTERFACE_DEPENDENCY_MODULES "")
+set(PRIVATE_INTERFACE_DEPENDENCY_MODULES "")
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES "")
 set(THIRD_PARTY_DEPENDENCIES "")
 set(PRECOMPILE_HEADERS "")
@@ -81,6 +85,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 set(SELF_ALIAS  "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
 list(REMOVE_ITEM PUBLIC_DEPENDENCY_MODULES  "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
 list(REMOVE_ITEM PRIVATE_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
+list(REMOVE_ITEM PUBLIC_INTERFACE_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
+list(REMOVE_ITEM PRIVATE_INTERFACE_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
 list(REMOVE_ITEM RUNTIME_ONLY_DEPENDENCY_MODULES "${SELF_ALIAS}" "${UNIQUE_TARGET_NAME}" "${MODULE_NAME}")
 
 # Register Module Metadata for Topological Boot Sorting & Phase Validation
@@ -105,6 +111,17 @@ target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
 )
 add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
 
+# Every module also publishes a header-only usage target. It carries public include paths,
+# language requirements, and transitive public API requirements, but never links the module DLL.
+set(API_TARGET "${UNIQUE_TARGET_NAME}_API")
+add_library(${API_TARGET} INTERFACE)
+add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME}API ALIAS ${API_TARGET})
+target_include_directories(${API_TARGET} INTERFACE
+        "${PUBLIC_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}/Public"
+)
+target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
+
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
         OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
         FOLDER "Modules/${PARENT_PROJECT_NAME}"
@@ -127,9 +144,24 @@ generate_export_header(${UNIQUE_TARGET_NAME}
 )
 
 target_include_directories(${UNIQUE_TARGET_NAME}
-        PUBLIC  "${PUBLIC_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/Public"
         PRIVATE "${PRIVATE_DIR}"
 )
+# Propagate this module's own public API to consumers without making them link it.
+target_link_libraries(${UNIQUE_TARGET_NAME} PUBLIC ${API_TARGET})
+
+# A normal public module dependency remains a native link dependency, but its API usage
+# requirements are also carried by this module's API target for compile-only consumers.
+foreach(DEP IN LISTS PUBLIC_DEPENDENCY_MODULES PUBLIC_INTERFACE_DEPENDENCY_MODULES)
+    target_link_libraries(${API_TARGET} INTERFACE "${DEP}API")
+endforeach()
+# Third-party requirements used by public headers belong to the API target as well.
+if(PUBLIC_THIRD_PARTY_DEPENDENCIES)
+    target_link_libraries(${API_TARGET} INTERFACE ${PUBLIC_THIRD_PARTY_DEPENDENCIES})
+endif()
+# Private compile-only dependencies are visible only while building this module.
+foreach(DEP IN LISTS PRIVATE_INTERFACE_DEPENDENCY_MODULES)
+    target_link_libraries(${UNIQUE_TARGET_NAME} PRIVATE "${DEP}API")
+endforeach()
 
 # GCC does not keep '#pragma once' state across a precompiled header: a header that went in through
 # the PCH is defined a second time when a .cpp includes it again ("multiple definition of ...").

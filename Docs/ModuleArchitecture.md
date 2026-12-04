@@ -66,7 +66,23 @@ The CMake dependency model keeps the common case deliberately simple:
 
 This is additive: existing module `Build.cmake` files need no edits. The module-creation script emits the optional list empty by default, so a new module still builds with zero additional dependency configuration. The boot graph validates names, detects cycles, checks loading phases, and includes runtime-only dependencies in the staged package closure.
 
-This is an initial separation, not proof of hot reload. Native module dependencies still pin their dependency images according to the platform loader. We have not yet split compile-only interface dependencies from native symbol imports, nor have we made CMake infer a module's C++ lifetime policy. Those require a sound API/export strategy; silently replacing a native link with an ordering edge would break code that imports symbols.
+Each module now also generates a `Project::ModuleAPI` CMake interface target alongside its normal `Project::Module` shared-library target. The API target carries the module's public include directories, C++20 requirement, public third-party usage requirements, and transitive public module API requirements. It does not link the module's shared library.
+
+For the uncommon compile-only case, module authors can use:
+
+```cmake
+set(PUBLIC_INTERFACE_DEPENDENCY_MODULES
+    Engine::Core
+)
+
+set(PRIVATE_INTERFACE_DEPENDENCY_MODULES
+    Engine::Diagnostics
+)
+```
+
+The public list is re-exported through this module's own `Project::ModuleAPI` target; the private list is visible only while compiling this module. Both resolve to the dependency's generated `Project::ModuleAPI` target and do not add runtime boot edges. If code calls symbols implemented by the dependency DLL, use the existing `PUBLIC_DEPENDENCY_MODULES` or `PRIVATE_DEPENDENCY_MODULES` instead. Those retain their existing native-link and runtime-ordering behavior. Existing public/private native dependencies also propagate their API requirements automatically.
+
+This is still not proof of hot reload. Native module dependencies still pin their dependency images according to the platform loader. The new interface targets provide a way to avoid a native edge when a consumer genuinely needs only headers; they do not infer whether source code imports symbols, nor do they make CMake infer a module's C++ lifetime policy.
 
 ## 4. Module entry point and ABI boundary
 
@@ -151,6 +167,8 @@ Therefore the initial policy should keep the process host and the code that driv
 
 The current code already provides:
 - a shared-library module entry point via `CreateModule()`;
+- a generated `Project::ModuleAPI` interface target for public headers and transitive compile usage requirements, without a native link to the module DLL;
+- optional public/private compile-only module dependency declarations that resolve to API targets and do not affect runtime boot order;
 - an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
 - `EModuleLifetimePolicy` metadata with a conservative `Unloadable` default;
 - cached policy queries through `FModuleManager::GetModuleLifetimePolicy()`;
@@ -178,7 +196,7 @@ These gaps are intentional work items, not capabilities to assume.
 
 ## 9. Implementation sequence
 
-1. Define compile/interface-only dependencies and a reliable way to validate native-link edges against module lifetime policy, without requiring duplicate dependency declarations for ordinary modules.
+1. Add reliable validation for native-link edges against module lifetime policy, without requiring duplicate dependency declarations for ordinary modules.
 2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
