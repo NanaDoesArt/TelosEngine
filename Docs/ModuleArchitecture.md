@@ -187,7 +187,7 @@ These gaps are intentional work items, not capabilities to assume.
 ## 9. Implementation sequence
 
 1. ~~Define and validate effective module lifetime from native-link edges, without requiring duplicate dependency declarations for ordinary modules.~~ Implemented: CMake derives effective resident lifetime from native dependencies and rejects incompatible reloadable dependencies.
-2. Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.
+2. ~~Define the versioned exported API table while retaining `IModuleInterface` as the internal C++ authoring interface.~~ Implemented: modules export a validated `FModuleApiV1` table and the host forwards through a host-owned adapter.
 3. Add lifecycle tests for dependency order, runtime ownership, failed teardown/retry, and attempts to unload resident modules.
 4. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
