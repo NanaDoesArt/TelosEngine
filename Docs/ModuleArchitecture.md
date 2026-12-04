@@ -167,6 +167,8 @@ Therefore the initial policy should keep the process host and the code that driv
 
 The current code already provides:
 - a shared-library module entry point via `CreateModule()`;
+- a generated `Project::ModuleAPI` interface target for public headers and transitive compile usage requirements, without a native link to the module DLL;
+- optional public/private compile-only module dependency declarations that resolve to API targets and do not affect runtime boot order;
 - an optional CMake runtime-only module dependency list that affects boot order and packaging without native linking;
 - `EModuleLifetimePolicy` metadata with a conservative `Unloadable` default;
 - cached policy queries through `FModuleManager::GetModuleLifetimePolicy()`;
