@@ -1,6 +1,7 @@
 # Telos Automated Git Ignore
 Intermediate/
 Build/
+Saved/
 .idea/
 .vs/
 cmake-build-*/

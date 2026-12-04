@@ -20,6 +20,13 @@ struct FArrayPropertyInfo
     void* (*AddDefault)(void*) = nullptr;
 
     bool IsArray() const { return ElementTypeName != nullptr; }
+
+    // Saving only needs to read the existing elements. Loading additionally replaces the
+    // destination, which requires an element type that can be default-constructed in place.
+    // Keeping the two capabilities separate lets the serializer reject a save-only array
+    // during a load instead of discovering the missing operation at run time.
+    bool CanSave() const { return IsArray() && Num && GetConst; }
+    bool CanLoad() const { return IsArray() && ElementType && Clear && AddDefault; }
 };
 
 
@@ -41,6 +48,15 @@ struct FMapPropertyInfo
     void (*DestroyKey)(void*) = nullptr;
 
     bool IsMap() const { return KeyTypeName != nullptr || ValueTypeName != nullptr; }
+
+    // Same split as arrays: a map can always be enumerated for saving, but loading also
+    // needs to clear, create keys, and insert them.
+    bool CanSave() const { return IsMap() && KeyType && ValueType && Num && ForEach; }
+    bool CanLoad() const
+    {
+        return IsMap() && KeyType && ValueType && Clear && Contains &&
+               FindOrAdd && CreateKey && DestroyKey;
+    }
 };
 
 namespace PropertyAccessorDetail
@@ -243,8 +259,9 @@ struct FPropertyInfo
     // Instance -> the referenced object, or null when the member is null. Present exactly
     // when Reference != None; the registry refuses a descriptor where the two disagree, so
     // a consumer can trust the flag and never has to inspect the member type to find out
-    // whether a pointer is an engine reference. The result is an opaque object pointer;
-    // ReflectionVisitation casts it to RObject* because EngineObject is its defined meaning.
+    // whether a pointer is an engine reference. The result is an opaque object pointer.
+    // ReflectionVisitation reports it as void*; the object runtime's typed wrapper in
+    // Object/ObjectVisitation.h is what gives EngineObject its RObject* meaning.
     void* (*ResolveReference)(const void* Instance) = nullptr;
 
     bool IsReadOnly() const
@@ -266,6 +283,20 @@ namespace PropertyAccessorDetail
     {
         using TDeclaringClassType = TDeclaringClass;
         using TMemberType = TMember;
+    };
+
+    // Turns the pointer stored in an engine-reference member into the object runtime's
+    // canonical handle. The generic reflection layer cannot name RObject, so the primary
+    // template keeps the stored pointer unchanged. RObject's public header specializes it
+    // for pointers to RObject descendants, where the implicit upcast performs the
+    // multiple-inheritance adjustment at compile time.
+    template <typename TPointer, typename = void>
+    struct TEngineReferencePointer
+    {
+        static void* ToObject(TPointer Pointer)
+        {
+            return const_cast<void*>(static_cast<const void*>(Pointer));
+        }
     };
 }
 
@@ -335,9 +366,12 @@ struct TMemberProperty
     
     // Instance -> the pointer held by the member, or null. Only instantiated for properties
     // marked EPropertyReference::EngineObject; reads the member through its real type, so
-    // the pointer does not have to sit at any particular offset inside the member.
+    // the pointer does not have to sit at any particular offset inside the member. The
+    // result is the object runtime's canonical handle, not the member's raw address: the
+    // TEngineReferencePointer hook adjusts a pointer-to-derived to the RObject subobject.
     static void* ResolveReferenceValue(const void* Instance)
     {
-        return *static_cast<TMemberType const*>(GetConst(Instance));
+        return PropertyAccessorDetail::TEngineReferencePointer<TMemberType>::ToObject(
+            *static_cast<TMemberType const*>(GetConst(Instance)));
     }
 };

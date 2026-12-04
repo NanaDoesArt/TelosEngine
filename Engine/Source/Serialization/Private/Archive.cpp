@@ -28,8 +28,9 @@ void FArchive::SerializeString(FString& Value)
 
         if (!IsError())
         {
-            Buffer[ByteCount] = '\0';
-            Value = FString(Buffer.data());
+            // Preserve embedded null bytes: the length prefix is authoritative, not the first
+            // terminator. Constructing from Buffer.data() alone would silently truncate.
+            Value = FString(Buffer.data(), static_cast<std::size_t>(ByteCount));
         }
         return;
     }

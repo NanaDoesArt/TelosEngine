@@ -11,6 +11,7 @@
 #include "ReflectionTests.h"
 #include "FunctionReflectionTests.h"
 #include "FunctionReflectionShared.h"
+#include "StartupInfrastructureTests.h"
 #include "ReflectionRegistry.h"
 #include "Serialization.h"
 
@@ -249,6 +250,35 @@ public:
                     "SerializationRoundTrip",
                     "Signed and unsigned integers, floating point, bool, and FString round-trip."
                 );
+            }
+
+            // A length-prefixed string is not a C string: embedded null bytes are payload.
+            {
+                const char Embedded[] = { 'A', '\0', 'B' };
+                FString SourceWithNull(Embedded, 3);
+                TArray<uint8_t> StringBytes;
+                {
+                    FMemoryWriter StringWriter(StringBytes);
+                    StringWriter << SourceWithNull;
+                    VerifyCheck(
+                        !StringWriter.IsError(),
+                        "SerializationEmbeddedNullWrite",
+                        "A string containing a null byte writes without an error."
+                    );
+                }
+
+                FString LoadedWithNull;
+                {
+                    FMemoryReader StringReader(StringBytes);
+                    StringReader << LoadedWithNull;
+                    VerifyCheck(
+                        !StringReader.IsError() && StringReader.IsAtEnd() &&
+                        LoadedWithNull.Len() == 3 &&
+                        LoadedWithNull == SourceWithNull,
+                        "SerializationEmbeddedNullRoundTrip",
+                        "The length prefix preserves embedded null bytes instead of truncating."
+                    );
+                }
             }
 
             TArray<uint8_t> TruncatedBytes;
@@ -825,6 +855,9 @@ public:
 
         // 15. Function reflection: description, invocation, registration, RObject classes
         RunFunctionReflectionTests(&VerifyCheck);
+
+        // 16. Startup infrastructure: INI reader, class identity, typed construction, object records
+        RunStartupInfrastructureTests(&VerifyCheck);
 
         TELOS_LOG(LogCore, Info, "[Tests] All in-module assertions PASSED!");
         return true;

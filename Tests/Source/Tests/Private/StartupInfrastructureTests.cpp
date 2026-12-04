@@ -1,0 +1,507 @@
+#include "StartupInfrastructureTests.h"
+
+#include "Config/ConfigFile.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
+#include "Object/Object.h"
+#include "Object/ObjectSerialization.h"
+#include "ReflectionRegistry.h"
+#include "Serialization.h"
+#include "TypeRegistration.h"
+
+#include <cstdint>
+
+namespace StartupInfrastructureTest
+{
+    // A minimal two-level engine hierarchy. The base/derived split proves that the record's
+    // class path reconstructs the concrete class, while the payload carries both levels.
+    class FTestEngineBase : public RObject
+    {
+        RCLASS(FTestEngineBase)
+    public:
+        FTestEngineBase() = default;
+
+        int32_t BaseValue = 7;
+
+        void Serialize(FArchive& Ar) override
+        {
+            Super::Serialize(Ar);
+            Ar << BaseValue;
+        }
+    };
+
+    class FTestEngineSubclass : public FTestEngineBase
+    {
+        RCLASS(FTestEngineSubclass)
+    public:
+        FTestEngineSubclass() = default;
+
+        int32_t DerivedValue = 11;
+        float Ratio = 1.5f;
+
+        void Serialize(FArchive& Ar) override
+        {
+            Super::Serialize(Ar);
+            Ar << DerivedValue;
+            Ar << Ratio;
+        }
+    };
+
+    // Unrelated to FTestEngineBase on purpose: it exercises the required-base rejection.
+    class FTestOtherEngine : public RObject
+    {
+        RCLASS(FTestOtherEngine)
+    public:
+        FTestOtherEngine() = default;
+
+        int32_t Value = 3;
+
+        void Serialize(FArchive& Ar) override
+        {
+            Super::Serialize(Ar);
+            Ar << Value;
+        }
+    };
+
+    // RObject deliberately is not the first base. A pointer converted to RObject* then points
+    // into the middle of the complete object, which is exactly the case the complete-object
+    // convention exists for.
+    class FTestOffsetFirstBase
+    {
+    public:
+        virtual ~FTestOffsetFirstBase() = default;
+        virtual int32_t OffsetTag() const { return 1; }
+    };
+
+    class FTestOffsetEngine : public FTestOffsetFirstBase, public RObject
+    {
+        RCLASS(FTestOffsetEngine)
+    public:
+        FTestOffsetEngine() = default;
+        int32_t OffsetTag() const override { return 2; }
+    };
+
+    struct FTestReferenceHolder
+    {
+        FTestOffsetEngine* Engine = nullptr;
+    };
+
+    // No default constructor: registration can describe how to read and clear the array, but
+    // it cannot provide AddDefault, so the array is save-only.
+    struct FTestSaveOnlyElement
+    {
+        explicit FTestSaveOnlyElement(int32_t InValue) : Value(InValue) {}
+        FTestSaveOnlyElement() = delete;
+
+        int32_t Value = 0;
+    };
+
+    struct FTestSaveOnlyArrayHolder
+    {
+        TArray<FTestSaveOnlyElement> Items;
+    };
+}
+
+void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
+{
+    using namespace StartupInfrastructureTest;
+
+    // 1. INI reader: sections, comments, whitespace, quotes, duplicates, and malformed input.
+    {
+        FConfigFile Config;
+        FString Error;
+        const bool bParsed = FConfigFile::Parse(FString(
+            "; project settings\n"
+            "[Engine]\n"
+            "EngineClass = \"/Script/Game_Game.WGameEngine\"\n"
+            "\n"
+            "[engine]\n"
+            "ENGINECLASS=Second\n"
+            "\n"
+            "[Other]\n"
+            "Key = Value With Spaces\n"
+            "# trailing comment\n"), Config, &Error);
+
+        Verify(
+            bParsed && Error.IsEmpty(),
+            "ConfigParse",
+            "INI text with sections, comments, whitespace, and a quoted value parses."
+        );
+        Verify(
+            Config.GetValue("Engine", "EngineClass") == "Second",
+            "ConfigCaseAndDuplicates",
+            "Section and key lookup is case-insensitive and a later duplicate replaces the earlier value."
+        );
+        Verify(
+            Config.GetValue("Other", "Key") == "Value With Spaces",
+            "ConfigValueText",
+            "Surrounding whitespace is trimmed and interior spaces are preserved."
+        );
+        Verify(
+            Config.GetValue("Missing", "Key", "Default") == "Default",
+            "ConfigDefault",
+            "An absent section/key pair returns the supplied default."
+        );
+    }
+
+    {
+        FConfigFile Config;
+        FString Error;
+        const bool bParsed = FConfigFile::Parse(FString("[Broken\nKey=Value\n"), Config, &Error);
+        Verify(
+            !bParsed && !Error.IsEmpty(),
+            "ConfigMalformedRejected",
+            "A malformed section header is rejected with a diagnostic."
+        );
+    }
+
+    // 2. Class identity resolution by canonical path and by qualified name.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        const FClassInfo* Base = Registry.FindClass(FTestEngineBase::StaticClassName());
+        const FClassInfo* Derived = Registry.FindClass(FTestEngineSubclass::StaticClassName());
+        const FClassInfo* Other = Registry.FindClass(FTestOtherEngine::StaticClassName());
+
+        Verify(
+            Base != nullptr && Derived != nullptr && Other != nullptr && Derived->SuperClass == Base,
+            "StartupClassesRegistered",
+            "The test engine hierarchy is registered and linked through FClassInfo::SuperClass."
+        );
+        Verify(
+            Derived != nullptr && Registry.ResolveClass(Derived->GetPath()) == Derived,
+            "ResolveClassByPath",
+            "The canonical reflected path resolves to its class."
+        );
+        Verify(
+            Derived != nullptr && Registry.ResolveClass(Derived->GetName()) == Derived,
+            "ResolveClassByName",
+            "The compiler-qualified C++ name resolves to its class."
+        );
+        Verify(
+            Base != nullptr && Derived != nullptr &&
+            Registry.ResolveClass<FTestEngineBase>(Derived->GetPath()) == Derived,
+            "ResolveClassTypedAcceptsSubclass",
+            "Typed resolution accepts a descendant of the requested base."
+        );
+        Verify(
+            Other != nullptr && Registry.ResolveClass<FTestEngineBase>(Other->GetPath()) == nullptr,
+            "ResolveClassTypedRejectsUnrelated",
+            "Typed resolution rejects a class unrelated to the requested base."
+        );
+        Verify(
+            Registry.ResolveClass(FString("")) == nullptr,
+            "ResolveClassEmpty",
+            "An empty identity does not resolve."
+        );
+    }
+
+    // 3. Typed construction from a class handle.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        const FClassInfo* Derived = Registry.FindClass(FTestEngineSubclass::StaticClassName());
+        const FClassInfo* Other = Registry.FindClass(FTestOtherEngine::StaticClassName());
+
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+        Verify(Outer != nullptr, "StartupOuterCreated", "The test owner was constructed.");
+
+        FTestEngineBase* AsBase = NewObject<FTestEngineBase>(Outer, Derived);
+        Verify(
+            AsBase != nullptr && AsBase->GetClass() == Derived && AsBase->IsA<FTestEngineSubclass>(),
+            "NewObjectByClass",
+            "NewObject<T>(Outer, Class) constructs the concrete class through the typed base."
+        );
+        Verify(
+            NewObject<FTestEngineBase>(Outer, Other) == nullptr,
+            "NewObjectByClassRejectsMismatch",
+            "NewObject<T>(Outer, Class) rejects a class unrelated to T."
+        );
+
+        Destroy(AsBase);
+        Destroy(Outer);
+    }
+
+    // 4. Record round-trip preserves the concrete class and both payload levels.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        const FClassInfo* Derived = Registry.FindClass(FTestEngineSubclass::StaticClassName());
+
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+        FTestEngineSubclass* Source = NewObject<FTestEngineSubclass>(Outer);
+        Source->BaseValue = 42;
+        Source->DerivedValue = 99;
+        Source->Ratio = 2.5f;
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            const bool bSaved = SaveObject(Writer, Source);
+            Verify(
+                bSaved && !Writer.IsError() && Writer.GetPosition() == Bytes.Num(),
+                "ObjectSave",
+                "SaveObject wrote a complete record."
+            );
+        }
+
+        FTestEngineBase* Loaded = nullptr;
+        {
+            FMemoryReader Reader(Bytes);
+            const bool bLoaded = LoadObject<FTestEngineBase>(Reader, Loaded, Outer);
+            FTestEngineSubclass* Concrete = Loaded ? static_cast<FTestEngineSubclass*>(Loaded) : nullptr;
+
+            Verify(
+                bLoaded && Loaded != nullptr,
+                "ObjectLoad",
+                "LoadObject constructed the recorded class."
+            );
+            Verify(
+                Loaded != nullptr && Loaded->GetClass() == Derived &&
+                Concrete != nullptr &&
+                Concrete->BaseValue == 42 &&
+                Concrete->DerivedValue == 99 &&
+                Concrete->Ratio == 2.5f,
+                "ObjectRoundTrip",
+                "The concrete class and both base and derived payload fields round-trip."
+            );
+            Verify(
+                Reader.IsAtEnd(),
+                "ObjectRecordConsumed",
+                "Loading consumed the whole record."
+            );
+        }
+
+        Destroy(Loaded);
+        Destroy(Source);
+        Destroy(Outer);
+    }
+
+    // 5. An unknown class path fails without constructing anything.
+    {
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            uint32_t Tag = ObjectRecordTag;
+            uint32_t Version = ObjectRecordVersion;
+            FString UnknownPath("/Script/NoSuchModule.NoSuchClass");
+            Writer << Tag;
+            Writer << Version;
+            Writer << UnknownPath;
+        }
+
+        FTestEngineBase* Loaded = nullptr;
+        FMemoryReader Reader(Bytes);
+        const bool bLoaded = LoadObject<FTestEngineBase>(Reader, Loaded, Outer);
+        Verify(
+            !bLoaded && Loaded == nullptr && Reader.IsError(),
+            "ObjectUnknownClassRejected",
+            "An unknown class path fails the load and does not construct an object."
+        );
+
+        Destroy(Outer);
+    }
+
+    // 6. A class unrelated to the required base is rejected before construction.
+    {
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+        FTestOtherEngine* Other = NewObject<FTestOtherEngine>(Outer);
+        Other->Value = 5;
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            Verify(
+                SaveObject(Writer, Other) && !Writer.IsError(),
+                "ObjectSaveUnrelated",
+                "An unrelated class saves successfully."
+            );
+        }
+
+        FTestEngineBase* Loaded = nullptr;
+        FMemoryReader Reader(Bytes);
+        const bool bLoaded = LoadObject<FTestEngineBase>(Reader, Loaded, Outer);
+        Verify(
+            !bLoaded && Loaded == nullptr,
+            "ObjectBaseMismatchRejected",
+            "A class unrelated to the required base is rejected."
+        );
+
+        Destroy(Other);
+        Destroy(Outer);
+    }
+
+    // 7. The configuration-wins policy: a save naming a different class is rejected.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        const FClassInfo* Base = Registry.FindClass(FTestEngineBase::StaticClassName());
+
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+        FTestEngineSubclass* Source = NewObject<FTestEngineSubclass>(Outer);
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            Verify(
+                SaveObject(Writer, Source) && !Writer.IsError(),
+                "ObjectSaveConfiguredClass",
+                "A derived engine class saves successfully."
+            );
+        }
+
+        FTestEngineBase* Loaded = nullptr;
+        FMemoryReader Reader(Bytes);
+        const bool bLoaded = LoadObject<FTestEngineBase>(Reader, Loaded, Outer, Base);
+        Verify(
+            !bLoaded && Loaded == nullptr,
+            "ObjectExactClassMismatchRejected",
+            "A stored class that differs from the configured exact class is rejected."
+        );
+
+        Destroy(Source);
+        Destroy(Outer);
+    }
+
+    // 8. An unsupported record version is rejected instead of being guessed at.
+    {
+        FTestEngineBase* Outer = NewObject<FTestEngineBase>();
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            uint32_t Tag = ObjectRecordTag;
+            uint32_t Version = ObjectRecordVersion + 1;
+            FString ClassPath = Outer->GetClass()->GetPath();
+            Writer << Tag;
+            Writer << Version;
+            Writer << ClassPath;
+        }
+
+        FTestEngineBase* Loaded = nullptr;
+        FMemoryReader Reader(Bytes);
+        const bool bLoaded = LoadObject<FTestEngineBase>(Reader, Loaded, Outer);
+        Verify(
+            !bLoaded && Loaded == nullptr && Reader.IsError(),
+            "ObjectVersionRejected",
+            "An unsupported record version fails the load."
+        );
+
+        Destroy(Outer);
+    }
+
+    // 9. Complete-object pointer convention: reflection accessors receive the most-derived
+    //    address even when RObject is not the first base.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        Verify(
+            Registry.FindClass(FTestOffsetEngine::StaticClassName()) != nullptr,
+            "OffsetClassRegistered",
+            "The multiple-inheritance fixture is registered."
+        );
+
+        FTestOffsetEngine* Complete = NewObject<FTestOffsetEngine>();
+        RObject* AsObject = static_cast<RObject*>(Complete);
+        Verify(
+            Complete != nullptr && AsObject != nullptr &&
+            reinterpret_cast<const void*>(AsObject) != static_cast<const void*>(Complete),
+            "OffsetObjectBaseNotFirst",
+            "Converting to RObject* adjusts away from the complete-object address."
+        );
+        Verify(
+            AsObject != nullptr &&
+            AsObject->GetReflectionAddress() == static_cast<void*>(Complete),
+            "OffsetObjectReflectionAddress",
+            "GetReflectionAddress() recovers the complete-object address from the RObject base."
+        );
+
+        const FPropertyInfo Reference =
+            MakeEngineReference<FTestReferenceHolder, &FTestReferenceHolder::Engine>("Engine");
+        FTestReferenceHolder Holder;
+        Holder.Engine = Complete;
+        Verify(
+            Reference.ResolveReference != nullptr &&
+            Reference.ResolveReference(&Holder) == static_cast<void*>(AsObject),
+            "OffsetReferenceAdjustment",
+            "A reference accessor stores the canonical RObject subobject handle."
+        );
+
+        Destroy(Complete);
+    }
+
+    // 10. Arrays record save and load capabilities separately. A non-default-constructible
+    //     element can be written but not reconstructed into an empty destination.
+    {
+        FReflectionRegistry& Registry = FReflectionRegistry::Get();
+
+        FTypeInfo ElementInfo;
+        ElementInfo.Name = QualifiedTypeName<FTestSaveOnlyElement>();
+        ElementInfo.OwningModule = "Tests_Tests";
+        ElementInfo.Kind = ETypeKind::Struct;
+        ElementInfo.Size = sizeof(FTestSaveOnlyElement);
+        ElementInfo.Alignment = alignof(FTestSaveOnlyElement);
+        ElementInfo.Operations = TTypeOperationsFor<FTestSaveOnlyElement>::Make();
+        ElementInfo.Properties.Add(
+            MakeProperty<FTestSaveOnlyElement, &FTestSaveOnlyElement::Value>("Value"));
+        Verify(
+            Registry.RegisterType(ElementInfo) == ETypeRegistrationResult::Registered,
+            "ArraySaveOnlyElementRegistered",
+            "The non-default-constructible array element type is registered."
+        );
+
+        FTypeInfo HolderInfo;
+        HolderInfo.Name = QualifiedTypeName<FTestSaveOnlyArrayHolder>();
+        HolderInfo.OwningModule = "Tests_Tests";
+        HolderInfo.Kind = ETypeKind::Struct;
+        HolderInfo.Size = sizeof(FTestSaveOnlyArrayHolder);
+        HolderInfo.Alignment = alignof(FTestSaveOnlyArrayHolder);
+        HolderInfo.Operations = TTypeOperationsFor<FTestSaveOnlyArrayHolder>::Make();
+        HolderInfo.Properties.Add(
+            MakeProperty<FTestSaveOnlyArrayHolder, &FTestSaveOnlyArrayHolder::Items>("Items"));
+        Verify(
+            Registry.RegisterType(HolderInfo) == ETypeRegistrationResult::Registered,
+            "ArraySaveOnlyHolderRegistered",
+            "The array's owner is registered."
+        );
+
+        const FTypeInfo* HolderType = Registry.FindType<FTestSaveOnlyArrayHolder>();
+        const FPropertyInfo* Items = HolderType ? HolderType->FindProperty("Items") : nullptr;
+        Verify(
+            Items != nullptr && Items->Array.CanSave() && !Items->Array.CanLoad(),
+            "ArraySaveOnlyCapabilities",
+            "An array whose element has no default constructor reports save-only capability."
+        );
+
+        FTestSaveOnlyArrayHolder Source;
+        Source.Items.Add(FTestSaveOnlyElement(5));
+        Source.Items.Add(FTestSaveOnlyElement(9));
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            Verify(
+                SerializeReflected(Writer, Source) && !Writer.IsError(),
+                "ArraySaveOnlyWrites",
+                "A save-only array still serializes its existing elements."
+            );
+        }
+
+        FTestSaveOnlyArrayHolder Destination;
+        FMemoryReader Reader(Bytes);
+        Verify(
+            !SerializeReflected(Reader, Destination) &&
+            Reader.IsError() &&
+            Destination.Items.IsEmpty(),
+            "ArraySaveOnlyLoadRejected",
+            "Loading a save-only array is rejected before the destination is modified."
+        );
+    }
+
+    // 11. The container's advertised limit is part of its contract, not an aspiration.
+    {
+        Verify(
+            TArray<int32_t>::MaxSize == 2147483647 &&
+            TArray<int32_t>().IsFull() == false,
+            "ArraySizeContract",
+            "TArray exposes its int32_t element limit and reports a fresh array as not full."
+        );
+    }
+}

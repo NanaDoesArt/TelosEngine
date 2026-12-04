@@ -6,7 +6,7 @@
 #include "TypeInspection.h"
 #include "TypeRegistration.h"
 #include "Serialization.h"
-#include "Visitation.h"
+#include "Object/ObjectVisitation.h"
 
 #include <cstdint>
 
@@ -130,6 +130,42 @@ namespace ReflectionTest
         TArray<FVisitable> Children;
         TMap<int32_t, FVisitable> NamedChildren;
     };
+
+    // A map key that itself contains an engine reference. Keys are visitor-reachable state:
+    // skipping them missed references stored in structured keys.
+    struct FVisitableKey
+    {
+        FEngineObjectRef EngineRef;
+        int32_t Id = 0;
+
+        bool operator==(const FVisitableKey& Other) const
+        {
+            return Id == Other.Id;
+        }
+    };
+}
+
+namespace eastl
+{
+    template <>
+    struct hash<ReflectionTest::FVisitableKey>
+    {
+        size_t operator()(const ReflectionTest::FVisitableKey& Key) const
+        {
+            return static_cast<size_t>(static_cast<uint32_t>(Key.Id));
+        }
+    };
+}
+
+namespace ReflectionTest
+{
+    // Declared after the key's hash so instantiating TMap<FVisitableKey, ...> does not
+    // specialize eastl::hash too late.
+    struct FVisitableKeyedTree
+    {
+        TMap<FVisitableKey, FVisitable> Entries;
+    };
+
     // ==========================================================================
     // Atomic-teardown fixture: two types in one module, one of them referred to from
     // another module. A refused teardown must remove neither.
@@ -668,16 +704,20 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         FSerializableNested& FirstHistory = Source.History.Emplace();
         FirstHistory.Exposure = 0.125f;
         FirstHistory.Seed = 0x12345678u;
+        // Copy while the reference is valid: the next Emplace() may reallocate History and
+        // leave FirstHistory dangling.
+        const FSerializableNested FirstRecord = FirstHistory;
         FSerializableNested& SecondHistory = Source.History.Emplace();
         SecondHistory.Exposure = 9.5f;
         SecondHistory.Seed = 0xFEDCBA98u;
+        const FSerializableNested SecondRecord = SecondHistory;
         Source.Offsets.Add(ESignedOffset::Negative);
         Source.Offsets.Add(static_cast<ESignedOffset>(-1234));
         Source.Scores.Add(FString("combat"), 12);
         Source.Scores.Add(FString("exploration"), 37);
         Source.Scores.Add(FString("quests"), 5);
-        Source.Records.Add(7, FirstHistory);
-        Source.Records.Add(42, SecondHistory);
+        Source.Records.Add(7, FirstRecord);
+        Source.Records.Add(42, SecondRecord);
 
         TArray<uint8_t> Bytes;
         {
@@ -813,20 +853,6 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         const FString EnumDescription = ReflectionInspection::Describe(*SignedOffsetType);
         REFLECT_CHECK(EnumDescription.Contains("underlying short"));
         REFLECT_CHECK(EnumDescription.Contains("signed"));
-
-        // Engine references are intentionally not serialized as ordinary member values.
-        FVisitable VisitValue;
-        TArray<uint8_t> ReferenceBytes;
-        FMemoryWriter ReferenceWriter(ReferenceBytes);
-        REFLECT_CHECK(!SerializeReflected(ReferenceWriter, &VisitValue, *Registry.FindType<FVisitable>()));
-        REFLECT_CHECK(ReferenceWriter.IsError());
-
-        // A class-kind descriptor is never accepted by the generic value serializer.
-        FEmpty ClassValue;
-        TArray<uint8_t> ClassBytes;
-        FMemoryWriter ClassWriter(ClassBytes);
-        REFLECT_CHECK(!SerializeReflected(ClassWriter, &ClassValue, *Registry.FindType<FEmpty>()));
-        REFLECT_CHECK(ClassWriter.IsError());
     }
 
     // ---- Reference visitation --------------------------------------------------
@@ -872,10 +898,32 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         VisitableTreeInfo.Properties.Add(MakeProperty<FVisitableTree, &FVisitableTree::NamedChildren>("NamedChildren"));
         REFLECT_CHECK(Registry.RegisterType(VisitableTreeInfo) == ETypeRegistrationResult::Registered);
 
+        FTypeInfo VisitableKeyInfo;
+        VisitableKeyInfo.Name = QualifiedTypeName<FVisitableKey>();
+        VisitableKeyInfo.OwningModule = "Tests_Tests";
+        VisitableKeyInfo.Kind = ETypeKind::Struct;
+        VisitableKeyInfo.Size = sizeof(FVisitableKey);
+        VisitableKeyInfo.Alignment = alignof(FVisitableKey);
+        VisitableKeyInfo.Operations = TTypeOperationsFor<FVisitableKey>::Make();
+        VisitableKeyInfo.Properties.Add(MakeProperty<FVisitableKey, &FVisitableKey::EngineRef>("EngineRef"));
+        VisitableKeyInfo.Properties.Add(MakeProperty<FVisitableKey, &FVisitableKey::Id>("Id"));
+        REFLECT_CHECK(Registry.RegisterType(VisitableKeyInfo) == ETypeRegistrationResult::Registered);
+
+        FTypeInfo VisitableKeyedTreeInfo;
+        VisitableKeyedTreeInfo.Name = QualifiedTypeName<FVisitableKeyedTree>();
+        VisitableKeyedTreeInfo.OwningModule = "Tests_Tests";
+        VisitableKeyedTreeInfo.Kind = ETypeKind::Struct;
+        VisitableKeyedTreeInfo.Size = sizeof(FVisitableKeyedTree);
+        VisitableKeyedTreeInfo.Alignment = alignof(FVisitableKeyedTree);
+        VisitableKeyedTreeInfo.Operations = TTypeOperationsFor<FVisitableKeyedTree>::Make();
+        VisitableKeyedTreeInfo.Properties.Add(
+            MakeProperty<FVisitableKeyedTree, &FVisitableKeyedTree::Entries>("Entries"));
+        REFLECT_CHECK(Registry.RegisterType(VisitableKeyedTreeInfo) == ETypeRegistrationResult::Registered);
+
         FEngineObjectRef EngineRef;
         FVisitable Visitable;
         Visitable.EngineRef = EngineRef;
-        int32_t Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, &CountEngineReference);
+        int32_t Visited = ObjectVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, &CountEngineReference);
         REFLECT_CHECK(Visited == 1);
         REFLECT_CHECK(GVisitorCalls == 1);
         GVisitorCalls = 0;
@@ -886,13 +934,23 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         Tree.Children.Emplace();
         Tree.NamedChildren.Add(10, FVisitable{});
         Tree.NamedChildren.Add(20, FVisitable{});
-        Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitableTree>(), &Tree, &CountEngineReference);
+        Visited = ObjectVisitation::VisitEngineReferences(*Registry.FindType<FVisitableTree>(), &Tree, &CountEngineReference);
         REFLECT_CHECK(Visited == 5);
         REFLECT_CHECK(GVisitorCalls == 5);
         GVisitorCalls = 0;
 
+        // Both the structured key and the value carry a reference. Two entries therefore
+        // contribute four visits; visiting only values would report two.
+        FVisitableKeyedTree KeyedTree;
+        KeyedTree.Entries.Add(FVisitableKey{ FEngineObjectRef{}, 1 }, FVisitable{});
+        KeyedTree.Entries.Add(FVisitableKey{ FEngineObjectRef{}, 2 }, FVisitable{});
+        Visited = ObjectVisitation::VisitEngineReferences(*Registry.FindType<FVisitableKeyedTree>(), &KeyedTree, &CountEngineReference);
+        REFLECT_CHECK(Visited == 4);
+        REFLECT_CHECK(GVisitorCalls == 4);
+        GVisitorCalls = 0;
+
         // A null visitor still counts references; it just cannot observe them.
-        Visited = ReflectionVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, nullptr);
+        Visited = ObjectVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, nullptr);
         REFLECT_CHECK(Visited == 1);
     }
 
@@ -930,11 +988,30 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(EmptyText.Contains("ETypeKind::Class"));
     }
 
-    // Eleven types stay registered under Tests_Tests for the module teardown pass to
+    // Rejection checks run after the visitation fixtures and FEmpty are registered: the
+    // serializer is handed real descriptors, not null pointers.
+    {
+        // Engine references are intentionally not serialized as ordinary member values.
+        FVisitable VisitValue;
+        TArray<uint8_t> ReferenceBytes;
+        FMemoryWriter ReferenceWriter(ReferenceBytes);
+        REFLECT_CHECK(!SerializeReflected(ReferenceWriter, &VisitValue, *Registry.FindType<FVisitable>()));
+        REFLECT_CHECK(ReferenceWriter.IsError());
+
+        // A class-kind descriptor is never accepted by the generic value serializer.
+        FEmpty ClassValue;
+        TArray<uint8_t> ClassBytes;
+        FMemoryWriter ClassWriter(ClassBytes);
+        REFLECT_CHECK(!SerializeReflected(ClassWriter, &ClassValue, *Registry.FindType<FEmpty>()));
+        REFLECT_CHECK(ClassWriter.IsError());
+    }
+
+    // Thirteen types stay registered under Tests_Tests for the module teardown pass to
     // remove: FPlayerData, three enum fixtures, FSerializableNested, FSerializableRoot,
-    // FMapOnly, FEmpty, FEngineObjectRef, FVisitable and FVisitableTree.
+    // FMapOnly, FEmpty, FEngineObjectRef, FVisitable, FVisitableTree, FVisitableKey and
+    // FVisitableKeyedTree.
     REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
-    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 11);
+    REFLECT_CHECK(Registry.GetRegisteredTypeCount() == InitialTypeCount + 13);
 }
 
 #undef REFLECT_CHECK

@@ -34,6 +34,27 @@ public:
     static const char* StaticClassName() { return "RObject"; }
     virtual const char* GetClassName() const { return "RObject"; }
 
+    // ==========================================================================
+    // Complete-object pointer convention
+    //
+    // An RObject* may point at an RObject base subobject rather than at the start of the
+    // complete object: a class may list another base before RObject. The object runtime
+    // stores and compares these handles, but reflection accessors are compiled against the
+    // complete type, so they must receive the complete-object address.
+    //
+    // Every RCLASS class overrides this accessor to return static_cast<void*>(this) in its
+    // own type, which is the most-derived address. Callers that hand an object to
+    // reflection (visitation, reflected property serialization) use this address, never a
+    // raw static_cast<void*>(RObject*). References stored in reflected members follow the
+    // same rule: the property accessor yields the canonical RObject handle, and the
+    // referent's complete address is obtained here.
+    // ==========================================================================
+    virtual void* GetReflectionAddress() { return this; }
+    const void* GetReflectionAddress() const
+    {
+        return const_cast<RObject*>(this)->GetReflectionAddress();
+    }
+
     // O(1): the exact FClassInfo* is captured at construction, so this never hashes a name
     // and never calls a virtual function. Returns nullptr only for objects whose registration
     // was rejected (which is Fatal anyway).
@@ -82,6 +103,22 @@ private:
     uint64_t UniqueID = 0;
     FClassInfo* ClassInfo = nullptr;   // set by FObjectRegistry::RegisterInstance
 };
+
+namespace PropertyAccessorDetail
+{
+    // Engine references are stored as pointers to RObject or to a subclass. The canonical
+    // handle is the RObject subobject, so the implicit upcast performs any
+    // multiple-inheritance adjustment at compile time. The generic reflection layer only
+    // sees the resulting void*.
+    template <typename T>
+    struct TEngineReferencePointer<T*, std::enable_if_t<std::is_base_of_v<RObject, std::remove_cv_t<T>>>>
+    {
+        static void* ToObject(T* Pointer)
+        {
+            return Pointer ? static_cast<void*>(static_cast<RObject*>(Pointer)) : nullptr;
+        }
+    };
+}
 
 // Destroys an object and everything it owns. Refuses class default objects.
 // Inline on purpose: delete needs access to RObject's protected operator delete, so the real
@@ -219,6 +256,31 @@ T* NewObject(RObject* Outer)
     return static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Outer, RequiredClass));
 }
 
+// Typed construction from a resolved class handle. The template argument supplies the
+// compile-time base contract and the FClassInfo* supplies the concrete type, which is what a
+// configuration file or a save record names. Returns null when Class is null, no longer
+// registered, or not a descendant of T.
+template <typename T>
+T* NewObject(RObject* Outer, const FClassInfo* Class)
+{
+    static_assert(std::is_base_of_v<RObject, T>,
+        "NewObject<T>(Outer, Class) requires T to derive from RObject.");
+
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
+    return static_cast<T*>(Registry.ConstructObjectOfClass(Class, Outer, RequiredClass));
+}
+
+// LoadStaticClass() equivalent: resolves a configured identity (canonical reflected path or
+// compiler-qualified C++ name) and verifies that it derives from T. No module is loaded; the
+// class must already be registered, which for a configured engine class means its module must
+// be in the boot set.
+template <typename T>
+const FClassInfo* LoadClass(const FString& PathOrName)
+{
+    return FObjectRegistry::Get().ResolveClass<T>(PathOrName);
+}
+
 // ==============================================================================
 // TObjectRegistrar & RCLASS Macro
 // ==============================================================================
@@ -273,6 +335,7 @@ public: \
     using ThisClass = ClassName; \
     static const char* StaticClassName() { return QualifiedTypeName<ClassName>(); } \
     const char* GetClassName() const override { return QualifiedTypeName<ClassName>(); } \
+    void* GetReflectionAddress() override { return static_cast<void*>(this); } \
     friend class FObjectRegistry; \
 private: \
     inline static TObjectRegistrar<ClassName> AutoRegistrar{};

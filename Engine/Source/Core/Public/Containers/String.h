@@ -1,6 +1,7 @@
 #pragma once
 #include <EASTL/string.h>
 #include <EASTL/functional.h>
+#include <cstddef>
 #include <cstdint>
 
 class FString
@@ -8,6 +9,10 @@ class FString
 public:
     FString() = default;
     FString(const char* InStr) : Data(InStr ? InStr : "") {}
+    // Explicit length: the string may contain embedded null bytes. Serialization uses this
+    // form because a length-prefixed payload is not a C string.
+    FString(const char* InStr, std::size_t InLength)
+        : Data(InStr ? eastl::string(InStr, InLength) : eastl::string()) {}
     FString(const eastl::string& InStr) : Data(InStr) {}
 
     void Append(const FString& Other) { Data.append(Other.Data); }

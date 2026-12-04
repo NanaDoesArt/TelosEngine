@@ -671,12 +671,71 @@ RObject* FObjectRegistry::ConstructInternal(FClassInfo* Info, RObject* InOuter)
     return Instance;
 }
 
+RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObject* InOuter, const FClassInfo* RequiredBaseClass)
+{
+    CheckGameThread("ConstructObjectOfClass");
+
+    // Every object must have an owner. This is the compile-time rule (no default argument on
+    // NewObject) and this is the runtime backstop for hand-rolled calls.
+    if (!InOuter)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Refusing to construct '{}' without an outer. NewObject<T>() picks an owner from context; nothing may be created without one.",
+            Class ? Class->GetName().CStr() : "<null class>"
+        );
+        return nullptr;
+    }
+
+    if (!Class)
+    {
+        TELOS_LOG(LogCore, Error, "[ObjectRegistry] Refusing to construct a null class.");
+        return nullptr;
+    }
+
+    if (!RequiredBaseClass)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Typed construction rejected for '{}': target base class is not registered.",
+            Class->GetName().CStr()
+        );
+        return nullptr;
+    }
+
+    FClassInfo* Info = Classes.Find(Class->GetName());
+    if (Info != Class || !Info->Factory)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Refusing to construct '{}': the class handle is not the registered, constructible class.",
+            Class->GetName().CStr()
+        );
+        return nullptr;
+    }
+
+    if (!Info->IsChildOf(RequiredBaseClass))
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Type mismatch: requested '{}' is not a child of '{}'.",
+            Info->GetName().CStr(),
+            RequiredBaseClass->GetName().CStr()
+        );
+        return nullptr;
+    }
+
+    return ConstructInternal(Info, InOuter);
+}
+
 RObject* FObjectRegistry::ConstructObjectOfType(const FString& Name, RObject* InOuter, const FClassInfo* RequiredBaseClass)
 {
     CheckGameThread("ConstructObjectOfType");
 
-    // Every object must have an owner. This is the compile-time rule (no default argument on
-    // NewObject) and this is the runtime backstop for hand-rolled calls.
     if (!InOuter)
     {
         TELOS_LOG(
@@ -701,19 +760,7 @@ RObject* FObjectRegistry::ConstructObjectOfType(const FString& Name, RObject* In
         return nullptr;
     }
 
-    if (!Info->IsChildOf(RequiredBaseClass))
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] Type mismatch: requested '{}' is not a child of '{}'.",
-            Name.CStr(),
-            RequiredBaseClass->GetName().CStr()
-        );
-        return nullptr;
-    }
-
-    return ConstructInternal(Info, InOuter);
+    return ConstructObjectOfClass(Info, InOuter, RequiredBaseClass);
 }
 
 RObject* FObjectRegistry::ConstructObjectByName(const FString& Name, RObject* InOuter)
@@ -760,6 +807,24 @@ const FClassInfo* FObjectRegistry::FindClassByPath(const FString& Path) const
 
     const FTypeInfo* Type = FReflectionRegistry::Get().FindTypeByPath(Path);
     return Type ? Classes.Find(Type->Name) : nullptr;
+}
+
+const FClassInfo* FObjectRegistry::ResolveClass(const FString& PathOrName) const
+{
+    CheckGameThread("ResolveClass");
+
+    if (PathOrName.IsEmpty())
+    {
+        return nullptr;
+    }
+
+    // A canonical path is unambiguous even when a type name could also look like one, so it
+    // wins. A configured value that is not a path is normally the compiler-qualified name.
+    if (const FClassInfo* ByPath = FindClassByPath(PathOrName))
+    {
+        return ByPath;
+    }
+    return FindClass(PathOrName);
 }
 
 

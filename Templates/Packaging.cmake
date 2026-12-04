@@ -80,6 +80,18 @@ function(telos_package_project PROJ)
                 VS_DEBUGGER_WORKING_DIRECTORY "${PROJ_OUT_DIR}"
         )
 
+        # Project configuration travels with the executable. The engine loop searches
+        # <exe>/Config/Engine.ini, which is what a packaged game sees.
+        if(EXISTS "${CMAKE_SOURCE_DIR}/Config")
+            add_custom_command(TARGET ${PROJ} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_directory
+                            "${CMAKE_SOURCE_DIR}/Config"
+                            "${PROJ_OUT_DIR}/Config"
+                    COMMENT "Copying project Config/ next to ${PROJ}..."
+                    VERBATIM
+            )
+        endif()
+
     elseif(TARGET_TYPE STREQUAL "LIBRARY")
         message(STATUS "[Engine Packaging] Assembling self-contained library package target: ${PROJ}")
         add_custom_target(${PROJ})

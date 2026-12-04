@@ -1,21 +1,38 @@
 #pragma once
 #include <EASTL/vector.h>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
+#include <limits>
 
 template <typename T>
 class TArray
 {
 public:
+    // Num() is int32_t, so this is the largest representable element count. Growing past it
+    // would silently wrap the advertised size.
+    static constexpr int32_t MaxSize = std::numeric_limits<int32_t>::max();
+
     TArray() = default;
     TArray(std::initializer_list<T> InitList) : Data(InitList) {}
 
-    void Add(const T& Item) { Data.push_back(Item); }
-    void Add(T&& Item) { Data.push_back(eastl::move(Item)); }
+    void Add(const T& Item)
+    {
+        CheckCanGrow();
+        Data.push_back(Item);
+    }
+    void Add(T&& Item)
+    {
+        CheckCanGrow();
+        Data.push_back(eastl::move(Item));
+    }
 
     template <typename... Args>
     T& Emplace(Args&&... args)
     {
+        CheckCanGrow();
         return Data.emplace_back(eastl::forward<Args>(args)...);
     }
 
@@ -52,7 +69,15 @@ public:
         return eastl::find(Data.begin(), Data.end(), Item) != Data.end();
     }
 
-    void Reserve(int32_t Capacity) { Data.reserve(static_cast<size_t>(Capacity)); }
+    void Reserve(int32_t Capacity)
+    {
+        if (Capacity <= 0)
+        {
+            return;
+        }
+        Data.reserve(static_cast<size_t>(Capacity));
+    }
+
     void Empty(int32_t Slack = 0)
     {
         Data.clear();
@@ -64,6 +89,7 @@ public:
 
     int32_t Num() const { return static_cast<int32_t>(Data.size()); }
     bool IsEmpty() const { return Data.empty(); }
+    bool IsFull() const { return Data.size() >= static_cast<size_t>(MaxSize); }
     bool IsValidIndex(int32_t Index) const { return Index >= 0 && Index < Num(); }
 
     T* GetData() { return Data.data(); }
@@ -79,5 +105,18 @@ public:
     auto end() const { return Data.end(); }
 
 private:
+    void CheckCanGrow() const
+    {
+        if (!IsFull())
+        {
+            return;
+        }
+
+        // Exceeding the advertised int32_t limit is not recoverable: Num() could no longer
+        // describe the container. Fail loudly in every configuration rather than wrapping.
+        assert(false && "TArray exceeded its int32_t element limit.");
+        std::abort();
+    }
+
     eastl::vector<T> Data;
 };

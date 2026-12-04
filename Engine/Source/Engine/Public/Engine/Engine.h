@@ -20,7 +20,7 @@ public:
     Engine_API virtual void Tick(float DeltaSeconds);
     
 public:
-    class IEngineLoop* EngineLoop;
+    class IEngineLoop* EngineLoop = nullptr;
 };
 
 extern Engine_API class REngine* GEngine;

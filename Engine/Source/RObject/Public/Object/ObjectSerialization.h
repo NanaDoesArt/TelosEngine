@@ -1,0 +1,77 @@
+#pragma once
+
+#include "RObjectAPI.h"
+#include "Archive.h"
+#include "Object/Object.h"
+#include <cstdint>
+#include <type_traits>
+
+// ==============================================================================
+// RObject record envelope
+//
+// An RObject is reconstructed from its concrete class, not from the static type of the
+// pointer that happens to be serialized. The record therefore stores the class's canonical
+// reflected path in front of the payload produced by the virtual Serialize():
+//
+//     uint32_t Tag       ('TOBJ')
+//     uint32_t Version
+//     FString  ClassPath (/Script/<Module>.<Type>)
+//     payload            (the class's Serialize)
+//
+// The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
+// where a child belongs before it can create it, so LoadObject() takes the outer from the
+// caller.
+//
+// Class-identity policy:
+//   - RequiredBaseClass is a hard compatibility contract. A stored class that does not derive
+//     from it is rejected before the constructor runs.
+//   - RequiredExactClass is the configuration-wins rule. When a config file is the authority
+//     for which class boots, pass the configured class here: a save made with a different
+//     class then fails instead of silently running another subclass.
+//   - Passing only RequiredBaseClass lets the save's recorded class win among that base's
+//     descendants. Do not mix the two policies in one load path.
+// ==============================================================================
+
+// "TOBJ" in little-endian byte order.
+inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
+inline constexpr uint32_t ObjectRecordVersion = 1u;
+
+// Writes one record for Object. Returns false and marks the archive on a defect. The caller
+// is responsible for choosing the archive's outer file header/version, if any.
+RObject_API bool SaveObject(FArchive& Ar, RObject* Object);
+
+// Reads one record, resolves and constructs its class, and calls the virtual Serialize().
+// OutObject is set to null on every failure. RequiredBaseClass is checked before
+// construction; RequiredExactClass, when non-null, must name the stored class exactly.
+RObject_API bool LoadObject(
+    FArchive& Ar,
+    RObject*& OutObject,
+    RObject* Outer,
+    const FClassInfo* RequiredBaseClass = nullptr,
+    const FClassInfo* RequiredExactClass = nullptr);
+
+// Typed form: T supplies RequiredBaseClass and the returned pointer type. Pass
+// RequiredExactClass to enforce a configured class identity.
+template <typename T>
+bool LoadObject(
+    FArchive& Ar,
+    T*& OutObject,
+    RObject* Outer,
+    const FClassInfo* RequiredExactClass = nullptr)
+{
+    static_assert(std::is_base_of_v<RObject, T>,
+        "LoadObject<T>() requires T to derive from RObject.");
+
+    const FClassInfo* RequiredBaseClass =
+        FObjectRegistry::Get().FindClass(T::StaticClassName());
+
+    RObject* Loaded = nullptr;
+    if (!LoadObject(Ar, Loaded, Outer, RequiredBaseClass, RequiredExactClass))
+    {
+        OutObject = nullptr;
+        return false;
+    }
+
+    OutObject = static_cast<T*>(Loaded);
+    return true;
+}

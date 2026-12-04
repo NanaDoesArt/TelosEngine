@@ -3,12 +3,14 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <TelosEngine.h>
 
-// The engine loop. There is exactly one, and its behaviour is not configurable from the command
-// line: a shipped game receives whatever arguments the player passes, so a launch switch that
-// changed the loop would be a player-facing control surface. Configuration lives in code (see
-// TargetFrameRate) until there is a real settings system behind it.
+// The engine loop. There is exactly one, and its *loop* behaviour is not configurable at
+// runtime: a shipped game receives whatever arguments the player passes, so a launch switch
+// that changed pacing or shutdown would be a player-facing control surface. Project identity
+// (which REngine subclass boots) is read from Config/Engine.ini during PreInit; see
+// PreInit() for the search order.
 class FEngineLoop : public IEngineLoop
 {
 public:
@@ -36,6 +38,11 @@ public:
 private:
     void UpdateDashboard();
     void ThrottleFrame(double FrameStartSeconds);
+
+    // Concrete REngine subclass named by Config/Engine.ini. Empty selects plain REngine.
+    std::string ConfiguredEngineClass;
+    // Resolved config path, for diagnostics. Empty when no config file was found.
+    std::string EngineConfigPath;
 
     std::atomic<bool> bExitRequested{ false };
 

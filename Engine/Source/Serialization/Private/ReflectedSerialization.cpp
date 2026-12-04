@@ -118,9 +118,18 @@ namespace
     bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array)
     {
         if (!Value || !Array.IsArray() || !Array.ElementType ||
-            !Array.Num || !Array.GetConst || !Array.Clear ||
             Array.ElementType->Kind == ETypeKind::Class ||
             (Array.ElementType->Kind == ETypeKind::Primitive && !IsSupportedPrimitiveType(*Array.ElementType)))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        // Registration records save and load capabilities separately. A save-only array
+        // (for example, an element type that cannot be default-constructed) must not be
+        // asked to decode into an empty destination.
+        if ((Archive.IsSaving() && !Array.CanSave()) ||
+            (Archive.IsLoading() && !Array.CanLoad()))
         {
             Archive.SetError();
             return false;
@@ -216,10 +225,17 @@ namespace
     bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map)
     {
         if (!Value || !Map.IsMap() || !Map.KeyType || !Map.ValueType ||
-            !Map.Num || !Map.ForEach || !Map.Clear || !Map.Contains ||
-            !Map.FindOrAdd || !Map.CreateKey || !Map.DestroyKey ||
             !IsSupportedMapValueType(*Map.KeyType) ||
             !IsSupportedMapValueType(*Map.ValueType))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        // As with arrays, the metadata declares enumeration and mutation capabilities
+        // separately; a map that can be written cannot necessarily be reconstructed.
+        if ((Archive.IsSaving() && !Map.CanSave()) ||
+            (Archive.IsLoading() && !Map.CanLoad()))
         {
             Archive.SetError();
             return false;

@@ -1,5 +1,6 @@
 ﻿#include "LaunchEngineLoop.h"
 #include "Core.h"
+#include "Config/ConfigFile.h"
 #include "HAL/PlatformProcess.h"
 #include "Async/ThreadPool.h"
 #include "Logging/ConsoleDashboard.h"
@@ -9,14 +10,129 @@
 #include "Window/SurfaceWindow.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <string>
+#include <system_error>
 
 FEngineLoop GEngineLoop;
 
 using GetBootModulesFn = const char* const* (*)(int*);
 
-int FEngineLoop::PreInit(int, char*[])
+namespace
+{
+    std::string GetArgumentValue(int argc, char* argv[], const char* Prefix)
+    {
+        const std::string PrefixString(Prefix ? Prefix : "");
+        if (PrefixString.empty())
+        {
+            return {};
+        }
+
+        for (int Index = 1; Index < argc; ++Index)
+        {
+            if (!argv[Index])
+            {
+                continue;
+            }
+
+            const std::string Argument(argv[Index]);
+            if (Argument.size() >= PrefixString.size() &&
+                Argument.compare(0, PrefixString.size(), PrefixString) == 0)
+            {
+                return Argument.substr(PrefixString.size());
+            }
+        }
+        return {};
+    }
+
+    // Resolves Config/Engine.ini. An explicit path (argument or environment variable) must
+    // exist; the default search is allowed to find nothing, in which case the loop boots
+    // plain REngine.
+    bool ResolveEngineConfigPath(int argc, char* argv[], std::string& OutPath, std::string& OutError)
+    {
+        OutPath.clear();
+        OutError.clear();
+
+        std::string Explicit = GetArgumentValue(argc, argv, "--EngineConfig=");
+        if (Explicit.empty())
+        {
+            Explicit = GetArgumentValue(argc, argv, "-EngineConfig=");
+        }
+        if (Explicit.empty())
+        {
+            if (const char* Environment = std::getenv("TELOS_ENGINE_CONFIG"))
+            {
+                Explicit = Environment;
+            }
+        }
+
+        if (!Explicit.empty())
+        {
+            std::error_code Error;
+            const std::filesystem::path Path(Explicit);
+            if (!std::filesystem::is_regular_file(Path, Error))
+            {
+                OutError = "Engine config file not found: " + Explicit;
+                return false;
+            }
+
+            Error.clear();
+            const std::filesystem::path Absolute = std::filesystem::absolute(Path, Error);
+            OutPath = Error ? Path.string() : Absolute.string();
+            return true;
+        }
+
+        // Development layout: the working directory is the project root or a build output
+        // directory below it. Walk up a few levels so running from the IDE and running the
+        // executable directly both find the same Config/Engine.ini.
+        std::error_code Error;
+        std::filesystem::path Directory = std::filesystem::current_path(Error);
+        if (!Error)
+        {
+            for (int Depth = 0; Depth < 8 && !Directory.empty(); ++Depth)
+            {
+                const std::filesystem::path Candidate = Directory / "Config" / "Engine.ini";
+                Error.clear();
+                if (std::filesystem::is_regular_file(Candidate, Error))
+                {
+                    OutPath = Candidate.string();
+                    return true;
+                }
+
+                const std::filesystem::path Parent = Directory.parent_path();
+                if (Parent == Directory)
+                {
+                    break;
+                }
+                Directory = Parent;
+            }
+        }
+
+        // Packaged layout: Config/ is copied next to the executable by the packaging target.
+        if (argc > 0 && argv[0] && argv[0][0] != '\0')
+        {
+            Error.clear();
+            const std::filesystem::path Executable = std::filesystem::absolute(argv[0], Error);
+            if (!Error)
+            {
+                const std::filesystem::path Candidate =
+                    Executable.parent_path() / "Config" / "Engine.ini";
+                Error.clear();
+                if (std::filesystem::is_regular_file(Candidate, Error))
+                {
+                    OutPath = Candidate.string();
+                    return true;
+                }
+            }
+        }
+
+        return true;
+    }
+}
+
+int FEngineLoop::PreInit(int argc, char* argv[])
 {
     // A second PreInit (embedding, in-process tests) starts a fresh run, not a continuation.
     bExitRequested.store(false, std::memory_order_relaxed);
@@ -29,11 +145,52 @@ int FEngineLoop::PreInit(int, char*[])
     FrameHistoryCount = 0;
     FrameHistoryNext = 0;
     FrameHistoryMilliseconds.fill(0.0);
+    ConfiguredEngineClass.clear();
+    EngineConfigPath.clear();
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine PreInit...");
     FObjectRegistry::Get().BindGameThread();
     FPlatformTime::InitTiming();
     FThreadPool::Get().Init();
+
+    std::string ConfigPath;
+    std::string ConfigError;
+    if (!ResolveEngineConfigPath(argc, argv, ConfigPath, ConfigError))
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", ConfigError.c_str());
+        return 3;
+    }
+
+    if (!ConfigPath.empty())
+    {
+        FConfigFile Config;
+        FString LoadError;
+        if (!FConfigFile::LoadFromFile(FString(ConfigPath.c_str()), Config, &LoadError))
+        {
+            TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", LoadError.CStr());
+            return 4;
+        }
+
+        EngineConfigPath = ConfigPath;
+        const FString ConfiguredClass = Config.GetValue("Engine", "EngineClass");
+        if (!ConfiguredClass.IsEmpty())
+        {
+            ConfiguredEngineClass = ConfiguredClass.CStr();
+        }
+
+        TELOS_LOG(
+            LogCore,
+            Info,
+            "[Launch] Engine config '{}': EngineClass={}",
+            EngineConfigPath.c_str(),
+            ConfiguredEngineClass.empty() ? "REngine" : ConfiguredEngineClass.c_str()
+        );
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using REngine.");
+    }
+
     return 0;
 }
 
@@ -64,8 +221,48 @@ int32 FEngineLoop::Init()
         }
     }
     
-    //TODO: Properly Serialized Engine from configuration file
-    GEngine = NewObject<REngine>();
+    // The configured class must be resolved after the boot modules are loaded: a class in an
+    // unloaded module does not exist yet. The config names either the canonical reflected path
+    // or the compiler-qualified C++ type name.
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+
+    const FClassInfo* EngineClass = nullptr;
+    if (!ConfiguredEngineClass.empty())
+    {
+        EngineClass = Registry.ResolveClass<REngine>(FString(ConfiguredEngineClass.c_str()));
+        if (!EngineClass)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[Launch] Fatal: configured engine class '{}' from '{}' is not registered or does not derive from '{}'. "
+                "The class's module must be a boot module; use its canonical path or qualified C++ type name.",
+                ConfiguredEngineClass.c_str(),
+                EngineConfigPath.empty() ? "<command line>" : EngineConfigPath.c_str(),
+                REngine::StaticClassName()
+            );
+            return 3;
+        }
+    }
+
+    // Every object needs an owner. The Launch module cannot unload before the engine instance
+    // is destroyed, which is exactly the lifetime an engine root wants.
+    RObject* EngineOuter = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
+    if (!EngineOuter)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: could not create the Launch module scope for GEngine.");
+        return 4;
+    }
+
+    GEngine = EngineClass
+        ? NewObject<REngine>(EngineOuter, EngineClass)
+        : NewObject<REngine>(EngineOuter);
+
+    if (!GEngine)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: failed to construct the engine instance.");
+        return 5;
+    }
 
     GEngine->Init(this);
     GEngine->Start();
@@ -136,7 +333,17 @@ void FEngineLoop::Tick()
 
 void FEngineLoop::Exit()
 {
-    GEngine->Shutdown();
+    if (GEngine)
+    {
+        GEngine->Shutdown();
+
+        // Destroy the engine root before modules unload. A configured engine subclass lives in
+        // a later-booting module, so leaving the instance in the Launch module's scope would
+        // pin that module's classes and keep its DLL alive during teardown.
+        Destroy(GEngine);
+        GEngine = nullptr;
+    }
+
     // Hand the console back before shutdown logging starts, so those lines are plain text and
     // append below the last dashboard frame instead of being swallowed by it.
     FConsoleDashboard::Get().Disable();

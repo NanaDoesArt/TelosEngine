@@ -434,12 +434,34 @@ public:
     // owner from context, and the registry refuses construction without one.
     RObject* ConstructObjectOfType(const FString& Name, RObject* InOuter, const FClassInfo* RequiredBaseClass);
 
+    // Constructs a class that was already resolved (a config file, a save record, or a handle
+    // obtained from FindClass()/ResolveClass()). ConstructObjectOfType() is the name-based
+    // form of the same operation. The class pointer must currently belong to this registry;
+    // RequiredBaseClass is the type-erased contract checked before the constructor runs.
+    RObject* ConstructObjectOfClass(const FClassInfo* Class, RObject* InOuter, const FClassInfo* RequiredBaseClass);
+
     // Explicit unrestricted construction by class name (returns base RObject*). Also requires an outer.
     RObject* ConstructObjectByName(const FString& Name, RObject* InOuter);
 
     const RObject* GetCDO(const FString& Name) const;
     const FClassInfo* FindClass(const FString& Name) const;
     const FClassInfo* FindClassByPath(const FString& Path) const;
+
+    // Resolves a class identity: the canonical reflected path first (/Script/<Module>.<Type>),
+    // then the compiler-qualified C++ name. This is the lookup a configuration file or a save
+    // record goes through. It never loads a module: a class whose module is not loaded simply
+    // does not resolve. Returns null for an empty or unknown identity.
+    const FClassInfo* ResolveClass(const FString& PathOrName) const;
+
+    // Resolves an identity and verifies that the result derives from T. Returns null when T
+    // itself is not registered yet, the identity is unknown, or the class is unrelated to T.
+    template <typename T>
+    const FClassInfo* ResolveClass(const FString& PathOrName) const
+    {
+        const FClassInfo* Resolved = ResolveClass(PathOrName);
+        const FClassInfo* Base = FindClass(T::StaticClassName());
+        return (Resolved && Base && Resolved->IsChildOf(Base)) ? Resolved : nullptr;
+    }
 
     // True while code of this module is still in use by something the module will not clean up by itself:
     //  - ordinary instances of the module's classes, and
