@@ -963,13 +963,14 @@ public:
         TSharedRef<int32_t> MovedRef = std::move(CopiedRef);
         TSharedPtr<int32_t> RefAsShared = MovedRef;
         TWeakPtr<int32_t> RefAsWeak(MovedRef);
+        TSharedPtr<int32_t> LockedFromRef = RefAsWeak.Lock();
 
         VerifyCheck(
             *ProviderOwnedRef == 0x5A17 &&
             *CopiedRef == 0x5A17 &&
             *MovedRef == 0x5A17 &&
             *RefAsShared == 0x5A17 &&
-            RefAsWeak.Lock() && *RefAsWeak.Lock() == 0x5A17,
+            LockedFromRef && *LockedFromRef == 0x5A17,
             "SharedReferenceConversions",
             "TSharedRef remains non-null across copy/move and converts to shared and weak handles."
         );
