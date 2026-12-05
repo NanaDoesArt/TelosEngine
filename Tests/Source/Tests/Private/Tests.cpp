@@ -966,6 +966,7 @@ public:
 
         VerifyCheck(
             *ProviderOwnedRef == 0x5A17 &&
+            *CopiedRef == 0x5A17 &&
             *MovedRef == 0x5A17 &&
             *RefAsShared == 0x5A17 &&
             RefAsWeak.Lock() && *RefAsWeak.Lock() == 0x5A17,
