@@ -101,8 +101,8 @@ public:
 
     // A moved-from shared reference must remain non-null. Copying the small
     // wrapper here preserves that invariant while retaining normal ownership.
-    TSharedRef(TSharedRef&& Other) noexcept : Ptr(Other.Ptr) {}
-    TSharedRef& operator=(TSharedRef&& Other) noexcept
+    TSharedRef(TSharedRef&& Other) : Ptr(Other.Ptr) {}
+    TSharedRef& operator=(TSharedRef&& Other)
     {
         Ptr = Other.Ptr;
         return *this;
