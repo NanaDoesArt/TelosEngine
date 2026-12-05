@@ -954,6 +954,30 @@ public:
         "ProviderSharedHandleCreated",
         "The provider creates a shared allocation that the consumer can retain and promote from weak ownership."
     );
+
+    // A shared reference is a non-null contract over the same shared allocation.
+    // Its wrapper must preserve the provider lease just like TSharedPtr does.
+    {
+        TSharedRef<int32_t> ProviderOwnedRef = ProviderOwnedStrong.ToSharedRef();
+        TSharedRef<int32_t> CopiedRef = ProviderOwnedRef;
+        TSharedRef<int32_t> MovedRef = std::move(CopiedRef);
+        TSharedPtr<int32_t> RefAsShared = MovedRef;
+        TWeakPtr<int32_t> RefAsWeak(MovedRef);
+
+        VerifyCheck(
+            *ProviderOwnedRef == 0x5A17 &&
+            *MovedRef == 0x5A17 &&
+            *RefAsShared == 0x5A17 &&
+            RefAsWeak.Lock() && *RefAsWeak.Lock() == 0x5A17,
+            "SharedReferenceConversions",
+            "TSharedRef remains non-null across copy/move and converts to shared and weak handles."
+        );
+        VerifyCheck(
+            !Modules.UnloadModule(ModuleName),
+            "SharedReferenceBlocksUnload",
+            "A TSharedRef retains the originating module lease."
+        );
+    }
     VerifyCheck(
         !Modules.UnloadModule(ModuleName),
         "StrongSharedHandleBlocksUnload",
