@@ -2,9 +2,11 @@
 #include <EASTL/shared_ptr.h>
 #include <EASTL/weak_ptr.h>
 #include <EASTL/unique_ptr.h>
+#include "Modules/ModuleManager.h"
 #include <cassert>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 // Specialized by the object module for engine-managed object hierarchies. The trait is
 // consulted only at ownership-creation entry points after T is complete; destructors
@@ -25,10 +27,13 @@ class TSharedPtr
 public:
     TSharedPtr() = default;
     TSharedPtr(std::nullptr_t) : Ptr(nullptr) {}
-    explicit TSharedPtr(T* RawPtr) : Ptr(RawPtr)
+    explicit TSharedPtr(T* RawPtr) : Lease(RawPtr ? FModuleLease(FString(TELOS_CURRENT_MODULE_NAME)) : FModuleLease()), Ptr(RawPtr)
     {
         static_assert(sizeof(T) > 0, "Raw-pointer ownership requires a complete type.");
         static_assert(!TIsRObjectType<T>::value, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
+        const bool bHostOwned = FString(TELOS_CURRENT_MODULE_NAME) == FString("UnknownModule");
+        assert(!RawPtr || bHostOwned || Lease.IsValid());
+        if (RawPtr && !bHostOwned && !Lease.IsValid()) Ptr.reset();
     }
 
     // Do not put the RObject trait assertion here: a handle to a forward-declared
@@ -37,12 +42,32 @@ public:
     ~TSharedPtr() = default;
 
     TSharedPtr(const TSharedPtr&) = default;
-    TSharedPtr& operator=(const TSharedPtr&) = default;
+    TSharedPtr& operator=(const TSharedPtr& Other)
+    {
+        if (this != &Other)
+        {
+            Ptr.reset();
+            Lease.Reset();
+            Lease = Other.Lease;
+            Ptr = Other.Ptr;
+        }
+        return *this;
+    }
     TSharedPtr(TSharedPtr&&) noexcept = default;
-    TSharedPtr& operator=(TSharedPtr&&) noexcept = default;
+    TSharedPtr& operator=(TSharedPtr&& Other)
+    {
+        if (this != &Other)
+        {
+            Ptr.reset();
+            Lease.Reset();
+            Lease = std::move(Other.Lease);
+            Ptr = eastl::move(Other.Ptr);
+        }
+        return *this;
+    }
 
     template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived*, T*>>>
-    TSharedPtr(const TSharedPtr<Derived>& Other) : Ptr(Other.Ptr) {}
+    TSharedPtr(const TSharedPtr<Derived>& Other) : Lease(Other.Lease), Ptr(Other.Ptr) {}
 
     bool IsValid() const { return Ptr != nullptr; }
     explicit operator bool() const { return IsValid(); }
@@ -51,11 +76,11 @@ public:
     T* operator->() const { return Ptr.get(); }
     T& operator*() const { return *Ptr; }
 
-    void Reset() { Ptr.reset(); }
+    void Reset() { Ptr.reset(); Lease.Reset(); }
     int32_t GetSharedReferenceCount() const { return static_cast<int32_t>(Ptr.use_count()); }
 
 private:
-    explicit TSharedPtr(const eastl::shared_ptr<T>& InPtr) : Ptr(InPtr) {}
+    explicit TSharedPtr(const eastl::shared_ptr<T>& InPtr, const FModuleLease& InLease) : Lease(InLease), Ptr(InPtr) {}
 
     template <typename U>
     friend class TSharedPtr;
@@ -69,6 +94,9 @@ private:
     template <typename U, typename... Args>
     friend TSharedPtr<U> MakeShared(Args&&... args);
 
+    // Member order is intentional: Ptr is destroyed before Lease, so EASTL's
+    // virtual control-block callbacks finish while the originating module is pinned.
+    FModuleLease Lease;
     eastl::shared_ptr<T> Ptr;
 };
 
@@ -90,8 +118,8 @@ public:
     TSharedRef& operator=(const TSharedRef&) = default;
     // A shared reference remains non-null even when the source is an rvalue. Moving it
     // therefore behaves like copying the shared ownership handle.
-    TSharedRef(TSharedRef&& Other) noexcept : Ptr(Other.Ptr) {}
-    TSharedRef& operator=(TSharedRef&& Other) noexcept
+    TSharedRef(TSharedRef&& Other) : Ptr(Other.Ptr) {}
+    TSharedRef& operator=(TSharedRef&& Other)
     {
         Ptr = Other.Ptr;
         return *this;
@@ -122,7 +150,7 @@ class TWeakPtr
 {
 public:
     TWeakPtr() = default;
-    TWeakPtr(const TSharedPtr<T>& Shared) : Ptr(Shared.Ptr)
+    TWeakPtr(const TSharedPtr<T>& Shared) : Lease(Shared.Lease), Ptr(Shared.Ptr)
     {
         static_assert(sizeof(T) > 0, "Creating a weak shared pointer requires a complete type.");
         static_assert(!TIsRObjectType<T>::value, "TWeakPtr cannot reference RObject subclasses! Use TWeakObjectPtr<T> instead.");
@@ -131,15 +159,41 @@ public:
     ~TWeakPtr() = default;
 
     TWeakPtr(const TWeakPtr&) = default;
-    TWeakPtr& operator=(const TWeakPtr&) = default;
+    TWeakPtr& operator=(const TWeakPtr& Other)
+    {
+        if (this != &Other)
+        {
+            Ptr.reset();
+            Lease.Reset();
+            Lease = Other.Lease;
+            Ptr = Other.Ptr;
+        }
+        return *this;
+    }
     TWeakPtr(TWeakPtr&&) noexcept = default;
-    TWeakPtr& operator=(TWeakPtr&&) noexcept = default;
+    TWeakPtr& operator=(TWeakPtr&& Other)
+    {
+        if (this != &Other)
+        {
+            Ptr.reset();
+            Lease.Reset();
+            Lease = eastl::move(Other.Lease);
+            Ptr = eastl::move(Other.Ptr);
+        }
+        return *this;
+    }
 
-    TSharedPtr<T> Pin() const { return TSharedPtr<T>(Ptr.lock()); }
+    TSharedPtr<T> Pin() const
+    {
+        eastl::shared_ptr<T> Locked = Ptr.lock();
+        return Locked ? TSharedPtr<T>(Locked, Lease) : TSharedPtr<T>();
+    }
     bool IsValid() const { return !Ptr.expired(); }
-    void Reset() { Ptr.reset(); }
+    void Reset() { Ptr.reset(); Lease.Reset(); }
 
 private:
+    // The weak control block is released before the lease that protects its finalizer.
+    FModuleLease Lease;
     eastl::weak_ptr<T> Ptr;
 };
 
@@ -187,7 +241,18 @@ TSharedPtr<T> MakeShared(Args&&... args)
 {
     static_assert(sizeof(T) > 0, "MakeShared requires a complete type.");
     static_assert(!TIsRObjectType<T>::value, "RObject subclasses cannot use MakeShared! Use NewObject<T>(Outer) instead.");
-    return TSharedPtr<T>(eastl::make_shared<T>(eastl::forward<Args>(args)...));
+    const FString OwnerModule(TELOS_CURRENT_MODULE_NAME);
+    FModuleLease Lease(OwnerModule);
+    const bool bHostOwned = OwnerModule == FString("UnknownModule");
+    if (!bHostOwned && !Lease.IsValid())
+    {
+        assert(false && "MakeShared was called outside the owning module's leaseable lifetime.");
+        return TSharedPtr<T>();
+    }
+
+    eastl::shared_ptr<T> Shared =
+        eastl::make_shared<T>(eastl::forward<Args>(args)...);
+    return TSharedPtr<T>(Shared, Lease);
 }
 
 template <typename T, typename... Args>

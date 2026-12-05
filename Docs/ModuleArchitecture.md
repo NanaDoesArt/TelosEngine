@@ -280,3 +280,16 @@ These gaps are intentional work items, not capabilities to assume.
 5. Only then implement detach/reattach and a replace-binary workflow, with tests that prove old-image callbacks and objects cannot survive.
 
 Until those steps are complete, ordinary unload is supported subject to the manager's checks; hot reload is not.
+
+
+## Shared ownership and module code lifetime
+
+TSharedPtr and TWeakPtr carry a host-managed lease for the module that created the shared allocation. MakeShared<T>() captures TELOS_CURRENT_MODULE_NAME at the allocation call site. Copies, moves, conversions, weak handles, and weak-to-strong promotion propagate that lease.
+
+A strong handle keeps the originating module mapped while the managed object may still be destroyed. A weak handle also keeps the module mapped after the object expires, because EASTL's control block and its final deallocation path can still execute code instantiated in the originating module. The wrapper releases its lease only after resetting/destroying the underlying EASTL pointer.
+
+Before beginning shutdown, FModuleManager closes lease acquisition for the target module and checks its outstanding lease count under the same mutex. If any lease remains, unload is rejected before module shutdown starts. Once unload has begun, new shared allocations from that module are rejected. A failed teardown keeps lease acquisition closed; the module remains mapped for a later unload retry, but it is already in its stopping lifecycle. A module must release its own shared/weak handles before requesting unload; a handle that originates in the same module also pins that module. If such a handle is held in module-owned state, clear that state while the module is still running, then retry UnloadModule.
+
+The raw-pointer TSharedPtr<T>(T*) constructor assumes both the pointer and its control block belong to the calling module. Do not adopt a foreign module's raw pointer directly: the control block's virtual destruction and deallocation code would be instantiated in the adopting module. Instead, create the TSharedPtr with MakeShared<T>() inside the module that owns the concrete implementation, then transfer/copy that wrapper across the module boundary.
+
+This protection applies to the engine's TSharedPtr / TWeakPtr wrappers. Do not allow raw eastl::shared_ptr or eastl::weak_ptr ownership to escape these wrappers: those handles do not carry the module lease. eastl::enable_shared_from_this is likewise not a supported way to publish ownership across module boundaries; use a module-aware wrapper path instead.
