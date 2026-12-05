@@ -945,12 +945,12 @@ public:
     ProviderOwnedWeakCopy = ProviderOwnedWeak;
     TWeakPtr<int32_t> ProviderOwnedWeakMoved;
     ProviderOwnedWeakMoved = static_cast<TWeakPtr<int32_t>&&>(ProviderOwnedWeakCopy);
-    TSharedPtr<int32_t> ProviderOwnedPin = ProviderOwnedWeak.Pin();
+    TSharedPtr<int32_t> ProviderOwnedLocked = ProviderOwnedWeak.Lock();
 
     VerifyCheck(
         ProviderOwnedStrong && *ProviderOwnedStrong == 0x5A17 &&
         ProviderOwnedCopy && *ProviderOwnedCopy == 0x5A17 &&
-        ProviderOwnedPin && *ProviderOwnedPin == 0x5A17,
+        ProviderOwnedLocked && *ProviderOwnedLocked == 0x5A17,
         "ProviderSharedHandleCreated",
         "The provider creates a shared allocation that the consumer can retain and promote from weak ownership."
     );
@@ -962,14 +962,14 @@ public:
 
     ProviderOwnedStrong.Reset();
     VerifyCheck(
-        ProviderOwnedPin && *ProviderOwnedPin == 0x5A17,
-        "PinnedHandleRetainsObject",
+        ProviderOwnedLocked && *ProviderOwnedLocked == 0x5A17,
+        "LockedHandleRetainsObject",
         "A promoted strong handle keeps the managed object alive after the original strong handle resets."
     );
-    ProviderOwnedPin.Reset();
+    ProviderOwnedLocked.Reset();
     ProviderOwnedMoved.Reset();
     VerifyCheck(
-        !ProviderOwnedWeak.Pin(),
+        !ProviderOwnedWeak.Lock(),
         "WeakSharedHandleExpired",
         "The weak handle observes that the managed object has been destroyed."
     );

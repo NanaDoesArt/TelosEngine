@@ -19,23 +19,11 @@ template <typename T>
 class TWeakPtr;
 
 template <typename T>
-class TSharedRef;
-
-template <typename T>
 class TSharedPtr
 {
 public:
     TSharedPtr() = default;
     TSharedPtr(std::nullptr_t) : Ptr(nullptr) {}
-    explicit TSharedPtr(T* RawPtr) : Lease(RawPtr ? FModuleLease(FString(TELOS_CURRENT_MODULE_NAME)) : FModuleLease()), Ptr(RawPtr)
-    {
-        static_assert(sizeof(T) > 0, "Raw-pointer ownership requires a complete type.");
-        static_assert(!TIsRObjectType<T>::value, "TSharedPtr cannot manage RObject subclasses! Use NewObject<T>(Outer) and TWeakObjectPtr<T> instead.");
-        const bool bHostOwned = FString(TELOS_CURRENT_MODULE_NAME) == FString("UnknownModule");
-        assert(!RawPtr || bHostOwned || Lease.IsValid());
-        if (RawPtr && !bHostOwned && !Lease.IsValid()) Ptr.reset();
-    }
-
     // Do not put the RObject trait assertion here: a handle to a forward-declared
     // type may be destroyed in a translation unit that has not included Object.h.
     // Ownership entry points enforce the rule once T is complete.
@@ -88,9 +76,6 @@ private:
     template <typename U>
     friend class TWeakPtr;
 
-    template <typename U>
-    friend class TSharedRef;
-
     template <typename U, typename... Args>
     friend TSharedPtr<U> MakeShared(Args&&... args);
 
@@ -98,51 +83,6 @@ private:
     // virtual control-block callbacks finish while the originating module is pinned.
     FModuleLease Lease;
     eastl::shared_ptr<T> Ptr;
-};
-
-// A non-null shared handle. Unlike TSharedPtr, it cannot be default-constructed or reset.
-// Use TSharedPtr when an empty state is meaningful.
-template <typename T>
-class TSharedRef
-{
-public:
-    TSharedRef() = delete;
-
-    explicit TSharedRef(const TSharedPtr<T>& InPtr)
-        : Ptr(InPtr)
-    {
-        assert(Ptr.IsValid() && "TSharedRef cannot wrap an empty TSharedPtr.");
-    }
-
-    TSharedRef(const TSharedRef&) = default;
-    TSharedRef& operator=(const TSharedRef&) = default;
-    // A shared reference remains non-null even when the source is an rvalue. Moving it
-    // therefore behaves like copying the shared ownership handle.
-    TSharedRef(TSharedRef&& Other) : Ptr(Other.Ptr) {}
-    TSharedRef& operator=(TSharedRef&& Other)
-    {
-        Ptr = Other.Ptr;
-        return *this;
-    }
-
-    template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived*, T*>>>
-    TSharedRef(const TSharedRef<Derived>& Other)
-        : Ptr(Other.Ptr)
-    {
-    }
-
-    T* Get() const { return Ptr.Get(); }
-    T* operator->() const { return Ptr.Get(); }
-    T& operator*() const { return *Ptr; }
-
-    TSharedPtr<T> ToSharedPtr() const { return Ptr; }
-    int32_t GetSharedReferenceCount() const { return Ptr.GetSharedReferenceCount(); }
-
-private:
-    template <typename U>
-    friend class TSharedRef;
-
-    TSharedPtr<T> Ptr;
 };
 
 template <typename T>
@@ -183,7 +123,7 @@ public:
         return *this;
     }
 
-    TSharedPtr<T> Pin() const
+    TSharedPtr<T> Lock() const
     {
         eastl::shared_ptr<T> Locked = Ptr.lock();
         return Locked ? TSharedPtr<T>(Locked, Lease) : TSharedPtr<T>();
@@ -253,12 +193,6 @@ TSharedPtr<T> MakeShared(Args&&... args)
     eastl::shared_ptr<T> Shared =
         eastl::make_shared<T>(eastl::forward<Args>(args)...);
     return TSharedPtr<T>(Shared, Lease);
-}
-
-template <typename T, typename... Args>
-TSharedRef<T> MakeSharedRef(Args&&... args)
-{
-    return TSharedRef<T>(MakeShared<T>(eastl::forward<Args>(args)...));
 }
 
 template <typename T, typename... Args>
