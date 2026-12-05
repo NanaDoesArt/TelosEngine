@@ -4,6 +4,7 @@
 #include <EASTL/unique_ptr.h>
 #include "Modules/ModuleManager.h"
 #include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -17,6 +18,9 @@ struct TIsRObjectType : std::false_type {};
 
 template <typename T>
 class TWeakPtr;
+
+template <typename T>
+class TSharedRef;
 
 template <typename T>
 class TSharedPtr
@@ -66,6 +70,7 @@ public:
 
     void Reset() { Ptr.reset(); Lease.Reset(); }
     int32_t GetSharedReferenceCount() const { return static_cast<int32_t>(Ptr.use_count()); }
+    TSharedRef<T> ToSharedRef() const;
 
 private:
     explicit TSharedPtr(const eastl::shared_ptr<T>& InPtr, const FModuleLease& InLease) : Lease(InLease), Ptr(InPtr) {}
@@ -84,6 +89,53 @@ private:
     FModuleLease Lease;
     eastl::shared_ptr<T> Ptr;
 };
+
+// A non-null shared handle. It deliberately wraps TSharedPtr rather than
+// duplicating EASTL ownership and module-lease bookkeeping.
+template <typename T>
+class TSharedRef
+{
+public:
+    TSharedRef(const TSharedRef&) = default;
+    TSharedRef& operator=(const TSharedRef&) = default;
+
+    // A moved-from shared reference must remain non-null. Copying the small
+    // wrapper here preserves that invariant while retaining normal ownership.
+    TSharedRef(TSharedRef&& Other) noexcept : Ptr(Other.Ptr) {}
+    TSharedRef& operator=(TSharedRef&& Other) noexcept
+    {
+        Ptr = Other.Ptr;
+        return *this;
+    }
+
+    T* Get() const { return Ptr.Get(); }
+    T* operator->() const { return Ptr.Get(); }
+    T& operator*() const { return *Ptr; }
+    int32_t GetSharedReferenceCount() const { return Ptr.GetSharedReferenceCount(); }
+
+    operator TSharedPtr<T>() const { return Ptr; }
+
+private:
+    explicit TSharedRef(const TSharedPtr<T>& InPtr) : Ptr(InPtr)
+    {
+        // ToSharedRef() is a checked conversion, not a nullable construction path.
+        if (!Ptr.IsValid())
+        {
+            assert(false && "Cannot create TSharedRef from an invalid TSharedPtr.");
+            std::abort();
+        }
+    }
+
+    TSharedPtr<T> Ptr;
+
+    friend class TSharedPtr<T>;
+};
+
+template <typename T>
+TSharedRef<T> TSharedPtr<T>::ToSharedRef() const
+{
+    return TSharedRef<T>(*this);
+}
 
 template <typename T>
 class TWeakPtr
