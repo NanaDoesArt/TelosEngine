@@ -9,6 +9,5 @@ class FCompileTimeRObject final : public RObject
 
 TSharedPtr<FCompileTimeRObject> MakeForbiddenSharedOwner()
 {
-    return TSharedPtr<FCompileTimeRObject>(
-        static_cast<FCompileTimeRObject*>(nullptr));
+    return MakeShared<FCompileTimeRObject>();
 }
