@@ -67,5 +67,17 @@ add_executable(TelosReflectionHeaderTool
 target_compile_features(TelosReflectionHeaderTool PRIVATE cxx_std_20)
 set_target_properties(TelosReflectionHeaderTool PROPERTIES FOLDER "Tools")
 
+include(CTest)
+if(BUILD_TESTING)
+    add_test(
+        NAME ReflectionHeaderToolDiscovery
+        COMMAND ${CMAKE_COMMAND}
+            -DTOOL=$<TARGET_FILE:TelosReflectionHeaderTool>
+            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/Fixtures/ReflectionFixture.h
+            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/ReflectionFixture.gen.cpp
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/VerifyReflectionHeaderTool.cmake
+    )
+endif()
+
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
