@@ -35,20 +35,20 @@ endif()
 # configure, so they must not be committed. If you already have a .gitignore, add those two lines by hand.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitignore")
     file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/.gitignore"
-            "# Telos Automated Git Ignore\n"
-            "Intermediate/\n"
-            "Build/\n"
-            ".idea/\n"
-            ".vs/\n"
-            "cmake-build-*/\n"
-            "*.user\n"
-            "\n"
-            "# Generated from Templates/ on every configure\n"
-            "/*/CMakeLists.txt\n"
-            "/*/Source/*/CMakeLists.txt\n"
-            "\n"
-            "# Generated module boilerplate: IMPLEMENT_MODULE lives here, one per module.\n"
-            "*.gen.cpp\n"
+            "# Telos Automated Git Ignore\\n"
+            "Intermediate/\\n"
+            "Build/\\n"
+            ".idea/\\n"
+            ".vs/\\n"
+            "cmake-build-*/\\n"
+            "*.user\\n"
+            "\\n"
+            "# Generated from Templates/ on every configure\\n"
+            "/*/CMakeLists.txt\\n"
+            "/*/Source/*/CMakeLists.txt\\n"
+            "\\n"
+            "# Generated module boilerplate: IMPLEMENT_MODULE lives here, one per module.\\n"
+            "*.gen.cpp\\n"
     )
 endif()
 
@@ -73,11 +73,32 @@ target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
 )
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
+
+# Keep the production target's link dependencies explicit. Some LLVM/Clang package
+# configurations do not propagate LLVM's shared library through clang-cpp.
 if(TARGET clang-cpp)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
+    if(NOT TARGET LLVM)
+        message(FATAL_ERROR
+            "The LLVM CMake package did not provide the shared LLVM target.")
+    endif()
+
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        clang-cpp
+        LLVM
+    )
 else()
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clangTooling clangFrontend clangAST clangBasic clangLex)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        clangTooling
+        clangFrontend
+        clangAST
+        clangBasic
+        clangLex
+    )
+
+    llvm_map_components_to_libnames(LLVM_LIBRARIES support)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE ${LLVM_LIBRARIES})
 endif()
+
 set_target_properties(TelosReflectionHeaderTool PROPERTIES FOLDER "Tools")
 # Ensure the host tool can load shared LLVM/Clang libraries when invoked by a build rule.
 set_property(TARGET TelosReflectionHeaderTool APPEND PROPERTY BUILD_RPATH
