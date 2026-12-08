@@ -217,7 +217,7 @@ function(telos_resolve_module_lifetime_policies)
 endfunction()
 
 # Generates the cross-platform C++ boot manifest for the host executable
-function(telos_generate_launcher_stub PROJ SEED_MODULES BAKED_MODULES OUT_STUB_PATH)
+function(telos_generate_boot_manifest PROJ SEED_MODULES BAKED_MODULES OUT_MANIFEST_PATH)
     set_property(GLOBAL PROPERTY TELOS_VISITED "")
     set_property(GLOBAL PROPERTY TELOS_VISITING "")
     set_property(GLOBAL PROPERTY TELOS_CLOSURE_TARGETS "")
@@ -323,5 +323,5 @@ extern "C" TELOS_EXPORT const FBootGraph* GetBootGraph(std::uint32_t RequestedVe
     return RequestedVersion == TELOS_BOOT_GRAPH_ABI_VERSION ? &BootGraph : nullptr;
 }
 ]=])
-    set(${OUT_STUB_PATH} "${STUB_FILE}" PARENT_SCOPE)
+    set(${OUT_MANIFEST_PATH} "${STUB_FILE}" PARENT_SCOPE)
 endfunction()
