@@ -3,7 +3,7 @@
 find_package(LLVM REQUIRED CONFIG)
 find_package(Clang REQUIRED CONFIG)
 
-﻿include(FetchContent)
+include(FetchContent)
 
 # RmlUi's CMake defaults BUILD_SHARED_LIBS to ON, and FreeType follows the same standard option,
 # so it is pinned here before any dependency is configured to keep a single answer for the whole tree.
