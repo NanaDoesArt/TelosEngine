@@ -319,5 +319,8 @@ function(telos_package_project PROJ)
 
     # Every project owns its config, regardless of whether it packages an executable
     # or a library. This keeps Editor and Game settings independent.
+    # Every packaged project is ordered after the workspace reflection prebuild.
+    add_dependencies(${PROJ} TelosReflectionPrebuild)
+
     telos_stage_project_config("${PROJ}" "${PROJ_OUT_DIR}")
 endfunction()
