@@ -216,7 +216,7 @@ function(telos_resolve_module_lifetime_policies)
     endforeach()
 endfunction()
 
-# Generates the cross-platform C++ boot manifest & main() entry point
+# Generates the cross-platform C++ boot manifest for the host executable
 function(telos_generate_launcher_stub PROJ SEED_MODULES BAKED_MODULES OUT_STUB_PATH)
     set_property(GLOBAL PROPERTY TELOS_VISITED "")
     set_property(GLOBAL PROPERTY TELOS_VISITING "")
@@ -297,7 +297,7 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES BAKED_MODULES OUT_STUB_P
     set(STUB_FILE "${CMAKE_SOURCE_DIR}/Intermediate/Executable/${PROJ}.gen.cpp")
 
     file(CONFIGURE OUTPUT "${STUB_FILE}" @ONLY NEWLINE_STYLE UNIX CONTENT [=[
-// Auto-generated dependency-sorted boot manifest & entry stub
+// Auto-generated dependency-sorted boot manifest
 #if defined(_WIN32)
   #define TELOS_EXPORT __declspec(dllexport)
   #define TELOS_IMPORT __declspec(dllimport)
