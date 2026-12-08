@@ -15,7 +15,8 @@ endif()
 file(READ "${OUTPUT}" GENERATED)
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
-        "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)")
+        "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)"
+        "REGISTER_OBJECT_CLASS(Fixture::FContainer::FNested)")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated source is missing '${EXPECTED}'.\n${GENERATED}")

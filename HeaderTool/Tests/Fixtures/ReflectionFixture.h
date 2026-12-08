@@ -23,4 +23,13 @@ namespace Fixture
             RCLASS(FChild)
         };
     }
+
+    class FContainer
+    {
+    public:
+        class FNested
+        {
+            RCLASS(FNested)
+        };
+    };
 }
