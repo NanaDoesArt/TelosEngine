@@ -1,6 +1,121 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
+function(_telos_collect_reflection_interface TargetName Includes Definitions Visited
+        OutIncludes OutDefinitions OutVisited)
+    if(NOT TARGET "${TargetName}" OR TargetName IN_LIST Visited)
+        set(${OutIncludes} "${Includes}" PARENT_SCOPE)
+        set(${OutDefinitions} "${Definitions}" PARENT_SCOPE)
+        set(${OutVisited} "${Visited}" PARENT_SCOPE)
+        return()
+    endif()
+    list(APPEND Visited "${TargetName}")
+    foreach(PropertyName INTERFACE_INCLUDE_DIRECTORIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+        get_target_property(TargetValues "${TargetName}" ${PropertyName})
+        if(TargetValues AND NOT TargetValues STREQUAL "TargetValues-NOTFOUND")
+            foreach(Value IN LISTS TargetValues)
+                if(Value MATCHES "^\\$<BUILD_INTERFACE:(.*)>$")
+                    list(APPEND Includes "${CMAKE_MATCH_1}")
+                elseif(NOT Value MATCHES "\\$<")
+                    list(APPEND Includes "${Value}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
+    get_target_property(TargetDefinitions "${TargetName}" INTERFACE_COMPILE_DEFINITIONS)
+    if(TargetDefinitions AND NOT TargetDefinitions STREQUAL "TargetDefinitions-NOTFOUND")
+        foreach(Value IN LISTS TargetDefinitions)
+            if(NOT Value MATCHES "\\$<")
+                list(APPEND Definitions "${Value}")
+            endif()
+        endforeach()
+    endif()
+    get_target_property(Dependencies "${TargetName}" INTERFACE_LINK_LIBRARIES)
+    if(Dependencies AND NOT Dependencies STREQUAL "Dependencies-NOTFOUND")
+        foreach(Dependency IN LISTS Dependencies)
+            if(TARGET "${Dependency}")
+                _telos_collect_reflection_interface(
+                    "${Dependency}" "${Includes}" "${Definitions}" "${Visited}"
+                    ChildIncludes ChildDefinitions ChildVisited)
+                set(Includes "${ChildIncludes}")
+                set(Definitions "${ChildDefinitions}")
+                set(Visited "${ChildVisited}")
+            endif()
+        endforeach()
+    endif()
+    list(REMOVE_DUPLICATES Includes)
+    list(REMOVE_DUPLICATES Definitions)
+    list(REMOVE_DUPLICATES Visited)
+    set(${OutIncludes} "${Includes}" PARENT_SCOPE)
+    set(${OutDefinitions} "${Definitions}" PARENT_SCOPE)
+    set(${OutVisited} "${Visited}" PARENT_SCOPE)
+endfunction()
+
+function(telos_generate_reflection_sources)
+    get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
+        get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
+        get_property(ModuleName GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_NAME")
+        if(NOT Output)
+            message(FATAL_ERROR "[Telos] Missing reflection output for ${ModuleTarget}.")
+        endif()
+
+        get_target_property(IncludeDirs "${ModuleTarget}" INCLUDE_DIRECTORIES)
+        get_target_property(CompileDefinitions "${ModuleTarget}" COMPILE_DEFINITIONS)
+        if(NOT IncludeDirs OR IncludeDirs STREQUAL "IncludeDirs-NOTFOUND")
+            set(IncludeDirs "")
+        endif()
+        if(NOT CompileDefinitions OR CompileDefinitions STREQUAL "CompileDefinitions-NOTFOUND")
+            set(CompileDefinitions "")
+        endif()
+        list(APPEND IncludeDirs ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
+
+        get_target_property(LinkedTargets "${ModuleTarget}" LINK_LIBRARIES)
+        set(VisitedTargets "")
+        set(DependencyIncludes "")
+        set(DependencyDefinitions "")
+        if(LinkedTargets AND NOT LinkedTargets STREQUAL "LinkedTargets-NOTFOUND")
+            foreach(LinkedTarget IN LISTS LinkedTargets)
+                if(TARGET "${LinkedTarget}")
+                    _telos_collect_reflection_interface(
+                        "${LinkedTarget}" "${DependencyIncludes}" "${DependencyDefinitions}"
+                        "${VisitedTargets}" NextIncludes NextDefinitions NextVisited)
+                    set(DependencyIncludes "${NextIncludes}")
+                    set(DependencyDefinitions "${NextDefinitions}")
+                    set(VisitedTargets "${NextVisited}")
+                endif()
+            endforeach()
+        endif()
+
+        list(APPEND IncludeDirs ${DependencyIncludes})
+        list(APPEND CompileDefinitions ${DependencyDefinitions})
+        list(REMOVE_DUPLICATES IncludeDirs)
+        list(REMOVE_DUPLICATES CompileDefinitions)
+
+        set(Arguments --module "${ModuleName}" --output "${Output}")
+        foreach(Header IN LISTS Headers)
+            list(APPEND Arguments --header "${Header}")
+        endforeach()
+        foreach(IncludeDir IN LISTS IncludeDirs)
+            if(IS_DIRECTORY "${IncludeDir}")
+                list(APPEND Arguments --include-dir "${IncludeDir}")
+            endif()
+        endforeach()
+        foreach(Definition IN LISTS CompileDefinitions)
+            list(APPEND Arguments --define "${Definition}")
+        endforeach()
+
+        add_custom_command(
+            OUTPUT "${Output}"
+            COMMAND $<TARGET_FILE:TelosReflectionHeaderTool> ${Arguments}
+            DEPENDS TelosReflectionHeaderTool ${Headers}
+            COMMENT "Parsing reflected declarations for ${ModuleName} with Clang..."
+            VERBATIM
+        )
+    endforeach()
+endfunction()
+
 function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
@@ -45,6 +160,10 @@ function(telos_orchestrate_workspace)
     foreach(PROJ ${DISCOVERED_PROJECTS})
         add_subdirectory(${PROJ})
     endforeach()
+
+    # All module targets now exist, so reflection parsing sees complete dependency usage.
+    telos_generate_reflection_sources()
+
 
     # Resolve each executable's baked set first so its members and their native
     # dependencies receive the correct process-resident lifetime policy.
