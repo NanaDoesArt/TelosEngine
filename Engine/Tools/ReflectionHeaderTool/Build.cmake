@@ -23,9 +23,9 @@ if(TARGET clang-cpp)
             "The LLVM CMake package did not provide the shared LLVM target.")
     endif()
 
-    set(TOOL_LINK_LIBRARIES clang-cpp LLVM)
+    set(TOOL_THIRD_PARTY_DEPENDENCIES clang-cpp LLVM)
 else()
-    set(TOOL_LINK_LIBRARIES
+    set(TOOL_THIRD_PARTY_DEPENDENCIES
         clangTooling
         clangFrontend
         clangAST
@@ -34,7 +34,7 @@ else()
     )
 
     llvm_map_components_to_libnames(LLVM_LIBRARIES support)
-    list(APPEND TOOL_LINK_LIBRARIES ${LLVM_LIBRARIES})
+    list(APPEND TOOL_THIRD_PARTY_DEPENDENCIES ${LLVM_LIBRARIES})
 endif()
 
 set(TOOL_BUILD_RPATH
