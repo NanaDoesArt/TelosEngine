@@ -297,6 +297,7 @@ function(telos_generate_boot_manifest PROJ SEED_MODULES BAKED_MODULES OUT_MANIFE
     endforeach()
 
     string(REPLACE ";" ",\n    " BOOT_MODULE_RECORDS_STR "${BOOT_MODULE_RECORDS}")
+    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/Intermediate/Executable")
     set(MANIFEST_FILE "${CMAKE_SOURCE_DIR}/Intermediate/Executable/${PROJ}.gen.cpp")
 
     file(CONFIGURE OUTPUT "${MANIFEST_FILE}" @ONLY NEWLINE_STYLE UNIX CONTENT [=[
