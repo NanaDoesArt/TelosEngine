@@ -59,24 +59,24 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
-# Clang is a host-side build dependency for semantic C++ reflection parsing.
-# Runtime engine modules do not link against LLVM or Clang.
-include("${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/ReflectionHeaderTool.cmake")
-telos_add_reflection_header_tool(
-        TelosReflectionHeaderTool
-        "${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tool/Main.cpp"
-)
 include(CTest)
-if(BUILD_TESTING)
-    add_test(
-        NAME ReflectionHeaderToolDiscovery
-        COMMAND ${CMAKE_COMMAND}
-            -DTOOL=$<TARGET_FILE:TelosReflectionHeaderTool>
-            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/Fixtures/ReflectionFixture.h
-            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/ReflectionFixture.gen.cpp
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/VerifyReflectionHeaderTool.cmake
-    )
-endif()
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
+
+# The test exercises the same host executable configured as an Engine project tool.
+get_property(REFLECTION_TOOL_TARGET GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET)
+if(BUILD_TESTING)
+    if(NOT REFLECTION_TOOL_TARGET OR NOT TARGET "${REFLECTION_TOOL_TARGET}")
+        message(FATAL_ERROR "[Telos] Reflection tool test target was not configured.")
+    endif()
+
+    add_test(
+        NAME ReflectionHeaderToolDiscovery
+        COMMAND ${CMAKE_COMMAND}
+            -DTOOL=$<TARGET_FILE:${REFLECTION_TOOL_TARGET}>
+            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/Engine/Tools/ReflectionHeaderTool/Tests/ReflectionFixture.h
+            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/ReflectionFixture.gen.cpp
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/Engine/Tools/ReflectionHeaderTool/Tests/VerifyReflectionHeaderTool.cmake
+    )
+endif()
