@@ -234,13 +234,24 @@ TSharedPtr<T> MakeShared(Args&&... args)
     static_assert(sizeof(T) > 0, "MakeShared requires a complete type.");
     static_assert(!TIsRObjectType<T>::value, "RObject subclasses cannot use MakeShared! Use NewObject<T>(Outer) instead.");
     const FString OwnerModule(TELOS_CURRENT_MODULE_NAME);
-    FModuleLease Lease(OwnerModule);
+    FModuleLease Lease;
     const bool bHostOwned = OwnerModule == FString("UnknownModule");
-    if (!bHostOwned && !Lease.IsValid())
+
+    // Resident modules are guaranteed to remain mapped until process termination,
+    // so their shared allocations do not need to acquire runtime unload-protection
+    // leases. The effective policy is resolved by CMake across the dependency graph
+    // and emitted as this module's compile definition.
+#if !defined(TELOS_MODULE_LIFETIME_POLICY_VALUE) || TELOS_MODULE_LIFETIME_POLICY_VALUE != 1
+    if (!bHostOwned)
     {
-        assert(false && "MakeShared was called outside the owning module's leaseable lifetime.");
-        return TSharedPtr<T>();
+        Lease = FModuleLease(OwnerModule);
+        if (!Lease.IsValid())
+        {
+            assert(false && "MakeShared was called outside the owning module's leaseable lifetime.");
+            return TSharedPtr<T>();
+        }
     }
+#endif
 
     eastl::shared_ptr<T> Shared =
         eastl::make_shared<T>(eastl::forward<Args>(args)...);
