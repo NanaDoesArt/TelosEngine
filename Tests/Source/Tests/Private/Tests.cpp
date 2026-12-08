@@ -25,7 +25,7 @@ public:
     void Init() override
     {
         // Tests run during module startup. Request exit immediately after the boot
-        // graph finishes loading so EngineMain() exercises its normal shutdown path.
+        // graph finishes loading so Launch exercises its normal process shutdown path.
         RequestExit();
     }
 };
