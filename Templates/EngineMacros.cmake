@@ -143,7 +143,10 @@ function(telos_generate_reflection_sources)
         )
         get_property(ScriptPath GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SCRIPT")
         file(GENERATE OUTPUT "${ScriptPath}" CONTENT "${ScriptContent}")
-        list(APPEND PrebuildCommands COMMAND "${CMAKE_COMMAND}" -P "${ScriptPath}")
+        if(PrebuildCommands)
+            list(APPEND PrebuildCommands COMMAND)
+        endif()
+        list(APPEND PrebuildCommands "${CMAKE_COMMAND}" -P "${ScriptPath}")
     endforeach()
 
     # Always run generation before compilation, while keeping the host executable
