@@ -220,7 +220,7 @@ function(telos_package_project PROJ)
         endif()
 
         # Regenerate the manifest now that every baked module is known.
-        telos_generate_launcher_stub("${PROJ}" "${SEED_MODULES}" "${BAKED_MODULE_TARGETS}" LAUNCHER_STUB)
+        telos_generate_boot_manifest("${PROJ}" "${SEED_MODULES}" "${BAKED_MODULE_TARGETS}" BOOT_MANIFEST_SOURCE)
         get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
 
         set(BAKED_OBJECT_TARGETS "")
