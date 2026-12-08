@@ -1,5 +1,7 @@
 ﻿#include "Launch.h"
 #include "LaunchEngineLoop.h"
+#include "Modules/ModuleManager.h"
+#include <cstdio>
 
 #if defined(_WIN32)
     #include <Windows.h>
@@ -26,7 +28,7 @@
     }
 #endif
 
-extern "C" Launch_API int EngineMain(int argc, char* argv[])
+static int RunEngine(int argc, char* argv[])
 {
 #if defined(_WIN32)
     SetConsoleCtrlHandler(ConsoleInterruptHandler, TRUE);
@@ -51,3 +53,32 @@ extern "C" Launch_API int EngineMain(int argc, char* argv[])
 
     return ErrorLevel;
 }
+
+#if defined(TELOS_MODULE_BUILTIN)
+// The entry-point module is compiled directly into the executable. It owns the
+// process entry point; ordinary game projects do not provide or forward main().
+int main(int argc, char* argv[])
+{
+    const int ErrorLevel = RunEngine(argc, argv);
+    if (ErrorLevel != 0)
+    {
+        return ErrorLevel;
+    }
+
+    // This code runs in the host executable after Launch's orderly shutdown.
+    // Resident/built-in modules remain mapped; every unloadable DLL must be gone.
+    const int RemainingModules =
+        FModuleManager::Get().GetRemainingNonResidentModuleCount();
+    if (RemainingModules != 0)
+    {
+        std::fprintf(
+            stderr,
+            "[Telos] Host shutdown left %d non-resident module image(s) mapped.\n",
+            RemainingModules
+        );
+        return 70;
+    }
+
+    return 0;
+}
+#endif
