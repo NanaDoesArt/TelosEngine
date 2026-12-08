@@ -3,7 +3,7 @@ name: Reflection Header Tool
 on:
   pull_request:
     paths:
-      - "HeaderTool/**"
+      - "Engine/Tools/ReflectionHeaderTool/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -12,7 +12,7 @@ on:
     branches:
       - master
     paths:
-      - "HeaderTool/**"
+      - "Engine/Tools/ReflectionHeaderTool/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -21,7 +21,7 @@ on:
 
 jobs:
   linux-clang-tool:
-    name: Build and test LibTooling host executable
+    name: Configure Engine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
 
     steps:
@@ -40,12 +40,12 @@ jobs:
 
       - name: Configure
         run: >
-          cmake -S HeaderTool -B build/header-tool -G Ninja
+          cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_PREFIX_PATH=/usr/lib/llvm-18
 
       - name: Build
-        run: cmake --build build/header-tool --parallel
+        run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
 
       - name: Test AST discovery
-        run: ctest --test-dir build/header-tool --output-on-failure
+        run: ctest --test-dir build/telos --output-on-failure
