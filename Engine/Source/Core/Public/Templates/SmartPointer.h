@@ -258,6 +258,12 @@ TSharedPtr<T> MakeShared(Args&&... args)
     return TSharedPtr<T>(Shared, Lease);
 }
 
+template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID, typename... Args>
+TSharedRef<T> MakeSharedRef(Args&&... args)
+{
+    return MakeShared<T, ModuleId>(eastl::forward<Args>(args)...).ToSharedRef();
+}
+
 template <typename T, typename... Args>
 TUniquePtr<T> MakeUnique(Args&&... args)
 {
