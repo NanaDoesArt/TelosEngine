@@ -146,8 +146,9 @@ inline void Destroy(RObject* Obj)
 // The registry owns the name -> scope map. The module manager never sees a scope, an RObject
 // or this class.
 //
-// Not RCLASS'd on purpose: RCLASS installs a per-DLL auto-registrar, and this class must be
-// registered exactly once, by the object runtime, on first use (see EnsureBootstrapClasses()).
+// Not RCLASS'd on purpose: this is an object-runtime bootstrap type, registered exactly
+// once by the object runtime on first use (see EnsureBootstrapClasses()), not by a module
+// contribution.
 // ==============================================================================
 class RObject_API FObjectScope : public RObject
 {
