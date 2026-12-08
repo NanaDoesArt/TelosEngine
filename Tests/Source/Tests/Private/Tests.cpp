@@ -325,6 +325,14 @@ public:
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
 
+        FModuleManager& ModuleManager = FModuleManager::Get();
+        VerifyCheck(
+            ModuleManager.IsModuleLoaded("Engine_Launch") &&
+            ModuleManager.GetModuleLifetimePolicy("Engine_Launch") == EModuleLifetimePolicy::Resident,
+            "BuiltInLaunchModuleLoaded",
+            "The executable's baked Launch module was initialized through its built-in API table and is resident."
+        );
+
         // Cross-module allocation: operator new runs in Tests_Tests while operator
         // delete runs in the separate AllocatorProbe DLL. Both must use Core's shared heap.
         {
@@ -359,7 +367,6 @@ public:
         // A provider cannot be unloaded while its dependent is still mapped.
         // Tests_Tests declares Tests_AllocatorProbe as a native dependency, and
         // this assertion runs from Tests_Tests::StartupModule() itself.
-        FModuleManager& ModuleManager = FModuleManager::Get();
         const bool bProviderUnloaded = ModuleManager.UnloadModule("Tests_AllocatorProbe");
         VerifyCheck(
             !bProviderUnloaded && ModuleManager.IsModuleLoaded("Tests_AllocatorProbe"),
