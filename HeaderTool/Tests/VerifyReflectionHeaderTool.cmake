@@ -2,8 +2,11 @@ if(NOT DEFINED TOOL OR NOT DEFINED FIXTURE OR NOT DEFINED OUTPUT)
     message(FATAL_ERROR "TOOL, FIXTURE and OUTPUT are required.")
 endif()
 
+get_filename_component(FIXTURE_DIRECTORY "${FIXTURE}" DIRECTORY)
+
 execute_process(
-    COMMAND "${TOOL}" --module "HeaderTool_Tests" --output "${OUTPUT}" --header "${FIXTURE}"
+    COMMAND "${TOOL}" --module "HeaderTool_Tests" --output "${OUTPUT}"
+            --include-dir "${FIXTURE_DIRECTORY}" --header "${FIXTURE}"
     RESULT_VARIABLE TOOL_RESULT
     OUTPUT_VARIABLE TOOL_STDOUT
     ERROR_VARIABLE TOOL_STDERR
