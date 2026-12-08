@@ -294,9 +294,9 @@ function(telos_generate_boot_manifest PROJ SEED_MODULES BAKED_MODULES OUT_MANIFE
     endforeach()
 
     string(REPLACE ";" ",\n    " BOOT_MODULE_RECORDS_STR "${BOOT_MODULE_RECORDS}")
-    set(STUB_FILE "${CMAKE_SOURCE_DIR}/Intermediate/Executable/${PROJ}.gen.cpp")
+    set(MANIFEST_FILE "${CMAKE_SOURCE_DIR}/Intermediate/Executable/${PROJ}.gen.cpp")
 
-    file(CONFIGURE OUTPUT "${STUB_FILE}" @ONLY NEWLINE_STYLE UNIX CONTENT [=[
+    file(CONFIGURE OUTPUT "${MANIFEST_FILE}" @ONLY NEWLINE_STYLE UNIX CONTENT [=[
 // Auto-generated dependency-sorted boot manifest
 #if defined(_WIN32)
   #define TELOS_EXPORT __declspec(dllexport)
@@ -323,5 +323,5 @@ extern "C" TELOS_EXPORT const FBootGraph* GetBootGraph(std::uint32_t RequestedVe
     return RequestedVersion == TELOS_BOOT_GRAPH_ABI_VERSION ? &BootGraph : nullptr;
 }
 ]=])
-    set(${OUT_MANIFEST_PATH} "${STUB_FILE}" PARENT_SCOPE)
+    set(${OUT_MANIFEST_PATH} "${MANIFEST_FILE}" PARENT_SCOPE)
 endfunction()
