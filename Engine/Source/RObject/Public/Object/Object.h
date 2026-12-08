@@ -236,7 +236,7 @@ const To* Cast(const From* Src)
 // calling module is the only owner you cannot accidentally outlive: the object dies when that
 // module unloads. There is deliberately no way to create an object with no owner.
 // ==============================================================================
-template <typename T>
+template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 T* NewObject()
 {
     FObjectRegistry& Registry = FObjectRegistry::Get();
