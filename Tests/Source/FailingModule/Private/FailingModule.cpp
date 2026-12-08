@@ -7,6 +7,9 @@
 
 #include <cstdlib>
 
+REGISTER_OBJECT_CLASS(FFailingModValidPrefix)
+REGISTER_OBJECT_CLASS(FFailingModDuplicate)
+
 class FFailingModule : public IModuleInterface
 {
 public:
