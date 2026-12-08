@@ -1,4 +1,5 @@
 name: Reflection Header Tool
+# Exercises the Engine-integrated host tool and workspace prebuild path.
 
 on:
   pull_request:
