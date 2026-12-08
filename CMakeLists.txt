@@ -59,12 +59,24 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
-# Host-side reflection scanner. It deliberately has no engine dependency so it can
-# run before the module whose headers it scans is compiled.
+# Clang is a host-side build dependency for semantic C++ reflection parsing.
+# Runtime engine modules do not link against LLVM or Clang.
+find_package(LLVM REQUIRED CONFIG)
+find_package(Clang REQUIRED CONFIG)
 add_executable(TelosReflectionHeaderTool
         "${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tool/Main.cpp"
 )
 target_compile_features(TelosReflectionHeaderTool PRIVATE cxx_std_20)
+target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
+        ${LLVM_INCLUDE_DIRS}
+        ${CLANG_INCLUDE_DIRS}
+)
+target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS})
+if(TARGET clang-cpp)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
+else()
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE clangTooling clangFrontend clangAST clangBasic clangLex)
+endif()
 set_target_properties(TelosReflectionHeaderTool PROPERTIES FOLDER "Tools")
 
 include(CTest)

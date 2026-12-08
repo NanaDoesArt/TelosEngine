@@ -326,6 +326,15 @@ struct TObjectRegistrar
 // REGISTER_OBJECT_CLASS remains available for translation-unit-local classes that cannot
 // be included by generated source. New reflected classes should be declared in headers
 // so the header tool can discover and register them automatically.
+// Clang's AST header tool reads this marker. Other compilers see an ordinary
+// constexpr member, so the annotation does not affect the runtime compiler ABI.
+#if defined(__clang__)
+    #define TELOS_REFLECTION_CLASS_ANNOTATION \
+        __attribute__((annotate("Telos.Reflection.Class")))
+#else
+    #define TELOS_REFLECTION_CLASS_ANNOTATION
+#endif
+
 #define RCLASS(ClassName) \
 public: \
     using Super = ThisClass; \
@@ -333,6 +342,7 @@ public: \
     static const char* StaticClassName() { return QualifiedTypeName<ClassName>(); } \
     const char* GetClassName() const override { return QualifiedTypeName<ClassName>(); } \
     void* GetReflectionAddress() override { return static_cast<void*>(this); } \
+    static constexpr bool TELOS_REFLECTION_CLASS_ANNOTATION TelosReflectionClassMarker = true; \
     friend class FObjectRegistry; \
 private:
 
