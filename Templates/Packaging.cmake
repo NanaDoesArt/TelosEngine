@@ -103,6 +103,11 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
         TELOS_MODULE_BUILTIN=1
         TELOS_MODULE_API_SYMBOL=${MODULE_API_SYMBOL}
     )
+    get_property(ENTRY_POINT_MODULE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_ENTRY_POINT")
+    string(REPLACE "::" "_" ENTRY_POINT_TARGET "Module_${ENTRY_POINT_MODULE}")
+    if(MOD_TARGET STREQUAL ENTRY_POINT_TARGET)
+        target_compile_definitions(${BAKED_TARGET} PRIVATE TELOS_MODULE_DEFINE_ALLOCATORS=1)
+    endif()
     target_include_directories(${BAKED_TARGET} PRIVATE "${PRIVATE_DIR}")
     target_compile_features(${BAKED_TARGET} PRIVATE cxx_std_20)
     target_link_libraries(${BAKED_TARGET} PRIVATE "${API_TARGET}")
