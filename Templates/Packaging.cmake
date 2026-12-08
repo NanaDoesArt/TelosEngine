@@ -283,7 +283,7 @@ function(telos_package_project PROJ)
             set_target_properties(${PROJ} PROPERTIES ENABLE_EXPORTS ON)
         endif()
 
-        add_dependencies(${PROJ} ${CLOSURE_TARGETS} ${BAKED_OBJECT_TARGETS})
+        add_dependencies(${PROJ} ${DYNAMIC_TARGETS} ${BAKED_OBJECT_TARGETS})
         if(DYNAMIC_TARGETS)
             telos_create_staging_target("${PROJ}" "${DYNAMIC_TARGETS}" "${PROJ_OUT_DIR}")
         endif()
