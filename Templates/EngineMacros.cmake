@@ -111,7 +111,9 @@ function(telos_generate_reflection_sources)
             list(APPEND Arguments --header "${Header}")
         endforeach()
         foreach(IncludeDir IN LISTS IncludeDirs)
-            if(IS_DIRECTORY "${IncludeDir}")
+            # Some include roots (notably generated API directories) may be created
+            # later in the build, so do not require them to exist at configure time.
+            if(NOT IncludeDir MATCHES "\\$<")
                 list(APPEND Arguments --include-dir "${IncludeDir}")
             endif()
         endforeach()

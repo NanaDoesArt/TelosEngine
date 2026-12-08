@@ -24,5 +24,5 @@ endforeach()
 
 string(FIND "${GENERATED}" "FakeComment" COMMENT_POSITION)
 if(NOT COMMENT_POSITION EQUAL -1)
-    message(FATAL_ERROR "The scanner treated a comment as a reflected declaration.")
+    message(FATAL_ERROR "Clang AST discovery emitted a declaration from a comment.")
 endif()
