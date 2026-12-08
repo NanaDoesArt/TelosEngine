@@ -52,7 +52,15 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
+    get_property(ReflectionToolTarget GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET)
+    if(NOT ReflectionToolTarget OR NOT TARGET "${ReflectionToolTarget}")
+        message(FATAL_ERROR
+            "[Telos] The Engine reflection header tool was not configured. "
+            "Expected Engine/Tools/ReflectionHeaderTool/Build.cmake.")
+    endif()
+
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+    set(PrebuildCommands "")
     foreach(ModuleTarget IN LISTS Modules)
         get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
         get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
@@ -121,7 +129,7 @@ function(telos_generate_reflection_sources)
             list(APPEND Arguments --define "${Definition}")
         endforeach()
 
-        set(ScriptContent "execute_process(COMMAND \"$<TARGET_FILE:TelosReflectionHeaderTool>\"")
+        set(ScriptContent "execute_process(COMMAND \"$<TARGET_FILE:${ReflectionToolTarget}>\"")
         foreach(Argument IN LISTS Arguments)
             string(REPLACE "\\" "\\\\" EscapedArgument "${Argument}")
             string(REPLACE "\"" "\\\"" EscapedArgument "${EscapedArgument}")
@@ -135,6 +143,19 @@ function(telos_generate_reflection_sources)
         )
         get_property(ScriptPath GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SCRIPT")
         file(GENERATE OUTPUT "${ScriptPath}" CONTENT "${ScriptContent}")
+        list(APPEND PrebuildCommands COMMAND "${CMAKE_COMMAND}" -P "${ScriptPath}")
+    endforeach()
+
+    # Always run generation before compilation, while keeping the host executable
+    # incremental and outside the default build unless this step requires it.
+    add_custom_target(TelosReflectionPrebuild
+        ${PrebuildCommands}
+        COMMENT "Generating reflected registrations for Engine modules..."
+        VERBATIM)
+    add_dependencies(TelosReflectionPrebuild "${ReflectionToolTarget}")
+
+    foreach(ModuleTarget IN LISTS Modules)
+        add_dependencies("${ModuleTarget}" TelosReflectionPrebuild)
     endforeach()
 endfunction()
 
