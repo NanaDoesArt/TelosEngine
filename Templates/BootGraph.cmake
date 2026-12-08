@@ -127,7 +127,7 @@ function(telos_resolve_module_lifetime_policies)
 endfunction()
 
 # Generates the cross-platform C++ boot manifest & main() entry point
-function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
+function(telos_generate_launcher_stub PROJ SEED_MODULES BAKED_MODULES OUT_STUB_PATH)
     set_property(GLOBAL PROPERTY TELOS_VISITED "")
     set_property(GLOBAL PROPERTY TELOS_VISITING "")
     set_property(GLOBAL PROPERTY TELOS_CLOSURE_TARGETS "")
@@ -139,6 +139,7 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
     get_property(CLOSURE_TARGETS GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
     set(BOOT_MODULE_RECORDS "")
     set(BOOT_DEPENDENCY_ARRAYS_STR "")
+    set(BOOT_API_DECLARATIONS "")
     set(BOOT_MODULE_INDEX 0)
 
     # Preserve direct runtime dependency edges in the host manifest. Both native
@@ -151,6 +152,18 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
             endif()
 
             get_property(QUAL_NAME GLOBAL PROPERTY "${MOD_TARGET}_QUALIFIED_NAME")
+            if(MOD_TARGET IN_LIST BAKED_MODULES)
+                get_property(MODULE_ID_HEX GLOBAL PROPERTY "${MOD_TARGET}_MODULE_ID_HEX")
+                if(NOT MODULE_ID_HEX)
+                    message(FATAL_ERROR "[Telos] Baked module '${QUAL_NAME}' has no stable module identity.")
+                endif()
+                set(MODULE_API_SYMBOL "TelosGetModuleAPI_${MODULE_ID_HEX}")
+                string(APPEND BOOT_API_DECLARATIONS
+                    "extern \"C\" const FModuleAPIV1* TELOS_MODULE_CALL ${MODULE_API_SYMBOL}(uint32_t);\n")
+                set(BUILTIN_API_POINTER "&${MODULE_API_SYMBOL}")
+            else()
+                set(BUILTIN_API_POINTER "nullptr")
+            endif()
             get_property(MOD_DEPS GLOBAL PROPERTY "${MOD_TARGET}_DEPS")
             get_property(MOD_RUNTIME_ONLY_DEPS GLOBAL PROPERTY "${MOD_TARGET}_RUNTIME_ONLY_DEPS")
             list(APPEND MOD_DEPS ${MOD_RUNTIME_ONLY_DEPS})
@@ -185,7 +198,7 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
             endif()
 
             list(APPEND BOOT_MODULE_RECORDS
-                "{ \"${QUAL_NAME}\", ${DEPENDENCY_COUNT}, ${DEPENDENCY_POINTER} }")
+                "{ \"${QUAL_NAME}\", ${DEPENDENCY_COUNT}, ${DEPENDENCY_POINTER}, ${BUILTIN_API_POINTER} }")
             math(EXPR BOOT_MODULE_INDEX "${BOOT_MODULE_INDEX} + 1")
         endforeach()
     endforeach()
@@ -205,8 +218,7 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
 
 extern "C" TELOS_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
 #include "Modules/BootGraph.h"
-#include "Modules/ModuleManager.h"
-#include <cstdio>
+@BOOT_API_DECLARATIONS@
 
 extern "C" TELOS_EXPORT const FBootGraph* GetBootGraph(std::uint32_t RequestedVersion)
 {
@@ -221,33 +233,6 @@ extern "C" TELOS_EXPORT const FBootGraph* GetBootGraph(std::uint32_t RequestedVe
         Modules
     };
     return RequestedVersion == TELOS_BOOT_GRAPH_ABI_VERSION ? &BootGraph : nullptr;
-}
-extern "C" TELOS_IMPORT int EngineMain(int argc, char* argv[]);
-
-int main(int argc, char* argv[])
-{
-    const int ErrorLevel = EngineMain(argc, argv);
-    if (ErrorLevel != 0)
-    {
-        return ErrorLevel;
-    }
-
-    // EngineMain() has completed orderly shutdown. Resident modules are intentionally
-    // retained, but every unloadable image must have been released before returning to
-    // host code. This check runs in the executable, outside every unloadable module.
-    const int RemainingModules =
-        FModuleManager::Get().GetRemainingNonResidentModuleCount();
-    if (RemainingModules != 0)
-    {
-        std::fprintf(
-            stderr,
-            "[Telos] Host shutdown left %d non-resident module image(s) mapped.\n",
-            RemainingModules
-        );
-        return 70;
-    }
-
-    return 0;
 }
 ]=])
     set(${OUT_STUB_PATH} "${STUB_FILE}" PARENT_SCOPE)
