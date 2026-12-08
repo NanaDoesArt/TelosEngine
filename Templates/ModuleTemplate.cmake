@@ -139,15 +139,7 @@ list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 # Target Runtime Registration
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
 
-# Keep the custom rule in the same CMake directory as the module target. The
-# argument script is generated later, after the complete target graph is known.
-add_custom_command(
-        OUTPUT "${MODULE_REFLECTION_CPP}"
-        COMMAND "${CMAKE_COMMAND}" -P "${MODULE_REFLECTION_SCRIPT}"
-        DEPENDS "${MODULE_REFLECTION_SCRIPT}" TelosReflectionHeaderTool ${MODULE_REFLECTION_HEADERS}
-        COMMENT "Generating reflected registrations for ${QUALIFIED_MODULE_NAME}..."
-        VERBATIM
-)
+# The workspace-level reflection prebuild target generates this source before compilation.
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
         TELOS_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
         TELOS_CURRENT_MODULE_ID=0x${MODULE_ID_HEX}ULL
