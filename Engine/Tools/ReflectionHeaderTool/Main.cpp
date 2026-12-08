@@ -119,7 +119,7 @@ std::string EscapeCppString(const std::string& Value)
             Result.push_back('\\');
 
         if (Character == '\n')
-            Result += "\n";
+            Result += "\\n";
         else if (Character == '\r')
             Result += "\\r";
         else
