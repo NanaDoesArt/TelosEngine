@@ -236,6 +236,8 @@ const To* Cast(const From* Src)
 // calling module is the only owner you cannot accidentally outlive: the object dies when that
 // module unloads. There is deliberately no way to create an object with no owner.
 // ==============================================================================
+// ModuleId is part of the specialization identity. Different baked modules must not
+// COMDAT-merge NewObject<T>() and inherit another module's lifetime scope.
 template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 T* NewObject()
 {
