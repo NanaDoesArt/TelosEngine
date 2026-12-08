@@ -228,6 +228,8 @@ private:
     eastl::unique_ptr<T> Ptr;
 };
 
+// ModuleId is part of the specialization identity. The owner name and effective
+// lifetime policy below are module-specific, so baked modules must not share this instantiation.
 template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID, typename... Args>
 TSharedPtr<T> MakeShared(Args&&... args)
 {
