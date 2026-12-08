@@ -299,7 +299,7 @@ struct TObjectRegistrar
 {
     TObjectRegistrar()
     {
-        FModuleClassRegistry::GetEntries().Add({
+        FModuleClassRegistry::GetEntries(FString(TELOS_CURRENT_MODULE_NAME)).Add({
             [](const FString& ModuleName) -> bool
             {
                 const EClassRegistrationResult Result =
