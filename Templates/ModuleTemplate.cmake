@@ -19,6 +19,12 @@ endif()
 set(QUALIFIED_MODULE_NAME "${PARENT_PROJECT_NAME}_${MODULE_NAME}")
 set(UNIQUE_TARGET_NAME "Module_${QUALIFIED_MODULE_NAME}")
 
+# A module identity participates in module-sensitive template instantiations.
+# Unlike the display name, this numeric token changes the C++ symbol identity,
+# preventing the linker from merging different modules' ownership contexts.
+string(SHA256 MODULE_ID_HASH "${QUALIFIED_MODULE_NAME}")
+string(SUBSTRING "${MODULE_ID_HASH}" 0 16 MODULE_ID_HEX)
+
 set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 set(MODULE_CORE_H   "${PUBLIC_DIR}/${MODULE_NAME}.h")
@@ -114,6 +120,7 @@ endif()
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
         TELOS_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
+        TELOS_CURRENT_MODULE_ID=0x${MODULE_ID_HEX}ULL
         TELOS_CURRENT_MODULE_PATH_NAME="${PARENT_PROJECT_NAME}::${MODULE_NAME}"
 )
 add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
