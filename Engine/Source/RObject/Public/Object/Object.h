@@ -318,14 +318,14 @@ struct TObjectRegistrar
     }
 };
 
-// RCLASS describes a class; it does not register it. Ownership is declared once,
-// in a .cpp belonging to the module that defines the class:
+// RCLASS describes a class; it does not register it. The module header tool discovers
+// declarations and emits module-local registration in Generated/ModuleReflection.cpp.
+// Module identity therefore stays out of shared class definitions: including a class
+// header from another module cannot register that class as owned by the consumer.
 //
-//     REGISTER_OBJECT_CLASS(RCharacter)
-//
-// This keeps module identity out of shared class definitions. Including a class
-// header from another module cannot accidentally register that class as owned by
-// the consumer, and the same class can safely be linked into a baked executable.
+// REGISTER_OBJECT_CLASS remains available for translation-unit-local classes that cannot
+// be included by generated source. New reflected classes should be declared in headers
+// so the header tool can discover and register them automatically.
 #define RCLASS(ClassName) \
 public: \
     using Super = ThisClass; \

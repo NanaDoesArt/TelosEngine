@@ -59,5 +59,13 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
+# Host-side reflection scanner. It deliberately has no engine dependency so it can
+# run before the module whose headers it scans is compiled.
+add_executable(TelosReflectionHeaderTool
+        "${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tool/Main.cpp"
+)
+target_compile_features(TelosReflectionHeaderTool PRIVATE cxx_std_20)
+set_target_properties(TelosReflectionHeaderTool PROPERTIES FOLDER "Tools")
+
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
