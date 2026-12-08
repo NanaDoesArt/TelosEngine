@@ -24,6 +24,12 @@ set(UNIQUE_TARGET_NAME "Module_${QUALIFIED_MODULE_NAME}")
 # preventing the linker from merging different modules' ownership contexts.
 string(SHA256 MODULE_ID_HASH "${QUALIFIED_MODULE_NAME}")
 string(SUBSTRING "${MODULE_ID_HASH}" 0 16 MODULE_ID_HEX)
+get_property(MODULE_ID_OWNER GLOBAL PROPERTY "TELOS_MODULE_ID_${MODULE_ID_HEX}")
+if(MODULE_ID_OWNER AND NOT MODULE_ID_OWNER STREQUAL QUALIFIED_MODULE_NAME)
+    message(FATAL_ERROR
+            "[Telos] Module identity collision between '${MODULE_ID_OWNER}' and '${QUALIFIED_MODULE_NAME}'.")
+endif()
+set_property(GLOBAL PROPERTY "TELOS_MODULE_ID_${MODULE_ID_HEX}" "${QUALIFIED_MODULE_NAME}")
 
 set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
