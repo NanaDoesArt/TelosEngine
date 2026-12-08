@@ -46,7 +46,7 @@ namespace
     // UnregisterAll makes two passes when other contributions are removed in
     // the first pass. Stay blocked through those two calls, then allow the next
     // FinalizeModule retry to complete.
-    bool UnregisterFinalizeRetryProbe()
+    bool UnregisterFinalizeRetryProbe(const FString&)
     {
         ++GUnregisterRetryAttempts;
         return GUnregisterRetryAttempts >= 3;
@@ -67,13 +67,15 @@ public:
     }
 };
 
+REGISTER_OBJECT_CLASS(FInterfaceLifetimeProbe)
+
 class FInterfaceLifetimeModule : public IModuleInterface
 {
 public:
     bool PrepareModule() override
     {
         GUnregisterRetryAttempts = 0;
-        FModuleClassRegistry::GetEntries().Add({
+        FModuleClassRegistry::GetEntries(FString(TELOS_CURRENT_MODULE_NAME)).Add({
             &RegisterFinalizeRetryProbe,
             &UnregisterFinalizeRetryProbe
         });
