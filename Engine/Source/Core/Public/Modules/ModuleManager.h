@@ -18,7 +18,7 @@ class Core_API FModuleManager
 
     // Installs the executable-generated dependency manifest before any module is loaded.
     // The manifest is validated atomically and remains authoritative for this process.
-    bool RegisterBootGraph(const FBootGraphV2& BootGraph);
+    bool RegisterBootGraph(const FBootGraph& BootGraph);
 
     // Returns a host-owned lifecycle adapter, not the module's concrete C++ object.
     // Do not cast it to a module implementation type. Use a declared public API for
