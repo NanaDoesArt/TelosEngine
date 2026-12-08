@@ -350,9 +350,9 @@ struct FModuleClassRegistry
     #define TELOS_MODULE_LIFETIME_POLICY_VALUE 2
 #endif
 
-// Each module defines its replacement allocation operators, but all of them route through
-// FMemory exported by Core. mimalloc is linked into Core, giving every module one process-wide
-// allocation heap rather than a private allocator instance per DLL.
+// Dynamic modules define replacement allocation operators in their own images. A baked
+// executable defines them once from its entry-point module. Every definition routes through
+// FMemory exported by Core, so all images use one process-wide mimalloc heap.
 #ifndef TELOS_MODULE_API_SYMBOL
     #define TELOS_MODULE_API_SYMBOL TelosGetModuleAPI
 #endif
