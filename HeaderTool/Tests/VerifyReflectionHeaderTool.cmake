@@ -3,26 +3,26 @@ if(NOT DEFINED TOOL OR NOT DEFINED FIXTURE OR NOT DEFINED OUTPUT)
 endif()
 
 execute_process(
-    COMMAND "\${TOOL}" --module "HeaderTool_Tests" --output "\${OUTPUT}" --header "\${FIXTURE}"
+    COMMAND "${TOOL}" --module "HeaderTool_Tests" --output "${OUTPUT}" --header "${FIXTURE}"
     RESULT_VARIABLE TOOL_RESULT
     OUTPUT_VARIABLE TOOL_STDOUT
     ERROR_VARIABLE TOOL_STDERR
 )
 if(NOT TOOL_RESULT EQUAL 0)
-    message(FATAL_ERROR "Header tool failed (\${TOOL_RESULT}): \${TOOL_STDERR}")
+    message(FATAL_ERROR "Header tool failed (${TOOL_RESULT}): ${TOOL_STDERR}")
 endif()
 
-file(READ "\${OUTPUT}" GENERATED)
+file(READ "${OUTPUT}" GENERATED)
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
         "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)")
-    string(FIND "\${GENERATED}" "\${EXPECTED}" POSITION)
+    string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
-        message(FATAL_ERROR "Generated source is missing '\${EXPECTED}'.\n\${GENERATED}")
+        message(FATAL_ERROR "Generated source is missing '${EXPECTED}'.\n${GENERATED}")
     endif()
 endforeach()
 
-string(FIND "\${GENERATED}" "FakeComment" COMMENT_POSITION)
+string(FIND "${GENERATED}" "FakeComment" COMMENT_POSITION)
 if(NOT COMMENT_POSITION EQUAL -1)
     message(FATAL_ERROR "The scanner treated a comment as a reflected declaration.")
 endif()
