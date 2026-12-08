@@ -39,6 +39,8 @@ function(telos_orchestrate_workspace)
         endif()
     endforeach()
 
+    set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
+
     # 2. Configure all project subdirectories
     foreach(PROJ ${DISCOVERED_PROJECTS})
         add_subdirectory(${PROJ})
