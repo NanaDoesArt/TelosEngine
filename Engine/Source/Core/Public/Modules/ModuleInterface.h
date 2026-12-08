@@ -20,6 +20,11 @@
     #define TELOS_CURRENT_MODULE_NAME "UnknownModule"
 #endif
 
+#ifndef TELOS_CURRENT_MODULE_ID
+    // Host code outside a generated module has no module-specific ownership context.
+    #define TELOS_CURRENT_MODULE_ID 0ULL
+#endif
+
 // ==============================================================================
 // Module lifetime vocabulary
 //
