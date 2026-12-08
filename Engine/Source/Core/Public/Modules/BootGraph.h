@@ -2,17 +2,20 @@
 
 #include <cstdint>
 #include <type_traits>
+#include "Modules/ModuleApi.h"
 
 // Versioned C ABI contract between the generated host executable and Launch.
 // Keep this as a standard-layout, trivially-copyable structure containing only
 // fixed-width values and borrowed C strings.
-inline constexpr std::uint32_t TELOS_BOOT_GRAPH_ABI_VERSION = 2;
+inline constexpr std::uint32_t TELOS_BOOT_GRAPH_ABI_VERSION = 3;
 
 struct FBootModule
 {
     const char* ModuleName;
     std::int32_t DependencyCount;
     const char* const* Dependencies;
+    // Non-null when this module is compiled into the host executable.
+    FGetModuleAPIFn BuiltInAPI;
 };
 
 struct FBootGraph
