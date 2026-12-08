@@ -3,9 +3,6 @@
 # This is a host-side Engine tool. It is deliberately not an Engine runtime module:
 # LLVM/Clang are used only while generating reflected registration sources.
 
-find_package(LLVM REQUIRED CONFIG)
-find_package(Clang REQUIRED CONFIG)
-
 set(TOOL_ROLE "REFLECTION_HEADER_TOOL")
 set(TOOL_SOURCE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/Main.cpp"
