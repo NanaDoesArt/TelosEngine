@@ -1,0 +1,46 @@
+name: Reflection Header Tool
+
+on:
+  pull_request:
+    paths:
+      - "HeaderTool/**"
+      - "CMakeLists.txt"
+      - "Templates/**"
+      - "Engine/Source/RObject/Public/Object/Object.h"
+      - ".github/workflows/reflection-header-tool.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "HeaderTool/**"
+      - "CMakeLists.txt"
+      - "Templates/**"
+      - "Engine/Source/RObject/Public/Object/Object.h"
+      - ".github/workflows/reflection-header-tool.yml"
+  workflow_dispatch:
+
+jobs:
+  linux-clang-tool:
+    name: Build and test LibTooling host executable
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install LLVM and Clang development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build llvm-18-dev libclang-18-dev clang-18
+
+      - name: Configure
+        run: >
+          cmake -S HeaderTool -B build/header-tool -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH=/usr/lib/llvm-18
+
+      - name: Build
+        run: cmake --build build/header-tool --parallel
+
+      - name: Test AST discovery
+        run: ctest --test-dir build/header-tool --output-on-failure
