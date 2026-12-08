@@ -33,9 +33,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes cmake ninja-build llvm-18-dev libclang-18-dev libclang-cpp18-dev clang-18 \
-  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
-  libxinerama-dev libxss-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
-  libdecor-0-dev libasound2-dev
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+          libxinerama-dev libxss-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
+          libdecor-0-dev libasound2-dev
 
       - name: Verify required Clang AST headers
         run: |
