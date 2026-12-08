@@ -108,11 +108,17 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
         TELOS_MODULE_BUILTIN=1
         TELOS_MODULE_API_SYMBOL=${MODULE_API_SYMBOL}
     )
-    get_target_property(MODULE_EXPORT_SYMBOL ${MOD_TARGET} DEFINE_SYMBOL)
-    if(NOT MODULE_EXPORT_SYMBOL)
-        set(MODULE_EXPORT_SYMBOL "${MOD_TARGET}_EXPORTS")
-    endif()
-    target_compile_definitions(${BAKED_TARGET} PRIVATE "${MODULE_EXPORT_SYMBOL}=1")
+    # Every baked module's public API is implemented in this executable. Mark
+    # those API headers as exports when compiling every baked module; dependencies
+    # that remain dynamic keep their normal dllimport declarations.
+    get_property(PROJECT_BAKED_MODULES GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_BAKED_MODULE_TARGETS")
+    foreach(BUILTIN_MODULE IN LISTS PROJECT_BAKED_MODULES)
+        get_target_property(MODULE_EXPORT_SYMBOL ${BUILTIN_MODULE} DEFINE_SYMBOL)
+        if(NOT MODULE_EXPORT_SYMBOL)
+            set(MODULE_EXPORT_SYMBOL "${BUILTIN_MODULE}_EXPORTS")
+        endif()
+        target_compile_definitions(${BAKED_TARGET} PRIVATE "${MODULE_EXPORT_SYMBOL}=1")
+    endforeach()
     get_property(ENTRY_POINT_MODULE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_ENTRY_POINT")
     string(REPLACE "::" "_" ENTRY_POINT_TARGET "Module_${ENTRY_POINT_MODULE}")
     if(MOD_TARGET STREQUAL ENTRY_POINT_TARGET)
@@ -260,6 +266,13 @@ function(telos_package_project PROJ)
         list(REMOVE_DUPLICATES BAKED_THIRD_PARTY_DEPENDENCIES)
 
         add_executable(${PROJ} "${BOOT_MANIFEST_SOURCE}")
+        foreach(BUILTIN_MODULE IN LISTS BAKED_MODULE_TARGETS)
+            get_target_property(MODULE_EXPORT_SYMBOL ${BUILTIN_MODULE} DEFINE_SYMBOL)
+            if(NOT MODULE_EXPORT_SYMBOL)
+                set(MODULE_EXPORT_SYMBOL "${BUILTIN_MODULE}_EXPORTS")
+            endif()
+            target_compile_definitions(${PROJ} PRIVATE "${MODULE_EXPORT_SYMBOL}=1")
+        endforeach()
         target_link_libraries(${PROJ} PRIVATE
             Engine::CoreAPI
             ${BAKED_OBJECT_TARGETS}
