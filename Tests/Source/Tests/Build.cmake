@@ -116,7 +116,7 @@ if(TELOS_R_OBJECT_SHARED_OWNERSHIP_COMPILES)
         "[Telos] TSharedPtr unexpectedly accepted ownership of an RObject subclass.")
 endif()
 if(NOT TELOS_R_OBJECT_SHARED_OWNERSHIP_OUTPUT MATCHES
-        "TSharedPtr cannot manage RObject subclasses")
+        "RObject subclasses cannot use MakeShared")
     message(FATAL_ERROR
         "[Telos] RObject ownership compile probe failed for an unexpected reason:\n"
         "${TELOS_R_OBJECT_SHARED_OWNERSHIP_OUTPUT}")

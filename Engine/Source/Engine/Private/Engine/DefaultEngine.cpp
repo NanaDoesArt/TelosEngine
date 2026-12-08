@@ -9,7 +9,34 @@ REGISTER_OBJECT_CLASS(RDefaultEngine)
 void RDefaultEngine::Init()
 {
     Super::Init();
+    
+    CreateDefaultEngineWindow();
 
+    TELOS_LOG(LogCore, Info, "[DefaultEngine] DefaultEngine Class is being initialized!");
+}
+
+void RDefaultEngine::Shutdown()
+{
+    REngine::Shutdown();
+}
+
+void RDefaultEngine::Start()
+{
+    REngine::Start();
+}
+
+void RDefaultEngine::Tick(const FFrameTime& FrameTime)
+{
+    Super::Tick(FrameTime);
+}
+
+void RDefaultEngine::Serialize(FArchive& Ar)
+{
+    REngine::Serialize(Ar);
+}
+
+void RDefaultEngine::CreateDefaultEngineWindow()
+{
     FSurfaceWindowDefinition WindowDefinition;
     WindowDefinition.Title = "Telos Engine";
 
@@ -71,26 +98,4 @@ void RDefaultEngine::Init()
         TELOS_LOG(LogCore, Error, "[DefaultEngine] Failed to create the main window.");
         RequestExit();
     }
-
-    TELOS_LOG(LogCore, Info, "[DefaultEngine] DefaultEngine Class is being initialized!");
-}
-
-void RDefaultEngine::Shutdown()
-{
-    REngine::Shutdown();
-}
-
-void RDefaultEngine::Start()
-{
-    REngine::Start();
-}
-
-void RDefaultEngine::Tick(const FFrameTime& FrameTime)
-{
-    Super::Tick(FrameTime);
-}
-
-void RDefaultEngine::Serialize(FArchive& Ar)
-{
-    REngine::Serialize(Ar);
 }

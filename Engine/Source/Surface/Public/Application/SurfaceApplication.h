@@ -26,7 +26,7 @@ public:
     bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);
 
     SurfaceWindow* FindWindow(FWindowId Id) const;
-    const TArray<TSharedPtr<SurfaceWindow>>& GetWindows() const { return Windows; }
+    const TArray<TSharedRef<SurfaceWindow>>& GetWindows() const { return Windows; }
     void DrainEvents(TArray<FApplicationEvent>& OutEvents);
 
     bool IsInitialized() const { return bInitialized; }
@@ -36,7 +36,7 @@ private:
     FSurfaceApplication() = default;
     ~FSurfaceApplication();
 
-    TArray<TSharedPtr<SurfaceWindow>> Windows;
+    TArray<TSharedRef<SurfaceWindow>> Windows;
     TArray<FApplicationEvent> PendingEvents;
     bool bInitialized = false;
     bool bPreviousAutoExitOnWindowClose = true;

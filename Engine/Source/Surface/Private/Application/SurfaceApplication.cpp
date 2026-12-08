@@ -61,9 +61,9 @@ void FSurfaceApplication::Shutdown()
     // down. FApplication remains independently owned by the Application module.
     while (!Windows.IsEmpty())
     {
-        TSharedPtr<SurfaceWindow> Window = Windows[Windows.Num() - 1];
+        TSharedRef<SurfaceWindow> Window = Windows[Windows.Num() - 1];
 
-        if (Window.IsValid() && Window->NativeWindow)
+        if (Window->NativeWindow)
         {
             FApplication::Get().DestroyWindow(Window->NativeWindow);
             Window->DetachNativeWindow();
@@ -93,7 +93,7 @@ bool FSurfaceApplication::AddWindow(
         return false;
     }
 
-    for (const TSharedPtr<SurfaceWindow>& Existing : Windows)
+    for (const TSharedRef<SurfaceWindow>& Existing : Windows)
     {
         if (Existing.Get() == Window.Get())
         {
@@ -124,7 +124,7 @@ bool FSurfaceApplication::AddWindow(
     }
 
     Window->AttachNativeWindow(NativeWindow);
-    Windows.Add(Window.ToSharedPtr());
+    Windows.Add(Window);
 
     if (bShowImmediately && Definition.bInitiallyVisible)
     {
@@ -163,9 +163,9 @@ SurfaceWindow* FSurfaceApplication::FindWindow(FWindowId Id) const
         return nullptr;
     }
 
-    for (const TSharedPtr<SurfaceWindow>& Window : Windows)
+    for (const TSharedRef<SurfaceWindow>& Window : Windows)
     {
-        if (Window.IsValid() && Window->GetWindowId() == Id)
+        if (Window->GetWindowId() == Id)
         {
             return Window.Get();
         }

@@ -267,6 +267,13 @@ TSharedRef<T> MakeSharedRef(Args&&... args)
 }
 
 template <typename T, typename... Args>
+TSharedRef<T> MakeSharedRef(Args&&... args)
+{
+    static_assert(sizeof(T) > 0, "MakeSharedRef requires a complete type.");
+    return MakeShared<T>(eastl::forward<Args>(args)...).ToSharedRef();
+}
+
+template <typename T, typename... Args>
 TUniquePtr<T> MakeUnique(Args&&... args)
 {
     static_assert(sizeof(T) > 0, "MakeUnique requires a complete type.");
