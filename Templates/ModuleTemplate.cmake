@@ -96,25 +96,15 @@ file(GLOB_RECURSE SOURCE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${PRIVA
 file(GLOB_RECURSE HEADER_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${PUBLIC_DIR}/*.h" "${PUBLIC_DIR}/*.hpp")
 file(GLOB_RECURSE PRIVATE_HEADER_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${PRIVATE_DIR}/*.h" "${PRIVATE_DIR}/*.hpp")
 
-# Discover RCLASS declarations and generate one registrar translation unit per module.
-# SOURCE_FILES is shared by the dynamic and baked module targets, so both build forms
-# compile exactly the same generated registrations.
+# Reflection is generated after all module targets exist, so the tool can use
+# the complete dependency usage graph independent of directory traversal order.
 set(MODULE_REFLECTION_HEADERS ${HEADER_FILES} ${PRIVATE_HEADER_FILES})
 list(REMOVE_DUPLICATES MODULE_REFLECTION_HEADERS)
 set(MODULE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated")
 file(MAKE_DIRECTORY "${MODULE_GENERATED_DIR}")
 set(MODULE_REFLECTION_CPP "${MODULE_GENERATED_DIR}/ModuleReflection.cpp")
-set(MODULE_REFLECTION_ARGUMENTS --module "${QUALIFIED_MODULE_NAME}" --output "${MODULE_REFLECTION_CPP}")
-foreach(REFLECTION_HEADER IN LISTS MODULE_REFLECTION_HEADERS)
-    list(APPEND MODULE_REFLECTION_ARGUMENTS --header "${REFLECTION_HEADER}")
-endforeach()
-add_custom_command(
-        OUTPUT "${MODULE_REFLECTION_CPP}"
-        COMMAND $<TARGET_FILE:TelosReflectionHeaderTool> ${MODULE_REFLECTION_ARGUMENTS}
-        DEPENDS TelosReflectionHeaderTool ${MODULE_REFLECTION_HEADERS}
-        COMMENT "Generating reflected registrations for ${QUALIFIED_MODULE_NAME}..."
-        VERBATIM
-)
+set(MODULE_REFLECTION_SCRIPT "${MODULE_REFLECTION_CPP}.cmake-$<CONFIG>")
+set_source_files_properties("${MODULE_REFLECTION_CPP}" PROPERTIES GENERATED TRUE)
 
 # A normal module has no author-defined lifecycle class. Generate its entry point
 # into the build tree so the module still exports the same validated C ABI and
@@ -143,12 +133,21 @@ if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
     list(APPEND SOURCE_FILES "${MODULE_ENTRY_POINT_CPP}")
 endif()
 
-# Add generated reflection only after source scanning above: the output does not exist
-# at configure time, so it must not be passed to file(READ) while detecting custom entry points.
+# Generated registrations are appended after custom entry-point source scanning.
 list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 
 # Target Runtime Registration
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
+
+# Keep the custom rule in the same CMake directory as the module target. The
+# argument script is generated later, after the complete target graph is known.
+add_custom_command(
+        OUTPUT "${MODULE_REFLECTION_CPP}"
+        COMMAND "${CMAKE_COMMAND}" -P "${MODULE_REFLECTION_SCRIPT}"
+        DEPENDS "${MODULE_REFLECTION_SCRIPT}" TelosReflectionHeaderTool ${MODULE_REFLECTION_HEADERS}
+        COMMENT "Generating reflected registrations for ${QUALIFIED_MODULE_NAME}..."
+        VERBATIM
+)
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
         TELOS_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
         TELOS_CURRENT_MODULE_ID=0x${MODULE_ID_HEX}ULL
@@ -258,3 +257,7 @@ set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_API_TARGET" "${API_TARGET}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_NAME" "${MODULE_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_ID_HEX" "${MODULE_ID_HEX}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_PATH_NAME" "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_HEADERS" "${MODULE_REFLECTION_HEADERS}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SOURCE" "${MODULE_REFLECTION_CPP}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SCRIPT" "${MODULE_REFLECTION_SCRIPT}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_NAME" "${QUALIFIED_MODULE_NAME}")
