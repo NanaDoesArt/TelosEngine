@@ -61,13 +61,14 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
 include(CTest)
+set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
 
 # The test exercises the same host executable configured as an Engine project tool.
 get_property(REFLECTION_TOOL_TARGET GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET)
-if(BUILD_TESTING)
+if(TELOS_BUILD_TESTING)
     if(NOT REFLECTION_TOOL_TARGET OR NOT TARGET "${REFLECTION_TOOL_TARGET}")
         message(FATAL_ERROR "[Telos] Reflection tool test target was not configured.")
     endif()
