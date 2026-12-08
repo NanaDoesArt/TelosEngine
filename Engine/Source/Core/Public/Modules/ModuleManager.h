@@ -107,6 +107,7 @@ class Core_API FModuleManager
     {
         void* Handle = nullptr;
         IModuleInterface* Instance = nullptr;
+        bool bBuiltIn = false;
         EModuleState State = EModuleState::Loading;
         EModuleLifetimePolicy LifetimePolicy = EModuleLifetimePolicy::Unknown;
 
@@ -184,6 +185,7 @@ class Core_API FModuleManager
     TMap<FString, FModuleLeaseRecord> ModuleLeaseRecords;
     TMap<FString, FModuleRecord> LoadedModules;
     TMap<FString, TArray<FString>> ModuleDependencies;
+    TMap<FString, FGetModuleAPIFn> BuiltInModuleAPIs;
     TArray<FRuntimeRecord> Runtimes;
     TArray<FModularFeatureRecord> ModularFeatures;
     TArray<FString> LoadOrder;
