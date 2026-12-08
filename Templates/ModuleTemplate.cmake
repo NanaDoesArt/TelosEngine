@@ -115,7 +115,6 @@ add_custom_command(
         COMMENT "Generating reflected registrations for ${QUALIFIED_MODULE_NAME}..."
         VERBATIM
 )
-list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 
 # A normal module has no author-defined lifecycle class. Generate its entry point
 # into the build tree so the module still exports the same validated C ABI and
@@ -143,6 +142,10 @@ if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
     )
     list(APPEND SOURCE_FILES "${MODULE_ENTRY_POINT_CPP}")
 endif()
+
+# Add generated reflection only after source scanning above: the output does not exist
+# at configure time, so it must not be passed to file(READ) while detecting custom entry points.
+list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 
 # Target Runtime Registration
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
