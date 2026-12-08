@@ -110,6 +110,7 @@ bool FModuleManager::RegisterBootGraph(const FBootGraph& BootGraph)
     }
 
     TMap<FString, TArray<FString>> NewDependencies;
+    TMap<FString, FGetModuleAPIFn> NewBuiltInModuleAPIs;
     TArray<FString> ModuleNames;
 
     for (int32_t ModuleIndex = 0; ModuleIndex < BootGraph.ModuleCount; ++ModuleIndex)
@@ -161,6 +162,11 @@ bool FModuleManager::RegisterBootGraph(const FBootGraph& BootGraph)
             Dependencies.Add(Dependency);
         }
 
+        if (Module.BuiltInAPI)
+        {
+            NewBuiltInModuleAPIs.Add(ModuleName, Module.BuiltInAPI);
+        }
+
         ModuleNames.Add(ModuleName);
         NewDependencies.Add(ModuleName, Dependencies);
     }
@@ -202,6 +208,7 @@ bool FModuleManager::RegisterBootGraph(const FBootGraph& BootGraph)
     }
 
     ModuleDependencies = NewDependencies;
+    BuiltInModuleAPIs = NewBuiltInModuleAPIs;
     return true;
 }
 
@@ -215,7 +222,7 @@ bool FModuleManager::IsModuleLoaded(const FString& ModuleName) const
 
     return Record &&
         Record->State == EModuleState::Started &&
-        Record->Handle != nullptr &&
+        (Record->bBuiltIn || Record->Handle != nullptr) &&
         Record->Instance != nullptr;
 }
 
@@ -626,7 +633,7 @@ bool FModuleManager::HasLoadedDependents(
     {
         const FString& CandidateName = Entry.first;
         const FModuleRecord& Candidate = Entry.second;
-        if (CandidateName == ModuleName || !Candidate.Handle)
+        if (CandidateName == ModuleName || (!Candidate.Handle && !Candidate.bBuiltIn))
         {
             continue;
         }
@@ -965,9 +972,11 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
-    void* Handle = FPlatformProcess::GetDllHandle(ModuleName);
+    const FGetModuleAPIFn* BuiltInAPI = BuiltInModuleAPIs.Find(ModuleName);
+    const bool bBuiltIn = BuiltInAPI != nullptr;
+    void* Handle = bBuiltIn ? nullptr : FPlatformProcess::GetDllHandle(ModuleName);
 
-    if (!Handle)
+    if (!bBuiltIn && !Handle)
     {
         TELOS_LOG(
             LogCore,
@@ -984,6 +993,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     FModuleRecord NewRecord;
     NewRecord.Handle = Handle;
     NewRecord.Instance = nullptr;
+    NewRecord.bBuiltIn = bBuiltIn;
     NewRecord.State = EModuleState::Loading;
 
     LoadedModules.Add(ModuleName, NewRecord);
@@ -1036,9 +1046,11 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         MarkFailed(false);
     };
 
-    auto GetModuleApi = reinterpret_cast<FGetModuleAPIFn>(
-        FPlatformProcess::GetDllExport(Handle, "TelosGetModuleAPI")
-    );
+    FGetModuleAPIFn GetModuleApi = bBuiltIn
+        ? *BuiltInAPI
+        : reinterpret_cast<FGetModuleAPIFn>(
+            FPlatformProcess::GetDllExport(Handle, "TelosGetModuleAPI")
+        );
 
     if (!GetModuleApi)
     {
@@ -1082,9 +1094,10 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
         return nullptr;
     }
 
-    if (Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RESIDENT &&
-        Api->LifetimePolicy != TELOS_MODULE_LIFETIME_UNLOADABLE &&
-        Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RELOADABLE)
+    if ((bBuiltIn && Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RESIDENT) ||
+        (Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RESIDENT &&
+         Api->LifetimePolicy != TELOS_MODULE_LIFETIME_UNLOADABLE &&
+         Api->LifetimePolicy != TELOS_MODULE_LIFETIME_RELOADABLE))
     {
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] Module '{}' returned an invalid lifetime policy.",
@@ -1094,7 +1107,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     }
 
     FModuleRecord* ApiRecord = LoadedModules.Find(ModuleName);
-    if (!ApiRecord || ApiRecord->Handle != Handle)
+    if (!ApiRecord || ApiRecord->Handle != Handle || ApiRecord->bBuiltIn != bBuiltIn)
     {
         MarkAbiFailure();
         return nullptr;
@@ -1160,7 +1173,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     FModuleRecord* Record = LoadedModules.Find(ModuleName);
 
-    if (!Record || Record->Handle != Handle)
+    if (!Record || Record->Handle != Handle || Record->bBuiltIn != bBuiltIn)
     {
         delete ModuleInstance;
         TELOS_LOG(LogCore, Fatal,
@@ -1193,7 +1206,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     Record = LoadedModules.Find(ModuleName);
 
-    if (!Record || Record->Handle != Handle || Record->Instance != ModuleInstance)
+    if (!Record || Record->Handle != Handle || Record->bBuiltIn != bBuiltIn || Record->Instance != ModuleInstance)
     {
         TELOS_LOG(
             LogCore,
