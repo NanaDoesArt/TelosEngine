@@ -357,11 +357,12 @@ struct FModuleClassRegistry
     #define TELOS_MODULE_API_SYMBOL TelosGetModuleAPI
 #endif
 
-#if defined(TELOS_MODULE_BUILTIN)
-    // A baked module shares the executable's global allocation operators.
+#if defined(TELOS_MODULE_BUILTIN) && !defined(TELOS_MODULE_DEFINE_ALLOCATORS)
+    // Most baked modules use the executable's one process-wide allocator definition.
     #define TELOS_MODULE_ALLOCATORS
-    #define TELOS_MODULE_API_EXPORT extern "C"
 #else
+    // Dynamic modules each define these operators in their own image. The baked
+    // entry-point module defines them once for the host executable.
     #define TELOS_MODULE_ALLOCATORS \
         void* operator new(size_t size) { void* Ptr = FMemory::Malloc(size); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
         void* operator new[](size_t size) { void* Ptr = FMemory::Malloc(size); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
@@ -381,6 +382,11 @@ struct FModuleClassRegistry
         void operator delete[](void* ptr, size_t) noexcept { FMemory::Free(ptr); } \
         void operator delete(void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); } \
         void operator delete[](void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); }
+#endif
+
+#if defined(TELOS_MODULE_BUILTIN)
+    #define TELOS_MODULE_API_EXPORT extern "C"
+#else
     #define TELOS_MODULE_API_EXPORT extern "C" TELOS_DLLEXPORT
 #endif
 
