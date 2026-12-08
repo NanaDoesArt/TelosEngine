@@ -208,15 +208,15 @@ extern "C" TELOS_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
 #include "Modules/ModuleManager.h"
 #include <cstdio>
 
-extern "C" TELOS_EXPORT const FBootGraphV2* GetBootGraphV2(std::uint32_t RequestedVersion)
+extern "C" TELOS_EXPORT const FBootGraph* GetBootGraph(std::uint32_t RequestedVersion)
 {
     @BOOT_DEPENDENCY_ARRAYS_STR@
-    static const FBootModuleV2 Modules[] = {
+    static const FBootModule Modules[] = {
     @BOOT_MODULE_RECORDS_STR@
     };
-    static const FBootGraphV2 BootGraph{
+    static const FBootGraph BootGraph{
         TELOS_BOOT_GRAPH_ABI_VERSION,
-        static_cast<std::uint32_t>(sizeof(FBootGraphV2)),
+        static_cast<std::uint32_t>(sizeof(FBootGraph)),
         static_cast<std::int32_t>(sizeof(Modules) / sizeof(Modules[0])),
         Modules
     };
