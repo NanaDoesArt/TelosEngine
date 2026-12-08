@@ -19,7 +19,15 @@ separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
 
 if(TARGET clang-cpp)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
+    if(NOT TARGET LLVM)
+        message(FATAL_ERROR
+            "The LLVM CMake package did not provide the shared LLVM target.")
+    endif()
+
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        clang-cpp
+        LLVM
+    )
 else()
     target_link_libraries(TelosReflectionHeaderTool PRIVATE
         clangTooling
@@ -28,6 +36,9 @@ else()
         clangBasic
         clangLex
     )
+
+    llvm_map_components_to_libnames(LLVM_LIBRARIES support)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE ${LLVM_LIBRARIES})
 endif()
 
 set_property(TARGET TelosReflectionHeaderTool APPEND PROPERTY BUILD_RPATH
