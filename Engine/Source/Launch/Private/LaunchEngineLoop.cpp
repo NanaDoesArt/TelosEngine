@@ -189,20 +189,20 @@ int32 FEngineLoop::Init()
 
     TELOS_LOG(LogCore, Info, "[Launch] Engine Init: Loading boot modules...");
 
-    auto GetBootGraph = reinterpret_cast<FGetBootGraphV2Fn>(
-        FPlatformProcess::GetMainExecutableExport("GetBootGraphV2")
+    auto GetBootGraph = reinterpret_cast<FGetBootGraphFn>(
+        FPlatformProcess::GetMainExecutableExport("GetBootGraph")
     );
 
     if (!GetBootGraph)
     {
-        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootGraphV2() not found in host executable.");
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: GetBootGraph() not found in host executable.");
         return 2;
     }
 
-    const FBootGraphV2* BootGraph = GetBootGraph(TELOS_BOOT_GRAPH_ABI_VERSION);
+    const FBootGraph* BootGraph = GetBootGraph(TELOS_BOOT_GRAPH_ABI_VERSION);
     if (!BootGraph ||
         BootGraph->AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
-        BootGraph->StructSize < sizeof(FBootGraphV2) ||
+        BootGraph->StructSize < sizeof(FBootGraph) ||
         BootGraph->ModuleCount < 0 ||
         (BootGraph->ModuleCount > 0 && !BootGraph->Modules))
     {
