@@ -30,6 +30,9 @@ public:
     }
 };
 
+REGISTER_OBJECT_CLASS(RTestsShutdownEngine)
+REGISTER_OBJECT_CLASS(FSharedFunctionObject)
+
 namespace
 {
     void VerifyCheck(bool bCondition, const char* TestName, const char* Detail)
@@ -290,6 +293,20 @@ namespace
     };
 
     FTestModuleRuntime GTestModuleRuntime;
+
+    // Explicit class ownership belongs to Tests_Tests, not to the shared class
+    // declarations. Keep base classes before derived classes for readable startup order;
+    // the contribution registry still retries deferred entries defensively.
+    REGISTER_OBJECT_CLASS(FTestLeafEntity)
+    REGISTER_OBJECT_CLASS(FNestedConstructorEntity)
+    REGISTER_OBJECT_CLASS(FTestDevice)
+    REGISTER_OBJECT_CLASS(FTestDeviceChild)
+    REGISTER_OBJECT_CLASS(FTestVehicle)
+    REGISTER_OBJECT_CLASS(FTestCar)
+    REGISTER_OBJECT_CLASS(FTestSportsCar)
+    REGISTER_OBJECT_CLASS(FTestDualNamed)
+    REGISTER_OBJECT_CLASS(FTestUnloadBase)
+    REGISTER_OBJECT_CLASS(FTestUnloadDerived)
 
 }
 
