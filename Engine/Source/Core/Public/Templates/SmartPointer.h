@@ -81,7 +81,7 @@ private:
     template <typename U>
     friend class TWeakPtr;
 
-    template <typename U, typename... Args>
+    template <typename U, uint64_t ModuleId, typename... Args>
     friend TSharedPtr<U> MakeShared(Args&&... args);
 
     // Member order is intentional: Ptr is destroyed before Lease, so EASTL's
@@ -228,7 +228,9 @@ private:
     eastl::unique_ptr<T> Ptr;
 };
 
-template <typename T, typename... Args>
+// ModuleId is part of the specialization identity. The owner name and effective
+// lifetime policy below are module-specific, so baked modules must not share this instantiation.
+template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID, typename... Args>
 TSharedPtr<T> MakeShared(Args&&... args)
 {
     static_assert(sizeof(T) > 0, "MakeShared requires a complete type.");
@@ -256,6 +258,12 @@ TSharedPtr<T> MakeShared(Args&&... args)
     eastl::shared_ptr<T> Shared =
         eastl::make_shared<T>(eastl::forward<Args>(args)...);
     return TSharedPtr<T>(Shared, Lease);
+}
+
+template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID, typename... Args>
+TSharedRef<T> MakeSharedRef(Args&&... args)
+{
+    return MakeShared<T, ModuleId>(eastl::forward<Args>(args)...).ToSharedRef();
 }
 
 template <typename T, typename... Args>

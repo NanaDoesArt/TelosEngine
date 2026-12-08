@@ -20,6 +20,11 @@
     #define TELOS_CURRENT_MODULE_NAME "UnknownModule"
 #endif
 
+#ifndef TELOS_CURRENT_MODULE_ID
+    // Host code outside a generated module has no module-specific ownership context.
+    #define TELOS_CURRENT_MODULE_ID 0ULL
+#endif
+
 // ==============================================================================
 // Module lifetime vocabulary
 //
@@ -187,8 +192,10 @@ public:
 // module's life. Core only sees two function pointers; what they do is not Core's
 // business. Object class registration is the only contribution today.
 //
-// The table is a function-local static, so each library gets its own: entries added
-// by a module's static initialization are read back by that same library's wrapper.
+// The table is a function-local static, partitioned by module name. In a baked
+// executable, several modules share the same table without sharing their contributions;
+// in a dynamic build, each image has its own table. The module wrapper always reads the
+// entries registered under its own name.
 // ==============================================================================
 struct FModuleClassRegistry
 {
@@ -196,7 +203,7 @@ struct FModuleClassRegistry
 
     // Returns false when the entry cannot be removed yet (another registered class still
     // derives from it). The DLL must stay loaded, and a later retry can finish the job.
-    using FUnregisterFn = bool(*)();
+    using FUnregisterFn = bool(*)(const FString& ModuleName);
 
     struct FEntry
     {
@@ -301,7 +308,7 @@ struct FModuleClassRegistry
                 {
                     if (Entry.Unregister)
                     {
-                        bUnregistered = Entry.Unregister();
+                        bUnregistered = Entry.Unregister(ModuleName);
                     }
                 }
                 catch (...)
@@ -343,18 +350,19 @@ struct FModuleClassRegistry
     #define TELOS_MODULE_LIFETIME_POLICY_VALUE 2
 #endif
 
-// Each module defines its replacement allocation operators, but all of them route through
-// FMemory exported by Core. mimalloc is linked into Core, giving every module one process-wide
-// allocation heap rather than a private allocator instance per DLL.
+// Dynamic modules define replacement allocation operators in their own images. A baked
+// executable defines them once from its entry-point module. Every definition routes through
+// FMemory exported by Core, so all images use one process-wide mimalloc heap.
 #ifndef TELOS_MODULE_API_SYMBOL
     #define TELOS_MODULE_API_SYMBOL TelosGetModuleAPI
 #endif
 
-#if defined(TELOS_MODULE_BUILTIN)
-    // A baked module shares the executable's global allocation operators.
+#if defined(TELOS_MODULE_BUILTIN) && !defined(TELOS_MODULE_DEFINE_ALLOCATORS)
+    // Most baked modules use the executable's one process-wide allocator definition.
     #define TELOS_MODULE_ALLOCATORS
-    #define TELOS_MODULE_API_EXPORT extern "C"
 #else
+    // Dynamic modules each define these operators in their own image. The baked
+    // entry-point module defines them once for the host executable.
     #define TELOS_MODULE_ALLOCATORS \
         void* operator new(size_t size) { void* Ptr = FMemory::Malloc(size); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
         void* operator new[](size_t size) { void* Ptr = FMemory::Malloc(size); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
@@ -374,6 +382,11 @@ struct FModuleClassRegistry
         void operator delete[](void* ptr, size_t) noexcept { FMemory::Free(ptr); } \
         void operator delete(void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); } \
         void operator delete[](void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); }
+#endif
+
+#if defined(TELOS_MODULE_BUILTIN)
+    #define TELOS_MODULE_API_EXPORT extern "C"
+#else
     #define TELOS_MODULE_API_EXPORT extern "C" TELOS_DLLEXPORT
 #endif
 

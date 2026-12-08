@@ -52,7 +52,7 @@ class Core_API FModuleManager
     // until both the managed object and its control block have been destroyed.
     int32_t GetModuleLeaseCount(const FString& ModuleName) const;
 
-    // Counts modules whose library is loaded and started. Detached records are not loaded.
+    // Counts modules that are loaded and started, whether built-in or dynamically mapped.
     int32_t GetLoadedModuleCount() const;
 
     // Counts every still-mapped non-resident module image, including failed or partially
@@ -75,7 +75,9 @@ class Core_API FModuleManager
     // Publish an interface implementation from the calling module. The manager
     // records its owner from TELOS_CURRENT_MODULE_NAME at the call site and removes
     // all of that module's features as soon as shutdown begins.
-    template <typename TFeature>
+    // ModuleId makes the owner context part of the template specialization so
+    // two baked modules cannot COMDAT-merge calls with different module ownership.
+    template <typename TFeature, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
     bool RegisterModularFeature(TFeature* Feature)
     {
         static_assert(std::is_base_of<IModularFeature, TFeature>::value,
@@ -107,6 +109,7 @@ class Core_API FModuleManager
     {
         void* Handle = nullptr;
         IModuleInterface* Instance = nullptr;
+        bool bBuiltIn = false;
         EModuleState State = EModuleState::Loading;
         EModuleLifetimePolicy LifetimePolicy = EModuleLifetimePolicy::Unknown;
 
@@ -184,6 +187,7 @@ class Core_API FModuleManager
     TMap<FString, FModuleLeaseRecord> ModuleLeaseRecords;
     TMap<FString, FModuleRecord> LoadedModules;
     TMap<FString, TArray<FString>> ModuleDependencies;
+    TMap<FString, FGetModuleAPIFn> BuiltInModuleAPIs;
     TArray<FRuntimeRecord> Runtimes;
     TArray<FModularFeatureRecord> ModularFeatures;
     TArray<FString> LoadOrder;

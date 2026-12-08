@@ -195,6 +195,9 @@ namespace FunctionReflectionTest
 
         RREFLECT_FUNCTION(GetArmor);
     };
+
+    REGISTER_OBJECT_CLASS(FTestFunctionObject)
+    REGISTER_OBJECT_CLASS(FTestFunctionChild)
 }
 
 #define FUNCTION_STRINGIFY_IMPL(Value) #Value

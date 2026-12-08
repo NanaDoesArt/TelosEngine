@@ -146,8 +146,9 @@ inline void Destroy(RObject* Obj)
 // The registry owns the name -> scope map. The module manager never sees a scope, an RObject
 // or this class.
 //
-// Not RCLASS'd on purpose: RCLASS installs a per-DLL auto-registrar, and this class must be
-// registered exactly once, by the object runtime, on first use (see EnsureBootstrapClasses()).
+// Not RCLASS'd on purpose: this is an object-runtime bootstrap type, registered exactly
+// once by the object runtime on first use (see EnsureBootstrapClasses()), not by a module
+// contribution.
 // ==============================================================================
 class RObject_API FObjectScope : public RObject
 {
@@ -235,7 +236,9 @@ const To* Cast(const From* Src)
 // calling module is the only owner you cannot accidentally outlive: the object dies when that
 // module unloads. There is deliberately no way to create an object with no owner.
 // ==============================================================================
-template <typename T>
+// ModuleId is part of the specialization identity. Different baked modules must not
+// COMDAT-merge NewObject<T>() and inherit another module's lifetime scope.
+template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 T* NewObject()
 {
     FObjectRegistry& Registry = FObjectRegistry::Get();
@@ -297,49 +300,32 @@ const FClassInfo* LoadClass(const FString& PathOrName)
 template <typename TClass>
 struct TObjectRegistrar
 {
-    TObjectRegistrar()
+    explicit TObjectRegistrar(const FString& ModuleName)
     {
-        FModuleClassRegistry::GetEntries(FString(TELOS_CURRENT_MODULE_NAME)).Add({
-            [](const FString& ModuleName) -> bool
+        FModuleClassRegistry::GetEntries(ModuleName).Add({
+            [](const FString& OwningModule) -> bool
             {
                 const EClassRegistrationResult Result =
-                    FObjectRegistry::Get().RegisterClass<TClass>(ModuleName);
+                    FObjectRegistry::Get().RegisterClass<TClass>(OwningModule);
                 return Result == EClassRegistrationResult::Registered ||
                     Result == EClassRegistrationResult::AlreadyRegistered;
             },
-
-            // TELOS_CURRENT_MODULE_NAME is expanded in the module that compiled this copy
-            // of the registrar, which is exactly the module that owns this entry.
-            []() -> bool
+            [](const FString& OwningModule) -> bool
             {
-                return FObjectRegistry::Get().UnregisterClass<TClass>(
-                    TELOS_CURRENT_MODULE_NAME
-                );
+                return FObjectRegistry::Get().UnregisterClass<TClass>(OwningModule);
             }
         });
     }
 };
 
-// RCLASS goes in the class declaration, in a header or in a .cpp.
+// RCLASS describes a class; it does not register it. Ownership is declared once,
+// in a .cpp belonging to the module that defines the class:
 //
-// A class in a header shared by several modules gets one registrar per module, which is
-// harmless: registration is idempotent, the declaring module owns the class (dependencies boot
-// first), and every other copy is ignored on register and skipped on unregister. A different
-// class reusing the same name is rejected as a collision.
+//     REGISTER_OBJECT_CLASS(RCharacter)
 //
-// One requirement remains: the declaring module needs at least one .cpp that includes the
-// header, or the compiler may never emit that module's copy and a consumer could become the
-// owner. The failure is conservative (the class is pinned to a loaded module), never dangling.
-//
-// The name is compiler-derived (see Templates/TypeName.h). A class in a namespace is keyed by
-// Namespace::Class, so two classes with the same simple name in different namespaces coexist.
-//
-// The two aliases form the super-class chain: Super names the parent this class was declared
-// with, and ThisClass names the class itself so its children can do the same. The inherited
-// ThisClass is read before the new one is declared. That pattern is accepted and resolves to the
-// inherited alias by MSVC, by GCC 9.2 through 15.2, and by Clang 16 through 21, all with
-// -pedantic-errors (GCC 9 and 10 spell the same language level -std=c++2a). The macro therefore
-// does not need the parent passed in by hand.
+// This keeps module identity out of shared class definitions. Including a class
+// header from another module cannot accidentally register that class as owned by
+// the consumer, and the same class can safely be linked into a baked executable.
 #define RCLASS(ClassName) \
 public: \
     using Super = ThisClass; \
@@ -348,8 +334,18 @@ public: \
     const char* GetClassName() const override { return QualifiedTypeName<ClassName>(); } \
     void* GetReflectionAddress() override { return static_cast<void*>(this); } \
     friend class FObjectRegistry; \
-private: \
-    inline static TObjectRegistrar<ClassName> AutoRegistrar{};
+private:
+
+#define TELOS_OBJECT_REGISTRAR_JOIN_IMPL(A, B) A##B
+#define TELOS_OBJECT_REGISTRAR_JOIN(A, B) TELOS_OBJECT_REGISTRAR_JOIN_IMPL(A, B)
+
+// Place once at namespace scope in the owning module's .cpp file.
+#define REGISTER_OBJECT_CLASS(ClassName) \
+    namespace { \
+        static TObjectRegistrar<ClassName> \
+            TELOS_OBJECT_REGISTRAR_JOIN(GObjectClassRegistrar_, __COUNTER__)( \
+                FString(TELOS_CURRENT_MODULE_NAME)); \
+    }
 
 // Declares the interfaces this class wants to be queryable with Cast<TInterface>(). Place it
 // directly after RCLASS:

@@ -18,10 +18,11 @@ class RObject;
 
 // Result of a class registration.
 //
-// Registered and AlreadyRegistered are success: a class declared in a header is compiled into
-// every module that includes it, so repeated registrations are accepted and ignored.
-// Deferred means its declared superclass has not registered yet; the module contribution
-// registry retries it after other entries have had a chance to register. Failed is permanent.
+// Registered and AlreadyRegistered are success. Explicit module-owned registration normally
+// contributes a class once; AlreadyRegistered remains an idempotent result for repeated calls
+// from the same owner. Deferred means its declared superclass has not registered yet; the
+// module contribution registry retries it after other entries have had a chance to register.
+// Failed is permanent.
 enum class EClassRegistrationResult : uint8_t
 {
     Registered,
@@ -272,14 +273,10 @@ public:
     // is removed first and the type it points at is removed second. A class registered by one
     // module against another module's type would outlive its own pointer.
     //
-    // The first module to register a class owns it, and the first module to register is always
-    // the one that declares the class: including a header requires depending on the module that
-    // owns it, and dependencies boot first.
-    //
-    // A repeated registration with the SAME base class is accepted and ignored: the same class
-    // declared in a shared header is compiled into every module that includes it, so it
-    // legitimately arrives more than once. A repeated name with a DIFFERENT base class is a real
-    // collision between two classes and is rejected.
+    // The module that explicitly contributes a class owns it. RCLASS itself does not register:
+    // the owning module adds REGISTER_OBJECT_CLASS(TClass) in one of its .cpp files. A repeated
+    // registration with the same base class is still accepted as an idempotent operation, while
+    // a repeated name with a different base class is a real collision and is rejected.
     //
     // AttachInterfaces is called once, after the metadata exists and BEFORE the default object
     // is constructed, so a default object constructor can Cast<Interface>(this) like any other
@@ -298,8 +295,8 @@ public:
         void (*AttachInterfaces)(FClassInfo&) = nullptr
     );
 
-    // Removes the class's metadata, but only if this module owns the class. Every other module's
-    // copy of the registrar is a no-op here.
+    // Removes the class's metadata, but only if this module owns the class. A non-owner
+    // contribution is a no-op, which keeps teardown safe if an idempotent duplicate was made.
     //
     // Returns false, leaving everything untouched, when the class cannot go away yet: another
     // registered class still names it as its base, ordinary instances exist, or default objects

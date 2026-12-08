@@ -65,7 +65,7 @@ private:
     FWindow* NativeWindow = nullptr; // FApplication owns the native FWindow.
 };
 
-template <typename TSurface>
+template <typename TSurface, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 class TSurfaceBuilder
 {
     static_assert(std::is_same_v<TSurface, SurfaceWindow>,
@@ -98,7 +98,7 @@ public:
 
     TSharedRef<TSurface> Build() const
     {
-        return MakeSharedRef<TSurface>(Definition);
+        return MakeSharedRef<TSurface, ModuleId>(Definition);
     }
 
     // Allows the concise form:
@@ -112,10 +112,10 @@ private:
     FSurfaceWindowDefinition Definition;
 };
 
-template <typename TSurface>
-TSurfaceBuilder<TSurface> NewSurfaceBuilder()
+template <typename TSurface, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
+TSurfaceBuilder<TSurface, ModuleId> NewSurfaceBuilder()
 {
-    return TSurfaceBuilder<TSurface>();
+    return TSurfaceBuilder<TSurface, ModuleId>();
 }
 
 // Type-token syntax is intentionally a macro because C++ cannot deduce a template

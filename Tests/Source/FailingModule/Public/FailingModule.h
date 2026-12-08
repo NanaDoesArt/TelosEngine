@@ -17,6 +17,4 @@ class FailingModule_API FFailingModDuplicate : public RObject
     using ThisClass = FFailingModDuplicate;
     static const char* StaticClassName() { return "RObject"; }
 
-    private:
-    inline static TObjectRegistrar<FFailingModDuplicate> AutoRegistrar{};
 };

@@ -17,9 +17,11 @@ function(telos_orchestrate_workspace)
 
         set(TARGET_TYPE "LIBRARY")
         set(ENTRY_POINT_MODULE "")
+        set(BAKED_IN_MODULES "")
         include("${ITEM_DIR}/Target.cmake")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "${BAKED_IN_MODULES}")
 
         # Generate project build files and seed a default config for new projects.
         # Never overwrite project-owned settings during subsequent CMake runs.
@@ -37,9 +39,17 @@ function(telos_orchestrate_workspace)
         endif()
     endforeach()
 
+    set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
+
     # 2. Configure all project subdirectories
     foreach(PROJ ${DISCOVERED_PROJECTS})
         add_subdirectory(${PROJ})
+    endforeach()
+
+    # Resolve each executable's baked set first so its members and their native
+    # dependencies receive the correct process-resident lifetime policy.
+    foreach(PROJ ${DISCOVERED_PROJECTS})
+        telos_compute_project_baked_modules("${PROJ}")
     endforeach()
 
     # Resolve native image lifetime constraints after every module has registered metadata.

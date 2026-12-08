@@ -19,6 +19,18 @@ endif()
 set(QUALIFIED_MODULE_NAME "${PARENT_PROJECT_NAME}_${MODULE_NAME}")
 set(UNIQUE_TARGET_NAME "Module_${QUALIFIED_MODULE_NAME}")
 
+# A module identity participates in module-sensitive template instantiations.
+# Unlike the display name, this numeric token changes the C++ symbol identity,
+# preventing the linker from merging different modules' ownership contexts.
+string(SHA256 MODULE_ID_HASH "${QUALIFIED_MODULE_NAME}")
+string(SUBSTRING "${MODULE_ID_HASH}" 0 16 MODULE_ID_HEX)
+get_property(MODULE_ID_OWNER GLOBAL PROPERTY "TELOS_MODULE_ID_${MODULE_ID_HEX}")
+if(MODULE_ID_OWNER AND NOT MODULE_ID_OWNER STREQUAL QUALIFIED_MODULE_NAME)
+    message(FATAL_ERROR
+            "[Telos] Module identity collision between '${MODULE_ID_OWNER}' and '${QUALIFIED_MODULE_NAME}'.")
+endif()
+set_property(GLOBAL PROPERTY "TELOS_MODULE_ID_${MODULE_ID_HEX}" "${QUALIFIED_MODULE_NAME}")
+
 set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 set(MODULE_CORE_H   "${PUBLIC_DIR}/${MODULE_NAME}.h")
@@ -114,6 +126,7 @@ endif()
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
         TELOS_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
+        TELOS_CURRENT_MODULE_ID=0x${MODULE_ID_HEX}ULL
         TELOS_CURRENT_MODULE_PATH_NAME="${PARENT_PROJECT_NAME}::${MODULE_NAME}"
 )
 add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
@@ -132,9 +145,9 @@ target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
         OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
         FOLDER "Modules/${PARENT_PROJECT_NAME}"
-        # Each module must keep its own copy of the inline functions and classes it instantiates
-        # (IMPLEMENT_MODULE's wrapper, TClassReflection<T>, RCLASS registrars). Windows DLLs do
-        # that by default. On Linux/macOS, default-visibility symbols with the same name are
+        # Each dynamic module must keep its own copy of inline module state
+        # (IMPLEMENT_MODULE's wrapper, module contribution registries, TClassReflection<T>).
+        # Windows DLLs do that by default. On Linux/macOS, default-visibility symbols with the same name are
         # merged across shared libraries at load time, so one module's copy would serve all of
         # them. Hidden by default; the generated <Module>_API macro exports what is meant to be
         # shared.
@@ -192,3 +205,31 @@ endif()
 if(THIRD_PARTY_DEPENDENCIES)
     target_link_libraries(${UNIQUE_TARGET_NAME} PRIVATE ${THIRD_PARTY_DEPENDENCIES})
 endif()
+ 
+# Preserve the module's complete build description for executable-specific baked variants.
+# The normal SHARED target remains available for library projects and dynamic packaging.
+set(MODULE_PRECOMPILE_HEADERS_ABSOLUTE "")
+foreach(PRECOMPILE_HEADER IN LISTS PRECOMPILE_HEADERS)
+    if(PRECOMPILE_HEADER MATCHES "^\\$<")
+        list(APPEND MODULE_PRECOMPILE_HEADERS_ABSOLUTE "${PRECOMPILE_HEADER}")
+    else()
+        get_filename_component(PRECOMPILE_HEADER_ABSOLUTE "${PRECOMPILE_HEADER}" ABSOLUTE
+            BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        list(APPEND MODULE_PRECOMPILE_HEADERS_ABSOLUTE "${PRECOMPILE_HEADER_ABSOLUTE}")
+    endif()
+endforeach()
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_SOURCE_FILES" "${SOURCE_FILES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_HEADER_FILES" "${HEADER_FILES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PRIVATE_DIR" "${PRIVATE_DIR}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_CORE_H" "${MODULE_CORE_H}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PRECOMPILE_HEADERS" "${MODULE_PRECOMPILE_HEADERS_ABSOLUTE}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PUBLIC_DEPS" "${PUBLIC_DEPENDENCY_MODULES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PRIVATE_DEPS" "${PRIVATE_DEPENDENCY_MODULES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PUBLIC_INTERFACE_DEPS" "${PUBLIC_INTERFACE_DEPENDENCY_MODULES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PRIVATE_INTERFACE_DEPS" "${PRIVATE_INTERFACE_DEPENDENCY_MODULES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_PUBLIC_THIRD_PARTY" "${PUBLIC_THIRD_PARTY_DEPENDENCIES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_THIRD_PARTY" "${THIRD_PARTY_DEPENDENCIES}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_API_TARGET" "${API_TARGET}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_NAME" "${MODULE_NAME}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_ID_HEX" "${MODULE_ID_HEX}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_PATH_NAME" "${PARENT_PROJECT_NAME}::${MODULE_NAME}")

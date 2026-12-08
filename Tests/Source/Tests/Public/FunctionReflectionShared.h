@@ -4,10 +4,11 @@
 
 // A reflected class declared in a header shared by more than one module.
 //
-// Each module that includes this header compiles its own RCLASS registrar and its own
-// TClassReflection list. The first module to load owns the metadata; every later module
-// registers the same class again and must produce the same function count, names,
-// signatures and ordering. CrossModuleFunctionRegistration verifies that agreement.
+// RCLASS describes the type but does not register it. Tests_Tests explicitly owns this
+// class; InterfaceLifetimeTest submits an agreeing duplicate during startup to verify that
+// the two module builds produce the same function count, names, signatures and ordering.
+// TClassReflection storage is local to each dynamic image and shared by baked modules in one
+// executable. CrossModuleFunctionRegistration verifies the duplicate metadata agreement.
 //
 // The functions use the plain in-class form, whose static variable name is the C++
 // identifier. That keeps the list stable when two translation units of one module include

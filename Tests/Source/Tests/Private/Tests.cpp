@@ -25,10 +25,13 @@ public:
     void Init() override
     {
         // Tests run during module startup. Request exit immediately after the boot
-        // graph finishes loading so EngineMain() exercises its normal shutdown path.
+        // graph finishes loading so Launch exercises its normal process shutdown path.
         RequestExit();
     }
 };
+
+REGISTER_OBJECT_CLASS(RTestsShutdownEngine)
+REGISTER_OBJECT_CLASS(FSharedFunctionObject)
 
 namespace
 {
@@ -291,6 +294,20 @@ namespace
 
     FTestModuleRuntime GTestModuleRuntime;
 
+    // Explicit class ownership belongs to Tests_Tests, not to the shared class
+    // declarations. Keep base classes before derived classes for readable startup order;
+    // the contribution registry still retries deferred entries defensively.
+    REGISTER_OBJECT_CLASS(FTestLeafEntity)
+    REGISTER_OBJECT_CLASS(FNestedConstructorEntity)
+    REGISTER_OBJECT_CLASS(FTestDevice)
+    REGISTER_OBJECT_CLASS(FTestDeviceChild)
+    REGISTER_OBJECT_CLASS(FTestVehicle)
+    REGISTER_OBJECT_CLASS(FTestCar)
+    REGISTER_OBJECT_CLASS(FTestSportsCar)
+    REGISTER_OBJECT_CLASS(FTestDualNamed)
+    REGISTER_OBJECT_CLASS(FTestUnloadBase)
+    REGISTER_OBJECT_CLASS(FTestUnloadDerived)
+
 }
 
 class FTestsModule : public IModuleInterface
@@ -307,6 +324,14 @@ public:
     bool StartupModule() override
     {
         TELOS_LOG(LogCore, Info, "[Tests] Starting Core & Object Lifecycle Test Suite...");
+
+        FModuleManager& ModuleManager = FModuleManager::Get();
+        VerifyCheck(
+            ModuleManager.IsModuleLoaded("Engine_Launch") &&
+            ModuleManager.GetModuleLifetimePolicy("Engine_Launch") == EModuleLifetimePolicy::Resident,
+            "BuiltInLaunchModuleLoaded",
+            "The executable's baked Launch module was initialized through its built-in API table and is resident."
+        );
 
         // Cross-module allocation: operator new runs in Tests_Tests while operator
         // delete runs in the separate AllocatorProbe DLL. Both must use Core's shared heap.
@@ -342,7 +367,6 @@ public:
         // A provider cannot be unloaded while its dependent is still mapped.
         // Tests_Tests declares Tests_AllocatorProbe as a native dependency, and
         // this assertion runs from Tests_Tests::StartupModule() itself.
-        FModuleManager& ModuleManager = FModuleManager::Get();
         const bool bProviderUnloaded = ModuleManager.UnloadModule("Tests_AllocatorProbe");
         VerifyCheck(
             !bProviderUnloaded && ModuleManager.IsModuleLoaded("Tests_AllocatorProbe"),
