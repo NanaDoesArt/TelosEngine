@@ -27,6 +27,29 @@ foreach(MODULE ${CURRENT_PROJECT_MODULES})
     add_subdirectory("Source/${MODULE}")
 endforeach()
 
+# Project-local host tools are configured separately from runtime modules.
+# Tools are discovered by their own Build.cmake and never enter the module boot graph.
+set(PROJECT_TOOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Tools")
+if(IS_DIRECTORY "${PROJECT_TOOLS_DIR}")
+    file(GLOB PROJECT_TOOL_FOLDERS RELATIVE "${PROJECT_TOOLS_DIR}"
+        CONFIGURE_DEPENDS "${PROJECT_TOOLS_DIR}/*")
+    foreach(TOOL_FOLDER IN LISTS PROJECT_TOOL_FOLDERS)
+        set(TOOL_DIR "${PROJECT_TOOLS_DIR}/${TOOL_FOLDER}")
+        if(NOT IS_DIRECTORY "${TOOL_DIR}" OR NOT EXISTS "${TOOL_DIR}/Build.cmake")
+            continue()
+        endif()
+
+        configure_file(
+            "${CMAKE_SOURCE_DIR}/Templates/ToolTemplate.cmake"
+            "${TOOL_DIR}/CMakeLists.txt"
+            COPYONLY)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${TOOL_DIR}/Build.cmake"
+            "${TOOL_DIR}/CMakeLists.txt")
+        add_subdirectory("Tools/${TOOL_FOLDER}")
+    endforeach()
+endif()
+
 set(UNIQUE_PROJECT_NAME "Project_${PROJECT_NAME}")
 add_custom_target(${UNIQUE_PROJECT_NAME})
 
