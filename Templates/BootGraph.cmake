@@ -126,7 +126,7 @@ function(telos_resolve_module_lifetime_policies)
     endforeach()
 endfunction()
 
-# Generates the executable-owned cross-platform C++ boot manifest
+# Generates the cross-platform C++ boot manifest & main() entry point
 function(telos_generate_launcher_stub PROJ SEED_MODULES OUT_STUB_PATH)
     set_property(GLOBAL PROPERTY TELOS_VISITED "")
     set_property(GLOBAL PROPERTY TELOS_VISITING "")
@@ -221,6 +221,33 @@ extern "C" TELOS_EXPORT const FBootGraph* GetBootGraph(std::uint32_t RequestedVe
         Modules
     };
     return RequestedVersion == TELOS_BOOT_GRAPH_ABI_VERSION ? &BootGraph : nullptr;
+}
+extern "C" TELOS_IMPORT int EngineMain(int argc, char* argv[]);
+
+int main(int argc, char* argv[])
+{
+    const int ErrorLevel = EngineMain(argc, argv);
+    if (ErrorLevel != 0)
+    {
+        return ErrorLevel;
+    }
+
+    // EngineMain() has completed orderly shutdown. Resident modules are intentionally
+    // retained, but every unloadable image must have been released before returning to
+    // host code. This check runs in the executable, outside every unloadable module.
+    const int RemainingModules =
+        FModuleManager::Get().GetRemainingNonResidentModuleCount();
+    if (RemainingModules != 0)
+    {
+        std::fprintf(
+            stderr,
+            "[Telos] Host shutdown left %d non-resident module image(s) mapped.\n",
+            RemainingModules
+        );
+        return 70;
+    }
+
+    return 0;
 }
 ]=])
     set(${OUT_STUB_PATH} "${STUB_FILE}" PARENT_SCOPE)
