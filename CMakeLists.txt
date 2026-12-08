@@ -46,6 +46,7 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitignore")
             "# Generated from Templates/ on every configure\n"
             "/*/CMakeLists.txt\n"
             "/*/Source/*/CMakeLists.txt\n"
+            "/*/Tools/*/CMakeLists.txt\n"
             "\n"
             "# Generated module boilerplate: IMPLEMENT_MODULE lives here, one per module.\n"
             "*.gen.cpp\n"
