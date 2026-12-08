@@ -68,12 +68,15 @@ endfunction()
 # copy of a module that is already linked into the host executable.
 function(telos_compute_project_baked_modules PROJ)
     get_property(TARGET_TYPE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_TARGET_TYPE")
+    get_property(BAKED_IN_MODULES GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_BAKED_IN_MODULES")
     if(NOT TARGET_TYPE STREQUAL "EXECUTABLE")
+        if(BAKED_IN_MODULES)
+            message(FATAL_ERROR "[${PROJ}] BAKED_IN_MODULES is only supported for EXECUTABLE targets.")
+        endif()
         return()
     endif()
 
     get_property(ENTRY_POINT_MODULE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_ENTRY_POINT")
-    get_property(BAKED_IN_MODULES GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_BAKED_IN_MODULES")
     get_property(PROJ_MODULES GLOBAL PROPERTY "${PROJ}_COMPILED_MODULES")
 
     if(NOT ENTRY_POINT_MODULE)
