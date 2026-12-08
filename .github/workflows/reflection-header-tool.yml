@@ -31,7 +31,12 @@ jobs:
       - name: Install LLVM and Clang development packages
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build llvm-18-dev libclang-18-dev clang-18
+          sudo apt-get install --yes cmake ninja-build llvm-18-dev libclang-18-dev libclang-cpp18-dev clang-18
+
+      - name: Verify required Clang AST headers
+        run: |
+          test -f /usr/lib/llvm-18/include/clang/AST/ASTUnit.h
+          test -f /usr/lib/llvm-18/include/clang/Tooling/Tooling.h
 
       - name: Configure
         run: >
