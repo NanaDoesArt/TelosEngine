@@ -196,7 +196,7 @@ struct FModuleClassRegistry
 
     // Returns false when the entry cannot be removed yet (another registered class still
     // derives from it). The DLL must stay loaded, and a later retry can finish the job.
-    using FUnregisterFn = bool(*)();
+    using FUnregisterFn = bool(*)(const FString& ModuleName);
 
     struct FEntry
     {
@@ -301,7 +301,7 @@ struct FModuleClassRegistry
                 {
                     if (Entry.Unregister)
                     {
-                        bUnregistered = Entry.Unregister();
+                        bUnregistered = Entry.Unregister(ModuleName);
                     }
                 }
                 catch (...)
