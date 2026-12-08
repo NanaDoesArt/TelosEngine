@@ -29,8 +29,8 @@ endif()
 if(TOOL_COMPILE_DEFINITIONS)
     target_compile_definitions(${TOOL_TARGET_NAME} PRIVATE ${TOOL_COMPILE_DEFINITIONS})
 endif()
-if(TOOL_LINK_LIBRARIES)
-    target_link_libraries(${TOOL_TARGET_NAME} PRIVATE ${TOOL_LINK_LIBRARIES})
+if(TOOL_THIRD_PARTY_DEPENDENCIES)
+    target_link_libraries(${TOOL_TARGET_NAME} PRIVATE ${TOOL_THIRD_PARTY_DEPENDENCIES})
 endif()
 
 set_target_properties(${TOOL_TARGET_NAME} PROPERTIES
