@@ -1,5 +1,5 @@
 #include <clang/AST/ASTContext.h>
-#include <clang/AST/ASTUnit.h>
+#include <clang/Frontend/ASTUnit.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/RecursiveASTVisitor.h>
