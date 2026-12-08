@@ -5,6 +5,7 @@
 #include "Modules/ModuleStartup.h"
 #include "HAL/Memory.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Containers/String.h"
 #include <cstdint>
 #include <new>
@@ -203,22 +204,28 @@ struct FModuleClassRegistry
         FUnregisterFn Unregister;
     };
 
-    static TArray<FEntry>& GetEntries()
+    struct FRegistry
     {
-        static TArray<FEntry> Entries;
-        return Entries;
+        TArray<FEntry> Entries;
+        int32_t RegisteredCount = 0;
+    };
+
+    static FRegistry& GetRegistry(const FString& ModuleName)
+    {
+        static TMap<FString, FRegistry> Registries;
+        return Registries.FindOrAdd(ModuleName);
     }
 
-    static int32_t& GetRegisteredCount()
+    static TArray<FEntry>& GetEntries(const FString& ModuleName)
     {
-        static int32_t RegisteredCount = 0;
-        return RegisteredCount;
+        return GetRegistry(ModuleName).Entries;
     }
 
     static bool RegisterAll(const FString& ModuleName)
     {
-        TArray<FEntry>& Entries = GetEntries();
-        int32_t& RegisteredCount = GetRegisteredCount();
+        FRegistry& Registry = GetRegistry(ModuleName);
+        TArray<FEntry>& Entries = Registry.Entries;
+        int32_t& RegisteredCount = Registry.RegisteredCount;
 
         // Class registration can depend on another class in the same module. Static
         // initialization order across translation units is unspecified, so a subclass may
@@ -265,10 +272,11 @@ struct FModuleClassRegistry
         return true;
     }
 
-    static bool UnregisterAll()
+    static bool UnregisterAll(const FString& ModuleName)
     {
-        TArray<FEntry>& Entries = GetEntries();
-        int32_t& RegisteredCount = GetRegisteredCount();
+        FRegistry& Registry = GetRegistry(ModuleName);
+        TArray<FEntry>& Entries = Registry.Entries;
+        int32_t& RegisteredCount = Registry.RegisteredCount;
 
         // Entries are removed in reverse registration order, which normally puts a subclass
         // before its base. That order is not guaranteed (static initialization order across
@@ -403,7 +411,7 @@ struct FModuleClassRegistry
                 if (!ModuleClass::FinalizeModule()) return false; \
                 bAuthorFinalizationExecuted = true; \
             } \
-            return FModuleClassRegistry::UnregisterAll(); \
+            return FModuleClassRegistry::UnregisterAll(FString(TELOS_CURRENT_MODULE_NAME)); \
         } \
         bool SupportsDetach() const override \
         { \
