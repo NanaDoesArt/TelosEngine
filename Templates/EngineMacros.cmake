@@ -121,13 +121,23 @@ function(telos_generate_reflection_sources)
             list(APPEND Arguments --define "${Definition}")
         endforeach()
 
-        add_custom_command(
-            OUTPUT "${Output}"
-            COMMAND $<TARGET_FILE:TelosReflectionHeaderTool> ${Arguments}
-            DEPENDS TelosReflectionHeaderTool ${Headers}
-            COMMENT "Parsing reflected declarations for ${ModuleName} with Clang..."
-            VERBATIM
+        set(ScriptContent "set(Arguments)\\n")
+        foreach(Argument IN LISTS Arguments)
+            string(REPLACE "\\\\" "\\\\\\\\" EscapedArgument "${Argument}")
+            string(REPLACE "\\\"" "\\\\\"" EscapedArgument "${EscapedArgument}")
+            string(APPEND ScriptContent "list(APPEND Arguments \\\"${EscapedArgument}\\")\\n")
+        endforeach()
+        string(APPEND ScriptContent
+            "execute_process(COMMAND \\\"$<TARGET_FILE:TelosReflectionHeaderTool>\\"
+                \\${Arguments\\}
+                RESULT_VARIABLE ToolResult
+                ERROR_VARIABLE ToolError)\\n"
+            "if(NOT ToolResult EQUAL 0)\\n"
+            "    message(FATAL_ERROR \\\"Reflection parsing failed for ${ModuleName}: ${ToolError}\\")\\n"
+            "endif()\\n"
         )
+        get_property(ScriptPath GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SCRIPT")
+        file(GENERATE OUTPUT "${ScriptPath}" CONTENT "${ScriptContent}")
     endforeach()
 endfunction()
 
