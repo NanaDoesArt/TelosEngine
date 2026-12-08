@@ -52,7 +52,7 @@ class Core_API FModuleManager
     // until both the managed object and its control block have been destroyed.
     int32_t GetModuleLeaseCount(const FString& ModuleName) const;
 
-    // Counts modules whose library is loaded and started. Detached records are not loaded.
+    // Counts modules that are loaded and started, whether built-in or dynamically mapped.
     int32_t GetLoadedModuleCount() const;
 
     // Counts every still-mapped non-resident module image, including failed or partially
