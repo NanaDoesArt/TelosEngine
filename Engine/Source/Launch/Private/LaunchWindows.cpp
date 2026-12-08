@@ -1,10 +1,8 @@
 ﻿#include "Launch.h"
 #include "LaunchEngineLoop.h"
-#include "Modules/ModuleManager.h"
 
 #if defined(_WIN32)
     #include <Windows.h>
-    #include <cstdio>
 
     namespace
     {
@@ -28,7 +26,7 @@
     }
 #endif
 
-int main(int argc, char* argv[])
+extern "C" Launch_API int EngineMain(int argc, char* argv[])
 {
 #if defined(_WIN32)
     SetConsoleCtrlHandler(ConsoleInterruptHandler, TRUE);
@@ -46,20 +44,6 @@ int main(int argc, char* argv[])
     }
 
     GEngineLoop.Shutdown();
-
-    // This check runs from the executable entry point, after Launch has returned
-    // from its engine loop and outside any unloadable module image.
-    const int RemainingModules =
-        FModuleManager::Get().GetRemainingNonResidentModuleCount();
-    if (RemainingModules != 0)
-    {
-        std::fprintf(
-            stderr,
-            "[Telos] Host shutdown left %d non-resident module image(s) mapped.\n",
-            RemainingModules
-        );
-        ErrorLevel = ErrorLevel == 0 ? 70 : ErrorLevel;
-    }
 
 #if defined(_WIN32)
     SetConsoleCtrlHandler(ConsoleInterruptHandler, FALSE);
