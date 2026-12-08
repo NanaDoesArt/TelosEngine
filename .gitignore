@@ -9,4 +9,4 @@ cmake-build-*/
 
 # Generated from Templates/ on every configure
 /*/CMakeLists.txt
-/*/Source/*/CMakeLists.txt
+/*/Source/*/CMakeLists.txt/*/Tools/*/CMakeLists.txt
