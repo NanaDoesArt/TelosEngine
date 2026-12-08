@@ -259,7 +259,7 @@ function(telos_package_project PROJ)
         endforeach()
         list(REMOVE_DUPLICATES BAKED_THIRD_PARTY_DEPENDENCIES)
 
-        add_executable(${PROJ} "${LAUNCHER_STUB}")
+        add_executable(${PROJ} "${BOOT_MANIFEST_SOURCE}")
         target_link_libraries(${PROJ} PRIVATE
             Engine::CoreAPI
             ${BAKED_OBJECT_TARGETS}
