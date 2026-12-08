@@ -8,24 +8,24 @@
 // fixed-width values and borrowed C strings.
 inline constexpr std::uint32_t TELOS_BOOT_GRAPH_ABI_VERSION = 2;
 
-struct FBootModuleV2
+struct FBootModule
 {
     const char* ModuleName;
     std::int32_t DependencyCount;
     const char* const* Dependencies;
 };
 
-struct FBootGraphV2
+struct FBootGraph
 {
     std::uint32_t AbiVersion;
     std::uint32_t StructSize;
     std::int32_t ModuleCount;
-    const FBootModuleV2* Modules;
+    const FBootModule* Modules;
 };
 
-static_assert(std::is_standard_layout_v<FBootModuleV2> &&
-              std::is_trivially_copyable_v<FBootModuleV2>);
-static_assert(std::is_standard_layout_v<FBootGraphV2> &&
-              std::is_trivially_copyable_v<FBootGraphV2>);
+static_assert(std::is_standard_layout_v<FBootModule> &&
+              std::is_trivially_copyable_v<FBootModule>);
+static_assert(std::is_standard_layout_v<FBootGraph> &&
+              std::is_trivially_copyable_v<FBootGraph>);
 
-using FGetBootGraphV2Fn = const FBootGraphV2* (*)(std::uint32_t RequestedVersion);
+using FGetBootGraphFn = const FBootGraph* (*)(std::uint32_t RequestedVersion);
