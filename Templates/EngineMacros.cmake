@@ -46,6 +46,12 @@ function(telos_orchestrate_workspace)
         add_subdirectory(${PROJ})
     endforeach()
 
+    # Resolve each executable's baked set first so its members and their native
+    # dependencies receive the correct process-resident lifetime policy.
+    foreach(PROJ ${DISCOVERED_PROJECTS})
+        telos_compute_project_baked_modules("${PROJ}")
+    endforeach()
+
     # Resolve native image lifetime constraints after every module has registered metadata.
     telos_resolve_module_lifetime_policies()
 
