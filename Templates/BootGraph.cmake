@@ -72,6 +72,29 @@ function(telos_resolve_module_lifetime_policies)
         set_property(GLOBAL PROPERTY "${MODULE}_EFFECTIVE_LIFETIME_POLICY" "${DECLARED}")
     endforeach()
 
+    # A baked module executes from the host executable and therefore remains resident
+    # for the process lifetime. Promote its declared policy before dependency propagation.
+    get_property(PROJECTS GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS)
+    foreach(PROJ IN LISTS PROJECTS)
+        get_property(TARGET_TYPE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_TARGET_TYPE")
+        if(NOT TARGET_TYPE STREQUAL "EXECUTABLE")
+            continue()
+        endif()
+        get_property(ENTRY_POINT_MODULE GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_ENTRY_POINT")
+        get_property(BAKED_IN_MODULES GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_BAKED_IN_MODULES")
+        set(BAKED_NAMES "${ENTRY_POINT_MODULE}" ${BAKED_IN_MODULES})
+        foreach(BAKED_NAME IN LISTS BAKED_NAMES)
+            if(NOT BAKED_NAME)
+                continue()
+            endif()
+            string(REPLACE "::" "_" BAKED_TARGET "Module_${BAKED_NAME}")
+            if(NOT TARGET "${BAKED_TARGET}")
+                message(FATAL_ERROR "[Telos] Project '${PROJ}' selects unknown baked module '${BAKED_NAME}'.")
+            endif()
+            set_property(GLOBAL PROPERTY "${BAKED_TARGET}_EFFECTIVE_LIFETIME_POLICY" "Resident")
+        endforeach()
+    endforeach()
+
     # Propagate Resident through all runtime dependencies to a fixed point.
     # Runtime-only edges do not pin the OS image automatically, but a resident
     # consumer still requires the provider to remain available until process exit.
