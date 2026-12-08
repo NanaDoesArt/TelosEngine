@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Containers/String.h"
 #include <cstring>
 
@@ -19,20 +20,20 @@ struct FModuleStartupRegistry
         FStartupFn Startup;
     };
 
-    static TArray<FEntry>& GetEntries()
+    static TArray<FEntry>& GetEntries(const FString& ModuleName)
     {
-        static TArray<FEntry> Entries;
-        return Entries;
+        static TMap<FString, TArray<FEntry>> Registries;
+        return Registries.FindOrAdd(ModuleName);
     }
 
-    static bool Register(const char* SourceFile, int32_t SourceLine, FStartupFn Startup)
+    static bool Register(const FString& ModuleName, const char* SourceFile, int32_t SourceLine, FStartupFn Startup)
     {
-        if (!SourceFile || !Startup)
+        if (ModuleName.IsEmpty() || !SourceFile || !Startup)
         {
             return false;
         }
 
-        TArray<FEntry>& Entries = GetEntries();
+        TArray<FEntry>& Entries = GetEntries(ModuleName);
         for (const FEntry& Existing : Entries)
         {
             if (Existing.SourceLine == SourceLine &&
@@ -69,7 +70,7 @@ struct FModuleStartupRegistry
 
     static bool RunAll(const FString& ModuleName)
     {
-        for (const FEntry& Entry : GetEntries())
+        for (const FEntry& Entry : GetEntries(ModuleName))
         {
             if (!Entry.Startup || !Entry.Startup(ModuleName))
             {
@@ -84,11 +85,12 @@ class FModuleStartupRegistrar
 {
 public:
     FModuleStartupRegistrar(
+        const FString& ModuleName,
         const char* SourceFile,
         int32_t SourceLine,
         FModuleStartupRegistry::FStartupFn Startup)
     {
-        FModuleStartupRegistry::Register(SourceFile, SourceLine, Startup);
+        FModuleStartupRegistry::Register(ModuleName, SourceFile, SourceLine, Startup);
     }
 };
 
@@ -99,6 +101,6 @@ public:
 #define REGISTER_MODULE_STARTUP(FunctionName) \
     namespace { \
         static FModuleStartupRegistrar TELOS_JOIN_MODULE_STARTUP(GModuleStartupRegistrar_, __LINE__)( \
-            __FILE__, __LINE__, &FunctionName \
+            FString(TELOS_CURRENT_MODULE_NAME), __FILE__, __LINE__, &FunctionName \
         ); \
     }

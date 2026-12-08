@@ -96,11 +96,11 @@ FModuleManager& FModuleManager::Get()
 // Boot graph registration
 // ============================================================================
 
-bool FModuleManager::RegisterBootGraph(const FBootGraphV2& BootGraph)
+bool FModuleManager::RegisterBootGraph(const FBootGraph& BootGraph)
 {
     if (GIsDispatchingRuntimeCallbacks || LoadedModules.Num() != 0 || ModuleDependencies.Num() != 0 ||
         BootGraph.AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
-        BootGraph.StructSize < sizeof(FBootGraphV2) ||
+        BootGraph.StructSize < sizeof(FBootGraph) ||
         BootGraph.ModuleCount < 0 ||
         (BootGraph.ModuleCount > 0 && !BootGraph.Modules))
     {
@@ -114,7 +114,7 @@ bool FModuleManager::RegisterBootGraph(const FBootGraphV2& BootGraph)
 
     for (int32_t ModuleIndex = 0; ModuleIndex < BootGraph.ModuleCount; ++ModuleIndex)
     {
-        const FBootModuleV2& Module = BootGraph.Modules[ModuleIndex];
+        const FBootModule& Module = BootGraph.Modules[ModuleIndex];
         if (!Module.ModuleName || Module.DependencyCount < 0 ||
             (Module.DependencyCount > 0 && !Module.Dependencies))
         {

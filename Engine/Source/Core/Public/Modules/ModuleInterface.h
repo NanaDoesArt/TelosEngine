@@ -5,6 +5,7 @@
 #include "Modules/ModuleStartup.h"
 #include "HAL/Memory.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Containers/String.h"
 #include <cstdint>
 #include <new>
@@ -203,22 +204,28 @@ struct FModuleClassRegistry
         FUnregisterFn Unregister;
     };
 
-    static TArray<FEntry>& GetEntries()
+    struct FRegistry
     {
-        static TArray<FEntry> Entries;
-        return Entries;
+        TArray<FEntry> Entries;
+        int32_t RegisteredCount = 0;
+    };
+
+    static FRegistry& GetRegistry(const FString& ModuleName)
+    {
+        static TMap<FString, FRegistry> Registries;
+        return Registries.FindOrAdd(ModuleName);
     }
 
-    static int32_t& GetRegisteredCount()
+    static TArray<FEntry>& GetEntries(const FString& ModuleName)
     {
-        static int32_t RegisteredCount = 0;
-        return RegisteredCount;
+        return GetRegistry(ModuleName).Entries;
     }
 
     static bool RegisterAll(const FString& ModuleName)
     {
-        TArray<FEntry>& Entries = GetEntries();
-        int32_t& RegisteredCount = GetRegisteredCount();
+        FRegistry& Registry = GetRegistry(ModuleName);
+        TArray<FEntry>& Entries = Registry.Entries;
+        int32_t& RegisteredCount = Registry.RegisteredCount;
 
         // Class registration can depend on another class in the same module. Static
         // initialization order across translation units is unspecified, so a subclass may
@@ -265,10 +272,11 @@ struct FModuleClassRegistry
         return true;
     }
 
-    static bool UnregisterAll()
+    static bool UnregisterAll(const FString& ModuleName)
     {
-        TArray<FEntry>& Entries = GetEntries();
-        int32_t& RegisteredCount = GetRegisteredCount();
+        FRegistry& Registry = GetRegistry(ModuleName);
+        TArray<FEntry>& Entries = Registry.Entries;
+        int32_t& RegisteredCount = Registry.RegisteredCount;
 
         // Entries are removed in reverse registration order, which normally puts a subclass
         // before its base. That order is not guaranteed (static initialization order across
@@ -338,113 +346,81 @@ struct FModuleClassRegistry
 // Each module defines its replacement allocation operators, but all of them route through
 // FMemory exported by Core. mimalloc is linked into Core, giving every module one process-wide
 // allocation heap rather than a private allocator instance per DLL.
+#ifndef TELOS_MODULE_API_SYMBOL
+    #define TELOS_MODULE_API_SYMBOL TelosGetModuleAPI
+#endif
+
+#if defined(TELOS_MODULE_BUILTIN)
+    // A baked module shares the executable's global allocation operators.
+    #define TELOS_MODULE_ALLOCATORS
+    #define TELOS_MODULE_API_EXPORT extern "C"
+#else
+    #define TELOS_MODULE_ALLOCATORS \
+        void* operator new(size_t size) { void* Ptr = FMemory::Malloc(size); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
+        void* operator new[](size_t size) { void* Ptr = FMemory::Malloc(size); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
+        void* operator new(size_t size, std::align_val_t al) { void* Ptr = FMemory::Malloc(size, static_cast<uint32_t>(al)); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
+        void* operator new[](size_t size, std::align_val_t al) { void* Ptr = FMemory::Malloc(size, static_cast<uint32_t>(al)); if (!Ptr) throw std::bad_alloc(); return Ptr; } \
+        void* operator new(size_t size, const std::nothrow_t&) noexcept { return FMemory::Malloc(size); } \
+        void* operator new[](size_t size, const std::nothrow_t&) noexcept { return FMemory::Malloc(size); } \
+        void* operator new(size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return FMemory::Malloc(size, static_cast<uint32_t>(al)); } \
+        void* operator new[](size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return FMemory::Malloc(size, static_cast<uint32_t>(al)); } \
+        void operator delete(void* ptr, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+        void operator delete[](void* ptr, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+        void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+        void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
+        void operator delete(void* ptr) noexcept { FMemory::Free(ptr); } \
+        void operator delete[](void* ptr) noexcept { FMemory::Free(ptr); } \
+        void operator delete(void* ptr, size_t) noexcept { FMemory::Free(ptr); } \
+        void operator delete[](void* ptr, size_t) noexcept { FMemory::Free(ptr); } \
+        void operator delete(void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); } \
+        void operator delete[](void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); }
+    #define TELOS_MODULE_API_EXPORT extern "C" TELOS_DLLEXPORT
+#endif
+
 #define IMPLEMENT_MODULE(ModuleClass) \
-    void* operator new(size_t size) \
-    { \
-        void* Ptr = FMemory::Malloc(size); \
-        if (!Ptr) throw std::bad_alloc(); \
-        return Ptr; \
-    } \
-    void* operator new[](size_t size) \
-    { \
-        void* Ptr = FMemory::Malloc(size); \
-        if (!Ptr) throw std::bad_alloc(); \
-        return Ptr; \
-    } \
-    void* operator new(size_t size, std::align_val_t al) \
-    { \
-        void* Ptr = FMemory::Malloc(size, static_cast<uint32_t>(al)); \
-        if (!Ptr) throw std::bad_alloc(); \
-        return Ptr; \
-    } \
-    void* operator new[](size_t size, std::align_val_t al) \
-    { \
-        void* Ptr = FMemory::Malloc(size, static_cast<uint32_t>(al)); \
-        if (!Ptr) throw std::bad_alloc(); \
-        return Ptr; \
-    } \
-    void* operator new(size_t size, const std::nothrow_t&) noexcept { return FMemory::Malloc(size); } \
-    void* operator new[](size_t size, const std::nothrow_t&) noexcept { return FMemory::Malloc(size); } \
-    void* operator new(size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return FMemory::Malloc(size, static_cast<uint32_t>(al)); } \
-    void* operator new[](size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return FMemory::Malloc(size, static_cast<uint32_t>(al)); } \
-    void operator delete(void* ptr, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
-    void operator delete[](void* ptr, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
-    void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
-    void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FMemory::Free(ptr); } \
-    void operator delete(void* ptr) noexcept                   { FMemory::Free(ptr); } \
-    void operator delete[](void* ptr) noexcept                 { FMemory::Free(ptr); } \
-    void operator delete(void* ptr, size_t) noexcept           { FMemory::Free(ptr); } \
-    void operator delete[](void* ptr, size_t) noexcept         { FMemory::Free(ptr); } \
-    void operator delete(void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); } \
-    void operator delete[](void* ptr, std::align_val_t) noexcept { FMemory::Free(ptr); } \
-    class FAutoRegisteredModuleWrapper : public ModuleClass \
-    { \
-        bool bAuthorFinalizationExecuted = false; \
-    public: \
-        bool StartupModule() override \
+    TELOS_MODULE_ALLOCATORS \
+    namespace { \
+        class FAutoRegisteredModuleWrapper final : public ModuleClass \
         { \
-            try \
+            bool bAuthorFinalizationExecuted = false; \
+        public: \
+            bool StartupModule() override \
             { \
-                if (!ModuleClass::PrepareModule()) return false; \
-                if (!FModuleStartupRegistry::RunAll(TELOS_CURRENT_MODULE_NAME)) return false; \
-                if (!FModuleClassRegistry::RegisterAll(TELOS_CURRENT_MODULE_NAME)) return false; \
-                return ModuleClass::StartupModule(); \
+                try { \
+                    if (!ModuleClass::PrepareModule()) return false; \
+                    if (!FModuleStartupRegistry::RunAll(FString(TELOS_CURRENT_MODULE_NAME))) return false; \
+                    if (!FModuleClassRegistry::RegisterAll(FString(TELOS_CURRENT_MODULE_NAME))) return false; \
+                    return ModuleClass::StartupModule(); \
+                } catch (...) { return false; } \
             } \
-            catch (...) { return false; } \
-        } \
-        void ShutdownModule() override \
-        { \
-            ModuleClass::ShutdownModule(); \
-        } \
-        bool FinalizeModule() override \
-        { \
-            if (!bAuthorFinalizationExecuted) \
+            void ShutdownModule() override { ModuleClass::ShutdownModule(); } \
+            bool FinalizeModule() override \
             { \
-                if (!ModuleClass::FinalizeModule()) return false; \
-                bAuthorFinalizationExecuted = true; \
+                if (!bAuthorFinalizationExecuted) { \
+                    if (!ModuleClass::FinalizeModule()) return false; \
+                    bAuthorFinalizationExecuted = true; \
+                } \
+                return FModuleClassRegistry::UnregisterAll(FString(TELOS_CURRENT_MODULE_NAME)); \
             } \
-            return FModuleClassRegistry::UnregisterAll(); \
-        } \
-        bool SupportsDetach() const override \
-        { \
-            return ModuleClass::SupportsDetach(); \
-        } \
-    }; \
-    static void* TELOS_MODULE_CALL TelosCreateModuleInstance() \
-    { \
-        try { return new FAutoRegisteredModuleWrapper(); } \
-        catch (...) { return nullptr; } \
+            bool SupportsDetach() const override { return ModuleClass::SupportsDetach(); } \
+        }; \
+        static void* TELOS_MODULE_CALL TelosCreateModuleInstance() \
+        { try { return new FAutoRegisteredModuleWrapper(); } catch (...) { return nullptr; } } \
+        static void TELOS_MODULE_CALL TelosDestroyModuleInstance(void* Instance) \
+        { try { delete static_cast<FAutoRegisteredModuleWrapper*>(Instance); } catch (...) {} } \
+        static uint8_t TELOS_MODULE_CALL TelosStartupModule(void* Instance) \
+        { try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->StartupModule() ? 1 : 0; } catch (...) { return 0; } } \
+        static uint8_t TELOS_MODULE_CALL TelosShutdownModule(void* Instance) \
+        { try { static_cast<FAutoRegisteredModuleWrapper*>(Instance)->ShutdownModule(); return 1; } catch (...) { return 0; } } \
+        static uint8_t TELOS_MODULE_CALL TelosFinalizeModule(void* Instance) \
+        { try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->FinalizeModule() ? 1 : 0; } catch (...) { return 0; } } \
+        static uint8_t TELOS_MODULE_CALL TelosModuleSupportsDetach(const void* Instance) \
+        { try { return static_cast<const FAutoRegisteredModuleWrapper*>(Instance)->SupportsDetach() ? 1 : 0; } catch (...) { return 0; } } \
     } \
-    static void TELOS_MODULE_CALL TelosDestroyModuleInstance(void* Instance) \
-    { \
-        try { delete static_cast<FAutoRegisteredModuleWrapper*>(Instance); } \
-        catch (...) {} \
-    } \
-    static uint8_t TELOS_MODULE_CALL TelosStartupModule(void* Instance) \
-    { \
-        try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->StartupModule() ? 1 : 0; } \
-        catch (...) { return 0; } \
-    } \
-    static uint8_t TELOS_MODULE_CALL TelosShutdownModule(void* Instance) \
-    { \
-        try { static_cast<FAutoRegisteredModuleWrapper*>(Instance)->ShutdownModule(); return 1; } \
-        catch (...) { return 0; } \
-    } \
-    static uint8_t TELOS_MODULE_CALL TelosFinalizeModule(void* Instance) \
-    { \
-        try { return static_cast<FAutoRegisteredModuleWrapper*>(Instance)->FinalizeModule() ? 1 : 0; } \
-        catch (...) { return 0; } \
-    } \
-    static uint8_t TELOS_MODULE_CALL TelosModuleSupportsDetach(const void* Instance) \
-    { \
-        try { return static_cast<const FAutoRegisteredModuleWrapper*>(Instance)->SupportsDetach() ? 1 : 0; } \
-        catch (...) { return 0; } \
-    } \
-    extern "C" TELOS_DLLEXPORT const FModuleAPIV1* TELOS_MODULE_CALL TelosGetModuleAPI(uint32_t RequestedAbiVersion) \
+    TELOS_MODULE_API_EXPORT const FModuleAPIV1* TELOS_MODULE_CALL TELOS_MODULE_API_SYMBOL(uint32_t RequestedAbiVersion) \
     { \
         if (RequestedAbiVersion != TELOS_MODULE_ABI_VERSION) return nullptr; \
-        static const FModuleAPIV1 Api = \
-        { \
+        static const FModuleAPIV1 Api = { \
             TELOS_MODULE_ABI_VERSION, \
             static_cast<uint32_t>(sizeof(FModuleAPIV1)), \
             TELOS_CURRENT_MODULE_NAME, \
