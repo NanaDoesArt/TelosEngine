@@ -1,4 +1,6 @@
-﻿#include "Launch.h"
+#include "Launch.h"
+
+#if defined(TELOS_MODULE_BUILTIN)
 #include "LaunchEngineLoop.h"
 #include "Modules/ModuleManager.h"
 #include <cstdio>
@@ -82,3 +84,4 @@ int main(int argc, char* argv[])
     return 0;
 }
 #endif
+#endif // TELOS_MODULE_BUILTIN
