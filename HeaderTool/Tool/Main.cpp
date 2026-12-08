@@ -44,6 +44,8 @@ std::vector<std::string> Discover(const std::filesystem::path& Header,
     auto AST = clang::tooling::buildASTFromCodeWithArgs(
         ReadFile(Header), Arguments, std::filesystem::absolute(Header).generic_string());
     if (!AST) throw std::runtime_error("Clang could not build an AST for " + Header.string());
+    if (AST->getDiagnostics().hasErrorOccurred())
+        throw std::runtime_error("Clang reported parse errors in " + Header.string());
     FClassVisitor Visitor(AST->getASTContext());
     Visitor.TraverseDecl(AST->getASTContext().getTranslationUnitDecl());
     std::sort(Visitor.Classes.begin(), Visitor.Classes.end());

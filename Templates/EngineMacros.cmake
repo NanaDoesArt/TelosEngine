@@ -94,6 +94,19 @@ function(telos_generate_reflection_sources)
         list(REMOVE_DUPLICATES CompileDefinitions)
 
         set(Arguments --module "${ModuleName}" --output "${Output}")
+        if(CMAKE_CXX_COMPILER_TARGET)
+            list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
+        endif()
+        if(CMAKE_SYSROOT)
+            list(APPEND Arguments --clang-arg "--sysroot=${CMAKE_SYSROOT}")
+        endif()
+        if(MSVC)
+            list(APPEND Arguments
+                --clang-arg -fms-compatibility
+                --clang-arg -fms-extensions
+                --clang-arg -fdelayed-template-parsing
+            )
+        endif()
         foreach(Header IN LISTS Headers)
             list(APPEND Arguments --header "${Header}")
         endforeach()
