@@ -300,10 +300,8 @@ function(telos_generate_launcher_stub PROJ SEED_MODULES BAKED_MODULES OUT_STUB_P
 // Auto-generated dependency-sorted boot manifest
 #if defined(_WIN32)
   #define TELOS_EXPORT __declspec(dllexport)
-  #define TELOS_IMPORT __declspec(dllimport)
 #else
   #define TELOS_EXPORT __attribute__((visibility("default")))
-  #define TELOS_IMPORT
 #endif
 
 extern "C" TELOS_EXPORT const char* GetTargetProjectName() { return "@PROJ@"; }
