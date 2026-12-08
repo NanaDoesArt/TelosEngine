@@ -187,8 +187,10 @@ public:
 // module's life. Core only sees two function pointers; what they do is not Core's
 // business. Object class registration is the only contribution today.
 //
-// The table is a function-local static, so each library gets its own: entries added
-// by a module's static initialization are read back by that same library's wrapper.
+// The table is a function-local static, partitioned by module name. In a baked
+// executable, several modules share the same table without sharing their contributions;
+// in a dynamic build, each image has its own table. The module wrapper always reads the
+// entries registered under its own name.
 // ==============================================================================
 struct FModuleClassRegistry
 {
