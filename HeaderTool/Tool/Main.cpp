@@ -344,6 +344,14 @@ void Generate(
     for (const std::filesystem::path& Header : Headers)
     {
         const auto Sidecar = GetGeneratedHeaderPath(Header, GeneratedDirectory);
+
+        // Do not manufacture sidecars for every header in a module. Existing
+        // modules can contain unrelated headers with identical basenames; only
+        // headers that explicitly include their generated sidecar participate.
+        const std::string HeaderContent = ReadFile(Header);
+        if (HeaderContent.find(Sidecar.filename().generic_string()) == std::string::npos)
+            continue;
+
         const std::string Name = Sidecar.filename().generic_string();
         if (!SidecarNames.insert(Name).second)
             throw std::runtime_error("Duplicate generated sidecar basename: " + Name);
