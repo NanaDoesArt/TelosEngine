@@ -813,14 +813,19 @@ void Generate(
     std::unordered_map<const FReflectedMemberDefinition*, std::string> GeneratedAccessors;
     for (const FReflectedHeader& Entry : ReflectedHeaders)
     {
-        std::unordered_set<std::string> OwnersWithGeneratedAccess;
+        std::vector<std::string> OwnersWithGeneratedAccess;
         for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
-            if (Member.UsesGeneratedAccess)
-                OwnersWithGeneratedAccess.insert(Member.Owner);
+        {
+            if (Member.UsesGeneratedAccess &&
+                std::find(OwnersWithGeneratedAccess.begin(), OwnersWithGeneratedAccess.end(),
+                          Member.Owner) == OwnersWithGeneratedAccess.end())
+                OwnersWithGeneratedAccess.push_back(Member.Owner);
+        }
+        std::sort(OwnersWithGeneratedAccess.begin(), OwnersWithGeneratedAccess.end());
 
         for (const std::string& Owner : OwnersWithGeneratedAccess)
         {
-            Generated << "template<> struct TGeneratedReflectionAccess<" << Owner << "> {\\n";
+            Generated << "template<> struct TGeneratedReflectionAccess<" << Owner << "> {\n";
             size_t AccessorIndex = 0;
             for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
             {
@@ -829,9 +834,9 @@ void Generate(
                 const std::string AccessorName = "GetMember_" + std::to_string(AccessorIndex++);
                 GeneratedAccessors.emplace(&Member, AccessorName);
                 Generated << "static auto " << AccessorName << "() { return "
-                          << EmitMemberDescriptor(Member, Member.IsClass) << "; }\\n";
+                          << EmitMemberDescriptor(Member, Member.IsClass) << "; }\n";
             }
-            Generated << "};\\n";
+            Generated << "};\n";
         }
     }
 
@@ -849,7 +854,7 @@ void Generate(
                           << (Member.Kind == FReflectedMemberDefinition::EKind::Property
                                   ? "AddProperty(" : "AddFunction(")
                           << "TGeneratedReflectionAccess<" << ClassName << ">::"
-                          << GeneratedAccessors.at(&Member) << "());\\n";
+                          << GeneratedAccessors.at(&Member) << "());\n";
             }
         }
     }

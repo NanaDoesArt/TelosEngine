@@ -18,6 +18,10 @@ if(NOT TOOL_RESULT EQUAL 0)
 endif()
 
 file(READ "${OUTPUT}" GENERATED)
+string(FIND "${GENERATED}" "\\n" LITERAL_BACKSLASH_N_POSITION)
+if(NOT LITERAL_BACKSLASH_N_POSITION EQUAL -1)
+    message(FATAL_ERROR "Generated source contains a literal \\n instead of a line break.\\n${GENERATED}")
+endif()
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
         "REGISTER_OBJECT_CLASS(Fixture::FDevice)"
