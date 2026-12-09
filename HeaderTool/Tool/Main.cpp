@@ -229,6 +229,11 @@ int main(int Argc, char** Argv)
                 CompilerArguments.emplace_back("-I");
                 CompilerArguments.emplace_back(Argv[++Index]);
             }
+            else if (Argument == "--system-include-dir" && Index + 1 < Argc)
+            {
+                CompilerArguments.emplace_back("-isystem");
+                CompilerArguments.emplace_back(Argv[++Index]);
+            }
             else if (Argument == "--define" && Index + 1 < Argc)
                 CompilerArguments.emplace_back("-D" + std::string(Argv[++Index]));
             else if (Argument == "--clang-arg" && Index + 1 < Argc)
@@ -238,7 +243,7 @@ int main(int Argc, char** Argv)
                 std::cout
                     << "Usage: TelosReflectionHeaderTool --module <name> "
                        "--output <file> [--header <file>]... "
-                       "[--include-dir <dir>]... [--define <definition>]... "
+                       "[--include-dir <dir>]... [--system-include-dir <dir>]... [--define <definition>]... "
                        "[--clang-arg <argument>]...\n";
                 return 0;
             }
