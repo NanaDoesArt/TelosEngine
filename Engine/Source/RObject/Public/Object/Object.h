@@ -361,18 +361,6 @@ private:
                 FString(TELOS_CURRENT_MODULE_NAME)); \
     }
 
-// Declares the interfaces this class wants to be queryable with Cast<TInterface>(). Place it
-// directly after RCLASS:
-//
-//     RCLASS(WDevice)
-//     RIMPLEMENTS(IMySensor, IMyRadio)
-//
-// Only needed for interfaces you query by type; calling methods through a pointer you already
-// hold does not need it. Listing an interface the class does not inherit is a compile error.
-//
-// A subclass inherits its parent's list, so it does not repeat it. A subclass that adds an
-// interface of its own writes RIMPLEMENTS with only the new ones; the parent's remain reachable
-// through the class chain.
-//
-// The macro itself is defined in Object/Interface.h, which owns interfaces and is included
-// above. It is intentionally defined exactly once in the engine.
+// Legacy compatibility for local classes that are not processed by HeaderTool. A
+// HeaderTool-managed RCLASS derives its interface list directly from public C++ bases, so
+// reflected classes should not declare a second interface list.

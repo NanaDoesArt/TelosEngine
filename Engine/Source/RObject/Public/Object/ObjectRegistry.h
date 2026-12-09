@@ -212,7 +212,7 @@ namespace InterfaceRegistrationDetail
     {
         static_assert(
             std::is_base_of_v<TInterface, TClass>,
-            "RIMPLEMENTS()/RINTERFACE() lists an interface that this class does not inherit."
+            "The generated interface list or RINTERFACE() names a type that this class does not inherit."
         );
 
         // Catches private and ambiguous inheritance with a readable error instead of a
