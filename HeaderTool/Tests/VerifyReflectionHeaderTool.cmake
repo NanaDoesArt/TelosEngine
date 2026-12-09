@@ -20,6 +20,7 @@ endif()
 file(READ "${OUTPUT}" GENERATED)
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
+        "REGISTER_OBJECT_CLASS(Fixture::FDevice)"
         "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)"
         "REGISTER_OBJECT_CLASS(Fixture::FContainer::FNested)")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
@@ -30,6 +31,7 @@ endforeach()
 
 foreach(EXPECTED
         "// Reflected interface: Fixture::ISensor"
+        "// Reflected interface: Fixture::IAdvancedSensor"
         "// Reflected interface: Fixture::Data::IInventory")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
@@ -38,9 +40,15 @@ foreach(EXPECTED
 endforeach()
 
 foreach(EXPECTED
-        "RREFLECT_TYPE(Fixture::FVector, \"HeaderTool_Tests\")"
+        "RREFLECT_TYPE_WITH_MEMBERS(Fixture::FVector, \"HeaderTool_Tests\", ETypeKind::Struct"
+        "MakeProperty<Fixture::FVector, &Fixture::FVector::X>"
+        "MakeFunction<Fixture::FVector, &Fixture::FVector::Length>"
         "RREFLECT_TYPE_WITH_MEMBERS(Fixture::Data::FPlayerData, \"HeaderTool_Tests\", ETypeKind::Struct"
-        "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>")
+        "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>"
+        "TClassReflection<Fixture::FRoot>::AddProperty"
+        "TClassReflection<Fixture::FRoot>::AddFunction"
+        "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<int (Fixture::FRoot::*)(int)>"
+        "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<float (Fixture::FRoot::*)(float)>")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated source is missing '${EXPECTED}'.\n${GENERATED}")
@@ -49,6 +57,7 @@ endforeach()
 
 foreach(NOT_EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::ISensor)"
+        "REGISTER_OBJECT_CLASS(Fixture::IAdvancedSensor)"
         "REGISTER_OBJECT_CLASS(Fixture::Data::IInventory)"
         "RREFLECT_TYPE(Fixture::ISensor"
         "RREFLECT_TYPE(Fixture::Data::IInventory")
@@ -76,9 +85,25 @@ endif()
 foreach(EXPECTED
         "using ThisClass = ::Fixture::FRoot"
         "using Super = ::Fixture::FRoot"
-        "using InterfaceBases = TInterfaceList<>")
+        "using InterfaceBases = TInterfaceList<>"
+        "using InterfaceBases = TInterfaceList<::Fixture::ISensor>"
+        "using InterfaceTypes = TInterfaceList<::Fixture::ISensor>")
     string(FIND "${GENERATED_HEADER_CONTENT}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated sidecar is missing body declaration '${EXPECTED}'.\n${GENERATED_HEADER_CONTENT}")
     endif()
 endforeach()
+
+find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
+if(CLANGXX_EXECUTABLE)
+    execute_process(
+        COMMAND "${CLANGXX_EXECUTABLE}" -std=c++20 -fsyntax-only
+                "-I${FIXTURE_DIRECTORY}" "-I${GENERATED_DIRECTORY}" "${FIXTURE}"
+        RESULT_VARIABLE FIXTURE_COMPILE_RESULT
+        OUTPUT_VARIABLE FIXTURE_COMPILE_STDOUT
+        ERROR_VARIABLE FIXTURE_COMPILE_STDERR
+    )
+    if(NOT FIXTURE_COMPILE_RESULT EQUAL 0)
+        message(FATAL_ERROR "Generated sidecar did not compile: ${FIXTURE_COMPILE_STDERR}")
+    endif()
+endif()

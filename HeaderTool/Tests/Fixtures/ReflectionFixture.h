@@ -1,6 +1,22 @@
 #pragma once
 
 #include "ReflectionAnnotations.h"
+
+template <typename T>
+const char* QualifiedTypeName() { return ""; }
+
+template <typename... TInterfaces>
+struct TInterfaceList {};
+
+class FObjectRegistry;
+class RObject
+{
+public:
+    virtual ~RObject() = default;
+    virtual const char* GetClassName() const { return ""; }
+    virtual void* GetReflectionAddress() { return this; }
+};
+
 #include "ReflectionFixture.generated.h"
 
 // RCLASS(FakeComment) must not be discovered.
@@ -8,14 +24,20 @@ namespace Fixture
 {
     RSTRUCT() struct FVector
     {
+        RPROPERTY()
         float X = 0.0f;
+        RPROPERTY()
         float Y = 0.0f;
+
+        RFUNCTION()
+        float Length() const { return X + Y; }
     };
 
     namespace Data
     {
         RSTRUCT() struct FPlayerData
         {
+            RPROPERTY()
             int Health = 100;
         };
     }
@@ -24,6 +46,12 @@ namespace Fixture
     {
         GENERATED()
         virtual float Read() const = 0;
+    };
+
+    RINTERFACE() class IAdvancedSensor : public ISensor
+    {
+        GENERATED()
+        virtual int ReadMode() const = 0;
     };
 
     namespace Data
@@ -35,9 +63,27 @@ namespace Fixture
         };
     }
 
-    RCLASS() class FRoot
+    RCLASS() class FRoot : public RObject
     {
         GENERATED()
+    public:
+        RPROPERTY()
+        int Value = 0;
+
+        RFUNCTION()
+        void Reset() { Value = 0; }
+
+        RFUNCTION()
+        int Scale(int Value) const { return Value; }
+
+        RFUNCTION()
+        float Scale(float Value) const { return Value; }
+    };
+
+    RCLASS() class FDevice : public RObject, public ISensor
+    {
+        GENERATED()
+        float Read() const override { return 1.0f; }
     };
 
     namespace Nested
@@ -51,7 +97,7 @@ namespace Fixture
     class FContainer
     {
     public:
-        RCLASS() class FNested
+        RCLASS() class FNested : public RObject
         {
             GENERATED()
         };
