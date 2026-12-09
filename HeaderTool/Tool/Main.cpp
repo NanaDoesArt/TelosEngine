@@ -36,8 +36,9 @@ std::string ReadFile(const std::filesystem::path& Path)
 struct FClassVisitor final
     : clang::RecursiveASTVisitor<FClassVisitor>
 {
-    explicit FClassVisitor(clang::ASTContext& Context)
+    FClassVisitor(clang::ASTContext& Context, const std::filesystem::path& Header)
         : Sources(Context.getSourceManager())
+        , TargetHeader(std::filesystem::weakly_canonical(Header))
     {
     }
 
@@ -55,7 +56,10 @@ struct FClassVisitor final
         const clang::SourceLocation ExpansionLocation =
             Sources.getExpansionLoc(Declaration->getLocation());
 
-        if (!Sources.isWrittenInMainFile(ExpansionLocation))
+        const llvm::StringRef ExpansionFilename =
+            Sources.getFilename(ExpansionLocation);
+        if (ExpansionFilename.empty() ||
+            std::filesystem::weakly_canonical(ExpansionFilename.str()) != TargetHeader)
             return true;
 
         const auto* Record =
@@ -72,6 +76,7 @@ struct FClassVisitor final
     }
 
     clang::SourceManager& Sources;
+    std::filesystem::path TargetHeader;
     std::vector<std::string> Classes;
 };
 
@@ -79,9 +84,13 @@ std::vector<std::string> DiscoverClasses(
     const std::filesystem::path& Header,
     const std::vector<std::string>& CompilerArguments)
 {
-    const std::string Source = ReadFile(Header);
-    const std::string VirtualFileName =
+    // Parse the header as an include in a synthetic translation unit rather
+    // than as the main file. This matches normal C++ compilation semantics and
+    // avoids -Wpragma-once-outside-header for every reflected header.
+    const std::string HeaderPath =
         std::filesystem::absolute(Header).generic_string();
+    const std::string Source = "#include \"" + HeaderPath + "\"\n";
+    const std::string VirtualFileName = HeaderPath + ".reflection.cpp";
 
     std::unique_ptr<clang::ASTUnit> AST =
         clang::tooling::buildASTFromCodeWithArgs(
@@ -97,7 +106,7 @@ std::vector<std::string> DiscoverClasses(
         throw std::runtime_error(
             "Clang reported parse errors in '" + Header.string() + "'.");
 
-    FClassVisitor Visitor(AST->getASTContext());
+    FClassVisitor Visitor(AST->getASTContext(), Header);
     Visitor.TraverseDecl(AST->getASTContext().getTranslationUnitDecl());
 
     std::sort(Visitor.Classes.begin(), Visitor.Classes.end());
@@ -219,6 +228,10 @@ int main(int Argc, char** Argv)
         // buildASTFromCodeWithArgs bypasses that driver, so reproduce the macro
         // explicitly; otherwise glibc hides _POSIX_SEM_VALUE_MAX from libstdc++.
         CompilerArguments.emplace_back("-D_GNU_SOURCE");
+        // Explicitly request the POSIX.1-2008 feature set as well. This is the
+        // feature level under which glibc exposes _POSIX_SEM_VALUE_MAX through
+        // <limits.h> for GCC's POSIX semaphore implementation.
+        CompilerArguments.emplace_back("-D_POSIX_C_SOURCE=200809L");
 #endif
 
         for (int Index = 1; Index < Argc; ++Index)
