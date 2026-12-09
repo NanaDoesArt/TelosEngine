@@ -107,7 +107,15 @@ function(telos_generate_reflection_sources)
             message(FATAL_ERROR
                 "[Telos] HeaderTool did not provide a valid Clang resource directory.")
         endif()
-        list(APPEND Arguments --clang-arg "-resource-dir=${ClangResourceDir}")
+        if(NOT IS_DIRECTORY "${ClangResourceDir}/include")
+            message(FATAL_ERROR
+                "[Telos] Clang resource directory has no builtin include directory: ${ClangResourceDir}/include")
+        endif()
+        list(APPEND Arguments
+            --clang-arg "-resource-dir=${ClangResourceDir}"
+            --clang-arg -isystem
+            --clang-arg "${ClangResourceDir}/include"
+        )
         if(CMAKE_CXX_COMPILER_TARGET)
             list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
         endif()
