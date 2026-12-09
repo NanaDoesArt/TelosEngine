@@ -105,7 +105,8 @@ foreach(EXPECTED
         "using InterfaceBases = TInterfaceList<>"
         "using InterfaceBases = TInterfaceList<::Fixture::ISensor>"
         "using InterfaceTypes = TInterfaceList<::Fixture::ISensor>"
-        "template<typename> friend struct TGeneratedReflectionAccess")
+        "friend struct TGeneratedReflectionAccess<ThisClass>"
+        "friend struct TGeneratedReflectionAccess<::Fixture::Data::FPrivatePlayerData>")
     string(FIND "${GENERATED_HEADER_CONTENT}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated sidecar is missing body declaration '${EXPECTED}'.\n${GENERATED_HEADER_CONTENT}")

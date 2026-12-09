@@ -187,7 +187,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                     {
                         BodyDefinitions.push_back({
                             Sources.getExpansionLineNumber(Location),
-                            "template<typename> friend struct TGeneratedReflectionAccess;"});
+                            "friend struct TGeneratedReflectionAccess<::" + RecordName + ">;"});
                         continue;
                     }
 
@@ -243,7 +243,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                                     << " const char* GetClassName() const override { return QualifiedTypeName<ThisClass>(); }"
                                     << " void* GetReflectionAddress() override { return static_cast<void*>(this); }"
                                     << " friend class FObjectRegistry;"
-                                    << " template<typename> friend struct TGeneratedReflectionAccess;"
+                                    << " friend struct TGeneratedReflectionAccess<ThisClass>;"
                                     << " private:";
                     }
                     BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
