@@ -214,6 +214,13 @@ int main(int Argc, char** Argv)
             "-Wno-unknown-attributes"
         };
 
+#if defined(__linux__)
+        // GCC's Linux C++ driver enables GNU libc feature visibility by default.
+        // buildASTFromCodeWithArgs bypasses that driver, so reproduce the macro
+        // explicitly; otherwise glibc hides _POSIX_SEM_VALUE_MAX from libstdc++.
+        CompilerArguments.emplace_back("-D_GNU_SOURCE");
+#endif
+
         for (int Index = 1; Index < Argc; ++Index)
         {
             const std::string Argument = Argv[Index];
