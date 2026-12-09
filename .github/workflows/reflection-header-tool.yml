@@ -51,5 +51,8 @@ jobs:
       - name: Build
         run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
 
+      - name: Compile Game modules and generated reflection sources
+        run: cmake --build build/telos --target Project_Game --parallel 2
+
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
