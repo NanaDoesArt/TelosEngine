@@ -172,6 +172,57 @@ if(EXISTS "${LIFECYCLE_SIDECAR}")
         "HeaderTool left a stale generated sidecar after its header stopped participating: ${LIFECYCLE_SIDECAR}")
 endif()
 
+# Also verify cleanup when a formerly reflected header is removed from the
+# module's explicit reflection input list entirely (for example, after deletion
+# or a Build.cmake source-list change).
+file(WRITE "${LIFECYCLE_HEADER}" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "Lifecycle.generated.h"
+RSTRUCT() struct FLifecycleReflected { GENERATED() };
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
+            --output "${LIFECYCLE_OUTPUT}"
+            --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${LIFECYCLE_HEADER}"
+    RESULT_VARIABLE LIFECYCLE_RECREATE_RESULT
+    OUTPUT_VARIABLE LIFECYCLE_RECREATE_STDOUT
+    ERROR_VARIABLE LIFECYCLE_RECREATE_STDERR
+)
+if(NOT LIFECYCLE_RECREATE_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "Header tool failed to recreate lifecycle fixture sidecar: ${LIFECYCLE_RECREATE_STDERR}")
+endif()
+if(NOT EXISTS "${LIFECYCLE_SIDECAR}")
+    message(FATAL_ERROR "Header tool did not recreate lifecycle fixture sidecar.")
+endif()
+
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
+            --output "${LIFECYCLE_OUTPUT}"
+            --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+    RESULT_VARIABLE LIFECYCLE_DROP_RESULT
+    OUTPUT_VARIABLE LIFECYCLE_DROP_STDOUT
+    ERROR_VARIABLE LIFECYCLE_DROP_STDERR
+)
+if(NOT LIFECYCLE_DROP_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "Header tool failed after lifecycle header left the input list: ${LIFECYCLE_DROP_STDERR}")
+endif()
+if(EXISTS "${LIFECYCLE_SIDECAR}")
+    message(FATAL_ERROR
+        "HeaderTool left a stale sidecar after its header left the explicit input list: ${LIFECYCLE_SIDECAR}")
+endif()
+file(READ "${LIFECYCLE_OUTPUT}" LIFECYCLE_EMPTY_OUTPUT)
+string(FIND "${LIFECYCLE_EMPTY_OUTPUT}" "FLifecycleReflected" LIFECYCLE_STALE_REGISTRATION)
+if(NOT LIFECYCLE_STALE_REGISTRATION EQUAL -1)
+    message(FATAL_ERROR
+        "HeaderTool retained a registration after its header left the explicit input list.")
+endif()
+
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
     execute_process(
