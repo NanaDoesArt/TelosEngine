@@ -71,3 +71,13 @@ string(FIND "${GENERATED_HEADER_CONTENT}" "#define GENERATED()" GENERATED_MACRO_
 if(GENERATED_MACRO_POSITION EQUAL -1)
     message(FATAL_ERROR "Generated sidecar does not define GENERATED().")
 endif()
+
+foreach(EXPECTED
+        "using ThisClass = ::Fixture::FRoot"
+        "using Super = ::Fixture::FRoot"
+        "using InterfaceBases = TInterfaceList<>")
+    string(FIND "${GENERATED_HEADER_CONTENT}" "${EXPECTED}" POSITION)
+    if(POSITION EQUAL -1)
+        message(FATAL_ERROR "Generated sidecar is missing body declaration '${EXPECTED}'.\n${GENERATED_HEADER_CONTENT}")
+    endif()
+endforeach()

@@ -78,7 +78,16 @@ struct TInterfaceList
 //
 // Every member of an interface is public, so this leaves the class in public scope. Put
 // it at the top of the body; there is nothing private to protect before it.
-#define RINTERFACE(InterfaceName, ...) \
+#if defined(__clang__)
+    #define TELOS_REFLECTION_INTERFACE_ANNOTATION __attribute__((annotate("Telos.Reflection.Interface")))
+#else
+    #define TELOS_REFLECTION_INTERFACE_ANNOTATION
+#endif
+
+#define RINTERFACE() TELOS_REFLECTION_INTERFACE_ANNOTATION
+
+// Compatibility for local interfaces not processed by the module HeaderTool.
+#define RINTERFACE_LEGACY(InterfaceName, ...) \
 public: \
     using InterfaceBases = TInterfaceList<__VA_ARGS__>; \
     static const char* StaticInterfaceName() { return QualifiedTypeName<InterfaceName>(); } \

@@ -57,7 +57,7 @@ class FInterfaceLifetimeProbe
     : public RObject
     , public IInterfaceLifetimeProbe
 {
-    RCLASS(FInterfaceLifetimeProbe)
+    RCLASS_LEGACY(FInterfaceLifetimeProbe)
     RIMPLEMENTS(IInterfaceLifetimeProbe)
 
 public:

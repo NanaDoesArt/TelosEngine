@@ -335,7 +335,11 @@ struct TObjectRegistrar
     #define TELOS_REFLECTION_CLASS_ANNOTATION
 #endif
 
-#define RCLASS(ClassName) \
+#define RCLASS() TELOS_REFLECTION_CLASS_ANNOTATION
+
+// Compatibility for translation-unit-local bootstrap/test classes. Reflected public
+// declarations use the prefix RCLASS() plus the generated GENERATED() body.
+#define RCLASS_LEGACY(ClassName) \
 public: \
     using Super = ThisClass; \
     using ThisClass = ClassName; \

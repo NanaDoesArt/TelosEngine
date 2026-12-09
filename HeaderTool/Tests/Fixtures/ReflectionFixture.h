@@ -22,6 +22,7 @@ namespace Fixture
 
     RINTERFACE() class ISensor
     {
+        GENERATED()
         virtual float Read() const = 0;
     };
 
@@ -29,18 +30,21 @@ namespace Fixture
     {
         RINTERFACE() class IInventory
         {
+            GENERATED()
             virtual int Count() const = 0;
         };
     }
 
     RCLASS() class FRoot
     {
+        GENERATED()
     };
 
     namespace Nested
     {
         RCLASS() class FChild : public FRoot
         {
+            GENERATED()
         };
     }
 
@@ -49,6 +53,7 @@ namespace Fixture
     public:
         RCLASS() class FNested
         {
+            GENERATED()
         };
     };
 }

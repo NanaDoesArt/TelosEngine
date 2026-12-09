@@ -10,6 +10,18 @@
 #include <initializer_list>
 #include <utility>
 
+// Clang-only declaration annotations consumed by TelosReflectionHeaderTool.
+// They do not alter the runtime ABI and expand to nothing for the runtime compiler.
+#if defined(__clang__)
+    #define RSTRUCT() __attribute__((annotate("Telos.Reflection.Struct")))
+    #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property")))
+    #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function")))
+#else
+    #define RSTRUCT()
+    #define RPROPERTY(...)
+    #define RFUNCTION(...)
+#endif
+
 // ==============================================================================
 // Developer-facing type registration
 //

@@ -39,6 +39,9 @@ std::string ReadFile(const std::filesystem::path& Path)
     return Buffer.str();
 }
 
+struct FGeneratedBodyExpansion { clang::SourceLocation Location; };
+struct FGeneratedBodyDefinition { unsigned Line = 0; std::string Declaration; };
+
 struct FTypeMacroExpansion
 {
     std::string Name;
@@ -50,10 +53,12 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 {
     FClassVisitor(clang::ASTContext& Context,
                   const std::filesystem::path& Header,
-                  const std::vector<FTypeMacroExpansion>& MacroExpansions)
+                  const std::vector<FTypeMacroExpansion>& MacroExpansions,
+                  const std::vector<FGeneratedBodyExpansion>& GeneratedExpansions)
         : Sources(Context.getSourceManager())
         , TargetHeader(std::filesystem::weakly_canonical(Header))
         , TypeMacros(MacroExpansions)
+        , GeneratedBodies(GeneratedExpansions)
     {
     }
 
@@ -137,7 +142,81 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                 const std::string Name = Record->getQualifiedNameAsString();
                 if (!Name.empty())
                     Classes.push_back(Name);
-                return true;
+                break;
+            }
+        }
+
+        const std::string RecordName = Record->getQualifiedNameAsString();
+        const bool IsClass = std::find(Classes.begin(), Classes.end(), RecordName) != Classes.end();
+        const bool IsInterface = std::find(Interfaces.begin(), Interfaces.end(), RecordName) != Interfaces.end();
+        if (IsClass || IsInterface)
+        {
+            const clang::SourceRange Braces = Record->getBraceRange();
+            const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
+            const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
+            if (Open.isValid() && Close.isValid())
+            {
+                const unsigned OpenOffset = Sources.getFileOffset(Open);
+                const unsigned CloseOffset = Sources.getFileOffset(Close);
+                for (const FGeneratedBodyExpansion& Body : GeneratedBodies)
+                {
+                    const clang::SourceLocation Location = Sources.getExpansionLoc(Body.Location);
+                    if (Location.isInvalid() || !Sources.isWrittenInSameFile(Location, Open))
+                        continue;
+                    const unsigned Offset = Sources.getFileOffset(Location);
+                    if (Offset <= OpenOffset || Offset >= CloseOffset)
+                        continue;
+
+                    std::vector<std::string> InterfaceNames;
+                    std::string SuperName = "RObject";
+                    for (const clang::CXXBaseSpecifier& Base : Record->bases())
+                    {
+                        const clang::CXXRecordDecl* BaseRecord = Base.getType()->getAsCXXRecordDecl();
+                        if (!BaseRecord)
+                            continue;
+                        const std::string BaseName = BaseRecord->getQualifiedNameAsString();
+                        bool BaseIsInterface = false;
+                        for (const clang::AnnotateAttr* Attribute :
+                             BaseRecord->specific_attrs<clang::AnnotateAttr>())
+                        {
+                            if (Attribute->getAnnotation() == "Telos.Reflection.Interface")
+                                BaseIsInterface = true;
+                        }
+                        if (BaseIsInterface || IsInterface)
+                            InterfaceNames.push_back(BaseName);
+                        else
+                            SuperName = BaseName;
+                    }
+
+                    std::ostringstream TypeList;
+                    TypeList << "TInterfaceList<";
+                    for (size_t Index = 0; Index < InterfaceNames.size(); ++Index)
+                    {
+                        if (Index) TypeList << ", ";
+                        TypeList << "::" << InterfaceNames[Index];
+                    }
+                    TypeList << ">";
+
+                    std::ostringstream Declaration;
+                    if (IsInterface)
+                    {
+                        Declaration << "public: using InterfaceBases = " << TypeList.str()
+                                    << "; static const char* StaticInterfaceName() { return QualifiedTypeName<::"
+                                    << RecordName << ">(); }";
+                    }
+                    else
+                    {
+                        Declaration << "public: using ThisClass = ::" << RecordName
+                                    << "; using Super = ::" << SuperName
+                                    << "; using InterfaceTypes = " << TypeList.str()
+                                    << "; static const char* StaticClassName() { return QualifiedTypeName<ThisClass>(); }"
+                                    << " const char* GetClassName() const override { return QualifiedTypeName<ThisClass>(); }"
+                                    << " void* GetReflectionAddress() override { return static_cast<void*>(this); }"
+                                    << " friend class FObjectRegistry; private:";
+                    }
+                    BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
+                    break;
+                }
             }
         }
         return true;
@@ -168,6 +247,8 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     clang::SourceManager& Sources;
     std::filesystem::path TargetHeader;
     const std::vector<FTypeMacroExpansion>& TypeMacros;
+    const std::vector<FGeneratedBodyExpansion>& GeneratedBodies;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
@@ -177,6 +258,8 @@ struct FReflectionParseState
 {
     std::filesystem::path Header;
     std::vector<FTypeMacroExpansion> TypeMacros;
+    std::vector<FGeneratedBodyExpansion> GeneratedBodies;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
@@ -199,6 +282,8 @@ public:
              Identifier->getName() == "RINTERFACE"))
             ParseState.TypeMacros.push_back({
                 Identifier->getName().str(), MacroName.getLocation(), Range.getEnd()});
+        else if (Identifier && Identifier->getName() == "GENERATED")
+            ParseState.GeneratedBodies.push_back({MacroName.getLocation()});
     }
 
 private:
@@ -212,11 +297,13 @@ public:
 
     void HandleTranslationUnit(clang::ASTContext& Context) override
     {
-        FClassVisitor Visitor(Context, ParseState.Header, ParseState.TypeMacros);
+        FClassVisitor Visitor(Context, ParseState.Header, ParseState.TypeMacros,
+                              ParseState.GeneratedBodies);
         Visitor.TraverseDecl(Context.getTranslationUnitDecl());
         ParseState.Classes = std::move(Visitor.Classes);
         ParseState.Structs = std::move(Visitor.Structs);
         ParseState.Interfaces = std::move(Visitor.Interfaces);
+        ParseState.BodyDefinitions = std::move(Visitor.BodyDefinitions);
     }
 
 private:
@@ -246,6 +333,7 @@ struct FDiscoveredTypes
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
 };
 
 FDiscoveredTypes DiscoverTypes(
@@ -274,7 +362,7 @@ FDiscoveredTypes DiscoverTypes(
     SortUnique(State.Structs);
     SortUnique(State.Interfaces);
     return {std::move(State.Classes), std::move(State.Structs),
-            std::move(State.Interfaces)};
+            std::move(State.Interfaces), std::move(State.BodyDefinitions)};
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -393,12 +481,36 @@ void Generate(
             ReflectedHeaders.push_back({Header, std::move(Types)});
     }
 
-    const std::string SidecarContent =
-        "// Generated by TelosReflectionHeaderTool. Do not edit.\n"
-        "#ifdef GENERATED\n#undef GENERATED\n#endif\n"
-        "#define GENERATED()\n";
+    auto MakeFileId = [](const std::filesystem::path& Header)
+    {
+        std::string Id = Header.stem().string();
+        for (char& Character : Id)
+            if (!std::isalnum(static_cast<unsigned char>(Character)) && Character != '_')
+                Character = '_';
+        return Id;
+    };
     for (const auto& Sidecar : Sidecars)
-        WriteFileIfChanged(Sidecar, SidecarContent);
+    {
+        const std::string FileId = MakeFileId(Sidecar);
+        std::ostringstream Content;
+        Content << "// Generated by TelosReflectionHeaderTool. Do not edit.\n";
+        Content << "#ifdef GENERATED\n#undef GENERATED\n#endif\n";
+        Content << "#define TELOS_CURRENT_GENERATED_FILE " << FileId << "\n";
+        Content << "#define TELOS_GENERATED_BODY_EXPAND_IMPL(File, Line) TELOS_GENERATED_BODY_##File##_##Line\n";
+        Content << "#define TELOS_GENERATED_BODY_EXPAND(File, Line) TELOS_GENERATED_BODY_EXPAND_IMPL(File, Line)\n";
+        for (const FReflectedHeader& Entry : ReflectedHeaders)
+        {
+            const std::string HeaderStem = Sidecar.stem().string().substr(
+                0, Sidecar.stem().string().size() - std::string(".generated").size());
+            if (Entry.Path.stem().string() != HeaderStem)
+                continue;
+            for (const FGeneratedBodyDefinition& Body : Entry.Types.BodyDefinitions)
+                Content << "#define TELOS_GENERATED_BODY_" << FileId << "_" << Body.Line
+                        << " " << Body.Declaration << "\n";
+        }
+        Content << "#define GENERATED() TELOS_GENERATED_BODY_EXPAND(TELOS_CURRENT_GENERATED_FILE, __LINE__)\n";
+        WriteFileIfChanged(Sidecar, Content.str());
+    }
 
     if (!Output.parent_path().empty())
         std::filesystem::create_directories(Output.parent_path());
