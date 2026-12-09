@@ -113,6 +113,65 @@ foreach(EXPECTED
     endif()
 endforeach()
 
+# Verify that sidecars are removed when a header stops participating in
+# reflection. This also exercises the persistent generated-output manifest.
+set(LIFECYCLE_DIRECTORY "${OUTPUT}.lifecycle")
+set(LIFECYCLE_GENERATED_DIRECTORY "${LIFECYCLE_DIRECTORY}/Generated")
+set(LIFECYCLE_HEADER "${LIFECYCLE_DIRECTORY}/Lifecycle.h")
+set(LIFECYCLE_OUTPUT "${LIFECYCLE_DIRECTORY}/ModuleReflection.cpp")
+file(MAKE_DIRECTORY "${LIFECYCLE_DIRECTORY}")
+file(WRITE "${LIFECYCLE_HEADER}" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "Lifecycle.generated.h"
+RSTRUCT() struct FLifecycleReflected { GENERATED() };
+]=])
+
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
+            --output "${LIFECYCLE_OUTPUT}"
+            --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}/.."
+            --header "${LIFECYCLE_HEADER}"
+    RESULT_VARIABLE LIFECYCLE_CREATE_RESULT
+    OUTPUT_VARIABLE LIFECYCLE_CREATE_STDOUT
+    ERROR_VARIABLE LIFECYCLE_CREATE_STDERR
+)
+if(NOT LIFECYCLE_CREATE_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "Header tool failed to create lifecycle fixture sidecar: ${LIFECYCLE_CREATE_STDERR}")
+endif()
+
+set(LIFECYCLE_SIDECAR "${LIFECYCLE_GENERATED_DIRECTORY}/Lifecycle.generated.h")
+if(NOT EXISTS "${LIFECYCLE_SIDECAR}")
+    message(FATAL_ERROR "Header tool did not create lifecycle fixture sidecar.")
+endif()
+
+# Keep the header in the explicit input list, but remove its generated include
+# and reflected declaration. Its old sidecar must no longer survive the pass.
+file(WRITE "${LIFECYCLE_HEADER}" [=[
+#pragma once
+struct FPlainLifecycleFixture {};
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
+            --output "${LIFECYCLE_OUTPUT}"
+            --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}/.."
+            --header "${LIFECYCLE_HEADER}"
+    RESULT_VARIABLE LIFECYCLE_REMOVE_RESULT
+    OUTPUT_VARIABLE LIFECYCLE_REMOVE_STDOUT
+    ERROR_VARIABLE LIFECYCLE_REMOVE_STDERR
+)
+if(NOT LIFECYCLE_REMOVE_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "Header tool failed while reconciling lifecycle fixture: ${LIFECYCLE_REMOVE_STDERR}")
+endif()
+if(EXISTS "${LIFECYCLE_SIDECAR}")
+    message(FATAL_ERROR
+        "HeaderTool left a stale generated sidecar after its header stopped participating: ${LIFECYCLE_SIDECAR}")
+endif()
+
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
     execute_process(

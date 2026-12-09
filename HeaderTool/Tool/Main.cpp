@@ -698,6 +698,67 @@ void WriteFileIfChanged(const std::filesystem::path& Path, const std::string& Co
         throw std::runtime_error("Failed while writing generated file: " + Path.string());
 }
 
+std::filesystem::path GetGeneratedManifestPath(
+    const std::filesystem::path& GeneratedDirectory)
+{
+    return GeneratedDirectory / ".telos-reflection-manifest";
+}
+
+void ReconcileGeneratedSidecars(
+    const std::filesystem::path& GeneratedDirectory,
+    const std::unordered_set<std::string>& CurrentSidecars)
+{
+    const std::filesystem::path ManifestPath =
+        GetGeneratedManifestPath(GeneratedDirectory);
+    std::unordered_set<std::string> PreviousSidecars;
+
+    if (std::filesystem::exists(ManifestPath))
+    {
+        std::ifstream Manifest(ManifestPath, std::ios::binary);
+        if (!Manifest)
+            throw std::runtime_error(
+                "Could not read generated sidecar manifest: " + ManifestPath.string());
+
+        std::string Name;
+        while (std::getline(Manifest, Name))
+        {
+            if (Name.empty())
+                continue;
+
+            const std::filesystem::path RelativeName(Name);
+            if (RelativeName.filename() != RelativeName ||
+                !Name.ends_with(".generated.h"))
+                throw std::runtime_error(
+                    "Invalid entry in generated sidecar manifest: " + Name);
+
+            PreviousSidecars.insert(Name);
+        }
+    }
+
+    for (const std::string& PreviousName : PreviousSidecars)
+    {
+        if (CurrentSidecars.contains(PreviousName))
+            continue;
+
+        std::error_code Error;
+        std::filesystem::remove(GeneratedDirectory / PreviousName, Error);
+        if (Error)
+            throw std::runtime_error(
+                "Could not remove stale generated sidecar '" + PreviousName +
+                "': " + Error.message());
+    }
+
+    std::vector<std::string> ManifestEntries(
+        CurrentSidecars.begin(), CurrentSidecars.end());
+    std::sort(ManifestEntries.begin(), ManifestEntries.end());
+
+    std::ostringstream ManifestContent;
+    for (const std::string& Name : ManifestEntries)
+        ManifestContent << Name << "\n";
+
+    WriteFileIfChanged(ManifestPath, ManifestContent.str());
+}
+
 std::filesystem::path GetGeneratedHeaderPath(
     const std::filesystem::path& Header,
     const std::filesystem::path& GeneratedDirectory)
@@ -965,20 +1026,25 @@ void Generate(
     }
 
     const std::string GeneratedSource = Generated.str();
-    if (std::filesystem::exists(Output) &&
-        ReadFile(Output) == GeneratedSource)
-        return;
+    if (!std::filesystem::exists(Output) ||
+        ReadFile(Output) != GeneratedSource)
+    {
+        std::ofstream File(Output, std::ios::binary | std::ios::trunc);
+        if (!File)
+            throw std::runtime_error(
+                "Could not write generated source: " + Output.string());
 
-    std::ofstream File(Output, std::ios::binary | std::ios::trunc);
-    if (!File)
-        throw std::runtime_error(
-            "Could not write generated source: " + Output.string());
+        File.write(GeneratedSource.data(),
+            static_cast<std::streamsize>(GeneratedSource.size()));
+        if (!File)
+            throw std::runtime_error(
+                "Failed while writing generated source: " + Output.string());
+    }
 
-    File.write(GeneratedSource.data(),
-        static_cast<std::streamsize>(GeneratedSource.size()));
-    if (!File)
-        throw std::runtime_error(
-            "Failed while writing generated source: " + Output.string());
+    // The generated directory is module-owned. Reconcile sidecars only after
+    // successful parsing and output generation, so removed or opted-out headers
+    // cannot leave stale include files that shadow dependency sidecars.
+    ReconcileGeneratedSidecars(GeneratedDirectory, SidecarNames);
 }
 }
 
