@@ -131,7 +131,7 @@ execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
             --output "${LIFECYCLE_OUTPUT}"
             --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
-            --include-dir "${FIXTURE_DIRECTORY}/.."
+            --include-dir "${FIXTURE_DIRECTORY}"
             --header "${LIFECYCLE_HEADER}"
     RESULT_VARIABLE LIFECYCLE_CREATE_RESULT
     OUTPUT_VARIABLE LIFECYCLE_CREATE_STDOUT
@@ -157,7 +157,7 @@ execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
             --output "${LIFECYCLE_OUTPUT}"
             --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
-            --include-dir "${FIXTURE_DIRECTORY}/.."
+            --include-dir "${FIXTURE_DIRECTORY}"
             --header "${LIFECYCLE_HEADER}"
     RESULT_VARIABLE LIFECYCLE_REMOVE_RESULT
     OUTPUT_VARIABLE LIFECYCLE_REMOVE_STDOUT
