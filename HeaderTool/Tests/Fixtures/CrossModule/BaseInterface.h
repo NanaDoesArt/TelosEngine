@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ReflectionSupport.h"
+#include "External.h"
 #include "BaseInterface.generated.h"
 
 namespace CrossModule
