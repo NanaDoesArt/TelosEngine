@@ -47,8 +47,8 @@ foreach(EXPECTED
         "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>"
         "TClassReflection<Fixture::FRoot>::AddProperty"
         "TClassReflection<Fixture::FRoot>::AddFunction"
-        "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<int (Fixture::FRoot::*)(int)>"
-        "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<float (Fixture::FRoot::*)(float)>")
+        "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<int (Fixture::FRoot::*)(int) const>"
+        "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<float (Fixture::FRoot::*)(float) const>")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated source is missing '${EXPECTED}'.\n${GENERATED}")
