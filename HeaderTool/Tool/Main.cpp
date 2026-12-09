@@ -46,7 +46,7 @@ struct FReflectedMemberDefinition
     enum class EKind { Property, Function };
     EKind Kind = EKind::Property;
     std::string Owner, Name, DisplayName, Signature;
-    bool IsClass = false, IsOverloaded = false;
+    bool IsClass = false, IsOverloaded = false, UsesGeneratedAccess = false;
 };
 
 struct FTypeMacroExpansion
@@ -156,7 +156,8 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         const std::string RecordName = Record->getQualifiedNameAsString();
         const bool IsClass = std::find(Classes.begin(), Classes.end(), RecordName) != Classes.end();
         const bool IsInterface = std::find(Interfaces.begin(), Interfaces.end(), RecordName) != Interfaces.end();
-        if (IsClass || IsInterface)
+        const bool IsStruct = std::find(Structs.begin(), Structs.end(), RecordName) != Structs.end();
+        if (IsClass || IsInterface || IsStruct)
         {
             const clang::SourceRange Braces = Record->getBraceRange();
             const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
@@ -180,6 +181,14 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                         throw std::runtime_error(
                             "Reflected type '" + Record->getQualifiedNameAsString() +
                             "' contains more than one GENERATED() marker.");
+
+                    if (IsStruct)
+                    {
+                        BodyDefinitions.push_back({
+                            Sources.getExpansionLineNumber(Location),
+                            "template<typename> friend struct TGeneratedReflectionAccess;"});
+                        continue;
+                    }
 
                     std::vector<std::string> InterfaceNames;
                     std::string SuperName = "RObject";
@@ -220,11 +229,13 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                                     << "; static const char* StaticClassName() { return QualifiedTypeName<ThisClass>(); }"
                                     << " const char* GetClassName() const override { return QualifiedTypeName<ThisClass>(); }"
                                     << " void* GetReflectionAddress() override { return static_cast<void*>(this); }"
-                                    << " friend class FObjectRegistry; private:";
+                                    << " friend class FObjectRegistry;"
+                                    << " template<typename> friend struct TGeneratedReflectionAccess;"
+                                    << " private:";
                     }
                     BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
                 }
-                if (GeneratedBodyCount == 0)
+                if ((IsClass || IsInterface) && GeneratedBodyCount != 1)
                     throw std::runtime_error(
                         "Reflected type '" + Record->getQualifiedNameAsString() +
                         "' requires exactly one GENERATED() marker inside its body.");
@@ -243,11 +254,21 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         if (!IsInTargetHeader(Sources.getExpansionLoc(Field->getLocation())))
             return true;
 
+        const bool IsClass = std::find(Classes.begin(), Classes.end(),
+            Owner->getQualifiedNameAsString()) != Classes.end();
+        const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
+        if (!IsClass && IsNonPublicMember(Field->getAccess(), Owner) && !UsesGeneratedAccess)
+            throw std::runtime_error(
+                "Non-public reflected member '" + Owner->getQualifiedNameAsString() +
+                "::" + Field->getNameAsString() +
+                "' requires GENERATED() inside its RSTRUCT body.");
+
         FReflectedMemberDefinition Member;
         Member.Kind = FReflectedMemberDefinition::EKind::Property;
         Member.Owner = Owner->getQualifiedNameAsString();
         Member.Name = Member.DisplayName = Field->getNameAsString();
-        Member.IsClass = std::find(Classes.begin(), Classes.end(), Member.Owner) != Classes.end();
+        Member.IsClass = IsClass;
+        Member.UsesGeneratedAccess = UsesGeneratedAccess;
         Members.push_back(std::move(Member));
         return true;
     }
@@ -293,14 +314,23 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             Proto && Proto->isNothrow())
         { Signature << " noexcept"; Display << " noexcept"; }
 
+        const bool IsClass = std::find(Classes.begin(), Classes.end(),
+            Owner->getQualifiedNameAsString()) != Classes.end();
+        const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
+        if (!IsClass && IsNonPublicMember(Method->getAccess(), Owner) && !UsesGeneratedAccess)
+            throw std::runtime_error(
+                "Non-public reflected function '" + Owner->getQualifiedNameAsString() +
+                "::" + Name + "' requires GENERATED() inside its RSTRUCT body.");
+
         FReflectedMemberDefinition Member;
         Member.Kind = FReflectedMemberDefinition::EKind::Function;
         Member.Owner = Owner->getQualifiedNameAsString();
         Member.Name = Name;
         Member.DisplayName = Overloads > 1 ? Display.str() : Name;
         Member.Signature = Signature.str();
-        Member.IsClass = std::find(Classes.begin(), Classes.end(), Member.Owner) != Classes.end();
+        Member.IsClass = IsClass;
         Member.IsOverloaded = Overloads > 1;
+        Member.UsesGeneratedAccess = UsesGeneratedAccess;
         Members.push_back(std::move(Member));
         return true;
     }
@@ -350,6 +380,40 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
             const unsigned OpenOffset = Sources.getFileOffset(Open);
             const unsigned CloseOffset = Sources.getFileOffset(Close);
+            if (Offset > OpenOffset && Offset < CloseOffset)
+                return true;
+        }
+        return false;
+    }
+
+    bool IsNonPublicMember(
+        clang::AccessSpecifier Access,
+        const clang::CXXRecordDecl* Owner) const
+    {
+        if (Access == clang::AS_public)
+            return false;
+        if (Access == clang::AS_none)
+            return Owner->isClass();
+        return true;
+    }
+
+    bool HasGeneratedBody(const clang::CXXRecordDecl* Record) const
+    {
+        const clang::SourceRange Braces = Record->getBraceRange();
+        const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
+        const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
+        if (Open.isInvalid() || Close.isInvalid())
+            return false;
+
+        const unsigned OpenOffset = Sources.getFileOffset(Open);
+        const unsigned CloseOffset = Sources.getFileOffset(Close);
+        for (const FGeneratedBodyExpansion& Body : GeneratedBodies)
+        {
+            const clang::SourceLocation Location = Sources.getExpansionLoc(Body.Location);
+            if (Location.isInvalid() || !Sources.isWrittenInSameFile(Location, Open) ||
+                IsInsideNestedRecord(Record, Location))
+                continue;
+            const unsigned Offset = Sources.getFileOffset(Location);
             if (Offset > OpenOffset && Offset < CloseOffset)
                 return true;
         }
@@ -746,6 +810,31 @@ void Generate(
         return Descriptor.str();
     };
 
+    std::unordered_map<const FReflectedMemberDefinition*, std::string> GeneratedAccessors;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        std::unordered_set<std::string> OwnersWithGeneratedAccess;
+        for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+            if (Member.UsesGeneratedAccess)
+                OwnersWithGeneratedAccess.insert(Member.Owner);
+
+        for (const std::string& Owner : OwnersWithGeneratedAccess)
+        {
+            Generated << "template<> struct TGeneratedReflectionAccess<" << Owner << "> {\\n";
+            size_t AccessorIndex = 0;
+            for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+            {
+                if (Member.Owner != Owner || !Member.UsesGeneratedAccess)
+                    continue;
+                const std::string AccessorName = "GetMember_" + std::to_string(AccessorIndex++);
+                GeneratedAccessors.emplace(&Member, AccessorName);
+                Generated << "static auto " << AccessorName << "() { return "
+                          << EmitMemberDescriptor(Member, Member.IsClass) << "; }\\n";
+            }
+            Generated << "};\\n";
+        }
+    }
+
     size_t ClassMemberIndex = 0;
     for (const FReflectedHeader& Entry : ReflectedHeaders)
     {
@@ -759,7 +848,8 @@ void Generate(
                           << " = TClassReflection<" << ClassName << ">::"
                           << (Member.Kind == FReflectedMemberDefinition::EKind::Property
                                   ? "AddProperty(" : "AddFunction(")
-                          << EmitMemberDescriptor(Member, true) << ");\n";
+                          << "TGeneratedReflectionAccess<" << ClassName << ">::"
+                          << GeneratedAccessors.at(&Member) << "());\\n";
             }
         }
     }
@@ -783,8 +873,17 @@ void Generate(
         {
             std::vector<std::string> Descriptors;
             for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
-                if (!Member.IsClass && Member.Owner == StructName)
+            {
+                if (Member.IsClass || Member.Owner != StructName)
+                    continue;
+                const auto Accessor = GeneratedAccessors.find(&Member);
+                if (Accessor != GeneratedAccessors.end())
+                    Descriptors.push_back(
+                        "TGeneratedReflectionAccess<" + StructName + ">::" +
+                        Accessor->second + "()");
+                else
                     Descriptors.push_back(EmitMemberDescriptor(Member, false));
+            }
 
             Generated << "static const auto GReflectedStructRegistration_" << StructIndex++ << " = ";
             if (Descriptors.empty())

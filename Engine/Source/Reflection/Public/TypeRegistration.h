@@ -21,6 +21,12 @@
 #endif
 #define RSTRUCT()
 
+// The HeaderTool specializes this access shim in the owning module's generated source.
+// Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so
+// private/protected members can be described without making them public API.
+template <typename TReflectedType>
+struct TGeneratedReflectionAccess;
+
 // ==============================================================================
 // Developer-facing type registration
 //

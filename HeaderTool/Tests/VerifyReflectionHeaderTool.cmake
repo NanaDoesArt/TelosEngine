@@ -49,6 +49,14 @@ foreach(EXPECTED
         "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>"
         "TClassReflection<Fixture::FRoot>::AddProperty"
         "TClassReflection<Fixture::FRoot>::AddFunction"
+        "TGeneratedReflectionAccess<Fixture::FRoot>"
+        "GetMember_0()"
+        "GetMember_1()"
+        "TGeneratedReflectionAccess<Fixture::Data::FPrivatePlayerData>"
+        "MakeProperty<Fixture::FRoot, &Fixture::FRoot::PrivateValue>"
+        "MakeOwnedFunction<Fixture::FRoot, &Fixture::FRoot::GetPrivateValue>"
+        "MakeProperty<Fixture::Data::FPrivatePlayerData, &Fixture::Data::FPrivatePlayerData::Secret>"
+        "MakeFunction<Fixture::Data::FPrivatePlayerData, &Fixture::Data::FPrivatePlayerData::ReadSecret>"
         "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<int (Fixture::FRoot::*)(int) const>"
         "MakeOwnedOverloadFunction<Fixture::FRoot, static_cast<float (Fixture::FRoot::*)(float) const>")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
@@ -91,7 +99,8 @@ foreach(EXPECTED
         "using Super = ::Fixture::FRoot"
         "using InterfaceBases = TInterfaceList<>"
         "using InterfaceBases = TInterfaceList<::Fixture::ISensor>"
-        "using InterfaceTypes = TInterfaceList<::Fixture::ISensor>")
+        "using InterfaceTypes = TInterfaceList<::Fixture::ISensor>"
+        "template<typename> friend struct TGeneratedReflectionAccess")
     string(FIND "${GENERATED_HEADER_CONTENT}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated sidecar is missing body declaration '${EXPECTED}'.\n${GENERATED_HEADER_CONTENT}")

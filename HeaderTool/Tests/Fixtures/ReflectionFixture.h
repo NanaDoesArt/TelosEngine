@@ -40,6 +40,19 @@ namespace Fixture
             RPROPERTY()
             int Health = 100;
         };
+
+        // RSTRUCT does not need GENERATED() for public-only types. It is optional when
+        // private/protected reflected members need a generated friend access shim.
+        RSTRUCT() struct FPrivatePlayerData
+        {
+            GENERATED()
+        private:
+            RPROPERTY()
+            int Secret = 42;
+
+            RFUNCTION()
+            int ReadSecret() const { return Secret; }
+        };
     }
 
     RINTERFACE() class ISensor
@@ -66,6 +79,13 @@ namespace Fixture
     RCLASS() class FRoot : public RObject
     {
         GENERATED()
+    private:
+        RPROPERTY()
+        int PrivateValue = 17;
+
+        RFUNCTION()
+        int GetPrivateValue() const { return PrivateValue; }
+
     public:
         RPROPERTY()
         int Value = 0;
