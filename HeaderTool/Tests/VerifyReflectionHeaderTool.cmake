@@ -123,4 +123,18 @@ if(CLANGXX_EXECUTABLE)
     if(NOT FIXTURE_COMPILE_RESULT EQUAL 0)
         message(FATAL_ERROR "Generated sidecar did not compile: ${FIXTURE_COMPILE_STDERR}")
     endif()
+
+    set(COMPILE_STUB_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/CompileStubs")
+    execute_process(
+        COMMAND "${CLANGXX_EXECUTABLE}" -std=c++20 -fsyntax-only
+                "-I${COMPILE_STUB_DIRECTORY}" "-I${FIXTURE_DIRECTORY}"
+                "-I${GENERATED_DIRECTORY}" "${OUTPUT}"
+        RESULT_VARIABLE GENERATED_SOURCE_COMPILE_RESULT
+        OUTPUT_VARIABLE GENERATED_SOURCE_COMPILE_STDOUT
+        ERROR_VARIABLE GENERATED_SOURCE_COMPILE_STDERR
+    )
+    if(NOT GENERATED_SOURCE_COMPILE_RESULT EQUAL 0)
+        message(FATAL_ERROR
+            "Generated module registration source did not compile: ${GENERATED_SOURCE_COMPILE_STDERR}")
+    endif()
 endif()
