@@ -5,25 +5,22 @@
 // RCLASS(FakeComment) must not be discovered.
 namespace Fixture
 {
-    class FRoot
+    RCLASS() class FRoot
     {
-        RCLASS(FRoot)
     };
 
     namespace Nested
     {
-        class FChild : public FRoot
+        RCLASS() class FChild : public FRoot
         {
-            RCLASS(FChild)
         };
     }
 
     class FContainer
     {
     public:
-        class FNested
+        RCLASS() class FNested
         {
-            RCLASS(FNested)
         };
     };
 }

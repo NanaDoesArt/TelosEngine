@@ -1,9 +1,7 @@
 #pragma once
 
 #if defined(__clang__)
-    #define RCLASS(Name) \
-        static constexpr bool TelosReflectionClassMarker \
-            __attribute__((annotate("Telos.Reflection.Class"))) = true;
+    #define RCLASS() __attribute__((annotate("Telos.Reflection.Class")))
 #else
-    #define RCLASS(Name) static constexpr bool TelosReflectionClassMarker = true;
+    #define RCLASS()
 #endif
