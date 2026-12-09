@@ -5,6 +5,20 @@
 // RCLASS(FakeComment) must not be discovered.
 namespace Fixture
 {
+    RSTRUCT() struct FVector
+    {
+        float X = 0.0f;
+        float Y = 0.0f;
+    };
+
+    namespace Data
+    {
+        RSTRUCT() struct FPlayerData
+        {
+            int Health = 100;
+        };
+    }
+
     RCLASS() class FRoot
     {
     };

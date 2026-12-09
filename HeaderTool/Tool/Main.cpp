@@ -39,8 +39,9 @@ std::string ReadFile(const std::filesystem::path& Path)
     return Buffer.str();
 }
 
-struct FClassMacroExpansion
+struct FTypeMacroExpansion
 {
+    std::string Name;
     clang::SourceLocation Begin;
     clang::SourceLocation End;
 };
@@ -49,10 +50,10 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 {
     FClassVisitor(clang::ASTContext& Context,
                   const std::filesystem::path& Header,
-                  const std::vector<FClassMacroExpansion>& MacroExpansions)
+                  const std::vector<FTypeMacroExpansion>& MacroExpansions)
         : Sources(Context.getSourceManager())
         , TargetHeader(std::filesystem::weakly_canonical(Header))
-        , ClassMacros(MacroExpansions)
+        , TypeMacros(MacroExpansions)
     {
     }
 
@@ -69,7 +70,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             return true;
 
         const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
-        for (const FClassMacroExpansion& Expansion : ClassMacros)
+        for (const FTypeMacroExpansion& Expansion : TypeMacros)
         {
             const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
             const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
@@ -103,7 +104,12 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
             const std::string Name = Record->getQualifiedNameAsString();
             if (!Name.empty())
-                Classes.push_back(Name);
+            {
+                if (Expansion.Name == "RCLASS")
+                    Classes.push_back(Name);
+                else if (Expansion.Name == "RSTRUCT")
+                    Structs.push_back(Name);
+            }
             break;
         }
 
@@ -159,15 +165,17 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
     clang::SourceManager& Sources;
     std::filesystem::path TargetHeader;
-    const std::vector<FClassMacroExpansion>& ClassMacros;
+    const std::vector<FTypeMacroExpansion>& TypeMacros;
     std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
 };
 
 struct FReflectionParseState
 {
     std::filesystem::path Header;
-    std::vector<FClassMacroExpansion> ClassMacros;
+    std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
 };
 
 class FReflectionPPCallbacks final : public clang::PPCallbacks
@@ -181,8 +189,10 @@ public:
                       const clang::MacroArgs*) override
     {
         const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
-        if (Identifier && Identifier->getName() == "RCLASS")
-            ParseState.ClassMacros.push_back({MacroName.getLocation(), Range.getEnd()});
+        if (Identifier &&
+            (Identifier->getName() == "RCLASS" || Identifier->getName() == "RSTRUCT"))
+            ParseState.TypeMacros.push_back({
+                Identifier->getName().str(), MacroName.getLocation(), Range.getEnd()});
     }
 
 private:
@@ -196,9 +206,10 @@ public:
 
     void HandleTranslationUnit(clang::ASTContext& Context) override
     {
-        FClassVisitor Visitor(Context, ParseState.Header, ParseState.ClassMacros);
+        FClassVisitor Visitor(Context, ParseState.Header, ParseState.TypeMacros);
         Visitor.TraverseDecl(Context.getTranslationUnitDecl());
         ParseState.Classes = std::move(Visitor.Classes);
+        ParseState.Structs = std::move(Visitor.Structs);
     }
 
 private:
@@ -223,7 +234,13 @@ private:
     FReflectionParseState& ParseState;
 };
 
-std::vector<std::string> DiscoverClasses(
+struct FDiscoveredTypes
+{
+    std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+};
+
+FDiscoveredTypes DiscoverTypes(
     const std::filesystem::path& Header,
     const std::vector<std::string>& CompilerArguments)
 {
@@ -240,10 +257,14 @@ std::vector<std::string> DiscoverClasses(
         throw std::runtime_error(
             "Clang could not parse reflected header '" + Header.string() + "'.");
 
-    std::sort(State.Classes.begin(), State.Classes.end());
-    State.Classes.erase(std::unique(State.Classes.begin(), State.Classes.end()),
-                        State.Classes.end());
-    return State.Classes;
+    auto SortUnique = [](std::vector<std::string>& Names)
+    {
+        std::sort(Names.begin(), Names.end());
+        Names.erase(std::unique(Names.begin(), Names.end()), Names.end());
+    };
+    SortUnique(State.Classes);
+    SortUnique(State.Structs);
+    return {std::move(State.Classes), std::move(State.Structs)};
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -273,15 +294,20 @@ void Generate(
     const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments)
 {
-    std::vector<std::pair<std::filesystem::path, std::vector<std::string>>> ReflectedHeaders;
+    struct FReflectedHeader
+    {
+        std::filesystem::path Path;
+        FDiscoveredTypes Types;
+    };
+    std::vector<FReflectedHeader> ReflectedHeaders;
     std::unordered_set<std::string> SeenClasses;
+    std::unordered_set<std::string> SeenStructs;
 
     for (const std::filesystem::path& Header : Headers)
     {
-        std::vector<std::string> Classes =
-            DiscoverClasses(Header, CompilerArguments);
+        FDiscoveredTypes Types = DiscoverTypes(Header, CompilerArguments);
 
-        for (const std::string& ClassName : Classes)
+        for (const std::string& ClassName : Types.Classes)
         {
             if (!SeenClasses.insert(ClassName).second)
             {
@@ -291,8 +317,16 @@ void Generate(
             }
         }
 
-        if (!Classes.empty())
-            ReflectedHeaders.emplace_back(Header, std::move(Classes));
+        for (const std::string& StructName : Types.Structs)
+        {
+            if (!SeenStructs.insert(StructName).second)
+                throw std::runtime_error(
+                    "Duplicate reflected struct '" + StructName +
+                    "' discovered in module '" + ModuleName + "'.");
+        }
+
+        if (!Types.Classes.empty() || !Types.Structs.empty())
+            ReflectedHeaders.push_back({Header, std::move(Types)});
     }
 
     if (!Output.parent_path().empty())
@@ -302,21 +336,42 @@ void Generate(
     Generated << "// Generated by TelosReflectionHeaderTool. Do not edit.\n";
     Generated << "// Module: " << ModuleName << "\n";
 
-    if (!ReflectedHeaders.empty())
+    bool HasClasses = false;
+    bool HasStructs = false;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        HasClasses = HasClasses || !Entry.Types.Classes.empty();
+        HasStructs = HasStructs || !Entry.Types.Structs.empty();
+    }
+    if (HasClasses)
         Generated << "#include \"Object/Object.h\"\n";
+    if (HasStructs)
+        Generated << "#include \"TypeRegistration.h\"\n";
 
     for (const auto& Entry : ReflectedHeaders)
     {
         const std::string IncludePath =
-            std::filesystem::absolute(Entry.first).generic_string();
+            std::filesystem::absolute(Entry.Path).generic_string();
 
         Generated << "#include \"" << EscapeCppString(IncludePath) << "\"\n";
     }
 
     for (const auto& Entry : ReflectedHeaders)
     {
-        for (const std::string& ClassName : Entry.second)
+        for (const std::string& ClassName : Entry.Types.Classes)
             Generated << "REGISTER_OBJECT_CLASS(" << ClassName << ")\n";
+    }
+
+    size_t StructIndex = 0;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& StructName : Entry.Types.Structs)
+        {
+            Generated << "static const auto GReflectedStructRegistration_"
+                      << StructIndex++ << " = RREFLECT_TYPE("
+                      << StructName << ", \"" << EscapeCppString(ModuleName)
+                      << "\");\n";
+        }
     }
 
     const std::string GeneratedSource = Generated.str();
