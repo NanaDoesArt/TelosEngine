@@ -155,6 +155,7 @@ add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME}API ALIAS ${API_TARGET})
 target_include_directories(${API_TARGET} INTERFACE
         "${PUBLIC_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}/Public"
+        "${MODULE_GENERATED_DIR}"
 )
 target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 
