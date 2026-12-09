@@ -102,6 +102,12 @@ function(telos_generate_reflection_sources)
         list(REMOVE_DUPLICATES CompileDefinitions)
 
         set(Arguments --module "${ModuleName}" --output "${Output}")
+        get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
+        if(NOT ClangResourceDir OR NOT IS_DIRECTORY "${ClangResourceDir}")
+            message(FATAL_ERROR
+                "[Telos] HeaderTool did not provide a valid Clang resource directory.")
+        endif()
+        list(APPEND Arguments --clang-arg "-resource-dir=${ClangResourceDir}")
         if(CMAKE_CXX_COMPILER_TARGET)
             list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
         endif()
