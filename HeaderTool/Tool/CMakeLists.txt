@@ -28,6 +28,20 @@ else()
     endif()
 endif()
 
+# Clang's shared LibTooling library does not consistently expose LLVM's
+# shared library as a transitive link dependency (notably on Debian/Ubuntu).
+# Resolve LLVM's Support component through the package helper so the correct
+# shared or component library is selected for the active LLVM installation.
+if(COMMAND llvm_map_components_to_libnames)
+    llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE ${TELOS_LLVM_LIBRARIES})
+elseif(TARGET LLVM)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE LLVM)
+else()
+    message(FATAL_ERROR
+        "[Telos] LLVM package did not provide a linkable Support component.")
+endif()
+
 set_target_properties(TelosReflectionHeaderTool PROPERTIES
     FOLDER "Tools"
     BUILD_RPATH "${LLVM_LIBRARY_DIRS};${CLANG_LIBRARY_DIRS}"
