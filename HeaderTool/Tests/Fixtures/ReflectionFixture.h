@@ -67,6 +67,12 @@ namespace Fixture
         virtual int ReadMode() const = 0;
     };
 
+    class FMixin
+    {
+    public:
+        virtual ~FMixin() = default;
+    };
+
     namespace Data
     {
         RINTERFACE() class IInventory
@@ -100,7 +106,7 @@ namespace Fixture
         float Scale(float Value) const { return Value; }
     };
 
-    RCLASS() class FDevice : public RObject, public ISensor
+    RCLASS() class FDevice : public RObject, public FMixin, public ISensor
     {
         GENERATED()
         float Read() const override { return 1.0f; }

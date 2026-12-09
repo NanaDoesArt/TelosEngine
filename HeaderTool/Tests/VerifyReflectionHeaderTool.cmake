@@ -101,6 +101,7 @@ foreach(EXPECTED
         "using ThisClass = ::Fixture::FOuterWithNested"
         "using ThisClass = ::Fixture::FOuterWithNested::FNestedObject"
         "using Super = ::Fixture::FRoot"
+        "using Super = ::RObject"
         "using InterfaceBases = TInterfaceList<>"
         "using InterfaceBases = TInterfaceList<::Fixture::ISensor>"
         "using InterfaceTypes = TInterfaceList<::Fixture::ISensor>"

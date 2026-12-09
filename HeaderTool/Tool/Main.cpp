@@ -193,6 +193,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
                     std::vector<std::string> InterfaceNames;
                     std::string SuperName = "RObject";
+                    bool HasObjectSuper = false;
                     for (const clang::CXXBaseSpecifier& Base : Record->bases())
                     {
                         const clang::CXXRecordDecl* BaseRecord = Base.getType()->getAsCXXRecordDecl();
@@ -201,9 +202,20 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                         const std::string BaseName = BaseRecord->getQualifiedNameAsString();
                         const bool BaseIsInterface = IsInterfaceRecord(BaseRecord);
                         if (BaseIsInterface || IsInterface)
+                        {
                             InterfaceNames.push_back(BaseName);
-                        else
+                        }
+                        else if (BaseName == "RObject" || IsClassRecord(BaseRecord))
+                        {
+                            if (HasObjectSuper)
+                                throw std::runtime_error(
+                                    "Reflected class '" + RecordName +
+                                    "' has more than one reflected object base class.");
                             SuperName = BaseName;
+                            HasObjectSuper = true;
+                        }
+                        // Ordinary C++ mixins are intentionally not object superclasses.
+                        // Their presence must not replace the RObject-derived base in Super.
                     }
 
                     std::ostringstream TypeList;
@@ -434,6 +446,50 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         const std::string Name = Owner->getQualifiedNameAsString();
         return std::find(Classes.begin(), Classes.end(), Name) != Classes.end() ||
                std::find(Structs.begin(), Structs.end(), Name) != Structs.end();
+    }
+
+    bool IsClassRecord(const clang::CXXRecordDecl* Record) const
+    {
+        const clang::SourceLocation RecordLocation =
+            Sources.getExpansionLoc(Record->getBeginLoc());
+        if (RecordLocation.isInvalid())
+            return false;
+        const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+
+        for (const FTypeMacroExpansion& Expansion : TypeMacros)
+        {
+            if (Expansion.Name != "RCLASS")
+                continue;
+            const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+            const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+            if (Begin.isInvalid() || End.isInvalid() ||
+                !Sources.isWrittenInSameFile(Begin, RecordLocation))
+                continue;
+
+            const unsigned EndOffset = Sources.getFileOffset(End);
+            if (EndOffset > RecordOffset)
+                continue;
+
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+            if (Invalid || RecordOffset > Buffer.size())
+                continue;
+
+            bool WhitespaceOnly = true;
+            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
+            {
+                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
+                {
+                    WhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (WhitespaceOnly)
+                return true;
+        }
+        return false;
     }
 
     bool IsInterfaceRecord(const clang::CXXRecordDecl* Record) const
