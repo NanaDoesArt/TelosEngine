@@ -41,6 +41,13 @@ std::string ReadFile(const std::filesystem::path& Path)
 
 struct FGeneratedBodyExpansion { clang::SourceLocation Location; };
 struct FGeneratedBodyDefinition { unsigned Line = 0; std::string Declaration; };
+struct FReflectedMemberDefinition
+{
+    enum class EKind { Property, Function };
+    EKind Kind = EKind::Property;
+    std::string Owner, Name, DisplayName, Signature;
+    bool IsClass = false, IsOverloaded = false;
+};
 
 struct FTypeMacroExpansion
 {
@@ -55,7 +62,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                   const std::filesystem::path& Header,
                   const std::vector<FTypeMacroExpansion>& MacroExpansions,
                   const std::vector<FGeneratedBodyExpansion>& GeneratedExpansions)
-        : Sources(Context.getSourceManager())
+        : Context(Context), Sources(Context.getSourceManager())
         , TargetHeader(std::filesystem::weakly_canonical(Header))
         , TypeMacros(MacroExpansions)
         , GeneratedBodies(GeneratedExpansions)
@@ -175,8 +182,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                         if (!BaseRecord)
                             continue;
                         const std::string BaseName = BaseRecord->getQualifiedNameAsString();
-                        const bool BaseIsInterface =
-                            std::find(Interfaces.begin(), Interfaces.end(), BaseName) != Interfaces.end();
+                        const bool BaseIsInterface = IsInterfaceRecord(BaseRecord);
                         if (BaseIsInterface || IsInterface)
                             InterfaceNames.push_back(BaseName);
                         else
@@ -217,6 +223,78 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         return true;
     }
 
+    bool VisitFieldDecl(const clang::FieldDecl* Field)
+    {
+        const auto* Annotation = Field->getAttr<clang::AnnotateAttr>();
+        const auto* Owner = llvm::dyn_cast<clang::CXXRecordDecl>(Field->getDeclContext());
+        if (!Annotation || Annotation->getAnnotation() != "Telos.Reflection.Property" ||
+            !Owner || Field->getName().empty() || !IsReflectedOwner(Owner))
+            return true;
+        if (!IsInTargetHeader(Sources.getExpansionLoc(Field->getLocation())))
+            return true;
+
+        FReflectedMemberDefinition Member;
+        Member.Kind = FReflectedMemberDefinition::EKind::Property;
+        Member.Owner = Owner->getQualifiedNameAsString();
+        Member.Name = Member.DisplayName = Field->getNameAsString();
+        Member.IsClass = std::find(Classes.begin(), Classes.end(), Member.Owner) != Classes.end();
+        Members.push_back(std::move(Member));
+        return true;
+    }
+
+    bool VisitCXXMethodDecl(const clang::CXXMethodDecl* Method)
+    {
+        const auto* Annotation = Method->getAttr<clang::AnnotateAttr>();
+        const auto* Owner = Method->getParent();
+        if (!Annotation || Annotation->getAnnotation() != "Telos.Reflection.Function" ||
+            !Owner || Method->isImplicit() || !IsReflectedOwner(Owner))
+            return true;
+        if (Method->isStatic() || llvm::isa<clang::CXXConstructorDecl>(Method) ||
+            llvm::isa<clang::CXXDestructorDecl>(Method) || Method->getDescribedFunctionTemplate())
+            throw std::runtime_error("RFUNCTION() requires a non-static, non-template member function.");
+        if (!IsInTargetHeader(Sources.getExpansionLoc(Method->getLocation())))
+            return true;
+
+        unsigned Overloads = 0;
+        for (const clang::NamedDecl* Candidate : Owner->lookup(Method->getDeclName()))
+            if (llvm::isa<clang::CXXMethodDecl>(Candidate)) ++Overloads;
+
+        clang::PrintingPolicy Policy(Context.getLangOpts());
+        std::ostringstream Signature, Display;
+        const std::string Name = Method->getNameAsString();
+        Signature << Method->getReturnType().getAsString(Policy) << " ("
+                  << Owner->getQualifiedNameAsString() << "::*)(";
+        Display << Name << "(";
+        for (unsigned Index = 0; Index < Method->getNumParams(); ++Index)
+        {
+            const std::string Parameter = Method->getParamDecl(Index)->getType().getAsString(Policy);
+            if (Index) { Signature << ", "; Display << ", "; }
+            Signature << Parameter;
+            Display << Parameter;
+        }
+        Signature << ")";
+        Display << ")";
+        if (Method->isConst()) { Signature << " const"; Display << " const"; }
+        if (Method->getRefQualifier() == clang::RQ_LValue)
+        { Signature << " &"; Display << " &"; }
+        else if (Method->getRefQualifier() == clang::RQ_RValue)
+        { Signature << " &&"; Display << " &&"; }
+        if (const auto* Proto = Method->getType()->getAs<clang::FunctionProtoType>();
+            Proto && Proto->isNothrow())
+        { Signature << " noexcept"; Display << " noexcept"; }
+
+        FReflectedMemberDefinition Member;
+        Member.Kind = FReflectedMemberDefinition::EKind::Function;
+        Member.Owner = Owner->getQualifiedNameAsString();
+        Member.Name = Name;
+        Member.DisplayName = Overloads > 1 ? Display.str() : Name;
+        Member.Signature = Signature.str();
+        Member.IsClass = std::find(Classes.begin(), Classes.end(), Member.Owner) != Classes.end();
+        Member.IsOverloaded = Overloads > 1;
+        Members.push_back(std::move(Member));
+        return true;
+    }
+
     bool VisitVarDecl(const clang::VarDecl* Declaration)
     {
         const clang::AnnotateAttr* Annotation =
@@ -239,11 +317,72 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         return true;
     }
 
+    bool IsInTargetHeader(clang::SourceLocation Location) const
+    {
+        if (Location.isInvalid()) return false;
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        return !Filename.empty() &&
+            std::filesystem::weakly_canonical(Filename.str()) == TargetHeader;
+    }
+
+    bool IsReflectedOwner(const clang::CXXRecordDecl* Owner) const
+    {
+        const std::string Name = Owner->getQualifiedNameAsString();
+        return std::find(Classes.begin(), Classes.end(), Name) != Classes.end() ||
+               std::find(Structs.begin(), Structs.end(), Name) != Structs.end();
+    }
+
+    bool IsInterfaceRecord(const clang::CXXRecordDecl* Record) const
+    {
+        const clang::SourceLocation RecordLocation =
+            Sources.getExpansionLoc(Record->getBeginLoc());
+        if (RecordLocation.isInvalid())
+            return false;
+        const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+
+        for (const FTypeMacroExpansion& Expansion : TypeMacros)
+        {
+            if (Expansion.Name != "RINTERFACE")
+                continue;
+            const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+            const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+            if (Begin.isInvalid() || End.isInvalid() ||
+                !Sources.isWrittenInSameFile(Begin, RecordLocation))
+                continue;
+
+            const unsigned EndOffset = Sources.getFileOffset(End);
+            if (EndOffset > RecordOffset)
+                continue;
+
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+            if (Invalid || RecordOffset > Buffer.size())
+                continue;
+
+            bool WhitespaceOnly = true;
+            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
+            {
+                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
+                {
+                    WhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (WhitespaceOnly)
+                return true;
+        }
+        return false;
+    }
+
+    clang::ASTContext& Context;
     clang::SourceManager& Sources;
     std::filesystem::path TargetHeader;
     const std::vector<FTypeMacroExpansion>& TypeMacros;
     const std::vector<FGeneratedBodyExpansion>& GeneratedBodies;
     std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
@@ -255,6 +394,7 @@ struct FReflectionParseState
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
     std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
@@ -299,6 +439,7 @@ public:
         ParseState.Structs = std::move(Visitor.Structs);
         ParseState.Interfaces = std::move(Visitor.Interfaces);
         ParseState.BodyDefinitions = std::move(Visitor.BodyDefinitions);
+        ParseState.Members = std::move(Visitor.Members);
     }
 
 private:
@@ -329,6 +470,7 @@ struct FDiscoveredTypes
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
     std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
 };
 
 FDiscoveredTypes DiscoverTypes(
@@ -357,7 +499,8 @@ FDiscoveredTypes DiscoverTypes(
     SortUnique(State.Structs);
     SortUnique(State.Interfaces);
     return {std::move(State.Classes), std::move(State.Structs),
-            std::move(State.Interfaces), std::move(State.BodyDefinitions)};
+            std::move(State.Interfaces), std::move(State.BodyDefinitions),
+            std::move(State.Members)};
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -524,7 +667,7 @@ void Generate(
     }
     if (HasClasses)
         Generated << "#include \"Object/Object.h\"\n";
-    if (HasStructs)
+    if (HasClasses || HasStructs)
         Generated << "#include \"TypeRegistration.h\"\n";
 
     for (const auto& Entry : ReflectedHeaders)
@@ -533,6 +676,53 @@ void Generate(
             std::filesystem::absolute(Entry.Path).generic_string();
 
         Generated << "#include \"" << EscapeCppString(IncludePath) << "\"\n";
+    }
+
+    auto EmitMemberDescriptor = [](const FReflectedMemberDefinition& Member, bool bClass)
+    {
+        std::ostringstream Descriptor;
+        const std::string& Owner = Member.Owner;
+        if (Member.Kind == FReflectedMemberDefinition::EKind::Property)
+        {
+            Descriptor << "MakeProperty<" << Owner << ", &" << Owner << "::" << Member.Name
+                       << ">(\"" << EscapeCppString(Member.DisplayName) << "\", \"" << Owner
+                       << "\", \"" << Member.Name << "\")";
+        }
+        else if (Member.IsOverloaded)
+        {
+            Descriptor << (bClass ? "MakeOwnedOverloadFunction<" : "MakeOverloadFunction<")
+                       << Owner << ", static_cast<" << Member.Signature << ">(&"
+                       << Owner << "::" << Member.Name << ")>(\""
+                       << EscapeCppString(Member.DisplayName) << "\", QualifiedTypeName<"
+                       << Owner << ">(), \"" << Member.Name << "\", \""
+                       << EscapeCppString(Member.Signature) << "\")";
+        }
+        else
+        {
+            Descriptor << (bClass ? "MakeOwnedFunction<" : "MakeFunction<")
+                       << Owner << ", &" << Owner << "::" << Member.Name << ">(\""
+                       << EscapeCppString(Member.DisplayName) << "\", QualifiedTypeName<"
+                       << Owner << ">(), \"" << Member.Name << "\")";
+        }
+        return Descriptor.str();
+    };
+
+    size_t ClassMemberIndex = 0;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& ClassName : Entry.Types.Classes)
+        {
+            for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+            {
+                if (!Member.IsClass || Member.Owner != ClassName)
+                    continue;
+                Generated << "static const bool GReflectedClassMember_" << ClassMemberIndex++
+                          << " = TClassReflection<" << ClassName << ">::"
+                          << (Member.Kind == FReflectedMemberDefinition::EKind::Property
+                                  ? "AddProperty(" : "AddFunction(")
+                          << EmitMemberDescriptor(Member, true) << ");\n";
+            }
+        }
     }
 
     for (const auto& Entry : ReflectedHeaders)
@@ -552,10 +742,25 @@ void Generate(
     {
         for (const std::string& StructName : Entry.Types.Structs)
         {
-            Generated << "static const auto GReflectedStructRegistration_"
-                      << StructIndex++ << " = RREFLECT_TYPE("
-                      << StructName << ", \"" << EscapeCppString(ModuleName)
-                      << "\");\n";
+            std::vector<std::string> Descriptors;
+            for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+                if (!Member.IsClass && Member.Owner == StructName)
+                    Descriptors.push_back(EmitMemberDescriptor(Member, false));
+
+            Generated << "static const auto GReflectedStructRegistration_" << StructIndex++ << " = ";
+            if (Descriptors.empty())
+            {
+                Generated << "RREFLECT_TYPE(" << StructName << ", \"" 
+                          << EscapeCppString(ModuleName) << "\");\n";
+            }
+            else
+            {
+                Generated << "RREFLECT_TYPE_WITH_MEMBERS(" << StructName << ", \""
+                          << EscapeCppString(ModuleName) << "\", ETypeKind::Struct";
+                for (const std::string& Descriptor : Descriptors)
+                    Generated << ", " << Descriptor;
+                Generated << ");\n";
+            }
         }
     }
 

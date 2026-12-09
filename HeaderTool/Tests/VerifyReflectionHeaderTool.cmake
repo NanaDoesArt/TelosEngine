@@ -39,7 +39,8 @@ endforeach()
 
 foreach(EXPECTED
         "RREFLECT_TYPE(Fixture::FVector, \"HeaderTool_Tests\")"
-        "RREFLECT_TYPE(Fixture::Data::FPlayerData, \"HeaderTool_Tests\")")
+        "RREFLECT_TYPE_WITH_MEMBERS(Fixture::Data::FPlayerData, \"HeaderTool_Tests\", ETypeKind::Struct"
+        "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
         message(FATAL_ERROR "Generated source is missing '${EXPECTED}'.\n${GENERATED}")

@@ -354,9 +354,9 @@ public:
                 ModuleName,
                 ETypeKind::Class,
                 nullptr,
-                // The functions the class declared with the in-class RREFLECT_FUNCTION forms.
-                // Passed as an lvalue so the per-module list is copied, not moved: it must
-                // survive for a later registration of the same class.
+                // Generated member descriptors are held per module, then copied into the
+                // existing reflected type registration path when this class is registered.
+                TClassReflection<TClass>::GetProperties(),
                 TClassReflection<TClass>::GetFunctions());
 
         if (TypeResult == ETypeRegistrationResult::Failed)

@@ -128,6 +128,18 @@
 template <typename TClass>
 struct TClassReflection
 {
+    static TArray<FPropertyInfo>& GetProperties()
+    {
+        static TArray<FPropertyInfo> Properties;
+        return Properties;
+    }
+
+    static bool AddProperty(FPropertyInfo Property)
+    {
+        GetProperties().Add(std::move(Property));
+        return true;
+    }
+
     static TArray<FFunctionInfo>& GetFunctions()
     {
         static TArray<FFunctionInfo> Functions;
@@ -370,6 +382,12 @@ struct FReflectedTypeMembers
 inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FPropertyInfo Property)
 {
     Members.Properties.Add(std::move(Property));
+}
+
+inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, TArray<FPropertyInfo> Properties)
+{
+    for (FPropertyInfo& Property : Properties)
+        Members.Properties.Add(std::move(Property));
 }
 
 inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FFunctionInfo Function)
