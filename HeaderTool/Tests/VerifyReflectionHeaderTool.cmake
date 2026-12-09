@@ -114,7 +114,7 @@ foreach(EXPECTED
 endforeach()
 
 # Verify that sidecars are removed when a header stops participating in
-# reflection. This also exercises the persistent generated-output manifest.
+# reflection, including outputs left by an earlier generation pass.
 set(LIFECYCLE_DIRECTORY "${OUTPUT}.lifecycle")
 set(LIFECYCLE_GENERATED_DIRECTORY "${LIFECYCLE_DIRECTORY}/Generated")
 set(LIFECYCLE_HEADER "${LIFECYCLE_DIRECTORY}/Lifecycle.h")
