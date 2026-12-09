@@ -77,7 +77,7 @@ function(telos_generate_reflection_sources)
         if(NOT CompileDefinitions OR CompileDefinitions STREQUAL "CompileDefinitions-NOTFOUND")
             set(CompileDefinitions "")
         endif()
-        list(APPEND IncludeDirs ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
+
 
         get_target_property(LinkedTargets "${ModuleTarget}" LINK_LIBRARIES)
         set(VisitedTargets "")
@@ -124,6 +124,13 @@ function(telos_generate_reflection_sources)
             if(NOT IncludeDir MATCHES "\\$<")
                 list(APPEND Arguments --include-dir "${IncludeDir}")
             endif()
+        endforeach()
+        # These are the host compiler's implicit system headers (including the
+        # C++ standard library). Pass them as system paths, not -I paths: putting
+        # GCC's intrinsic headers ahead of Clang's resource headers makes Clang
+        # parse GCC-only builtins such as __builtin_ia32_cmpgtps.
+        foreach(SystemIncludeDir IN LISTS CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+            list(APPEND Arguments --system-include-dir "${SystemIncludeDir}")
         endforeach()
         foreach(Definition IN LISTS CompileDefinitions)
             list(APPEND Arguments --define "${Definition}")
