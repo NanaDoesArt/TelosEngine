@@ -4,13 +4,15 @@
 #include "Archive.h"
 #include "Delegates/Delegate.h"
 #include "Engine/FrameTime.h"
+#include "Engine.generated.h"
 
 
 struct FApplicationEvent;
 
+RCLASS()
 class REngine: public RObject
 {
-    RCLASS(REngine)
+    GENERATED()
 public:
     //RObject Interface begin.
     Engine_API virtual void Serialize(FArchive& Ar) override;
