@@ -44,6 +44,17 @@ foreach(EXPECTED
     endif()
 endforeach()
 
+foreach(NOT_EXPECTED
+        "REGISTER_OBJECT_CLASS(Fixture::ISensor)"
+        "REGISTER_OBJECT_CLASS(Fixture::Data::IInventory)"
+        "RREFLECT_TYPE(Fixture::ISensor"
+        "RREFLECT_TYPE(Fixture::Data::IInventory")
+    string(FIND "${GENERATED}" "${NOT_EXPECTED}" POSITION)
+    if(NOT POSITION EQUAL -1)
+        message(FATAL_ERROR "Interface declaration was incorrectly emitted as a class or struct: '${NOT_EXPECTED}'.\n${GENERATED}")
+    endif()
+endforeach()
+
 string(FIND "${GENERATED}" "FakeComment" COMMENT_POSITION)
 if(NOT COMMENT_POSITION EQUAL -1)
     message(FATAL_ERROR "Clang AST discovery emitted a declaration from a comment.")
