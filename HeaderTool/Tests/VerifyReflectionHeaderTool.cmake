@@ -147,6 +147,38 @@ if(NOT EXISTS "${LIFECYCLE_SIDECAR}")
     message(FATAL_ERROR "Header tool did not create lifecycle fixture sidecar.")
 endif()
 
+# A failed parse must leave the last successfully published source and
+# sidecar untouched rather than replacing the sidecar with bootstrap contents.
+file(READ "${LIFECYCLE_OUTPUT}" LIFECYCLE_PREVIOUS_OUTPUT)
+file(READ "${LIFECYCLE_SIDECAR}" LIFECYCLE_PREVIOUS_SIDECAR)
+file(WRITE "${LIFECYCLE_HEADER}" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "Lifecycle.generated.h"
+RSTRUCT() struct FLifecycleReflected { GENERATED() ;
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_LifecycleTests"
+            --output "${LIFECYCLE_OUTPUT}"
+            --generated-dir "${LIFECYCLE_GENERATED_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${LIFECYCLE_HEADER}"
+    RESULT_VARIABLE LIFECYCLE_FAILURE_RESULT
+    OUTPUT_VARIABLE LIFECYCLE_FAILURE_STDOUT
+    ERROR_VARIABLE LIFECYCLE_FAILURE_STDERR
+)
+if(LIFECYCLE_FAILURE_RESULT EQUAL 0)
+    message(FATAL_ERROR "HeaderTool unexpectedly accepted a malformed lifecycle header.")
+endif()
+file(READ "${LIFECYCLE_OUTPUT}" LIFECYCLE_OUTPUT_AFTER_FAILURE)
+file(READ "${LIFECYCLE_SIDECAR}" LIFECYCLE_SIDECAR_AFTER_FAILURE)
+if(NOT LIFECYCLE_OUTPUT_AFTER_FAILURE STREQUAL LIFECYCLE_PREVIOUS_OUTPUT)
+    message(FATAL_ERROR "HeaderTool changed the published registration source after a parse failure.")
+endif()
+if(NOT LIFECYCLE_SIDECAR_AFTER_FAILURE STREQUAL LIFECYCLE_PREVIOUS_SIDECAR)
+    message(FATAL_ERROR "HeaderTool changed the published sidecar after a parse failure.")
+endif()
+
 # Keep the header in the explicit input list, but remove its generated include
 # and reflected declaration. Its old sidecar must no longer survive the pass.
 file(WRITE "${LIFECYCLE_HEADER}" [=[

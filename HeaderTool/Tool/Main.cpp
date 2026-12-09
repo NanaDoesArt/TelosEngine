@@ -25,6 +25,15 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
+#include <cstdio>
+#endif
+
 namespace
 {
 constexpr const char* ClassAnnotation = "Telos.Reflection.Class";
@@ -684,18 +693,38 @@ std::string EscapeCppString(const std::string& Value)
     return Result;
 }
 
-void WriteFileIfChanged(const std::filesystem::path& Path, const std::string& Content)
+void WriteFile(const std::filesystem::path& Path, const std::string& Content)
 {
     if (!Path.parent_path().empty())
         std::filesystem::create_directories(Path.parent_path());
-    if (std::filesystem::exists(Path) && ReadFile(Path) == Content)
-        return;
     std::ofstream File(Path, std::ios::binary | std::ios::trunc);
     if (!File)
         throw std::runtime_error("Could not write generated file: " + Path.string());
     File.write(Content.data(), static_cast<std::streamsize>(Content.size()));
     if (!File)
         throw std::runtime_error("Failed while writing generated file: " + Path.string());
+}
+
+void WriteFileIfChanged(const std::filesystem::path& Path, const std::string& Content)
+{
+    if (std::filesystem::exists(Path) && ReadFile(Path) == Content)
+        return;
+    WriteFile(Path, Content);
+}
+
+void ReplaceFile(const std::filesystem::path& Staged, const std::filesystem::path& Destination)
+{
+#ifdef _WIN32
+    if (!MoveFileExW(Staged.c_str(), Destination.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error(
+            "Could not replace generated file '" + Destination.string() +
+            "' (Windows error " + std::to_string(GetLastError()) + ").");
+#else
+    if (std::rename(Staged.c_str(), Destination.c_str()) != 0)
+        throw std::runtime_error(
+            "Could not replace generated file '" + Destination.string() + "'.");
+#endif
 }
 
 void RemoveStaleGeneratedSidecars(
@@ -752,10 +781,16 @@ void Generate(
     std::vector<std::filesystem::path> Sidecars;
     std::filesystem::create_directories(GeneratedDirectory);
 
+    // All intermediate files live outside the published output directory.
+    // A failed parse therefore cannot overwrite the last known-good generated files.
+    const std::filesystem::path StagingDirectory = GeneratedDirectory / ".HeaderToolStaging";
+    std::filesystem::remove_all(StagingDirectory);
+    std::filesystem::create_directories(StagingDirectory);
+
     // Seed all sidecars before parsing: reflected headers may include them.
     for (const std::filesystem::path& Header : Headers)
     {
-        const auto Sidecar = GetGeneratedHeaderPath(Header, GeneratedDirectory);
+        const auto Sidecar = GetGeneratedHeaderPath(Header, StagingDirectory);
 
         // Do not manufacture sidecars for every header in a module. Existing
         // modules can contain unrelated headers with identical basenames; only
@@ -775,8 +810,8 @@ void Generate(
     }
 
     std::vector<std::string> ParseArguments = CompilerArguments;
-    ParseArguments.emplace_back("-I");
-    ParseArguments.emplace_back(std::filesystem::absolute(GeneratedDirectory).generic_string());
+    ParseArguments.insert(ParseArguments.begin(), std::filesystem::absolute(StagingDirectory).generic_string());
+    ParseArguments.insert(ParseArguments.begin(), "-I");
 
     for (const std::filesystem::path& Header : Headers)
     {
@@ -834,7 +869,7 @@ void Generate(
                         << " " << Body.Declaration << "\n";
         }
         Content << "#define GENERATED() TELOS_GENERATED_BODY_EXPAND(TELOS_CURRENT_GENERATED_FILE, __LINE__)\n";
-        WriteFileIfChanged(Sidecar, Content.str());
+        WriteFileIfChanged(StagingDirectory / Sidecar.filename(), Content.str());
     }
 
     if (!Output.parent_path().empty())
@@ -991,25 +1026,29 @@ void Generate(
     }
 
     const std::string GeneratedSource = Generated.str();
-    if (!std::filesystem::exists(Output) ||
-        ReadFile(Output) != GeneratedSource)
-    {
-        std::ofstream File(Output, std::ios::binary | std::ios::trunc);
-        if (!File)
-            throw std::runtime_error(
-                "Could not write generated source: " + Output.string());
+    const std::filesystem::path StagedOutput = StagingDirectory / Output.filename();
+    WriteFileIfChanged(StagedOutput, GeneratedSource);
 
-        File.write(GeneratedSource.data(),
-            static_cast<std::streamsize>(GeneratedSource.size()));
-        if (!File)
-            throw std::runtime_error(
-                "Failed while writing generated source: " + Output.string());
+    // Publish only after every header parsed and every output was generated.
+    // Each replacement is atomic, so readers see either the previous complete
+    // file or the new complete file, never a truncated intermediate write.
+    for (const std::filesystem::path& Sidecar : Sidecars)
+    {
+        const std::filesystem::path StagedSidecar = StagingDirectory / Sidecar.filename();
+        const std::filesystem::path PublishedSidecar =
+            GeneratedDirectory / Sidecar.filename();
+        if (std::filesystem::exists(PublishedSidecar) &&
+            ReadFile(PublishedSidecar) == ReadFile(StagedSidecar))
+            continue;
+        ReplaceFile(StagedSidecar, PublishedSidecar);
     }
+    if (!std::filesystem::exists(Output) || ReadFile(Output) != GeneratedSource)
+        ReplaceFile(StagedOutput, Output);
 
     // The generated directory is module-owned. Reconcile sidecars only after
-    // successful parsing and output generation, so removed or opted-out headers
-    // cannot leave stale include files that shadow dependency sidecars.
+    // successful publication, so failed parses preserve the previous outputs.
     RemoveStaleGeneratedSidecars(GeneratedDirectory, SidecarNames);
+    std::filesystem::remove_all(StagingDirectory);
 }
 }
 
