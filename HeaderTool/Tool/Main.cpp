@@ -228,10 +228,11 @@ int main(int Argc, char** Argv)
         // buildASTFromCodeWithArgs bypasses that driver, so reproduce the macro
         // explicitly; otherwise glibc hides _POSIX_SEM_VALUE_MAX from libstdc++.
         CompilerArguments.emplace_back("-D_GNU_SOURCE");
-        // Explicitly request the POSIX.1-2008 feature set as well. This is the
-        // feature level under which glibc exposes _POSIX_SEM_VALUE_MAX through
-        // <limits.h> for GCC's POSIX semaphore implementation.
-        CompilerArguments.emplace_back("-D_POSIX_C_SOURCE=200809L");
+        // libstdc++ 13's semaphore implementation falls back to this POSIX
+        // minimum when the platform's <limits.h> does not expose SEM_VALUE_MAX.
+        // Define the standardized minimum explicitly because LibTooling does
+        // not invoke the host compiler driver to reproduce its feature setup.
+        CompilerArguments.emplace_back("-D_POSIX_SEM_VALUE_MAX=32767");
 #endif
 
         for (int Index = 1; Index < Argc; ++Index)
