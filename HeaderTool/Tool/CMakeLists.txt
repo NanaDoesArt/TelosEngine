@@ -22,10 +22,6 @@ else()
         clangBasic
         clangLex
     )
-    if(COMMAND llvm_map_components_to_libnames)
-        llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
-        target_link_libraries(TelosReflectionHeaderTool PRIVATE ${TELOS_LLVM_LIBRARIES})
-    endif()
 endif()
 
 # Clang's shared LibTooling library does not consistently expose LLVM's
