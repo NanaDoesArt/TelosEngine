@@ -44,27 +44,35 @@ struct FClassVisitor final
 
     bool VisitCXXRecordDecl(const clang::CXXRecordDecl* Record)
     {
-        // New-style annotations are attached directly to the type declaration:
-        //     RCLASS() class WActor { ... };
-        // Keep the VarDecl path below during migration so existing RCLASS(Name)
-        // declarations continue to be discovered until their generated bodies land.
-        const clang::AnnotateAttr* Annotation =
-            Record->getAttr<clang::AnnotateAttr>();
-        if (!Annotation || Annotation->getAnnotation() != ClassAnnotation ||
-            !Record->isThisDeclarationADefinition())
+        if (!Record->isThisDeclarationADefinition())
             return true;
 
-        const clang::SourceLocation ExpansionLocation =
-            Sources.getExpansionLoc(Record->getLocation());
-        const llvm::StringRef ExpansionFilename =
-            Sources.getFilename(ExpansionLocation);
-        if (ExpansionFilename.empty() ||
-            std::filesystem::weakly_canonical(ExpansionFilename.str()) != TargetHeader)
-            return true;
+        // Attributes may be attached to an earlier redeclaration depending on
+        // how the declaration annotation is spelled/expanded. Inspect the full
+        // redeclaration chain and use the attribute's location (not the class
+        // keyword's location) to associate it with the input header.
+        for (const clang::CXXRecordDecl* Redeclaration : Record->redecls())
+        {
+            for (const clang::AnnotateAttr* Annotation :
+                 Redeclaration->specific_attrs<clang::AnnotateAttr>())
+            {
+                if (Annotation->getAnnotation() != ClassAnnotation)
+                    continue;
 
-        const std::string QualifiedName = Record->getQualifiedNameAsString();
-        if (!QualifiedName.empty())
-            Classes.push_back(QualifiedName);
+                const clang::SourceLocation ExpansionLocation =
+                    Sources.getExpansionLoc(Annotation->getLocation());
+                const llvm::StringRef ExpansionFilename =
+                    Sources.getFilename(ExpansionLocation);
+                if (ExpansionFilename.empty() ||
+                    std::filesystem::weakly_canonical(ExpansionFilename.str()) != TargetHeader)
+                    continue;
+
+                const std::string QualifiedName = Record->getQualifiedNameAsString();
+                if (!QualifiedName.empty())
+                    Classes.push_back(QualifiedName);
+                return true;
+            }
+        }
         return true;
     }
 
