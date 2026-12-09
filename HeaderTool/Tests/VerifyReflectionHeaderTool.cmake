@@ -21,6 +21,8 @@ file(READ "${OUTPUT}" GENERATED)
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
         "REGISTER_OBJECT_CLASS(Fixture::FDevice)"
+        "REGISTER_OBJECT_CLASS(Fixture::FOuterWithNested)"
+        "REGISTER_OBJECT_CLASS(Fixture::FOuterWithNested::FNestedObject)"
         "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)"
         "REGISTER_OBJECT_CLASS(Fixture::FContainer::FNested)")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
@@ -84,6 +86,8 @@ endif()
 
 foreach(EXPECTED
         "using ThisClass = ::Fixture::FRoot"
+        "using ThisClass = ::Fixture::FOuterWithNested"
+        "using ThisClass = ::Fixture::FOuterWithNested::FNestedObject"
         "using Super = ::Fixture::FRoot"
         "using InterfaceBases = TInterfaceList<>"
         "using InterfaceBases = TInterfaceList<::Fixture::ISensor>"

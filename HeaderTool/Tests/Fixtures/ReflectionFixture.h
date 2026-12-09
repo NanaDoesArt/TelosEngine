@@ -86,6 +86,19 @@ namespace Fixture
         float Read() const override { return 1.0f; }
     };
 
+    // Put the outer marker after the nested declaration to verify that each GENERATED()
+    // expansion is assigned to its innermost reflected record.
+    RCLASS() class FOuterWithNested : public RObject
+    {
+    public:
+        RCLASS() class FNestedObject : public RObject
+        {
+            GENERATED()
+        };
+
+        GENERATED()
+    };
+
     namespace Nested
     {
         RCLASS() class FChild : public FRoot

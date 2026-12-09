@@ -165,14 +165,21 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             {
                 const unsigned OpenOffset = Sources.getFileOffset(Open);
                 const unsigned CloseOffset = Sources.getFileOffset(Close);
+                unsigned GeneratedBodyCount = 0;
                 for (const FGeneratedBodyExpansion& Body : GeneratedBodies)
                 {
                     const clang::SourceLocation Location = Sources.getExpansionLoc(Body.Location);
                     if (Location.isInvalid() || !Sources.isWrittenInSameFile(Location, Open))
                         continue;
                     const unsigned Offset = Sources.getFileOffset(Location);
-                    if (Offset <= OpenOffset || Offset >= CloseOffset)
+                    if (Offset <= OpenOffset || Offset >= CloseOffset ||
+                        IsInsideNestedRecord(Record, Location))
                         continue;
+
+                    if (++GeneratedBodyCount > 1)
+                        throw std::runtime_error(
+                            "Reflected type '" + Record->getQualifiedNameAsString() +
+                            "' contains more than one GENERATED() marker.");
 
                     std::vector<std::string> InterfaceNames;
                     std::string SuperName = "RObject";
@@ -216,8 +223,11 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                                     << " friend class FObjectRegistry; private:";
                     }
                     BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
-                    break;
                 }
+                if (GeneratedBodyCount == 0)
+                    throw std::runtime_error(
+                        "Reflected type '" + Record->getQualifiedNameAsString() +
+                        "' requires exactly one GENERATED() marker inside its body.");
             }
         }
         return true;
@@ -315,6 +325,35 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         if (!Name.empty())
             Classes.push_back(Name);
         return true;
+    }
+
+    // A GENERATED() expansion belongs to the innermost record whose braces contain it.
+    // Without this check, an outer reflected class could accidentally consume the marker
+    // belonging to a nested reflected class when the outer marker appears later in the body.
+    bool IsInsideNestedRecord(
+        const clang::CXXRecordDecl* Record,
+        clang::SourceLocation Location) const
+    {
+        const unsigned Offset = Sources.getFileOffset(Location);
+        for (const clang::Decl* Declaration : Record->decls())
+        {
+            const auto* Nested = llvm::dyn_cast<clang::CXXRecordDecl>(Declaration);
+            if (!Nested || !Nested->isThisDeclarationADefinition())
+                continue;
+
+            const clang::SourceRange Braces = Nested->getBraceRange();
+            const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
+            const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
+            if (Open.isInvalid() || Close.isInvalid() ||
+                !Sources.isWrittenInSameFile(Open, Location))
+                continue;
+
+            const unsigned OpenOffset = Sources.getFileOffset(Open);
+            const unsigned CloseOffset = Sources.getFileOffset(Close);
+            if (Offset > OpenOffset && Offset < CloseOffset)
+                return true;
+        }
+        return false;
     }
 
     bool IsInTargetHeader(clang::SourceLocation Location) const
