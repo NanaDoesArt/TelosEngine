@@ -51,10 +51,15 @@ struct FClassVisitor final
         // how the declaration annotation is spelled/expanded. Inspect the full
         // redeclaration chain and use the attribute's location (not the class
         // keyword's location) to associate it with the input header.
-        for (const clang::CXXRecordDecl* Redeclaration : Record->redecls())
+        for (const clang::TagDecl* Redeclaration : Record->redecls())
         {
+            const auto* CXXRedeclaration =
+                llvm::dyn_cast<clang::CXXRecordDecl>(Redeclaration);
+            if (!CXXRedeclaration)
+                continue;
+
             for (const clang::AnnotateAttr* Annotation :
-                 Redeclaration->specific_attrs<clang::AnnotateAttr>())
+                 CXXRedeclaration->specific_attrs<clang::AnnotateAttr>())
             {
                 if (Annotation->getAnnotation() != ClassAnnotation)
                     continue;
