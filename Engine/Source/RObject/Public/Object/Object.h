@@ -171,11 +171,11 @@ public:
 // Cast<To>() works for both kinds of target:
 //
 //   Cast<WFoo>(Object)    // class cast: walks the registered class chain
-//   Cast<IMyFoo>(Object)  // interface cast: uses the thunk emitted by RIMPLEMENTS
+//   Cast<IMyFoo>(Object)  // interface cast: uses the generated interface thunk
 //
 // Both are null-safe and return nullptr when the object is not of that class / does not implement
-// that interface. A class target must derive from RObject; an interface target must declare
-// RINTERFACE and the object's own class (or a base class) must list it in RIMPLEMENTS.
+// that interface. HeaderTool derives the interface list from public C++ base declarations, so
+// reflected classes do not need a second RIMPLEMENTS() list.
 // ==============================================================================
 
 template <typename To, typename From>

@@ -57,8 +57,8 @@ struct FClassInfo
     TFunction<RObject*()> Factory;
     TFunction<void(RObject*)> CdoDeleter;
 
-    // Interfaces the class declared with RIMPLEMENTS(). Empty for most classes.
-    // Appended exactly once, before the default object is constructed.
+    // Interfaces derived from the class's public base list by HeaderTool (or supplied
+    // through the legacy RIMPLEMENTS compatibility path). Appended once before the CDO.
     TArray<FImplementedInterface> Interfaces;
 
     // Objects of this class created outside of a constructor (NewObject<T>() outside any
