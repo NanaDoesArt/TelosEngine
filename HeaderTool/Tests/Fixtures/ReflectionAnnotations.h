@@ -6,4 +6,9 @@
 #else
     #define RCLASS()
     #define RSTRUCT()
+    #define RINTERFACE() __attribute__((annotate("Telos.Reflection.Interface")))
+#else
+    #define RCLASS()
+    #define RSTRUCT()
+    #define RINTERFACE()
 #endif

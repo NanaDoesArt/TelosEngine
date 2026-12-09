@@ -27,6 +27,15 @@ foreach(EXPECTED
 endforeach()
 
 foreach(EXPECTED
+        "// Reflected interface: Fixture::ISensor"
+        "// Reflected interface: Fixture::Data::IInventory")
+    string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
+    if(POSITION EQUAL -1)
+        message(FATAL_ERROR "Generated source is missing '${EXPECTED}'.\n${GENERATED}")
+    endif()
+endforeach()
+
+foreach(EXPECTED
         "RREFLECT_TYPE(Fixture::FVector, \"HeaderTool_Tests\")"
         "RREFLECT_TYPE(Fixture::Data::FPlayerData, \"HeaderTool_Tests\")")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)

@@ -19,6 +19,19 @@ namespace Fixture
         };
     }
 
+    RINTERFACE() class ISensor
+    {
+        virtual float Read() const = 0;
+    };
+
+    namespace Data
+    {
+        RINTERFACE() class IInventory
+        {
+            virtual int Count() const = 0;
+        };
+    }
+
     RCLASS() class FRoot
     {
     };

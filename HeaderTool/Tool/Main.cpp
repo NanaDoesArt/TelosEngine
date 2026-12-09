@@ -109,6 +109,8 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                     Classes.push_back(Name);
                 else if (Expansion.Name == "RSTRUCT")
                     Structs.push_back(Name);
+                else if (Expansion.Name == "RINTERFACE")
+                    Interfaces.push_back(Name);
             }
             break;
         }
@@ -168,6 +170,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     const std::vector<FTypeMacroExpansion>& TypeMacros;
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
 };
 
 struct FReflectionParseState
@@ -176,6 +179,7 @@ struct FReflectionParseState
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
 };
 
 class FReflectionPPCallbacks final : public clang::PPCallbacks
@@ -190,7 +194,9 @@ public:
     {
         const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
         if (Identifier &&
-            (Identifier->getName() == "RCLASS" || Identifier->getName() == "RSTRUCT"))
+            (Identifier->getName() == "RCLASS" ||
+             Identifier->getName() == "RSTRUCT" ||
+             Identifier->getName() == "RINTERFACE"))
             ParseState.TypeMacros.push_back({
                 Identifier->getName().str(), MacroName.getLocation(), Range.getEnd()});
     }
@@ -210,6 +216,7 @@ public:
         Visitor.TraverseDecl(Context.getTranslationUnitDecl());
         ParseState.Classes = std::move(Visitor.Classes);
         ParseState.Structs = std::move(Visitor.Structs);
+        ParseState.Interfaces = std::move(Visitor.Interfaces);
     }
 
 private:
@@ -238,6 +245,7 @@ struct FDiscoveredTypes
 {
     std::vector<std::string> Classes;
     std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
 };
 
 FDiscoveredTypes DiscoverTypes(
@@ -264,7 +272,9 @@ FDiscoveredTypes DiscoverTypes(
     };
     SortUnique(State.Classes);
     SortUnique(State.Structs);
-    return {std::move(State.Classes), std::move(State.Structs)};
+    SortUnique(State.Interfaces);
+    return {std::move(State.Classes), std::move(State.Structs),
+            std::move(State.Interfaces)};
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -325,7 +335,8 @@ void Generate(
                     "' discovered in module '" + ModuleName + "'.");
         }
 
-        if (!Types.Classes.empty() || !Types.Structs.empty())
+        if (!Types.Classes.empty() || !Types.Structs.empty() ||
+            !Types.Interfaces.empty())
             ReflectedHeaders.push_back({Header, std::move(Types)});
     }
 
@@ -360,6 +371,12 @@ void Generate(
     {
         for (const std::string& ClassName : Entry.Types.Classes)
             Generated << "REGISTER_OBJECT_CLASS(" << ClassName << ")\n";
+    }
+
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& InterfaceName : Entry.Types.Interfaces)
+            Generated << "// Reflected interface: " << InterfaceName << "\n";
     }
 
     size_t StructIndex = 0;
