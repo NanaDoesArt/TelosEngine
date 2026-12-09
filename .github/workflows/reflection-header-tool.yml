@@ -1,5 +1,5 @@
 name: Reflection Header Tool
-# Validates Engine tool discovery, dependency wiring, and the workspace prebuild.
+# Validates HeaderTool project dependency wiring and the workspace prebuild.
 
 on:
   pull_request:
