@@ -3,10 +3,12 @@ if(NOT DEFINED TOOL OR NOT DEFINED FIXTURE OR NOT DEFINED OUTPUT)
 endif()
 
 get_filename_component(FIXTURE_DIRECTORY "${FIXTURE}" DIRECTORY)
+set(GENERATED_DIRECTORY "${OUTPUT}.generated")
 
 execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_Tests" --output "${OUTPUT}"
-            --include-dir "${FIXTURE_DIRECTORY}" --header "${FIXTURE}"
+            --include-dir "${FIXTURE_DIRECTORY}" --generated-dir "${GENERATED_DIRECTORY}"
+            --header "${FIXTURE}"
     RESULT_VARIABLE TOOL_RESULT
     OUTPUT_VARIABLE TOOL_STDOUT
     ERROR_VARIABLE TOOL_STDERR
@@ -58,4 +60,14 @@ endforeach()
 string(FIND "${GENERATED}" "FakeComment" COMMENT_POSITION)
 if(NOT COMMENT_POSITION EQUAL -1)
     message(FATAL_ERROR "Clang AST discovery emitted a declaration from a comment.")
+endif()
+
+set(GENERATED_HEADER "${GENERATED_DIRECTORY}/ReflectionFixture.generated.h")
+if(NOT EXISTS "${GENERATED_HEADER}")
+    message(FATAL_ERROR "Missing generated sidecar: ${GENERATED_HEADER}")
+endif()
+file(READ "${GENERATED_HEADER}" GENERATED_HEADER_CONTENT)
+string(FIND "${GENERATED_HEADER_CONTENT}" "#define GENERATED()" GENERATED_MACRO_POSITION)
+if(GENERATED_MACRO_POSITION EQUAL -1)
+    message(FATAL_ERROR "Generated sidecar does not define GENERATED().")
 endif()

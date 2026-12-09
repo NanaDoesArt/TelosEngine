@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ReflectionAnnotations.h"
+#include "ReflectionFixture.generated.h"
 
 // RCLASS(FakeComment) must not be discovered.
 namespace Fixture

@@ -102,6 +102,11 @@ function(telos_generate_reflection_sources)
         list(REMOVE_DUPLICATES CompileDefinitions)
 
         set(Arguments --module "${ModuleName}" --output "${Output}")
+        get_property(GeneratedDirectory GLOBAL PROPERTY "${ModuleTarget}_GENERATED_DIR")
+        if(NOT GeneratedDirectory)
+            message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
+        endif()
+        list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
         get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
         if(NOT ClangResourceDir OR NOT IS_DIRECTORY "${ClangResourceDir}")
             message(FATAL_ERROR
