@@ -11,6 +11,7 @@ on:
       - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
       - "Engine/Source/RObject/Public/Object/Interface.h"
       - "Engine/Source/Reflection/**"
+      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
       - ".github/workflows/reflection-header-tool.yml"
   push:
     branches:
@@ -23,6 +24,7 @@ on:
       - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
       - "Engine/Source/RObject/Public/Object/Interface.h"
       - "Engine/Source/Reflection/**"
+      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
       - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
 
@@ -57,8 +59,8 @@ jobs:
       - name: Build
         run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
 
-      - name: Compile engine modules and generated reflection sources
-        run: cmake --build build/telos --target Module_Engine_RObject Module_Engine_Surface --parallel 2
+      - name: Compile game project and generated reflection sources
+        run: cmake --build build/telos --target Project_Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
