@@ -1,5 +1,10 @@
 #include <clang/AST/ASTContext.h>
 #include <clang/Frontend/ASTUnit.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <clang/Frontend/FrontendAction.h>
+#include <clang/AST/ASTConsumer.h>
+#include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/Lexer.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/RecursiveASTVisitor.h>
@@ -7,6 +12,7 @@
 #include <clang/Tooling/Tooling.h>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -33,12 +39,20 @@ std::string ReadFile(const std::filesystem::path& Path)
     return Buffer.str();
 }
 
-struct FClassVisitor final
-    : clang::RecursiveASTVisitor<FClassVisitor>
+struct FClassMacroExpansion
 {
-    FClassVisitor(clang::ASTContext& Context, const std::filesystem::path& Header)
+    clang::SourceLocation Begin;
+    clang::SourceLocation End;
+};
+
+struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
+{
+    FClassVisitor(clang::ASTContext& Context,
+                  const std::filesystem::path& Header,
+                  const std::vector<FClassMacroExpansion>& MacroExpansions)
         : Sources(Context.getSourceManager())
         , TargetHeader(std::filesystem::weakly_canonical(Header))
+        , ClassMacros(MacroExpansions)
     {
     }
 
@@ -47,10 +61,53 @@ struct FClassVisitor final
         if (!Record->isThisDeclarationADefinition())
             return true;
 
-        // Attributes may be attached to an earlier redeclaration depending on
-        // how the declaration annotation is spelled/expanded. Inspect the full
-        // redeclaration chain and use the attribute's location (not the class
-        // keyword's location) to associate it with the input header.
+        const clang::SourceLocation RecordLocation =
+            Sources.getExpansionLoc(Record->getBeginLoc());
+        const llvm::StringRef Filename = Sources.getFilename(RecordLocation);
+        if (Filename.empty() ||
+            std::filesystem::weakly_canonical(Filename.str()) != TargetHeader)
+            return true;
+
+        const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+        for (const FClassMacroExpansion& Expansion : ClassMacros)
+        {
+            const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+            const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+            if (Begin.isInvalid() || End.isInvalid() ||
+                !Sources.isWrittenInSameFile(Begin, RecordLocation))
+                continue;
+
+            const unsigned BeginOffset = Sources.getFileOffset(Begin);
+            const unsigned EndOffset = Sources.getFileOffset(End);
+            if (BeginOffset >= RecordOffset || EndOffset > RecordOffset)
+                continue;
+
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+            if (Invalid || EndOffset > Buffer.size() || RecordOffset > Buffer.size())
+                continue;
+
+            bool WhitespaceOnly = true;
+            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
+            {
+                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
+                {
+                    WhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (!WhitespaceOnly)
+                continue;
+
+            const std::string Name = Record->getQualifiedNameAsString();
+            if (!Name.empty())
+                Classes.push_back(Name);
+            break;
+        }
+
+        // Keep support for existing annotation and legacy marker paths.
         for (const clang::TagDecl* Redeclaration : Record->redecls())
         {
             const auto* CXXRedeclaration =
@@ -63,18 +120,15 @@ struct FClassVisitor final
             {
                 if (Annotation->getAnnotation() != ClassAnnotation)
                     continue;
-
-                const clang::SourceLocation ExpansionLocation =
+                const clang::SourceLocation Location =
                     Sources.getExpansionLoc(Annotation->getLocation());
-                const llvm::StringRef ExpansionFilename =
-                    Sources.getFilename(ExpansionLocation);
-                if (ExpansionFilename.empty() ||
-                    std::filesystem::weakly_canonical(ExpansionFilename.str()) != TargetHeader)
+                const llvm::StringRef AnnotationFilename = Sources.getFilename(Location);
+                if (AnnotationFilename.empty() ||
+                    std::filesystem::weakly_canonical(AnnotationFilename.str()) != TargetHeader)
                     continue;
-
-                const std::string QualifiedName = Record->getQualifiedNameAsString();
-                if (!QualifiedName.empty())
-                    Classes.push_back(QualifiedName);
+                const std::string Name = Record->getQualifiedNameAsString();
+                if (!Name.empty())
+                    Classes.push_back(Name);
                 return true;
             }
         }
@@ -85,75 +139,111 @@ struct FClassVisitor final
     {
         const clang::AnnotateAttr* Annotation =
             Declaration->getAttr<clang::AnnotateAttr>();
-
         if (!Annotation || Annotation->getAnnotation() != ClassAnnotation)
             return true;
-
-        // RCLASS is defined in an engine header but expanded in the user's class
-        // header. The declaration's spelling location may therefore point into
-        // Object.h; use its expansion location to identify the annotated header.
-        const clang::SourceLocation ExpansionLocation =
+        const clang::SourceLocation Location =
             Sources.getExpansionLoc(Declaration->getLocation());
-
-        const llvm::StringRef ExpansionFilename =
-            Sources.getFilename(ExpansionLocation);
-        if (ExpansionFilename.empty() ||
-            std::filesystem::weakly_canonical(ExpansionFilename.str()) != TargetHeader)
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        if (Filename.empty() ||
+            std::filesystem::weakly_canonical(Filename.str()) != TargetHeader)
             return true;
-
         const auto* Record =
             llvm::dyn_cast<clang::CXXRecordDecl>(Declaration->getDeclContext());
-
         if (!Record || !Record->isThisDeclarationADefinition())
             return true;
-
-        const std::string QualifiedName = Record->getQualifiedNameAsString();
-        if (!QualifiedName.empty())
-            Classes.push_back(QualifiedName);
-
+        const std::string Name = Record->getQualifiedNameAsString();
+        if (!Name.empty())
+            Classes.push_back(Name);
         return true;
     }
 
     clang::SourceManager& Sources;
     std::filesystem::path TargetHeader;
+    const std::vector<FClassMacroExpansion>& ClassMacros;
     std::vector<std::string> Classes;
+};
+
+struct FReflectionParseState
+{
+    std::filesystem::path Header;
+    std::vector<FClassMacroExpansion> ClassMacros;
+    std::vector<std::string> Classes;
+};
+
+class FReflectionPPCallbacks final : public clang::PPCallbacks
+{
+public:
+    explicit FReflectionPPCallbacks(FReflectionParseState& State) : ParseState(State) {}
+
+    void MacroExpands(const clang::Token& MacroName,
+                      const clang::MacroDefinition&,
+                      clang::SourceRange Range,
+                      const clang::MacroArgs*) override
+    {
+        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
+        if (Identifier && Identifier->getName() == "RCLASS")
+            ParseState.ClassMacros.push_back({MacroName.getLocation(), Range.getEnd()});
+    }
+
+private:
+    FReflectionParseState& ParseState;
+};
+
+class FReflectionASTConsumer final : public clang::ASTConsumer
+{
+public:
+    explicit FReflectionASTConsumer(FReflectionParseState& State) : ParseState(State) {}
+
+    void HandleTranslationUnit(clang::ASTContext& Context) override
+    {
+        FClassVisitor Visitor(Context, ParseState.Header, ParseState.ClassMacros);
+        Visitor.TraverseDecl(Context.getTranslationUnitDecl());
+        ParseState.Classes = std::move(Visitor.Classes);
+    }
+
+private:
+    FReflectionParseState& ParseState;
+};
+
+class FReflectionFrontendAction final : public clang::ASTFrontendAction
+{
+public:
+    explicit FReflectionFrontendAction(FReflectionParseState& State) : ParseState(State) {}
+
+protected:
+    std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(
+        clang::CompilerInstance& Compiler, llvm::StringRef) override
+    {
+        Compiler.getPreprocessor().addPPCallbacks(
+            std::make_unique<FReflectionPPCallbacks>(ParseState));
+        return std::make_unique<FReflectionASTConsumer>(ParseState);
+    }
+
+private:
+    FReflectionParseState& ParseState;
 };
 
 std::vector<std::string> DiscoverClasses(
     const std::filesystem::path& Header,
     const std::vector<std::string>& CompilerArguments)
 {
-    // Parse the header as an include in a synthetic translation unit rather
-    // than as the main file. This matches normal C++ compilation semantics and
-    // avoids -Wpragma-once-outside-header for every reflected header.
-    const std::string HeaderPath =
-        std::filesystem::absolute(Header).generic_string();
+    const std::string HeaderPath = std::filesystem::absolute(Header).generic_string();
     const std::string Source = "#include \"" + HeaderPath + "\"\n";
     const std::string VirtualFileName = HeaderPath + ".reflection.cpp";
 
-    std::unique_ptr<clang::ASTUnit> AST =
-        clang::tooling::buildASTFromCodeWithArgs(
-            Source,
-            CompilerArguments,
-            VirtualFileName);
-
-    if (!AST)
+    FReflectionParseState State;
+    State.Header = Header;
+    const bool Parsed = clang::tooling::runToolOnCodeWithArgs(
+        std::make_unique<FReflectionFrontendAction>(State),
+        Source, CompilerArguments, VirtualFileName);
+    if (!Parsed)
         throw std::runtime_error(
-            "Clang could not build an AST for '" + Header.string() + "'.");
+            "Clang could not parse reflected header '" + Header.string() + "'.");
 
-    if (AST->getDiagnostics().hasErrorOccurred())
-        throw std::runtime_error(
-            "Clang reported parse errors in '" + Header.string() + "'.");
-
-    FClassVisitor Visitor(AST->getASTContext(), Header);
-    Visitor.TraverseDecl(AST->getASTContext().getTranslationUnitDecl());
-
-    std::sort(Visitor.Classes.begin(), Visitor.Classes.end());
-    Visitor.Classes.erase(
-        std::unique(Visitor.Classes.begin(), Visitor.Classes.end()),
-        Visitor.Classes.end());
-
-    return Visitor.Classes;
+    std::sort(State.Classes.begin(), State.Classes.end());
+    State.Classes.erase(std::unique(State.Classes.begin(), State.Classes.end()),
+                        State.Classes.end());
+    return State.Classes;
 }
 
 std::string EscapeCppString(const std::string& Value)
