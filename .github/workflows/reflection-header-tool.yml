@@ -4,7 +4,7 @@ name: Reflection Header Tool
 on:
   pull_request:
     paths:
-      - "Engine/Tools/ReflectionHeaderTool/**"
+      - "HeaderTool/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -13,7 +13,7 @@ on:
     branches:
       - master
     paths:
-      - "Engine/Tools/ReflectionHeaderTool/**"
+      - "HeaderTool/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -22,7 +22,7 @@ on:
 
 jobs:
   linux-clang-tool:
-    name: Configure Engine workspace, run reflection prebuild, and test AST discovery
+    name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
 
     steps:

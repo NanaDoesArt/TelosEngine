@@ -56,7 +56,7 @@ function(telos_generate_reflection_sources)
     if(NOT ReflectionToolTarget OR NOT TARGET "${ReflectionToolTarget}")
         message(FATAL_ERROR
             "[Telos] The Engine reflection header tool was not configured. "
-            "Expected Engine/Tools/ReflectionHeaderTool/Build.cmake.")
+            "Expected the HeaderTool project to define TelosReflectionHeaderTool.")
     endif()
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)

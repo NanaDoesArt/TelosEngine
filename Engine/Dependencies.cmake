@@ -1,8 +1,3 @@
-# Host-side semantic C++ reflection parsing. These packages are used only by
-# Engine/Tools/ReflectionHeaderTool; runtime modules do not link against LLVM/Clang.
-find_package(LLVM REQUIRED CONFIG)
-find_package(Clang REQUIRED CONFIG)
-
 include(FetchContent)
 
 # RmlUi's CMake defaults BUILD_SHARED_LIBS to ON, and FreeType follows the same standard option,
