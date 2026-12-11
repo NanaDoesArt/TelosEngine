@@ -29,6 +29,33 @@ on:
   workflow_dispatch:
 
 jobs:
+
+  windows-msvc-clang-tool:
+    name: Validate reflection prebuild and generated sources with MSVC
+    runs-on: windows-2022
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install LLVM and Clang development packages
+        run: choco install llvm --version=18.1.8 --yes --no-progress
+
+      - name: Configure
+        run: >
+          cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH="C:/Program Files/LLVM"
+
+      - name: Build reflection prebuild
+        run: cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
+
+      - name: Compile game project and generated reflection sources
+        run: cmake --build build/telos --config Release --target Project_Game --parallel 2
+
+      - name: Test AST discovery
+        run: ctest --test-dir build/telos -C Release --output-on-failure
+
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
