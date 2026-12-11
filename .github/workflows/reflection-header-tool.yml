@@ -39,7 +39,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install LLVM and Clang development packages
-        run: choco install llvm --version=18.1.8 --yes --no-progress
+        run: # GitHub's Windows image may already contain a newer LLVM. HeaderTool requires
+          # the LLVM/Clang package version selected by this workflow.
+          choco install llvm --version=18.1.8 --allow-downgrade --yes --no-progress
 
       - name: Configure
         run: >
