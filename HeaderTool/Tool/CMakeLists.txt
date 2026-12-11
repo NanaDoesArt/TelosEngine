@@ -45,10 +45,10 @@ set_target_properties(TelosReflectionHeaderTool PROPERTIES
 
 if(WIN32)
     add_custom_command(TARGET TelosReflectionHeaderTool POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_RUNTIME_DLLS:TelosReflectionHeaderTool>
-            $<TARGET_FILE_DIR:TelosReflectionHeaderTool>
-        COMMAND_EXPAND_LISTS
+        COMMAND ${CMAKE_COMMAND}
+            "-DTELOS_RUNTIME_DLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:TelosReflectionHeaderTool>,|>"
+            "-DTELOS_RUNTIME_DLL_DEST=$<TARGET_FILE_DIR:TelosReflectionHeaderTool>"
+            -P "${CMAKE_CURRENT_LIST_DIR}/CopyRuntimeDlls.cmake"
         VERBATIM
     )
 endif()
