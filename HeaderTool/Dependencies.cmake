@@ -67,6 +67,60 @@ endif()
 find_package(LLVM REQUIRED CONFIG)
 find_package(Clang REQUIRED CONFIG)
 
+# LLVM 18.1.8's Windows binary package exports LLVMDebugInfoPDB with an
+# absolute path to the DIA SDK from the LLVM build machine (VS 2019 Professional).
+# That path is invalid on other Visual Studio editions/versions. Redirect the
+# imported target to the DIA SDK belonging to the active Visual Studio install.
+if(WIN32 AND TARGET LLVMDebugInfoPDB)
+    get_target_property(_telos_pdb_link_libraries
+        LLVMDebugInfoPDB INTERFACE_LINK_LIBRARIES)
+    if(_telos_pdb_link_libraries MATCHES "2019/Professional/DIA SDK/lib/amd64/diaguids\\.lib")
+        set(_telos_vs_installation "")
+
+        if(CMAKE_GENERATOR_INSTANCE AND
+           EXISTS "${CMAKE_GENERATOR_INSTANCE}/DIA SDK/lib/amd64/diaguids.lib")
+            set(_telos_vs_installation "${CMAKE_GENERATOR_INSTANCE}")
+        elseif(DEFINED ENV{VSINSTALLDIR} AND
+               EXISTS "$ENV{VSINSTALLDIR}DIA SDK/lib/amd64/diaguids.lib")
+            file(TO_CMAKE_PATH "$ENV{VSINSTALLDIR}" _telos_vs_installation)
+        else()
+            find_program(_telos_vswhere vswhere
+                HINTS
+                    "$ENV{ProgramFiles(x86)}/Microsoft Visual Studio/Installer"
+                    "$ENV{ProgramFiles}/Microsoft Visual Studio/Installer")
+            if(_telos_vswhere)
+                execute_process(
+                    COMMAND "${_telos_vswhere}" -latest -products *
+                        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+                        -property installationPath
+                    RESULT_VARIABLE _telos_vswhere_result
+                    OUTPUT_VARIABLE _telos_vs_installation
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+                if(NOT _telos_vswhere_result EQUAL 0)
+                    set(_telos_vs_installation "")
+                endif()
+            endif()
+        endif()
+
+        set(_telos_dia_guids "${_telos_vs_installation}/DIA SDK/lib/amd64/diaguids.lib")
+        if(NOT EXISTS "${_telos_dia_guids}")
+            message(FATAL_ERROR
+                "[Telos] LLVM's Windows package references the VS 2019 DIA SDK, "
+                "but the active Visual Studio DIA SDK could not be located. "
+                "Install the C++ build tools/DIA SDK or set VSINSTALLDIR.")
+        endif()
+
+        string(REGEX REPLACE
+            "[A-Za-z]:/Program Files \\(x86\\)/Microsoft Visual Studio/2019/Professional/DIA SDK/lib/amd64/diaguids\\.lib"
+            "${_telos_dia_guids}"
+            _telos_pdb_link_libraries
+            "${_telos_pdb_link_libraries}")
+        set_property(TARGET LLVMDebugInfoPDB PROPERTY
+            INTERFACE_LINK_LIBRARIES "${_telos_pdb_link_libraries}")
+        message(STATUS "[Telos] Using Visual Studio DIA SDK: ${_telos_dia_guids}")
+    endif()
+endif()
+
 # The host executable is a project-owned build target, separate from the
 # runtime HeaderTool module and packaged HeaderTool application.
 add_subdirectory(Tool)
