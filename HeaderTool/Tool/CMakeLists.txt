@@ -14,9 +14,7 @@ target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST
 
 # On Linux, prefer Clang's component libraries over the monolithic
 # clang-cpp shared library. The component targets are static in the Ubuntu
-# LLVM development packages used by CI, allowing the required Clang/LLVM
-# code to be linked into the tool instead of shipping the very large
-# libclang-cpp + libLLVM shared runtime pair.
+# LLVM development packages used by CI.
 if(UNIX AND NOT APPLE)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE
         clangTooling
@@ -37,12 +35,19 @@ else()
     )
 endif()
 
-# Clang's shared LibTooling library does not consistently expose LLVM's
-# shared library as a transitive link dependency (notably on Debian/Ubuntu).
-# Resolve LLVM's Support component through the package helper so the correct
-# shared or component library is selected for the active LLVM installation.
+# Do not pull in the 129 MB monolithic libLLVM shared object on Linux. Ask
+# LLVM's component mapper for the static Support archive instead. Clang's
+# component archives supply the remaining LLVM references required by this
+# executable.
 if(COMMAND llvm_map_components_to_libnames)
-    llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
+    if(UNIX AND NOT APPLE)
+        set(_TELOS_LLVM_LINK_LLVM_DYLIB "${LLVM_LINK_LLVM_DYLIB}")
+        set(LLVM_LINK_LLVM_DYLIB OFF)
+        llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
+        set(LLVM_LINK_LLVM_DYLIB "${_TELOS_LLVM_LINK_LLVM_DYLIB}")
+    else()
+        llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
+    endif()
     target_link_libraries(TelosReflectionHeaderTool PRIVATE ${TELOS_LLVM_LIBRARIES})
 elseif(TARGET LLVM)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE LLVM)
