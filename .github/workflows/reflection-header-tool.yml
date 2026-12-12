@@ -56,6 +56,9 @@ jobs:
               - '.github/workflows/reflection-header-tool.yml'
             linux:
               - 'HeaderTool/**'
+              - 'Templates/**'
+              - 'CMakeLists.txt'
+              - 'BuildTools/README.md'
               - '.github/workflows/reflection-header-tool.yml'
 
   windows-msvc-clang-tool:
