@@ -3,7 +3,7 @@ set(MODULE_KIND "HOST_TOOL")
 set(MODULE_HOST_TOOL_TARGET "TelosReflectionHeaderTool")
 
 # The project template discovers this Build.cmake like every other module;
-# the workspace pre-build stage consumes this executable before runtime builds.
+# the workspace invokes this executable during build-time reflection generation.
 add_executable(TelosReflectionHeaderTool EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
 target_compile_features(TelosReflectionHeaderTool PRIVATE cxx_std_20)
 target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE

@@ -3,8 +3,7 @@ project(${DIR_NAME} LANGUAGES CXX)
 
 # Target.cmake is the project descriptor. The workspace also reads it during
 # discovery; reading it again here keeps the generated file usable on its own.
-set(PREBUILD_STEP OFF)
-set(PREBUILD_EXECUTABLE "")
+set(HOST_TOOL_TARGET "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Target.cmake")
 
 # Dependencies belong to the project regardless of whether it produces runtime
@@ -16,8 +15,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
 endif()
 
 # Every project uses the same Source/<Module>/Build.cmake discovery path.
-# In particular, a pre-build project is not a different kind of project: its
-# modules are configured normally, before runtime projects when required.
+# Host-tool projects expose executables rather than runtime modules.
 set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 file(GLOB CHILDFOLDERS RELATIVE "${SOURCE_DIR}" CONFIGURE_DEPENDS "${SOURCE_DIR}/*")
 
@@ -57,26 +55,21 @@ endforeach()
 set_property(GLOBAL PROPERTY "${PROJECT_NAME}_COMPILED_MODULES" "${PREFIXED_MODULES}")
 set_property(GLOBAL APPEND PROPERTY "ALL_COMPILED_MODULES" "${PREFIXED_MODULES}")
 
-# Host-tool projects participate in the same project/module configuration,
-# but their host executable is deliberately not passed through runtime
-# packaging or the engine boot graph.
-if(PREBUILD_STEP)
-    if(NOT PREBUILD_EXECUTABLE)
-        message(FATAL_ERROR
-            "[Telos] Pre-build project '${DIR_NAME}' must set PREBUILD_EXECUTABLE "
-            "in its Target.cmake.")
+# A host-tool project exposes one declared executable. Its source folders
+# are configured normally, but it is excluded from runtime packaging and boot.
+if(HOST_TOOL_TARGET)
+    if(NOT TARGET "${HOST_TOOL_TARGET}")
+        message(FATAL_ERROR "[Telos] Host-tool project '${DIR_NAME}' did not define HOST_TOOL_TARGET '${HOST_TOOL_TARGET}'.")
     endif()
-
-    if(NOT TARGET "${PREBUILD_EXECUTABLE}")
-        message(FATAL_ERROR
-            "[Telos] Pre-build project '${DIR_NAME}' did not define the "
-            "'${PREBUILD_EXECUTABLE}' target.")
+    get_target_property(HOST_TOOL_TYPE "${HOST_TOOL_TARGET}" TYPE)
+    if(NOT HOST_TOOL_TYPE STREQUAL "EXECUTABLE")
+        message(FATAL_ERROR "[Telos] HOST_TOOL_TARGET '${HOST_TOOL_TARGET}' in '${DIR_NAME}' must be an executable.")
     endif()
-
-    set_property(GLOBAL PROPERTY TELOS_PREBUILD_PROJECT "${DIR_NAME}")
-    set_property(GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_TARGET "${PREBUILD_EXECUTABLE}")
-    set_target_properties("${PREBUILD_EXECUTABLE}" PROPERTIES FOLDER "BuildTools")
+    if(CURRENT_PROJECT_RUNTIME_MODULES)
+        message(FATAL_ERROR "[Telos] Host-tool project '${DIR_NAME}' may contain host-tool source folders only.")
+    endif()
+    set_target_properties("${HOST_TOOL_TARGET}" PROPERTIES FOLDER "BuildTools")
 endif()
 
-# The project/package target is created once by telos_package_project(). Avoid
-# a second Project_<Name> aggregate target in IDE build-target selectors.
+# The project/package target is created once by telos_package_project().
+# Avoid a second Project_<Name> aggregate target in IDE build-target selectors.

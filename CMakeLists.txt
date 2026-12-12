@@ -68,7 +68,7 @@ telos_orchestrate_workspace()
 # The tests exercise the checked-in prebuilt HeaderTool by default, or the
 # source-built host tool when engine-developer access is enabled.
 if(TELOS_BUILD_TESTING)
-    telos_prebuild_tool(REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES)
+    telos_get_host_tool(TelosReflectionHeaderTool REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES)
 
     add_test(
         NAME ReflectionHeaderToolDiscovery

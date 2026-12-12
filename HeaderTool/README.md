@@ -4,14 +4,13 @@
 reflected declarations from the compiler's AST. It does not infer namespaces,
 class nesting, or declarations from source text.
 
-## Pre-build stage
+## Host-tool project
 
-HeaderTool is a pre-build project. It declares this in `Target.cmake`:
+HeaderTool is a developer-only host-tool project. It declares its executable target in `Target.cmake`:
 
 ```cmake
 set(DEVELOPER_ONLY ON)
-set(PREBUILD_STEP ON)
-set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
+set(HOST_TOOL_TARGET "TelosReflectionHeaderTool")
 ```
 
 The workspace discovers the host-tool project from its `Target.cmake` descriptor
