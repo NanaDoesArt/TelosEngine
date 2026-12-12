@@ -332,6 +332,7 @@ jobs:
         env:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
+          chmod +x BuildTools/Linux-x86_64/TelosReflectionHeaderTool
           git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
           if git diff --cached --quiet; then
             echo "BuildTools distributions are already up to date."
