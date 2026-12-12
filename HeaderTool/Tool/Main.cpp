@@ -2497,8 +2497,12 @@ int main(int Argc, char** Argv)
             }
             else if (Argument.rfind("--include-dir=", 0) == 0)
             {
-                CompilerArguments.emplace_back("-I");
-                CompilerArguments.emplace_back(Argument.substr(14));
+                const std::string IncludeDirectory = Argument.substr(14);
+                if (!IncludeDirectory.empty())
+                {
+                    CompilerArguments.emplace_back("-I");
+                    CompilerArguments.emplace_back(IncludeDirectory);
+                }
             }
             else if (Argument == "--system-include-dir" && Index + 1 < Argc)
             {
@@ -2508,7 +2512,11 @@ int main(int Argc, char** Argv)
             else if (Argument == "--define" && Index + 1 < Argc)
                 CompilerArguments.emplace_back("-D" + std::string(Argv[++Index]));
             else if (Argument.rfind("--define=", 0) == 0)
-                CompilerArguments.emplace_back("-D" + Argument.substr(9));
+            {
+                const std::string Definition = Argument.substr(9);
+                if (!Definition.empty())
+                    CompilerArguments.emplace_back("-D" + Definition);
+            }
             else if (Argument == "--clang-arg" && Index + 1 < Argc)
                 CompilerArguments.emplace_back(Argv[++Index]);
             else if (Argument == "--help")
