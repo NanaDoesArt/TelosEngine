@@ -11,11 +11,13 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
+      - ".github/workflows/reflection-header-tool.yml"
   push:
     branches:
       - master
     paths:
       - "HeaderTool/**"
+      - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
 
 jobs:
@@ -68,7 +70,23 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/telos
-          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini', '**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hh', '**/*.hpp', '**/*.hxx', '**/*.inl', '**/*.ipp', 'BuildTools/**', 'Templates/**') }}
+
+      # GitHub's fresh checkout gives every tracked file a new timestamp.
+      # Ninja would then consider all restored object files stale even when the
+      # source contents are identical. Normalize tracked input timestamps to a
+      # stable baseline; the cache key fingerprints their contents, so actual
+      # source changes still select a fresh build tree.
+      - name: Normalize tracked source timestamps for Ninja
+        shell: pwsh
+        run: |
+          $baseline = [DateTime]::SpecifyKind([DateTime]::Parse("2000-01-01T00:00:00"), [DateTimeKind]::Utc)
+          $trackedFiles = git ls-files
+          foreach ($file in $trackedFiles) {
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+              [System.IO.File]::SetLastWriteTimeUtc((Join-Path $PWD $file), $baseline)
+            }
+          }
 
       # A cache hit means CMakeCache.txt, generated Ninja files, and the
       # extracted LLVM archive are already present. Do not configure again.
