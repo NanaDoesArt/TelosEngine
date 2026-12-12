@@ -6,16 +6,19 @@ class nesting, or declarations from source text.
 
 ## Host-tool project
 
-HeaderTool is a developer-only host-tool project. It declares its
-executable target in `Target.cmake`:
+HeaderTool is a developer-only host-tool project. Its descriptor declares
+only its project kind and developer visibility:
 
 ```cmake
 set(DEVELOPER_ONLY ON)
-set(HOST_TOOL_TARGET "HeaderTool")
+set(PROJECT_KIND "HOST_TOOL")
 ```
 
+The executable target name is derived from the project folder (`HeaderTool`);
+there is no independently configurable executable name.
+
 The workspace discovers the host-tool project from its `Target.cmake` descriptor
-and looks for its checked-in executable in `BuildTools/`:
+and looks for the project-named executable in `BuildTools/`:
 
 ```
 BuildTools/<system>-<processor>/HeaderTool[.exe]
