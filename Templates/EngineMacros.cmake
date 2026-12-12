@@ -351,20 +351,20 @@ function(telos_orchestrate_workspace)
 
     set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
 
-    # A host-tools-only configure is used to build and test the tooling itself.
+    # A host-tools-only configure is used to build or test host tooling itself.
     # It deliberately stops before any runtime project is added, so engine
     # dependencies (SDL, RmlUi, bgfx, etc.) are neither fetched nor configured.
+    # Developer mode builds the tool from source; ordinary mode resolves the
+    # checked-in distribution for fixture tests.
     if(TELOS_HOST_TOOLS_ONLY)
-        if(NOT TELOS_ENGINE_DEVELOPER)
-            message(FATAL_ERROR
-                "[Telos] TELOS_HOST_TOOLS_ONLY requires TELOS_ENGINE_DEVELOPER=ON.")
-        endif()
         if(NOT HOST_TOOL_PROJECTS)
-            message(FATAL_ERROR "[Telos] No developer host-tool projects were discovered.")
+            message(FATAL_ERROR "[Telos] No host-tool projects were discovered.")
         endif()
-        foreach(PROJ IN LISTS HOST_TOOL_PROJECTS)
-            add_subdirectory("${PROJ}")
-        endforeach()
+        if(TELOS_ENGINE_DEVELOPER)
+            foreach(PROJ IN LISTS HOST_TOOL_PROJECTS)
+                add_subdirectory("${PROJ}")
+            endforeach()
+        endif()
         return()
     endif()
 
