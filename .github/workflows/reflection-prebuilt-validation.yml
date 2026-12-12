@@ -1,0 +1,199 @@
+name: Reflection Prebuilt Validation
+# Fast integration validation against the checked-in BuildTools distributions.
+# HeaderTool source compilation and packaging live in reflection-header-tool.yml.
+
+on:
+  pull_request:
+    paths:
+      - "Engine/**"
+      - "Templates/**"
+      - "BuildTools/**"
+      - "CMakeLists.txt"
+      - "**/CMakeLists.txt"
+      - "**/*.cmake"
+      - "**/Target.cmake"
+      - "**/Build.cmake"
+      - ".github/workflows/reflection-header-tool.yml"
+      - ".github/workflows/reflection-prebuilt-validation.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "Engine/**"
+      - "Templates/**"
+      - "BuildTools/**"
+      - "CMakeLists.txt"
+      - "**/CMakeLists.txt"
+      - "**/*.cmake"
+      - "**/Target.cmake"
+      - "**/Build.cmake"
+      - ".github/workflows/reflection-header-tool.yml"
+      - ".github/workflows/reflection-prebuilt-validation.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: reflection-prebuilt-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Validate checked-in HeaderTool with MSVC
+    runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Restore prebuilt CMake build state
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: build/prebuilt-validation
+          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+
+      - name: Configure against checked-in BuildTools
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
+        run: >
+          cmake -S . -B build/prebuilt-validation -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build game and generated reflection sources
+        run: cmake --build build/prebuilt-validation --target Game --parallel 2
+
+      - name: Test AST discovery
+        run: ctest --test-dir build/prebuilt-validation --output-on-failure
+
+      - name: Verify checked-in HeaderTool and resource headers
+        shell: pwsh
+        run: |
+          $tool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe" -ErrorAction SilentlyContinue
+          if (-not $tool) { throw "Checked-in Windows HeaderTool is missing" }
+          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Checked-in Clang resource headers are missing" }
+          & $tool.FullName --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify transitive depfile and prebuilt tool dependencies
+        shell: pwsh
+        run: |
+          $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
+          $entry = Get-ChildItem build/prebuilt-validation -Recurse -Filter ModuleReflection-Release.cpp.stamp | Where-Object {
+            $depfile = Join-Path $_.DirectoryName "ModuleReflection-Release.cpp.d"
+            ($_.FullName -notlike "*\Core\*") -and (Test-Path $depfile) -and
+              (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
+          } | Select-Object -First 1
+          if (-not $entry) { throw "No non-Core reflection depfile contains SmartPointer.h" }
+          $before = $entry.LastWriteTimeUtc
+          Start-Sleep -Seconds 2
+          (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
+          cmake --build build/prebuilt-validation --target Game --parallel 2
+          $entry.Refresh()
+          if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not regenerate reflection after a transitive header change" }
+
+          $tool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
+          $before = $entry.LastWriteTimeUtc
+          Start-Sleep -Seconds 2
+          $tool.LastWriteTimeUtc = [DateTime]::UtcNow
+          cmake --build build/prebuilt-validation --target Game --parallel 2
+          $entry.Refresh()
+          if ($entry.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt HeaderTool did not regenerate reflection" }
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
+
+  linux:
+    name: Validate checked-in HeaderTool with Clang
+    runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install engine build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
+            libdecor-0-dev libasound2-dev
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Restore prebuilt CMake build state
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: build/prebuilt-validation
+          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+
+      - name: Configure against checked-in BuildTools
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
+        run: >
+          cmake -S . -B build/prebuilt-validation -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build game and generated reflection sources
+        run: cmake --build build/prebuilt-validation --target Game --parallel 2
+
+      - name: Test AST discovery
+        run: ctest --test-dir build/prebuilt-validation --output-on-failure
+
+      - name: Verify checked-in HeaderTool and runtime dependencies
+        shell: bash
+        run: |
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          test -x "$tool"
+          test -d "BuildTools/Linux-x86_64/clang-resource/include"
+          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
+          dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
+          if grep -q "not found" <<< "$dependencies"; then
+            printf '%s\\n' "$dependencies"
+            exit 1
+          fi
+
+      - name: Verify transitive depfile and prebuilt tool dependencies
+        shell: bash
+        run: |
+          header="Engine/Source/Core/Public/Templates/SmartPointer.h"
+          stamp=""
+          while IFS= read -r candidate; do
+            depfile="${candidate%.stamp}.d"
+            if [[ "$candidate" != *"/Core/"* ]] && grep -Fq "SmartPointer.h" "$depfile"; then
+              stamp="$candidate"
+              break
+            fi
+          done < <(find build/prebuilt-validation -name ModuleReflection-Release.cpp.stamp -type f)
+          test -n "$stamp"
+          before="$(stat -c %Y "$stamp")"
+          sleep 2
+          touch "$header"
+          cmake --build build/prebuilt-validation --target Game --parallel 2
+          after="$(stat -c %Y "$stamp")"
+          test "$after" -gt "$before"
+
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          before="$(stat -c %Y "$stamp")"
+          sleep 2
+          touch "$tool"
+          cmake --build build/prebuilt-validation --target Game --parallel 2
+          after="$(stat -c %Y "$stamp")"
+          test "$after" -gt "$before"
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
