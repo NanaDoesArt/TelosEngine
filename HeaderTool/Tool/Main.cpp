@@ -1266,11 +1266,10 @@ public:
     }
 
     void MacroDefined(const clang::Token& MacroName,
-                      const clang::MacroDirective* Directive) override
+                      const clang::MacroDirective*) override
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
-        (void)Directive;
     }
 
     void MacroUndefined(const clang::Token& MacroName,
@@ -1746,8 +1745,7 @@ bool HasReflectionDeclarations(
 std::vector<FDiscoveredTypes> DiscoverTypes(
     const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments,
-    std::unordered_set<std::string>& Dependencies,
-    )
+    std::unordered_set<std::string>& Dependencies)
 {
     if (Headers.empty())
         return {};
