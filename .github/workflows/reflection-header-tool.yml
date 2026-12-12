@@ -60,7 +60,9 @@ jobs:
       - name: Package prebuilt HeaderTool
         shell: pwsh
         run: |
-          $tool = Get-ChildItem build/telos -Recurse -Filter TelosReflectionHeaderTool.exe | Select-Object -First 1
+          $tool = Get-ChildItem build/telos -Recurse -Filter TelosReflectionHeaderTool.exe | Where-Object {
+            $_.FullName -like "*\Release\TelosReflectionHeaderTool.exe"
+          } | Select-Object -First 1
           if (-not $tool) { throw "TelosReflectionHeaderTool.exe was not built" }
           $clang = Get-ChildItem build/telos/_deps -Recurse -Filter clang.exe | Select-Object -First 1
           if (-not $clang) { throw "Matching clang.exe was not found" }

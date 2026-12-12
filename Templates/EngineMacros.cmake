@@ -2,8 +2,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
 # Resolves the executable supplied by the workspace pre-build stage.
-# A source build returns a generator expression plus the target to depend on;
-# a prebuilt distribution returns the checked-in executable and no dependency.
+# A source build returns a generator expression plus its target dependency;
+# a prebuilt distribution returns the executable path as a file dependency.
 function(telos_prebuild_tool OUT_COMMAND OUT_DEPENDENCIES)
     get_property(PrebuildTarget GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_TARGET)
     get_property(PrebuildPath GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_PATH)
