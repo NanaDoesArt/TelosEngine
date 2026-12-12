@@ -171,7 +171,7 @@ jobs:
           test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
           test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
-      - name: Configure HeaderTool-only build
+      - name: Configure engine developer mode
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
