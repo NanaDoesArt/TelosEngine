@@ -228,6 +228,52 @@ jobs:
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
 
+      - name: Bundle Linux Clang runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          lib_dir="BuildTools/Linux-x86_64/lib"
+          mkdir -p "$lib_dir"
+
+          # Keep glibc and the compiler's standard C++ runtime as host
+          # dependencies; bundle Clang/LLVM and every other non-baseline
+          # shared library required by the executable.
+          is_host_runtime() {
+            case "$(basename "$1")" in
+              libc.so.*|libm.so.*|libpthread.so.*|librt.so.*|libdl.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*|linux-vdso.so.*)
+                return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          queue=("$tool")
+          declare -A visited=()
+          while (("${#queue[@]}" > 0)); do
+            current="${queue[0]}"
+            queue=("${queue[@]:1}")
+            while IFS= read -r dependency; do
+              [[ -n "$dependency" ]] || continue
+              dependency="$(readlink -f "$dependency")"
+              is_host_runtime "$dependency" && continue
+              name="$(basename "$dependency")"
+              if [[ -z "${visited[$name]+x}" ]]; then
+                cp -L "$dependency" "$lib_dir/$name"
+                visited[$name]=1
+                queue+=("$lib_dir/$name")
+              fi
+            done < <(ldd "$current" | awk '/=> \/[^ ]+/ { print $3 } /^\// { print $1 }')
+          done
+
+          patchelf --set-rpath '$ORIGIN/lib' "$tool"
+          echo "Bundled runtime libraries:"
+          find "$lib_dir" -maxdepth 1 -type f -printf '%f\n' | sort
+          if ldd "$tool" | grep -q "not found"; then
+            ldd "$tool"
+            exit 1
+          fi
+          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
+
       - name: Upload Linux HeaderTool distribution
         uses: actions/upload-artifact@v4
         with:
