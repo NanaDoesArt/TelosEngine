@@ -120,7 +120,14 @@ endforeach()
 set(PLAIN_HEADER_DIRECTORY "${OUTPUT}.plain")
 set(PLAIN_HEADER "${PLAIN_HEADER_DIRECTORY}/Unrelated.h")
 file(MAKE_DIRECTORY "${PLAIN_HEADER_DIRECTORY}")
-file(WRITE "${PLAIN_HEADER}" "struct FUnrelated { this is intentionally not valid C++;\n")
+file(WRITE "${PLAIN_HEADER}" [=[
+#define RCLASS()
+#define RSTRUCT()
+#define RINTERFACE()
+// RCLASS() class FCommentOnly {};
+/* RSTRUCT() struct FCommentOnly {}; */
+struct FUnrelated { this is intentionally not valid C++;
+]=])
 execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_PlainHeaderTests"
             --output "${PLAIN_HEADER_DIRECTORY}/ModuleReflection.cpp"

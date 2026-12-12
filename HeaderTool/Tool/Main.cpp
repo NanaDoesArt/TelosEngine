@@ -644,16 +644,184 @@ struct FDiscoveredTypes
 
 bool HasReflectionDeclarations(const std::filesystem::path& Header)
 {
-    // HeaderTool receives only headers owned by the current module. Use a cheap
-    // lexical prefilter before starting Clang: dependency headers remain visible
-    // to Clang through normal includes, but are never independent reflection jobs.
-    // False positives (for example, a marker in a comment) only cost one parse;
-    // matching the actual marker names avoids excluding valid macro-based APIs.
+    // This is deliberately a lexical check, not a substring search. Reflection
+    // macro definitions live in public engine headers, and comments frequently
+    // contain example declarations. Neither is a declaration in this header.
     const std::string Content = ReadFile(Header);
-    return Content.find("RCLASS") != std::string::npos ||
-           Content.find("RSTRUCT") != std::string::npos ||
-           Content.find("RINTERFACE") != std::string::npos ||
-           Content.find("Telos.Reflection.Class") != std::string::npos;
+    const auto IsIdentifierStart = [](char Character)
+    {
+        return std::isalpha(static_cast<unsigned char>(Character)) || Character == '_';
+    };
+    const auto IsIdentifierContinue = [&](char Character)
+    {
+        return IsIdentifierStart(Character) ||
+               std::isdigit(static_cast<unsigned char>(Character));
+    };
+
+    size_t Offset = 0;
+    bool AtLineStart = true;
+    while (Offset < Content.size())
+    {
+        const char Character = Content[Offset];
+
+        if (Character == '\n')
+        {
+            ++Offset;
+            AtLineStart = true;
+            continue;
+        }
+
+        if (AtLineStart && (Character == ' ' || Character == '\t' ||
+                            Character == '\r' || Character == '\f'))
+        {
+            ++Offset;
+            continue;
+        }
+
+        // Skip preprocessor directives, including backslash-continued macro
+        // definitions. Their replacement lists are not source declarations.
+        if (AtLineStart && Character == '#')
+        {
+            while (Offset < Content.size())
+            {
+                const size_t Newline = Content.find('\n', Offset);
+                if (Newline == std::string::npos)
+                {
+                    Offset = Content.size();
+                    break;
+                }
+
+                size_t Last = Newline;
+                while (Last > Offset && (Content[Last - 1] == '\r' ||
+                                         Content[Last - 1] == ' ' ||
+                                         Content[Last - 1] == '\t'))
+                    --Last;
+                Offset = Newline + 1;
+                if (Last == 0 || Content[Last - 1] != '\\')
+                    break;
+            }
+            AtLineStart = true;
+            continue;
+        }
+
+        AtLineStart = false;
+
+        if (Character == '/' && Offset + 1 < Content.size())
+        {
+            if (Content[Offset + 1] == '/')
+            {
+                const size_t Newline = Content.find('\n', Offset + 2);
+                Offset = Newline == std::string::npos ? Content.size() : Newline;
+                continue;
+            }
+            if (Content[Offset + 1] == '*')
+            {
+                const size_t End = Content.find("*/", Offset + 2);
+                if (End == std::string::npos)
+                    return false;
+                for (size_t Index = Offset; Index < End + 2; ++Index)
+                    if (Content[Index] == '\n')
+                        AtLineStart = true;
+                Offset = End + 2;
+                continue;
+            }
+        }
+
+        // Ignore ordinary and raw string/character literals. Prefixes are
+        // encountered as identifier tokens, so handle raw strings before
+        // consuming identifiers.
+        size_t RawPrefixLength = 0;
+        if (Content.compare(Offset, 4, "u8R\"") == 0) RawPrefixLength = 4;
+        else if (Content.compare(Offset, 3, "uR\"") == 0 ||
+                 Content.compare(Offset, 3, "UR\"") == 0 ||
+                 Content.compare(Offset, 3, "LR\"") == 0 ||
+                 Content.compare(Offset, 2, "R\"") == 0) RawPrefixLength =
+                     Content.compare(Offset, 2, "R\"") == 0 ? 2 : 3;
+
+        if (RawPrefixLength != 0)
+        {
+            const size_t DelimiterEnd = Content.find('(', Offset + RawPrefixLength);
+            if (DelimiterEnd == std::string::npos ||
+                DelimiterEnd - (Offset + RawPrefixLength) > 16)
+                return false;
+            const std::string Terminator =
+                ")" + Content.substr(Offset + RawPrefixLength,
+                                     DelimiterEnd - (Offset + RawPrefixLength)) + "\"";
+            const size_t End = Content.find(Terminator, DelimiterEnd + 1);
+            if (End == std::string::npos)
+                return false;
+            Offset = End + Terminator.size();
+            continue;
+        }
+
+        if (Character == '"' || Character == '\'')
+        {
+            const char Quote = Character;
+            ++Offset;
+            while (Offset < Content.size())
+            {
+                if (Content[Offset] == '\\')
+                {
+                    Offset += std::min<size_t>(2, Content.size() - Offset);
+                    continue;
+                }
+                if (Content[Offset++] == Quote)
+                    break;
+            }
+            continue;
+        }
+
+        if (!IsIdentifierStart(Character))
+        {
+            ++Offset;
+            continue;
+        }
+
+        const size_t TokenStart = Offset++;
+        while (Offset < Content.size() && IsIdentifierContinue(Content[Offset]))
+            ++Offset;
+        const std::string Token = Content.substr(TokenStart, Offset - TokenStart);
+        if (Token != "RCLASS" && Token != "RSTRUCT" &&
+            Token != "RINTERFACE" && Token != "RCLASS_LEGACY" &&
+            Token != "RINTERFACE_LEGACY" &&
+            Token != "TELOS_REFLECTION_CLASS_ANNOTATION")
+            continue;
+
+        // A function-like macro invocation must be followed by '('; comments
+        // between the name and '(' are whitespace under the preprocessor rules.
+        size_t Lookahead = Offset;
+        for (;;)
+        {
+            while (Lookahead < Content.size() &&
+                   std::isspace(static_cast<unsigned char>(Content[Lookahead])))
+                ++Lookahead;
+            if (Lookahead + 1 < Content.size() &&
+                Content[Lookahead] == '/' && Content[Lookahead + 1] == '*')
+            {
+                const size_t End = Content.find("*/", Lookahead + 2);
+                if (End == std::string::npos)
+                    break;
+                Lookahead = End + 2;
+                continue;
+            }
+            if (Lookahead + 1 < Content.size() &&
+                Content[Lookahead] == '/' && Content[Lookahead + 1] == '/')
+            {
+                const size_t End = Content.find('\n', Lookahead + 2);
+                if (End == std::string::npos)
+                    break;
+                Lookahead = End + 1;
+                continue;
+            }
+            break;
+        }
+
+        if (Token == "TELOS_REFLECTION_CLASS_ANNOTATION" ||
+            (Lookahead < Content.size() && Content[Lookahead] == '('))
+            return true;
+    }
+
+    return false;
 }
 
 FDiscoveredTypes DiscoverTypes(
