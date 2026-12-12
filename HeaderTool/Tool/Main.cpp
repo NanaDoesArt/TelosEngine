@@ -1488,6 +1488,7 @@ private:
 
     FReflectionParseState& ParseState;
     clang::SourceManager& Sources;
+    clang::Preprocessor& Preprocessor;
     std::unordered_map<unsigned, size_t> FileCandidateIndices;
     std::unordered_set<unsigned> RecordedDependencyFiles;
     std::vector<size_t> EnteredCandidates;

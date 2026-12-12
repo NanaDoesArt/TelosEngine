@@ -621,6 +621,7 @@ TELOS_ACTIVE_ALIAS() struct FActiveStructAlias {};
 TELOS_ACTIVE_ALIAS() struct FRedefinedStructAlias {};
 
 #undef TELOS_ACTIVE_ALIAS
+#define TELOS_NOT_A_REFLECTION_MACRO()
 #define TELOS_ACTIVE_ALIAS() TELOS_NOT_A_REFLECTION_MACRO()
 TELOS_ACTIVE_ALIAS() struct FInactiveReflectionAlias {};
 ]=])
