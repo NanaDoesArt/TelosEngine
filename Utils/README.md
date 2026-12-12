@@ -21,6 +21,12 @@ A platform-specific subdirectory such as `Utils/Linux-x86_64/` or
 `Utils/Windows-AMD64/` is searched first, so one tree can carry binaries for
 more than one target. The flat layout above is the fallback.
 
+Maintainers can stage a complete distribution from a source build with
+`cmake --install <build-directory> --prefix <output-directory>`. This installs
+the executable, runtime dependencies, and Clang builtin headers in the layout
+above. CI validates the staged package by configuring a second workspace that
+does not build HeaderTool from source.
+
 `TelosReflectionHeaderTool` locates Clang's builtin headers in this order:
 
 1. `TELOS_CLANG_RESOURCE_DIR` environment variable

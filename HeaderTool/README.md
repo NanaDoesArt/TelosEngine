@@ -12,7 +12,9 @@ set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 ```
 
 The workspace descriptor `PreBuild.cmake` selects the project and looks for a
-prebuilt executable in `Utils/`:
+prebuilt executable in `Utils/`. Maintainers can stage a complete distribution
+with `cmake --install <build-directory> --prefix <output-directory>`; this
+packages the executable, runtime dependencies, and Clang builtin headers.
 
 ```
 Utils/TelosReflectionHeaderTool[.exe]
@@ -21,8 +23,10 @@ Utils/clang-resource/include/...
 
 When the executable is present it is used as-is and the HeaderTool project is
 never configured, so contributing and packaging the engine does not require an
-LLVM/Clang development installation. Delete the binary or configure with
-`-DTELOS_PREBUILD_FROM_SOURCE=ON` to build the tool from source instead.
+LLVM/Clang development installation. CI validates both paths by building and
+testing the source tool, staging its prebuilt distribution, then configuring a
+clean workspace that consumes that distribution. Delete the binary or
+configure with `-DTELOS_PREBUILD_FROM_SOURCE=ON` to build the tool from source.
 
 ## Source build dependency
 

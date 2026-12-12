@@ -6,6 +6,7 @@
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/Lexer.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
@@ -1233,10 +1234,35 @@ public:
     }
 
     void MacroDefined(const clang::Token& MacroName,
-                      const clang::MacroDirective*) override
+                      const clang::MacroDirective* Directive) override
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
+        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
+        const clang::MacroInfo* Definition = Directive ? Directive->getMacroInfo() : nullptr;
+        if (!Identifier || !Definition)
+            return;
+
+        const std::string Name = Identifier->getName().str();
+        if (Name != "RCLASS" && Name != "RSTRUCT" && Name != "RINTERFACE")
+            ParseState.AliasKinds.erase(Name);
+
+        // Resolve aliases from replacement tokens of the active definition.
+        // Inactive conditional branches never reach MacroDefined.
+        for (const clang::Token& ReplacementToken : Definition->tokens())
+        {
+            const clang::IdentifierInfo* ReplacementIdentifier =
+                ReplacementToken.getIdentifierInfo();
+            if (!ReplacementIdentifier)
+                continue;
+            const auto Alias = ParseState.AliasKinds.find(
+                ReplacementIdentifier->getName().str());
+            if (Alias != ParseState.AliasKinds.end())
+            {
+                ParseState.AliasKinds[Name] = Alias->second;
+                break;
+            }
+        }
     }
 
     void MacroUndefined(const clang::Token& MacroName,
@@ -1245,6 +1271,39 @@ public:
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
+        if (const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo())
+            ParseState.AliasKinds.erase(Identifier->getName().str());
+    }
+
+    void PragmaDirective(clang::SourceLocation Location,
+                         clang::PragmaIntroducerKind) override
+    {
+        if (ActiveCandidates.empty())
+            return;
+        const clang::SourceLocation Spelling = Sources.getSpellingLoc(Location);
+        const clang::FileID File = Sources.getFileID(Spelling);
+        bool InvalidBuffer = false;
+        const llvm::StringRef Buffer = Sources.getBufferData(File, &InvalidBuffer);
+        if (InvalidBuffer)
+        {
+            ParseState.RequiresIsolatedParsing = true;
+            return;
+        }
+        const unsigned Offset = Sources.getFileOffset(Spelling);
+        llvm::StringRef Line = Buffer.drop_front(Offset);
+        const size_t LineEnd = Line.find_first_of("\r\n");
+        Line = Line.take_front(LineEnd).trim();
+        const size_t PragmaPosition = Line.find("pragma");
+        if (PragmaPosition == llvm::StringRef::npos)
+        {
+            ParseState.RequiresIsolatedParsing = true;
+            return;
+        }
+        const llvm::StringRef PragmaBody = Line.drop_front(PragmaPosition + 6).trim();
+        // #pragma once is local to inclusion. Other pragmas may alter compiler
+        // state (pack, visibility, diagnostics, target, and extensions).
+        if (!PragmaBody.startswith("once"))
+            ParseState.RequiresIsolatedParsing = true;
     }
 
     void MacroExpands(const clang::Token& MacroName,
@@ -1996,7 +2055,11 @@ void Generate(
 
     std::vector<std::filesystem::path> CandidateHeaders;
     CandidateHeaders.reserve(Headers.size());
-    std::unordered_map<std::string, std::string> AliasKinds;
+    // Built-in declaration macros are roots; user aliases are tracked by the
+    // live preprocessor callbacks as definitions change.
+    std::unordered_map<std::string, std::string> AliasKinds = {
+        {"RCLASS", "RCLASS"}, {"RSTRUCT", "RSTRUCT"}, {"RINTERFACE", "RINTERFACE"}
+    };
     for (const std::filesystem::path& Header : Headers)
     {
         // Reflection macros are frequently reached through an alias such as
@@ -2010,9 +2073,8 @@ void Generate(
         std::unordered_map<std::string, std::string> HeaderAliasKinds;
         const std::unordered_map<std::string, bool> Aliases =
             ResolveReflectionAliases(Definitions, HeaderAliasKinds);
-        for (const auto& Entry : HeaderAliasKinds)
-            AliasKinds.emplace(Entry.first, Entry.second);
-
+        // Lexical aliases only make a header a candidate; Clang determines the
+        // active reflection kind from the effective macro definition.
         if (HasReflectionDeclarations(Header, Aliases))
             CandidateHeaders.push_back(Header);
     }
@@ -2419,16 +2481,28 @@ int main(int Argc, char** Argv)
                 Headers.emplace_back(Argv[++Index]);
             else if (Argument == "--include-dir" && Index + 1 < Argc)
             {
-                CompilerArguments.emplace_back("-I");
-                CompilerArguments.emplace_back(Argv[++Index]);
+                const std::string Value = Argv[++Index];
+                if (!Value.empty())
+                {
+                    CompilerArguments.emplace_back("-I");
+                    CompilerArguments.emplace_back(Value);
+                }
             }
             else if (Argument == "--system-include-dir" && Index + 1 < Argc)
             {
-                CompilerArguments.emplace_back("-isystem");
-                CompilerArguments.emplace_back(Argv[++Index]);
+                const std::string Value = Argv[++Index];
+                if (!Value.empty())
+                {
+                    CompilerArguments.emplace_back("-isystem");
+                    CompilerArguments.emplace_back(Value);
+                }
             }
             else if (Argument == "--define" && Index + 1 < Argc)
-                CompilerArguments.emplace_back("-D" + std::string(Argv[++Index]));
+            {
+                const std::string Value = Argv[++Index];
+                if (!Value.empty())
+                    CompilerArguments.emplace_back("-D" + Value);
+            }
             else if (Argument == "--clang-arg" && Index + 1 < Argc)
                 CompilerArguments.emplace_back(Argv[++Index]);
             else if (Argument == "--help")

@@ -599,6 +599,87 @@ expect_reflection_failure("anonymous-namespace"
     "namespace { RSTRUCT() struct FAnonymousNamespaceBad {}; }"
     "anonymous namespace")
 
+
+# Active alias resolution must respect conditional definitions, redefinitions,
+# and #undef rather than the first lexical definition found in source text.
+set(ACTIVE_ALIAS_DIRECTORY "${OUTPUT}.active-aliases")
+file(MAKE_DIRECTORY "${ACTIVE_ALIAS_DIRECTORY}")
+file(WRITE "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#define TELOS_TEST_NOT_REFLECTION()
+#if 0
+#define TELOS_TEST_INACTIVE_ALIAS() RSTRUCT()
+#endif
+#define TELOS_TEST_INACTIVE_ALIAS() TELOS_TEST_NOT_REFLECTION()
+TELOS_TEST_INACTIVE_ALIAS() struct FInactiveAliasFalsePositive {};
+#define TELOS_TEST_REDEFINED_ALIAS() RSTRUCT()
+#undef TELOS_TEST_REDEFINED_ALIAS
+#define TELOS_TEST_REDEFINED_ALIAS() TELOS_TEST_NOT_REFLECTION()
+TELOS_TEST_REDEFINED_ALIAS() struct FRedefinedAliasFalsePositive {};
+#define TELOS_TEST_UNDEFINED_ALIAS() RSTRUCT()
+#undef TELOS_TEST_UNDEFINED_ALIAS
+struct FUndefinedAliasFalsePositive {};
+#define TELOS_TEST_KIND_ALIAS() RSTRUCT()
+#undef TELOS_TEST_KIND_ALIAS
+#define TELOS_TEST_KIND_ALIAS() RCLASS()
+TELOS_TEST_KIND_ALIAS() class FActiveClassAlias {};
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_ActiveAliasTests"
+            --output "${ACTIVE_ALIAS_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${ACTIVE_ALIAS_DIRECTORY}/Generated"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h"
+    RESULT_VARIABLE ACTIVE_ALIAS_RESULT
+    ERROR_VARIABLE ACTIVE_ALIAS_STDERR
+)
+if(NOT ACTIVE_ALIAS_RESULT EQUAL 0)
+    message(FATAL_ERROR "Active-alias regression failed: ${ACTIVE_ALIAS_STDERR}")
+endif()
+file(READ "${ACTIVE_ALIAS_DIRECTORY}/ModuleReflection.cpp" ACTIVE_ALIAS_GENERATED)
+foreach(UNEXPECTED FInactiveAliasFalsePositive FRedefinedAliasFalsePositive FUndefinedAliasFalsePositive)
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${UNEXPECTED}" ACTIVE_ALIAS_POSITION)
+    if(NOT ACTIVE_ALIAS_POSITION EQUAL -1)
+        message(FATAL_ERROR "Inactive/redefined/undefined alias was reflected: ${UNEXPECTED}")
+    endif()
+endforeach()
+string(FIND "${ACTIVE_ALIAS_GENERATED}" "FActiveClassAlias" ACTIVE_CLASS_ALIAS_POSITION)
+if(ACTIVE_CLASS_ALIAS_POSITION EQUAL -1)
+    message(FATAL_ERROR "Active RCLASS alias redefinition was not reflected.")
+endif()
+
+# A stateful pragma in one candidate must not leak into another candidate's
+# translation unit when the tool batches AST parsing.
+set(PRAGMA_ISOLATION_DIRECTORY "${OUTPUT}.pragma-isolation")
+file(MAKE_DIRECTORY "${PRAGMA_ISOLATION_DIRECTORY}")
+file(WRITE "${PRAGMA_ISOLATION_DIRECTORY}/ChangesPacking.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#pragma pack(push, 1)
+RSTRUCT() struct FPackedCandidate {};
+]=])
+file(WRITE "${PRAGMA_ISOLATION_DIRECTORY}/ChecksPacking.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+struct FUnpackedProbe { char First; int Second; };
+static_assert(sizeof(FUnpackedProbe) == 8, "pragma pack leaked from another candidate");
+RSTRUCT() struct FUnpackedCandidate {};
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_PragmaIsolationTests"
+            --output "${PRAGMA_ISOLATION_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${PRAGMA_ISOLATION_DIRECTORY}/Generated"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${PRAGMA_ISOLATION_DIRECTORY}/ChangesPacking.h"
+            --header "${PRAGMA_ISOLATION_DIRECTORY}/ChecksPacking.h"
+    RESULT_VARIABLE PRAGMA_ISOLATION_RESULT
+    ERROR_VARIABLE PRAGMA_ISOLATION_STDERR
+)
+if(NOT PRAGMA_ISOLATION_RESULT EQUAL 0)
+    message(FATAL_ERROR "Stateful pragma isolation regression failed: ${PRAGMA_ISOLATION_STDERR}")
+endif()
+
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
     execute_process(

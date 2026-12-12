@@ -12,7 +12,8 @@ function(telos_prebuild_tool OUT_COMMAND OUT_DEPENDENCIES)
         set(${OUT_DEPENDENCIES} "${PrebuildTarget}" PARENT_SCOPE)
     elseif(PrebuildPath)
         set(${OUT_COMMAND} "${PrebuildPath}" PARENT_SCOPE)
-        set(${OUT_DEPENDENCIES} "" PARENT_SCOPE)
+        # Replacing a prebuilt executable must invalidate reflection generation.
+        set(${OUT_DEPENDENCIES} "${PrebuildPath}" PARENT_SCOPE)
     else()
         message(FATAL_ERROR
             "[Telos] No pre-build tool is available. Mark a project with "
@@ -34,20 +35,15 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
         get_target_property(TargetValues "${TargetName}" ${PropertyName})
         if(TargetValues AND NOT TargetValues STREQUAL "TargetValues-NOTFOUND")
             foreach(Value IN LISTS TargetValues)
-                if(Value MATCHES "^\\$<BUILD_INTERFACE:(.*)>$")
-                    list(APPEND Includes "${CMAKE_MATCH_1}")
-                elseif(NOT Value MATCHES "\\$<")
-                    list(APPEND Includes "${Value}")
-                endif()
+                # Preserve generator expressions for the consuming configuration.
+                list(APPEND Includes "${Value}")
             endforeach()
         endif()
     endforeach()
     get_target_property(TargetDefinitions "${TargetName}" INTERFACE_COMPILE_DEFINITIONS)
     if(TargetDefinitions AND NOT TargetDefinitions STREQUAL "TargetDefinitions-NOTFOUND")
         foreach(Value IN LISTS TargetDefinitions)
-            if(NOT Value MATCHES "\\$<")
-                list(APPEND Definitions "${Value}")
-            endif()
+            list(APPEND Definitions "${Value}")
         endforeach()
     endif()
     get_target_property(Dependencies "${TargetName}" INTERFACE_LINK_LIBRARIES)
@@ -160,9 +156,7 @@ function(telos_generate_reflection_sources)
         foreach(IncludeDir IN LISTS IncludeDirs)
             # Some include roots (notably generated API directories) may be created
             # later in the build, so do not require them to exist at configure time.
-            if(NOT IncludeDir MATCHES "\\$<")
-                list(APPEND Arguments --include-dir "${IncludeDir}")
-            endif()
+            list(APPEND Arguments --include-dir "${IncludeDir}")
         endforeach()
         # These are the host compiler's implicit system headers (including the
         # C++ standard library). Pass them as system paths, not -I paths: putting
@@ -199,10 +193,8 @@ function(telos_generate_reflection_sources)
         # dependencies. The depfile additionally records every transitively
         # included header Clang opened, so a change to a shared engine header
         # reruns reflection even when no explicit module header changed.
-        set(DepfileOption "")
-        if(CMAKE_GENERATOR MATCHES "Ninja")
-            set(DepfileOption DEPFILE "${DependencyFile}")
-        endif()
+        # CMake 3.21 supports DEPFILE with Ninja, Makefiles, Visual Studio, and Xcode.
+        set(DepfileOption DEPFILE "${DependencyFile}")
         add_custom_command(
             OUTPUT "${Stamp}"
             BYPRODUCTS "${Output}" ${SidecarByproducts}

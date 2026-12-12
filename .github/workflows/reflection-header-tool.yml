@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
+      - "Utils/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -18,6 +19,7 @@ on:
       - master
     paths:
       - "HeaderTool/**"
+      - "Utils/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -53,6 +55,21 @@ jobs:
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
+
+      - name: Stage prebuilt tool distribution
+        run: cmake --install build/telos --prefix "$env:GITHUB_WORKSPACE/Utils"
+
+      - name: Configure workspace using staged prebuilt tool
+        shell: pwsh
+        run: |
+          $configureOutput = cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "Prebuilt configure failed: $configureOutput" }
+          if ("$configureOutput" -notmatch "Using prebuilt TelosReflectionHeaderTool") {
+            throw "Workspace did not select the staged prebuilt HeaderTool."
+          }
+
+      - name: Build game with prebuilt tool
+        run: cmake --build build/prebuilt --config Release --target Project_Game --parallel 2
 
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
@@ -93,3 +110,15 @@ jobs:
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
+
+      - name: Stage prebuilt tool distribution
+        run: cmake --install build/telos --prefix "$GITHUB_WORKSPACE/Utils"
+
+      - name: Configure workspace using staged prebuilt tool
+        run: |
+          configure_output="$(cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1)"
+          printf '%s\\n' "$configure_output"
+          echo "$configure_output" | grep -q "Using prebuilt TelosReflectionHeaderTool"
+
+      - name: Build game with prebuilt tool
+        run: cmake --build build/prebuilt --target Project_Game --parallel 2

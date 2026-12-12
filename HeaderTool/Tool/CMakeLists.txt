@@ -41,6 +41,7 @@ endif()
 set_target_properties(TelosReflectionHeaderTool PROPERTIES
     FOLDER "Tools"
     BUILD_RPATH "${LLVM_LIBRARY_DIRS};${CLANG_LIBRARY_DIRS}"
+    INSTALL_RPATH "$ORIGIN/lib"
 )
 
 if(WIN32)
@@ -53,5 +54,31 @@ if(WIN32)
     )
 endif()
 
+# Stage a distributable prebuilt layout: executable, runtime libraries, and
+# Clang builtin headers. The workspace discovers these beside the executable.
+install(TARGETS TelosReflectionHeaderTool
+    RUNTIME_DEPENDENCY_SET TelosReflectionHeaderToolRuntime
+    RUNTIME DESTINATION "."
+)
+if(WIN32)
+    install(RUNTIME_DEPENDENCY_SET TelosReflectionHeaderToolRuntime
+        DESTINATION "."
+        PRE_EXCLUDE_REGEXES "api-ms-win-.*" "ext-ms-win-.*"
+        POST_EXCLUDE_REGEXES ".*[Ww]indows[/\\\\]System32[/\\\\].*"
+    )
+else()
+    install(RUNTIME_DEPENDENCY_SET TelosReflectionHeaderToolRuntime
+        DESTINATION "lib"
+        PRE_EXCLUDE_REGEXES "api-ms-win-.*" "ext-ms-win-.*"
+        POST_EXCLUDE_REGEXES ".*[/\\\\]libc\\\\.so.*" ".*[/\\\\]libm\\\\.so.*" ".*[/\\\\]libpthread\\\\.so.*" ".*[/\\\\]libdl\\\\.so.*" ".*[/\\\\]ld-linux.*"
+    )
+endif()
+
+get_property(TELOS_TOOL_CLANG_RESOURCE_DIR GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
+if(TELOS_TOOL_CLANG_RESOURCE_DIR AND IS_DIRECTORY "${TELOS_TOOL_CLANG_RESOURCE_DIR}/include")
+    install(DIRECTORY "${TELOS_TOOL_CLANG_RESOURCE_DIR}/include/"
+        DESTINATION "clang-resource/include"
+    )
+endif()
 # The pre-build project template registers this target as the workspace's
 # prebuild executable; no reflection-specific wiring belongs here.
