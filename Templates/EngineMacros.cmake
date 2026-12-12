@@ -268,7 +268,7 @@ function(telos_orchestrate_workspace)
     set(TELOS_PREBUILD_EXECUTABLE "")
     set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
     option(TELOS_PREBUILD_FROM_SOURCE
-        "Build the pre-build project from source instead of using the prebuilt executable" OFF)
+        "ENGINE MAINTAINERS ONLY: configure and build the host pre-build tool from source (requires LLVM/Clang development files)" OFF)
     if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         include("${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -287,6 +287,26 @@ function(telos_orchestrate_workspace)
         endif()
 
         list(APPEND DISCOVERED_PROJECTS "${ITEM}")
+
+        # The selected host tool is part of the source repository, but normal
+        # engine users consume its checked-in executable. Do not even include
+        # its Target.cmake descriptor or generate/configure its project unless
+        # a maintainer explicitly opts into a source build.
+        if(ITEM STREQUAL TELOS_PREBUILD_PROJECT AND NOT TELOS_PREBUILD_FROM_SOURCE)
+            if(NOT TELOS_PREBUILD_EXECUTABLE)
+                set(TELOS_PREBUILD_EXECUTABLE "${ITEM}")
+            endif()
+            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "UTILITY")
+            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "")
+            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "")
+            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_PREBUILD" ON)
+            set_property(GLOBAL PROPERTY
+                "TELOS_PROJECT_${ITEM}_PREBUILD_EXECUTABLE" "${TELOS_PREBUILD_EXECUTABLE}")
+            list(APPEND PREBUILD_PROJECTS "${ITEM}")
+            message(STATUS
+                "[Telos] HeaderTool source project is excluded; using the checked-in host executable.")
+            continue()
+        endif()
 
         set(TARGET_TYPE "LIBRARY")
         set(ENTRY_POINT_MODULE "")
