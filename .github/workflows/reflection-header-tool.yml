@@ -178,8 +178,7 @@ jobs:
           -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DTELOS_PREBUILD_FROM_SOURCE=ON
-          -DTELOS_HEADER_TOOL_ONLY=ON
+          -DTELOS_ENGINE_DEVELOPER=ON
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
@@ -289,7 +288,7 @@ jobs:
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HEADER_TOOL_ONLY=ON
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release
           ctest --test-dir build/prebuilt-tool-tests -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics
