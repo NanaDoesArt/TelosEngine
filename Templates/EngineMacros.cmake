@@ -269,6 +269,8 @@ function(telos_orchestrate_workspace)
     set(BUILD_TOOLS_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
     option(TELOS_ENGINE_DEVELOPER
         "Enable engine-developer tooling and build host tools from source (requires LLVM/Clang development files)" OFF)
+    option(TELOS_HOST_TOOLS_ONLY
+        "Configure only developer host tools; skip runtime projects and third-party engine dependencies" OFF)
 
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
     set(DISCOVERED_PROJECTS "")
@@ -348,6 +350,23 @@ function(telos_orchestrate_workspace)
     endforeach()
 
     set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
+
+    # A host-tools-only configure is used to build and test the tooling itself.
+    # It deliberately stops before any runtime project is added, so engine
+    # dependencies (SDL, RmlUi, bgfx, etc.) are neither fetched nor configured.
+    if(TELOS_HOST_TOOLS_ONLY)
+        if(NOT TELOS_ENGINE_DEVELOPER)
+            message(FATAL_ERROR
+                "[Telos] TELOS_HOST_TOOLS_ONLY requires TELOS_ENGINE_DEVELOPER=ON.")
+        endif()
+        if(NOT HOST_TOOL_PROJECTS)
+            message(FATAL_ERROR "[Telos] No developer host-tool projects were discovered.")
+        endif()
+        foreach(PROJ IN LISTS HOST_TOOL_PROJECTS)
+            add_subdirectory("${PROJ}")
+        endforeach()
+        return()
+    endif()
 
     # Host tools are ordinary executable projects, configured before runtime
     # projects so reflection generation can depend on their targets.
