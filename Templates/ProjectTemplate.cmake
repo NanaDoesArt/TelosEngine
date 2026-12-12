@@ -40,9 +40,6 @@ foreach(MODULE ${CURRENT_PROJECT_MODULES})
     add_subdirectory("Source/${MODULE}")
 endforeach()
 
-set(UNIQUE_PROJECT_NAME "Project_${PROJECT_NAME}")
-add_custom_target(${UNIQUE_PROJECT_NAME})
-
 set(PREFIXED_MODULES "")
 foreach(MODULE ${CURRENT_PROJECT_MODULES})
     list(APPEND PREFIXED_MODULES "Module_${PARENT_PROJECT_NAME}_${MODULE}")
@@ -51,8 +48,5 @@ endforeach()
 set_property(GLOBAL PROPERTY "${PROJECT_NAME}_COMPILED_MODULES" "${PREFIXED_MODULES}")
 set_property(GLOBAL APPEND PROPERTY "ALL_COMPILED_MODULES" "${PREFIXED_MODULES}")
 
-if(PREFIXED_MODULES)
-    add_dependencies(${UNIQUE_PROJECT_NAME} ${PREFIXED_MODULES})
-endif()
-
-set_target_properties(${UNIQUE_PROJECT_NAME} PROPERTIES FOLDER "Projects")
+# The project/package target is created once by telos_package_project(). Avoid
+# a second Project_<Name> aggregate target in IDE build-target selectors.
