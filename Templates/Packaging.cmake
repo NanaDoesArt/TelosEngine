@@ -160,6 +160,7 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
 
     set_target_properties(${BAKED_TARGET} PROPERTIES
         FOLDER "Modules"
+        EXCLUDE_FROM_ALL TRUE
         POSITION_INDEPENDENT_CODE ON
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
