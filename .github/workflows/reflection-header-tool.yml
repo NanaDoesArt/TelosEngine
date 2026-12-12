@@ -96,7 +96,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/telos
-          key: ${{ runner.os }}-vs2022-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
 
       # A cache hit means CMakeCache.txt, generated Ninja files, and the
       # extracted LLVM archive are already present. Do not configure again.
