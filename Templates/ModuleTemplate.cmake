@@ -34,7 +34,6 @@ set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 set(MODULE_CORE_H   "${PUBLIC_DIR}/${MODULE_NAME}.h")
 set(MODULE_KIND "RUNTIME_MODULE")
-set(MODULE_HOST_TOOL_TARGET "")
 
 
 set(LOADING_PHASE "PostEngineInit")
@@ -58,16 +57,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 # tool. Host tools use the same discovery/configuration convention, but do not
 # participate in the engine module graph or receive generated module boilerplate.
 if(MODULE_KIND STREQUAL "HOST_TOOL")
-    if(NOT MODULE_HOST_TOOL_TARGET OR NOT TARGET "${MODULE_HOST_TOOL_TARGET}")
+    # The project folder names its host executable; source descriptors do not
+    # get to invent a second target identity.
+    if(NOT TARGET "${PARENT_PROJECT_NAME}")
         message(FATAL_ERROR
-            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must set "
-            "MODULE_HOST_TOOL_TARGET to a target created by its Build.cmake.")
+            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must define "
+            "the project-named executable target '${PARENT_PROJECT_NAME}'.")
     endif()
-    get_target_property(HOST_TOOL_TARGET_TYPE "${MODULE_HOST_TOOL_TARGET}" TYPE)
+    get_target_property(HOST_TOOL_TARGET_TYPE "${PARENT_PROJECT_NAME}" TYPE)
     if(NOT HOST_TOOL_TARGET_TYPE STREQUAL "EXECUTABLE")
         message(FATAL_ERROR
-            "[Telos] Host-tool target '${MODULE_HOST_TOOL_TARGET}' from "
-            "'${QUALIFIED_MODULE_NAME}' must be an executable.")
+            "[Telos] Host-tool target '${PARENT_PROJECT_NAME}' must be an executable.")
     endif()
     set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" OFF)
     return()
