@@ -120,10 +120,10 @@ jobs:
       - name: Build Debug configuration independently
         if: github.event_name == 'workflow_dispatch'
         run: |
-          cmake -S . -B build/telos-debug -G Ninja
-            -DCMAKE_BUILD_TYPE=Debug
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          cmake -S . -B build/telos-debug -G Ninja `
+            -DCMAKE_BUILD_TYPE=Debug `
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache `
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
             -DTELOS_PREBUILD_FROM_SOURCE=ON
           cmake --build build/telos-debug --target Game --parallel 2
 
