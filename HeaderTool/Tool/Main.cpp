@@ -2479,32 +2479,44 @@ int main(int Argc, char** Argv)
                 DependencyTarget = Argv[++Index];
             else if (Argument == "--header" && Index + 1 < Argc)
                 Headers.emplace_back(Argv[++Index]);
-            else if (Argument == "--include-dir" && Index + 1 < Argc &&
-                     std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
+            else if (Argument == "--include-dir")
             {
-                const std::string Value = Argv[++Index];
-                if (!Value.empty())
+                // A configuration-dependent generator expression may expand to
+                // multiple include roots after COMMAND_EXPAND_LISTS.
+                while (Index + 1 < Argc &&
+                       std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
                 {
-                    CompilerArguments.emplace_back("-I");
-                    CompilerArguments.emplace_back(Value);
+                    const std::string Value = Argv[++Index];
+                    if (!Value.empty())
+                    {
+                        CompilerArguments.emplace_back("-I");
+                        CompilerArguments.emplace_back(Value);
+                    }
                 }
             }
-            else if (Argument == "--system-include-dir" && Index + 1 < Argc &&
-                     std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
+            else if (Argument == "--system-include-dir")
             {
-                const std::string Value = Argv[++Index];
-                if (!Value.empty())
+                while (Index + 1 < Argc &&
+                       std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
                 {
-                    CompilerArguments.emplace_back("-isystem");
-                    CompilerArguments.emplace_back(Value);
+                    const std::string Value = Argv[++Index];
+                    if (!Value.empty())
+                    {
+                        CompilerArguments.emplace_back("-isystem");
+                        CompilerArguments.emplace_back(Value);
+                    }
                 }
             }
-            else if (Argument == "--define" && Index + 1 < Argc &&
-                     std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
+            else if (Argument == "--define")
             {
-                const std::string Value = Argv[++Index];
-                if (!Value.empty())
-                    CompilerArguments.emplace_back("-D" + Value);
+                // Definitions use the same list expansion as include roots.
+                while (Index + 1 < Argc &&
+                       std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
+                {
+                    const std::string Value = Argv[++Index];
+                    if (!Value.empty())
+                        CompilerArguments.emplace_back("-D" + Value);
+                }
             }
             else if (Argument == "--clang-arg" && Index + 1 < Argc)
                 CompilerArguments.emplace_back(Argv[++Index]);
