@@ -26,6 +26,3 @@ set(TELOS_PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 
 # Directory containing the checked-in, platform-specific executable and runtime files.
 set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
-
-option(TELOS_PREBUILD_FROM_SOURCE
-    "Build the pre-build project from source instead of using the prebuilt executable" OFF)
