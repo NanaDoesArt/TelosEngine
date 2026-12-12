@@ -1110,9 +1110,6 @@ struct FReflectionParseState
     std::vector<std::filesystem::path> Headers;
     std::unordered_set<std::string> CandidateHeaderPaths;
     std::unordered_map<std::string, size_t> CandidateHeaderIndices;
-    // Macro name -> reflection kind (RCLASS/RSTRUCT/RINTERFACE) for direct
-    // macros and every user-defined alias resolved from the include graph.
-    std::unordered_map<std::string, std::string> AliasKinds;
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
     std::vector<FDiscoveredTypes> Results;
@@ -1167,8 +1164,9 @@ struct FReflectionParseState
 class FReflectionPPCallbacks final : public clang::PPCallbacks
 {
 public:
-    FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources)
-        : ParseState(State), Sources(Sources) {}
+    FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources,
+                           clang::Preprocessor& Preprocessor)
+        : ParseState(State), Sources(Sources), Preprocessor(Preprocessor) {}
 
     void FileChanged(clang::SourceLocation Location, FileChangeReason Reason,
                      clang::SrcMgr::CharacteristicKind, clang::FileID PrevFile) override
@@ -1272,7 +1270,7 @@ public:
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
-        UpdateReflectionAlias(MacroName, Directive ? Directive->getMacroInfo() : nullptr);
+        (void)Directive;
     }
 
     void MacroUndefined(const clang::Token& MacroName,
@@ -1281,12 +1279,6 @@ public:
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
-        if (const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo())
-        {
-            const std::string Name = Identifier->getName().str();
-            if (Name != "RCLASS" && Name != "RSTRUCT" && Name != "RINTERFACE")
-                ParseState.AliasKinds.erase(Name);
-        }
     }
 
     void MacroExpands(const clang::Token& MacroName,
@@ -1352,7 +1344,9 @@ private:
         return Name == "RCLASS" || Name == "RSTRUCT" || Name == "RINTERFACE";
     }
 
-    std::string ResolveMacroInfoKind(const clang::MacroInfo* Info) const
+    std::string ResolveMacroInfoKind(
+        const clang::MacroInfo* Info,
+        std::unordered_set<std::string>& Visited) const
     {
         if (!Info)
             return {};
@@ -1366,36 +1360,26 @@ private:
             const std::string Name = Identifier->getName().str();
             if (IsPrimitiveReflectionMacro(Name))
                 return Name;
-            if (const auto Alias = ParseState.AliasKinds.find(Name);
-                Alias != ParseState.AliasKinds.end())
-                return Alias->second;
+            if (!Visited.insert(Name).second)
+                continue;
+
+            // Resolve through Clang's current macro table, not the lexical
+            // include scanner. This also handles aliases defined before their
+            // target alias, command-line definitions, #undef, and redefines.
+            const clang::MacroDefinition Nested =
+                Preprocessor.getMacroDefinition(Identifier);
+            if (const std::string Kind =
+                    ResolveMacroInfoKind(Nested.getMacroInfo(), Visited);
+                !Kind.empty())
+                return Kind;
         }
         return {};
     }
 
     std::string ResolveActiveMacroKind(const clang::MacroDefinition& Definition) const
     {
-        // Inspect the exact MacroInfo supplied by Clang for this expansion.
-        // This rejects stale scanner entries after #undef or redefinition.
-        return ResolveMacroInfoKind(Definition.getMacroInfo());
-    }
-
-    void UpdateReflectionAlias(const clang::Token& MacroName,
-                               const clang::MacroInfo* Info)
-    {
-        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
-        if (!Identifier)
-            return;
-
-        const std::string Name = Identifier->getName().str();
-        if (IsPrimitiveReflectionMacro(Name))
-            return;
-
-        const std::string Kind = ResolveMacroInfoKind(Info);
-        if (Kind.empty())
-            ParseState.AliasKinds.erase(Name);
-        else
-            ParseState.AliasKinds[Name] = Kind;
+        std::unordered_set<std::string> Visited;
+        return ResolveMacroInfoKind(Definition.getMacroInfo(), Visited);
     }
 
     size_t ResolveCandidateIndex(clang::FileID File)
@@ -1540,7 +1524,8 @@ protected:
         clang::CompilerInstance& Compiler, llvm::StringRef) override
     {
         Compiler.getPreprocessor().addPPCallbacks(
-            std::make_unique<FReflectionPPCallbacks>(ParseState, Compiler.getSourceManager()));
+            std::make_unique<FReflectionPPCallbacks>(
+                ParseState, Compiler.getSourceManager(), Compiler.getPreprocessor()));
         return std::make_unique<FReflectionASTConsumer>(ParseState);
     }
 
@@ -1761,7 +1746,7 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
     const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments,
     std::unordered_set<std::string>& Dependencies,
-    const std::unordered_map<std::string, std::string>& AliasKinds)
+    )
 {
     if (Headers.empty())
         return {};
@@ -1770,7 +1755,6 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
     {
         FReflectionParseState State;
         State.Headers = InputHeaders;
-        State.AliasKinds = AliasKinds;
         State.CandidateClosures.resize(InputHeaders.size());
         for (size_t Index = 0; Index < InputHeaders.size(); ++Index)
         {
@@ -2090,7 +2074,6 @@ void Generate(
 
     std::vector<std::filesystem::path> CandidateHeaders;
     CandidateHeaders.reserve(Headers.size());
-    std::unordered_map<std::string, std::string> AliasKinds;
     for (const std::filesystem::path& Header : Headers)
     {
         // Reflection macros are frequently reached through an alias such as
@@ -2104,9 +2087,6 @@ void Generate(
         std::unordered_map<std::string, std::string> HeaderAliasKinds;
         const std::unordered_map<std::string, bool> Aliases =
             ResolveReflectionAliases(Definitions, HeaderAliasKinds);
-        for (const auto& Entry : HeaderAliasKinds)
-            AliasKinds.emplace(Entry.first, Entry.second);
-
         if (HasReflectionDeclarations(Header, Aliases))
             CandidateHeaders.push_back(Header);
     }
@@ -2114,7 +2094,7 @@ void Generate(
     // Parse all candidate headers in one module-level frontend invocation.
     std::unordered_set<std::string> Dependencies;
     std::vector<FDiscoveredTypes> Discovered =
-        DiscoverTypes(CandidateHeaders, ParseArguments, Dependencies, AliasKinds);
+        DiscoverTypes(CandidateHeaders, ParseArguments, Dependencies);
 
     // Explicit module headers are dependencies even when they contain no
     // reflection declarations; adding a declaration must retrigger the tool.
