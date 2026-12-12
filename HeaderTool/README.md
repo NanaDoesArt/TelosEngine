@@ -12,20 +12,18 @@ set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 ```
 
 The workspace descriptor `PreBuild.cmake` selects the project and looks for a
-prebuilt executable in `Utils/`:
+prebuilt executable in `BuildTools/`:
 
 ```
-Utils/TelosReflectionHeaderTool[.exe]
-Utils/clang-resource/include/...
+BuildTools/<system>-<processor>/TelosReflectionHeaderTool[.exe]
+BuildTools/<system>-<processor>/clang-resource/include/...
 ```
 
-When the executable and its matching `clang-resource/include` directory are
-present it is used as-is and the HeaderTool project is never configured, so
-ordinary contributors do not need an LLVM/Clang development installation.
-Platform packages are produced by the reflection workflow and published as
-downloadable CI artifacts; extract the matching package under
-`Utils/<system>-<processor>/`. Delete the package or configure with
-`-DTELOS_PREBUILD_FROM_SOURCE=ON` to build the tool from source instead.
+The HeaderTool source build writes its Release executable directly into
+`BuildTools/<system>-<processor>/`, alongside its Clang builtin headers. The
+workspace automatically uses that output on subsequent configurations. If the
+platform executable is absent, CMake builds HeaderTool from source; use
+`-DTELOS_PREBUILD_FROM_SOURCE=ON` to force that path even when an output exists.
 
 ## Source build dependency
 
@@ -52,10 +50,5 @@ generated registration translation unit.
 
 A source build receives the matching Clang resource directory from CMake. A
 prebuilt tool locates it relative to its own executable (see
-`Utils/README.md`), so the distributed tool is self-contained.
+`BuildTools/README.md`), so the distributed tool is self-contained.
 
-
-CI packages the prebuilt HeaderTool for Windows x64 and Linux x86-64, including
-Clang resource headers and the non-system runtime libraries needed to run the
-tool. These archives are validated by configuring a clean workspace that uses
-the packaged executable rather than compiling HeaderTool from source.

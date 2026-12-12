@@ -264,7 +264,7 @@ function(telos_orchestrate_workspace)
     # project that declares PREBUILD_STEP is selected.
     set(TELOS_PREBUILD_PROJECT "")
     set(TELOS_PREBUILD_EXECUTABLE "")
-    set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/Utils")
+    set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
     option(TELOS_PREBUILD_FROM_SOURCE
         "Build the pre-build project from source instead of using the prebuilt executable" OFF)
     if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
