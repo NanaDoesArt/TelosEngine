@@ -219,7 +219,7 @@ function(telos_generate_reflection_sources)
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
         add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
-        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Modules")
+        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Modules" EXCLUDE_FROM_ALL TRUE)
         add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
     endforeach()
 
@@ -227,7 +227,7 @@ function(telos_generate_reflection_sources)
     # This is an aggregate target only: it has no commands of its own, and its
     # per-module dependencies remain output/stamp based and incremental.
     add_custom_target(TelosReflectionPrebuild)
-    set_target_properties(TelosReflectionPrebuild PROPERTIES FOLDER "BuildTools")
+    set_target_properties(TelosReflectionPrebuild PROPERTIES FOLDER "BuildTools" EXCLUDE_FROM_ALL TRUE)
     foreach(ModuleTarget IN LISTS Modules)
         get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
         if(ReflectionTarget)
