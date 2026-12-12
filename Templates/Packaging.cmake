@@ -18,7 +18,7 @@ function(telos_stage_project_config PROJ OUT_DIR)
             COMMENT "Staging ${PROJ}/Config next to its build output..."
             VERBATIM
     )
-    set_target_properties(${CONFIG_STAGE_TARGET} PROPERTIES FOLDER "${PROJ}/Packaging")
+    set_target_properties(${CONFIG_STAGE_TARGET} PROPERTIES FOLDER "Packaging")
     add_dependencies(${PROJ} ${CONFIG_STAGE_TARGET})
 endfunction()
 
@@ -46,7 +46,7 @@ function(telos_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
                 COMMENT "Staging dependency-complete runtime closure for ${PROJ}..."
                 VERBATIM
         )
-        set_target_properties(${RUNTIME_STAGE_TARGET} PROPERTIES FOLDER "${PROJ}/Packaging")
+        set_target_properties(${RUNTIME_STAGE_TARGET} PROPERTIES FOLDER "Packaging")
         add_dependencies(${PROJ} ${RUNTIME_STAGE_TARGET})
     endif()
 endfunction()
@@ -161,7 +161,7 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
     endif()
 
     set_target_properties(${BAKED_TARGET} PROPERTIES
-        FOLDER "${PROJ}/Modules"
+        FOLDER "Modules"
         EXCLUDE_FROM_ALL TRUE
         POSITION_INDEPENDENT_CODE ON
         CXX_VISIBILITY_PRESET hidden
