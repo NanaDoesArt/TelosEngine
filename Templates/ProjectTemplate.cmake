@@ -1,6 +1,19 @@
 ﻿get_filename_component(DIR_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
 project(${DIR_NAME} LANGUAGES CXX)
 
+# Target.cmake is the project descriptor. The workspace also reads it during
+# discovery; reading it again here keeps the generated file usable on its own.
+set(PREBUILD_STEP OFF)
+set(PREBUILD_EXECUTABLE "")
+include("${CMAKE_CURRENT_SOURCE_DIR}/Target.cmake")
+
+# Pre-build projects are configured before the runtime projects and are never
+# packaged. They provide host tools (for example the reflection header tool).
+if(PREBUILD_STEP)
+    include("${CMAKE_SOURCE_DIR}/Templates/PreBuildTemplate.cmake")
+    return()
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
     set(CMAKE_FOLDER "ThirdParty")
     include("${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")

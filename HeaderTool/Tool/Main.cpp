@@ -1,6 +1,8 @@
 #include <clang/AST/ASTContext.h>
+#include <clang/Basic/Version.h>
 #include <clang/Frontend/ASTUnit.h>
 #include <clang/Frontend/CompilerInstance.h>
+#include <clang/Frontend/CompilerInvocation.h>
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/Lex/Preprocessor.h>
@@ -10,9 +12,11 @@
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Tooling/Tooling.h>
+#include <llvm/Support/FileSystem.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -47,6 +51,470 @@ std::string ReadFile(const std::filesystem::path& Path)
     std::ostringstream Buffer;
     Buffer << Input.rdbuf();
     return Buffer.str();
+}
+
+// Comments are whitespace to the preprocessor, so they may legally appear
+// between a reflection macro and the declaration it annotates:
+//
+//     RCLASS() /* keep the declaration aligned with the comment above */
+//     class FThing : public RObject { GENERATED() };
+//
+// The declaration scanner must skip them exactly like spaces and newlines.
+bool IsTriviaOnly(const llvm::StringRef& Buffer, unsigned Begin, unsigned End)
+{
+    if (Begin > End || End > Buffer.size())
+        return false;
+
+    while (Begin < End)
+    {
+        const char Character = Buffer[Begin];
+        if (std::isspace(static_cast<unsigned char>(Character)))
+        {
+            ++Begin;
+            continue;
+        }
+
+        if (Character != '/' || Begin + 1 >= End)
+            return false;
+
+        if (Buffer[Begin + 1] == '/')
+        {
+            const size_t Newline = Buffer.find('\n', Begin + 2);
+            if (Newline == llvm::StringRef::npos || Newline >= End)
+                return true;
+            Begin = static_cast<unsigned>(Newline + 1);
+            continue;
+        }
+
+        if (Buffer[Begin + 1] == '*')
+        {
+            const size_t CommentEnd = Buffer.find("*/", Begin + 2);
+            if (CommentEnd == llvm::StringRef::npos || CommentEnd + 2 > End)
+                return false;
+            Begin = static_cast<unsigned>(CommentEnd + 2);
+            continue;
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+// Translation phase 2 removes every backslash-newline pair before the
+// preprocessor forms tokens. Every source scan below operates on this logical
+// form so a macro invocation split across physical lines is still complete.
+std::string NormalizeLineSplices(const std::string& PhysicalContent)
+{
+    std::string Content;
+    Content.reserve(PhysicalContent.size());
+    for (size_t Index = 0; Index < PhysicalContent.size(); ++Index)
+    {
+        if (PhysicalContent[Index] == '\\' && Index + 1 < PhysicalContent.size() &&
+            PhysicalContent[Index + 1] == '\n')
+        {
+            ++Index;
+            continue;
+        }
+        if (PhysicalContent[Index] == '\\' && Index + 2 < PhysicalContent.size() &&
+            PhysicalContent[Index + 1] == '\r' &&
+            PhysicalContent[Index + 2] == '\n')
+        {
+            Index += 2;
+            continue;
+        }
+        Content.push_back(PhysicalContent[Index]);
+    }
+    return Content;
+}
+
+// Replaces comments with spaces while preserving line breaks. The reflection
+// alias scanner only needs directive text, and losing comments prevents an
+// example such as "// #define MY_CLASS RCLASS" from becoming a false alias.
+std::string StripComments(const std::string& Input)
+{
+    enum class EState { Code, LineComment, BlockComment, String, Character };
+    EState State = EState::Code;
+
+    std::string Result;
+    Result.reserve(Input.size());
+    for (size_t Index = 0; Index < Input.size(); ++Index)
+    {
+        const char Character = Input[Index];
+        switch (State)
+        {
+        case EState::BlockComment:
+            if (Character == '*' && Index + 1 < Input.size() &&
+                Input[Index + 1] == '/')
+            {
+                Result += "  ";
+                ++Index;
+                State = EState::Code;
+            }
+            else
+            {
+                Result.push_back(Character == '\n' ? '\n' : ' ');
+            }
+            break;
+
+        case EState::LineComment:
+            if (Character == '\n')
+            {
+                Result.push_back('\n');
+                State = EState::Code;
+            }
+            else
+            {
+                Result.push_back(' ');
+            }
+            break;
+
+        case EState::String:
+        case EState::Character:
+            Result.push_back(Character);
+            if (Character == '\\' && Index + 1 < Input.size())
+                Result.push_back(Input[++Index]);
+            else if ((State == EState::String && Character == '"') ||
+                     (State == EState::Character && Character == '\''))
+                State = EState::Code;
+            break;
+
+        case EState::Code:
+            if (Character == '/' && Index + 1 < Input.size() &&
+                Input[Index + 1] == '/')
+            {
+                Result += "  ";
+                ++Index;
+                State = EState::LineComment;
+            }
+            else if (Character == '/' && Index + 1 < Input.size() &&
+                     Input[Index + 1] == '*')
+            {
+                Result += "  ";
+                ++Index;
+                State = EState::BlockComment;
+            }
+            else
+            {
+                Result.push_back(Character);
+                if (Character == '"')
+                    State = EState::String;
+                else if (Character == '\'')
+                    State = EState::Character;
+            }
+            break;
+        }
+    }
+    return Result;
+}
+
+struct FReflectionMacroDefinition
+{
+    std::string Name;
+    std::string Replacement;
+    // A function-like alias is only a candidate when followed by '(';
+    // object-like aliases (such as the class annotation attribute) may be
+    // used directly before a declaration.
+    bool bFunctionLike = false;
+};
+
+struct FHeaderInclude
+{
+    std::string Name;
+    bool bAngled = false;
+};
+
+struct FScannedHeader
+{
+    std::vector<FReflectionMacroDefinition> Definitions;
+    std::vector<FHeaderInclude> Includes;
+};
+
+bool IsIdentifierStart(char Character)
+{
+    return std::isalpha(static_cast<unsigned char>(Character)) || Character == '_';
+}
+
+bool IsIdentifierContinue(char Character)
+{
+    return IsIdentifierStart(Character) ||
+           std::isdigit(static_cast<unsigned char>(Character));
+}
+
+FScannedHeader ScanDirectives(const std::string& PhysicalContent)
+{
+    FScannedHeader Result;
+    const std::string Content = StripComments(NormalizeLineSplices(PhysicalContent));
+
+    size_t Offset = 0;
+    while (Offset < Content.size())
+    {
+        const size_t LineEnd = Content.find('\n', Offset);
+        llvm::StringRef Line(Content.data() + Offset,
+                             (LineEnd == std::string::npos ? Content.size() : LineEnd) - Offset);
+        Offset = LineEnd == std::string::npos ? Content.size() : LineEnd + 1;
+
+        Line = Line.ltrim();
+        if (!Line.consume_front("#"))
+            continue;
+
+        Line = Line.ltrim();
+        const size_t KeywordEnd = Line.find_first_of(" \t");
+        const llvm::StringRef Keyword = Line.take_front(KeywordEnd);
+        Line = KeywordEnd == llvm::StringRef::npos ? llvm::StringRef() : Line.drop_front(KeywordEnd).ltrim();
+
+        if (Keyword == "define")
+        {
+            size_t NameEnd = 0;
+            while (NameEnd < Line.size() && IsIdentifierContinue(Line[NameEnd]))
+                ++NameEnd;
+            if (NameEnd == 0 || !IsIdentifierStart(Line[0]))
+                continue;
+
+            Result.Definitions.push_back({
+                Line.take_front(NameEnd).str(),
+                Line.drop_front(NameEnd).trim().str(),
+                NameEnd < Line.size() && Line[NameEnd] == '('});
+        }
+        else if (Keyword == "include")
+        {
+            if (Line.size() < 2)
+                continue;
+
+            if (Line.front() == '"' || Line.front() == '<')
+            {
+                const char Close = Line.front() == '"' ? '"' : '>';
+                const size_t ClosePosition = Line.find(Close, 1);
+                if (ClosePosition != llvm::StringRef::npos)
+                {
+                    Result.Includes.push_back({
+                        Line.slice(1, ClosePosition).str(),
+                        Line.front() == '<'});
+                }
+            }
+        }
+    }
+
+    return Result;
+}
+
+std::string FindAliasKind(
+    const std::string& Replacement,
+    const std::unordered_map<std::string, std::string>& Kinds)
+{
+    size_t Offset = 0;
+    while (Offset < Replacement.size())
+    {
+        if (Replacement[Offset] == '"' || Replacement[Offset] == '\'')
+        {
+            const char Quote = Replacement[Offset++];
+            while (Offset < Replacement.size())
+            {
+                if (Replacement[Offset] == '\\')
+                {
+                    Offset += std::min<size_t>(2, Replacement.size() - Offset);
+                    continue;
+                }
+                if (Replacement[Offset++] == Quote)
+                    break;
+            }
+            continue;
+        }
+
+        if (!IsIdentifierStart(Replacement[Offset]))
+        {
+            ++Offset;
+            continue;
+        }
+
+        const size_t Start = Offset++;
+        while (Offset < Replacement.size() && IsIdentifierContinue(Replacement[Offset]))
+            ++Offset;
+
+        const auto Found = Kinds.find(Replacement.substr(Start, Offset - Start));
+        if (Found != Kinds.end())
+            return Found->second;
+    }
+    return {};
+}
+
+bool ReplacementMentionsAny(
+    const std::string& Replacement,
+    const std::unordered_set<std::string>& Names)
+{
+    size_t Offset = 0;
+    while (Offset < Replacement.size())
+    {
+        if (Replacement[Offset] == '"' || Replacement[Offset] == '\'')
+        {
+            const char Quote = Replacement[Offset++];
+            while (Offset < Replacement.size())
+            {
+                if (Replacement[Offset] == '\\')
+                {
+                    Offset += std::min<size_t>(2, Replacement.size() - Offset);
+                    continue;
+                }
+                if (Replacement[Offset++] == Quote)
+                    break;
+            }
+            continue;
+        }
+
+        if (!IsIdentifierStart(Replacement[Offset]))
+        {
+            ++Offset;
+            continue;
+        }
+
+        const size_t Start = Offset++;
+        while (Offset < Replacement.size() && IsIdentifierContinue(Replacement[Offset]))
+            ++Offset;
+
+        if (Names.count(Replacement.substr(Start, Offset - Start)) != 0)
+            return true;
+    }
+    return false;
+}
+
+std::unordered_map<std::string, bool> ResolveReflectionAliases(
+    const std::vector<FReflectionMacroDefinition>& Definitions,
+    std::unordered_map<std::string, std::string>& Kinds)
+{
+    // Maps every macro name that can produce a reflection declaration to
+    // whether it must be followed by '(' at its use site.
+    std::unordered_map<std::string, bool> Aliases = {
+        {"RCLASS", true},
+        {"RSTRUCT", true},
+        {"RINTERFACE", true},
+        {"RCLASS_LEGACY", true},
+        {"RINTERFACE_LEGACY", true},
+        {"TELOS_REFLECTION_CLASS_ANNOTATION", false}};
+
+    // Only the three declaration macros associate a following record directly.
+    // Legacy and annotation macros are discovered through their vars/attrs, so
+    // aliasing them must not manufacture a type-macro expansion at the use site.
+    Kinds = {
+        {"RCLASS", "RCLASS"},
+        {"RSTRUCT", "RSTRUCT"},
+        {"RINTERFACE", "RINTERFACE"}};
+
+    std::unordered_set<std::string> AliasNames;
+    for (const auto& Alias : Aliases)
+        AliasNames.insert(Alias.first);
+
+    bool Changed = true;
+    while (Changed)
+    {
+        Changed = false;
+        for (const FReflectionMacroDefinition& Definition : Definitions)
+        {
+            if (AliasNames.count(Definition.Name) != 0)
+                continue;
+
+            const std::string Kind = FindAliasKind(Definition.Replacement, Kinds);
+            if (Kind.empty() &&
+                !ReplacementMentionsAny(Definition.Replacement, AliasNames))
+                continue;
+
+            AliasNames.insert(Definition.Name);
+            Aliases.emplace(Definition.Name, Definition.bFunctionLike);
+            if (!Kind.empty())
+                Kinds.emplace(Definition.Name, Kind);
+            Changed = true;
+        }
+    }
+    return Aliases;
+}
+
+std::vector<std::filesystem::path> GetIncludeDirectories(
+    const std::vector<std::string>& CompilerArguments)
+{
+    std::vector<std::filesystem::path> Directories;
+    for (size_t Index = 0; Index < CompilerArguments.size(); ++Index)
+    {
+        const std::string& Argument = CompilerArguments[Index];
+        if (Argument == "-I" && Index + 1 < CompilerArguments.size())
+        {
+            Directories.emplace_back(CompilerArguments[++Index]);
+        }
+        else if (Argument.size() > 2 && Argument.rfind("-I", 0) == 0)
+        {
+            Directories.emplace_back(Argument.substr(2));
+        }
+    }
+    return Directories;
+}
+
+std::optional<std::filesystem::path> ResolveIncludedHeader(
+    const std::filesystem::path& IncludingHeader,
+    const FHeaderInclude& Include,
+    const std::vector<std::filesystem::path>& IncludeDirectories)
+{
+    const auto TryPath = [](const std::filesystem::path& Candidate)
+        -> std::optional<std::filesystem::path>
+    {
+        std::error_code Error;
+        if (!std::filesystem::is_regular_file(Candidate, Error))
+            return std::nullopt;
+
+        const std::filesystem::path Canonical =
+            std::filesystem::weakly_canonical(Candidate, Error);
+        if (Error)
+            return std::nullopt;
+        return Canonical;
+    };
+
+    if (!Include.bAngled)
+    {
+        if (auto Found = TryPath(IncludingHeader.parent_path() / Include.Name))
+            return Found;
+    }
+
+    for (const std::filesystem::path& Directory : IncludeDirectories)
+    {
+        if (auto Found = TryPath(Directory / Include.Name))
+            return Found;
+    }
+    return std::nullopt;
+}
+
+void CollectReflectionMacroDefinitions(
+    const std::filesystem::path& Header,
+    const std::vector<std::filesystem::path>& IncludeDirectories,
+    std::unordered_map<std::string, FScannedHeader>& ScannedHeaders,
+    std::unordered_set<std::string>& VisitedHeaders,
+    std::vector<FReflectionMacroDefinition>& Definitions)
+{
+    std::error_code Error;
+    const std::filesystem::path Canonical =
+        std::filesystem::weakly_canonical(Header, Error);
+    if (Error || !VisitedHeaders.insert(Canonical.generic_string()).second)
+        return;
+
+    auto Scanned = ScannedHeaders.find(Canonical.generic_string());
+    if (Scanned == ScannedHeaders.end())
+    {
+        std::ifstream Input(Canonical, std::ios::binary);
+        if (!Input)
+            return;
+        std::ostringstream Buffer;
+        Buffer << Input.rdbuf();
+        Scanned = ScannedHeaders.emplace(
+            Canonical.generic_string(), ScanDirectives(Buffer.str())).first;
+    }
+
+    Definitions.insert(Definitions.end(),
+                       Scanned->second.Definitions.begin(),
+                       Scanned->second.Definitions.end());
+
+    for (const FHeaderInclude& Include : Scanned->second.Includes)
+    {
+        const auto Included = ResolveIncludedHeader(Canonical, Include, IncludeDirectories);
+        if (Included)
+            CollectReflectionMacroDefinitions(
+                *Included, IncludeDirectories, ScannedHeaders, VisitedHeaders, Definitions);
+    }
 }
 
 struct FGeneratedBodyExpansion { clang::SourceLocation Location; };
@@ -104,6 +572,12 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         FDiscoveredTypes& HeaderTypes = Results[HeaderIndex];
 
         const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+        bool Invalid = false;
+        const llvm::StringRef Buffer =
+            Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+        if (Invalid)
+            return true;
+
         for (const FTypeMacroExpansion& Expansion : TypeMacros)
         {
             const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
@@ -118,22 +592,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             if (BeginOffset >= RecordOffset || EndOffset > RecordOffset)
                 continue;
 
-            bool Invalid = false;
-            const llvm::StringRef Buffer =
-                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
-            if (Invalid || EndOffset > Buffer.size() || RecordOffset > Buffer.size())
-                continue;
-
-            bool WhitespaceOnly = true;
-            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
-            {
-                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
-                {
-                    WhitespaceOnly = false;
-                    break;
-                }
-            }
-            if (!WhitespaceOnly)
+            if (!IsTriviaOnly(Buffer, EndOffset, RecordOffset))
                 continue;
 
             const std::string Name = Record->getQualifiedNameAsString();
@@ -179,6 +638,8 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         const bool IsStruct = std::find(HeaderTypes.Structs.begin(), HeaderTypes.Structs.end(), RecordName) != HeaderTypes.Structs.end();
         if (IsClass || IsInterface || IsStruct)
         {
+            ValidateReflectedDeclaration(Record);
+
             const clang::SourceRange Braces = Record->getBraceRange();
             const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
             const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
@@ -292,8 +753,23 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         if (!IsReflectedOwner(Owner, HeaderTypes))
             return true;
 
+        const std::string OwnerName = Owner->getQualifiedNameAsString();
+        const std::string MemberName = Field->getNameAsString();
+        if (Field->isBitField())
+            throw std::runtime_error(
+                "Reflected member '" + OwnerName + "::" + MemberName +
+                "' is a bit-field; reflection cannot take a pointer to a bit-field.");
+        if (Field->getType()->isReferenceType())
+            throw std::runtime_error(
+                "Reflected member '" + OwnerName + "::" + MemberName +
+                "' is a reference; reflection cannot form a pointer to a reference member.");
+        if (Field->getType().isVolatileQualified())
+            throw std::runtime_error(
+                "Reflected member '" + OwnerName + "::" + MemberName +
+                "' is volatile-qualified, which the reflection descriptor does not support.");
+
         const bool IsClass = std::find(HeaderTypes.Classes.begin(), HeaderTypes.Classes.end(),
-            Owner->getQualifiedNameAsString()) != HeaderTypes.Classes.end();
+            OwnerName) != HeaderTypes.Classes.end();
         const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
         if (!IsClass && IsNonPublicMember(Field->getAccess(), Owner) && !UsesGeneratedAccess)
             throw std::runtime_error(
@@ -329,6 +805,17 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         if (Method->isStatic() || llvm::isa<clang::CXXConstructorDecl>(Method) ||
             llvm::isa<clang::CXXDestructorDecl>(Method) || Method->getDescribedFunctionTemplate())
             throw std::runtime_error("RFUNCTION() requires a non-static, non-template member function.");
+
+        const std::string OwnerName = Owner->getQualifiedNameAsString();
+        if (Method->isVariadic())
+            throw std::runtime_error(
+                "Reflected function '" + OwnerName + "::" + Method->getNameAsString() +
+                "' is variadic; reflection requires a fixed parameter list.");
+        if (Method->getRefQualifier() != clang::RQ_None)
+            throw std::runtime_error(
+                "Reflected function '" + OwnerName + "::" + Method->getNameAsString() +
+                "' is ref-qualified; reflection requires an unqualified member function.");
+
         unsigned Overloads = 0;
         for (const clang::NamedDecl* Candidate : Owner->lookup(Method->getDeclName()))
             if (llvm::isa<clang::CXXMethodDecl>(Candidate)) ++Overloads;
@@ -500,6 +987,34 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                    HeaderTypes.Structs.end();
     }
 
+    // Reflection generates a namespace-qualified name and takes template
+    // arguments in generated code. Declarations that cannot be named that way
+    // must be rejected here, with the offending declaration, instead of
+    // producing a registration source that only fails during compilation.
+    void ValidateReflectedDeclaration(const clang::CXXRecordDecl* Record) const
+    {
+        const std::string Name = Record->getQualifiedNameAsString();
+        const std::string Display = Name.empty() ? "<anonymous>" : Name;
+
+        if (Record->isLocalClass())
+            throw std::runtime_error(
+                "Reflected type '" + Display + "' is declared inside a function; "
+                "reflection requires namespace or class scope.");
+
+        if (Record->isInAnonymousNamespace())
+            throw std::runtime_error(
+                "Reflected type '" + Display + "' is declared in an anonymous namespace; "
+                "reflection requires a name that generated translation units can refer to.");
+
+        if (Record->getDescribedClassTemplate() || Record->isTemplated() ||
+            Record->getTemplateDepth() > 0 ||
+            Record->getTemplateSpecializationKind() != clang::TSK_Undeclared)
+            throw std::runtime_error(
+                "Reflected type '" + Display + "' is a template or template "
+                "specialization; reflection requires a concrete, non-template "
+                "class or struct.");
+    }
+
     bool IsClassRecord(const clang::CXXRecordDecl* Record) const
     {
         const clang::SourceLocation RecordLocation =
@@ -507,6 +1022,11 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         if (RecordLocation.isInvalid())
             return false;
         const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+        bool Invalid = false;
+        const llvm::StringRef Buffer =
+            Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+        if (Invalid)
+            return false;
 
         for (const FTypeMacroExpansion& Expansion : TypeMacros)
         {
@@ -523,22 +1043,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             if (EndOffset > RecordOffset)
                 continue;
 
-            bool Invalid = false;
-            const llvm::StringRef Buffer =
-                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
-            if (Invalid || RecordOffset > Buffer.size())
-                continue;
-
-            bool WhitespaceOnly = true;
-            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
-            {
-                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
-                {
-                    WhitespaceOnly = false;
-                    break;
-                }
-            }
-            if (WhitespaceOnly)
+            if (IsTriviaOnly(Buffer, EndOffset, RecordOffset))
                 return true;
         }
         return false;
@@ -551,6 +1056,11 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         if (RecordLocation.isInvalid())
             return false;
         const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+        bool Invalid = false;
+        const llvm::StringRef Buffer =
+            Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+        if (Invalid)
+            return false;
 
         for (const FTypeMacroExpansion& Expansion : TypeMacros)
         {
@@ -567,22 +1077,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             if (EndOffset > RecordOffset)
                 continue;
 
-            bool Invalid = false;
-            const llvm::StringRef Buffer =
-                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
-            if (Invalid || RecordOffset > Buffer.size())
-                continue;
-
-            bool WhitespaceOnly = true;
-            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
-            {
-                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
-                {
-                    WhitespaceOnly = false;
-                    break;
-                }
-            }
-            if (WhitespaceOnly)
+            if (IsTriviaOnly(Buffer, EndOffset, RecordOffset))
                 return true;
         }
         return false;
@@ -597,15 +1092,76 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     std::vector<FDiscoveredTypes> Results;
 };
 
+struct FMacroMutationRecord
+{
+    size_t Ordinal = 0;
+    unsigned FileKey = 0;
+    std::vector<size_t> ActiveCandidates;
+};
+
+struct FMacroUseRecord
+{
+    size_t Candidate = 0;
+    size_t LastOrdinal = 0;
+};
+
 struct FReflectionParseState
 {
     std::vector<std::filesystem::path> Headers;
     std::unordered_set<std::string> CandidateHeaderPaths;
+    std::unordered_map<std::string, size_t> CandidateHeaderIndices;
+    // Macro name -> reflection kind (RCLASS/RSTRUCT/RINTERFACE) for direct
+    // macros and every user-defined alias resolved from the include graph.
+    std::unordered_map<std::string, std::string> AliasKinds;
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
     std::vector<FDiscoveredTypes> Results;
+
+    // Every file the preprocessor opened, for the generated depfile.
+    std::unordered_set<std::string> Dependencies;
+
+    // Batched parsing is only valid while each candidate sees the same
+    // preprocessor environment it would see alone. Track where macro
+    // mutations happen and which candidate include trees observe them.
+    std::vector<std::unordered_set<unsigned>> CandidateClosures;
+    std::unordered_map<std::string, std::vector<FMacroMutationRecord>> MacroMutations;
+    std::unordered_map<std::string, std::vector<FMacroUseRecord>> MacroUses;
+    size_t MacroEventOrdinal = 0;
+
     bool RequiresIsolatedParsing = false;
     bool Parsed = false;
+
+    void DetectMacroLeaks()
+    {
+        for (const auto& Entry : MacroMutations)
+        {
+            const auto Uses = MacroUses.find(Entry.first);
+            if (Uses == MacroUses.end())
+                continue;
+
+            for (const FMacroMutationRecord& Mutation : Entry.second)
+            {
+                for (const FMacroUseRecord& Use : Uses->second)
+                {
+                    // A use before the mutation cannot observe it. A use by a
+                    // candidate that contains the mutating file would see the
+                    // same mutation in its own isolated parse.
+                    if (Use.LastOrdinal <= Mutation.Ordinal)
+                        continue;
+                    if (std::find(Mutation.ActiveCandidates.begin(),
+                                  Mutation.ActiveCandidates.end(),
+                                  Use.Candidate) != Mutation.ActiveCandidates.end())
+                        continue;
+                    if (Use.Candidate < CandidateClosures.size() &&
+                        CandidateClosures[Use.Candidate].count(Mutation.FileKey) != 0)
+                        continue;
+
+                    RequiresIsolatedParsing = true;
+                    return;
+                }
+            }
+        }
+    }
 };
 
 class FReflectionPPCallbacks final : public clang::PPCallbacks
@@ -614,10 +1170,73 @@ public:
     FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources)
         : ParseState(State), Sources(Sources) {}
 
+    void FileChanged(clang::SourceLocation Location, FileChangeReason Reason,
+                     clang::SrcMgr::CharacteristicKind, clang::FileID PrevFile) override
+    {
+        if (Reason == EnterFile)
+        {
+            const clang::FileID File = Sources.getFileID(Location);
+            const size_t Candidate = File.isInvalid()
+                ? ParseState.Headers.size()
+                : ResolveCandidateIndex(File);
+
+            if (!File.isInvalid())
+            {
+                RecordDependency(Location, File);
+
+                const unsigned FileKey = File.getHashValue();
+                if (Candidate != ParseState.Headers.size())
+                    ParseState.CandidateClosures[Candidate].insert(FileKey);
+                for (const size_t Active : ActiveCandidates)
+                    ParseState.CandidateClosures[Active].insert(FileKey);
+            }
+
+            EnteredCandidates.push_back(Candidate);
+            if (Candidate != ParseState.Headers.size())
+                ActiveCandidates.push_back(Candidate);
+            return;
+        }
+
+        if (Reason == ExitFile && !EnteredCandidates.empty())
+        {
+            const size_t Candidate = EnteredCandidates.back();
+            EnteredCandidates.pop_back();
+            if (Candidate != ParseState.Headers.size())
+                ActiveCandidates.pop_back();
+        }
+        (void)PrevFile;
+    }
+
+    void InclusionDirective(clang::SourceLocation, const clang::Token&,
+                            llvm::StringRef, bool, clang::CharSourceRange,
+                            clang::OptionalFileEntryRef File,
+                            llvm::StringRef, llvm::StringRef,
+                            const clang::Module*, bool,
+                            clang::SrcMgr::CharacteristicKind) override
+    {
+        // InclusionDirective also fires when a header is skipped by an include
+        // guard or #pragma once. Recording the resolved file here means a
+        // candidate is credited with its full lexical include closure even
+        // when the preprocessor does not actually enter the file again. This
+        // is what distinguishes "both candidates include the shared header"
+        // (safe to batch) from "only one candidate does" (must isolate).
+        if (!File)
+            return;
+
+        const clang::FileID Target = Sources.translateFile(*File);
+        if (Target.isInvalid())
+            return;
+
+        const unsigned FileKey = Target.getHashValue();
+        for (const size_t Active : ActiveCandidates)
+            ParseState.CandidateClosures[Active].insert(FileKey);
+    }
+
     void MacroDefined(const clang::Token& MacroName,
                       const clang::MacroDirective*) override
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
+        RecordMacroMutation(MacroName);
     }
 
     void MacroUndefined(const clang::Token& MacroName,
@@ -625,6 +1244,7 @@ public:
                         const clang::MacroDirective*) override
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
+        RecordMacroMutation(MacroName);
     }
 
     void MacroExpands(const clang::Token& MacroName,
@@ -632,36 +1252,168 @@ public:
                       clang::SourceRange Range,
                       const clang::MacroArgs*) override
     {
+        RecordMacroUse(MacroName);
+
         const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
-        if (Identifier &&
-            (Identifier->getName() == "RCLASS" ||
-             Identifier->getName() == "RSTRUCT" ||
-             Identifier->getName() == "RINTERFACE"))
+        if (!Identifier)
+            return;
+
+        const std::string Name = Identifier->getName().str();
+        if (const auto Alias = ParseState.AliasKinds.find(Name);
+            Alias != ParseState.AliasKinds.end())
+        {
+            // Type macro expansions are keyed by the alias invocation location
+            // rather than an inner expansion inside the alias definition, so a
+            // user-defined alias associates with the declaration exactly like
+            // the underlying RCLASS/RSTRUCT/RINTERFACE macro would.
             ParseState.TypeMacros.push_back({
-                Identifier->getName().str(), MacroName.getLocation(), Range.getEnd()});
-        else if (Identifier && Identifier->getName() == "GENERATED")
+                Alias->second, MacroName.getLocation(), Range.getEnd()});
+        }
+        else if (Name == "GENERATED")
             ParseState.GeneratedBodies.push_back({MacroName.getLocation()});
     }
 
+    void Defined(const clang::Token& MacroName, const clang::MacroDefinition&,
+                 clang::SourceRange) override
+    {
+        RecordMacroUse(MacroName);
+    }
+
+    void Ifdef(clang::SourceLocation, const clang::Token& MacroName,
+               const clang::MacroDefinition&) override
+    {
+        RecordMacroUse(MacroName);
+    }
+
+    void Ifndef(clang::SourceLocation, const clang::Token& MacroName,
+                const clang::MacroDefinition&) override
+    {
+        RecordMacroUse(MacroName);
+    }
+
+    void Elifdef(clang::SourceLocation, const clang::Token& MacroName,
+                 const clang::MacroDefinition&) override
+    {
+        RecordMacroUse(MacroName);
+    }
+
+    void Elifndef(clang::SourceLocation, const clang::Token& MacroName,
+                  const clang::MacroDefinition&) override
+    {
+        RecordMacroUse(MacroName);
+    }
+
 private:
+    size_t ResolveCandidateIndex(clang::FileID File)
+    {
+        const unsigned FileKey = File.getHashValue();
+        if (const auto Cached = FileCandidateIndices.find(FileKey);
+            Cached != FileCandidateIndices.end())
+            return Cached->second;
+
+        size_t Candidate = ParseState.Headers.size();
+        const clang::SourceLocation Start = Sources.getLocForStartOfFile(File);
+        const llvm::StringRef Filename = Sources.getFilename(Start);
+        if (!Filename.empty())
+        {
+            std::error_code Error;
+            const std::filesystem::path Canonical =
+                std::filesystem::weakly_canonical(Filename.str(), Error);
+            if (!Error)
+            {
+                const auto Found = ParseState.CandidateHeaderIndices.find(
+                    Canonical.generic_string());
+                if (Found != ParseState.CandidateHeaderIndices.end())
+                    Candidate = Found->second;
+            }
+        }
+
+        FileCandidateIndices.emplace(FileKey, Candidate);
+        return Candidate;
+    }
+
+    void RecordDependency(clang::SourceLocation Location, clang::FileID File)
+    {
+        const unsigned FileKey = File.getHashValue();
+        if (!RecordedDependencyFiles.insert(FileKey).second)
+            return;
+
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        if (Filename.empty() || Filename.starts_with("<"))
+            return;
+
+        std::error_code Error;
+        const std::filesystem::path Canonical =
+            std::filesystem::weakly_canonical(Filename.str(), Error);
+        if (!Error)
+            ParseState.Dependencies.insert(Canonical.generic_string());
+    }
+
     void MarkCandidateHeaderMacroMutation(clang::SourceLocation Location)
     {
         Location = Sources.getSpellingLoc(Location);
         if (Location.isInvalid())
             return;
 
-        const llvm::StringRef Filename = Sources.getFilename(Location);
-        if (Filename.empty())
+        const clang::FileID File = Sources.getFileID(Location);
+        if (File.isInvalid())
             return;
 
-        const std::string CanonicalPath =
-            std::filesystem::weakly_canonical(Filename.str()).generic_string();
-        if (ParseState.CandidateHeaderPaths.count(CanonicalPath) != 0)
+        if (ResolveCandidateIndex(File) != ParseState.Headers.size())
             ParseState.RequiresIsolatedParsing = true;
+    }
+
+    void RecordMacroMutation(const clang::Token& MacroName)
+    {
+        if (ActiveCandidates.empty())
+            return;
+
+        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
+        const clang::SourceLocation Location = Sources.getSpellingLoc(MacroName.getLocation());
+        if (!Identifier || Location.isInvalid())
+            return;
+
+        const clang::FileID File = Sources.getFileID(Location);
+        if (File.isInvalid())
+            return;
+
+        ParseState.MacroMutations[Identifier->getName().str()].push_back({
+            ++ParseState.MacroEventOrdinal, File.getHashValue(), ActiveCandidates});
+    }
+
+    void RecordMacroUse(const clang::Token& MacroName)
+    {
+        if (ActiveCandidates.empty())
+            return;
+
+        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
+        if (!Identifier)
+            return;
+
+        const size_t Ordinal = ++ParseState.MacroEventOrdinal;
+        std::vector<FMacroUseRecord>& Uses =
+            ParseState.MacroUses[Identifier->getName().str()];
+        for (const size_t Candidate : ActiveCandidates)
+        {
+            const auto Existing = std::find_if(
+                Uses.begin(), Uses.end(),
+                [Candidate](const FMacroUseRecord& Use)
+                {
+                    return Use.Candidate == Candidate;
+                });
+            if (Existing == Uses.end())
+                Uses.push_back({Candidate, Ordinal});
+            else
+                Existing->LastOrdinal = Ordinal;
+        }
     }
 
     FReflectionParseState& ParseState;
     clang::SourceManager& Sources;
+    std::unordered_map<unsigned, size_t> FileCandidateIndices;
+    std::unordered_set<unsigned> RecordedDependencyFiles;
+    std::vector<size_t> EnteredCandidates;
+    std::vector<size_t> ActiveCandidates;
 };
 
 class FReflectionASTConsumer final : public clang::ASTConsumer
@@ -702,7 +1454,9 @@ private:
     FReflectionParseState& ParseState;
 };
 
-bool HasReflectionDeclarations(const std::filesystem::path& Header)
+bool HasReflectionDeclarations(
+    const std::filesystem::path& Header,
+    const std::unordered_map<std::string, bool>& Aliases)
 {
     // This is deliberately a lexical check, not a substring search. Reflection
     // macro definitions live in public engine headers, and comments frequently
@@ -865,10 +1619,8 @@ bool HasReflectionDeclarations(const std::filesystem::path& Header)
         while (Offset < Content.size() && IsIdentifierContinue(Content[Offset]))
             ++Offset;
         const std::string Token = Content.substr(TokenStart, Offset - TokenStart);
-        if (Token != "RCLASS" && Token != "RSTRUCT" &&
-            Token != "RINTERFACE" && Token != "RCLASS_LEGACY" &&
-            Token != "RINTERFACE_LEGACY" &&
-            Token != "TELOS_REFLECTION_CLASS_ANNOTATION")
+        const auto Alias = Aliases.find(Token);
+        if (Alias == Aliases.end())
             continue;
 
         // A function-like macro invocation must be followed by '('; comments
@@ -900,7 +1652,10 @@ bool HasReflectionDeclarations(const std::filesystem::path& Header)
             break;
         }
 
-        if (Token == "TELOS_REFLECTION_CLASS_ANNOTATION" ||
+        // Function-like macros (including aliases) are only declarations when
+        // invoked with an argument list. Object-like aliases, such as the
+        // annotation attribute, are used directly before the declaration.
+        if (!Alias->second ||
             (Lookahead < Content.size() && Content[Lookahead] == '('))
             return true;
     }
@@ -910,7 +1665,9 @@ bool HasReflectionDeclarations(const std::filesystem::path& Header)
 
 std::vector<FDiscoveredTypes> DiscoverTypes(
     const std::vector<std::filesystem::path>& Headers,
-    const std::vector<std::string>& CompilerArguments)
+    const std::vector<std::string>& CompilerArguments,
+    std::unordered_set<std::string>& Dependencies,
+    const std::unordered_map<std::string, std::string>& AliasKinds)
 {
     if (Headers.empty())
         return {};
@@ -919,9 +1676,15 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
     {
         FReflectionParseState State;
         State.Headers = InputHeaders;
-        for (const std::filesystem::path& Header : InputHeaders)
-            State.CandidateHeaderPaths.insert(
-                std::filesystem::weakly_canonical(Header).generic_string());
+        State.AliasKinds = AliasKinds;
+        State.CandidateClosures.resize(InputHeaders.size());
+        for (size_t Index = 0; Index < InputHeaders.size(); ++Index)
+        {
+            const std::string Canonical =
+                std::filesystem::weakly_canonical(InputHeaders[Index]).generic_string();
+            State.CandidateHeaderPaths.insert(Canonical);
+            State.CandidateHeaderIndices.emplace(Canonical, Index);
+        }
 
         // Reuse shared include trees unless a candidate header changes the
         // preprocessor environment. Such modules are retried with isolated
@@ -937,6 +1700,10 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
         State.Parsed = clang::tooling::runToolOnCodeWithArgs(
             std::make_unique<FReflectionFrontendAction>(State),
             Source.str(), CompilerArguments, VirtualFileName);
+        if (State.Parsed)
+            State.DetectMacroLeaks();
+
+        Dependencies.insert(State.Dependencies.begin(), State.Dependencies.end());
         return State;
     };
 
@@ -990,9 +1757,11 @@ std::string EscapeCppString(const std::string& Value)
             Result.push_back('\\');
 
         if (Character == '\n')
-            Result += "\n";
+            Result += "\\n";
         else if (Character == '\r')
             Result += "\\r";
+        else if (Character == '\t')
+            Result += "\\t";
         else
             Result.push_back(Character);
     }
@@ -1069,12 +1838,77 @@ std::filesystem::path GetGeneratedHeaderPath(
     return GeneratedDirectory / Name;
 }
 
+std::string EscapeDependencyPath(const std::string& Path)
+{
+    std::string Result;
+    Result.reserve(Path.size());
+    for (const char Character : Path)
+    {
+        if (Character == '\\')
+            Result += "\\\\";
+        else if (Character == ' ')
+            Result += "\\ ";
+        else if (Character == '#')
+            Result += "\\#";
+        else if (Character == '$')
+            Result += "$$";
+        else
+            Result.push_back(Character);
+    }
+    return Result;
+}
+
+void WriteDependencyFile(
+    const std::filesystem::path& DependencyFile,
+    const std::string& DependencyTarget,
+    const std::unordered_set<std::string>& Dependencies,
+    const std::filesystem::path& StagingDirectory)
+{
+    if (DependencyFile.empty())
+        return;
+
+    std::error_code StagingError;
+    std::filesystem::path StagingRoot =
+        std::filesystem::weakly_canonical(StagingDirectory, StagingError);
+    if (StagingError)
+        StagingRoot = std::filesystem::absolute(StagingDirectory).lexically_normal();
+    const std::string StagingPrefix = StagingRoot.generic_string() + "/";
+
+    std::vector<std::string> SortedDependencies;
+    SortedDependencies.reserve(Dependencies.size());
+    for (const std::string& Dependency : Dependencies)
+    {
+        const std::filesystem::path Path(Dependency);
+        const std::string Normalized = Path.lexically_normal().generic_string();
+        if (Normalized == StagingRoot.generic_string() ||
+            Normalized.rfind(StagingPrefix, 0) == 0)
+            continue;
+        if (!std::filesystem::exists(Path))
+            continue;
+        SortedDependencies.push_back(Dependency);
+    }
+
+    std::sort(SortedDependencies.begin(), SortedDependencies.end());
+    SortedDependencies.erase(
+        std::unique(SortedDependencies.begin(), SortedDependencies.end()),
+        SortedDependencies.end());
+
+    std::ostringstream Content;
+    Content << EscapeDependencyPath(DependencyTarget) << ":";
+    for (const std::string& Dependency : SortedDependencies)
+        Content << ' ' << EscapeDependencyPath(Dependency);
+    Content << '\n';
+    WriteFileIfChanged(DependencyFile, Content.str());
+}
+
 void Generate(
     const std::string& ModuleName,
     const std::filesystem::path& Output,
     const std::filesystem::path& GeneratedDirectory,
     const std::vector<std::filesystem::path>& Headers,
-    const std::vector<std::string>& CompilerArguments)
+    const std::vector<std::string>& CompilerArguments,
+    const std::filesystem::path& DependencyFile,
+    const std::string& DependencyTarget)
 {
     struct FReflectedHeader
     {
@@ -1094,41 +1928,110 @@ void Generate(
     std::filesystem::remove_all(StagingDirectory);
     std::filesystem::create_directories(StagingDirectory);
 
-    // Seed all sidecars before parsing: reflected headers may include them.
+    // Do not manufacture sidecars for every header in a module. Existing
+    // modules can contain unrelated headers with identical basenames; only
+    // headers that explicitly include their generated sidecar participate.
+    struct FSidecarHeader
+    {
+        std::filesystem::path Header;
+        std::filesystem::path Sidecar;
+    };
+    std::vector<FSidecarHeader> SidecarHeaders;
+    std::unordered_map<std::string, std::vector<std::filesystem::path>> SidecarOwners;
     for (const std::filesystem::path& Header : Headers)
     {
         const auto Sidecar = GetGeneratedHeaderPath(Header, StagingDirectory);
+        const std::string Name = Sidecar.filename().generic_string();
 
-        // Do not manufacture sidecars for every header in a module. Existing
-        // modules can contain unrelated headers with identical basenames; only
-        // headers that explicitly include their generated sidecar participate.
         const std::string HeaderContent = ReadFile(Header);
-        if (HeaderContent.find(Sidecar.filename().generic_string()) == std::string::npos)
+        if (HeaderContent.find(Name) == std::string::npos)
             continue;
 
-        const std::string Name = Sidecar.filename().generic_string();
-        if (!SidecarNames.insert(Name).second)
-            throw std::runtime_error("Duplicate generated sidecar basename: " + Name);
-        WriteFileIfChanged(Sidecar,
+        SidecarOwners[Name].push_back(Header);
+        SidecarHeaders.push_back({Header, Sidecar});
+    }
+
+    // A generated directory is flat, and both headers include the same sidecar
+    // spelling. Two headers can therefore not share one sidecar basename; the
+    // body macro would have to know which header included it, which is not
+    // observable at preprocessing time. Fail early with the conflicting paths.
+    for (const auto& Entry : SidecarOwners)
+    {
+        if (Entry.second.size() < 2)
+            continue;
+
+        std::ostringstream Message;
+        Message << "Generated sidecar name collision for '" << Entry.first
+                << "': ";
+        for (size_t Index = 0; Index < Entry.second.size(); ++Index)
+        {
+            if (Index)
+                Message << ", ";
+            Message << "'" << Entry.second[Index].generic_string() << "'";
+        }
+        Message << ". Rename one header or move it to another module; a flat "
+                   "generated directory cannot host two sidecars with the same name.";
+        throw std::runtime_error(Message.str());
+    }
+
+    // Seed all sidecars before parsing: reflected headers may include them.
+    for (const FSidecarHeader& Entry : SidecarHeaders)
+    {
+        const std::string Name = Entry.Sidecar.filename().generic_string();
+        SidecarNames.insert(Name);
+        WriteFileIfChanged(Entry.Sidecar,
             "// Temporary HeaderTool bootstrap.\n"
             "#ifdef GENERATED\n#undef GENERATED\n#endif\n"
             "#define GENERATED()\n");
-        Sidecars.push_back(Sidecar);
+        Sidecars.push_back(Entry.Sidecar);
     }
 
     std::vector<std::string> ParseArguments = CompilerArguments;
     ParseArguments.insert(ParseArguments.begin(), std::filesystem::absolute(StagingDirectory).generic_string());
     ParseArguments.insert(ParseArguments.begin(), "-I");
 
+    const std::vector<std::filesystem::path> IncludeDirectories =
+        GetIncludeDirectories(ParseArguments);
+    std::unordered_map<std::string, FScannedHeader> ScannedHeaders;
+
     std::vector<std::filesystem::path> CandidateHeaders;
     CandidateHeaders.reserve(Headers.size());
+    std::unordered_map<std::string, std::string> AliasKinds;
     for (const std::filesystem::path& Header : Headers)
-        if (HasReflectionDeclarations(Header))
+    {
+        // Reflection macros are frequently reached through an alias such as
+        // `#define MY_MODULE_CLASS RCLASS`. Resolve aliases through the same
+        // include graph Clang will use before deciding a header is irrelevant.
+        std::unordered_set<std::string> VisitedHeaders;
+        std::vector<FReflectionMacroDefinition> Definitions;
+        CollectReflectionMacroDefinitions(
+            Header, IncludeDirectories, ScannedHeaders, VisitedHeaders, Definitions);
+
+        std::unordered_map<std::string, std::string> HeaderAliasKinds;
+        const std::unordered_map<std::string, bool> Aliases =
+            ResolveReflectionAliases(Definitions, HeaderAliasKinds);
+        for (const auto& Entry : HeaderAliasKinds)
+            AliasKinds.emplace(Entry.first, Entry.second);
+
+        if (HasReflectionDeclarations(Header, Aliases))
             CandidateHeaders.push_back(Header);
+    }
 
     // Parse all candidate headers in one module-level frontend invocation.
+    std::unordered_set<std::string> Dependencies;
     std::vector<FDiscoveredTypes> Discovered =
-        DiscoverTypes(CandidateHeaders, ParseArguments);
+        DiscoverTypes(CandidateHeaders, ParseArguments, Dependencies, AliasKinds);
+
+    // Explicit module headers are dependencies even when they contain no
+    // reflection declarations; adding a declaration must retrigger the tool.
+    for (const std::filesystem::path& Header : Headers)
+    {
+        std::error_code Error;
+        const std::filesystem::path Canonical =
+            std::filesystem::weakly_canonical(Header, Error);
+        if (!Error)
+            Dependencies.insert(Canonical.generic_string());
+    }
     for (size_t Index = 0; Index < CandidateHeaders.size(); ++Index)
     {
         const std::filesystem::path& Header = CandidateHeaders[Index];
@@ -1365,7 +2268,106 @@ void Generate(
     // The generated directory is module-owned. Reconcile sidecars only after
     // successful publication, so failed parses preserve the previous outputs.
     RemoveStaleGeneratedSidecars(GeneratedDirectory, SidecarNames);
+
+    // Publish the transitive include set so the build system can rerun this
+    // command when any shared header the generated source actually depends on
+    // changes, not only when the explicit module headers do.
+    WriteDependencyFile(
+        DependencyFile,
+        DependencyTarget.empty() ? Output.generic_string() : DependencyTarget,
+        Dependencies,
+        StagingDirectory);
+
     std::filesystem::remove_all(StagingDirectory);
+}
+
+// A prebuilt tool is distributed without an LLVM installation. Locate the
+// Clang builtin headers relative to the executable, or use the environment's
+// explicit override, so the workspace does not have to pass -resource-dir.
+bool IsClangResourceDirectory(const std::filesystem::path& Directory)
+{
+    std::error_code Error;
+    return std::filesystem::is_regular_file(Directory / "include" / "stddef.h", Error);
+}
+
+std::string FindClangResourceDirectory(const char* Argv0)
+{
+    if (const char* Environment = std::getenv("TELOS_CLANG_RESOURCE_DIR"))
+    {
+        if (IsClangResourceDirectory(Environment))
+            return Environment;
+    }
+
+#ifdef CLANG_RESOURCE_DIR
+    if (IsClangResourceDirectory(CLANG_RESOURCE_DIR))
+        return CLANG_RESOURCE_DIR;
+#endif
+
+    const std::string MainExecutable =
+        llvm::sys::fs::getMainExecutable(Argv0, nullptr);
+    if (MainExecutable.empty())
+        return {};
+
+    const std::filesystem::path ExecutableDirectory =
+        std::filesystem::path(MainExecutable).parent_path();
+
+    // Distributable layout: the tool and its builtin headers travel together.
+    if (IsClangResourceDirectory(ExecutableDirectory / "clang-resource"))
+        return (ExecutableDirectory / "clang-resource").string();
+
+    // Source builds and ordinary installs place headers under lib/clang/<ver>.
+    const std::vector<std::filesystem::path> ResourceRoots = {
+        ExecutableDirectory / "lib" / "clang",
+        ExecutableDirectory.parent_path() / "lib" / "clang",
+    };
+    for (const std::filesystem::path& Root : ResourceRoots)
+    {
+        std::error_code Error;
+        if (!std::filesystem::is_directory(Root, Error))
+            continue;
+
+        for (std::filesystem::directory_iterator Iterator(Root, Error), End;
+             !Error && Iterator != End; Iterator.increment(Error))
+        {
+            if (IsClangResourceDirectory(Iterator->path()))
+                return Iterator->path().string();
+        }
+    }
+
+    const std::string Default = clang::CompilerInvocation::GetResourcesPath(
+        Argv0, reinterpret_cast<void*>(&FindClangResourceDirectory));
+    if (IsClangResourceDirectory(Default))
+        return Default;
+
+    return {};
+}
+
+void AddClangResourceArguments(std::vector<std::string>& Arguments, const char* Argv0)
+{
+    for (const std::string& Argument : Arguments)
+    {
+        if (Argument == "-resource-dir" || Argument.rfind("-resource-dir=", 0) == 0)
+            return;
+    }
+
+    const std::string ResourceDirectory = FindClangResourceDirectory(Argv0);
+    if (ResourceDirectory.empty())
+    {
+        std::cerr
+            << "[TelosReflectionHeaderTool] warning: could not locate Clang's "
+               "resource directory; set TELOS_CLANG_RESOURCE_DIR or pass "
+               "--clang-arg -resource-dir=<dir>.\n";
+        return;
+    }
+
+    // Clang's builtin headers must precede the host compiler's implicit system
+    // headers. In particular, GCC's intrinsic headers reference builtins Clang
+    // does not implement, so they must not win the -isystem ordering.
+    Arguments.insert(Arguments.begin(), {
+        "-resource-dir=" + ResourceDirectory,
+        "-isystem",
+        ResourceDirectory + "/include",
+    });
 }
 }
 
@@ -1376,6 +2378,8 @@ int main(int Argc, char** Argv)
         std::string ModuleName;
         std::filesystem::path Output;
         std::filesystem::path GeneratedDirectory;
+        std::filesystem::path DependencyFile;
+        std::string DependencyTarget;
         std::vector<std::filesystem::path> Headers;
         std::vector<std::string> CompilerArguments = {
             "-std=c++20",
@@ -1407,6 +2411,10 @@ int main(int Argc, char** Argv)
                 Output = Argv[++Index];
             else if (Argument == "--generated-dir" && Index + 1 < Argc)
                 GeneratedDirectory = Argv[++Index];
+            else if (Argument == "--dependency-file" && Index + 1 < Argc)
+                DependencyFile = Argv[++Index];
+            else if (Argument == "--dependency-target" && Index + 1 < Argc)
+                DependencyTarget = Argv[++Index];
             else if (Argument == "--header" && Index + 1 < Argc)
                 Headers.emplace_back(Argv[++Index]);
             else if (Argument == "--include-dir" && Index + 1 < Argc)
@@ -1428,6 +2436,7 @@ int main(int Argc, char** Argv)
                 std::cout
                     << "Usage: TelosReflectionHeaderTool --module <name> "
                        "--output <file> --generated-dir <directory> [--header <file>]... "
+                       "[--dependency-file <file>] [--dependency-target <target>] "
                        "[--include-dir <dir>]... [--system-include-dir <dir>]... [--define <definition>]... "
                        "[--clang-arg <argument>]...\n";
                 return 0;
@@ -1440,7 +2449,12 @@ int main(int Argc, char** Argv)
         if (ModuleName.empty() || Output.empty() || GeneratedDirectory.empty())
             throw std::runtime_error("--module, --output and --generated-dir are required.");
 
-        Generate(ModuleName, Output, GeneratedDirectory, Headers, CompilerArguments);
+        // Source builds already receive -resource-dir from CMake. Prebuilt
+        // distributions rely on the tool finding its bundled Clang headers.
+        AddClangResourceArguments(CompilerArguments, Argv[0]);
+
+        Generate(ModuleName, Output, GeneratedDirectory, Headers, CompilerArguments,
+                 DependencyFile, DependencyTarget);
         return 0;
     }
     catch (const std::exception& Error)

@@ -20,6 +20,7 @@ public:
         OnHealthChanged.Broadcast(Health);
         TELOS_LOG(LogCore, Info, "Entity created!");
     }
+    int32 number = 10;
 
     float Health = 10.0f;
 

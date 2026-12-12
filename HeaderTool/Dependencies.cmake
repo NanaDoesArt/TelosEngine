@@ -121,10 +121,6 @@ if(WIN32 AND TARGET LLVMDebugInfoPDB)
     endif()
 endif()
 
-# The host executable is a project-owned build target, separate from the
-# runtime HeaderTool module and packaged HeaderTool application.
-add_subdirectory(Tool)
-
 # buildASTFromCodeWithArgs does not run the Clang driver to discover its
 # resource directory. Pass the matching Clang installation's resource path
 # explicitly so Clang's intrinsic headers (for example xmmintrin.h) are used

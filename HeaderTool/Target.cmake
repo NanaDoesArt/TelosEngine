@@ -1,3 +1,6 @@
 # Mandatory Project Target Descriptor
-set(TARGET_TYPE "EXECUTABLE") # Options: EXECUTABLE or LIBRARY
-set(ENTRY_POINT_MODULE "Engine::Launch") # Module providing EngineMain()
+# Host-side reflection tooling. This project runs in the pre-build stage and is
+# only configured when a prebuilt executable is unavailable or a source build
+# is explicitly requested.
+set(PREBUILD_STEP ON)
+set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")

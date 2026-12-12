@@ -53,5 +53,5 @@ if(WIN32)
     )
 endif()
 
-set_property(GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET
-    TelosReflectionHeaderTool)
+# The pre-build project template registers this target as the workspace's
+# prebuild executable; no reflection-specific wiring belongs here.

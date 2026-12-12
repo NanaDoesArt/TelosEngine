@@ -1,6 +1,26 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
+# Resolves the executable supplied by the workspace pre-build stage.
+# A source build returns a generator expression plus the target to depend on;
+# a prebuilt distribution returns the checked-in executable and no dependency.
+function(telos_prebuild_tool OUT_COMMAND OUT_DEPENDENCIES)
+    get_property(PrebuildTarget GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_TARGET)
+    get_property(PrebuildPath GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_PATH)
+    if(PrebuildTarget AND TARGET "${PrebuildTarget}")
+        set(${OUT_COMMAND} "$<TARGET_FILE:${PrebuildTarget}>" PARENT_SCOPE)
+        set(${OUT_DEPENDENCIES} "${PrebuildTarget}" PARENT_SCOPE)
+    elseif(PrebuildPath)
+        set(${OUT_COMMAND} "${PrebuildPath}" PARENT_SCOPE)
+        set(${OUT_DEPENDENCIES} "" PARENT_SCOPE)
+    else()
+        message(FATAL_ERROR
+            "[Telos] No pre-build tool is available. Mark a project with "
+            "PREBUILD_STEP ON in its Target.cmake, or provide the prebuilt "
+            "executable named by PreBuild.cmake.")
+    endif()
+endfunction()
+
 function(_telos_collect_reflection_interface TargetName Includes Definitions Visited
         OutIncludes OutDefinitions OutVisited)
     if(NOT TARGET "${TargetName}" OR TargetName IN_LIST Visited)
@@ -52,12 +72,7 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
-    get_property(ReflectionToolTarget GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET)
-    if(NOT ReflectionToolTarget OR NOT TARGET "${ReflectionToolTarget}")
-        message(FATAL_ERROR
-            "[Telos] The Engine reflection header tool was not configured. "
-            "Expected the HeaderTool project to define TelosReflectionHeaderTool.")
-    endif()
+    telos_prebuild_tool(ReflectionToolCommand ReflectionToolDependencies)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
     set(PrebuildCommands "")
@@ -107,20 +122,25 @@ function(telos_generate_reflection_sources)
             message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
         endif()
         list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
+        # A source build can hand the tool its Clang resource directory. A
+        # prebuilt tool locates its bundled resource directory itself, so this
+        # block is optional rather than a configure-time requirement.
         get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
-        if(NOT ClangResourceDir OR NOT IS_DIRECTORY "${ClangResourceDir}")
-            message(FATAL_ERROR
-                "[Telos] HeaderTool did not provide a valid Clang resource directory.")
+        if(ClangResourceDir)
+            if(NOT IS_DIRECTORY "${ClangResourceDir}")
+                message(FATAL_ERROR
+                    "[Telos] Clang resource directory does not exist: ${ClangResourceDir}")
+            endif()
+            if(NOT IS_DIRECTORY "${ClangResourceDir}/include")
+                message(FATAL_ERROR
+                    "[Telos] Clang resource directory has no builtin include directory: ${ClangResourceDir}/include")
+            endif()
+            list(APPEND Arguments
+                --clang-arg "-resource-dir=${ClangResourceDir}"
+                --clang-arg -isystem
+                --clang-arg "${ClangResourceDir}/include"
+            )
         endif()
-        if(NOT IS_DIRECTORY "${ClangResourceDir}/include")
-            message(FATAL_ERROR
-                "[Telos] Clang resource directory has no builtin include directory: ${ClangResourceDir}/include")
-        endif()
-        list(APPEND Arguments
-            --clang-arg "-resource-dir=${ClangResourceDir}"
-            --clang-arg -isystem
-            --clang-arg "${ClangResourceDir}/include"
-        )
         if(CMAKE_CXX_COMPILER_TARGET)
             list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
         endif()
@@ -159,6 +179,10 @@ function(telos_generate_reflection_sources)
         # is still recorded as complete. The generated C++ and sidecars are
         # byproducts consumed by the module's normal compilation.
         set(Stamp "${Output}.stamp")
+        set(DependencyFile "${Output}.d")
+        list(APPEND Arguments
+            --dependency-file "${DependencyFile}"
+            --dependency-target "${Stamp}")
         set(SidecarByproducts "")
         foreach(Header IN LISTS Headers)
             get_filename_component(HeaderFilename "${Header}" NAME)
@@ -171,14 +195,21 @@ function(telos_generate_reflection_sources)
         endforeach()
         list(REMOVE_DUPLICATES SidecarByproducts)
 
-        # The HeaderTool executable and module-owned headers are real build
-        # dependencies. No workspace-wide always-out-of-date target is needed.
+        # The pre-build executable and module-owned headers are real build
+        # dependencies. The depfile additionally records every transitively
+        # included header Clang opened, so a change to a shared engine header
+        # reruns reflection even when no explicit module header changed.
+        set(DepfileOption "")
+        if(CMAKE_GENERATOR MATCHES "Ninja")
+            set(DepfileOption DEPFILE "${DependencyFile}")
+        endif()
         add_custom_command(
             OUTPUT "${Stamp}"
             BYPRODUCTS "${Output}" ${SidecarByproducts}
-            COMMAND "$<TARGET_FILE:${ReflectionToolTarget}>" ${Arguments}
+            COMMAND "${ReflectionToolCommand}" ${Arguments}
             COMMAND "${CMAKE_COMMAND}" -E touch "${Stamp}"
-            DEPENDS "${ReflectionToolTarget}" ${Headers}
+            DEPENDS ${ReflectionToolDependencies} ${Headers}
+            ${DepfileOption}
             COMMENT "Generating reflected registrations for ${ModuleName}..."
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -225,8 +256,24 @@ endfunction()
 
 function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
+
+    # The optional workspace descriptor names the pre-build project and where a
+    # prebuilt copy of its executable may live. Without a descriptor the single
+    # project that declares PREBUILD_STEP is selected.
+    set(TELOS_PREBUILD_PROJECT "")
+    set(TELOS_PREBUILD_EXECUTABLE "")
+    set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/Utils")
+    option(TELOS_PREBUILD_FROM_SOURCE
+        "Build the pre-build project from source instead of using the prebuilt executable" OFF)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
+        include("${CMAKE_SOURCE_DIR}/PreBuild.cmake")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
+    endif()
+
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
     set(DISCOVERED_PROJECTS "")
+    set(PREBUILD_PROJECTS "")
 
     # 1. Discover explicitly declared projects (folders containing Target.cmake)
     foreach(ITEM ${ROOT_ITEMS})
@@ -240,32 +287,118 @@ function(telos_orchestrate_workspace)
         set(TARGET_TYPE "LIBRARY")
         set(ENTRY_POINT_MODULE "")
         set(BAKED_IN_MODULES "")
+        set(PREBUILD_STEP OFF)
+        set(PREBUILD_EXECUTABLE "")
         include("${ITEM_DIR}/Target.cmake")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "${BAKED_IN_MODULES}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_PREBUILD" "${PREBUILD_STEP}")
+        if(PREBUILD_STEP)
+            if(NOT PREBUILD_EXECUTABLE)
+                set(PREBUILD_EXECUTABLE "${ITEM}")
+            endif()
+            list(APPEND PREBUILD_PROJECTS "${ITEM}")
+            set_property(GLOBAL PROPERTY
+                "TELOS_PROJECT_${ITEM}_PREBUILD_EXECUTABLE" "${PREBUILD_EXECUTABLE}")
+        endif()
 
-        # Generate project build files and seed a default config for new projects.
-        # Never overwrite project-owned settings during subsequent CMake runs.
+        # Generate project build files. A pre-build project has no runtime
+        # configuration, so only runtime projects receive seeded settings.
         configure_file("${TEMPLATE_DIR}/ProjectTemplate.cmake" "${ITEM_DIR}/CMakeLists.txt" COPYONLY)
 
-        set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
-        file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
-        set(DEFAULT_ENGINE_CONFIG "${PROJECT_CONFIG_DIR}/Engine.ini")
-        if(NOT EXISTS "${DEFAULT_ENGINE_CONFIG}")
-            configure_file(
-                    "${TEMPLATE_DIR}/Config/Engine.ini"
-                    "${DEFAULT_ENGINE_CONFIG}"
-                    COPYONLY
-            )
+        if(NOT PREBUILD_STEP)
+            set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
+            file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
+            set(DEFAULT_ENGINE_CONFIG "${PROJECT_CONFIG_DIR}/Engine.ini")
+            if(NOT EXISTS "${DEFAULT_ENGINE_CONFIG}")
+                configure_file(
+                        "${TEMPLATE_DIR}/Config/Engine.ini"
+                        "${DEFAULT_ENGINE_CONFIG}"
+                        COPYONLY
+                )
+            endif()
         endif()
     endforeach()
 
     set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
 
-    # 2. Configure all project subdirectories
+    # 2. Select the pre-build project and decide how to obtain its executable.
+    set(PREBUILD_FROM_SOURCE OFF)
+    if(NOT TELOS_PREBUILD_PROJECT AND PREBUILD_PROJECTS)
+        list(LENGTH PREBUILD_PROJECTS PREBUILD_PROJECT_COUNT)
+        if(PREBUILD_PROJECT_COUNT EQUAL 1)
+            list(GET PREBUILD_PROJECTS 0 TELOS_PREBUILD_PROJECT)
+        else()
+            message(FATAL_ERROR
+                "[Telos] Multiple projects set PREBUILD_STEP. Name the one to use "
+                "in PreBuild.cmake with TELOS_PREBUILD_PROJECT.")
+        endif()
+    endif()
+
+    if(TELOS_PREBUILD_PROJECT)
+        if(NOT TELOS_PREBUILD_PROJECT IN_LIST DISCOVERED_PROJECTS)
+            message(FATAL_ERROR
+                "[Telos] PreBuild.cmake names unknown project '${TELOS_PREBUILD_PROJECT}'.")
+        endif()
+
+        get_property(IS_PREBUILD GLOBAL PROPERTY
+            "TELOS_PROJECT_${TELOS_PREBUILD_PROJECT}_PREBUILD")
+        if(NOT IS_PREBUILD)
+            message(FATAL_ERROR
+                "[Telos] Pre-build project '${TELOS_PREBUILD_PROJECT}' must set "
+                "PREBUILD_STEP ON in its Target.cmake.")
+        endif()
+
+        if(NOT TELOS_PREBUILD_EXECUTABLE)
+            get_property(TELOS_PREBUILD_EXECUTABLE GLOBAL PROPERTY
+                "TELOS_PROJECT_${TELOS_PREBUILD_PROJECT}_PREBUILD_EXECUTABLE")
+        endif()
+
+        # Prefer a platform-specific subdirectory so one tree can carry binaries
+        # for more than one target, then fall back to the flat layout.
+        set(PREBUILT_EXECUTABLE "")
+        foreach(PREBUILT_CANDIDATE
+                "${TELOS_PREBUILD_PREBUILT_DIR}/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}/${TELOS_PREBUILD_EXECUTABLE}${CMAKE_EXECUTABLE_SUFFIX}"
+                "${TELOS_PREBUILD_PREBUILT_DIR}/${TELOS_PREBUILD_EXECUTABLE}${CMAKE_EXECUTABLE_SUFFIX}")
+            if(EXISTS "${PREBUILT_CANDIDATE}")
+                set(PREBUILT_EXECUTABLE "${PREBUILT_CANDIDATE}")
+                break()
+            endif()
+        endforeach()
+
+        if(NOT TELOS_PREBUILD_FROM_SOURCE AND PREBUILT_EXECUTABLE)
+            set_property(GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_PATH
+                "${PREBUILT_EXECUTABLE}")
+            message(STATUS
+                "[Telos] Using prebuilt ${TELOS_PREBUILD_EXECUTABLE}: ${PREBUILT_EXECUTABLE}")
+        else()
+            set(PREBUILD_FROM_SOURCE ON)
+            message(STATUS
+                "[Telos] Building pre-build project '${TELOS_PREBUILD_PROJECT}' from source.")
+        endif()
+    elseif(TELOS_PREBUILD_FROM_SOURCE)
+        message(FATAL_ERROR
+            "[Telos] TELOS_PREBUILD_FROM_SOURCE is ON but no project sets "
+            "PREBUILD_STEP in its Target.cmake.")
+    endif()
+
+    # 3. Configure the pre-build project first when building from source, then
+    #    every runtime project. A prebuilt executable replaces the project
+    #    entirely, so its toolchain is never discovered.
+    if(PREBUILD_FROM_SOURCE AND TELOS_PREBUILD_PROJECT)
+        add_subdirectory("${TELOS_PREBUILD_PROJECT}")
+    endif()
+
+    set(RUNTIME_PROJECTS "")
     foreach(PROJ ${DISCOVERED_PROJECTS})
-        add_subdirectory(${PROJ})
+        get_property(IS_PREBUILD GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_PREBUILD")
+        if(NOT IS_PREBUILD)
+            list(APPEND RUNTIME_PROJECTS "${PROJ}")
+        endif()
+    endforeach()
+    foreach(PROJ ${RUNTIME_PROJECTS})
+        add_subdirectory("${PROJ}")
     endforeach()
 
     # All module targets now exist, so reflection parsing sees complete dependency usage.
@@ -274,15 +407,16 @@ function(telos_orchestrate_workspace)
 
     # Resolve each executable's baked set first so its members and their native
     # dependencies receive the correct process-resident lifetime policy.
-    foreach(PROJ ${DISCOVERED_PROJECTS})
+    foreach(PROJ ${RUNTIME_PROJECTS})
         telos_compute_project_baked_modules("${PROJ}")
     endforeach()
 
     # Resolve native image lifetime constraints after every module has registered metadata.
     telos_resolve_module_lifetime_policies()
 
-    # 3. Assemble Executable & Library packaging targets
-    foreach(PROJ ${DISCOVERED_PROJECTS})
+    # 4. Assemble Executable & Library packaging targets. Pre-build projects are
+    #    host tools and are intentionally not packaged.
+    foreach(PROJ ${RUNTIME_PROJECTS})
         telos_package_project("${PROJ}")
     endforeach()
 endfunction()

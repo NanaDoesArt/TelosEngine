@@ -112,6 +112,34 @@ namespace Fixture
         float Read() const override { return 1.0f; }
     };
 
+    // Comments are whitespace to the preprocessor, so they may separate a
+    // reflection macro from the declaration it applies to.
+    RSTRUCT() /* comment-separated struct */
+    struct FCommentStruct
+    {
+        RPROPERTY()
+        int Value = 0;
+    };
+
+    RINTERFACE() /* comment-separated interface */
+    class ICommentSensor
+    {
+        GENERATED()
+        virtual int ReadComment() const = 0;
+    };
+
+    RCLASS() /* comment-separated base */
+    class FCommentBase : public RObject
+    {
+        GENERATED()
+    };
+
+    RCLASS()
+    class FCommentDerived : public /* comment before base */ FCommentBase
+    {
+        GENERATED()
+    };
+
     // Put the outer marker after the nested declaration to verify that each GENERATED()
     // expansion is assigned to its innermost reflected record.
     RCLASS() class FOuterWithNested : public RObject

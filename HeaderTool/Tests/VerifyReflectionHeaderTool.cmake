@@ -5,9 +5,11 @@ endif()
 get_filename_component(FIXTURE_DIRECTORY "${FIXTURE}" DIRECTORY)
 set(GENERATED_DIRECTORY "${OUTPUT}.generated")
 
+set(DEPENDENCY_FILE "${OUTPUT}.d")
 execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_Tests" --output "${OUTPUT}"
             --include-dir "${FIXTURE_DIRECTORY}" --generated-dir "${GENERATED_DIRECTORY}"
+            --dependency-file "${DEPENDENCY_FILE}" --dependency-target "${OUTPUT}"
             --header "${FIXTURE}"
     RESULT_VARIABLE TOOL_RESULT
     OUTPUT_VARIABLE TOOL_STDOUT
@@ -15,6 +17,26 @@ execute_process(
 )
 if(NOT TOOL_RESULT EQUAL 0)
     message(FATAL_ERROR "Header tool failed (${TOOL_RESULT}): ${TOOL_STDERR}")
+endif()
+
+# The depfile must carry the target and every real header Clang opened during
+# discovery, including transitive includes, so the build reruns on shared
+# header edits. Intermediate bootstrap sidecars must not leak into it.
+if(NOT EXISTS "${DEPENDENCY_FILE}")
+    message(FATAL_ERROR "Header tool did not write the dependency file: ${DEPENDENCY_FILE}")
+endif()
+file(READ "${DEPENDENCY_FILE}" DEPENDENCY_CONTENT)
+foreach(EXPECTED_DEPENDENCY "${OUTPUT}" "ReflectionAnnotations.h" "ReflectionFixture.h")
+    string(FIND "${DEPENDENCY_CONTENT}" "${EXPECTED_DEPENDENCY}" DEPENDENCY_POSITION)
+    if(DEPENDENCY_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Dependency file is missing '${EXPECTED_DEPENDENCY}'.\n${DEPENDENCY_CONTENT}")
+    endif()
+endforeach()
+string(FIND "${DEPENDENCY_CONTENT}" ".HeaderToolStaging" STAGING_DEPENDENCY_POSITION)
+if(NOT STAGING_DEPENDENCY_POSITION EQUAL -1)
+    message(FATAL_ERROR
+        "Dependency file leaked an intermediate staging sidecar.\n${DEPENDENCY_CONTENT}")
 endif()
 
 file(READ "${OUTPUT}" GENERATED)
@@ -25,6 +47,8 @@ endif()
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
         "REGISTER_OBJECT_CLASS(Fixture::FDevice)"
+        "REGISTER_OBJECT_CLASS(Fixture::FCommentBase)"
+        "REGISTER_OBJECT_CLASS(Fixture::FCommentDerived)"
         "REGISTER_OBJECT_CLASS(Fixture::FOuterWithNested)"
         "REGISTER_OBJECT_CLASS(Fixture::FOuterWithNested::FNestedObject)"
         "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)"
@@ -38,6 +62,7 @@ endforeach()
 foreach(EXPECTED
         "// Reflected interface: Fixture::ISensor"
         "// Reflected interface: Fixture::IAdvancedSensor"
+        "// Reflected interface: Fixture::ICommentSensor"
         "// Reflected interface: Fixture::Data::IInventory")
     string(FIND "${GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
@@ -51,6 +76,8 @@ foreach(EXPECTED
         "MakeFunction<Fixture::FVector, &Fixture::FVector::Length>"
         "RREFLECT_TYPE_WITH_MEMBERS(Fixture::Data::FPlayerData, \"HeaderTool_Tests\", ETypeKind::Struct"
         "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>"
+        "RREFLECT_TYPE_WITH_MEMBERS(Fixture::FCommentStruct, \"HeaderTool_Tests\", ETypeKind::Struct"
+        "MakeProperty<Fixture::FCommentStruct, &Fixture::FCommentStruct::Value>"
         "TClassReflection<Fixture::FRoot>::AddProperty"
         "TClassReflection<Fixture::FRoot>::AddFunction"
         "TGeneratedReflectionAccess<Fixture::FRoot>"
@@ -101,6 +128,7 @@ foreach(EXPECTED
         "using ThisClass = ::Fixture::FOuterWithNested"
         "using ThisClass = ::Fixture::FOuterWithNested::FNestedObject"
         "using Super = ::Fixture::FRoot"
+        "using Super = ::Fixture::FCommentBase"
         "using Super = ::RObject"
         "using InterfaceBases = TInterfaceList<>"
         "using InterfaceBases = TInterfaceList<::Fixture::ISensor>"
@@ -381,6 +409,195 @@ if(NOT LIFECYCLE_STALE_REGISTRATION EQUAL -1)
     message(FATAL_ERROR
         "HeaderTool retained a registration after its header left the explicit input list.")
 endif()
+
+# A macro defined in a shared header that only one candidate includes must not
+# leak into another candidate. The candidate that does not include the defining
+# header has to be reparsed in isolation.
+set(SHARED_LEAK_DIRECTORY "${OUTPUT}.shared-leak")
+file(MAKE_DIRECTORY "${SHARED_LEAK_DIRECTORY}")
+file(WRITE "${SHARED_LEAK_DIRECTORY}/SharedSwitches.h" [=[
+#pragma once
+#define TELOS_SHARED_LEAK_SWITCH 1
+]=])
+file(WRITE "${SHARED_LEAK_DIRECTORY}/IncludesSwitch.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "SharedSwitches.h"
+RSTRUCT() struct FSharedLeakDefiner {};
+]=])
+file(WRITE "${SHARED_LEAK_DIRECTORY}/UsesSwitch.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#ifdef TELOS_SHARED_LEAK_SWITCH
+RSTRUCT() struct FSharedLeakVictim {};
+#endif
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_SharedLeakTests"
+            --output "${SHARED_LEAK_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${SHARED_LEAK_DIRECTORY}/Generated"
+            --include-dir "${SHARED_LEAK_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${SHARED_LEAK_DIRECTORY}/IncludesSwitch.h"
+            --header "${SHARED_LEAK_DIRECTORY}/UsesSwitch.h"
+    RESULT_VARIABLE SHARED_LEAK_RESULT
+    OUTPUT_VARIABLE SHARED_LEAK_STDOUT
+    ERROR_VARIABLE SHARED_LEAK_STDERR
+)
+if(NOT SHARED_LEAK_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool shared-include isolation failed: ${SHARED_LEAK_STDERR}")
+endif()
+file(READ "${SHARED_LEAK_DIRECTORY}/ModuleReflection.cpp" SHARED_LEAK_GENERATED)
+string(FIND "${SHARED_LEAK_GENERATED}" "FSharedLeakDefiner" SHARED_LEAK_DEFINER_POSITION)
+if(SHARED_LEAK_DEFINER_POSITION EQUAL -1)
+    message(FATAL_ERROR "HeaderTool missed the type in the macro-defining include tree.")
+endif()
+string(FIND "${SHARED_LEAK_GENERATED}" "FSharedLeakVictim" SHARED_LEAK_VICTIM_POSITION)
+if(NOT SHARED_LEAK_VICTIM_POSITION EQUAL -1)
+    message(FATAL_ERROR
+        "A macro from a shared header leaked into a candidate that did not include it.\n${SHARED_LEAK_GENERATED}")
+endif()
+
+# Reflection macros reached through user-defined aliases must still be found.
+# Both function-like (`ALIAS() RSTRUCT()`) and object-like (`ALIAS RSTRUCT()`)
+# aliases are legal preprocessor forms.
+set(ALIAS_DIRECTORY "${OUTPUT}.aliases")
+file(MAKE_DIRECTORY "${ALIAS_DIRECTORY}")
+file(WRITE "${ALIAS_DIRECTORY}/AliasFixture.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+
+#define TELOS_TEST_ALIAS_STRUCT() RSTRUCT()
+TELOS_TEST_ALIAS_STRUCT() struct FAliasFunctionLike
+{
+    RPROPERTY() int Value = 0;
+};
+
+#define TELOS_TEST_ALIAS_OBJECT RSTRUCT()
+TELOS_TEST_ALIAS_OBJECT struct FAliasObjectLike
+{
+    RPROPERTY() int Value = 0;
+};
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_AliasTests"
+            --output "${ALIAS_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${ALIAS_DIRECTORY}/Generated"
+            --include-dir "${ALIAS_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${ALIAS_DIRECTORY}/AliasFixture.h"
+    RESULT_VARIABLE ALIAS_RESULT
+    OUTPUT_VARIABLE ALIAS_STDOUT
+    ERROR_VARIABLE ALIAS_STDERR
+)
+if(NOT ALIAS_RESULT EQUAL 0)
+    message(FATAL_ERROR "HeaderTool alias discovery failed: ${ALIAS_STDERR}")
+endif()
+file(READ "${ALIAS_DIRECTORY}/ModuleReflection.cpp" ALIAS_GENERATED)
+foreach(EXPECTED
+        "RREFLECT_TYPE_WITH_MEMBERS(FAliasFunctionLike"
+        "MakeProperty<FAliasFunctionLike, &FAliasFunctionLike::Value>"
+        "RREFLECT_TYPE_WITH_MEMBERS(FAliasObjectLike"
+        "MakeProperty<FAliasObjectLike, &FAliasObjectLike::Value>")
+    string(FIND "${ALIAS_GENERATED}" "${EXPECTED}" ALIAS_POSITION)
+    if(ALIAS_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Alias reflection output is missing '${EXPECTED}'.\n${ALIAS_GENERATED}")
+    endif()
+endforeach()
+
+# Two reflected headers that include the same sidecar basename cannot share a
+# flat generated directory because GENERATED() cannot tell which header
+# included it. The tool must reject the module with both offending paths.
+set(COLLISION_DIRECTORY "${OUTPUT}.collision")
+file(MAKE_DIRECTORY "${COLLISION_DIRECTORY}/First")
+file(MAKE_DIRECTORY "${COLLISION_DIRECTORY}/Second")
+file(WRITE "${COLLISION_DIRECTORY}/First/Collision.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "Collision.generated.h"
+RSTRUCT() struct FFirstCollision { GENERATED() };
+]=])
+file(WRITE "${COLLISION_DIRECTORY}/Second/Collision.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "Collision.generated.h"
+RSTRUCT() struct FSecondCollision { GENERATED() };
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_CollisionTests"
+            --output "${COLLISION_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${COLLISION_DIRECTORY}/Generated"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${COLLISION_DIRECTORY}/First/Collision.h"
+            --header "${COLLISION_DIRECTORY}/Second/Collision.h"
+    RESULT_VARIABLE COLLISION_RESULT
+    OUTPUT_VARIABLE COLLISION_STDOUT
+    ERROR_VARIABLE COLLISION_STDERR
+)
+if(COLLISION_RESULT EQUAL 0)
+    message(FATAL_ERROR "HeaderTool accepted colliding generated sidecar basenames.")
+endif()
+string(FIND "${COLLISION_STDERR}" "collision" COLLISION_MESSAGE_POSITION)
+if(COLLISION_MESSAGE_POSITION EQUAL -1)
+    message(FATAL_ERROR
+        "Sidecar collision diagnostic did not name the conflict.\n${COLLISION_STDERR}")
+endif()
+
+# Unsupported member shapes and declaration contexts must be rejected by the
+# header tool with a specific diagnostic, not left for the generated C++ to
+# fail on later with an unrelated compiler error.
+function(expect_reflection_failure CASE_NAME SOURCE_BODY EXPECTED_MESSAGE)
+    set(CASE_DIRECTORY "${OUTPUT}.failure-${CASE_NAME}")
+    file(MAKE_DIRECTORY "${CASE_DIRECTORY}")
+    file(WRITE "${CASE_DIRECTORY}/Case.h"
+        "#pragma once\n#include \"ReflectionAnnotations.h\"\n${SOURCE_BODY}\n")
+    execute_process(
+        COMMAND "${TOOL}" --module "HeaderTool_Failure_${CASE_NAME}"
+                --output "${CASE_DIRECTORY}/ModuleReflection.cpp"
+                --generated-dir "${CASE_DIRECTORY}/Generated"
+                --include-dir "${FIXTURE_DIRECTORY}"
+                --header "${CASE_DIRECTORY}/Case.h"
+        RESULT_VARIABLE CASE_RESULT
+        OUTPUT_VARIABLE CASE_STDOUT
+        ERROR_VARIABLE CASE_STDERR
+    )
+    if(CASE_RESULT EQUAL 0)
+        message(FATAL_ERROR
+            "HeaderTool accepted unsupported case '${CASE_NAME}'.\n${CASE_STDOUT}")
+    endif()
+    string(FIND "${CASE_STDERR}" "${EXPECTED_MESSAGE}" CASE_MESSAGE_POSITION)
+    if(CASE_MESSAGE_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Case '${CASE_NAME}' did not report '${EXPECTED_MESSAGE}'.\n${CASE_STDERR}")
+    endif()
+endfunction()
+
+expect_reflection_failure("bitfield"
+    "RSTRUCT() struct FBitfieldBad { RPROPERTY() int Value : 3; };"
+    "bit-field")
+expect_reflection_failure("reference"
+    "RSTRUCT() struct FReferenceBad { RPROPERTY() int& Value; };"
+    "reference")
+expect_reflection_failure("volatile"
+    "RSTRUCT() struct FVolatileBad { RPROPERTY() volatile int Value; };"
+    "volatile")
+expect_reflection_failure("variadic"
+    "RSTRUCT() struct FVariadicBad { RFUNCTION() void Call(int Count, ...); };"
+    "variadic")
+expect_reflection_failure("ref-qualified"
+    "RSTRUCT() struct FRefQualifiedBad { RFUNCTION() void Call() &; };"
+    "ref-qualified")
+expect_reflection_failure("template"
+    "template <typename T> RSTRUCT() struct FTemplateBad {};"
+    "template")
+expect_reflection_failure("local"
+    "inline void FLocalFunction() { RSTRUCT() struct FLocalBad {}; }"
+    "inside a function")
+expect_reflection_failure("anonymous-namespace"
+    "namespace { RSTRUCT() struct FAnonymousNamespaceBad {}; }"
+    "anonymous namespace")
 
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
