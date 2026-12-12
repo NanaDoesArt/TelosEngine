@@ -90,13 +90,14 @@ jobs:
       - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
         shell: pwsh
         run: |
-          $header = "Engine/Source/RObject/Public/Object/Object.h"
+          $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
           $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection.cpp.stamp | Where-Object {
             $depfile = Join-Path $_.DirectoryName "ModuleReflection.cpp.d"
-            ($_.FullName -like "*\Release\ModuleReflection.cpp.stamp") -and
-              (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "Object.h" -Quiet)
+            ($_.FullName -notlike "*\Core\*") -and
+              ($_.FullName -like "*\Release\ModuleReflection.cpp.stamp") -and
+              (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
           } | Select-Object -First 1
-          if (-not $entry) { throw "No reflection depfile contains the shared Object.h header" }
+          if (-not $entry) { throw "No non-Core reflection depfile contains the transitive SmartPointer.h header" }
           $before = $entry.LastWriteTimeUtc
           Start-Sleep -Seconds 2
           (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
@@ -186,11 +187,14 @@ jobs:
       - name: Verify Ninja transitive depfile and prebuilt tool dependencies
         shell: bash
         run: |
-          header="Engine/Source/RObject/Public/Object/Object.h"
+          header="Engine/Source/Core/Public/Templates/SmartPointer.h"
           stamp=""
           while IFS= read -r candidate; do
             depfile="${candidate%.stamp}.d"
-            if grep -Fq "Object.h" "$depfile"; then stamp="$candidate"; break; fi
+            if [[ "$candidate" != *"/Core/"* ]] && grep -Fq "SmartPointer.h" "$depfile"; then
+              stamp="$candidate"
+              break
+            fi
           done < <(find build/telos -name ModuleReflection.cpp.stamp -type f)
           test -n "$stamp"
           before="$(stat -c %Y "$stamp")"
