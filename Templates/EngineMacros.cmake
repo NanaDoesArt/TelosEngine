@@ -27,6 +27,243 @@ function(telos_get_host_tool TOOL_TARGET OUT_COMMAND OUT_DEPENDENCIES)
         "checked-in platform distribution in BuildTools/.")
 endfunction()
 
+function(_telos_collect_reflection_interface TargetName Includes Definitions Visited
+        OutIncludes OutDefinitions OutVisited)
+    if(NOT TARGET "${TargetName}" OR TargetName IN_LIST Visited)
+        set(${OutIncludes} "${Includes}" PARENT_SCOPE)
+        set(${OutDefinitions} "${Definitions}" PARENT_SCOPE)
+        set(${OutVisited} "${Visited}" PARENT_SCOPE)
+        return()
+    endif()
+    list(APPEND Visited "${TargetName}")
+    foreach(PropertyName INTERFACE_INCLUDE_DIRECTORIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+        get_target_property(TargetValues "${TargetName}" ${PropertyName})
+        if(TargetValues AND NOT TargetValues STREQUAL "TargetValues-NOTFOUND")
+            foreach(Value IN LISTS TargetValues)
+                if(Value MATCHES "\\$<")
+                    list(APPEND Includes "$<TARGET_GENEX_EVAL:${TargetName},${Value}>")
+                else()
+                    list(APPEND Includes "${Value}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
+    get_target_property(TargetDefinitions "${TargetName}" INTERFACE_COMPILE_DEFINITIONS)
+    if(TargetDefinitions AND NOT TargetDefinitions STREQUAL "TargetDefinitions-NOTFOUND")
+        foreach(Value IN LISTS TargetDefinitions)
+            if(Value MATCHES "\\$<")
+                list(APPEND Definitions "$<TARGET_GENEX_EVAL:${TargetName},${Value}>")
+            else()
+                list(APPEND Definitions "${Value}")
+            endif()
+        endforeach()
+    endif()
+    get_target_property(Dependencies "${TargetName}" INTERFACE_LINK_LIBRARIES)
+    if(Dependencies AND NOT Dependencies STREQUAL "Dependencies-NOTFOUND")
+        foreach(Dependency IN LISTS Dependencies)
+            if(TARGET "${Dependency}")
+                _telos_collect_reflection_interface(
+                    "${Dependency}" "${Includes}" "${Definitions}" "${Visited}"
+                    ChildIncludes ChildDefinitions ChildVisited)
+                set(Includes "${ChildIncludes}")
+                set(Definitions "${ChildDefinitions}")
+                set(Visited "${ChildVisited}")
+            endif()
+        endforeach()
+    endif()
+    list(REMOVE_DUPLICATES Includes)
+    list(REMOVE_DUPLICATES Definitions)
+    list(REMOVE_DUPLICATES Visited)
+    set(${OutIncludes} "${Includes}" PARENT_SCOPE)
+    set(${OutDefinitions} "${Definitions}" PARENT_SCOPE)
+    set(${OutVisited} "${Visited}" PARENT_SCOPE)
+endfunction()
+
+function(telos_generate_reflection_sources)
+    telos_get_host_tool(TelosReflectionHeaderTool ReflectionToolCommand ReflectionToolDependencies)
+
+    get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+    set(PrebuildCommands "")
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
+        get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
+        get_property(ModuleName GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_NAME")
+        if(NOT Output)
+            message(FATAL_ERROR "[Telos] Missing reflection output for ${ModuleTarget}.")
+        endif()
+
+        get_target_property(IncludeDirs "${ModuleTarget}" INCLUDE_DIRECTORIES)
+        get_target_property(CompileDefinitions "${ModuleTarget}" COMPILE_DEFINITIONS)
+        if(NOT IncludeDirs OR IncludeDirs STREQUAL "IncludeDirs-NOTFOUND")
+            set(IncludeDirs "")
+        endif()
+        if(NOT CompileDefinitions OR CompileDefinitions STREQUAL "CompileDefinitions-NOTFOUND")
+            set(CompileDefinitions "")
+        endif()
+
+
+        get_target_property(LinkedTargets "${ModuleTarget}" LINK_LIBRARIES)
+        set(VisitedTargets "")
+        set(DependencyIncludes "")
+        set(DependencyDefinitions "")
+        if(LinkedTargets AND NOT LinkedTargets STREQUAL "LinkedTargets-NOTFOUND")
+            foreach(LinkedTarget IN LISTS LinkedTargets)
+                if(TARGET "${LinkedTarget}")
+                    _telos_collect_reflection_interface(
+                        "${LinkedTarget}" "${DependencyIncludes}" "${DependencyDefinitions}"
+                        "${VisitedTargets}" NextIncludes NextDefinitions NextVisited)
+                    set(DependencyIncludes "${NextIncludes}")
+                    set(DependencyDefinitions "${NextDefinitions}")
+                    set(VisitedTargets "${NextVisited}")
+                endif()
+            endforeach()
+        endif()
+
+        list(APPEND IncludeDirs ${DependencyIncludes})
+        list(APPEND CompileDefinitions ${DependencyDefinitions})
+        list(REMOVE_DUPLICATES IncludeDirs)
+        list(REMOVE_DUPLICATES CompileDefinitions)
+
+        set(Arguments --module "${ModuleName}" --output "${Output}")
+        get_property(GeneratedDirectory GLOBAL PROPERTY "${ModuleTarget}_GENERATED_DIR")
+        if(NOT GeneratedDirectory)
+            message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
+        endif()
+        list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
+        # A source build can hand the tool its Clang resource directory. A
+        # prebuilt tool locates its bundled resource directory itself, so this
+        # block is optional rather than a configure-time requirement.
+        get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
+        if(ClangResourceDir)
+            if(NOT IS_DIRECTORY "${ClangResourceDir}")
+                message(FATAL_ERROR
+                    "[Telos] Clang resource directory does not exist: ${ClangResourceDir}")
+            endif()
+            if(NOT IS_DIRECTORY "${ClangResourceDir}/include")
+                message(FATAL_ERROR
+                    "[Telos] Clang resource directory has no builtin include directory: ${ClangResourceDir}/include")
+            endif()
+            list(APPEND Arguments
+                --clang-arg "-resource-dir=${ClangResourceDir}"
+                --clang-arg -isystem
+                --clang-arg "${ClangResourceDir}/include"
+            )
+        endif()
+        if(CMAKE_CXX_COMPILER_TARGET)
+            list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
+        endif()
+        if(CMAKE_SYSROOT)
+            list(APPEND Arguments --clang-arg "--sysroot=${CMAKE_SYSROOT}")
+        endif()
+        if(MSVC)
+            list(APPEND Arguments
+                --clang-arg -fms-compatibility
+                --clang-arg -fms-extensions
+                --clang-arg -fdelayed-template-parsing
+            )
+        endif()
+        foreach(Header IN LISTS Headers)
+            list(APPEND Arguments --header "${Header}")
+        endforeach()
+        foreach(IncludeDir IN LISTS IncludeDirs)
+            # Some include roots (notably generated API directories) may be created
+            # later in the build, so do not require them to exist at configure time.
+            set(EvaluatedInclude "$<TARGET_GENEX_EVAL:${ModuleTarget},${IncludeDir}>")
+            list(APPEND Arguments "--include-dir=${EvaluatedInclude}")
+        endforeach()
+        # These are the host compiler's implicit system headers (including the
+        # C++ standard library). Pass them as system paths, not -I paths: putting
+        # GCC's intrinsic headers ahead of Clang's resource headers makes Clang
+        # parse GCC-only builtins such as __builtin_ia32_cmpgtps.
+        foreach(SystemIncludeDir IN LISTS CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+            list(APPEND Arguments --system-include-dir "${SystemIncludeDir}")
+        endforeach()
+        foreach(Definition IN LISTS CompileDefinitions)
+            set(EvaluatedDefinition
+                "$<TARGET_GENEX_EVAL:${ModuleTarget},${Definition}>")
+            list(APPEND Arguments "--define=${EvaluatedDefinition}")
+        endforeach()
+
+        # A stamp is the primary output so a successful no-content-change pass
+        # is still recorded as complete. The generated C++ and sidecars are
+        # byproducts consumed by the module's normal compilation.
+        set(Stamp "${Output}.stamp")
+        set(DependencyFile "${Output}.d")
+        list(APPEND Arguments
+            --dependency-file "${DependencyFile}"
+            --dependency-target "${Stamp}")
+        set(SidecarByproducts "")
+        foreach(Header IN LISTS Headers)
+            get_filename_component(HeaderFilename "${Header}" NAME)
+            string(REGEX REPLACE "\\.[^.]*$" ".generated.h" SidecarFilename "${HeaderFilename}")
+            file(READ "${Header}" HeaderContent)
+            string(FIND "${HeaderContent}" "${SidecarFilename}" SidecarPosition)
+            if(NOT SidecarPosition EQUAL -1)
+                list(APPEND SidecarByproducts "${GeneratedDirectory}/${SidecarFilename}")
+            endif()
+        endforeach()
+        list(REMOVE_DUPLICATES SidecarByproducts)
+
+        # The pre-build executable and module-owned headers are real build
+        # dependencies. The depfile additionally records every transitively
+        # included header Clang opened, so a change to a shared engine header
+        # reruns reflection even when no explicit module header changed.
+        # CMake 3.21+ supports DEPFILE for Ninja, Makefiles, Visual Studio,
+        # and Xcode generators. Keep transitive include tracking generator-
+        # independent so shared-header edits always retrigger reflection.
+        add_custom_command(
+            OUTPUT "${Stamp}"
+            BYPRODUCTS "${Output}" ${SidecarByproducts}
+            COMMAND "${ReflectionToolCommand}" ${Arguments}
+            COMMAND "${CMAKE_COMMAND}" -E touch "${Stamp}"
+            DEPENDS ${ReflectionToolDependencies} ${Headers}
+            DEPFILE "${DependencyFile}"
+            COMMENT "Generating reflected registrations for ${ModuleName}..."
+            COMMAND_EXPAND_LISTS
+            VERBATIM
+        )
+        set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
+        set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
+        add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
+        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Modules" EXCLUDE_FROM_ALL TRUE)
+        add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
+    endforeach()
+
+    # Preserve an explicit workspace entry point for CI and developers.
+    # This is an aggregate target only: it has no commands of its own, and its
+    # per-module dependencies remain output/stamp based and incremental.
+    add_custom_target(TelosReflection)
+    set_target_properties(TelosReflection PROPERTIES FOLDER "BuildTools" EXCLUDE_FROM_ALL TRUE)
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        if(ReflectionTarget)
+            add_dependencies(TelosReflection "${ReflectionTarget}")
+        endif()
+    endforeach()
+
+    # Reflection for a module must wait for dependency sidecars and rerun when
+    # those dependency reflection outputs are regenerated.
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        get_property(Stamp GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP")
+        get_property(Dependencies GLOBAL PROPERTY "${ModuleTarget}_DEPS")
+        get_property(PublicInterfaceDependencies GLOBAL PROPERTY "${ModuleTarget}_PUBLIC_INTERFACE_DEPS")
+        get_property(PrivateInterfaceDependencies GLOBAL PROPERTY "${ModuleTarget}_PRIVATE_INTERFACE_DEPS")
+        foreach(Dependency IN LISTS Dependencies PublicInterfaceDependencies PrivateInterfaceDependencies)
+            if(NOT Dependency)
+                continue()
+            endif()
+            string(REPLACE "::" "_" DependencyTarget "Module_${Dependency}")
+            get_property(DependencyStamp GLOBAL PROPERTY "${DependencyTarget}_REFLECTION_STAMP")
+            get_property(DependencyReflectionTarget GLOBAL PROPERTY "${DependencyTarget}_REFLECTION_TARGET")
+            if(DependencyStamp AND DependencyReflectionTarget)
+                add_custom_command(OUTPUT "${Stamp}" APPEND DEPENDS "${DependencyStamp}")
+                add_dependencies("${ReflectionTarget}" "${DependencyReflectionTarget}")
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
 function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
     set(BUILD_TOOLS_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
