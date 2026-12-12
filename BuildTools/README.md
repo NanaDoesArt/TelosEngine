@@ -1,12 +1,14 @@
 # BuildTools
 
-This directory is the release-output root for host-side build tools. CMake
-places each tool in a platform-specific subdirectory and reuses that executable
-on subsequent configurations.
+This is the checked-in release-output directory for engine-maintained host
+build tools. The engine repository owns these binaries and their runtime
+dependencies. Engine users receive the matching tool when they clone the
+repository; they do not download CI artifacts, build HeaderTool, or install
+LLVM/Clang.
 
 ## Reflection Header Tool
 
-The HeaderTool Release output is:
+Each supported host platform has one flat platform directory:
 
 ```
 BuildTools/
@@ -19,20 +21,26 @@ BuildTools/
     clang-resource/include/...
 ```
 
-The exact platform directory is selected from CMake's system name and processor.
-The workspace checks this location before configuring the HeaderTool project.
-If the executable is absent, the pre-build stage builds HeaderTool from source
-and writes the Release output here. Set
-`-DTELOS_PREBUILD_FROM_SOURCE=ON` to force a source rebuild.
+The platform directory is selected from CMake's system name and processor.
+The Release executable and all files needed to run it are committed here.
+CI uploads matching build outputs as maintainer artifacts so they can be
+reviewed and committed when the HeaderTool implementation or its dependencies
+change. CI artifacts are a maintenance aid, not a runtime download step.
+
+CMake uses the checked-in executable by default. If the expected platform
+binary is missing, configuration fails with a distribution error rather than
+silently trying to install or build LLVM/Clang.
+
+Engine maintainers can explicitly build HeaderTool from source with:
+
+```sh
+cmake -S . -B Build/CMake -DTELOS_PREBUILD_FROM_SOURCE=ON
+```
+
+A source build requires the LLVM/Clang development package. It writes the
+Release executable and its runtime files into the corresponding platform
+directory. Commit those outputs to the repository after validating them.
 
 The executable's Clang builtin headers are copied into
-`clang-resource/include` beside the binary. On Windows, required runtime DLLs
-are copied beside the executable as well.
-
-The tool locates Clang's builtin headers in this order:
-
-1. `TELOS_CLANG_RESOURCE_DIR` environment variable
-2. `CLANG_RESOURCE_DIR` compiled into the tool
-3. `<tool directory>/clang-resource`
-4. `<tool directory>/lib/clang/<version>` or `../lib/clang/<version>`
-5. Clang's compiled-in default resource path
+`clang-resource/include` beside the binary. Windows runtime DLLs are copied
+beside the executable as well.
