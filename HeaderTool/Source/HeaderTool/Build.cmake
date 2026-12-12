@@ -6,7 +6,7 @@ set(MODULE_HOST_TOOL_TARGET "${PARENT_PROJECT_NAME}")
 # the workspace invokes this executable during build-time reflection generation.
 add_executable(${PARENT_PROJECT_NAME} EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
 target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
-target_include_directories(HeaderTool SYSTEM PRIVATE
+target_include_directories(${PARENT_PROJECT_NAME} SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS}
     ${CLANG_INCLUDE_DIRS}
 )
