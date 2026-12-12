@@ -425,10 +425,9 @@ function(telos_orchestrate_workspace)
     option(TELOS_HEADER_TOOL_ONLY
         "Configure only the source-built HeaderTool and its standalone tests" OFF)
     if(TELOS_HEADER_TOOL_ONLY)
-        if(NOT PREBUILD_FROM_SOURCE OR NOT TELOS_PREBUILD_PROJECT)
+        if(NOT TELOS_PREBUILD_PROJECT)
             message(FATAL_ERROR
-                "[Telos] TELOS_HEADER_TOOL_ONLY requires "
-                "TELOS_PREBUILD_FROM_SOURCE=ON and a configured pre-build project.")
+                "[Telos] TELOS_HEADER_TOOL_ONLY requires a configured pre-build project.")
         endif()
         message(STATUS
             "[Telos] HeaderTool-only configuration: runtime projects and engine dependencies are excluded.")
