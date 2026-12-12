@@ -8,7 +8,8 @@ function(telos_stage_project_config PROJ OUT_DIR)
     file(GLOB_RECURSE PROJECT_CONFIG_FILES CONFIGURE_DEPENDS
             "${PROJECT_CONFIG_DIR}/*")
 
-    add_custom_target(StageConfig_${PROJ} ALL
+    set(CONFIG_STAGE_TARGET "${PROJ}_StageConfig")
+    add_custom_target(${CONFIG_STAGE_TARGET}
             COMMAND ${CMAKE_COMMAND} -E make_directory "${OUT_DIR}/Config"
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                     "${PROJECT_CONFIG_DIR}"
@@ -17,8 +18,8 @@ function(telos_stage_project_config PROJ OUT_DIR)
             COMMENT "Staging ${PROJ}/Config next to its build output..."
             VERBATIM
     )
-    set_target_properties(StageConfig_${PROJ} PROPERTIES FOLDER "Packaging")
-    add_dependencies(${PROJ} StageConfig_${PROJ})
+    set_target_properties(${CONFIG_STAGE_TARGET} PROPERTIES FOLDER "${PROJ}/Packaging")
+    add_dependencies(${PROJ} ${CONFIG_STAGE_TARGET})
 endfunction()
 
 function(telos_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
@@ -37,15 +38,16 @@ function(telos_create_staging_target PROJ MODULE_TARGETS OUT_DIR)
     endforeach()
 
     if(VALID_TARGETS)
-        add_custom_target(Stage_${PROJ} ALL
+        set(RUNTIME_STAGE_TARGET "${PROJ}_StageRuntime")
+        add_custom_target(${RUNTIME_STAGE_TARGET}
                 COMMAND ${CMAKE_COMMAND} -E make_directory "${OUT_DIR}"
                 ${COPY_COMMANDS}
                 DEPENDS ${VALID_TARGETS}
                 COMMENT "Staging dependency-complete runtime closure for ${PROJ}..."
                 VERBATIM
         )
-        set_target_properties(Stage_${PROJ} PROPERTIES FOLDER "Packaging")
-        add_dependencies(${PROJ} Stage_${PROJ})
+        set_target_properties(${RUNTIME_STAGE_TARGET} PROPERTIES FOLDER "${PROJ}/Packaging")
+        add_dependencies(${PROJ} ${RUNTIME_STAGE_TARGET})
     endif()
 endfunction()
 
@@ -75,7 +77,7 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
         message(FATAL_ERROR "[Telos Packaging] Missing build metadata for baked module '${MOD_TARGET}'.")
     endif()
 
-    set(BAKED_TARGET "Baked_${PROJ}_${MOD_TARGET}")
+    set(BAKED_TARGET "${MOD_TARGET}_Baked")
     set(MODULE_API_SYMBOL "TelosGetModuleAPI_${MODULE_ID_HEX}")
     add_library(${BAKED_TARGET} OBJECT ${SOURCE_FILES} ${HEADER_FILES})
     add_dependencies(${BAKED_TARGET} "${MOD_TARGET}_Reflection")
@@ -159,7 +161,7 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
     endif()
 
     set_target_properties(${BAKED_TARGET} PROPERTIES
-        FOLDER "Modules"
+        FOLDER "${PROJ}/Modules"
         EXCLUDE_FROM_ALL TRUE
         POSITION_INDEPENDENT_CODE ON
         CXX_VISIBILITY_PRESET hidden
