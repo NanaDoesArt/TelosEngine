@@ -84,6 +84,39 @@ jobs:
             Where-Object { $_.FullName -like "*Baked_Game_Module_Engine_Launch*" } |
             Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
 
+          Write-Host "=== Baked Launch Visual Studio project source entry ==="
+          $project = "build/telos/Baked_Game_Module_Engine_Launch.vcxproj"
+          if (-not (Test-Path $project)) {
+            Write-Host "Missing project: $project"
+          } else {
+            [xml]$xml = Get-Content $project
+            $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+            $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
+            $items = $xml.SelectNodes("//msb:ItemGroup/msb:ClCompile[contains(@Include, 'ModuleReflection.cpp')]", $ns)
+            if ($items.Count -eq 0) {
+              Write-Host "ModuleReflection.cpp is absent from the baked target's ClCompile items."
+            } else {
+              foreach ($item in $items) {
+                Write-Host "ClCompile Include: $($item.Include)"
+                foreach ($metadata in $item.ChildNodes) {
+                  Write-Host "  $($metadata.Name) = $($metadata.InnerText)"
+                }
+              }
+            }
+            Write-Host "=== Matching source entries and exclusions in all project configurations ==="
+            Select-String -Path $project -Pattern "ModuleReflection.cpp|ExcludedFromBuild" |
+              ForEach-Object { $_.Line.Trim() }
+          }
+
+          Write-Host "=== Runtime Launch Visual Studio project source entry ==="
+          $runtimeProject = "build/telos/Engine_Module_Engine_Launch.vcxproj"
+          if (Test-Path $runtimeProject) {
+            Select-String -Path $runtimeProject -Pattern "ModuleReflection.cpp|ExcludedFromBuild" |
+              ForEach-Object { $_.Line.Trim() }
+          } else {
+            Write-Host "Runtime project not found at expected path: $runtimeProject"
+          }
+
       - name: Build Debug configuration independently
         run: cmake --build build/telos --config Debug --target Game --parallel 2
 
