@@ -262,9 +262,10 @@ jobs:
           lib_dir="BuildTools/Linux-x86_64/lib"
           mkdir -p "$lib_dir"
 
-          # Keep glibc and the compiler's standard C++ runtime as host
-          # dependencies; bundle Clang/LLVM and every other non-baseline
-          # shared library required by the executable.
+          # Bundle every non-baseline dependency under the exact SONAME the
+          # dynamic loader requests. Copying only readlink -f's canonical
+          # filename drops ABI symlinks (for example libxml2.so.2 ->
+          # libxml2.so.2.9.14), allowing the CI host to mask missing files.
           is_host_runtime() {
             case "$(basename "$1")" in
               libc.so.*|libm.so.*|libpthread.so.*|librt.so.*|libdl.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*|linux-vdso.so.*)
@@ -278,27 +279,112 @@ jobs:
           while (("${#queue[@]}" > 0)); do
             current="${queue[0]}"
             queue=("${queue[@]:1}")
-            while IFS= read -r dependency; do
-              [[ -n "$dependency" ]] || continue
-              dependency="$(readlink -f "$dependency")"
-              is_host_runtime "$dependency" && continue
-              name="$(basename "$dependency")"
-              if [[ -z "${visited[$name]+x}" ]]; then
-                cp -L "$dependency" "$lib_dir/$name"
-                patchelf --set-rpath '$ORIGIN' "$lib_dir/$name"
-                visited[$name]=1
-                queue+=("$lib_dir/$name")
+            dependencies="$(ldd "$current")"
+            if grep -q "not found" <<< "$dependencies"; then
+              printf '%s\n' "$dependencies"
+              echo "Unresolved dependency while packaging: $current" >&2
+              exit 1
+            fi
+
+            while IFS=
+
+      - name: Upload Linux HeaderTool distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: header-tool-linux-x86_64
+          path: BuildTools/Linux-x86_64/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Validate BuildTools output and reuse
+        shell: bash
+        run: |
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          test -x "$tool"
+          test -d "BuildTools/Linux-x86_64/clang-resource/include"
+          "$tool" --help >/dev/null
+          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
+
+      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
+        shell: bash
+        run: |
+          header="Engine/Source/Core/Public/Templates/SmartPointer.h"
+          stamp=""
+          while IFS= read -r candidate; do
+            depfile="${candidate%.stamp}.d"
+            if [[ "$candidate" != *"/Core/"* ]] && grep -Fq "SmartPointer.h" "$depfile"; then
+              stamp="$candidate"
+              break
+            fi
+          done < <(find build/telos -name ModuleReflection-Release.cpp.stamp -type f)
+          test -n "$stamp"
+          before="$(stat -c %Y "$stamp")"
+          sleep 2
+          touch "$header"
+          cmake --build build/telos --target TelosReflectionPrebuild --parallel
+          after="$(stat -c %Y "$stamp")"
+          test "$after" -gt "$before"
+
+          prebuilt_tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection-Release.cpp.stamp -type f | head -n 1)"
+          test -n "$prebuilt_stamp"
+          before="$(stat -c %Y "$prebuilt_stamp")"
+          sleep 2
+          touch "$prebuilt_tool"
+          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+          after="$(stat -c %Y "$prebuilt_stamp")"
+          test "$after" -gt "$before"
+
+\t' read -r soname resolved; do
+              [[ -n "$soname" && -n "$resolved" ]] || continue
+              resolved="$(readlink -f "$resolved")"
+              is_host_runtime "$soname" && continue
+              destination="$lib_dir/$soname"
+              if [[ -z "${visited[$soname]+x}" ]]; then
+                cp -L "$resolved" "$destination"
+                patchelf --set-rpath '$ORIGIN' "$destination"
+                visited[$soname]=1
+                queue+=("$destination")
               fi
-            done < <(ldd "$current" | awk '/=> \/[^ ]+/ { print $3 } /^\// { print $1 }')
+            done < <(ldd "$current" | awk '
+              /=> \/[^ ]+/ { print $1 "\t" $3; next }
+              /^\// {
+                path=$1
+                name=path
+                sub(/^.*\//, "", name)
+                print name "\t" path
+              }
+            ')
           done
 
           patchelf --set-rpath '$ORIGIN/lib' "$tool"
           echo "Bundled runtime libraries:"
           find "$lib_dir" -maxdepth 1 -type f -printf '%f\n' | sort
-          if ldd "$tool" | grep -q "not found"; then
-            ldd "$tool"
+
+          # ldd must resolve every non-baseline library from this package,
+          # never from a coincidentally installed copy on the CI runner.
+          resolved_dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
+          if grep -q "not found" <<< "$resolved_dependencies"; then
+            printf '%s\n' "$resolved_dependencies"
             exit 1
           fi
+          while IFS= read -r line; do
+            [[ "$line" == *"=>"* ]] || continue
+            soname="$(awk '{print $1}' <<< "$line")"
+            resolved="$(awk '{print $3}' <<< "$line")"
+            [[ "$resolved" == /* ]] || continue
+            is_host_runtime "$soname" && continue
+            case "$(readlink -f "$resolved")" in
+              "$(readlink -f "$lib_dir")"/*) ;;
+              *) echo "Non-baseline dependency is not bundled: $soname => $resolved" >&2; exit 1 ;;
+            esac
+          done <<< "$resolved_dependencies"
+          test -f "$lib_dir/libxml2.so.2"
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Upload Linux HeaderTool distribution
