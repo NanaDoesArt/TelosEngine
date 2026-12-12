@@ -56,10 +56,6 @@ if(PREBUILD_STEP)
             "in its Target.cmake.")
     endif()
 
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Tool/CMakeLists.txt")
-        add_subdirectory(Tool)
-    endif()
-
     if(NOT TARGET "${PREBUILD_EXECUTABLE}")
         message(FATAL_ERROR
             "[Telos] Pre-build project '${DIR_NAME}' did not define the "

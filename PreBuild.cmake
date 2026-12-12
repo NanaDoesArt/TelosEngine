@@ -14,7 +14,7 @@
 # Engine users consume those binaries and never configure HeaderTool or install
 # LLVM/Clang. A missing binary is a packaging error, not an implicit source-build
 # fallback. Engine maintainers can explicitly build HeaderTool from source with
-# -DTELOS_PREBUILD_FROM_SOURCE=ON.
+# -DTELOS_ENGINE_DEVELOPER=ON.
 # ==============================================================================
 
 # Project whose Target.cmake sets PREBUILD_STEP ON.
