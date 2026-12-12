@@ -34,16 +34,9 @@ jobs:
   windows-msvc-clang-tool:
     name: Validate reflection prebuild and generated sources with MSVC
     runs-on: windows-2022
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-
-      # Reuse compiler outputs across fresh GitHub-hosted runner instances.
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
 
       # HeaderTool's CMake dependency setup bootstraps the pinned development
       # archive when the Windows runner has only the compiler-only installer.
@@ -51,10 +44,6 @@ jobs:
         run: >
           cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
           -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
-          -DCMAKE_POLICY_CMP0141=NEW
           -DTELOS_PREBUILD_FROM_SOURCE=ON
 
       - name: Build reflection prebuild
@@ -189,10 +178,6 @@ jobs:
           -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           -DCMAKE_POLICY_CMP0141=NEW
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
-
-      - name: Show compiler cache statistics
-        if: always()
-        run: sccache --show-stats
 
       - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
         shell: pwsh
@@ -335,8 +320,6 @@ jobs:
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
 
       - name: Show compiler cache statistics
