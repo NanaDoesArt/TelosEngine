@@ -419,6 +419,22 @@ function(telos_orchestrate_workspace)
         add_subdirectory("${TELOS_PREBUILD_PROJECT}")
     endif()
 
+    # HeaderTool distribution builds are host-tool builds, not engine builds.
+    # Avoid configuring runtime projects and their third-party dependencies
+    # (SDL, RmlUi, etc.) when CI only needs to compile/package the host tool.
+    option(TELOS_HEADER_TOOL_ONLY
+        "Configure only the source-built HeaderTool and its standalone tests" OFF)
+    if(TELOS_HEADER_TOOL_ONLY)
+        if(NOT PREBUILD_FROM_SOURCE OR NOT TELOS_PREBUILD_PROJECT)
+            message(FATAL_ERROR
+                "[Telos] TELOS_HEADER_TOOL_ONLY requires "
+                "TELOS_PREBUILD_FROM_SOURCE=ON and a configured pre-build project.")
+        endif()
+        message(STATUS
+            "[Telos] HeaderTool-only configuration: runtime projects and engine dependencies are excluded.")
+        return()
+    endif()
+
     set(RUNTIME_PROJECTS "")
     foreach(PROJ ${DISCOVERED_PROJECTS})
         get_property(IS_PREBUILD GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_PREBUILD")
