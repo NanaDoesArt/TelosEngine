@@ -12,7 +12,7 @@ function(telos_prebuild_tool OUT_COMMAND OUT_DEPENDENCIES)
         set(${OUT_DEPENDENCIES} "${PrebuildTarget}" PARENT_SCOPE)
     elseif(PrebuildPath)
         set(${OUT_COMMAND} "${PrebuildPath}" PARENT_SCOPE)
-        set(${OUT_DEPENDENCIES} "" PARENT_SCOPE)
+        set(${OUT_DEPENDENCIES} "${PrebuildPath}" PARENT_SCOPE)
     else()
         message(FATAL_ERROR
             "[Telos] No pre-build tool is available. Mark a project with "
@@ -34,9 +34,9 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
         get_target_property(TargetValues "${TargetName}" ${PropertyName})
         if(TargetValues AND NOT TargetValues STREQUAL "TargetValues-NOTFOUND")
             foreach(Value IN LISTS TargetValues)
-                if(Value MATCHES "^\\$<BUILD_INTERFACE:(.*)>$")
-                    list(APPEND Includes "${CMAKE_MATCH_1}")
-                elseif(NOT Value MATCHES "\\$<")
+                if(Value MATCHES "\\$<")
+                    list(APPEND Includes "$<TARGET_GENEX_EVAL:${TargetName},${Value}>")
+                else()
                     list(APPEND Includes "${Value}")
                 endif()
             endforeach()
@@ -45,7 +45,9 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
     get_target_property(TargetDefinitions "${TargetName}" INTERFACE_COMPILE_DEFINITIONS)
     if(TargetDefinitions AND NOT TargetDefinitions STREQUAL "TargetDefinitions-NOTFOUND")
         foreach(Value IN LISTS TargetDefinitions)
-            if(NOT Value MATCHES "\\$<")
+            if(Value MATCHES "\\$<")
+                list(APPEND Definitions "$<TARGET_GENEX_EVAL:${TargetName},${Value}>")
+            else()
                 list(APPEND Definitions "${Value}")
             endif()
         endforeach()
@@ -160,9 +162,8 @@ function(telos_generate_reflection_sources)
         foreach(IncludeDir IN LISTS IncludeDirs)
             # Some include roots (notably generated API directories) may be created
             # later in the build, so do not require them to exist at configure time.
-            if(NOT IncludeDir MATCHES "\\$<")
-                list(APPEND Arguments --include-dir "${IncludeDir}")
-            endif()
+            list(APPEND Arguments --include-dir
+                "$<TARGET_GENEX_EVAL:${ModuleTarget},${IncludeDir}>")
         endforeach()
         # These are the host compiler's implicit system headers (including the
         # C++ standard library). Pass them as system paths, not -I paths: putting
@@ -172,7 +173,8 @@ function(telos_generate_reflection_sources)
             list(APPEND Arguments --system-include-dir "${SystemIncludeDir}")
         endforeach()
         foreach(Definition IN LISTS CompileDefinitions)
-            list(APPEND Arguments --define "${Definition}")
+            list(APPEND Arguments --define
+                "$<TARGET_GENEX_EVAL:${ModuleTarget},${Definition}>")
         endforeach()
 
         # A stamp is the primary output so a successful no-content-change pass
@@ -199,17 +201,16 @@ function(telos_generate_reflection_sources)
         # dependencies. The depfile additionally records every transitively
         # included header Clang opened, so a change to a shared engine header
         # reruns reflection even when no explicit module header changed.
-        set(DepfileOption "")
-        if(CMAKE_GENERATOR MATCHES "Ninja")
-            set(DepfileOption DEPFILE "${DependencyFile}")
-        endif()
+        # CMake 3.21+ supports DEPFILE for Ninja, Makefiles, Visual Studio,
+        # and Xcode generators. Keep transitive include tracking generator-
+        # independent so shared-header edits always retrigger reflection.
         add_custom_command(
             OUTPUT "${Stamp}"
             BYPRODUCTS "${Output}" ${SidecarByproducts}
             COMMAND "${ReflectionToolCommand}" ${Arguments}
             COMMAND "${CMAKE_COMMAND}" -E touch "${Stamp}"
             DEPENDS ${ReflectionToolDependencies} ${Headers}
-            ${DepfileOption}
+            DEPFILE "${DependencyFile}"
             COMMENT "Generating reflected registrations for ${ModuleName}..."
             COMMAND_EXPAND_LISTS
             VERBATIM

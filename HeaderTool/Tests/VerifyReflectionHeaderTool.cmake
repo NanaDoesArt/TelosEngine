@@ -599,6 +599,62 @@ expect_reflection_failure("anonymous-namespace"
     "namespace { RSTRUCT() struct FAnonymousNamespaceBad {}; }"
     "anonymous namespace")
 
+
+# Alias classification must follow the active preprocessor definition, not
+# whichever textual definition the include-graph scanner encountered first.
+set(ACTIVE_ALIAS_DIRECTORY "${OUTPUT}.active-aliases")
+file(MAKE_DIRECTORY "${ACTIVE_ALIAS_DIRECTORY}")
+file(WRITE "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+
+#if 0
+#define TELOS_ACTIVE_ALIAS() RCLASS()
+#endif
+#define TELOS_ACTIVE_ALIAS() RSTRUCT()
+TELOS_ACTIVE_ALIAS() struct FActiveStructAlias {};
+
+#undef TELOS_ACTIVE_ALIAS
+#define TELOS_ACTIVE_ALIAS() RCLASS()
+#undef TELOS_ACTIVE_ALIAS
+#define TELOS_ACTIVE_ALIAS() RSTRUCT()
+TELOS_ACTIVE_ALIAS() struct FRedefinedStructAlias {};
+
+#undef TELOS_ACTIVE_ALIAS
+#define TELOS_ACTIVE_ALIAS() TELOS_NOT_A_REFLECTION_MACRO()
+TELOS_ACTIVE_ALIAS() struct FInactiveReflectionAlias {};
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_ActiveAliasTests"
+            --output "${ACTIVE_ALIAS_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${ACTIVE_ALIAS_DIRECTORY}/Generated"
+            --include-dir "${ACTIVE_ALIAS_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h"
+    RESULT_VARIABLE ACTIVE_ALIAS_RESULT
+    OUTPUT_VARIABLE ACTIVE_ALIAS_STDOUT
+    ERROR_VARIABLE ACTIVE_ALIAS_STDERR
+)
+if(NOT ACTIVE_ALIAS_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool active alias resolution failed: ${ACTIVE_ALIAS_STDERR}")
+endif()
+file(READ "${ACTIVE_ALIAS_DIRECTORY}/ModuleReflection.cpp" ACTIVE_ALIAS_GENERATED)
+foreach(EXPECTED "FActiveStructAlias" "FRedefinedStructAlias")
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${EXPECTED}" ACTIVE_ALIAS_POSITION)
+    if(ACTIVE_ALIAS_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Active struct alias '${EXPECTED}' was not reflected.\n${ACTIVE_ALIAS_GENERATED}")
+    endif()
+endforeach()
+foreach(UNEXPECTED "FInactiveReflectionAlias")
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${UNEXPECTED}" ACTIVE_ALIAS_POSITION)
+    if(NOT ACTIVE_ALIAS_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Inactive/non-reflection alias '${UNEXPECTED}' was incorrectly reflected.\n${ACTIVE_ALIAS_GENERATED}")
+    endif()
+endforeach()
+
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
     execute_process(

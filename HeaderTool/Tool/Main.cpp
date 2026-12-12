@@ -1233,10 +1233,11 @@ public:
     }
 
     void MacroDefined(const clang::Token& MacroName,
-                      const clang::MacroDirective*) override
+                      const clang::MacroDirective* Directive) override
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
+        UpdateReflectionAlias(MacroName, Directive ? Directive->getMacroInfo() : nullptr);
     }
 
     void MacroUndefined(const clang::Token& MacroName,
@@ -1245,10 +1246,16 @@ public:
     {
         MarkCandidateHeaderMacroMutation(MacroName.getLocation());
         RecordMacroMutation(MacroName);
+        if (const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo())
+        {
+            const std::string Name = Identifier->getName().str();
+            if (Name != "RCLASS" && Name != "RSTRUCT" && Name != "RINTERFACE")
+                ParseState.AliasKinds.erase(Name);
+        }
     }
 
     void MacroExpands(const clang::Token& MacroName,
-                      const clang::MacroDefinition&,
+                      const clang::MacroDefinition& Definition,
                       clang::SourceRange Range,
                       const clang::MacroArgs*) override
     {
@@ -1259,15 +1266,14 @@ public:
             return;
 
         const std::string Name = Identifier->getName().str();
-        if (const auto Alias = ParseState.AliasKinds.find(Name);
-            Alias != ParseState.AliasKinds.end())
+        const std::string Kind = ResolveActiveMacroKind(Definition);
+        if (!Kind.empty())
         {
-            // Type macro expansions are keyed by the alias invocation location
-            // rather than an inner expansion inside the alias definition, so a
-            // user-defined alias associates with the declaration exactly like
-            // the underlying RCLASS/RSTRUCT/RINTERFACE macro would.
+            // Classify the active definition at the expansion site. The
+            // include-graph scan is only a candidate filter; it must not let an
+            // inactive or superseded #define decide the reflected declaration.
             ParseState.TypeMacros.push_back({
-                Alias->second, MacroName.getLocation(), Range.getEnd()});
+                Kind, MacroName.getLocation(), Range.getEnd()});
         }
         else if (Name == "GENERATED")
             ParseState.GeneratedBodies.push_back({MacroName.getLocation()});
@@ -1304,6 +1310,57 @@ public:
     }
 
 private:
+    static bool IsPrimitiveReflectionMacro(const std::string& Name)
+    {
+        return Name == "RCLASS" || Name == "RSTRUCT" || Name == "RINTERFACE";
+    }
+
+    std::string ResolveMacroInfoKind(const clang::MacroInfo* Info) const
+    {
+        if (!Info)
+            return {};
+
+        for (const clang::Token& Token : Info->tokens())
+        {
+            const clang::IdentifierInfo* Identifier = Token.getIdentifierInfo();
+            if (!Identifier)
+                continue;
+
+            const std::string Name = Identifier->getName().str();
+            if (IsPrimitiveReflectionMacro(Name))
+                return Name;
+            if (const auto Alias = ParseState.AliasKinds.find(Name);
+                Alias != ParseState.AliasKinds.end())
+                return Alias->second;
+        }
+        return {};
+    }
+
+    std::string ResolveActiveMacroKind(const clang::MacroDefinition& Definition) const
+    {
+        // Inspect the exact MacroInfo supplied by Clang for this expansion.
+        // This rejects stale scanner entries after #undef or redefinition.
+        return ResolveMacroInfoKind(Definition.getMacroInfo());
+    }
+
+    void UpdateReflectionAlias(const clang::Token& MacroName,
+                               const clang::MacroInfo* Info)
+    {
+        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
+        if (!Identifier)
+            return;
+
+        const std::string Name = Identifier->getName().str();
+        if (IsPrimitiveReflectionMacro(Name))
+            return;
+
+        const std::string Kind = ResolveMacroInfoKind(Info);
+        if (Kind.empty())
+            ParseState.AliasKinds.erase(Name);
+        else
+            ParseState.AliasKinds[Name] = Kind;
+    }
+
     size_t ResolveCandidateIndex(clang::FileID File)
     {
         const unsigned FileKey = File.getHashValue();
