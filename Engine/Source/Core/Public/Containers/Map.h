@@ -1,4 +1,5 @@
 #pragma once
+#include "HAL/Memory.h"
 #include <EASTL/unordered_map.h>
 #include <cstdint>
 

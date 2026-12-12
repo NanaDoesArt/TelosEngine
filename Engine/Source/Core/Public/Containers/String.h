@@ -1,4 +1,5 @@
 #pragma once
+#include "HAL/Memory.h"
 #include <EASTL/string.h>
 #include <EASTL/functional.h>
 #include <cstddef>

@@ -5,7 +5,7 @@
 # The upstream Windows installer intentionally omits the development CMake
 # packages. When they are not available, bootstrap the pinned LLVM development
 # archive into the build tree so local builds and CI use the same toolchain.
-set(TELOS_LLVM_VERSION "18.1.8")
+set(TELOS_LLVM_VERSION "19.1.7")
 set(TELOS_LLVM_ROOT "" CACHE PATH
     "Root of an LLVM/Clang development installation (must contain lib/cmake/llvm and lib/cmake/clang)")
 option(TELOS_AUTO_DOWNLOAD_LLVM
@@ -67,7 +67,7 @@ endif()
 find_package(LLVM REQUIRED CONFIG)
 find_package(Clang REQUIRED CONFIG)
 
-# LLVM 18.1.8's Windows binary package exports LLVMDebugInfoPDB with an
+# LLVM 19.1.7's Windows binary package exports LLVMDebugInfoPDB with an
 # absolute path to the DIA SDK from the LLVM build machine (VS 2019 Professional).
 # That path is invalid on other Visual Studio editions/versions. Redirect the
 # imported target to the DIA SDK belonging to the active Visual Studio install.

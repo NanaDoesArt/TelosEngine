@@ -64,21 +64,24 @@ jobs:
       - name: Install LLVM and Clang development packages
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build llvm-18-dev libclang-18-dev libclang-cpp18-dev clang-18 \
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 19
+          sudo apt-get install --yes cmake ninja-build llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
           libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
           libdecor-0-dev libasound2-dev
 
       - name: Verify required Clang AST headers
         run: |
-          test -f /usr/lib/llvm-18/include/clang/Frontend/ASTUnit.h
-          test -f /usr/lib/llvm-18/include/clang/Tooling/Tooling.h
+          test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
+          test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
       - name: Configure
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_PREFIX_PATH=/usr/lib/llvm-18
+          -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
 
       - name: Build
         run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
