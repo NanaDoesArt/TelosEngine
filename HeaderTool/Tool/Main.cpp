@@ -1,5 +1,10 @@
 #include <clang/AST/ASTContext.h>
-#include <clang/AST/ASTUnit.h>
+#include <clang/Frontend/ASTUnit.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <clang/Frontend/FrontendAction.h>
+#include <clang/AST/ASTConsumer.h>
+#include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/Lexer.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/RecursiveASTVisitor.h>
@@ -7,6 +12,7 @@
 #include <clang/Tooling/Tooling.h>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,9 +20,19 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
+#include <cstdio>
+#endif
 
 namespace
 {
@@ -33,79 +49,627 @@ std::string ReadFile(const std::filesystem::path& Path)
     return Buffer.str();
 }
 
-struct FClassVisitor final
-    : clang::RecursiveASTVisitor<FClassVisitor>
+struct FGeneratedBodyExpansion { clang::SourceLocation Location; };
+struct FGeneratedBodyDefinition { unsigned Line = 0; std::string Declaration; };
+struct FReflectedMemberDefinition
 {
-    explicit FClassVisitor(clang::ASTContext& Context)
-        : Sources(Context.getSourceManager())
+    enum class EKind { Property, Function };
+    EKind Kind = EKind::Property;
+    std::string Owner, Name, DisplayName, Signature;
+    bool IsClass = false, IsOverloaded = false, UsesGeneratedAccess = false;
+};
+
+struct FTypeMacroExpansion
+{
+    std::string Name;
+    clang::SourceLocation Begin;
+    clang::SourceLocation End;
+};
+
+struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
+{
+    FClassVisitor(clang::ASTContext& Context,
+                  const std::filesystem::path& Header,
+                  const std::vector<FTypeMacroExpansion>& MacroExpansions,
+                  const std::vector<FGeneratedBodyExpansion>& GeneratedExpansions)
+        : Context(Context), Sources(Context.getSourceManager())
+        , TargetHeader(std::filesystem::weakly_canonical(Header))
+        , TypeMacros(MacroExpansions)
+        , GeneratedBodies(GeneratedExpansions)
     {
+    }
+
+    bool VisitCXXRecordDecl(const clang::CXXRecordDecl* Record)
+    {
+        if (!Record->isThisDeclarationADefinition())
+            return true;
+
+        const clang::SourceLocation RecordLocation =
+            Sources.getExpansionLoc(Record->getBeginLoc());
+        const llvm::StringRef Filename = Sources.getFilename(RecordLocation);
+        if (Filename.empty() ||
+            std::filesystem::weakly_canonical(Filename.str()) != TargetHeader)
+            return true;
+
+        const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+        for (const FTypeMacroExpansion& Expansion : TypeMacros)
+        {
+            const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+            const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+            if (Begin.isInvalid() || End.isInvalid() ||
+                !Sources.isWrittenInSameFile(Begin, RecordLocation))
+                continue;
+
+            const unsigned BeginOffset = Sources.getFileOffset(Begin);
+            const unsigned EndOffset = Sources.getFileOffset(End);
+            if (BeginOffset >= RecordOffset || EndOffset > RecordOffset)
+                continue;
+
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+            if (Invalid || EndOffset > Buffer.size() || RecordOffset > Buffer.size())
+                continue;
+
+            bool WhitespaceOnly = true;
+            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
+            {
+                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
+                {
+                    WhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (!WhitespaceOnly)
+                continue;
+
+            const std::string Name = Record->getQualifiedNameAsString();
+            if (!Name.empty())
+            {
+                if (Expansion.Name == "RCLASS")
+                    Classes.push_back(Name);
+                else if (Expansion.Name == "RSTRUCT")
+                    Structs.push_back(Name);
+                else if (Expansion.Name == "RINTERFACE")
+                    Interfaces.push_back(Name);
+            }
+            break;
+        }
+
+        // Keep support for existing annotation and legacy marker paths.
+        for (const clang::TagDecl* Redeclaration : Record->redecls())
+        {
+            const auto* CXXRedeclaration =
+                llvm::dyn_cast<clang::CXXRecordDecl>(Redeclaration);
+            if (!CXXRedeclaration)
+                continue;
+
+            for (const clang::AnnotateAttr* Annotation :
+                 CXXRedeclaration->specific_attrs<clang::AnnotateAttr>())
+            {
+                if (Annotation->getAnnotation() != ClassAnnotation)
+                    continue;
+                const clang::SourceLocation Location =
+                    Sources.getExpansionLoc(Annotation->getLocation());
+                const llvm::StringRef AnnotationFilename = Sources.getFilename(Location);
+                if (AnnotationFilename.empty() ||
+                    std::filesystem::weakly_canonical(AnnotationFilename.str()) != TargetHeader)
+                    continue;
+                const std::string Name = Record->getQualifiedNameAsString();
+                if (!Name.empty())
+                    Classes.push_back(Name);
+                break;
+            }
+        }
+
+        const std::string RecordName = Record->getQualifiedNameAsString();
+        const bool IsClass = std::find(Classes.begin(), Classes.end(), RecordName) != Classes.end();
+        const bool IsInterface = std::find(Interfaces.begin(), Interfaces.end(), RecordName) != Interfaces.end();
+        const bool IsStruct = std::find(Structs.begin(), Structs.end(), RecordName) != Structs.end();
+        if (IsClass || IsInterface || IsStruct)
+        {
+            const clang::SourceRange Braces = Record->getBraceRange();
+            const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
+            const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
+            if (Open.isValid() && Close.isValid())
+            {
+                const unsigned OpenOffset = Sources.getFileOffset(Open);
+                const unsigned CloseOffset = Sources.getFileOffset(Close);
+                unsigned GeneratedBodyCount = 0;
+                for (const FGeneratedBodyExpansion& Body : GeneratedBodies)
+                {
+                    const clang::SourceLocation Location = Sources.getExpansionLoc(Body.Location);
+                    if (Location.isInvalid() || !Sources.isWrittenInSameFile(Location, Open))
+                        continue;
+                    const unsigned Offset = Sources.getFileOffset(Location);
+                    if (Offset <= OpenOffset || Offset >= CloseOffset ||
+                        IsInsideNestedRecord(Record, Location))
+                        continue;
+
+                    if (++GeneratedBodyCount > 1)
+                        throw std::runtime_error(
+                            "Reflected type '" + Record->getQualifiedNameAsString() +
+                            "' contains more than one GENERATED() marker.");
+
+                    if (IsStruct)
+                    {
+                        BodyDefinitions.push_back({
+                            Sources.getExpansionLineNumber(Location),
+                            "friend struct TGeneratedReflectionAccess<::" + RecordName + ">;"});
+                        continue;
+                    }
+
+                    std::vector<std::string> InterfaceNames;
+                    std::string SuperName = "RObject";
+                    bool HasObjectSuper = false;
+                    for (const clang::CXXBaseSpecifier& Base : Record->bases())
+                    {
+                        const clang::CXXRecordDecl* BaseRecord = Base.getType()->getAsCXXRecordDecl();
+                        if (!BaseRecord)
+                            continue;
+                        const std::string BaseName = BaseRecord->getQualifiedNameAsString();
+                        const bool BaseIsInterface = IsInterfaceRecord(BaseRecord);
+                        if (BaseIsInterface || IsInterface)
+                        {
+                            InterfaceNames.push_back(BaseName);
+                        }
+                        else if (BaseName == "RObject" || IsClassRecord(BaseRecord))
+                        {
+                            if (HasObjectSuper)
+                                throw std::runtime_error(
+                                    "Reflected class '" + RecordName +
+                                    "' has more than one reflected object base class.");
+                            SuperName = BaseName;
+                            HasObjectSuper = true;
+                        }
+                        // Ordinary C++ mixins are intentionally not object superclasses.
+                        // Their presence must not replace the RObject-derived base in Super.
+                    }
+
+                    std::ostringstream TypeList;
+                    TypeList << "TInterfaceList<";
+                    for (size_t Index = 0; Index < InterfaceNames.size(); ++Index)
+                    {
+                        if (Index) TypeList << ", ";
+                        TypeList << "::" << InterfaceNames[Index];
+                    }
+                    TypeList << ">";
+
+                    std::ostringstream Declaration;
+                    if (IsInterface)
+                    {
+                        Declaration << "public: using InterfaceBases = " << TypeList.str()
+                                    << "; static const char* StaticInterfaceName() { return QualifiedTypeName<::"
+                                    << RecordName << ">(); }";
+                    }
+                    else
+                    {
+                        Declaration << "public: using ThisClass = ::" << RecordName
+                                    << "; using Super = ::" << SuperName
+                                    << "; using InterfaceTypes = " << TypeList.str()
+                                    << "; static const char* StaticClassName() { return QualifiedTypeName<ThisClass>(); }"
+                                    << " const char* GetClassName() const override { return QualifiedTypeName<ThisClass>(); }"
+                                    << " void* GetReflectionAddress() override { return static_cast<void*>(this); }"
+                                    << " friend class FObjectRegistry;"
+                                    << " friend struct TGeneratedReflectionAccess<ThisClass>;"
+                                    << " private:";
+                    }
+                    BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
+                }
+                if ((IsClass || IsInterface) && GeneratedBodyCount != 1)
+                    throw std::runtime_error(
+                        "Reflected type '" + Record->getQualifiedNameAsString() +
+                        "' requires exactly one GENERATED() marker inside its body.");
+            }
+        }
+        return true;
+    }
+
+    bool VisitFieldDecl(const clang::FieldDecl* Field)
+    {
+        const auto* Annotation = Field->getAttr<clang::AnnotateAttr>();
+        const auto* Owner = llvm::dyn_cast<clang::CXXRecordDecl>(Field->getDeclContext());
+        if (!Annotation || Annotation->getAnnotation() != "Telos.Reflection.Property" ||
+            !Owner || Field->getName().empty() || !IsReflectedOwner(Owner))
+            return true;
+        if (!IsInTargetHeader(Sources.getExpansionLoc(Field->getLocation())))
+            return true;
+
+        const bool IsClass = std::find(Classes.begin(), Classes.end(),
+            Owner->getQualifiedNameAsString()) != Classes.end();
+        const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
+        if (!IsClass && IsNonPublicMember(Field->getAccess(), Owner) && !UsesGeneratedAccess)
+            throw std::runtime_error(
+                "Non-public reflected member '" + Owner->getQualifiedNameAsString() +
+                "::" + Field->getNameAsString() +
+                "' requires GENERATED() inside its RSTRUCT body.");
+
+        FReflectedMemberDefinition Member;
+        Member.Kind = FReflectedMemberDefinition::EKind::Property;
+        Member.Owner = Owner->getQualifiedNameAsString();
+        Member.Name = Member.DisplayName = Field->getNameAsString();
+        Member.IsClass = IsClass;
+        Member.UsesGeneratedAccess = UsesGeneratedAccess;
+        Members.push_back(std::move(Member));
+        return true;
+    }
+
+    bool VisitCXXMethodDecl(const clang::CXXMethodDecl* Method)
+    {
+        const auto* Annotation = Method->getAttr<clang::AnnotateAttr>();
+        const auto* Owner = Method->getParent();
+        if (!Annotation || Annotation->getAnnotation() != "Telos.Reflection.Function" ||
+            !Owner || Method->isImplicit() || !IsReflectedOwner(Owner))
+            return true;
+        if (Method->isStatic() || llvm::isa<clang::CXXConstructorDecl>(Method) ||
+            llvm::isa<clang::CXXDestructorDecl>(Method) || Method->getDescribedFunctionTemplate())
+            throw std::runtime_error("RFUNCTION() requires a non-static, non-template member function.");
+        if (!IsInTargetHeader(Sources.getExpansionLoc(Method->getLocation())))
+            return true;
+
+        unsigned Overloads = 0;
+        for (const clang::NamedDecl* Candidate : Owner->lookup(Method->getDeclName()))
+            if (llvm::isa<clang::CXXMethodDecl>(Candidate)) ++Overloads;
+
+        clang::PrintingPolicy Policy(Context.getLangOpts());
+        std::ostringstream Signature, Display;
+        const std::string Name = Method->getNameAsString();
+        Signature << Method->getReturnType().getAsString(Policy) << " ("
+                  << Owner->getQualifiedNameAsString() << "::*)(";
+        Display << Name << "(";
+        for (unsigned Index = 0; Index < Method->getNumParams(); ++Index)
+        {
+            const std::string Parameter = Method->getParamDecl(Index)->getType().getAsString(Policy);
+            if (Index) { Signature << ", "; Display << ", "; }
+            Signature << Parameter;
+            Display << Parameter;
+        }
+        Signature << ")";
+        Display << ")";
+        if (Method->isConst()) { Signature << " const"; Display << " const"; }
+        if (Method->getRefQualifier() == clang::RQ_LValue)
+        { Signature << " &"; Display << " &"; }
+        else if (Method->getRefQualifier() == clang::RQ_RValue)
+        { Signature << " &&"; Display << " &&"; }
+        if (const auto* Proto = Method->getType()->getAs<clang::FunctionProtoType>();
+            Proto && Proto->isNothrow())
+        { Signature << " noexcept"; Display << " noexcept"; }
+
+        const bool IsClass = std::find(Classes.begin(), Classes.end(),
+            Owner->getQualifiedNameAsString()) != Classes.end();
+        const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
+        if (!IsClass && IsNonPublicMember(Method->getAccess(), Owner) && !UsesGeneratedAccess)
+            throw std::runtime_error(
+                "Non-public reflected function '" + Owner->getQualifiedNameAsString() +
+                "::" + Name + "' requires GENERATED() inside its RSTRUCT body.");
+
+        FReflectedMemberDefinition Member;
+        Member.Kind = FReflectedMemberDefinition::EKind::Function;
+        Member.Owner = Owner->getQualifiedNameAsString();
+        Member.Name = Name;
+        Member.DisplayName = Overloads > 1 ? Display.str() : Name;
+        Member.Signature = Signature.str();
+        Member.IsClass = IsClass;
+        Member.IsOverloaded = Overloads > 1;
+        Member.UsesGeneratedAccess = UsesGeneratedAccess;
+        Members.push_back(std::move(Member));
+        return true;
     }
 
     bool VisitVarDecl(const clang::VarDecl* Declaration)
     {
         const clang::AnnotateAttr* Annotation =
             Declaration->getAttr<clang::AnnotateAttr>();
-
         if (!Annotation || Annotation->getAnnotation() != ClassAnnotation)
             return true;
-
-        // RCLASS is defined in an engine header but expanded in the user's class
-        // header. The declaration's spelling location may therefore point into
-        // Object.h; use its expansion location to identify the annotated header.
-        const clang::SourceLocation ExpansionLocation =
+        const clang::SourceLocation Location =
             Sources.getExpansionLoc(Declaration->getLocation());
-
-        if (!Sources.isWrittenInMainFile(ExpansionLocation))
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        if (Filename.empty() ||
+            std::filesystem::weakly_canonical(Filename.str()) != TargetHeader)
             return true;
-
         const auto* Record =
             llvm::dyn_cast<clang::CXXRecordDecl>(Declaration->getDeclContext());
-
         if (!Record || !Record->isThisDeclarationADefinition())
             return true;
-
-        const std::string QualifiedName = Record->getQualifiedNameAsString();
-        if (!QualifiedName.empty())
-            Classes.push_back(QualifiedName);
-
+        const std::string Name = Record->getQualifiedNameAsString();
+        if (!Name.empty())
+            Classes.push_back(Name);
         return true;
     }
 
+    // A GENERATED() expansion belongs to the innermost record whose braces contain it.
+    // Without this check, an outer reflected class could accidentally consume the marker
+    // belonging to a nested reflected class when the outer marker appears later in the body.
+    bool IsInsideNestedRecord(
+        const clang::CXXRecordDecl* Record,
+        clang::SourceLocation Location) const
+    {
+        const unsigned Offset = Sources.getFileOffset(Location);
+        for (const clang::Decl* Declaration : Record->decls())
+        {
+            const auto* Nested = llvm::dyn_cast<clang::CXXRecordDecl>(Declaration);
+            if (!Nested || !Nested->isThisDeclarationADefinition())
+                continue;
+
+            const clang::SourceRange Braces = Nested->getBraceRange();
+            const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
+            const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
+            if (Open.isInvalid() || Close.isInvalid() ||
+                !Sources.isWrittenInSameFile(Open, Location))
+                continue;
+
+            const unsigned OpenOffset = Sources.getFileOffset(Open);
+            const unsigned CloseOffset = Sources.getFileOffset(Close);
+            if (Offset > OpenOffset && Offset < CloseOffset)
+                return true;
+        }
+        return false;
+    }
+
+    bool IsNonPublicMember(
+        clang::AccessSpecifier Access,
+        const clang::CXXRecordDecl* Owner) const
+    {
+        if (Access == clang::AS_public)
+            return false;
+        if (Access == clang::AS_none)
+            return Owner->isClass();
+        return true;
+    }
+
+    bool HasGeneratedBody(const clang::CXXRecordDecl* Record) const
+    {
+        const clang::SourceRange Braces = Record->getBraceRange();
+        const clang::SourceLocation Open = Sources.getExpansionLoc(Braces.getBegin());
+        const clang::SourceLocation Close = Sources.getExpansionLoc(Braces.getEnd());
+        if (Open.isInvalid() || Close.isInvalid())
+            return false;
+
+        const unsigned OpenOffset = Sources.getFileOffset(Open);
+        const unsigned CloseOffset = Sources.getFileOffset(Close);
+        for (const FGeneratedBodyExpansion& Body : GeneratedBodies)
+        {
+            const clang::SourceLocation Location = Sources.getExpansionLoc(Body.Location);
+            if (Location.isInvalid() || !Sources.isWrittenInSameFile(Location, Open) ||
+                IsInsideNestedRecord(Record, Location))
+                continue;
+            const unsigned Offset = Sources.getFileOffset(Location);
+            if (Offset > OpenOffset && Offset < CloseOffset)
+                return true;
+        }
+        return false;
+    }
+
+    bool IsInTargetHeader(clang::SourceLocation Location) const
+    {
+        if (Location.isInvalid()) return false;
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        return !Filename.empty() &&
+            std::filesystem::weakly_canonical(Filename.str()) == TargetHeader;
+    }
+
+    bool IsReflectedOwner(const clang::CXXRecordDecl* Owner) const
+    {
+        const std::string Name = Owner->getQualifiedNameAsString();
+        return std::find(Classes.begin(), Classes.end(), Name) != Classes.end() ||
+               std::find(Structs.begin(), Structs.end(), Name) != Structs.end();
+    }
+
+    bool IsClassRecord(const clang::CXXRecordDecl* Record) const
+    {
+        const clang::SourceLocation RecordLocation =
+            Sources.getExpansionLoc(Record->getBeginLoc());
+        if (RecordLocation.isInvalid())
+            return false;
+        const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+
+        for (const FTypeMacroExpansion& Expansion : TypeMacros)
+        {
+            if (Expansion.Name != "RCLASS")
+                continue;
+            const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+            const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+            if (Begin.isInvalid() || End.isInvalid() ||
+                !Sources.isWrittenInSameFile(Begin, RecordLocation))
+                continue;
+
+            const unsigned EndOffset = Sources.getFileOffset(End);
+            if (EndOffset > RecordOffset)
+                continue;
+
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+            if (Invalid || RecordOffset > Buffer.size())
+                continue;
+
+            bool WhitespaceOnly = true;
+            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
+            {
+                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
+                {
+                    WhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (WhitespaceOnly)
+                return true;
+        }
+        return false;
+    }
+
+    bool IsInterfaceRecord(const clang::CXXRecordDecl* Record) const
+    {
+        const clang::SourceLocation RecordLocation =
+            Sources.getExpansionLoc(Record->getBeginLoc());
+        if (RecordLocation.isInvalid())
+            return false;
+        const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
+
+        for (const FTypeMacroExpansion& Expansion : TypeMacros)
+        {
+            if (Expansion.Name != "RINTERFACE")
+                continue;
+            const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+            const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+            if (Begin.isInvalid() || End.isInvalid() ||
+                !Sources.isWrittenInSameFile(Begin, RecordLocation))
+                continue;
+
+            const unsigned EndOffset = Sources.getFileOffset(End);
+            if (EndOffset > RecordOffset)
+                continue;
+
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(RecordLocation), &Invalid);
+            if (Invalid || RecordOffset > Buffer.size())
+                continue;
+
+            bool WhitespaceOnly = true;
+            for (unsigned Offset = EndOffset; Offset < RecordOffset; ++Offset)
+            {
+                if (!std::isspace(static_cast<unsigned char>(Buffer[Offset])))
+                {
+                    WhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (WhitespaceOnly)
+                return true;
+        }
+        return false;
+    }
+
+    clang::ASTContext& Context;
     clang::SourceManager& Sources;
+    std::filesystem::path TargetHeader;
+    const std::vector<FTypeMacroExpansion>& TypeMacros;
+    const std::vector<FGeneratedBodyExpansion>& GeneratedBodies;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
     std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
 };
 
-std::vector<std::string> DiscoverClasses(
+struct FReflectionParseState
+{
+    std::filesystem::path Header;
+    std::vector<FTypeMacroExpansion> TypeMacros;
+    std::vector<FGeneratedBodyExpansion> GeneratedBodies;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
+    std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
+};
+
+class FReflectionPPCallbacks final : public clang::PPCallbacks
+{
+public:
+    explicit FReflectionPPCallbacks(FReflectionParseState& State) : ParseState(State) {}
+
+    void MacroExpands(const clang::Token& MacroName,
+                      const clang::MacroDefinition&,
+                      clang::SourceRange Range,
+                      const clang::MacroArgs*) override
+    {
+        const clang::IdentifierInfo* Identifier = MacroName.getIdentifierInfo();
+        if (Identifier &&
+            (Identifier->getName() == "RCLASS" ||
+             Identifier->getName() == "RSTRUCT" ||
+             Identifier->getName() == "RINTERFACE"))
+            ParseState.TypeMacros.push_back({
+                Identifier->getName().str(), MacroName.getLocation(), Range.getEnd()});
+        else if (Identifier && Identifier->getName() == "GENERATED")
+            ParseState.GeneratedBodies.push_back({MacroName.getLocation()});
+    }
+
+private:
+    FReflectionParseState& ParseState;
+};
+
+class FReflectionASTConsumer final : public clang::ASTConsumer
+{
+public:
+    explicit FReflectionASTConsumer(FReflectionParseState& State) : ParseState(State) {}
+
+    void HandleTranslationUnit(clang::ASTContext& Context) override
+    {
+        FClassVisitor Visitor(Context, ParseState.Header, ParseState.TypeMacros,
+                              ParseState.GeneratedBodies);
+        Visitor.TraverseDecl(Context.getTranslationUnitDecl());
+        ParseState.Classes = std::move(Visitor.Classes);
+        ParseState.Structs = std::move(Visitor.Structs);
+        ParseState.Interfaces = std::move(Visitor.Interfaces);
+        ParseState.BodyDefinitions = std::move(Visitor.BodyDefinitions);
+        ParseState.Members = std::move(Visitor.Members);
+    }
+
+private:
+    FReflectionParseState& ParseState;
+};
+
+class FReflectionFrontendAction final : public clang::ASTFrontendAction
+{
+public:
+    explicit FReflectionFrontendAction(FReflectionParseState& State) : ParseState(State) {}
+
+protected:
+    std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(
+        clang::CompilerInstance& Compiler, llvm::StringRef) override
+    {
+        Compiler.getPreprocessor().addPPCallbacks(
+            std::make_unique<FReflectionPPCallbacks>(ParseState));
+        return std::make_unique<FReflectionASTConsumer>(ParseState);
+    }
+
+private:
+    FReflectionParseState& ParseState;
+};
+
+struct FDiscoveredTypes
+{
+    std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
+};
+
+FDiscoveredTypes DiscoverTypes(
     const std::filesystem::path& Header,
     const std::vector<std::string>& CompilerArguments)
 {
-    const std::string Source = ReadFile(Header);
-    const std::string VirtualFileName =
-        std::filesystem::absolute(Header).generic_string();
+    const std::string HeaderPath = std::filesystem::absolute(Header).generic_string();
+    const std::string Source = "#include \"" + HeaderPath + "\"\n";
+    const std::string VirtualFileName = HeaderPath + ".reflection.cpp";
 
-    std::unique_ptr<clang::ASTUnit> AST =
-        clang::tooling::buildASTFromCodeWithArgs(
-            Source,
-            CompilerArguments,
-            VirtualFileName);
-
-    if (!AST)
+    FReflectionParseState State;
+    State.Header = Header;
+    const bool Parsed = clang::tooling::runToolOnCodeWithArgs(
+        std::make_unique<FReflectionFrontendAction>(State),
+        Source, CompilerArguments, VirtualFileName);
+    if (!Parsed)
         throw std::runtime_error(
-            "Clang could not build an AST for '" + Header.string() + "'.");
+            "Clang could not parse reflected header '" + Header.string() + "'.");
 
-    if (AST->getDiagnostics().hasErrorOccurred())
-        throw std::runtime_error(
-            "Clang reported parse errors in '" + Header.string() + "'.");
-
-    FClassVisitor Visitor(AST->getASTContext());
-    Visitor.TraverseDecl(AST->getASTContext().getTranslationUnitDecl());
-
-    std::sort(Visitor.Classes.begin(), Visitor.Classes.end());
-    Visitor.Classes.erase(
-        std::unique(Visitor.Classes.begin(), Visitor.Classes.end()),
-        Visitor.Classes.end());
-
-    return Visitor.Classes;
+    auto SortUnique = [](std::vector<std::string>& Names)
+    {
+        std::sort(Names.begin(), Names.end());
+        Names.erase(std::unique(Names.begin(), Names.end()), Names.end());
+    };
+    SortUnique(State.Classes);
+    SortUnique(State.Structs);
+    SortUnique(State.Interfaces);
+    return {std::move(State.Classes), std::move(State.Structs),
+            std::move(State.Interfaces), std::move(State.BodyDefinitions),
+            std::move(State.Members)};
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -119,7 +683,7 @@ std::string EscapeCppString(const std::string& Value)
             Result.push_back('\\');
 
         if (Character == '\n')
-            Result += "\\n";
+            Result += "\n";
         else if (Character == '\r')
             Result += "\\r";
         else
@@ -129,21 +693,131 @@ std::string EscapeCppString(const std::string& Value)
     return Result;
 }
 
+void WriteFile(const std::filesystem::path& Path, const std::string& Content)
+{
+    if (!Path.parent_path().empty())
+        std::filesystem::create_directories(Path.parent_path());
+    std::ofstream File(Path, std::ios::binary | std::ios::trunc);
+    if (!File)
+        throw std::runtime_error("Could not write generated file: " + Path.string());
+    File.write(Content.data(), static_cast<std::streamsize>(Content.size()));
+    if (!File)
+        throw std::runtime_error("Failed while writing generated file: " + Path.string());
+}
+
+void WriteFileIfChanged(const std::filesystem::path& Path, const std::string& Content)
+{
+    if (std::filesystem::exists(Path) && ReadFile(Path) == Content)
+        return;
+    WriteFile(Path, Content);
+}
+
+void ReplaceFile(const std::filesystem::path& Staged, const std::filesystem::path& Destination)
+{
+#ifdef _WIN32
+    if (!MoveFileExW(Staged.c_str(), Destination.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error(
+            "Could not replace generated file '" + Destination.string() +
+            "' (Windows error " + std::to_string(GetLastError()) + ").");
+#else
+    if (std::rename(Staged.c_str(), Destination.c_str()) != 0)
+        throw std::runtime_error(
+            "Could not replace generated file '" + Destination.string() + "'.");
+#endif
+}
+
+void RemoveStaleGeneratedSidecars(
+    const std::filesystem::path& GeneratedDirectory,
+    const std::unordered_set<std::string>& CurrentSidecars)
+{
+    // GeneratedDirectory is private to this module's HeaderTool outputs.
+    // Scan it rather than relying only on a manifest: this also cleans stale
+    // sidecars produced by older HeaderTool versions before manifests existed.
+    for (const std::filesystem::directory_entry& Entry :
+         std::filesystem::directory_iterator(GeneratedDirectory))
+    {
+        if (!Entry.is_regular_file())
+            continue;
+
+        const std::string Name = Entry.path().filename().generic_string();
+        if (!Name.ends_with(".generated.h") || CurrentSidecars.contains(Name))
+            continue;
+
+        std::error_code Error;
+        std::filesystem::remove(Entry.path(), Error);
+        if (Error)
+            throw std::runtime_error(
+                "Could not remove stale generated sidecar '" + Name +
+                "': " + Error.message());
+    }
+}
+
+std::filesystem::path GetGeneratedHeaderPath(
+    const std::filesystem::path& Header,
+    const std::filesystem::path& GeneratedDirectory)
+{
+    std::filesystem::path Name = Header.filename();
+    Name.replace_extension(".generated.h");
+    return GeneratedDirectory / Name;
+}
+
 void Generate(
     const std::string& ModuleName,
     const std::filesystem::path& Output,
+    const std::filesystem::path& GeneratedDirectory,
     const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments)
 {
-    std::vector<std::pair<std::filesystem::path, std::vector<std::string>>> ReflectedHeaders;
+    struct FReflectedHeader
+    {
+        std::filesystem::path Path;
+        FDiscoveredTypes Types;
+    };
+    std::vector<FReflectedHeader> ReflectedHeaders;
     std::unordered_set<std::string> SeenClasses;
+    std::unordered_set<std::string> SeenStructs;
+    std::unordered_set<std::string> SidecarNames;
+    std::vector<std::filesystem::path> Sidecars;
+    std::filesystem::create_directories(GeneratedDirectory);
+
+    // All intermediate files live outside the published output directory.
+    // A failed parse therefore cannot overwrite the last known-good generated files.
+    const std::filesystem::path StagingDirectory = GeneratedDirectory / ".HeaderToolStaging";
+    std::filesystem::remove_all(StagingDirectory);
+    std::filesystem::create_directories(StagingDirectory);
+
+    // Seed all sidecars before parsing: reflected headers may include them.
+    for (const std::filesystem::path& Header : Headers)
+    {
+        const auto Sidecar = GetGeneratedHeaderPath(Header, StagingDirectory);
+
+        // Do not manufacture sidecars for every header in a module. Existing
+        // modules can contain unrelated headers with identical basenames; only
+        // headers that explicitly include their generated sidecar participate.
+        const std::string HeaderContent = ReadFile(Header);
+        if (HeaderContent.find(Sidecar.filename().generic_string()) == std::string::npos)
+            continue;
+
+        const std::string Name = Sidecar.filename().generic_string();
+        if (!SidecarNames.insert(Name).second)
+            throw std::runtime_error("Duplicate generated sidecar basename: " + Name);
+        WriteFileIfChanged(Sidecar,
+            "// Temporary HeaderTool bootstrap.\n"
+            "#ifdef GENERATED\n#undef GENERATED\n#endif\n"
+            "#define GENERATED()\n");
+        Sidecars.push_back(Sidecar);
+    }
+
+    std::vector<std::string> ParseArguments = CompilerArguments;
+    ParseArguments.insert(ParseArguments.begin(), std::filesystem::absolute(StagingDirectory).generic_string());
+    ParseArguments.insert(ParseArguments.begin(), "-I");
 
     for (const std::filesystem::path& Header : Headers)
     {
-        std::vector<std::string> Classes =
-            DiscoverClasses(Header, CompilerArguments);
+        FDiscoveredTypes Types = DiscoverTypes(Header, ParseArguments);
 
-        for (const std::string& ClassName : Classes)
+        for (const std::string& ClassName : Types.Classes)
         {
             if (!SeenClasses.insert(ClassName).second)
             {
@@ -153,41 +827,228 @@ void Generate(
             }
         }
 
-        if (!Classes.empty())
-            ReflectedHeaders.emplace_back(Header, std::move(Classes));
+        for (const std::string& StructName : Types.Structs)
+        {
+            if (!SeenStructs.insert(StructName).second)
+                throw std::runtime_error(
+                    "Duplicate reflected struct '" + StructName +
+                    "' discovered in module '" + ModuleName + "'.");
+        }
+
+        if (!Types.Classes.empty() || !Types.Structs.empty() ||
+            !Types.Interfaces.empty())
+            ReflectedHeaders.push_back({Header, std::move(Types)});
+    }
+
+    auto MakeFileId = [](const std::filesystem::path& Header)
+    {
+        std::string Id = Header.stem().string();
+        for (char& Character : Id)
+            if (!std::isalnum(static_cast<unsigned char>(Character)) && Character != '_')
+                Character = '_';
+        return Id;
+    };
+    for (const auto& Sidecar : Sidecars)
+    {
+        const std::string FileId = MakeFileId(Sidecar);
+        std::ostringstream Content;
+        Content << "// Generated by TelosReflectionHeaderTool. Do not edit.\n";
+        Content << "#ifdef GENERATED\n#undef GENERATED\n#endif\n";
+        Content << "#ifdef TELOS_CURRENT_GENERATED_FILE\n#undef TELOS_CURRENT_GENERATED_FILE\n#endif\n";
+        Content << "#define TELOS_CURRENT_GENERATED_FILE " << FileId << "\n";
+        Content << "#define TELOS_GENERATED_BODY_EXPAND_IMPL(File, Line) TELOS_GENERATED_BODY_##File##_##Line\n";
+        Content << "#define TELOS_GENERATED_BODY_EXPAND(File, Line) TELOS_GENERATED_BODY_EXPAND_IMPL(File, Line)\n";
+        for (const FReflectedHeader& Entry : ReflectedHeaders)
+        {
+            const std::string HeaderStem = Sidecar.stem().string().substr(
+                0, Sidecar.stem().string().size() - std::string(".generated").size());
+            if (Entry.Path.stem().string() != HeaderStem)
+                continue;
+            for (const FGeneratedBodyDefinition& Body : Entry.Types.BodyDefinitions)
+                Content << "#define TELOS_GENERATED_BODY_" << FileId << "_" << Body.Line
+                        << " " << Body.Declaration << "\n";
+        }
+        Content << "#define GENERATED() TELOS_GENERATED_BODY_EXPAND(TELOS_CURRENT_GENERATED_FILE, __LINE__)\n";
+        WriteFileIfChanged(StagingDirectory / Sidecar.filename(), Content.str());
     }
 
     if (!Output.parent_path().empty())
         std::filesystem::create_directories(Output.parent_path());
 
-    std::ofstream File(Output, std::ios::binary);
-    if (!File)
-        throw std::runtime_error(
-            "Could not write generated source: " + Output.string());
+    std::ostringstream Generated;
+    Generated << "// Generated by TelosReflectionHeaderTool. Do not edit.\n";
+    Generated << "// Module: " << ModuleName << "\n";
 
-    File << "// Generated by TelosReflectionHeaderTool. Do not edit.\n";
-    File << "// Module: " << ModuleName << "\n";
-
-    if (!ReflectedHeaders.empty())
-        File << "#include \"Object/Object.h\"\n";
+    bool HasClasses = false;
+    bool HasStructs = false;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        HasClasses = HasClasses || !Entry.Types.Classes.empty();
+        HasStructs = HasStructs || !Entry.Types.Structs.empty();
+    }
+    if (HasClasses)
+        Generated << "#include \"Object/Object.h\"\n";
+    if (HasClasses || HasStructs)
+        Generated << "#include \"TypeRegistration.h\"\n";
 
     for (const auto& Entry : ReflectedHeaders)
     {
         const std::string IncludePath =
-            std::filesystem::absolute(Entry.first).generic_string();
+            std::filesystem::absolute(Entry.Path).generic_string();
 
-        File << "#include \"" << EscapeCppString(IncludePath) << "\"\n";
+        Generated << "#include \"" << EscapeCppString(IncludePath) << "\"\n";
+    }
+
+    auto EmitMemberDescriptor = [](const FReflectedMemberDefinition& Member, bool bClass)
+    {
+        std::ostringstream Descriptor;
+        const std::string& Owner = Member.Owner;
+        if (Member.Kind == FReflectedMemberDefinition::EKind::Property)
+        {
+            Descriptor << "MakeProperty<" << Owner << ", &" << Owner << "::" << Member.Name
+                       << ">(\"" << EscapeCppString(Member.DisplayName) << "\", \"" << Owner
+                       << "\", \"" << Member.Name << "\")";
+        }
+        else if (Member.IsOverloaded)
+        {
+            Descriptor << (bClass ? "MakeOwnedOverloadFunction<" : "MakeOverloadFunction<")
+                       << Owner << ", static_cast<" << Member.Signature << ">(&"
+                       << Owner << "::" << Member.Name << ")>(\""
+                       << EscapeCppString(Member.DisplayName) << "\", QualifiedTypeName<"
+                       << Owner << ">(), \"" << Member.Name << "\", \""
+                       << EscapeCppString(Member.Signature) << "\")";
+        }
+        else
+        {
+            Descriptor << (bClass ? "MakeOwnedFunction<" : "MakeFunction<")
+                       << Owner << ", &" << Owner << "::" << Member.Name << ">(\""
+                       << EscapeCppString(Member.DisplayName) << "\", QualifiedTypeName<"
+                       << Owner << ">(), \"" << Member.Name << "\")";
+        }
+        return Descriptor.str();
+    };
+
+    std::unordered_map<const FReflectedMemberDefinition*, std::string> GeneratedAccessors;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        std::vector<std::string> OwnersWithGeneratedAccess;
+        for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+        {
+            if (Member.UsesGeneratedAccess &&
+                std::find(OwnersWithGeneratedAccess.begin(), OwnersWithGeneratedAccess.end(),
+                          Member.Owner) == OwnersWithGeneratedAccess.end())
+                OwnersWithGeneratedAccess.push_back(Member.Owner);
+        }
+        std::sort(OwnersWithGeneratedAccess.begin(), OwnersWithGeneratedAccess.end());
+
+        for (const std::string& Owner : OwnersWithGeneratedAccess)
+        {
+            Generated << "template<> struct TGeneratedReflectionAccess<" << Owner << "> {\n";
+            size_t AccessorIndex = 0;
+            for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+            {
+                if (Member.Owner != Owner || !Member.UsesGeneratedAccess)
+                    continue;
+                const std::string AccessorName = "GetMember_" + std::to_string(AccessorIndex++);
+                GeneratedAccessors.emplace(&Member, AccessorName);
+                Generated << "static auto " << AccessorName << "() { return "
+                          << EmitMemberDescriptor(Member, Member.IsClass) << "; }\n";
+            }
+            Generated << "};\n";
+        }
+    }
+
+    size_t ClassMemberIndex = 0;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& ClassName : Entry.Types.Classes)
+        {
+            for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+            {
+                if (!Member.IsClass || Member.Owner != ClassName)
+                    continue;
+                Generated << "static const bool GReflectedClassMember_" << ClassMemberIndex++
+                          << " = TClassReflection<" << ClassName << ">::"
+                          << (Member.Kind == FReflectedMemberDefinition::EKind::Property
+                                  ? "AddProperty(" : "AddFunction(")
+                          << "TGeneratedReflectionAccess<" << ClassName << ">::"
+                          << GeneratedAccessors.at(&Member) << "());\n";
+            }
+        }
     }
 
     for (const auto& Entry : ReflectedHeaders)
     {
-        for (const std::string& ClassName : Entry.second)
-            File << "REGISTER_OBJECT_CLASS(" << ClassName << ")\n";
+        for (const std::string& ClassName : Entry.Types.Classes)
+            Generated << "REGISTER_OBJECT_CLASS(" << ClassName << ")\n";
     }
 
-    if (!File)
-        throw std::runtime_error(
-            "Failed while writing generated source: " + Output.string());
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& InterfaceName : Entry.Types.Interfaces)
+            Generated << "// Reflected interface: " << InterfaceName << "\n";
+    }
+
+    size_t StructIndex = 0;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& StructName : Entry.Types.Structs)
+        {
+            std::vector<std::string> Descriptors;
+            for (const FReflectedMemberDefinition& Member : Entry.Types.Members)
+            {
+                if (Member.IsClass || Member.Owner != StructName)
+                    continue;
+                const auto Accessor = GeneratedAccessors.find(&Member);
+                if (Accessor != GeneratedAccessors.end())
+                    Descriptors.push_back(
+                        "TGeneratedReflectionAccess<" + StructName + ">::" +
+                        Accessor->second + "()");
+                else
+                    Descriptors.push_back(EmitMemberDescriptor(Member, false));
+            }
+
+            Generated << "static const auto GReflectedStructRegistration_" << StructIndex++ << " = ";
+            if (Descriptors.empty())
+            {
+                Generated << "RREFLECT_TYPE(" << StructName << ", \"" 
+                          << EscapeCppString(ModuleName) << "\");\n";
+            }
+            else
+            {
+                Generated << "RREFLECT_TYPE_WITH_MEMBERS(" << StructName << ", \""
+                          << EscapeCppString(ModuleName) << "\", ETypeKind::Struct";
+                for (const std::string& Descriptor : Descriptors)
+                    Generated << ", " << Descriptor;
+                Generated << ");\n";
+            }
+        }
+    }
+
+    const std::string GeneratedSource = Generated.str();
+    const std::filesystem::path StagedOutput = StagingDirectory / Output.filename();
+    WriteFileIfChanged(StagedOutput, GeneratedSource);
+
+    // Publish only after every header parsed and every output was generated.
+    // Each replacement is atomic, so readers see either the previous complete
+    // file or the new complete file, never a truncated intermediate write.
+    for (const std::filesystem::path& Sidecar : Sidecars)
+    {
+        const std::filesystem::path StagedSidecar = StagingDirectory / Sidecar.filename();
+        const std::filesystem::path PublishedSidecar =
+            GeneratedDirectory / Sidecar.filename();
+        if (std::filesystem::exists(PublishedSidecar) &&
+            ReadFile(PublishedSidecar) == ReadFile(StagedSidecar))
+            continue;
+        ReplaceFile(StagedSidecar, PublishedSidecar);
+    }
+    if (!std::filesystem::exists(Output) || ReadFile(Output) != GeneratedSource)
+        ReplaceFile(StagedOutput, Output);
+
+    // The generated directory is module-owned. Reconcile sidecars only after
+    // successful publication, so failed parses preserve the previous outputs.
+    RemoveStaleGeneratedSidecars(GeneratedDirectory, SidecarNames);
+    std::filesystem::remove_all(StagingDirectory);
 }
 }
 
@@ -197,6 +1058,7 @@ int main(int Argc, char** Argv)
     {
         std::string ModuleName;
         std::filesystem::path Output;
+        std::filesystem::path GeneratedDirectory;
         std::vector<std::filesystem::path> Headers;
         std::vector<std::string> CompilerArguments = {
             "-std=c++20",
@@ -206,6 +1068,18 @@ int main(int Argc, char** Argv)
             "-Wno-unknown-attributes"
         };
 
+#if defined(__linux__)
+        // GCC's Linux C++ driver enables GNU libc feature visibility by default.
+        // buildASTFromCodeWithArgs bypasses that driver, so reproduce the macro
+        // explicitly; otherwise glibc hides _POSIX_SEM_VALUE_MAX from libstdc++.
+        CompilerArguments.emplace_back("-D_GNU_SOURCE");
+        // libstdc++ 13's semaphore implementation falls back to this POSIX
+        // minimum when the platform's <limits.h> does not expose SEM_VALUE_MAX.
+        // Define the standardized minimum explicitly because LibTooling does
+        // not invoke the host compiler driver to reproduce its feature setup.
+        CompilerArguments.emplace_back("-D_POSIX_SEM_VALUE_MAX=32767");
+#endif
+
         for (int Index = 1; Index < Argc; ++Index)
         {
             const std::string Argument = Argv[Index];
@@ -214,11 +1088,18 @@ int main(int Argc, char** Argv)
                 ModuleName = Argv[++Index];
             else if (Argument == "--output" && Index + 1 < Argc)
                 Output = Argv[++Index];
+            else if (Argument == "--generated-dir" && Index + 1 < Argc)
+                GeneratedDirectory = Argv[++Index];
             else if (Argument == "--header" && Index + 1 < Argc)
                 Headers.emplace_back(Argv[++Index]);
             else if (Argument == "--include-dir" && Index + 1 < Argc)
             {
                 CompilerArguments.emplace_back("-I");
+                CompilerArguments.emplace_back(Argv[++Index]);
+            }
+            else if (Argument == "--system-include-dir" && Index + 1 < Argc)
+            {
+                CompilerArguments.emplace_back("-isystem");
                 CompilerArguments.emplace_back(Argv[++Index]);
             }
             else if (Argument == "--define" && Index + 1 < Argc)
@@ -229,8 +1110,8 @@ int main(int Argc, char** Argv)
             {
                 std::cout
                     << "Usage: TelosReflectionHeaderTool --module <name> "
-                       "--output <file> [--header <file>]... "
-                       "[--include-dir <dir>]... [--define <definition>]... "
+                       "--output <file> --generated-dir <directory> [--header <file>]... "
+                       "[--include-dir <dir>]... [--system-include-dir <dir>]... [--define <definition>]... "
                        "[--clang-arg <argument>]...\n";
                 return 0;
             }
@@ -239,10 +1120,10 @@ int main(int Argc, char** Argv)
                     "Unknown or incomplete argument: " + Argument);
         }
 
-        if (ModuleName.empty() || Output.empty())
-            throw std::runtime_error("--module and --output are required.");
+        if (ModuleName.empty() || Output.empty() || GeneratedDirectory.empty())
+            throw std::runtime_error("--module, --output and --generated-dir are required.");
 
-        Generate(ModuleName, Output, Headers, CompilerArguments);
+        Generate(ModuleName, Output, GeneratedDirectory, Headers, CompilerArguments);
         return 0;
     }
     catch (const std::exception& Error)

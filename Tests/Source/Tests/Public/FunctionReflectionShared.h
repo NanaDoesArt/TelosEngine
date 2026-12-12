@@ -15,7 +15,7 @@
 // this header; __COUNTER__-named overload forms are deliberately not used here.
 class FSharedFunctionObject : public RObject
 {
-    RCLASS(FSharedFunctionObject)
+    RCLASS_LEGACY(FSharedFunctionObject)
 
 public:
     FSharedFunctionObject() = default;

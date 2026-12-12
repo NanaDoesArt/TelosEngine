@@ -1,0 +1,90 @@
+name: Reflection Header Tool
+# Validates HeaderTool project dependency wiring and the workspace prebuild.
+
+on:
+  pull_request:
+    paths:
+      - "HeaderTool/**"
+      - "CMakeLists.txt"
+      - "Templates/**"
+      - "Engine/Source/RObject/Public/Object/Object.h"
+      - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
+      - "Engine/Source/RObject/Public/Object/Interface.h"
+      - "Engine/Source/Reflection/**"
+      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
+      - ".github/workflows/reflection-header-tool.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "HeaderTool/**"
+      - "CMakeLists.txt"
+      - "Templates/**"
+      - "Engine/Source/RObject/Public/Object/Object.h"
+      - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
+      - "Engine/Source/RObject/Public/Object/Interface.h"
+      - "Engine/Source/Reflection/**"
+      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
+      - ".github/workflows/reflection-header-tool.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-msvc-clang-tool:
+    name: Validate reflection prebuild and generated sources with MSVC
+    runs-on: windows-2022
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # HeaderTool's CMake dependency setup bootstraps the pinned development
+      # archive when the Windows runner has only the compiler-only installer.
+      - name: Configure
+        run: >
+          cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build reflection prebuild
+        run: cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
+
+      - name: Compile game project and generated reflection sources
+        run: cmake --build build/telos --config Release --target Project_Game --parallel 2
+
+      - name: Test AST discovery
+        run: ctest --test-dir build/telos -C Release --output-on-failure
+
+  linux-clang-tool:
+    name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install LLVM and Clang development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build llvm-18-dev libclang-18-dev libclang-cpp18-dev clang-18 \
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+          libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
+          libdecor-0-dev libasound2-dev
+
+      - name: Verify required Clang AST headers
+        run: |
+          test -f /usr/lib/llvm-18/include/clang/Frontend/ASTUnit.h
+          test -f /usr/lib/llvm-18/include/clang/Tooling/Tooling.h
+
+      - name: Configure
+        run: >
+          cmake -S . -B build/telos -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH=/usr/lib/llvm-18
+
+      - name: Build
+        run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
+
+      - name: Compile game project and generated reflection sources
+        run: cmake --build build/telos --target Project_Game --parallel 2
+
+      - name: Test AST discovery
+        run: ctest --test-dir build/telos --output-on-failure

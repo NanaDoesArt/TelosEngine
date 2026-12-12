@@ -7,43 +7,39 @@ class RObject;
 // ==============================================================================
 // Reflected interfaces
 //
-// An interface is a plain class: no base class, no RObject, no data. Pure virtual
-// functions and one macro that gives it a name:
+// An interface is a plain class: it does not derive from RObject and has no data. Its
+// public base interfaces are discovered from C++ inheritance:
 //
-//     class ISensor
+//     RINTERFACE() class ISensor
 //     {
-//         RINTERFACE(ISensor)
-//     public:
+//         GENERATED()
 //         virtual float Read() const = 0;
 //     };
 //
-// A class implements it by inheriting it publicly and listing it once:
+// An RObject class implements an interface by inheriting it publicly:
 //
-//     class WSensor : public RObject, public ISensor
+//     RCLASS() class WSensor : public RObject, public ISensor
 //     {
-//         RCLASS(WSensor)
-//         RIMPLEMENTS(ISensor)
+//         GENERATED()
 //     public:
 //         float Read() const override { return 1.0f; }
 //     };
 //
-// RIMPLEMENTS() is the ONLY thing you write. It is what makes Cast<ISensor>(Object)
-// possible: RObject is polymorphic, so the ISensor subobject does not sit at offset 0,
-// and only the class's own translation unit knows the real offset. Listing the
-// interface there is what lets the compiler generate the adjustment. The generated
-// function is called a thunk and is stored next to the class's metadata.
+// HeaderTool derives InterfaceBases and InterfaceTypes from the AST. You do not repeat
+// the interface list in another macro: the C++ base declaration is the only source of
+// truth. The generated thunk performs the multiple-inheritance pointer adjustment in
+// the module that owns the concrete class.
 //
-// An interface may extend other interfaces:
+// An interface may extend other interfaces in exactly the same way:
 //
-//     class ITunedRadio : public IRadio
+//     RINTERFACE() class ITunedRadio : public IRadio
 //     {
-//         RINTERFACE(ITunedRadio, IRadio)
-//     public:
+//         GENERATED()
 //         virtual float GetFrequency() const = 0;
 //     };
 //
-// Listing the bases is all it takes: implementing ITunedRadio automatically registers
-// IRadio as well, because the whole point of extending an interface is to promise it.
+// Implementing ITunedRadio also makes its base interfaces queryable, because extending
+// an interface is a promise to implement its bases too.
 //
 // Interfaces may live in namespaces, and the name the registry uses is the compiler's
 // qualified name (Gameplay::IInteractable, Editor::IInteractable). You never type it.
@@ -66,25 +62,25 @@ struct FImplementedInterface
 };
 
 // A compile-time list of interface types. CTAD is not used anywhere; the empty list is a
-// valid instantiation, which is what makes RINTERFACE(Name) work with no bases.
+// valid instantiation, which is what makes a base-free RINTERFACE() work.
 template <typename... TInterfaces>
 struct TInterfaceList
 {
 };
 
-// Declares the interface's name and its base interfaces. Expands to a public type alias
-// and a static function, so the class stays a plain abstract class (std::is_abstract,
-// virtual dispatch, no base classes of its own).
-//
-// Every member of an interface is public, so this leaves the class in public scope. Put
-// it at the top of the body; there is nothing private to protect before it.
-#define RINTERFACE(InterfaceName, ...) \
+// The prefix RINTERFACE() is discovered by HeaderTool. GENERATED() supplies the interface
+// name and its InterfaceBases alias without adding a base class or changing virtual layout.
+#define RINTERFACE()
+
+// Compatibility for local interfaces not processed by the module HeaderTool.
+#define RINTERFACE_LEGACY(InterfaceName, ...) \
 public: \
     using InterfaceBases = TInterfaceList<__VA_ARGS__>; \
     static const char* StaticInterfaceName() { return QualifiedTypeName<InterfaceName>(); } \
 
-// Declares which interfaces a class implements. Go inside the class body, after RCLASS().
-// Variadic and non-recursive: no __VA_OPT__, no build flags, plain C++20.
+// Legacy compatibility for translation-unit-local classes that are not processed by
+// HeaderTool. Public reflected classes derive InterfaceTypes from their actual base list;
+// do not use RIMPLEMENTS() in a HeaderTool-managed class.
 #define RIMPLEMENTS(...) \
 public: \
     using InterfaceTypes = TInterfaceList<__VA_ARGS__>; \

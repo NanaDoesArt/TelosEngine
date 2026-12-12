@@ -1,9 +1,11 @@
 ﻿#pragma once
 #include "Engine.h"
+#include "DefaultEngine.generated.h"
 
+RCLASS()
 class RDefaultEngine : public REngine
 {
-    RCLASS(RDefaultEngine)
+    GENERATED()
 public:
     Engine_API virtual void Init() override;
     Engine_API virtual void Shutdown() override;

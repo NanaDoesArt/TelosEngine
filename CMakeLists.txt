@@ -59,50 +59,34 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
-# Clang is a host-side build dependency for semantic C++ reflection parsing.
-# Runtime engine modules do not link against LLVM or Clang.
-find_package(LLVM REQUIRED CONFIG)
-find_package(Clang REQUIRED CONFIG)
-add_executable(TelosReflectionHeaderTool
-        "${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tool/Main.cpp"
-)
-target_compile_features(TelosReflectionHeaderTool PRIVATE cxx_std_20)
-target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
-        ${LLVM_INCLUDE_DIRS}
-        ${CLANG_INCLUDE_DIRS}
-)
-separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
-target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
-if(TARGET clang-cpp)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
-else()
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clangTooling clangFrontend clangAST clangBasic clangLex)
-endif()
-set_target_properties(TelosReflectionHeaderTool PROPERTIES FOLDER "Tools")
-# Ensure the host tool can load shared LLVM/Clang libraries when invoked by a build rule.
-set_property(TARGET TelosReflectionHeaderTool APPEND PROPERTY BUILD_RPATH
-        ${LLVM_LIBRARY_DIRS} ${CLANG_LIBRARY_DIRS})
-if(WIN32)
-    add_custom_command(TARGET TelosReflectionHeaderTool POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    $<TARGET_RUNTIME_DLLS:TelosReflectionHeaderTool>
-                    $<TARGET_FILE_DIR:TelosReflectionHeaderTool>
-            COMMAND_EXPAND_LISTS
-            VERBATIM
-    )
-endif()
-
 include(CTest)
-if(BUILD_TESTING)
+set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
+
+include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
+telos_orchestrate_workspace()
+
+# The test exercises the host executable owned by the HeaderTool project.
+get_property(REFLECTION_TOOL_TARGET GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET)
+if(TELOS_BUILD_TESTING)
+    if(NOT REFLECTION_TOOL_TARGET OR NOT TARGET "${REFLECTION_TOOL_TARGET}")
+        message(FATAL_ERROR "[Telos] Reflection tool test target was not configured.")
+    endif()
+
     add_test(
         NAME ReflectionHeaderToolDiscovery
         COMMAND ${CMAKE_COMMAND}
-            -DTOOL=$<TARGET_FILE:TelosReflectionHeaderTool>
+            -DTOOL=$<TARGET_FILE:${REFLECTION_TOOL_TARGET}>
             -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/Fixtures/ReflectionFixture.h
             -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/ReflectionFixture.gen.cpp
             -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/VerifyReflectionHeaderTool.cmake
     )
-endif()
 
-include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
-telos_orchestrate_workspace()
+    add_test(
+        NAME ReflectionHeaderToolCrossModuleInterfaces
+        COMMAND ${CMAKE_COMMAND}
+            -DTOOL=$<TARGET_FILE:${REFLECTION_TOOL_TARGET}>
+            -DFIXTURE_DIRECTORY=${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/Fixtures/CrossModule
+            -DOUTPUT_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/CrossModule
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/VerifyReflectionCrossModule.cmake
+    )
+endif()

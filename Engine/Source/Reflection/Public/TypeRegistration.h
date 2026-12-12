@@ -10,6 +10,23 @@
 #include <initializer_list>
 #include <utility>
 
+// Clang-only declaration annotations consumed by TelosReflectionHeaderTool.
+// They do not alter the runtime ABI and expand to nothing for the runtime compiler.
+#if defined(__clang__)
+    #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property")))
+    #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function")))
+#else
+    #define RPROPERTY(...)
+    #define RFUNCTION(...)
+#endif
+#define RSTRUCT()
+
+// The HeaderTool specializes this access shim in the owning module's generated source.
+// Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so
+// private/protected members can be described without making them public API.
+template <typename TReflectedType>
+struct TGeneratedReflectionAccess;
+
 // ==============================================================================
 // Developer-facing type registration
 //
@@ -117,6 +134,18 @@
 template <typename TClass>
 struct TClassReflection
 {
+    static TArray<FPropertyInfo>& GetProperties()
+    {
+        static TArray<FPropertyInfo> Properties;
+        return Properties;
+    }
+
+    static bool AddProperty(FPropertyInfo Property)
+    {
+        GetProperties().Add(std::move(Property));
+        return true;
+    }
+
     static TArray<FFunctionInfo>& GetFunctions()
     {
         static TArray<FFunctionInfo> Functions;
@@ -359,6 +388,12 @@ struct FReflectedTypeMembers
 inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FPropertyInfo Property)
 {
     Members.Properties.Add(std::move(Property));
+}
+
+inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, TArray<FPropertyInfo> Properties)
+{
+    for (FPropertyInfo& Property : Properties)
+        Members.Properties.Add(std::move(Property));
 }
 
 inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FFunctionInfo Function)

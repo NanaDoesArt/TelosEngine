@@ -57,8 +57,8 @@ struct FClassInfo
     TFunction<RObject*()> Factory;
     TFunction<void(RObject*)> CdoDeleter;
 
-    // Interfaces the class declared with RIMPLEMENTS(). Empty for most classes.
-    // Appended exactly once, before the default object is constructed.
+    // Interfaces derived from the class's public base list by HeaderTool (or supplied
+    // through the legacy RIMPLEMENTS compatibility path). Appended once before the CDO.
     TArray<FImplementedInterface> Interfaces;
 
     // Objects of this class created outside of a constructor (NewObject<T>() outside any
@@ -212,7 +212,7 @@ namespace InterfaceRegistrationDetail
     {
         static_assert(
             std::is_base_of_v<TInterface, TClass>,
-            "RIMPLEMENTS()/RINTERFACE() lists an interface that this class does not inherit."
+            "The generated interface list or RINTERFACE() names a type that this class does not inherit."
         );
 
         // Catches private and ambiguous inheritance with a readable error instead of a
@@ -354,9 +354,9 @@ public:
                 ModuleName,
                 ETypeKind::Class,
                 nullptr,
-                // The functions the class declared with the in-class RREFLECT_FUNCTION forms.
-                // Passed as an lvalue so the per-module list is copied, not moved: it must
-                // survive for a later registration of the same class.
+                // Generated member descriptors are held per module, then copied into the
+                // existing reflected type registration path when this class is registered.
+                TClassReflection<TClass>::GetProperties(),
                 TClassReflection<TClass>::GetFunctions());
 
         if (TypeResult == ETypeRegistrationResult::Failed)

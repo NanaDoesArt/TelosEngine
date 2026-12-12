@@ -171,11 +171,11 @@ public:
 // Cast<To>() works for both kinds of target:
 //
 //   Cast<WFoo>(Object)    // class cast: walks the registered class chain
-//   Cast<IMyFoo>(Object)  // interface cast: uses the thunk emitted by RIMPLEMENTS
+//   Cast<IMyFoo>(Object)  // interface cast: uses the generated interface thunk
 //
 // Both are null-safe and return nullptr when the object is not of that class / does not implement
-// that interface. A class target must derive from RObject; an interface target must declare
-// RINTERFACE and the object's own class (or a base class) must list it in RIMPLEMENTS.
+// that interface. HeaderTool derives the interface list from public C++ base declarations, so
+// reflected classes do not need a second RIMPLEMENTS() list.
 // ==============================================================================
 
 template <typename To, typename From>
@@ -335,7 +335,11 @@ struct TObjectRegistrar
     #define TELOS_REFLECTION_CLASS_ANNOTATION
 #endif
 
-#define RCLASS(ClassName) \
+#define RCLASS()
+
+// Compatibility for translation-unit-local bootstrap/test classes. Reflected public
+// declarations use the prefix RCLASS() plus the generated GENERATED() body.
+#define RCLASS_LEGACY(ClassName) \
 public: \
     using Super = ThisClass; \
     using ThisClass = ClassName; \
@@ -357,18 +361,6 @@ private:
                 FString(TELOS_CURRENT_MODULE_NAME)); \
     }
 
-// Declares the interfaces this class wants to be queryable with Cast<TInterface>(). Place it
-// directly after RCLASS:
-//
-//     RCLASS(WDevice)
-//     RIMPLEMENTS(IMySensor, IMyRadio)
-//
-// Only needed for interfaces you query by type; calling methods through a pointer you already
-// hold does not need it. Listing an interface the class does not inherit is a compile error.
-//
-// A subclass inherits its parent's list, so it does not repeat it. A subclass that adds an
-// interface of its own writes RIMPLEMENTS with only the new ones; the parent's remain reachable
-// through the class chain.
-//
-// The macro itself is defined in Object/Interface.h, which owns interfaces and is included
-// above. It is intentionally defined exactly once in the engine.
+// Legacy compatibility for local classes that are not processed by HeaderTool. A
+// HeaderTool-managed RCLASS derives its interface list directly from public C++ bases, so
+// reflected classes should not declare a second interface list.

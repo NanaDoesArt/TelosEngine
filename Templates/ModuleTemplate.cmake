@@ -139,15 +139,7 @@ list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 # Target Runtime Registration
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
 
-# Keep the custom rule in the same CMake directory as the module target. The
-# argument script is generated later, after the complete target graph is known.
-add_custom_command(
-        OUTPUT "${MODULE_REFLECTION_CPP}"
-        COMMAND "${CMAKE_COMMAND}" -P "${MODULE_REFLECTION_SCRIPT}"
-        DEPENDS "${MODULE_REFLECTION_SCRIPT}" TelosReflectionHeaderTool ${MODULE_REFLECTION_HEADERS}
-        COMMENT "Generating reflected registrations for ${QUALIFIED_MODULE_NAME}..."
-        VERBATIM
-)
+# The workspace-level reflection prebuild target generates this source before compilation.
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE
         TELOS_CURRENT_MODULE_NAME="${QUALIFIED_MODULE_NAME}"
         TELOS_CURRENT_MODULE_ID=0x${MODULE_ID_HEX}ULL
@@ -163,6 +155,7 @@ add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME}API ALIAS ${API_TARGET})
 target_include_directories(${API_TARGET} INTERFACE
         "${PUBLIC_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}/Public"
+        "${MODULE_GENERATED_DIR}"
 )
 target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 
@@ -188,7 +181,9 @@ generate_export_header(${UNIQUE_TARGET_NAME}
 )
 
 target_include_directories(${UNIQUE_TARGET_NAME}
-        PRIVATE "${PRIVATE_DIR}"
+        PRIVATE
+            "${PRIVATE_DIR}"
+            "${MODULE_GENERATED_DIR}"
 )
 # Propagate this module's own public API to consumers without making them link it.
 target_link_libraries(${UNIQUE_TARGET_NAME} PUBLIC ${API_TARGET})
@@ -257,6 +252,7 @@ set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_API_TARGET" "${API_TARGET}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_NAME" "${MODULE_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_ID_HEX" "${MODULE_ID_HEX}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_PATH_NAME" "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_GENERATED_DIR" "${MODULE_GENERATED_DIR}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_HEADERS" "${MODULE_REFLECTION_HEADERS}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SOURCE" "${MODULE_REFLECTION_CPP}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SCRIPT" "${MODULE_REFLECTION_SCRIPT}")

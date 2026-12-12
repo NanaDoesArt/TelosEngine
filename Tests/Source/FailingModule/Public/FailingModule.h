@@ -4,7 +4,7 @@
 
 class FailingModule_API FFailingModValidPrefix : public RObject
 {
-    RCLASS(FFailingModValidPrefix)
+    RCLASS_LEGACY(FFailingModValidPrefix)
 public:
     FFailingModValidPrefix() = default;
 };

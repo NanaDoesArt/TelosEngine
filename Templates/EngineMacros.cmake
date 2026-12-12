@@ -52,7 +52,15 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
+    get_property(ReflectionToolTarget GLOBAL PROPERTY TELOS_REFLECTION_HEADER_TOOL_TARGET)
+    if(NOT ReflectionToolTarget OR NOT TARGET "${ReflectionToolTarget}")
+        message(FATAL_ERROR
+            "[Telos] The Engine reflection header tool was not configured. "
+            "Expected the HeaderTool project to define TelosReflectionHeaderTool.")
+    endif()
+
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+    set(PrebuildCommands "")
     foreach(ModuleTarget IN LISTS Modules)
         get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
         get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
@@ -69,7 +77,7 @@ function(telos_generate_reflection_sources)
         if(NOT CompileDefinitions OR CompileDefinitions STREQUAL "CompileDefinitions-NOTFOUND")
             set(CompileDefinitions "")
         endif()
-        list(APPEND IncludeDirs ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
+
 
         get_target_property(LinkedTargets "${ModuleTarget}" LINK_LIBRARIES)
         set(VisitedTargets "")
@@ -94,6 +102,25 @@ function(telos_generate_reflection_sources)
         list(REMOVE_DUPLICATES CompileDefinitions)
 
         set(Arguments --module "${ModuleName}" --output "${Output}")
+        get_property(GeneratedDirectory GLOBAL PROPERTY "${ModuleTarget}_GENERATED_DIR")
+        if(NOT GeneratedDirectory)
+            message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
+        endif()
+        list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
+        get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
+        if(NOT ClangResourceDir OR NOT IS_DIRECTORY "${ClangResourceDir}")
+            message(FATAL_ERROR
+                "[Telos] HeaderTool did not provide a valid Clang resource directory.")
+        endif()
+        if(NOT IS_DIRECTORY "${ClangResourceDir}/include")
+            message(FATAL_ERROR
+                "[Telos] Clang resource directory has no builtin include directory: ${ClangResourceDir}/include")
+        endif()
+        list(APPEND Arguments
+            --clang-arg "-resource-dir=${ClangResourceDir}"
+            --clang-arg -isystem
+            --clang-arg "${ClangResourceDir}/include"
+        )
         if(CMAKE_CXX_COMPILER_TARGET)
             list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
         endif()
@@ -117,11 +144,18 @@ function(telos_generate_reflection_sources)
                 list(APPEND Arguments --include-dir "${IncludeDir}")
             endif()
         endforeach()
+        # These are the host compiler's implicit system headers (including the
+        # C++ standard library). Pass them as system paths, not -I paths: putting
+        # GCC's intrinsic headers ahead of Clang's resource headers makes Clang
+        # parse GCC-only builtins such as __builtin_ia32_cmpgtps.
+        foreach(SystemIncludeDir IN LISTS CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+            list(APPEND Arguments --system-include-dir "${SystemIncludeDir}")
+        endforeach()
         foreach(Definition IN LISTS CompileDefinitions)
             list(APPEND Arguments --define "${Definition}")
         endforeach()
 
-        set(ScriptContent "execute_process(COMMAND \"$<TARGET_FILE:TelosReflectionHeaderTool>\"")
+        set(ScriptContent "execute_process(COMMAND \"$<TARGET_FILE:${ReflectionToolTarget}>\"")
         foreach(Argument IN LISTS Arguments)
             string(REPLACE "\\" "\\\\" EscapedArgument "${Argument}")
             string(REPLACE "\"" "\\\"" EscapedArgument "${EscapedArgument}")
@@ -135,6 +169,22 @@ function(telos_generate_reflection_sources)
         )
         get_property(ScriptPath GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SCRIPT")
         file(GENERATE OUTPUT "${ScriptPath}" CONTENT "${ScriptContent}")
+        if(PrebuildCommands)
+            list(APPEND PrebuildCommands COMMAND)
+        endif()
+        list(APPEND PrebuildCommands "${CMAKE_COMMAND}" -P "${ScriptPath}")
+    endforeach()
+
+    # Always run generation before compilation, while keeping the host executable
+    # incremental and outside the default build unless this step requires it.
+    add_custom_target(TelosReflectionPrebuild
+        ${PrebuildCommands}
+        COMMENT "Generating reflected registrations for Engine modules..."
+        VERBATIM)
+    add_dependencies(TelosReflectionPrebuild "${ReflectionToolTarget}")
+
+    foreach(ModuleTarget IN LISTS Modules)
+        add_dependencies("${ModuleTarget}" TelosReflectionPrebuild)
     endforeach()
 endfunction()
 

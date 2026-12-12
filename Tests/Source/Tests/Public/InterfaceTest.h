@@ -3,12 +3,14 @@
 #include "Object/Interface.h"
 #include "Modules/ModularFeature.h"
 #include "Templates/SmartPointer.h"
+#include "InterfaceTest.generated.h"
 
+RINTERFACE()
 class IInterfaceLifetimeProbe
 {
-public:
-    RINTERFACE(IInterfaceLifetimeProbe)
+    GENERATED()
 
+public:
     virtual ~IInterfaceLifetimeProbe() = default;
     virtual int32_t GetProbeValue() const = 0;
 };

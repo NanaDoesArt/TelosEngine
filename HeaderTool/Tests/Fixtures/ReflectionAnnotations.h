@@ -1,9 +1,16 @@
 #pragma once
 
+template <typename TReflectedType>
+struct TGeneratedReflectionAccess;
+
 #if defined(__clang__)
-    #define RCLASS(Name) \
-        static constexpr bool TelosReflectionClassMarker \
-            __attribute__((annotate("Telos.Reflection.Class"))) = true;
+    #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property")))
+    #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function")))
 #else
-    #define RCLASS(Name) static constexpr bool TelosReflectionClassMarker = true;
+    #define RPROPERTY(...)
+    #define RFUNCTION(...)
 #endif
+
+#define RCLASS()
+#define RSTRUCT()
+#define RINTERFACE()
