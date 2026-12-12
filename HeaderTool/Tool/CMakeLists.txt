@@ -35,19 +35,25 @@ else()
     )
 endif()
 
-# Do not pull in the 129 MB monolithic libLLVM shared object on Linux. Ask
-# LLVM's component mapper for the static Support archive instead. Clang's
-# component archives supply the remaining LLVM references required by this
-# executable.
-if(COMMAND llvm_map_components_to_libnames)
-    if(UNIX AND NOT APPLE)
-        set(_TELOS_LLVM_LINK_LLVM_DYLIB "${LLVM_LINK_LLVM_DYLIB}")
-        set(LLVM_LINK_LLVM_DYLIB OFF)
-        llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
-        set(LLVM_LINK_LLVM_DYLIB "${_TELOS_LLVM_LINK_LLVM_DYLIB}")
-    else()
-        llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
+# Do not pull in the 129 MB monolithic libLLVM shared object on Linux.
+# Link LLVM Support from its static component archive instead. The Clang
+# component archives above then resolve their LLVM references without shipping
+# a monolithic shared runtime in the checked-in BuildTools distribution.
+if(UNIX AND NOT APPLE)
+    find_file(TELOS_LLVM_SUPPORT_STATIC_LIBRARY
+        NAMES libLLVMSupport.a
+        PATHS ${LLVM_LIBRARY_DIRS}
+        NO_DEFAULT_PATH
+    )
+    if(NOT TELOS_LLVM_SUPPORT_STATIC_LIBRARY)
+        message(FATAL_ERROR
+            "[Telos] The static LLVMSupport archive was not found in ${LLVM_LIBRARY_DIRS}.")
     endif()
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        "${TELOS_LLVM_SUPPORT_STATIC_LIBRARY}"
+    )
+elseif(COMMAND llvm_map_components_to_libnames)
+    llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE ${TELOS_LLVM_LIBRARIES})
 elseif(TARGET LLVM)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE LLVM)
