@@ -624,6 +624,10 @@ TELOS_ACTIVE_ALIAS() struct FRedefinedStructAlias {};
 #define TELOS_NOT_A_REFLECTION_MACRO()
 #define TELOS_ACTIVE_ALIAS() TELOS_NOT_A_REFLECTION_MACRO()
 TELOS_ACTIVE_ALIAS() struct FInactiveReflectionAlias {};
+
+#undef RSTRUCT
+#define RSTRUCT() TELOS_NOT_A_REFLECTION_MACRO()
+RSTRUCT() struct FInactivePrimitiveReflection {};
 ]=])
 execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_ActiveAliasTests"
@@ -648,7 +652,7 @@ foreach(EXPECTED "FActiveStructAlias" "FRedefinedStructAlias")
             "Active struct alias '${EXPECTED}' was not reflected.\n${ACTIVE_ALIAS_GENERATED}")
     endif()
 endforeach()
-foreach(UNEXPECTED "FInactiveReflectionAlias")
+foreach(UNEXPECTED "FInactiveReflectionAlias" "FInactivePrimitiveReflection")
     string(FIND "${ACTIVE_ALIAS_GENERATED}" "${UNEXPECTED}" ACTIVE_ALIAS_POSITION)
     if(NOT ACTIVE_ALIAS_POSITION EQUAL -1)
         message(FATAL_ERROR

@@ -1292,9 +1292,7 @@ public:
             return;
 
         const std::string Name = Identifier->getName().str();
-        const std::string Kind = IsPrimitiveReflectionMacro(Name)
-            ? Name
-            : ResolveActiveMacroKind(Definition);
+        const std::string Kind = ResolveActiveMacroKind(Name, Definition);
         if (!Kind.empty())
         {
             // Classify the active definition at the expansion site. The
@@ -1357,7 +1355,13 @@ private:
                 continue;
 
             const std::string Name = Identifier->getName().str();
-            if (IsPrimitiveReflectionMacro(Name))
+            const clang::MacroDefinition Nested =
+                Preprocessor.getMacroDefinition(Identifier);
+            const clang::MacroInfo* NestedInfo = Nested.getMacroInfo();
+            if (!NestedInfo)
+                continue;
+
+            if (IsPrimitiveReflectionMacro(Name) && NestedInfo->tokens().empty())
                 return Name;
             if (!Visited.insert(Name).second)
                 continue;
@@ -1365,20 +1369,24 @@ private:
             // Resolve through Clang's current macro table, not the lexical
             // include scanner. This also handles aliases defined before their
             // target alias, command-line definitions, #undef, and redefines.
-            const clang::MacroDefinition Nested =
-                Preprocessor.getMacroDefinition(Identifier);
             if (const std::string Kind =
-                    ResolveMacroInfoKind(Nested.getMacroInfo(), Visited);
+                    ResolveMacroInfoKind(NestedInfo, Visited);
                 !Kind.empty())
                 return Kind;
         }
         return {};
     }
 
-    std::string ResolveActiveMacroKind(const clang::MacroDefinition& Definition) const
+    std::string ResolveActiveMacroKind(
+        const std::string& Name,
+        const clang::MacroDefinition& Definition) const
     {
+        const clang::MacroInfo* Info = Definition.getMacroInfo();
+        if (IsPrimitiveReflectionMacro(Name) && Info && Info->tokens().empty())
+            return Name;
+
         std::unordered_set<std::string> Visited;
-        return ResolveMacroInfoKind(Definition.getMacroInfo(), Visited);
+        return ResolveMacroInfoKind(Info, Visited);
     }
 
     size_t ResolveCandidateIndex(clang::FileID File)
