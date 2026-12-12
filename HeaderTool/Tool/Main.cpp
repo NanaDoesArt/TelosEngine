@@ -466,13 +466,27 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     {
         if (Location.isInvalid())
             return Results.size();
-        const llvm::StringRef Filename = Sources.getFilename(Sources.getExpansionLoc(Location));
+
+        Location = Sources.getExpansionLoc(Location);
+        if (Location.isInvalid())
+            return Results.size();
+
+        const clang::FileID File = Sources.getFileID(Location);
+        const unsigned FileKey = File.getHashValue();
+        if (const auto Cached = SourceFileIndices.find(FileKey);
+            Cached != SourceFileIndices.end())
+            return Cached->second;
+
+        const llvm::StringRef Filename = Sources.getFilename(Location);
         if (Filename.empty())
             return Results.size();
 
         const auto Found = TargetHeaderIndices.find(
             std::filesystem::weakly_canonical(Filename.str()).generic_string());
-        return Found == TargetHeaderIndices.end() ? Results.size() : Found->second;
+        const size_t HeaderIndex =
+            Found == TargetHeaderIndices.end() ? Results.size() : Found->second;
+        SourceFileIndices.emplace(FileKey, HeaderIndex);
+        return HeaderIndex;
     }
 
     bool IsReflectedOwner(
@@ -579,6 +593,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     const std::vector<FTypeMacroExpansion>& TypeMacros;
     const std::vector<FGeneratedBodyExpansion>& GeneratedBodies;
     std::unordered_map<std::string, size_t> TargetHeaderIndices;
+    mutable std::unordered_map<unsigned, size_t> SourceFileIndices;
     std::vector<FDiscoveredTypes> Results;
 };
 
