@@ -63,6 +63,12 @@ if(MODULE_KIND STREQUAL "HOST_TOOL")
             "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must set "
             "MODULE_HOST_TOOL_TARGET to a target created by its Build.cmake.")
     endif()
+    get_target_property(HOST_TOOL_TARGET_TYPE "${MODULE_HOST_TOOL_TARGET}" TYPE)
+    if(NOT HOST_TOOL_TARGET_TYPE STREQUAL "EXECUTABLE")
+        message(FATAL_ERROR
+            "[Telos] Host-tool target '${MODULE_HOST_TOOL_TARGET}' from "
+            "'${QUALIFIED_MODULE_NAME}' must be an executable.")
+    endif()
     set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" OFF)
     return()
 elseif(NOT MODULE_KIND STREQUAL "RUNTIME_MODULE")
