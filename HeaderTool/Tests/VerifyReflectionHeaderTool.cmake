@@ -599,6 +599,119 @@ expect_reflection_failure("anonymous-namespace"
     "namespace { RSTRUCT() struct FAnonymousNamespaceBad {}; }"
     "anonymous namespace")
 
+
+# Alias classification must follow the active preprocessor definition, not
+# whichever textual definition the include-graph scanner encountered first.
+set(ACTIVE_ALIAS_DIRECTORY "${OUTPUT}.active-aliases")
+file(MAKE_DIRECTORY "${ACTIVE_ALIAS_DIRECTORY}")
+file(WRITE "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+
+#if 0
+#define TELOS_ACTIVE_ALIAS() RCLASS()
+#endif
+#define TELOS_ACTIVE_ALIAS() RSTRUCT()
+TELOS_ACTIVE_ALIAS() struct FActiveStructAlias {};
+
+#undef TELOS_ACTIVE_ALIAS
+#define TELOS_ACTIVE_ALIAS() RCLASS()
+#undef TELOS_ACTIVE_ALIAS
+#define TELOS_ACTIVE_ALIAS() RSTRUCT()
+TELOS_ACTIVE_ALIAS() struct FRedefinedStructAlias {};
+
+#undef TELOS_ACTIVE_ALIAS
+#define TELOS_NOT_A_REFLECTION_MACRO()
+#define TELOS_ACTIVE_ALIAS() TELOS_NOT_A_REFLECTION_MACRO()
+TELOS_ACTIVE_ALIAS() struct FInactiveReflectionAlias {};
+
+#undef RSTRUCT
+#define RSTRUCT() TELOS_NOT_A_REFLECTION_MACRO()
+RSTRUCT() struct FInactivePrimitiveReflection {};
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_ActiveAliasTests"
+            --output "${ACTIVE_ALIAS_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${ACTIVE_ALIAS_DIRECTORY}/Generated"
+            --include-dir "${ACTIVE_ALIAS_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h"
+    RESULT_VARIABLE ACTIVE_ALIAS_RESULT
+    OUTPUT_VARIABLE ACTIVE_ALIAS_STDOUT
+    ERROR_VARIABLE ACTIVE_ALIAS_STDERR
+)
+if(NOT ACTIVE_ALIAS_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool active alias resolution failed: ${ACTIVE_ALIAS_STDERR}")
+endif()
+file(READ "${ACTIVE_ALIAS_DIRECTORY}/ModuleReflection.cpp" ACTIVE_ALIAS_GENERATED)
+foreach(EXPECTED "FActiveStructAlias" "FRedefinedStructAlias")
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${EXPECTED}" ACTIVE_ALIAS_POSITION)
+    if(ACTIVE_ALIAS_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Active struct alias '${EXPECTED}' was not reflected.\n${ACTIVE_ALIAS_GENERATED}")
+    endif()
+endforeach()
+foreach(EXPECTED_KIND
+        "RREFLECT_TYPE(FActiveStructAlias, \"HeaderTool_ActiveAliasTests\")"
+        "RREFLECT_TYPE(FRedefinedStructAlias, \"HeaderTool_ActiveAliasTests\")")
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${EXPECTED_KIND}" ACTIVE_ALIAS_KIND_POSITION)
+    if(ACTIVE_ALIAS_KIND_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Active alias was classified using an inactive macro definition; missing '${EXPECTED_KIND}'.\n${ACTIVE_ALIAS_GENERATED}")
+    endif()
+endforeach()
+foreach(UNEXPECTED "FInactiveReflectionAlias" "FInactivePrimitiveReflection")
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${UNEXPECTED}" ACTIVE_ALIAS_POSITION)
+    if(NOT ACTIVE_ALIAS_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Inactive/non-reflection alias '${UNEXPECTED}' was incorrectly reflected.\n${ACTIVE_ALIAS_GENERATED}")
+    endif()
+endforeach()
+
+
+# Stateful pragmas are translation-unit state just like macro mutations.
+# An unbalanced pack push in one candidate must not alter a later candidate.
+set(PRAGMA_DIRECTORY "${OUTPUT}.pragma-isolation")
+file(MAKE_DIRECTORY "${PRAGMA_DIRECTORY}")
+file(WRITE "${PRAGMA_DIRECTORY}/PackedCandidate.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#pragma pack(push, 1)
+RSTRUCT() struct FPackedCandidate
+{
+    char Byte;
+    int Value;
+};
+]=])
+file(WRITE "${PRAGMA_DIRECTORY}/NormalCandidate.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+RSTRUCT() struct FNormalCandidate
+{
+    char Byte;
+    int Value;
+};
+static_assert(alignof(FNormalCandidate) == alignof(int),
+              "packing state leaked from another candidate header");
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_PragmaIsolationTests"
+            --output "${PRAGMA_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${PRAGMA_DIRECTORY}/Generated"
+            --include-dir "${PRAGMA_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${PRAGMA_DIRECTORY}/PackedCandidate.h"
+            --header "${PRAGMA_DIRECTORY}/NormalCandidate.h"
+    RESULT_VARIABLE PRAGMA_RESULT
+    OUTPUT_VARIABLE PRAGMA_STDOUT
+    ERROR_VARIABLE PRAGMA_STDERR
+)
+if(NOT PRAGMA_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool did not isolate stateful pragma effects: ${PRAGMA_STDERR}")
+endif()
+
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
     execute_process(

@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
+      - "BuildTools/**"
+      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -18,6 +20,7 @@ on:
       - master
     paths:
       - "HeaderTool/**"
+      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -51,8 +54,49 @@ jobs:
       - name: Compile game project and generated reflection sources
         run: cmake --build build/telos --config Release --target Project_Game --parallel 2
 
+      - name: Build Debug configuration independently
+        run: cmake --build build/telos --config Debug --target Project_Game --parallel 2
+
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
+
+      - name: Validate BuildTools output and reuse
+        shell: pwsh
+        run: |
+          $tool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe" -ErrorAction SilentlyContinue
+          if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
+          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
+          & $tool.FullName --help | Out-Null
+          cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
+          cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
+
+      - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
+        shell: pwsh
+        run: |
+          $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
+          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection.cpp.stamp | Where-Object {
+            $depfile = Join-Path $_.DirectoryName "ModuleReflection.cpp.d"
+            ($_.FullName -notlike "*\Core\*") -and
+              ($_.FullName -like "*\Release\ModuleReflection.cpp.stamp") -and
+              (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
+          } | Select-Object -First 1
+          if (-not $entry) { throw "No non-Core reflection depfile contains the transitive SmartPointer.h header" }
+          $before = $entry.LastWriteTimeUtc
+          Start-Sleep -Seconds 2
+          (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
+          cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
+          $entry.Refresh()
+          if ($entry.LastWriteTimeUtc -le $before) { throw "Visual Studio did not rebuild reflection after a transitive header change" }
+
+          $prebuiltTool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
+          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection.cpp.stamp | Select-Object -First 1
+          if (-not $prebuiltStamp) { throw "Prebuilt configure did not generate reflection stamps" }
+          $before = $prebuiltStamp.LastWriteTimeUtc
+          Start-Sleep -Seconds 2
+          $prebuiltTool.LastWriteTimeUtc = [DateTime]::UtcNow
+          cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
+          $prebuiltStamp.Refresh()
+          if ($prebuiltStamp.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt executable did not regenerate reflection" }
 
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
@@ -64,11 +108,14 @@ jobs:
 
       - name: Install LLVM and Clang development packages
         run: |
+          # The runner image includes an unrelated Microsoft apt source that can
+          # intermittently return 403 and abort apt-get update.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 19
-          sudo apt-get install --yes cmake ninja-build llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
+          sudo apt-get install --yes cmake ninja-build patchelf zip llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
           libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
           libdecor-0-dev libasound2-dev
@@ -93,3 +140,44 @@ jobs:
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
+
+      - name: Validate BuildTools output and reuse
+        shell: bash
+        run: |
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          test -x "$tool"
+          test -d "BuildTools/Linux-x86_64/clang-resource/include"
+          "$tool" --help >/dev/null
+          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+
+      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
+        shell: bash
+        run: |
+          header="Engine/Source/Core/Public/Templates/SmartPointer.h"
+          stamp=""
+          while IFS= read -r candidate; do
+            depfile="${candidate%.stamp}.d"
+            if [[ "$candidate" != *"/Core/"* ]] && grep -Fq "SmartPointer.h" "$depfile"; then
+              stamp="$candidate"
+              break
+            fi
+          done < <(find build/telos -name ModuleReflection.cpp.stamp -type f)
+          test -n "$stamp"
+          before="$(stat -c %Y "$stamp")"
+          sleep 2
+          touch "$header"
+          cmake --build build/telos --target TelosReflectionPrebuild --parallel
+          after="$(stat -c %Y "$stamp")"
+          test "$after" -gt "$before"
+
+          prebuilt_tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection.cpp.stamp -type f | head -n 1)"
+          test -n "$prebuilt_stamp"
+          before="$(stat -c %Y "$prebuilt_stamp")"
+          sleep 2
+          touch "$prebuilt_tool"
+          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+          after="$(stat -c %Y "$prebuilt_stamp")"
+          test "$after" -gt "$before"
+

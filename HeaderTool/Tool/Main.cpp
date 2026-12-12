@@ -1110,9 +1110,6 @@ struct FReflectionParseState
     std::vector<std::filesystem::path> Headers;
     std::unordered_set<std::string> CandidateHeaderPaths;
     std::unordered_map<std::string, size_t> CandidateHeaderIndices;
-    // Macro name -> reflection kind (RCLASS/RSTRUCT/RINTERFACE) for direct
-    // macros and every user-defined alias resolved from the include graph.
-    std::unordered_map<std::string, std::string> AliasKinds;
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
     std::vector<FDiscoveredTypes> Results;
@@ -1167,8 +1164,9 @@ struct FReflectionParseState
 class FReflectionPPCallbacks final : public clang::PPCallbacks
 {
 public:
-    FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources)
-        : ParseState(State), Sources(Sources) {}
+    FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources,
+                           clang::Preprocessor& Preprocessor)
+        : ParseState(State), Sources(Sources), Preprocessor(Preprocessor) {}
 
     void FileChanged(clang::SourceLocation Location, FileChangeReason Reason,
                      clang::SrcMgr::CharacteristicKind, clang::FileID PrevFile) override
@@ -1207,6 +1205,52 @@ public:
         (void)PrevFile;
     }
 
+    void PragmaDirective(clang::SourceLocation Location,
+                         clang::PragmaIntroducerKind) override
+    {
+        if (ActiveCandidates.empty())
+            return;
+
+        const clang::FileID File = Sources.getFileID(Location);
+        if (File.isInvalid())
+            return;
+
+        bool Invalid = false;
+        const llvm::StringRef Buffer = Sources.getBufferData(File, &Invalid);
+        if (Invalid)
+            return;
+
+        const unsigned Offset = Sources.getFileOffset(Location);
+        const size_t LineStart = Buffer.rfind('\n', Offset) == llvm::StringRef::npos
+            ? 0
+            : Buffer.rfind('\n', Offset) + 1;
+        const size_t LineEnd = Buffer.find('\n', Offset);
+        llvm::StringRef Directive = Buffer.slice(
+            LineStart, LineEnd == llvm::StringRef::npos ? Buffer.size() : LineEnd).trim();
+
+        std::string Compact;
+        for (const char Character : Directive)
+            if (!std::isspace(static_cast<unsigned char>(Character)))
+                Compact.push_back(Character);
+
+        // These directives do not mutate the preprocessing or AST state
+        // observed by later headers. In particular, #pragma message is used
+        // by the batching regression test and must not disable batching.
+        const bool IsNonStatefulPragma =
+            Compact == "#pragmaonce" ||
+            Compact.rfind("#pragmamessage", 0) == 0 ||
+            Compact.rfind("#pragmacomment", 0) == 0 ||
+            Compact.rfind("#pragmaregion", 0) == 0 ||
+            Compact.rfind("#pragmaendregion", 0) == 0 ||
+            Compact.rfind("#pragmamark", 0) == 0;
+
+        // Unknown pragmas are treated conservatively: packing, visibility,
+        // compiler attributes, diagnostics, push_macro/pop_macro, and
+        // implementation-specific directives can all affect later parsing.
+        if (!IsNonStatefulPragma)
+            ParseState.RequiresIsolatedParsing = true;
+    }
+
     void InclusionDirective(clang::SourceLocation, const clang::Token&,
                             llvm::StringRef, bool, clang::CharSourceRange,
                             clang::OptionalFileEntryRef File,
@@ -1232,6 +1276,26 @@ public:
             ParseState.CandidateClosures[Active].insert(FileKey);
     }
 
+    void FileSkipped(const clang::FileEntryRef& SkippedFile,
+                     const clang::Token&,
+                     clang::SrcMgr::CharacteristicKind) override
+    {
+        // InclusionDirective may not provide a FileEntryRef for every skipped
+        // include (notably pragma-once/header-guard fast paths). Still credit
+        // the active candidate with that file in its include closure so a
+        // macro defined there is not mistaken for a cross-candidate leak.
+        const clang::FileID Target = Sources.translateFile(SkippedFile);
+        if (Target.isInvalid())
+            return;
+
+        const unsigned FileKey = Target.getHashValue();
+        for (const size_t Active : ActiveCandidates)
+        {
+            if (Active < ParseState.CandidateClosures.size())
+                ParseState.CandidateClosures[Active].insert(FileKey);
+        }
+    }
+
     void MacroDefined(const clang::Token& MacroName,
                       const clang::MacroDirective*) override
     {
@@ -1248,7 +1312,7 @@ public:
     }
 
     void MacroExpands(const clang::Token& MacroName,
-                      const clang::MacroDefinition&,
+                      const clang::MacroDefinition& Definition,
                       clang::SourceRange Range,
                       const clang::MacroArgs*) override
     {
@@ -1259,15 +1323,14 @@ public:
             return;
 
         const std::string Name = Identifier->getName().str();
-        if (const auto Alias = ParseState.AliasKinds.find(Name);
-            Alias != ParseState.AliasKinds.end())
+        const std::string Kind = ResolveActiveMacroKind(Name, Definition);
+        if (!Kind.empty())
         {
-            // Type macro expansions are keyed by the alias invocation location
-            // rather than an inner expansion inside the alias definition, so a
-            // user-defined alias associates with the declaration exactly like
-            // the underlying RCLASS/RSTRUCT/RINTERFACE macro would.
+            // Classify the active definition at the expansion site. The
+            // include-graph scan is only a candidate filter; it must not let an
+            // inactive or superseded #define decide the reflected declaration.
             ParseState.TypeMacros.push_back({
-                Alias->second, MacroName.getLocation(), Range.getEnd()});
+                Kind, MacroName.getLocation(), Range.getEnd()});
         }
         else if (Name == "GENERATED")
             ParseState.GeneratedBodies.push_back({MacroName.getLocation()});
@@ -1304,6 +1367,59 @@ public:
     }
 
 private:
+    static bool IsPrimitiveReflectionMacro(const std::string& Name)
+    {
+        return Name == "RCLASS" || Name == "RSTRUCT" || Name == "RINTERFACE";
+    }
+
+    std::string ResolveMacroInfoKind(
+        const clang::MacroInfo* Info,
+        std::unordered_set<std::string>& Visited) const
+    {
+        if (!Info)
+            return {};
+
+        for (const clang::Token& Token : Info->tokens())
+        {
+            const clang::IdentifierInfo* Identifier = Token.getIdentifierInfo();
+            if (!Identifier)
+                continue;
+
+            const std::string Name = Identifier->getName().str();
+            const clang::MacroDefinition Nested =
+                Preprocessor.getMacroDefinition(Identifier);
+            const clang::MacroInfo* NestedInfo = Nested.getMacroInfo();
+            if (!NestedInfo)
+                continue;
+
+            if (IsPrimitiveReflectionMacro(Name) && NestedInfo->tokens().empty())
+                return Name;
+            if (!Visited.insert(Name).second)
+                continue;
+
+            // Resolve through Clang's current macro table, not the lexical
+            // include scanner. This also handles aliases defined before their
+            // target alias, command-line definitions, #undef, and redefines.
+            if (const std::string Kind =
+                    ResolveMacroInfoKind(NestedInfo, Visited);
+                !Kind.empty())
+                return Kind;
+        }
+        return {};
+    }
+
+    std::string ResolveActiveMacroKind(
+        const std::string& Name,
+        const clang::MacroDefinition& Definition) const
+    {
+        const clang::MacroInfo* Info = Definition.getMacroInfo();
+        if (IsPrimitiveReflectionMacro(Name) && Info && Info->tokens().empty())
+            return Name;
+
+        std::unordered_set<std::string> Visited;
+        return ResolveMacroInfoKind(Info, Visited);
+    }
+
     size_t ResolveCandidateIndex(clang::FileID File)
     {
         const unsigned FileKey = File.getHashValue();
@@ -1410,6 +1526,7 @@ private:
 
     FReflectionParseState& ParseState;
     clang::SourceManager& Sources;
+    clang::Preprocessor& Preprocessor;
     std::unordered_map<unsigned, size_t> FileCandidateIndices;
     std::unordered_set<unsigned> RecordedDependencyFiles;
     std::vector<size_t> EnteredCandidates;
@@ -1446,7 +1563,8 @@ protected:
         clang::CompilerInstance& Compiler, llvm::StringRef) override
     {
         Compiler.getPreprocessor().addPPCallbacks(
-            std::make_unique<FReflectionPPCallbacks>(ParseState, Compiler.getSourceManager()));
+            std::make_unique<FReflectionPPCallbacks>(
+                ParseState, Compiler.getSourceManager(), Compiler.getPreprocessor()));
         return std::make_unique<FReflectionASTConsumer>(ParseState);
     }
 
@@ -1666,8 +1784,7 @@ bool HasReflectionDeclarations(
 std::vector<FDiscoveredTypes> DiscoverTypes(
     const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments,
-    std::unordered_set<std::string>& Dependencies,
-    const std::unordered_map<std::string, std::string>& AliasKinds)
+    std::unordered_set<std::string>& Dependencies)
 {
     if (Headers.empty())
         return {};
@@ -1676,7 +1793,6 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
     {
         FReflectionParseState State;
         State.Headers = InputHeaders;
-        State.AliasKinds = AliasKinds;
         State.CandidateClosures.resize(InputHeaders.size());
         for (size_t Index = 0; Index < InputHeaders.size(); ++Index)
         {
@@ -1996,7 +2112,6 @@ void Generate(
 
     std::vector<std::filesystem::path> CandidateHeaders;
     CandidateHeaders.reserve(Headers.size());
-    std::unordered_map<std::string, std::string> AliasKinds;
     for (const std::filesystem::path& Header : Headers)
     {
         // Reflection macros are frequently reached through an alias such as
@@ -2010,9 +2125,6 @@ void Generate(
         std::unordered_map<std::string, std::string> HeaderAliasKinds;
         const std::unordered_map<std::string, bool> Aliases =
             ResolveReflectionAliases(Definitions, HeaderAliasKinds);
-        for (const auto& Entry : HeaderAliasKinds)
-            AliasKinds.emplace(Entry.first, Entry.second);
-
         if (HasReflectionDeclarations(Header, Aliases))
             CandidateHeaders.push_back(Header);
     }
@@ -2020,7 +2132,7 @@ void Generate(
     // Parse all candidate headers in one module-level frontend invocation.
     std::unordered_set<std::string> Dependencies;
     std::vector<FDiscoveredTypes> Discovered =
-        DiscoverTypes(CandidateHeaders, ParseArguments, Dependencies, AliasKinds);
+        DiscoverTypes(CandidateHeaders, ParseArguments, Dependencies);
 
     // Explicit module headers are dependencies even when they contain no
     // reflection declarations; adding a declaration must retrigger the tool.
@@ -2422,6 +2534,15 @@ int main(int Argc, char** Argv)
                 CompilerArguments.emplace_back("-I");
                 CompilerArguments.emplace_back(Argv[++Index]);
             }
+            else if (Argument.rfind("--include-dir=", 0) == 0)
+            {
+                const std::string IncludeDirectory = Argument.substr(14);
+                if (!IncludeDirectory.empty())
+                {
+                    CompilerArguments.emplace_back("-I");
+                    CompilerArguments.emplace_back(IncludeDirectory);
+                }
+            }
             else if (Argument == "--system-include-dir" && Index + 1 < Argc)
             {
                 CompilerArguments.emplace_back("-isystem");
@@ -2429,6 +2550,12 @@ int main(int Argc, char** Argv)
             }
             else if (Argument == "--define" && Index + 1 < Argc)
                 CompilerArguments.emplace_back("-D" + std::string(Argv[++Index]));
+            else if (Argument.rfind("--define=", 0) == 0)
+            {
+                const std::string Definition = Argument.substr(9);
+                if (!Definition.empty())
+                    CompilerArguments.emplace_back("-D" + Definition);
+            }
             else if (Argument == "--clang-arg" && Index + 1 < Argc)
                 CompilerArguments.emplace_back(Argv[++Index]);
             else if (Argument == "--help")

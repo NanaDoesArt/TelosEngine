@@ -38,9 +38,42 @@ else()
         "[Telos] LLVM package did not provide a linkable Support component.")
 endif()
 
+# Build-tool executables are release outputs, not runtime engine binaries.
+# Keep them in the source tree's platform-specific BuildTools directory so
+# the workspace can reuse the exact executable on subsequent configurations.
+set(TELOS_BUILD_TOOLS_DIR
+    "${CMAKE_SOURCE_DIR}/BuildTools/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+file(MAKE_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}")
 set_target_properties(TelosReflectionHeaderTool PROPERTIES
-    FOLDER "Tools"
+    FOLDER "BuildTools"
+    RUNTIME_OUTPUT_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}"
     BUILD_RPATH "${LLVM_LIBRARY_DIRS};${CLANG_LIBRARY_DIRS}"
+)
+# Multi-config generators append the configuration name unless an explicit
+# per-configuration output directory is provided. Keep Release at the canonical
+# platform path and isolate non-Release builds beneath their configuration.
+foreach(CONFIGURATION DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    if(CONFIGURATION STREQUAL "RELEASE")
+        set(CONFIGURATION_OUTPUT_DIR "${TELOS_BUILD_TOOLS_DIR}")
+    else()
+        set(CONFIGURATION_OUTPUT_DIR "${TELOS_BUILD_TOOLS_DIR}/${CONFIGURATION}")
+    endif()
+    set_target_properties(TelosReflectionHeaderTool PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION} "${CONFIGURATION_OUTPUT_DIR}"
+        LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION} "${CONFIGURATION_OUTPUT_DIR}"
+    )
+endforeach()
+
+# Bundle Clang's builtin headers beside the executable so it remains usable
+# without depending on the original LLVM installation path.
+add_custom_command(TARGET TelosReflectionHeaderTool POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:TelosReflectionHeaderTool>/clang-resource/include"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${TELOS_CLANG_RESOURCE_DIR}/include"
+        "$<TARGET_FILE_DIR:TelosReflectionHeaderTool>/clang-resource/include"
+    VERBATIM
 )
 
 if(WIN32)

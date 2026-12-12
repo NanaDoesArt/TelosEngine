@@ -9,8 +9,8 @@
 # packaged, their modules do not join the boot graph, and they are configured
 # before the runtime projects.
 #
-# A prebuilt executable may be checked in under TELOS_PREBUILD_PREBUILT_DIR
-# (Utils/ by default). When it is present the workspace uses it as-is and never
+# A previously built executable is kept under TELOS_PREBUILD_PREBUILT_DIR
+# (BuildTools/ by default). When it is present the workspace reuses it and never
 # configures the pre-build project, so engine users do not need the project's
 # host toolchain (for example LLVM/Clang). Maintainers can force a source build
 # with -DTELOS_PREBUILD_FROM_SOURCE=ON.
@@ -25,7 +25,7 @@ set(TELOS_PREBUILD_PROJECT "HeaderTool")
 set(TELOS_PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 
 # Directory that may contain a platform-specific prebuilt executable.
-set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/Utils")
+set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
 
 option(TELOS_PREBUILD_FROM_SOURCE
     "Build the pre-build project from source instead of using the prebuilt executable" OFF)
