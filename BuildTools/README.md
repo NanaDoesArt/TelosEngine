@@ -13,11 +13,11 @@ Each supported host platform has one flat platform directory:
 ```
 BuildTools/
   Windows-AMD64/
-    TelosReflectionHeaderTool.exe
+    HeaderTool.exe
     clang-resource/include/...
     *.dll
   Linux-x86_64/
-    TelosReflectionHeaderTool
+    HeaderTool
     lib/*.so
     clang-resource/include/...
 ```
@@ -46,7 +46,7 @@ workspace option:
 
 ```sh
 cmake -S . -B Build/CMake -DTELOS_ENGINE_DEVELOPER=ON
-cmake --build Build/CMake --target TelosReflectionHeaderTool --config Release
+cmake --build Build/CMake --target HeaderTool --config Release
 ```
 
 The option is OFF by default. When enabled, projects marked
