@@ -12,7 +12,20 @@ target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
 
-if(TARGET clang-cpp)
+# On Linux, prefer Clang's component libraries over the monolithic
+# clang-cpp shared library. The component targets are static in the Ubuntu
+# LLVM development packages used by CI, allowing the required Clang/LLVM
+# code to be linked into the tool instead of shipping the very large
+# libclang-cpp + libLLVM shared runtime pair.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        clangTooling
+        clangFrontend
+        clangAST
+        clangBasic
+        clangLex
+    )
+elseif(TARGET clang-cpp)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
 else()
     target_link_libraries(TelosReflectionHeaderTool PRIVATE
