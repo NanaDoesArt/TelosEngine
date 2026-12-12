@@ -667,13 +667,13 @@ bool HasReflectionDeclarations(const std::filesystem::path& Header)
     Content.reserve(PhysicalContent.size());
     for (size_t Index = 0; Index < PhysicalContent.size(); ++Index)
     {
-        if (PhysicalContent[Index] == '\\\\' && Index + 1 < PhysicalContent.size() &&
+        if (PhysicalContent[Index] == '\\' && Index + 1 < PhysicalContent.size() &&
             PhysicalContent[Index + 1] == '\\n')
         {
             ++Index;
             continue;
         }
-        if (PhysicalContent[Index] == '\\\\' && Index + 2 < PhysicalContent.size() &&
+        if (PhysicalContent[Index] == '\\' && Index + 2 < PhysicalContent.size() &&
             PhysicalContent[Index + 1] == '\\r' &&
             PhysicalContent[Index + 2] == '\\n')
         {

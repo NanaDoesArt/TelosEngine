@@ -157,7 +157,7 @@ file(WRITE "${BATCH_DIRECTORY}/First.h" [=[
 #pragma once
 #include "ReflectionAnnotations.h"
 #include "SharedDependency.h"
-RSTRUCT \\
+RSTRUCT \
 () struct FBatchFirst { FSharedDependency Shared; };
 ]=])
 file(WRITE "${BATCH_DIRECTORY}/Second.h" [=[
