@@ -118,9 +118,9 @@ jobs:
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HEADER_TOOL_ONLY=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build/prebuilt -C Release -R "^ReflectionHeaderTool" --output-on-failure
+          ctest --test-dir build/prebuilt-tool-tests -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
   linux-clang-tool:
     needs: changes
@@ -284,8 +284,8 @@ jobs:
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
-          ctest --test-dir build/prebuilt -R "^ReflectionHeaderTool" --output-on-failure
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HEADER_TOOL_ONLY=ON
+          ctest --test-dir build/prebuilt-tool-tests -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics
         if: always()
