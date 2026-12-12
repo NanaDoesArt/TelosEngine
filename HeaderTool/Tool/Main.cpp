@@ -1276,6 +1276,26 @@ public:
             ParseState.CandidateClosures[Active].insert(FileKey);
     }
 
+    void FileSkipped(const clang::FileEntryRef& SkippedFile,
+                     const clang::Token&,
+                     clang::SrcMgr::CharacteristicKind) override
+    {
+        // InclusionDirective may not provide a FileEntryRef for every skipped
+        // include (notably pragma-once/header-guard fast paths). Still credit
+        // the active candidate with that file in its include closure so a
+        // macro defined there is not mistaken for a cross-candidate leak.
+        const clang::FileID Target = Sources.translateFile(SkippedFile);
+        if (Target.isInvalid())
+            return;
+
+        const unsigned FileKey = Target.getHashValue();
+        for (const size_t Active : ActiveCandidates)
+        {
+            if (Active < ParseState.CandidateClosures.size())
+                ParseState.CandidateClosures[Active].insert(FileKey);
+        }
+    }
+
     void MacroDefined(const clang::Token& MacroName,
                       const clang::MacroDirective*) override
     {
