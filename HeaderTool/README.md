@@ -39,16 +39,32 @@ dependency and never joins the runtime engine loop. Clang parses the source
 headers directly; the generated registration code is then compiled by the
 normal runtime module targets.
 
+For building or testing HeaderTool by itself, use the host-tools-only workspace
+mode. It discovers the normal project descriptor but stops before adding any
+runtime projects or configuring their third-party dependencies:
+
+```sh
+cmake -S . -B Build/HeaderTool \
+  -DTELOS_ENGINE_DEVELOPER=ON \
+  -DTELOS_HOST_TOOLS_ONLY=ON \
+  -DTELOS_LLVM_ROOT=/path/to/llvm
+cmake --build Build/HeaderTool --target TelosReflectionHeaderTool --config Release
+ctest --test-dir Build/HeaderTool -R "^ReflectionHeaderTool" --output-on-failure
+```
+
+This is the intended fast iteration path for HeaderTool changes. It does not
+configure or build Game, runtime engine modules, SDL, RmlUi, or bgfx.
+
 ## Source build dependency
 
 A source build requires LLVM 19.1.7 / Clang development files, including
 `LLVMConfig.cmake`, `ClangConfig.cmake`, Clang LibTooling libraries, a
 matching Clang executable, and the resource headers. Windows can download the
 pinned development archive automatically; Linux developers must install the
-matching LLVM/Clang development packages. Developer mode configures the
-regular engine workspace as well, so the usual Linux desktop dependencies
-(X11/Wayland and ALSA development headers) are also required. See
-`BuildTools/README.md` for package details.
+matching LLVM/Clang development packages. The host-tools-only mode above needs only the LLVM/Clang development
+dependencies and the normal C++ build toolchain. A full workspace configure
+without `TELOS_HOST_TOOLS_ONLY` additionally configures runtime dependencies;
+see `BuildTools/README.md` for the full workspace package details.
 
 If LLVM is installed outside the standard package paths, configure with its
 installation prefix:
