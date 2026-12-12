@@ -145,51 +145,51 @@ endif()
 # Multiple candidate headers sharing an include must be parsed in one
 # Clang translation unit. The pragma message is emitted once per frontend;
 # seeing it once proves the shared dependency was preprocessed only once.
-set(BATCH_DIRECTORY "\${OUTPUT}.batch")
-file(MAKE_DIRECTORY "\${BATCH_DIRECTORY}")
-file(WRITE "\${BATCH_DIRECTORY}/SharedDependency.h" [=[
+set(BATCH_DIRECTORY "${OUTPUT}.batch")
+file(MAKE_DIRECTORY "${BATCH_DIRECTORY}")
+file(WRITE "${BATCH_DIRECTORY}/SharedDependency.h" [=[
 #pragma once
 #pragma message("TELOS_HEADERTOOL_SHARED_INCLUDE_SENTINEL")
 struct FSharedDependency { int Value = 0; };
 ]=])
-file(WRITE "\${BATCH_DIRECTORY}/First.h" [=[
+file(WRITE "${BATCH_DIRECTORY}/First.h" [=[
 #pragma once
 #include "ReflectionAnnotations.h"
 #include "SharedDependency.h"
 RSTRUCT() struct FBatchFirst { FSharedDependency Shared; };
 ]=])
-file(WRITE "\${BATCH_DIRECTORY}/Second.h" [=[
+file(WRITE "${BATCH_DIRECTORY}/Second.h" [=[
 #pragma once
 #include "ReflectionAnnotations.h"
 #include "SharedDependency.h"
 RSTRUCT() struct FBatchSecond { FSharedDependency Shared; };
 ]=])
 execute_process(
-    COMMAND "\${TOOL}" --module "HeaderTool_BatchTests"
-            --output "\${BATCH_DIRECTORY}/ModuleReflection.cpp"
-            --generated-dir "\${BATCH_DIRECTORY}/Generated"
-            --include-dir "\${BATCH_DIRECTORY}"
-            --include-dir "\${FIXTURE_DIRECTORY}"
-            --header "\${BATCH_DIRECTORY}/First.h"
-            --header "\${BATCH_DIRECTORY}/Second.h"
+    COMMAND "${TOOL}" --module "HeaderTool_BatchTests"
+            --output "${BATCH_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${BATCH_DIRECTORY}/Generated"
+            --include-dir "${BATCH_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${BATCH_DIRECTORY}/First.h"
+            --header "${BATCH_DIRECTORY}/Second.h"
     RESULT_VARIABLE BATCH_RESULT
     OUTPUT_VARIABLE BATCH_STDOUT
     ERROR_VARIABLE BATCH_STDERR
 )
 if(NOT BATCH_RESULT EQUAL 0)
-    message(FATAL_ERROR "Batched HeaderTool parse failed: \${BATCH_STDERR}")
+    message(FATAL_ERROR "Batched HeaderTool parse failed: ${BATCH_STDERR}")
 endif()
-string(REGEX MATCHALL "TELOS_HEADERTOOL_SHARED_INCLUDE_SENTINEL" BATCH_SENTINELS "\${BATCH_STDERR}")
+string(REGEX MATCHALL "TELOS_HEADERTOOL_SHARED_INCLUDE_SENTINEL" BATCH_SENTINELS "${BATCH_STDERR}")
 list(LENGTH BATCH_SENTINELS BATCH_SENTINEL_COUNT)
 if(NOT BATCH_SENTINEL_COUNT EQUAL 1)
     message(FATAL_ERROR
-        "Expected shared dependency to be preprocessed once, observed \${BATCH_SENTINEL_COUNT} times.\\n\${BATCH_STDERR}")
+        "Expected shared dependency to be preprocessed once, observed ${BATCH_SENTINEL_COUNT} times.\n${BATCH_STDERR}")
 endif()
-file(READ "\${BATCH_DIRECTORY}/ModuleReflection.cpp" BATCH_GENERATED)
+file(READ "${BATCH_DIRECTORY}/ModuleReflection.cpp" BATCH_GENERATED)
 foreach(EXPECTED "FBatchFirst" "FBatchSecond")
-    string(FIND "\${BATCH_GENERATED}" "\${EXPECTED}" POSITION)
+    string(FIND "${BATCH_GENERATED}" "${EXPECTED}" POSITION)
     if(POSITION EQUAL -1)
-        message(FATAL_ERROR "Batched reflection output is missing \${EXPECTED}.\\n\${BATCH_GENERATED}")
+        message(FATAL_ERROR "Batched reflection output is missing ${EXPECTED}.\n${BATCH_GENERATED}")
     endif()
 endforeach()
 
