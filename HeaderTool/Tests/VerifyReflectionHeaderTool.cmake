@@ -126,6 +126,7 @@ file(WRITE "${PLAIN_HEADER}" [=[
 #define RINTERFACE()
 // RCLASS() class FCommentOnly {};
 /* RSTRUCT() struct FCommentOnly {}; */
+constexpr auto Text = u8R"tag(" RCLASS() RSTRUCT() )tag";
 struct FUnrelated { this is intentionally not valid C++;
 ]=])
 execute_process(
@@ -156,7 +157,8 @@ file(WRITE "${BATCH_DIRECTORY}/First.h" [=[
 #pragma once
 #include "ReflectionAnnotations.h"
 #include "SharedDependency.h"
-RSTRUCT() struct FBatchFirst { FSharedDependency Shared; };
+RSTRUCT \\
+() struct FBatchFirst { FSharedDependency Shared; };
 ]=])
 file(WRITE "${BATCH_DIRECTORY}/Second.h" [=[
 #pragma once

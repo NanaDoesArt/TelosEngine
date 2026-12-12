@@ -658,7 +658,31 @@ bool HasReflectionDeclarations(const std::filesystem::path& Header)
     // This is deliberately a lexical check, not a substring search. Reflection
     // macro definitions live in public engine headers, and comments frequently
     // contain example declarations. Neither is a declaration in this header.
-    const std::string Content = ReadFile(Header);
+    const std::string PhysicalContent = ReadFile(Header);
+
+    // Translation phase 2 removes every backslash-newline pair before the
+    // preprocessor forms tokens. Scan that logical source so a valid macro
+    // invocation split across physical lines is not accidentally discarded.
+    std::string Content;
+    Content.reserve(PhysicalContent.size());
+    for (size_t Index = 0; Index < PhysicalContent.size(); ++Index)
+    {
+        if (PhysicalContent[Index] == '\\\\' && Index + 1 < PhysicalContent.size() &&
+            PhysicalContent[Index + 1] == '\\n')
+        {
+            ++Index;
+            continue;
+        }
+        if (PhysicalContent[Index] == '\\\\' && Index + 2 < PhysicalContent.size() &&
+            PhysicalContent[Index + 1] == '\\r' &&
+            PhysicalContent[Index + 2] == '\\n')
+        {
+            Index += 2;
+            continue;
+        }
+        Content.push_back(PhysicalContent[Index]);
+    }
+
     const auto IsIdentifierStart = [](char Character)
     {
         return std::isalpha(static_cast<unsigned char>(Character)) || Character == '_';
