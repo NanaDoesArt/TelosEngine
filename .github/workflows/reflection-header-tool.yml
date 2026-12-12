@@ -139,6 +139,22 @@ jobs:
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
 
+      - name: Remove non-distribution Windows build output
+        shell: pwsh
+        run: |
+          # The Debug configuration is built for CI validation, but only the
+          # Release executable and its matching resource headers are shipped.
+          $debugOutput = "BuildTools/Windows-AMD64/DEBUG"
+          if (Test-Path $debugOutput) {
+            Remove-Item $debugOutput -Recurse -Force
+          }
+          if (-not (Test-Path "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe")) {
+            throw "Release HeaderTool executable is missing"
+          }
+          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) {
+            throw "Clang resource headers are missing"
+          }
+
       - name: Upload Windows HeaderTool distribution
         uses: actions/upload-artifact@v4
         with:
