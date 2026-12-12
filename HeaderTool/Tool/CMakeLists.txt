@@ -69,6 +69,9 @@ if(UNIX AND NOT APPLE)
     endif()
     separate_arguments(TELOS_LLVM_STATIC_LIBRARIES NATIVE_COMMAND
         "${_llvm_static_libraries}")
+    # Polly is an optional LLVM component and is not installed by the
+    # distro's llvm-19-dev package used for the standalone HeaderTool.
+    list(FILTER TELOS_LLVM_STATIC_LIBRARIES EXCLUDE REGEX "^-lPolly")
     target_link_directories(TelosReflectionHeaderTool PRIVATE ${LLVM_LIBRARY_DIRS})
 
     execute_process(
