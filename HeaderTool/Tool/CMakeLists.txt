@@ -12,49 +12,44 @@ target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
 
-# On Linux, prefer Clang's component libraries over the monolithic
-# clang-cpp shared library. The component targets are static in the Ubuntu
-# LLVM development packages used by CI.
+# On Linux, link Clang and LLVM component archives as one archive group.
+# The distro's imported Clang targets pull in the 129 MB monolithic
+# libLLVM.so.19.1; direct archive linking keeps the checked-in tool self-contained
+# without exceeding GitHub's per-file size limit.
 if(UNIX AND NOT APPLE)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+    set(TELOS_CLANG_STATIC_COMPONENTS
         clangTooling
         clangFrontend
         clangAST
         clangBasic
         clangLex
+        clangParse
+        clangDriver
+        clangFormat
+        clangToolingInclusions
+        clangSerialization
+        clangSema
+        clangAPINotes
+        clangEdit
+        clangAnalysis
+        clangASTMatchers
+        clangSupport
+        clangToolingCore
+        clangRewrite
     )
-elseif(TARGET clang-cpp)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
-else()
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE
-        clangTooling
-        clangFrontend
-        clangAST
-        clangBasic
-        clangLex
-    )
-endif()
-
-# Do not ship the 129 MB monolithic libLLVM shared object. Link the
-# required LLVM components from their static archives instead.
-if(UNIX AND NOT APPLE)
-    # Clang's imported component targets append the monolithic LLVM target as
-    # a transitive dependency. The actual Clang libraries are static archives,
-    # so remove that shared target and provide LLVM's static components below.
-    get_property(_telos_imported_targets GLOBAL PROPERTY IMPORTED_TARGETS)
-    foreach(_clang_target IN LISTS _telos_imported_targets)
-        if(_clang_target MATCHES "^clang")
-            get_target_property(_clang_links ${_clang_target} INTERFACE_LINK_LIBRARIES)
-            if(_clang_links)
-                # Clang's exported targets refer to the monolithic LLVM target
-                # through several layers (clangParse, clangDriver, etc.).
-                # Remove those references from every imported Clang target;
-                # the complete static LLVM component set is linked below.
-                list(FILTER _clang_links EXCLUDE REGEX "LLVM")
-                set_property(TARGET ${_clang_target}
-                    PROPERTY INTERFACE_LINK_LIBRARIES "${_clang_links}")
-            endif()
+    set(TELOS_CLANG_STATIC_LIBRARIES "")
+    foreach(_component IN LISTS TELOS_CLANG_STATIC_COMPONENTS)
+        find_file(_component_archive
+            NAMES "lib${_component}.a"
+            PATHS ${CLANG_LIBRARY_DIRS} ${LLVM_LIBRARY_DIRS}
+            NO_DEFAULT_PATH
+        )
+        if(NOT _component_archive)
+            message(FATAL_ERROR
+                "[Telos] Static Clang component archive not found: lib${_component}.a")
         endif()
+        list(APPEND TELOS_CLANG_STATIC_LIBRARIES "${_component_archive}")
+        unset(_component_archive CACHE)
     endforeach()
 
     set(_TELOS_LLVM_LINK_LLVM_DYLIB "${LLVM_LINK_LLVM_DYLIB}")
@@ -62,8 +57,6 @@ if(UNIX AND NOT APPLE)
     llvm_map_components_to_libnames(TELOS_LLVM_STATIC_LIBRARIES all)
     set(LLVM_LINK_LLVM_DYLIB "${_TELOS_LLVM_LINK_LLVM_DYLIB}")
 
-    # LLVM's static archives expose their platform dependencies through
-    # llvm-config. Keep these explicit rather than relying on the shared dylib.
     find_program(TELOS_LLVM_CONFIG
         NAMES llvm-config-19 llvm-config
         HINTS "${LLVM_TOOLS_BINARY_DIR}"
@@ -84,18 +77,22 @@ if(UNIX AND NOT APPLE)
     target_link_options(TelosReflectionHeaderTool PRIVATE "LINKER:--as-needed")
     target_link_libraries(TelosReflectionHeaderTool PRIVATE
         "-Wl,--start-group"
+        ${TELOS_CLANG_STATIC_LIBRARIES}
         ${TELOS_LLVM_STATIC_LIBRARIES}
         "-Wl,--end-group"
         ${TELOS_LLVM_SYSTEM_LIBRARIES}
     )
+elseif(TARGET clang-cpp)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
 elseif(COMMAND llvm_map_components_to_libnames)
     llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE ${TELOS_LLVM_LIBRARIES})
-elseif(TARGET LLVM)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE LLVM)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        clangTooling clangFrontend clangAST clangBasic clangLex
+        ${TELOS_LLVM_LIBRARIES}
+    )
 else()
     message(FATAL_ERROR
-        "[Telos] LLVM package did not provide linkable LLVM components.")
+        "[Telos] LLVM/Clang package did not provide linkable components.")
 endif()
 
 # Build-tool executables are release outputs, not runtime engine binaries.
