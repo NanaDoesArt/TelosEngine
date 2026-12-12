@@ -9,11 +9,11 @@
 # packaged, their modules do not join the boot graph, and they are configured
 # before the runtime projects.
 #
-# A previously built executable is kept under TELOS_PREBUILD_PREBUILT_DIR
-# (BuildTools/ by default). When it is present the workspace reuses it and never
-# configures the pre-build project, so engine users do not need the project's
-# host toolchain (for example LLVM/Clang). Maintainers can force a source build
-# with -DTELOS_PREBUILD_FROM_SOURCE=ON.
+# Engine-maintained, platform-specific binaries are checked into BuildTools/.
+# Engine users consume those binaries and never configure HeaderTool or install
+# LLVM/Clang. A missing binary is a packaging error, not an implicit source-build
+# fallback. Engine maintainers can explicitly build HeaderTool from source with
+# -DTELOS_PREBUILD_FROM_SOURCE=ON.
 # ==============================================================================
 
 # Project whose Target.cmake sets PREBUILD_STEP ON.
@@ -24,7 +24,7 @@ set(TELOS_PREBUILD_PROJECT "HeaderTool")
 # as <TELOS_PREBUILD_PREBUILT_DIR>/<TELOS_PREBUILD_EXECUTABLE><executable suffix>.
 set(TELOS_PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 
-# Directory that may contain a platform-specific prebuilt executable.
+# Directory containing the checked-in, platform-specific executable and runtime files.
 set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
 
 option(TELOS_PREBUILD_FROM_SOURCE
