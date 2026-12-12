@@ -156,5 +156,5 @@ if(WIN32)
     )
 endif()
 
-# The pre-build project template registers this target as the workspace's
-# prebuild executable; no reflection-specific wiring belongs here.
+# ProjectTemplate.cmake registers this executable with the workspace's
+# host-tool stage; no reflection-specific wiring belongs here.

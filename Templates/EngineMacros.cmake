@@ -345,15 +345,16 @@ function(telos_orchestrate_workspace)
             list(GET PREBUILD_PROJECTS 0 TELOS_PREBUILD_PROJECT)
         else()
             message(FATAL_ERROR
-                "[Telos] Multiple projects set PREBUILD_STEP. Name the one to use "
-                "in PreBuild.cmake with TELOS_PREBUILD_PROJECT.")
+                "[Telos] Multiple projects set PREBUILD_STEP. The workspace currently "
+                "supports one host-tool project; combine host tools under that project.")
         endif()
     endif()
 
     if(TELOS_PREBUILD_PROJECT)
         if(NOT TELOS_PREBUILD_PROJECT IN_LIST DISCOVERED_PROJECTS)
             message(FATAL_ERROR
-                "[Telos] PreBuild.cmake names unknown project '${TELOS_PREBUILD_PROJECT}'.")
+                "[Telos] The selected pre-build project '${TELOS_PREBUILD_PROJECT}' "
+                "does not exist in the workspace.")
         endif()
 
         get_property(IS_PREBUILD GLOBAL PROPERTY
