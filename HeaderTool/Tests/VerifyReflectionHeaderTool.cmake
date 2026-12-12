@@ -120,7 +120,15 @@ endforeach()
 set(PLAIN_HEADER_DIRECTORY "${OUTPUT}.plain")
 set(PLAIN_HEADER "${PLAIN_HEADER_DIRECTORY}/Unrelated.h")
 file(MAKE_DIRECTORY "${PLAIN_HEADER_DIRECTORY}")
-file(WRITE "${PLAIN_HEADER}" "struct FUnrelated { this is intentionally not valid C++;\n")
+file(WRITE "${PLAIN_HEADER}" [=[
+#define RCLASS()
+#define RSTRUCT()
+#define RINTERFACE()
+// RCLASS() class FCommentOnly {};
+/* RSTRUCT() struct FCommentOnly {}; */
+constexpr auto Text = u8R"tag(" RCLASS() RSTRUCT() )tag";
+struct FUnrelated { this is intentionally not valid C++;
+]=])
 execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_PlainHeaderTests"
             --output "${PLAIN_HEADER_DIRECTORY}/ModuleReflection.cpp"
@@ -133,6 +141,103 @@ execute_process(
 if(NOT PLAIN_HEADER_RESULT EQUAL 0)
     message(FATAL_ERROR
         "HeaderTool attempted to parse a header with no reflection declarations: ${PLAIN_HEADER_STDERR}")
+endif()
+
+# Multiple candidate headers sharing an include must be parsed in one
+# Clang translation unit. The pragma message is emitted once per frontend;
+# seeing it once proves the shared dependency was preprocessed only once.
+set(BATCH_DIRECTORY "${OUTPUT}.batch")
+file(MAKE_DIRECTORY "${BATCH_DIRECTORY}")
+file(WRITE "${BATCH_DIRECTORY}/SharedDependency.h" [=[
+#pragma once
+#pragma message("TELOS_HEADERTOOL_SHARED_INCLUDE_SENTINEL")
+struct FSharedDependency { int Value = 0; };
+]=])
+file(WRITE "${BATCH_DIRECTORY}/First.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "SharedDependency.h"
+RSTRUCT \
+() struct FBatchFirst { FSharedDependency Shared; };
+]=])
+file(WRITE "${BATCH_DIRECTORY}/Second.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#include "SharedDependency.h"
+RSTRUCT() struct FBatchSecond { FSharedDependency Shared; };
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_BatchTests"
+            --output "${BATCH_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${BATCH_DIRECTORY}/Generated"
+            --include-dir "${BATCH_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${BATCH_DIRECTORY}/First.h"
+            --header "${BATCH_DIRECTORY}/Second.h"
+    RESULT_VARIABLE BATCH_RESULT
+    OUTPUT_VARIABLE BATCH_STDOUT
+    ERROR_VARIABLE BATCH_STDERR
+)
+if(NOT BATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "Batched HeaderTool parse failed: ${BATCH_STDERR}")
+endif()
+string(REGEX MATCHALL "warning: TELOS_HEADERTOOL_SHARED_INCLUDE_SENTINEL" BATCH_SENTINELS "${BATCH_STDERR}")
+list(LENGTH BATCH_SENTINELS BATCH_SENTINEL_COUNT)
+if(NOT BATCH_SENTINEL_COUNT EQUAL 1)
+    message(FATAL_ERROR
+        "Expected shared dependency to be preprocessed once, observed ${BATCH_SENTINEL_COUNT} times.\n${BATCH_STDERR}")
+endif()
+file(READ "${BATCH_DIRECTORY}/ModuleReflection.cpp" BATCH_GENERATED)
+foreach(EXPECTED "FBatchFirst" "FBatchSecond")
+    string(FIND "${BATCH_GENERATED}" "${EXPECTED}" POSITION)
+    if(POSITION EQUAL -1)
+        message(FATAL_ERROR "Batched reflection output is missing ${EXPECTED}.\n${BATCH_GENERATED}")
+    endif()
+endforeach()
+
+# A macro defined by one candidate header must not affect another
+# candidate header. Normal module source files compile independently, so
+# batched discovery must fall back to isolated parsing when a candidate
+# changes the preprocessor environment.
+set(MACRO_ISOLATION_DIRECTORY "${OUTPUT}.macro-isolation")
+file(MAKE_DIRECTORY "${MACRO_ISOLATION_DIRECTORY}")
+file(WRITE "${MACRO_ISOLATION_DIRECTORY}/DefinesMacro.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#define TELOS_HEADER_LOCAL_SWITCH 1
+RSTRUCT() struct FMacroDefiningType {};
+]=])
+file(WRITE "${MACRO_ISOLATION_DIRECTORY}/UsesMacro.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#ifdef TELOS_HEADER_LOCAL_SWITCH
+RSTRUCT() struct FShouldNotBeDiscovered {};
+#endif
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_MacroIsolationTests"
+            --output "${MACRO_ISOLATION_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${MACRO_ISOLATION_DIRECTORY}/Generated"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${MACRO_ISOLATION_DIRECTORY}/DefinesMacro.h"
+            --header "${MACRO_ISOLATION_DIRECTORY}/UsesMacro.h"
+    RESULT_VARIABLE MACRO_ISOLATION_RESULT
+    OUTPUT_VARIABLE MACRO_ISOLATION_STDOUT
+    ERROR_VARIABLE MACRO_ISOLATION_STDERR
+)
+if(NOT MACRO_ISOLATION_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool macro-isolation regression failed: ${MACRO_ISOLATION_STDERR}")
+endif()
+file(READ "${MACRO_ISOLATION_DIRECTORY}/ModuleReflection.cpp" MACRO_ISOLATION_GENERATED)
+string(FIND "${MACRO_ISOLATION_GENERATED}" "FMacroDefiningType" MACRO_DEFINER_POSITION)
+if(MACRO_DEFINER_POSITION EQUAL -1)
+    message(FATAL_ERROR "HeaderTool failed to discover the type in the macro-defining header.")
+endif()
+string(FIND "${MACRO_ISOLATION_GENERATED}" "FShouldNotBeDiscovered" MACRO_LEAK_POSITION)
+if(NOT MACRO_LEAK_POSITION EQUAL -1)
+    message(FATAL_ERROR
+        "A macro defined by one candidate header leaked into another candidate header.\n${MACRO_ISOLATION_GENERATED}")
 endif()
 
 # Verify that sidecars are removed when a header stops participating in

@@ -66,17 +66,29 @@ struct FTypeMacroExpansion
     clang::SourceLocation End;
 };
 
+struct FDiscoveredTypes
+{
+    std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
+};
+
 struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 {
     FClassVisitor(clang::ASTContext& Context,
-                  const std::filesystem::path& Header,
+                  const std::vector<std::filesystem::path>& Headers,
                   const std::vector<FTypeMacroExpansion>& MacroExpansions,
                   const std::vector<FGeneratedBodyExpansion>& GeneratedExpansions)
         : Context(Context), Sources(Context.getSourceManager())
-        , TargetHeader(std::filesystem::weakly_canonical(Header))
         , TypeMacros(MacroExpansions)
         , GeneratedBodies(GeneratedExpansions)
     {
+        Results.resize(Headers.size());
+        for (size_t Index = 0; Index < Headers.size(); ++Index)
+            TargetHeaderIndices.emplace(
+                std::filesystem::weakly_canonical(Headers[Index]).generic_string(), Index);
     }
 
     bool VisitCXXRecordDecl(const clang::CXXRecordDecl* Record)
@@ -86,10 +98,10 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
         const clang::SourceLocation RecordLocation =
             Sources.getExpansionLoc(Record->getBeginLoc());
-        const llvm::StringRef Filename = Sources.getFilename(RecordLocation);
-        if (Filename.empty() ||
-            std::filesystem::weakly_canonical(Filename.str()) != TargetHeader)
+        const size_t HeaderIndex = FindHeaderIndex(RecordLocation);
+        if (HeaderIndex == Results.size())
             return true;
+        FDiscoveredTypes& HeaderTypes = Results[HeaderIndex];
 
         const unsigned RecordOffset = Sources.getFileOffset(RecordLocation);
         for (const FTypeMacroExpansion& Expansion : TypeMacros)
@@ -128,11 +140,11 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             if (!Name.empty())
             {
                 if (Expansion.Name == "RCLASS")
-                    Classes.push_back(Name);
+                    HeaderTypes.Classes.push_back(Name);
                 else if (Expansion.Name == "RSTRUCT")
-                    Structs.push_back(Name);
+                    HeaderTypes.Structs.push_back(Name);
                 else if (Expansion.Name == "RINTERFACE")
-                    Interfaces.push_back(Name);
+                    HeaderTypes.Interfaces.push_back(Name);
             }
             break;
         }
@@ -152,21 +164,19 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                     continue;
                 const clang::SourceLocation Location =
                     Sources.getExpansionLoc(Annotation->getLocation());
-                const llvm::StringRef AnnotationFilename = Sources.getFilename(Location);
-                if (AnnotationFilename.empty() ||
-                    std::filesystem::weakly_canonical(AnnotationFilename.str()) != TargetHeader)
+                if (FindHeaderIndex(Location) != HeaderIndex)
                     continue;
                 const std::string Name = Record->getQualifiedNameAsString();
                 if (!Name.empty())
-                    Classes.push_back(Name);
+                    HeaderTypes.Classes.push_back(Name);
                 break;
             }
         }
 
         const std::string RecordName = Record->getQualifiedNameAsString();
-        const bool IsClass = std::find(Classes.begin(), Classes.end(), RecordName) != Classes.end();
-        const bool IsInterface = std::find(Interfaces.begin(), Interfaces.end(), RecordName) != Interfaces.end();
-        const bool IsStruct = std::find(Structs.begin(), Structs.end(), RecordName) != Structs.end();
+        const bool IsClass = std::find(HeaderTypes.Classes.begin(), HeaderTypes.Classes.end(), RecordName) != HeaderTypes.Classes.end();
+        const bool IsInterface = std::find(HeaderTypes.Interfaces.begin(), HeaderTypes.Interfaces.end(), RecordName) != HeaderTypes.Interfaces.end();
+        const bool IsStruct = std::find(HeaderTypes.Structs.begin(), HeaderTypes.Structs.end(), RecordName) != HeaderTypes.Structs.end();
         if (IsClass || IsInterface || IsStruct)
         {
             const clang::SourceRange Braces = Record->getBraceRange();
@@ -194,7 +204,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
                     if (IsStruct)
                     {
-                        BodyDefinitions.push_back({
+                        HeaderTypes.BodyDefinitions.push_back({
                             Sources.getExpansionLineNumber(Location),
                             "friend struct TGeneratedReflectionAccess<::" + RecordName + ">;"});
                         continue;
@@ -255,7 +265,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                                     << " friend struct TGeneratedReflectionAccess<ThisClass>;"
                                     << " private:";
                     }
-                    BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
+                    HeaderTypes.BodyDefinitions.push_back({Sources.getExpansionLineNumber(Location), Declaration.str()});
                 }
                 if ((IsClass || IsInterface) && GeneratedBodyCount != 1)
                     throw std::runtime_error(
@@ -271,13 +281,19 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         const auto* Annotation = Field->getAttr<clang::AnnotateAttr>();
         const auto* Owner = llvm::dyn_cast<clang::CXXRecordDecl>(Field->getDeclContext());
         if (!Annotation || Annotation->getAnnotation() != "Telos.Reflection.Property" ||
-            !Owner || Field->getName().empty() || !IsReflectedOwner(Owner))
-            return true;
-        if (!IsInTargetHeader(Sources.getExpansionLoc(Field->getLocation())))
+            !Owner || Field->getName().empty())
             return true;
 
-        const bool IsClass = std::find(Classes.begin(), Classes.end(),
-            Owner->getQualifiedNameAsString()) != Classes.end();
+        const size_t HeaderIndex = FindHeaderIndex(Sources.getExpansionLoc(Owner->getLocation()));
+        if (HeaderIndex == Results.size() ||
+            FindHeaderIndex(Sources.getExpansionLoc(Field->getLocation())) != HeaderIndex)
+            return true;
+        FDiscoveredTypes& HeaderTypes = Results[HeaderIndex];
+        if (!IsReflectedOwner(Owner, HeaderTypes))
+            return true;
+
+        const bool IsClass = std::find(HeaderTypes.Classes.begin(), HeaderTypes.Classes.end(),
+            Owner->getQualifiedNameAsString()) != HeaderTypes.Classes.end();
         const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
         if (!IsClass && IsNonPublicMember(Field->getAccess(), Owner) && !UsesGeneratedAccess)
             throw std::runtime_error(
@@ -291,7 +307,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         Member.Name = Member.DisplayName = Field->getNameAsString();
         Member.IsClass = IsClass;
         Member.UsesGeneratedAccess = UsesGeneratedAccess;
-        Members.push_back(std::move(Member));
+        HeaderTypes.Members.push_back(std::move(Member));
         return true;
     }
 
@@ -300,14 +316,19 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         const auto* Annotation = Method->getAttr<clang::AnnotateAttr>();
         const auto* Owner = Method->getParent();
         if (!Annotation || Annotation->getAnnotation() != "Telos.Reflection.Function" ||
-            !Owner || Method->isImplicit() || !IsReflectedOwner(Owner))
+            !Owner || Method->isImplicit())
+            return true;
+
+        const size_t HeaderIndex = FindHeaderIndex(Sources.getExpansionLoc(Owner->getLocation()));
+        if (HeaderIndex == Results.size() ||
+            FindHeaderIndex(Sources.getExpansionLoc(Method->getLocation())) != HeaderIndex)
+            return true;
+        FDiscoveredTypes& HeaderTypes = Results[HeaderIndex];
+        if (!IsReflectedOwner(Owner, HeaderTypes))
             return true;
         if (Method->isStatic() || llvm::isa<clang::CXXConstructorDecl>(Method) ||
             llvm::isa<clang::CXXDestructorDecl>(Method) || Method->getDescribedFunctionTemplate())
             throw std::runtime_error("RFUNCTION() requires a non-static, non-template member function.");
-        if (!IsInTargetHeader(Sources.getExpansionLoc(Method->getLocation())))
-            return true;
-
         unsigned Overloads = 0;
         for (const clang::NamedDecl* Candidate : Owner->lookup(Method->getDeclName()))
             if (llvm::isa<clang::CXXMethodDecl>(Candidate)) ++Overloads;
@@ -336,8 +357,8 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             Proto && Proto->isNothrow())
         { Signature << " noexcept"; Display << " noexcept"; }
 
-        const bool IsClass = std::find(Classes.begin(), Classes.end(),
-            Owner->getQualifiedNameAsString()) != Classes.end();
+        const bool IsClass = std::find(HeaderTypes.Classes.begin(), HeaderTypes.Classes.end(),
+            Owner->getQualifiedNameAsString()) != HeaderTypes.Classes.end();
         const bool UsesGeneratedAccess = IsClass || HasGeneratedBody(Owner);
         if (!IsClass && IsNonPublicMember(Method->getAccess(), Owner) && !UsesGeneratedAccess)
             throw std::runtime_error(
@@ -353,7 +374,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         Member.IsClass = IsClass;
         Member.IsOverloaded = Overloads > 1;
         Member.UsesGeneratedAccess = UsesGeneratedAccess;
-        Members.push_back(std::move(Member));
+        HeaderTypes.Members.push_back(std::move(Member));
         return true;
     }
 
@@ -365,9 +386,8 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             return true;
         const clang::SourceLocation Location =
             Sources.getExpansionLoc(Declaration->getLocation());
-        const llvm::StringRef Filename = Sources.getFilename(Location);
-        if (Filename.empty() ||
-            std::filesystem::weakly_canonical(Filename.str()) != TargetHeader)
+        const size_t HeaderIndex = FindHeaderIndex(Location);
+        if (HeaderIndex == Results.size())
             return true;
         const auto* Record =
             llvm::dyn_cast<clang::CXXRecordDecl>(Declaration->getDeclContext());
@@ -375,7 +395,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             return true;
         const std::string Name = Record->getQualifiedNameAsString();
         if (!Name.empty())
-            Classes.push_back(Name);
+            Results[HeaderIndex].Classes.push_back(Name);
         return true;
     }
 
@@ -442,19 +462,42 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         return false;
     }
 
-    bool IsInTargetHeader(clang::SourceLocation Location) const
+    size_t FindHeaderIndex(clang::SourceLocation Location) const
     {
-        if (Location.isInvalid()) return false;
+        if (Location.isInvalid())
+            return Results.size();
+
+        Location = Sources.getExpansionLoc(Location);
+        if (Location.isInvalid())
+            return Results.size();
+
+        const clang::FileID File = Sources.getFileID(Location);
+        const unsigned FileKey = File.getHashValue();
+        if (const auto Cached = SourceFileIndices.find(FileKey);
+            Cached != SourceFileIndices.end())
+            return Cached->second;
+
         const llvm::StringRef Filename = Sources.getFilename(Location);
-        return !Filename.empty() &&
-            std::filesystem::weakly_canonical(Filename.str()) == TargetHeader;
+        if (Filename.empty())
+            return Results.size();
+
+        const auto Found = TargetHeaderIndices.find(
+            std::filesystem::weakly_canonical(Filename.str()).generic_string());
+        const size_t HeaderIndex =
+            Found == TargetHeaderIndices.end() ? Results.size() : Found->second;
+        SourceFileIndices.emplace(FileKey, HeaderIndex);
+        return HeaderIndex;
     }
 
-    bool IsReflectedOwner(const clang::CXXRecordDecl* Owner) const
+    bool IsReflectedOwner(
+        const clang::CXXRecordDecl* Owner,
+        const FDiscoveredTypes& HeaderTypes) const
     {
         const std::string Name = Owner->getQualifiedNameAsString();
-        return std::find(Classes.begin(), Classes.end(), Name) != Classes.end() ||
-               std::find(Structs.begin(), Structs.end(), Name) != Structs.end();
+        return std::find(HeaderTypes.Classes.begin(), HeaderTypes.Classes.end(), Name) !=
+                   HeaderTypes.Classes.end() ||
+               std::find(HeaderTypes.Structs.begin(), HeaderTypes.Structs.end(), Name) !=
+                   HeaderTypes.Structs.end();
     }
 
     bool IsClassRecord(const clang::CXXRecordDecl* Record) const
@@ -547,32 +590,42 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
     clang::ASTContext& Context;
     clang::SourceManager& Sources;
-    std::filesystem::path TargetHeader;
     const std::vector<FTypeMacroExpansion>& TypeMacros;
     const std::vector<FGeneratedBodyExpansion>& GeneratedBodies;
-    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
-    std::vector<FReflectedMemberDefinition> Members;
-    std::vector<std::string> Classes;
-    std::vector<std::string> Structs;
-    std::vector<std::string> Interfaces;
+    std::unordered_map<std::string, size_t> TargetHeaderIndices;
+    mutable std::unordered_map<unsigned, size_t> SourceFileIndices;
+    std::vector<FDiscoveredTypes> Results;
 };
 
 struct FReflectionParseState
 {
-    std::filesystem::path Header;
+    std::vector<std::filesystem::path> Headers;
+    std::unordered_set<std::string> CandidateHeaderPaths;
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
-    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
-    std::vector<FReflectedMemberDefinition> Members;
-    std::vector<std::string> Classes;
-    std::vector<std::string> Structs;
-    std::vector<std::string> Interfaces;
+    std::vector<FDiscoveredTypes> Results;
+    bool RequiresIsolatedParsing = false;
+    bool Parsed = false;
 };
 
 class FReflectionPPCallbacks final : public clang::PPCallbacks
 {
 public:
-    explicit FReflectionPPCallbacks(FReflectionParseState& State) : ParseState(State) {}
+    FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources)
+        : ParseState(State), Sources(Sources) {}
+
+    void MacroDefined(const clang::Token& MacroName,
+                      const clang::MacroDirective*) override
+    {
+        MarkCandidateHeaderMacroMutation(MacroName.getLocation());
+    }
+
+    void MacroUndefined(const clang::Token& MacroName,
+                        const clang::MacroDefinition&,
+                        const clang::MacroDirective*) override
+    {
+        MarkCandidateHeaderMacroMutation(MacroName.getLocation());
+    }
 
     void MacroExpands(const clang::Token& MacroName,
                       const clang::MacroDefinition&,
@@ -591,7 +644,24 @@ public:
     }
 
 private:
+    void MarkCandidateHeaderMacroMutation(clang::SourceLocation Location)
+    {
+        Location = Sources.getSpellingLoc(Location);
+        if (Location.isInvalid())
+            return;
+
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        if (Filename.empty())
+            return;
+
+        const std::string CanonicalPath =
+            std::filesystem::weakly_canonical(Filename.str()).generic_string();
+        if (ParseState.CandidateHeaderPaths.count(CanonicalPath) != 0)
+            ParseState.RequiresIsolatedParsing = true;
+    }
+
     FReflectionParseState& ParseState;
+    clang::SourceManager& Sources;
 };
 
 class FReflectionASTConsumer final : public clang::ASTConsumer
@@ -601,14 +671,13 @@ public:
 
     void HandleTranslationUnit(clang::ASTContext& Context) override
     {
-        FClassVisitor Visitor(Context, ParseState.Header, ParseState.TypeMacros,
+        // One Clang frontend and one AST traversal cover every candidate
+        // header. The visitor routes declarations and generated-body markers
+        // to per-header result buckets using their expansion source locations.
+        FClassVisitor Visitor(Context, ParseState.Headers, ParseState.TypeMacros,
                               ParseState.GeneratedBodies);
         Visitor.TraverseDecl(Context.getTranslationUnitDecl());
-        ParseState.Classes = std::move(Visitor.Classes);
-        ParseState.Structs = std::move(Visitor.Structs);
-        ParseState.Interfaces = std::move(Visitor.Interfaces);
-        ParseState.BodyDefinitions = std::move(Visitor.BodyDefinitions);
-        ParseState.Members = std::move(Visitor.Members);
+        ParseState.Results = std::move(Visitor.Results);
     }
 
 private:
@@ -625,7 +694,7 @@ protected:
         clang::CompilerInstance& Compiler, llvm::StringRef) override
     {
         Compiler.getPreprocessor().addPPCallbacks(
-            std::make_unique<FReflectionPPCallbacks>(ParseState));
+            std::make_unique<FReflectionPPCallbacks>(ParseState, Compiler.getSourceManager()));
         return std::make_unique<FReflectionASTConsumer>(ParseState);
     }
 
@@ -633,57 +702,281 @@ private:
     FReflectionParseState& ParseState;
 };
 
-struct FDiscoveredTypes
-{
-    std::vector<std::string> Classes;
-    std::vector<std::string> Structs;
-    std::vector<std::string> Interfaces;
-    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
-    std::vector<FReflectedMemberDefinition> Members;
-};
-
 bool HasReflectionDeclarations(const std::filesystem::path& Header)
 {
-    // HeaderTool receives only headers owned by the current module. Use a cheap
-    // lexical prefilter before starting Clang: dependency headers remain visible
-    // to Clang through normal includes, but are never independent reflection jobs.
-    // False positives (for example, a marker in a comment) only cost one parse;
-    // matching the actual marker names avoids excluding valid macro-based APIs.
-    const std::string Content = ReadFile(Header);
-    return Content.find("RCLASS") != std::string::npos ||
-           Content.find("RSTRUCT") != std::string::npos ||
-           Content.find("RINTERFACE") != std::string::npos ||
-           Content.find("Telos.Reflection.Class") != std::string::npos;
+    // This is deliberately a lexical check, not a substring search. Reflection
+    // macro definitions live in public engine headers, and comments frequently
+    // contain example declarations. Neither is a declaration in this header.
+    const std::string PhysicalContent = ReadFile(Header);
+
+    // Translation phase 2 removes every backslash-newline pair before the
+    // preprocessor forms tokens. Scan that logical source so a valid macro
+    // invocation split across physical lines is not accidentally discarded.
+    std::string Content;
+    Content.reserve(PhysicalContent.size());
+    for (size_t Index = 0; Index < PhysicalContent.size(); ++Index)
+    {
+        if (PhysicalContent[Index] == '\\' && Index + 1 < PhysicalContent.size() &&
+            PhysicalContent[Index + 1] == '\n')
+        {
+            ++Index;
+            continue;
+        }
+        if (PhysicalContent[Index] == '\\' && Index + 2 < PhysicalContent.size() &&
+            PhysicalContent[Index + 1] == '\r' &&
+            PhysicalContent[Index + 2] == '\n')
+        {
+            Index += 2;
+            continue;
+        }
+        Content.push_back(PhysicalContent[Index]);
+    }
+
+    const auto IsIdentifierStart = [](char Character)
+    {
+        return std::isalpha(static_cast<unsigned char>(Character)) || Character == '_';
+    };
+    const auto IsIdentifierContinue = [&](char Character)
+    {
+        return IsIdentifierStart(Character) ||
+               std::isdigit(static_cast<unsigned char>(Character));
+    };
+
+    size_t Offset = 0;
+    bool AtLineStart = true;
+    while (Offset < Content.size())
+    {
+        const char Character = Content[Offset];
+
+        if (Character == '\n')
+        {
+            ++Offset;
+            AtLineStart = true;
+            continue;
+        }
+
+        if (AtLineStart && (Character == ' ' || Character == '\t' ||
+                            Character == '\r' || Character == '\f'))
+        {
+            ++Offset;
+            continue;
+        }
+
+        // Skip preprocessor directives, including backslash-continued macro
+        // definitions. Their replacement lists are not source declarations.
+        if (AtLineStart && Character == '#')
+        {
+            while (Offset < Content.size())
+            {
+                const size_t Newline = Content.find('\n', Offset);
+                if (Newline == std::string::npos)
+                {
+                    Offset = Content.size();
+                    break;
+                }
+
+                size_t Last = Newline;
+                while (Last > Offset && (Content[Last - 1] == '\r' ||
+                                         Content[Last - 1] == ' ' ||
+                                         Content[Last - 1] == '\t'))
+                    --Last;
+                Offset = Newline + 1;
+                if (Last == 0 || Content[Last - 1] != '\\')
+                    break;
+            }
+            AtLineStart = true;
+            continue;
+        }
+
+        AtLineStart = false;
+
+        if (Character == '/' && Offset + 1 < Content.size())
+        {
+            if (Content[Offset + 1] == '/')
+            {
+                const size_t Newline = Content.find('\n', Offset + 2);
+                Offset = Newline == std::string::npos ? Content.size() : Newline;
+                continue;
+            }
+            if (Content[Offset + 1] == '*')
+            {
+                const size_t End = Content.find("*/", Offset + 2);
+                if (End == std::string::npos)
+                    return false;
+                for (size_t Index = Offset; Index < End + 2; ++Index)
+                    if (Content[Index] == '\n')
+                        AtLineStart = true;
+                Offset = End + 2;
+                continue;
+            }
+        }
+
+        // Ignore ordinary and raw string/character literals. Prefixes are
+        // encountered as identifier tokens, so handle raw strings before
+        // consuming identifiers.
+        size_t RawPrefixLength = 0;
+        if (Content.compare(Offset, 4, "u8R\"") == 0) RawPrefixLength = 4;
+        else if (Content.compare(Offset, 3, "uR\"") == 0 ||
+                 Content.compare(Offset, 3, "UR\"") == 0 ||
+                 Content.compare(Offset, 3, "LR\"") == 0 ||
+                 Content.compare(Offset, 2, "R\"") == 0) RawPrefixLength =
+                     Content.compare(Offset, 2, "R\"") == 0 ? 2 : 3;
+
+        if (RawPrefixLength != 0)
+        {
+            const size_t DelimiterEnd = Content.find('(', Offset + RawPrefixLength);
+            if (DelimiterEnd == std::string::npos ||
+                DelimiterEnd - (Offset + RawPrefixLength) > 16)
+                return false;
+            const std::string Terminator =
+                ")" + Content.substr(Offset + RawPrefixLength,
+                                     DelimiterEnd - (Offset + RawPrefixLength)) + "\"";
+            const size_t End = Content.find(Terminator, DelimiterEnd + 1);
+            if (End == std::string::npos)
+                return false;
+            Offset = End + Terminator.size();
+            continue;
+        }
+
+        if (Character == '"' || Character == '\'')
+        {
+            const char Quote = Character;
+            ++Offset;
+            while (Offset < Content.size())
+            {
+                if (Content[Offset] == '\\')
+                {
+                    Offset += std::min<size_t>(2, Content.size() - Offset);
+                    continue;
+                }
+                if (Content[Offset++] == Quote)
+                    break;
+            }
+            continue;
+        }
+
+        if (!IsIdentifierStart(Character))
+        {
+            ++Offset;
+            continue;
+        }
+
+        const size_t TokenStart = Offset++;
+        while (Offset < Content.size() && IsIdentifierContinue(Content[Offset]))
+            ++Offset;
+        const std::string Token = Content.substr(TokenStart, Offset - TokenStart);
+        if (Token != "RCLASS" && Token != "RSTRUCT" &&
+            Token != "RINTERFACE" && Token != "RCLASS_LEGACY" &&
+            Token != "RINTERFACE_LEGACY" &&
+            Token != "TELOS_REFLECTION_CLASS_ANNOTATION")
+            continue;
+
+        // A function-like macro invocation must be followed by '('; comments
+        // between the name and '(' are whitespace under the preprocessor rules.
+        size_t Lookahead = Offset;
+        for (;;)
+        {
+            while (Lookahead < Content.size() &&
+                   std::isspace(static_cast<unsigned char>(Content[Lookahead])))
+                ++Lookahead;
+            if (Lookahead + 1 < Content.size() &&
+                Content[Lookahead] == '/' && Content[Lookahead + 1] == '*')
+            {
+                const size_t End = Content.find("*/", Lookahead + 2);
+                if (End == std::string::npos)
+                    break;
+                Lookahead = End + 2;
+                continue;
+            }
+            if (Lookahead + 1 < Content.size() &&
+                Content[Lookahead] == '/' && Content[Lookahead + 1] == '/')
+            {
+                const size_t End = Content.find('\n', Lookahead + 2);
+                if (End == std::string::npos)
+                    break;
+                Lookahead = End + 1;
+                continue;
+            }
+            break;
+        }
+
+        if (Token == "TELOS_REFLECTION_CLASS_ANNOTATION" ||
+            (Lookahead < Content.size() && Content[Lookahead] == '('))
+            return true;
+    }
+
+    return false;
 }
 
-FDiscoveredTypes DiscoverTypes(
-    const std::filesystem::path& Header,
+std::vector<FDiscoveredTypes> DiscoverTypes(
+    const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments)
 {
-    const std::string HeaderPath = std::filesystem::absolute(Header).generic_string();
-    const std::string Source = "#include \"" + HeaderPath + "\"\n";
-    const std::string VirtualFileName = HeaderPath + ".reflection.cpp";
+    if (Headers.empty())
+        return {};
 
-    FReflectionParseState State;
-    State.Header = Header;
-    const bool Parsed = clang::tooling::runToolOnCodeWithArgs(
-        std::make_unique<FReflectionFrontendAction>(State),
-        Source, CompilerArguments, VirtualFileName);
-    if (!Parsed)
+    auto ParseHeaders = [&](const std::vector<std::filesystem::path>& InputHeaders)
+    {
+        FReflectionParseState State;
+        State.Headers = InputHeaders;
+        for (const std::filesystem::path& Header : InputHeaders)
+            State.CandidateHeaderPaths.insert(
+                std::filesystem::weakly_canonical(Header).generic_string());
+
+        // Reuse shared include trees unless a candidate header changes the
+        // preprocessor environment. Such modules are retried with isolated
+        // translation units to preserve normal per-source-file semantics.
+        std::ostringstream Source;
+        for (const std::filesystem::path& Header : InputHeaders)
+            Source << "#include \"" << std::filesystem::absolute(Header).generic_string()
+                   << "\"\n";
+
+        const std::string VirtualFileName =
+            std::filesystem::absolute(InputHeaders.front()).generic_string() +
+            ".module-reflection.cpp";
+        State.Parsed = clang::tooling::runToolOnCodeWithArgs(
+            std::make_unique<FReflectionFrontendAction>(State),
+            Source.str(), CompilerArguments, VirtualFileName);
+        return State;
+    };
+
+    FReflectionParseState State = ParseHeaders(Headers);
+    if (State.RequiresIsolatedParsing && Headers.size() > 1)
+    {
+        std::vector<FDiscoveredTypes> IsolatedResults;
+        IsolatedResults.reserve(Headers.size());
+        for (const std::filesystem::path& Header : Headers)
+        {
+            FReflectionParseState IsolatedState = ParseHeaders({Header});
+            if (!IsolatedState.Parsed || IsolatedState.Results.size() != 1)
+                throw std::runtime_error(
+                    "Clang could not parse reflected header in isolation: " + Header.string());
+            IsolatedResults.push_back(std::move(IsolatedState.Results.front()));
+        }
+        State.Results = std::move(IsolatedResults);
+        State.Parsed = true;
+    }
+
+    if (!State.Parsed)
         throw std::runtime_error(
-            "Clang could not parse reflected header '" + Header.string() + "'.");
+            "Clang could not parse reflected headers for the module.");
+
+    if (State.Results.size() != Headers.size())
+        throw std::runtime_error(
+            "Clang reflection discovery did not produce results for every candidate header.");
 
     auto SortUnique = [](std::vector<std::string>& Names)
     {
         std::sort(Names.begin(), Names.end());
         Names.erase(std::unique(Names.begin(), Names.end()), Names.end());
     };
-    SortUnique(State.Classes);
-    SortUnique(State.Structs);
-    SortUnique(State.Interfaces);
-    return {std::move(State.Classes), std::move(State.Structs),
-            std::move(State.Interfaces), std::move(State.BodyDefinitions),
-            std::move(State.Members)};
+    for (FDiscoveredTypes& Result : State.Results)
+    {
+        SortUnique(Result.Classes);
+        SortUnique(Result.Structs);
+        SortUnique(Result.Interfaces);
+    }
+    return std::move(State.Results);
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -827,15 +1120,19 @@ void Generate(
     ParseArguments.insert(ParseArguments.begin(), std::filesystem::absolute(StagingDirectory).generic_string());
     ParseArguments.insert(ParseArguments.begin(), "-I");
 
+    std::vector<std::filesystem::path> CandidateHeaders;
+    CandidateHeaders.reserve(Headers.size());
     for (const std::filesystem::path& Header : Headers)
-    {
-        // Ordinary headers do not need a Clang frontend invocation. This is the
-        // expensive part of the old pipeline: each invocation reparsed the full
-        // transitive include graph, including the same third-party headers.
-        if (!HasReflectionDeclarations(Header))
-            continue;
+        if (HasReflectionDeclarations(Header))
+            CandidateHeaders.push_back(Header);
 
-        FDiscoveredTypes Types = DiscoverTypes(Header, ParseArguments);
+    // Parse all candidate headers in one module-level frontend invocation.
+    std::vector<FDiscoveredTypes> Discovered =
+        DiscoverTypes(CandidateHeaders, ParseArguments);
+    for (size_t Index = 0; Index < CandidateHeaders.size(); ++Index)
+    {
+        const std::filesystem::path& Header = CandidateHeaders[Index];
+        FDiscoveredTypes& Types = Discovered[Index];
 
         for (const std::string& ClassName : Types.Classes)
         {
