@@ -652,6 +652,15 @@ foreach(EXPECTED "FActiveStructAlias" "FRedefinedStructAlias")
             "Active struct alias '${EXPECTED}' was not reflected.\n${ACTIVE_ALIAS_GENERATED}")
     endif()
 endforeach()
+foreach(EXPECTED_KIND
+        "RREFLECT_TYPE_WITH_MEMBERS(FActiveStructAlias, \"HeaderTool_ActiveAliasTests\", ETypeKind::Struct"
+        "RREFLECT_TYPE_WITH_MEMBERS(FRedefinedStructAlias, \"HeaderTool_ActiveAliasTests\", ETypeKind::Struct")
+    string(FIND "${ACTIVE_ALIAS_GENERATED}" "${EXPECTED_KIND}" ACTIVE_ALIAS_KIND_POSITION)
+    if(ACTIVE_ALIAS_KIND_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "Active alias was classified using an inactive macro definition; missing '${EXPECTED_KIND}'.\n${ACTIVE_ALIAS_GENERATED}")
+    endif()
+endforeach()
 foreach(UNEXPECTED "FInactiveReflectionAlias" "FInactivePrimitiveReflection")
     string(FIND "${ACTIVE_ALIAS_GENERATED}" "${UNEXPECTED}" ACTIVE_ALIAS_POSITION)
     if(NOT ACTIVE_ALIAS_POSITION EQUAL -1)
