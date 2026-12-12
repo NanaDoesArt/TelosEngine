@@ -119,7 +119,13 @@ jobs:
       # the compile work. Keep it available for deliberate full validation.
       - name: Build Debug configuration independently
         if: github.event_name == 'workflow_dispatch'
-        run: cmake --build build/telos --config Debug --target Game --parallel 2
+        run: |
+          cmake -S . -B build/telos-debug -G Ninja
+            -DCMAKE_BUILD_TYPE=Debug
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+            -DTELOS_PREBUILD_FROM_SOURCE=ON
+          cmake --build build/telos-debug --target Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
@@ -179,7 +185,7 @@ jobs:
           (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
           cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
           $entry.Refresh()
-          if ($entry.LastWriteTimeUtc -le $before) { throw "Visual Studio did not rebuild reflection after a transitive header change" }
+          if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not rebuild reflection after a transitive header change" }
 
           $prebuiltTool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
           $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection-Release.cpp.stamp | Select-Object -First 1
