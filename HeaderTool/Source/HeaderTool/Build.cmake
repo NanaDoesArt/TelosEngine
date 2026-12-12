@@ -1,6 +1,5 @@
 # This source folder contributes a host executable, not a runtime engine module.
 set(MODULE_KIND "HOST_TOOL")
-set(MODULE_HOST_TOOL_TARGET "${PARENT_PROJECT_NAME}")
 
 # The project template discovers this Build.cmake like every other module;
 # the workspace invokes this executable during build-time reflection generation.
