@@ -156,6 +156,7 @@ add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
 set(API_TARGET "${UNIQUE_TARGET_NAME}_API")
 add_library(${API_TARGET} INTERFACE)
 add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME}API ALIAS ${API_TARGET})
+set_target_properties(${API_TARGET} PROPERTIES FOLDER "Modules")
 target_include_directories(${API_TARGET} INTERFACE
         "${PUBLIC_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}/Public"
@@ -166,7 +167,7 @@ target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
         OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
-        FOLDER "Modules/${PARENT_PROJECT_NAME}"
+        FOLDER "Modules"
         # Each dynamic module must keep its own copy of inline module state
         # (IMPLEMENT_MODULE's wrapper, module contribution registries, TClassReflection<T>).
         # Windows DLLs do that by default. On Linux/macOS, default-visibility symbols with the same name are
