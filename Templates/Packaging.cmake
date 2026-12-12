@@ -159,7 +159,8 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
     endif()
 
     set_target_properties(${BAKED_TARGET} PROPERTIES
-        FOLDER "Baked Modules/${PROJ}"
+        FOLDER "Modules"
+        EXCLUDE_FROM_ALL TRUE
         POSITION_INDEPENDENT_CODE ON
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
@@ -276,9 +277,16 @@ function(telos_package_project PROJ)
         endforeach()
         target_link_libraries(${PROJ} PRIVATE
             Engine::CoreAPI
-            ${BAKED_OBJECT_TARGETS}
             ${BAKED_LINK_DEPENDENCIES}
             ${BAKED_THIRD_PARTY_DEPENDENCIES})
+
+        # Inject object-library outputs explicitly. This is the portable CMake
+        # 3.21+ form for object libraries and avoids treating them as ordinary
+        # link dependencies in multi-config IDE generators.
+        foreach(BAKED_OBJECT_TARGET IN LISTS BAKED_OBJECT_TARGETS)
+            target_sources(${PROJ} PRIVATE
+                "$<TARGET_OBJECTS:${BAKED_OBJECT_TARGET}>")
+        endforeach()
 
         if(NOT WIN32)
             set_target_properties(${PROJ} PROPERTIES ENABLE_EXPORTS ON)

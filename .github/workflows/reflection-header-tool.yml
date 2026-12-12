@@ -6,7 +6,6 @@ on:
     paths:
       - "HeaderTool/**"
       - "BuildTools/**"
-      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -52,13 +51,101 @@ jobs:
         run: cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
 
       - name: Compile game project and generated reflection sources
-        run: cmake --build build/telos --config Release --target Project_Game --parallel 2
+        run: cmake --build build/telos --config Release --target Game --parallel 2
+
+      # Keep this diagnostic after the build step: MSVC may report a missing
+      # object even though the baked OBJECT target's archive was produced.
+      - name: Diagnose baked Launch object outputs
+        if: always()
+        shell: pwsh
+        run: |
+          $targetDir = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release"
+          Write-Host "=== Baked target intermediate directory ==="
+          if (Test-Path $targetDir) {
+            Get-ChildItem $targetDir -Force | Format-Table Name, Length, LastWriteTime
+          } else {
+            Write-Host "Missing directory: $targetDir"
+          }
+
+          Write-Host "=== Baked target archives ==="
+          $archives = Get-ChildItem build/telos -Recurse -Filter "Baked_Game_Module_Engine_Launch.lib"
+          foreach ($archive in $archives) {
+            Write-Host "Archive: $($archive.FullName) ($($archive.Length) bytes)"
+            $libTool = Get-Command lib.exe -ErrorAction SilentlyContinue
+            if ($libTool) {
+              & $libTool.Source /LIST $archive.FullName
+            } else {
+              Write-Host "lib.exe is not on PATH; archive member listing unavailable."
+            }
+          }
+
+          Write-Host "=== All ModuleReflection object files for baked Launch ==="
+          Get-ChildItem build/telos -Recurse -Filter "ModuleReflection.obj" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*Baked_Game_Module_Engine_Launch*" } |
+            Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+
+          Write-Host "=== Baked Launch Visual Studio project source entry ==="
+          $project = "build/telos/Baked_Game_Module_Engine_Launch.vcxproj"
+          if (-not (Test-Path $project)) {
+            Write-Host "Missing project: $project"
+          } else {
+            [xml]$xml = Get-Content $project
+            $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+            $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
+            $items = $xml.SelectNodes("//msb:ItemGroup/msb:ClCompile[contains(@Include, 'ModuleReflection-Release.cpp')]", $ns)
+            if ($items.Count -eq 0) {
+              Write-Host "ModuleReflection.cpp is absent from the baked target's ClCompile items."
+            } else {
+              foreach ($item in $items) {
+                Write-Host "ClCompile Include: $($item.Include)"
+                foreach ($metadata in $item.ChildNodes) {
+                  Write-Host "  $($metadata.Name) = $($metadata.InnerText)"
+                }
+              }
+            }
+            Write-Host "=== Matching source entries and exclusions in all project configurations ==="
+            Select-String -Path $project -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
+              ForEach-Object { $_.Line.Trim() }
+          }
+
+          Write-Host "=== Runtime Launch Visual Studio project source entry ==="
+          $runtimeProject = "build/telos/Engine_Module_Engine_Launch.vcxproj"
+          if (Test-Path $runtimeProject) {
+            Select-String -Path $runtimeProject -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
+              ForEach-Object { $_.Line.Trim() }
+          } else {
+            Write-Host "Runtime project not found at expected path: $runtimeProject"
+          }
+
+          Write-Host "=== All Launch-related Visual Studio projects ==="
+          Get-ChildItem build/telos -Recurse -Filter "*.vcxproj" |
+            Where-Object { $_.Name -like "*Launch*" -or $_.Name -eq "Game.vcxproj" } |
+            Select-Object -ExpandProperty FullName
+
+          Write-Host "=== Game project references to baked reflection objects ==="
+          $gameProject = "build/telos/Game.vcxproj"
+          if (Test-Path $gameProject) {
+            Select-String -Path $gameProject -Pattern "ModuleReflection|Baked_Game_Module_Engine_Launch|Object Include|AdditionalDependencies" |
+              ForEach-Object { $_.Line.Trim() }
+          }
+
+          Write-Host "=== Baked Launch archive recipe ==="
+          $recipe = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release/Baked_Game_Module_Engine_Launch.lib.recipe"
+          if (Test-Path $recipe) { Get-Content $recipe }
 
       - name: Build Debug configuration independently
-        run: cmake --build build/telos --config Debug --target Project_Game --parallel 2
+        run: cmake --build build/telos --config Debug --target Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
+
+      - name: Upload Windows HeaderTool distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: header-tool-windows-amd64
+          path: BuildTools/Windows-AMD64/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Validate BuildTools output and reuse
         shell: pwsh
@@ -74,10 +161,10 @@ jobs:
         shell: pwsh
         run: |
           $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
-          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection.cpp.stamp | Where-Object {
-            $depfile = Join-Path $_.DirectoryName "ModuleReflection.cpp.d"
+          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection-Release.cpp.stamp | Where-Object {
+            $depfile = Join-Path $_.DirectoryName "ModuleReflection-Release.cpp.d"
             ($_.FullName -notlike "*\Core\*") -and
-              ($_.FullName -like "*\Release\ModuleReflection.cpp.stamp") -and
+              ($_.Name -eq "ModuleReflection-Release.cpp.stamp") -and
               (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
           } | Select-Object -First 1
           if (-not $entry) { throw "No non-Core reflection depfile contains the transitive SmartPointer.h header" }
@@ -89,7 +176,7 @@ jobs:
           if ($entry.LastWriteTimeUtc -le $before) { throw "Visual Studio did not rebuild reflection after a transitive header change" }
 
           $prebuiltTool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
-          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection.cpp.stamp | Select-Object -First 1
+          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection-Release.cpp.stamp | Select-Object -First 1
           if (-not $prebuiltStamp) { throw "Prebuilt configure did not generate reflection stamps" }
           $before = $prebuiltStamp.LastWriteTimeUtc
           Start-Sleep -Seconds 2
@@ -136,10 +223,18 @@ jobs:
         run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
 
       - name: Compile game project and generated reflection sources
-        run: cmake --build build/telos --target Project_Game --parallel 2
+        run: cmake --build build/telos --target Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
+
+      - name: Upload Linux HeaderTool distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: header-tool-linux-x86_64
+          path: BuildTools/Linux-x86_64/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Validate BuildTools output and reuse
         shell: bash
@@ -162,7 +257,7 @@ jobs:
               stamp="$candidate"
               break
             fi
-          done < <(find build/telos -name ModuleReflection.cpp.stamp -type f)
+          done < <(find build/telos -name ModuleReflection-Release.cpp.stamp -type f)
           test -n "$stamp"
           before="$(stat -c %Y "$stamp")"
           sleep 2
@@ -172,7 +267,7 @@ jobs:
           test "$after" -gt "$before"
 
           prebuilt_tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
-          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection.cpp.stamp -type f | head -n 1)"
+          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection-Release.cpp.stamp -type f | head -n 1)"
           test -n "$prebuilt_stamp"
           before="$(stat -c %Y "$prebuilt_stamp")"
           sleep 2
