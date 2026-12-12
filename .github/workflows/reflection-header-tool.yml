@@ -37,7 +37,39 @@ on:
   workflow_dispatch:
 
 jobs:
+  changes:
+    name: Classify changed files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      windows: ${{ steps.filter.outputs.windows }}
+      linux: ${{ steps.filter.outputs.linux }}
+    steps:
+      - name: Detect affected platform
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            windows:
+              - 'HeaderTool/**'
+              - 'Templates/**'
+              - 'CMakeLists.txt'
+              - 'Engine/**'
+              - 'BuildTools/Windows-AMD64/**'
+              - '.github/workflows/reflection-header-tool.yml'
+            linux:
+              - 'HeaderTool/**'
+              - 'Templates/**'
+              - 'CMakeLists.txt'
+              - 'Engine/**'
+              - 'BuildTools/Linux-x86_64/**'
+              - '.github/workflows/reflection-header-tool.yml'
+
   windows-msvc-clang-tool:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' || github.event_name == 'workflow_dispatch'
     name: Validate reflection prebuild and generated sources with MSVC
     runs-on: windows-2022
     env:
@@ -50,9 +82,21 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
-      # HeaderTool's CMake dependency setup bootstraps the pinned development
-      # archive when the Windows runner has only the compiler-only installer.
+      # The complete CMake build tree also contains the pinned LLVM archive and
+      # its extracted development package under build/telos/_deps. Reuse it only
+      # when every configure input and the runner/generator identity match.
+      - name: Restore CMake and LLVM build state
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: build/telos
+          key: ${{ runner.os }}-vs2022-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+
+      # A cache hit means CMakeCache.txt, generated Visual Studio projects, and
+      # the extracted LLVM archive are already present and configuration inputs
+      # are identical. Do not configure/generate the solution again.
       - name: Configure
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
           -DCMAKE_BUILD_TYPE=Release
@@ -223,6 +267,8 @@ jobs:
           if ($prebuiltStamp.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt executable did not regenerate reflection" }
 
   linux-clang-tool:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true' || github.event_name == 'workflow_dispatch'
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
     env:
@@ -235,15 +281,29 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
+      # Cache apt package archives and llvm.sh so unchanged LLVM 19 packages
+      # are restored locally instead of downloaded again on every fresh runner.
+      - name: Restore LLVM package downloads
+        id: llvm-download-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /var/cache/apt/archives
+            .cache/llvm.sh
+          key: ubuntu-24.04-llvm-19-package-downloads-v1
+
       - name: Install LLVM and Clang development packages
         run: |
           # The runner image includes an unrelated Microsoft apt source that can
           # intermittently return 403 and abort apt-get update.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 19
+          mkdir -p .cache
+          if [[ ! -f .cache/llvm.sh ]]; then
+            wget -q https://apt.llvm.org/llvm.sh -O .cache/llvm.sh
+          fi
+          chmod +x .cache/llvm.sh
+          sudo ./.cache/llvm.sh 19
           sudo apt-get install --yes cmake ninja-build patchelf zip llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
           libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
@@ -254,7 +314,17 @@ jobs:
           test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
           test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
+      # The cache key fingerprints all CMake configure inputs. A hit reuses
+      # CMakeCache.txt and generated Ninja files without running configure again.
+      - name: Restore CMake build state
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: build/telos
+          key: ${{ runner.os }}-ninja-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+
       - name: Configure
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
