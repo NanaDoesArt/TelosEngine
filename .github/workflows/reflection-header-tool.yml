@@ -286,7 +286,41 @@ jobs:
               exit 1
             fi
 
-            while IFS=
+            while read -r soname resolved; do
+              [[ -n "$soname" && -n "$resolved" ]] || continue
+              resolved="$(readlink -f "$resolved")"
+              is_host_runtime "$soname" && continue
+              destination="$lib_dir/$soname"
+              if [[ -z "${visited[$soname]+x}" ]]; then
+                cp -L "$resolved" "$destination"
+                patchelf --set-rpath '$ORIGIN' "$destination"
+                visited[$soname]=1
+                queue+=("$destination")
+              fi
+            done < <(ldd "$current" | awk '/=> \/[^ ]+/ { print $1, $3; next } /^\// { path=$1; name=path; sub(/^.*\//, "", name); print name, path }')
+          done
+
+          patchelf --set-rpath '$ORIGIN/lib' "$tool"
+          echo "Bundled runtime libraries:"
+          find "$lib_dir" -maxdepth 1 -type f -printf '%f\n' | sort
+
+          # Confirm non-baseline dependencies resolve from this package, not
+          # from an unrelated copy installed on the CI runner.
+          resolved_dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
+          if grep -q "not found" <<< "$resolved_dependencies"; then
+            printf '%s\n' "$resolved_dependencies"
+            exit 1
+          fi
+          while read -r soname arrow resolved _; do
+            [[ "$arrow" == "=>" && "$resolved" == /* ]] || continue
+            is_host_runtime "$soname" && continue
+            case "$resolved" in
+              "$PWD/$lib_dir/"*) ;;
+              *) echo "Non-baseline dependency is not bundled: $soname => $resolved" >&2; exit 1 ;;
+            esac
+          done <<< "$resolved_dependencies"
+          test -f "$lib_dir/libxml2.so.2"
+          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Upload Linux HeaderTool distribution
         uses: actions/upload-artifact@v4
