@@ -1207,6 +1207,41 @@ public:
         (void)PrevFile;
     }
 
+    void PragmaDirective(clang::SourceLocation Location,
+                         clang::PragmaIntroducerKind) override
+    {
+        if (ActiveCandidates.empty())
+            return;
+
+        const clang::FileID File = Sources.getFileID(Location);
+        if (File.isInvalid())
+            return;
+
+        bool Invalid = false;
+        const llvm::StringRef Buffer = Sources.getBufferData(File, &Invalid);
+        if (Invalid)
+            return;
+
+        const unsigned Offset = Sources.getFileOffset(Location);
+        const size_t LineStart = Buffer.rfind('\n', Offset) == llvm::StringRef::npos
+            ? 0
+            : Buffer.rfind('\n', Offset) + 1;
+        const size_t LineEnd = Buffer.find('\n', Offset);
+        llvm::StringRef Directive = Buffer.slice(
+            LineStart, LineEnd == llvm::StringRef::npos ? Buffer.size() : LineEnd).trim();
+
+        std::string Compact;
+        for (const char Character : Directive)
+            if (!std::isspace(static_cast<unsigned char>(Character)))
+                Compact.push_back(Character);
+
+        // #pragma once only controls duplicate inclusion. Other pragmas may
+        // mutate parser state (packing, visibility, diagnostics, etc.) and can
+        // affect a later candidate in a batched translation unit.
+        if (Compact != "#pragmaonce")
+            ParseState.RequiresIsolatedParsing = true;
+    }
+
     void InclusionDirective(clang::SourceLocation, const clang::Token&,
                             llvm::StringRef, bool, clang::CharSourceRange,
                             clang::OptionalFileEntryRef File,
@@ -1266,7 +1301,9 @@ public:
             return;
 
         const std::string Name = Identifier->getName().str();
-        const std::string Kind = ResolveActiveMacroKind(Definition);
+        const std::string Kind = IsPrimitiveReflectionMacro(Name)
+            ? Name
+            : ResolveActiveMacroKind(Definition);
         if (!Kind.empty())
         {
             // Classify the active definition at the expansion site. The

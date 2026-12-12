@@ -655,6 +655,49 @@ foreach(UNEXPECTED "FInactiveReflectionAlias")
     endif()
 endforeach()
 
+
+# Stateful pragmas are translation-unit state just like macro mutations.
+# An unbalanced pack push in one candidate must not alter a later candidate.
+set(PRAGMA_DIRECTORY "${OUTPUT}.pragma-isolation")
+file(MAKE_DIRECTORY "${PRAGMA_DIRECTORY}")
+file(WRITE "${PRAGMA_DIRECTORY}/PackedCandidate.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#pragma pack(push, 1)
+RSTRUCT() struct FPackedCandidate
+{
+    char Byte;
+    int Value;
+};
+]=])
+file(WRITE "${PRAGMA_DIRECTORY}/NormalCandidate.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+RSTRUCT() struct FNormalCandidate
+{
+    char Byte;
+    int Value;
+};
+static_assert(alignof(FNormalCandidate) == alignof(int),
+              "packing state leaked from another candidate header");
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_PragmaIsolationTests"
+            --output "${PRAGMA_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${PRAGMA_DIRECTORY}/Generated"
+            --include-dir "${PRAGMA_DIRECTORY}"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${PRAGMA_DIRECTORY}/PackedCandidate.h"
+            --header "${PRAGMA_DIRECTORY}/NormalCandidate.h"
+    RESULT_VARIABLE PRAGMA_RESULT
+    OUTPUT_VARIABLE PRAGMA_STDOUT
+    ERROR_VARIABLE PRAGMA_STDERR
+)
+if(NOT PRAGMA_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool did not isolate stateful pragma effects: ${PRAGMA_STDERR}")
+endif()
+
 find_program(CLANGXX_EXECUTABLE NAMES clang++-18 clang++)
 if(CLANGXX_EXECUTABLE)
     execute_process(

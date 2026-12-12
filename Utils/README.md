@@ -29,10 +29,22 @@ more than one target. The flat layout above is the fallback.
 4. `<tool directory>/lib/clang/<version>` or `../lib/clang/<version>`
 5. Clang's compiled-in default resource path
 
-When the headers are supplied through `clang-resource/`, the directory is
-self-contained and engine users do not need an LLVM installation. The binary
-must be built for the target platform; commit one file per platform or use a
-platform-specific subdirectory in a downstream distribution.
+When the headers are supplied through `clang-resource/`, the package is
+self-contained with respect to Clang's builtin headers. The CI workflow
+`.github/workflows/reflection-header-tool.yml` builds platform packages and
+publishes them as workflow artifacts. Each package contains the executable and
+its resource headers (plus the required LLVM shared libraries on Linux).
+
+Extract the matching artifact into one of these directories:
+
+- `Utils/Windows-AMD64/`
+- `Utils/Linux-x86_64/`
+
+The workspace checks the platform-specific directory before the flat
+`Utils/` fallback. Once extracted, ordinary configuration selects the
+prebuilt executable and does not configure the HeaderTool project. The CI
+workflow also configures a clean workspace against each package to validate
+that path.
 
 Force a source build with:
 

@@ -54,6 +54,34 @@ jobs:
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
 
+      - name: Package prebuilt HeaderTool
+        shell: pwsh
+        run: |
+          $tool = Get-ChildItem build/telos -Recurse -Filter TelosReflectionHeaderTool.exe | Select-Object -First 1
+          if (-not $tool) { throw "TelosReflectionHeaderTool.exe was not built" }
+          $clang = Get-ChildItem build/telos/_deps -Recurse -Filter clang.exe | Select-Object -First 1
+          if (-not $clang) { throw "Matching clang.exe was not found" }
+          $resource = (& $clang.FullName -print-resource-dir).Trim()
+          $package = Join-Path $env:RUNNER_TEMP "TelosReflectionHeaderTool"
+          New-Item -ItemType Directory -Force "$package/clang-resource" | Out-Null
+          Copy-Item $tool.FullName $package
+          Copy-Item "$resource/include" "$package/clang-resource/include" -Recurse
+          Get-ChildItem $tool.DirectoryName -Filter *.dll | Copy-Item -Destination $package
+          Compress-Archive -Path "$package/*" -DestinationPath "$env:RUNNER_TEMP/TelosReflectionHeaderTool-Windows-AMD64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TelosReflectionHeaderTool-Windows-AMD64
+          path: ${{ runner.temp }}/TelosReflectionHeaderTool-Windows-AMD64.zip
+
+      - name: Validate prebuilt executable path
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "TelosReflectionHeaderTool"
+          New-Item -ItemType Directory -Force "Utils/Windows-AMD64" | Out-Null
+          Copy-Item "$package/*" "Utils/Windows-AMD64" -Recurse -Force
+          cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
+          cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
+
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
@@ -68,7 +96,7 @@ jobs:
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 19
-          sudo apt-get install --yes cmake ninja-build llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
+          sudo apt-get install --yes cmake ninja-build patchelf zip llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
           libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
           libdecor-0-dev libasound2-dev
@@ -93,3 +121,33 @@ jobs:
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
+
+      - name: Package prebuilt HeaderTool
+        shell: bash
+        run: |
+          tool="$(find build/telos -type f -name TelosReflectionHeaderTool -executable | head -n 1)"
+          test -n "$tool"
+          resource="$(/usr/lib/llvm-19/bin/clang -print-resource-dir)"
+          package="$RUNNER_TEMP/TelosReflectionHeaderTool"
+          mkdir -p "$package/clang-resource" "$package/lib"
+          cp "$tool" "$package/"
+          cp -R "$resource/include" "$package/clang-resource/"
+          ldd "$tool" | awk '/=> \/usr\/lib\/llvm-19\/lib\// {print $3} /^\/usr\/lib\/llvm-19\/lib\// {print $1}' | sort -u | while read -r library; do
+            cp -L "$library" "$package/lib/"
+          done
+          patchelf --set-rpath '$ORIGIN/lib' "$package/TelosReflectionHeaderTool"
+          (cd "$RUNNER_TEMP" && zip -qr TelosReflectionHeaderTool-Linux-x86_64.zip TelosReflectionHeaderTool)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TelosReflectionHeaderTool-Linux-x86_64
+          path: ${{ runner.temp }}/TelosReflectionHeaderTool-Linux-x86_64.zip
+
+      - name: Validate prebuilt executable path
+        shell: bash
+        run: |
+          mkdir -p Utils/Linux-x86_64
+          unzip -q "$RUNNER_TEMP/TelosReflectionHeaderTool-Linux-x86_64.zip" -d "$RUNNER_TEMP/prebuilt"
+          cp -R "$RUNNER_TEMP/prebuilt/TelosReflectionHeaderTool/." Utils/Linux-x86_64/
+          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+

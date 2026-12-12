@@ -19,9 +19,12 @@ Utils/TelosReflectionHeaderTool[.exe]
 Utils/clang-resource/include/...
 ```
 
-When the executable is present it is used as-is and the HeaderTool project is
-never configured, so contributing and packaging the engine does not require an
-LLVM/Clang development installation. Delete the binary or configure with
+When the executable and its matching `clang-resource/include` directory are
+present it is used as-is and the HeaderTool project is never configured, so
+ordinary contributors do not need an LLVM/Clang development installation.
+Platform packages are produced by the reflection workflow and published as
+downloadable CI artifacts; extract the matching package under
+`Utils/<system>-<processor>/`. Delete the package or configure with
 `-DTELOS_PREBUILD_FROM_SOURCE=ON` to build the tool from source instead.
 
 ## Source build dependency
