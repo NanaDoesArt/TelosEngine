@@ -74,17 +74,17 @@ if(TELOS_BUILD_TESTING)
         NAME ReflectionHeaderToolDiscovery
         COMMAND ${CMAKE_COMMAND}
             -DTOOL=${REFLECTION_TOOL_COMMAND}
-            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/Fixtures/ReflectionFixture.h
+            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/Fixtures/ReflectionFixture.h
             -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/ReflectionFixture.gen.cpp
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/VerifyReflectionHeaderTool.cmake
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/VerifyReflectionHeaderTool.cmake
     )
 
     add_test(
         NAME ReflectionHeaderToolCrossModuleInterfaces
         COMMAND ${CMAKE_COMMAND}
             -DTOOL=${REFLECTION_TOOL_COMMAND}
-            -DFIXTURE_DIRECTORY=${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/Fixtures/CrossModule
+            -DFIXTURE_DIRECTORY=${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/Fixtures/CrossModule
             -DOUTPUT_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/CrossModule
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/HeaderTool/Tests/VerifyReflectionCrossModule.cmake
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/VerifyReflectionCrossModule.cmake
     )
 endif()
