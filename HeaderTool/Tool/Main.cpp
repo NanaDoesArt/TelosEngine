@@ -559,14 +559,10 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
 struct FReflectionParseState
 {
-    std::filesystem::path Header;
+    std::vector<std::filesystem::path> Headers;
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
-    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
-    std::vector<FReflectedMemberDefinition> Members;
-    std::vector<std::string> Classes;
-    std::vector<std::string> Structs;
-    std::vector<std::string> Interfaces;
+    std::vector<FDiscoveredTypes> Results;
 };
 
 class FReflectionPPCallbacks final : public clang::PPCallbacks
@@ -601,14 +597,23 @@ public:
 
     void HandleTranslationUnit(clang::ASTContext& Context) override
     {
-        FClassVisitor Visitor(Context, ParseState.Header, ParseState.TypeMacros,
-                              ParseState.GeneratedBodies);
-        Visitor.TraverseDecl(Context.getTranslationUnitDecl());
-        ParseState.Classes = std::move(Visitor.Classes);
-        ParseState.Structs = std::move(Visitor.Structs);
-        ParseState.Interfaces = std::move(Visitor.Interfaces);
-        ParseState.BodyDefinitions = std::move(Visitor.BodyDefinitions);
-        ParseState.Members = std::move(Visitor.Members);
+        // One Clang frontend parses the module's complete candidate set. Keep
+        // discovery results partitioned by source header so declarations and
+        // GENERATED() markers retain their existing ownership semantics.
+        ParseState.Results.reserve(ParseState.Headers.size());
+        for (const std::filesystem::path& Header : ParseState.Headers)
+        {
+            FClassVisitor Visitor(Context, Header, ParseState.TypeMacros,
+                                  ParseState.GeneratedBodies);
+            Visitor.TraverseDecl(Context.getTranslationUnitDecl());
+            ParseState.Results.push_back({
+                std::move(Visitor.Classes),
+                std::move(Visitor.Structs),
+                std::move(Visitor.Interfaces),
+                std::move(Visitor.BodyDefinitions),
+                std::move(Visitor.Members)
+            });
+        }
     }
 
 private:
@@ -824,34 +829,47 @@ bool HasReflectionDeclarations(const std::filesystem::path& Header)
     return false;
 }
 
-FDiscoveredTypes DiscoverTypes(
-    const std::filesystem::path& Header,
+std::vector<FDiscoveredTypes> DiscoverTypes(
+    const std::vector<std::filesystem::path>& Headers,
     const std::vector<std::string>& CompilerArguments)
 {
-    const std::string HeaderPath = std::filesystem::absolute(Header).generic_string();
-    const std::string Source = "#include \"" + HeaderPath + "\"\n";
-    const std::string VirtualFileName = HeaderPath + ".reflection.cpp";
+    if (Headers.empty())
+        return {};
+
+    // A single synthetic translation unit lets Clang's preprocessor and AST
+    // reuse shared include trees across every reflected header in this module.
+    std::ostringstream Source;
+    for (const std::filesystem::path& Header : Headers)
+        Source << "#include \"" << std::filesystem::absolute(Header).generic_string()
+               << "\"\\n";
 
     FReflectionParseState State;
-    State.Header = Header;
+    State.Headers = Headers;
+    const std::string VirtualFileName =
+        std::filesystem::absolute(Headers.front()).generic_string() + ".module-reflection.cpp";
     const bool Parsed = clang::tooling::runToolOnCodeWithArgs(
         std::make_unique<FReflectionFrontendAction>(State),
-        Source, CompilerArguments, VirtualFileName);
+        Source.str(), CompilerArguments, VirtualFileName);
     if (!Parsed)
         throw std::runtime_error(
-            "Clang could not parse reflected header '" + Header.string() + "'.");
+            "Clang could not parse reflected headers for the module.");
+
+    if (State.Results.size() != Headers.size())
+        throw std::runtime_error(
+            "Clang reflection discovery did not produce results for every candidate header.");
 
     auto SortUnique = [](std::vector<std::string>& Names)
     {
         std::sort(Names.begin(), Names.end());
         Names.erase(std::unique(Names.begin(), Names.end()), Names.end());
     };
-    SortUnique(State.Classes);
-    SortUnique(State.Structs);
-    SortUnique(State.Interfaces);
-    return {std::move(State.Classes), std::move(State.Structs),
-            std::move(State.Interfaces), std::move(State.BodyDefinitions),
-            std::move(State.Members)};
+    for (FDiscoveredTypes& Result : State.Results)
+    {
+        SortUnique(Result.Classes);
+        SortUnique(Result.Structs);
+        SortUnique(Result.Interfaces);
+    }
+    return std::move(State.Results);
 }
 
 std::string EscapeCppString(const std::string& Value)
@@ -995,15 +1013,19 @@ void Generate(
     ParseArguments.insert(ParseArguments.begin(), std::filesystem::absolute(StagingDirectory).generic_string());
     ParseArguments.insert(ParseArguments.begin(), "-I");
 
+    std::vector<std::filesystem::path> CandidateHeaders;
+    CandidateHeaders.reserve(Headers.size());
     for (const std::filesystem::path& Header : Headers)
-    {
-        // Ordinary headers do not need a Clang frontend invocation. This is the
-        // expensive part of the old pipeline: each invocation reparsed the full
-        // transitive include graph, including the same third-party headers.
-        if (!HasReflectionDeclarations(Header))
-            continue;
+        if (HasReflectionDeclarations(Header))
+            CandidateHeaders.push_back(Header);
 
-        FDiscoveredTypes Types = DiscoverTypes(Header, ParseArguments);
+    // Parse all candidate headers in one module-level frontend invocation.
+    std::vector<FDiscoveredTypes> Discovered =
+        DiscoverTypes(CandidateHeaders, ParseArguments);
+    for (size_t Index = 0; Index < CandidateHeaders.size(); ++Index)
+    {
+        const std::filesystem::path& Header = CandidateHeaders[Index];
+        FDiscoveredTypes& Types = Discovered[Index];
 
         for (const std::string& ClassName : Types.Classes)
         {
