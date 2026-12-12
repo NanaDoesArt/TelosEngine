@@ -117,6 +117,22 @@ jobs:
             Write-Host "Runtime project not found at expected path: $runtimeProject"
           }
 
+          Write-Host "=== All Launch-related Visual Studio projects ==="
+          Get-ChildItem build/telos -Recurse -Filter "*.vcxproj" |
+            Where-Object { $_.Name -like "*Launch*" -or $_.Name -eq "Game.vcxproj" } |
+            Select-Object -ExpandProperty FullName
+
+          Write-Host "=== Game project references to baked reflection objects ==="
+          $gameProject = "build/telos/Game.vcxproj"
+          if (Test-Path $gameProject) {
+            Select-String -Path $gameProject -Pattern "ModuleReflection|Baked_Game_Module_Engine_Launch|Object Include|AdditionalDependencies" |
+              ForEach-Object { $_.Line.Trim() }
+          }
+
+          Write-Host "=== Baked Launch archive recipe ==="
+          $recipe = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release/Baked_Game_Module_Engine_Launch.lib.recipe"
+          if (Test-Path $recipe) { Get-Content $recipe }
+
       - name: Build Debug configuration independently
         run: cmake --build build/telos --config Debug --target Game --parallel 2
 
