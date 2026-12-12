@@ -7,8 +7,6 @@ Saved/
 cmake-build-*/
 *.user
 
-BuildTools/*/
-
 # Generated from Templates/ on every configure
 /*/CMakeLists.txt
 /*/Source/*/CMakeLists.txt
