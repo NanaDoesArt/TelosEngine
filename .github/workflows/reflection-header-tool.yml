@@ -1,5 +1,5 @@
 name: Reflection Header Tool
-# Validates HeaderTool project dependency wiring and the workspace prebuild.
+# Validates ordinary prebuilt use and developer-only HeaderTool source access.
 
 # Do not spend runner time finishing an obsolete commit after a newer update
 # to the same PR or branch has already queued another validation run.
@@ -71,34 +71,23 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
-      # Cache only the LLVM SDK. The isolated HeaderTool configuration does
-      # not configure or compile the engine or its third-party dependencies.
+      # Cache the LLVM SDK used by the developer-only HeaderTool project.
       - name: Restore LLVM development package
         uses: actions/cache@v4
         with:
           path: build/telos/_deps
           key: windows-2022-llvm-clang-19.1.7-x64
 
-      - name: Configure HeaderTool-only build
+      - name: Configure engine developer mode
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DTELOS_PREBUILD_FROM_SOURCE=ON
-          -DTELOS_HEADER_TOOL_ONLY=ON
+          -DTELOS_ENGINE_DEVELOPER=ON
 
-      # Source packaging builds the host tool only. Engine integration belongs
-      # to reflection-prebuilt-validation.yml, which consumes the distribution.
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target TelosReflectionHeaderTool --parallel
-
-      - name: Verify engine-developer target
-        run: |
-          cmake -S . -B build/telos -DTELOS_ENGINE_DEVELOPER=ON -DTELOS_HEADER_TOOL_ONLY=OFF
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/telos --config Release --target TelosEngineDeveloper --parallel
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test HeaderTool reflection fixtures
         run: ctest --test-dir build/telos -C Release -R "^ReflectionHeaderTool" --output-on-failure
@@ -132,7 +121,7 @@ jobs:
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HEADER_TOOL_ONLY=ON
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build/prebuilt-tool-tests -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
@@ -194,11 +183,6 @@ jobs:
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
-
-      - name: Verify engine-developer target
-        run: |
-          cmake -S . -B build/telos -DTELOS_ENGINE_DEVELOPER=ON -DTELOS_HEADER_TOOL_ONLY=OFF
-          cmake --build build/telos --target TelosEngineDeveloper --parallel
 
       - name: Test HeaderTool reflection fixtures
         run: ctest --test-dir build/telos -R "^ReflectionHeaderTool" --output-on-failure
