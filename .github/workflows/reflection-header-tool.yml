@@ -82,6 +82,7 @@ jobs:
           $package = Join-Path $env:RUNNER_TEMP "TelosReflectionHeaderTool"
           New-Item -ItemType Directory -Force "Utils/Windows-AMD64" | Out-Null
           Copy-Item "$package/*" "Utils/Windows-AMD64" -Recurse -Force
+          & "Utils/Windows-AMD64/TelosReflectionHeaderTool.exe" --help | Out-Null
           cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
 
@@ -168,13 +169,24 @@ jobs:
           cp "$tool" "$package/"
           test -d "$resource/include"
           cp -R "$resource/include" "$package/clang-resource/"
+          llvm_libdir="$(llvm-config-19 --libdir)"
           ldd "$tool" | tee "$RUNNER_TEMP/header-tool-ldd.txt"
-          ldd "$tool" | awk '/=> \/usr\/lib\/llvm-19\/lib\// {print $3} /^\/usr\/lib\/llvm-19\/lib\// {print $1}' | sort -u | while read -r library; do
-            cp -L "$library" "$package/lib/"
+          mapfile -t runtime_libraries < <(
+            ldd "$tool" |
+              awk '/=> \/.*\// {print $3} /^[[:space:]]*\// {print $1}' |
+              sort -u
+          )
+          for library in "${runtime_libraries[@]}"; do
+            case "$library" in
+              "$llvm_libdir"/*)
+                cp -Lv "$library" "$package/lib/"
+                ;;
+            esac
           done
-          find "$package" -maxdepth 2 -type f -printf '%p %s bytes\\n'
+          find "$package" -maxdepth 3 -type f -printf '%p %s bytes\\n'
           patchelf --set-rpath '$ORIGIN/lib' "$package/TelosReflectionHeaderTool"
           patchelf --print-rpath "$package/TelosReflectionHeaderTool"
+          LD_LIBRARY_PATH="$package/lib" "$package/TelosReflectionHeaderTool" --help >/dev/null
           (cd "$RUNNER_TEMP" && zip -qr TelosReflectionHeaderTool-Linux-x86_64.zip TelosReflectionHeaderTool)
           unzip -t "$RUNNER_TEMP/TelosReflectionHeaderTool-Linux-x86_64.zip"
       - uses: actions/upload-artifact@v4
@@ -188,6 +200,7 @@ jobs:
           mkdir -p Utils/Linux-x86_64
           unzip -q "$RUNNER_TEMP/TelosReflectionHeaderTool-Linux-x86_64.zip" -d "$RUNNER_TEMP/prebuilt"
           cp -R "$RUNNER_TEMP/prebuilt/TelosReflectionHeaderTool/." Utils/Linux-x86_64/
+          Utils/Linux-x86_64/TelosReflectionHeaderTool --help >/dev/null
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
 
