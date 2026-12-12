@@ -259,6 +259,7 @@ jobs:
               name="$(basename "$dependency")"
               if [[ -z "${visited[$name]+x}" ]]; then
                 cp -L "$dependency" "$lib_dir/$name"
+                patchelf --set-rpath '$ORIGIN' "$lib_dir/$name"
                 visited[$name]=1
                 queue+=("$lib_dir/$name")
               fi
