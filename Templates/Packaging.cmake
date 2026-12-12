@@ -77,7 +77,7 @@ function(telos_create_baked_module_target PROJ MOD_TARGET OUT_TARGET)
         message(FATAL_ERROR "[Telos Packaging] Missing build metadata for baked module '${MOD_TARGET}'.")
     endif()
 
-    set(BAKED_TARGET "${MOD_TARGET}_Baked")
+    set(BAKED_TARGET "${PROJ}_${MOD_TARGET}_Baked")
     set(MODULE_API_SYMBOL "TelosGetModuleAPI_${MODULE_ID_HEX}")
     add_library(${BAKED_TARGET} OBJECT ${SOURCE_FILES} ${HEADER_FILES})
     add_dependencies(${BAKED_TARGET} "${MOD_TARGET}_Reflection")
