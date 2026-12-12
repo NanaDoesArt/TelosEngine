@@ -304,7 +304,7 @@ function(telos_orchestrate_workspace)
                 "TELOS_PROJECT_${ITEM}_PREBUILD_EXECUTABLE" "${TELOS_PREBUILD_EXECUTABLE}")
             list(APPEND PREBUILD_PROJECTS "${ITEM}")
             message(STATUS
-                "[Telos] HeaderTool source project is excluded; using the checked-in host executable.")
+                "[Telos] HeaderTool source project is excluded; a checked-in host executable is required.")
             continue()
         endif()
 
