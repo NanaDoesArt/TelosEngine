@@ -267,8 +267,23 @@ function(telos_orchestrate_workspace)
     set(TELOS_PREBUILD_PROJECT "")
     set(TELOS_PREBUILD_EXECUTABLE "")
     set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
+    option(TELOS_ENGINE_DEVELOPER
+        "Enable engine-developer tooling and build host tools from source (requires LLVM/Clang development files)" OFF)
     option(TELOS_PREBUILD_FROM_SOURCE
         "ENGINE MAINTAINERS ONLY: configure and build the host pre-build tool from source (requires LLVM/Clang development files)" OFF)
+
+    # Engine-developer mode is the supported, discoverable entry point for
+    # maintainers. It opts into the source-built toolchain and exposes one
+    # aggregate target rather than requiring developers to know internal
+    # pre-build project target names.
+    if(TELOS_ENGINE_DEVELOPER)
+        set(TELOS_PREBUILD_FROM_SOURCE ON)
+        if(TELOS_HEADER_TOOL_ONLY)
+            message(FATAL_ERROR
+                "[Telos] TELOS_ENGINE_DEVELOPER cannot be combined with TELOS_HEADER_TOOL_ONLY. "
+                "Developer mode configures the complete engine workspace.")
+        endif()
+    endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         include("${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -417,6 +432,20 @@ function(telos_orchestrate_workspace)
     #    entirely, so its toolchain is never discovered.
     if(PREBUILD_FROM_SOURCE AND TELOS_PREBUILD_PROJECT)
         add_subdirectory("${TELOS_PREBUILD_PROJECT}")
+    endif()
+
+    if(TELOS_ENGINE_DEVELOPER)
+        if(NOT TARGET TelosReflectionHeaderTool)
+            message(FATAL_ERROR
+                "[Telos] Engine-developer mode requires the HeaderTool source project "
+                "to define TelosReflectionHeaderTool.")
+        endif()
+        add_custom_target(TelosEngineDeveloper
+            COMMENT "[Telos] Building engine-developer host tools")
+        add_dependencies(TelosEngineDeveloper TelosReflectionHeaderTool)
+        set_target_properties(TelosEngineDeveloper PROPERTIES FOLDER "BuildTools")
+        message(STATUS
+            "[Telos] Engine-developer tooling enabled. Build it with --target TelosEngineDeveloper.")
     endif()
 
     # HeaderTool distribution builds are host-tool builds, not engine builds.
