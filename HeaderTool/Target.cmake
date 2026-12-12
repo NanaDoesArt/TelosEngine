@@ -1,6 +1,6 @@
 # Mandatory Project Target Descriptor
-# Host-side reflection tooling. This project runs in the pre-build stage and is
-# only configured when a prebuilt executable is unavailable or a source build
-# is explicitly requested.
+# Host-side reflection tooling. This project is configured only when engine
+# maintainers explicitly enable TELOS_PREBUILD_FROM_SOURCE. Normal engine
+# builds use the checked-in platform executable and do not configure this source.
 set(PREBUILD_STEP ON)
 set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
