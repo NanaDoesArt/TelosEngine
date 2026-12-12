@@ -14,7 +14,9 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
-      - "Templates/EngineMacros.cmake"
+      - "Templates/*.cmake"
+      - "CMakeLists.txt"
+      - "Tests/Resources/HeaderTool/**"
       - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   push:
@@ -163,7 +165,13 @@ jobs:
           fi
           chmod +x .cache/llvm.sh
           sudo ./.cache/llvm.sh 19
+          # Developer-mode configuration also configures the runtime workspace.
+          # Install the same desktop/windowing dependencies used by the normal
+          # prebuilt-engine validation job before configuring SDL.
           sudo apt-get install --yes cmake ninja-build patchelf zip \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
+            libdecor-0-dev libasound2-dev \
             llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19
 
       - name: Verify required Clang AST headers
