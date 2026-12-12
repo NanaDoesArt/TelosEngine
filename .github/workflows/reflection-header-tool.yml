@@ -6,6 +6,7 @@ on:
     paths:
       - "HeaderTool/**"
       - "BuildTools/**"
+      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -19,6 +20,7 @@ on:
       - master
     paths:
       - "HeaderTool/**"
+      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
