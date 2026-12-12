@@ -79,6 +79,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      # Put MSVC's compiler, linker, and SDK tools on PATH for Ninja.
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -92,13 +98,12 @@ jobs:
           path: build/telos
           key: ${{ runner.os }}-vs2022-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
 
-      # A cache hit means CMakeCache.txt, generated Visual Studio projects, and
-      # the extracted LLVM archive are already present and configuration inputs
-      # are identical. Do not configure/generate the solution again.
+      # A cache hit means CMakeCache.txt, generated Ninja files, and the
+      # extracted LLVM archive are already present. Do not configure again.
       - name: Configure
         if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
-          cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -109,86 +114,6 @@ jobs:
 
       - name: Compile game project and generated reflection sources
         run: cmake --build build/telos --config Release --target Game --parallel 2
-
-      # Keep this diagnostic after the build step: MSVC may report a missing
-      # object even though the baked OBJECT target's archive was produced.
-      - name: Diagnose baked Launch object outputs
-        if: always()
-        shell: pwsh
-        run: |
-          $targetDir = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release"
-          Write-Host "=== Baked target intermediate directory ==="
-          if (Test-Path $targetDir) {
-            Get-ChildItem $targetDir -Force | Format-Table Name, Length, LastWriteTime
-          } else {
-            Write-Host "Missing directory: $targetDir"
-          }
-
-          Write-Host "=== Baked target archives ==="
-          $archives = Get-ChildItem build/telos -Recurse -Filter "Baked_Game_Module_Engine_Launch.lib"
-          foreach ($archive in $archives) {
-            Write-Host "Archive: $($archive.FullName) ($($archive.Length) bytes)"
-            $libTool = Get-Command lib.exe -ErrorAction SilentlyContinue
-            if ($libTool) {
-              & $libTool.Source /LIST $archive.FullName
-            } else {
-              Write-Host "lib.exe is not on PATH; archive member listing unavailable."
-            }
-          }
-
-          Write-Host "=== All ModuleReflection object files for baked Launch ==="
-          Get-ChildItem build/telos -Recurse -Filter "ModuleReflection.obj" -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -like "*Baked_Game_Module_Engine_Launch*" } |
-            Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
-
-          Write-Host "=== Baked Launch Visual Studio project source entry ==="
-          $project = "build/telos/Baked_Game_Module_Engine_Launch.vcxproj"
-          if (-not (Test-Path $project)) {
-            Write-Host "Missing project: $project"
-          } else {
-            [xml]$xml = Get-Content $project
-            $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
-            $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
-            $items = $xml.SelectNodes("//msb:ItemGroup/msb:ClCompile[contains(@Include, 'ModuleReflection-Release.cpp')]", $ns)
-            if ($items.Count -eq 0) {
-              Write-Host "ModuleReflection.cpp is absent from the baked target's ClCompile items."
-            } else {
-              foreach ($item in $items) {
-                Write-Host "ClCompile Include: $($item.Include)"
-                foreach ($metadata in $item.ChildNodes) {
-                  Write-Host "  $($metadata.Name) = $($metadata.InnerText)"
-                }
-              }
-            }
-            Write-Host "=== Matching source entries and exclusions in all project configurations ==="
-            Select-String -Path $project -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
-              ForEach-Object { $_.Line.Trim() }
-          }
-
-          Write-Host "=== Runtime Launch Visual Studio project source entry ==="
-          $runtimeProject = "build/telos/Engine_Module_Engine_Launch.vcxproj"
-          if (Test-Path $runtimeProject) {
-            Select-String -Path $runtimeProject -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
-              ForEach-Object { $_.Line.Trim() }
-          } else {
-            Write-Host "Runtime project not found at expected path: $runtimeProject"
-          }
-
-          Write-Host "=== All Launch-related Visual Studio projects ==="
-          Get-ChildItem build/telos -Recurse -Filter "*.vcxproj" |
-            Where-Object { $_.Name -like "*Launch*" -or $_.Name -eq "Game.vcxproj" } |
-            Select-Object -ExpandProperty FullName
-
-          Write-Host "=== Game project references to baked reflection objects ==="
-          $gameProject = "build/telos/Game.vcxproj"
-          if (Test-Path $gameProject) {
-            Select-String -Path $gameProject -Pattern "ModuleReflection|Baked_Game_Module_Engine_Launch|Object Include|AdditionalDependencies" |
-              ForEach-Object { $_.Line.Trim() }
-          }
-
-          Write-Host "=== Baked Launch archive recipe ==="
-          $recipe = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release/Baked_Game_Module_Engine_Launch.lib.recipe"
-          if (Test-Path $recipe) { Get-Content $recipe }
 
       # Debug is a second full configuration and doubles a substantial part of
       # the compile work. Keep it available for deliberate full validation.
@@ -234,11 +159,11 @@ jobs:
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
 
-      - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
+      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
         shell: pwsh
         run: |
           $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
