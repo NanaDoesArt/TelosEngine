@@ -91,7 +91,8 @@ jobs:
           $header = "Engine/Source/RObject/Public/Object/Object.h"
           $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection.cpp.stamp | Where-Object {
             $depfile = Join-Path $_.DirectoryName "ModuleReflection.cpp.d"
-            (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "Object.h" -Quiet)
+            ($_.FullName -like "*\Release\ModuleReflection.cpp.stamp") -and
+              (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "Object.h" -Quiet)
           } | Select-Object -First 1
           if (-not $entry) { throw "No reflection depfile contains the shared Object.h header" }
           $before = $entry.LastWriteTimeUtc
