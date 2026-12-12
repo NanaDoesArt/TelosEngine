@@ -26,9 +26,11 @@ The `DEVELOPER_ONLY ON` project property prevents the HeaderTool source
 project from being added to ordinary engine configurations. Those builds use
 the checked-in executable. Engine developers lift that restriction in the
 normal workspace with `-DTELOS_ENGINE_DEVELOPER=ON`; the ordinary
-`TelosReflectionHeaderTool` target is then available. Its modules are discovered and configured through the same `Source/*/Build.cmake`
-path as every other project. The host executable is built from the module's
-`Private/Main.cpp`; the project is not packaged as a runtime project.
+`TelosReflectionHeaderTool` target is then available. The host-tool source is discovered through the same `Source/*/Build.cmake`
+path as every other project. Its `Build.cmake` declares `MODULE_KIND HOST_TOOL`
+and builds the executable from `Private/Main.cpp`. Host-tool sources use the
+standard project/module discovery path but do not receive runtime-module
+boilerplate, enter the boot graph, or get packaged as runtime projects.
 
 ## Source build dependency
 

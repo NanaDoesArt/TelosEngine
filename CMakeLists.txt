@@ -17,7 +17,7 @@ endif()
 
 set(CMAKE_OBJECT_PATH_MAX 240)
 
-# Every engine module is a shared library. Some third-party dependencies are static libraries,
+# Every runtime engine module is a shared library. Some third-party dependencies are static libraries,
 # so position-independent code is enabled for module code and any static dependency objects.
 # Windows has no such requirement, so the setting costs nothing there.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -66,7 +66,7 @@ include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
 
 # The tests exercise the checked-in prebuilt HeaderTool by default, or the
-# explicitly requested source build used by engine maintainers.
+# source-built host tool when engine-developer access is enabled.
 if(TELOS_BUILD_TESTING)
     telos_prebuild_tool(REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES)
 

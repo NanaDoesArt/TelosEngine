@@ -2,10 +2,9 @@
 # Copied into <Project>/Source/<Module>/CMakeLists.txt on every configure.
 # Never edit that copy: this file is the source of truth.
 #
-# <Module>.h is created once and belongs to the author.
-# Ordinary modules need no module class or entry-point source: CMake generates
-# the default entry point. A source file may still provide a custom entry point
-# with IMPLEMENT_MODULE(...) for engine-internal or specialized modules.
+# Runtime modules receive the standard public-header and module-entry-point
+# boilerplate. A source folder may instead declare MODULE_KIND HOST_TOOL in
+# Build.cmake and provide a host executable without entering the runtime graph.
 # ==============================================================================
 
 get_filename_component(MODULE_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
