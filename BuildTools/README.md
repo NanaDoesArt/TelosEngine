@@ -18,6 +18,7 @@ BuildTools/
     *.dll
   Linux-x86_64/
     TelosReflectionHeaderTool
+    lib/*.so
     clang-resource/include/...
 ```
 
