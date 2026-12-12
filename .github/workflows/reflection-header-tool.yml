@@ -62,36 +62,55 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
-      # The complete CMake build tree also contains the pinned LLVM archive and
-      # its extracted development package under build/telos/_deps. Reuse it only
-      # when every configure input and the runner/generator identity match.
+      # Reuse the CMake/LLVM build tree across source revisions. The CMake
+      # fingerprint is the restore prefix; the full workspace fingerprint gives
+      # each content revision an immutable cache entry.
       - name: Restore CMake and LLVM build state
         id: cmake-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: build/telos
-          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini', '**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hh', '**/*.hpp', '**/*.hxx', '**/*.inl', '**/*.ipp', 'BuildTools/**', 'Templates/**') }}
+          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}-${{ hashFiles('**/*', '.github/**') }}
+          restore-keys: |
+            ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
 
-      # GitHub's fresh checkout gives every tracked file a new timestamp.
-      # Ninja would then consider all restored object files stale even when the
-      # source contents are identical. Normalize tracked input timestamps to a
-      # stable baseline; the cache key fingerprints their contents, so actual
-      # source changes still select a fresh build tree.
-      - name: Normalize tracked source timestamps for Ninja
+      # Fresh GitHub checkouts assign new timestamps to every file. Normalize
+      # them, then reapply current timestamps only to files whose contents differ
+      # from the source manifest stored with the previous build tree. This keeps
+      # Ninja incremental across runners without hiding real source changes.
+      - name: Restore stable Ninja input timestamps
         shell: pwsh
         run: |
           $baseline = [DateTime]::SpecifyKind([DateTime]::Parse("2000-01-01T00:00:00"), [DateTimeKind]::Utc)
-          $trackedFiles = git ls-files
-          foreach ($file in $trackedFiles) {
-            if (Test-Path -LiteralPath $file -PathType Leaf) {
-              [System.IO.File]::SetLastWriteTimeUtc((Join-Path $PWD $file), $baseline)
+          $manifestPath = Join-Path $PWD "build/telos/.telos-ci-source-manifest.json"
+          $previous = @{}
+          if (Test-Path -LiteralPath $manifestPath) {
+            $manifestText = Get-Content -LiteralPath $manifestPath -Raw
+            if (-not [string]::IsNullOrWhiteSpace($manifestText)) {
+              $previous = ConvertFrom-Json -InputObject $manifestText -AsHashtable
             }
           }
 
-      # A cache hit means CMakeCache.txt, generated Ninja files, and the
-      # extracted LLVM archive are already present. Do not configure again.
+          $current = [ordered]@{}
+          foreach ($file in (git ls-files)) {
+            $fullPath = Join-Path $PWD $file
+            if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
+
+            [System.IO.File]::SetLastWriteTimeUtc($fullPath, $baseline)
+            $hash = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
+            $current[$file] = $hash
+            if (-not $previous.ContainsKey($file) -or $previous[$file] -ne $hash) {
+              [System.IO.File]::SetLastWriteTimeUtc($fullPath, [DateTime]::UtcNow)
+              Write-Host "Changed build input: $file"
+            }
+          }
+
+          $current | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+
+      # A restored tree with the same CMake fingerprint already has valid Ninja
+      # files and LLVM packages, including when restored through a source revision.
       - name: Configure
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
+        if: steps.cmake-cache.outputs.cache-matched-key == ''
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -186,6 +205,15 @@ jobs:
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
           $prebuiltStamp.Refresh()
           if ($prebuiltStamp.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt executable did not regenerate reflection" }
+
+      # Cache entries are immutable. Save this content revision only after all
+      # validation succeeds, so the next identical checkout is fully incremental.
+      - name: Save CMake and LLVM build state
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/telos
+          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}-${{ hashFiles('**/*', '.github/**') }}
 
   linux-clang-tool:
     needs: changes
