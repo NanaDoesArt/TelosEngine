@@ -585,15 +585,32 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 struct FReflectionParseState
 {
     std::vector<std::filesystem::path> Headers;
+    std::unordered_set<std::string> CandidateHeaderPaths;
     std::vector<FTypeMacroExpansion> TypeMacros;
     std::vector<FGeneratedBodyExpansion> GeneratedBodies;
     std::vector<FDiscoveredTypes> Results;
+    bool RequiresIsolatedParsing = false;
+    bool Parsed = false;
 };
 
 class FReflectionPPCallbacks final : public clang::PPCallbacks
 {
 public:
-    explicit FReflectionPPCallbacks(FReflectionParseState& State) : ParseState(State) {}
+    FReflectionPPCallbacks(FReflectionParseState& State, clang::SourceManager& Sources)
+        : ParseState(State), Sources(Sources) {}
+
+    void MacroDefined(const clang::Token& MacroName,
+                      const clang::MacroDirective*) override
+    {
+        MarkCandidateHeaderMacroMutation(MacroName.getLocation());
+    }
+
+    void MacroUndefined(const clang::Token& MacroName,
+                        const clang::MacroDefinition&,
+                        const clang::MacroDirective*) override
+    {
+        MarkCandidateHeaderMacroMutation(MacroName.getLocation());
+    }
 
     void MacroExpands(const clang::Token& MacroName,
                       const clang::MacroDefinition&,
@@ -612,7 +629,24 @@ public:
     }
 
 private:
+    void MarkCandidateHeaderMacroMutation(clang::SourceLocation Location)
+    {
+        Location = Sources.getSpellingLoc(Location);
+        if (Location.isInvalid())
+            return;
+
+        const llvm::StringRef Filename = Sources.getFilename(Location);
+        if (Filename.empty())
+            return;
+
+        const std::string CanonicalPath =
+            std::filesystem::weakly_canonical(Filename.str()).generic_string();
+        if (ParseState.CandidateHeaderPaths.count(CanonicalPath) != 0)
+            ParseState.RequiresIsolatedParsing = true;
+    }
+
     FReflectionParseState& ParseState;
+    clang::SourceManager& Sources;
 };
 
 class FReflectionASTConsumer final : public clang::ASTConsumer
@@ -645,7 +679,7 @@ protected:
         clang::CompilerInstance& Compiler, llvm::StringRef) override
     {
         Compiler.getPreprocessor().addPPCallbacks(
-            std::make_unique<FReflectionPPCallbacks>(ParseState));
+            std::make_unique<FReflectionPPCallbacks>(ParseState, Compiler.getSourceManager()));
         return std::make_unique<FReflectionASTConsumer>(ParseState);
     }
 
@@ -866,21 +900,49 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
     if (Headers.empty())
         return {};
 
-    // A single synthetic translation unit lets Clang's preprocessor and AST
-    // reuse shared include trees across every reflected header in this module.
-    std::ostringstream Source;
-    for (const std::filesystem::path& Header : Headers)
-        Source << "#include \"" << std::filesystem::absolute(Header).generic_string()
-               << "\"\n";
+    auto ParseHeaders = [&](const std::vector<std::filesystem::path>& InputHeaders)
+    {
+        FReflectionParseState State;
+        State.Headers = InputHeaders;
+        for (const std::filesystem::path& Header : InputHeaders)
+            State.CandidateHeaderPaths.insert(
+                std::filesystem::weakly_canonical(Header).generic_string());
 
-    FReflectionParseState State;
-    State.Headers = Headers;
-    const std::string VirtualFileName =
-        std::filesystem::absolute(Headers.front()).generic_string() + ".module-reflection.cpp";
-    const bool Parsed = clang::tooling::runToolOnCodeWithArgs(
-        std::make_unique<FReflectionFrontendAction>(State),
-        Source.str(), CompilerArguments, VirtualFileName);
-    if (!Parsed)
+        // Reuse shared include trees unless a candidate header changes the
+        // preprocessor environment. Such modules are retried with isolated
+        // translation units to preserve normal per-source-file semantics.
+        std::ostringstream Source;
+        for (const std::filesystem::path& Header : InputHeaders)
+            Source << "#include \"" << std::filesystem::absolute(Header).generic_string()
+                   << "\"\n";
+
+        const std::string VirtualFileName =
+            std::filesystem::absolute(InputHeaders.front()).generic_string() +
+            ".module-reflection.cpp";
+        State.Parsed = clang::tooling::runToolOnCodeWithArgs(
+            std::make_unique<FReflectionFrontendAction>(State),
+            Source.str(), CompilerArguments, VirtualFileName);
+        return State;
+    };
+
+    FReflectionParseState State = ParseHeaders(Headers);
+    if (State.RequiresIsolatedParsing && Headers.size() > 1)
+    {
+        std::vector<FDiscoveredTypes> IsolatedResults;
+        IsolatedResults.reserve(Headers.size());
+        for (const std::filesystem::path& Header : Headers)
+        {
+            FReflectionParseState IsolatedState = ParseHeaders({Header});
+            if (!IsolatedState.Parsed || IsolatedState.Results.size() != 1)
+                throw std::runtime_error(
+                    "Clang could not parse reflected header in isolation: " + Header.string());
+            IsolatedResults.push_back(std::move(IsolatedState.Results.front()));
+        }
+        State.Results = std::move(IsolatedResults);
+        State.Parsed = true;
+    }
+
+    if (!State.Parsed)
         throw std::runtime_error(
             "Clang could not parse reflected headers for the module.");
 

@@ -195,6 +195,50 @@ foreach(EXPECTED "FBatchFirst" "FBatchSecond")
     endif()
 endforeach()
 
+# A macro defined by one candidate header must not affect another
+# candidate header. Normal module source files compile independently, so
+# batched discovery must fall back to isolated parsing when a candidate
+# changes the preprocessor environment.
+set(MACRO_ISOLATION_DIRECTORY "${OUTPUT}.macro-isolation")
+file(MAKE_DIRECTORY "${MACRO_ISOLATION_DIRECTORY}")
+file(WRITE "${MACRO_ISOLATION_DIRECTORY}/DefinesMacro.h" [=[
+#pragma once
+#define TELOS_HEADER_LOCAL_SWITCH 1
+RSTRUCT() struct FMacroDefiningType {};
+]=])
+file(WRITE "${MACRO_ISOLATION_DIRECTORY}/UsesMacro.h" [=[
+#pragma once
+#include "ReflectionAnnotations.h"
+#ifdef TELOS_HEADER_LOCAL_SWITCH
+RSTRUCT() struct FShouldNotBeDiscovered {};
+#endif
+]=])
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_MacroIsolationTests"
+            --output "${MACRO_ISOLATION_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${MACRO_ISOLATION_DIRECTORY}/Generated"
+            --include-dir "${FIXTURE_DIRECTORY}"
+            --header "${MACRO_ISOLATION_DIRECTORY}/DefinesMacro.h"
+            --header "${MACRO_ISOLATION_DIRECTORY}/UsesMacro.h"
+    RESULT_VARIABLE MACRO_ISOLATION_RESULT
+    OUTPUT_VARIABLE MACRO_ISOLATION_STDOUT
+    ERROR_VARIABLE MACRO_ISOLATION_STDERR
+)
+if(NOT MACRO_ISOLATION_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool macro-isolation regression failed: ${MACRO_ISOLATION_STDERR}")
+endif()
+file(READ "${MACRO_ISOLATION_DIRECTORY}/ModuleReflection.cpp" MACRO_ISOLATION_GENERATED)
+string(FIND "${MACRO_ISOLATION_GENERATED}" "FMacroDefiningType" MACRO_DEFINER_POSITION)
+if(MACRO_DEFINER_POSITION EQUAL -1)
+    message(FATAL_ERROR "HeaderTool failed to discover the type in the macro-defining header.")
+endif()
+string(FIND "${MACRO_ISOLATION_GENERATED}" "FShouldNotBeDiscovered" MACRO_LEAK_POSITION)
+if(NOT MACRO_LEAK_POSITION EQUAL -1)
+    message(FATAL_ERROR
+        "A macro defined by one candidate header leaked into another candidate header.\n${MACRO_ISOLATION_GENERATED}")
+endif()
+
 # Verify that sidecars are removed when a header stops participating in
 # reflection, including outputs left by an earlier generation pass.
 set(LIFECYCLE_DIRECTORY "${OUTPUT}.lifecycle")
