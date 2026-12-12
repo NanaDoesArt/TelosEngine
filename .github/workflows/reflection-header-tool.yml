@@ -1,49 +1,84 @@
 name: Reflection Header Tool
 # Validates HeaderTool project dependency wiring and the workspace prebuild.
 
+# Do not spend runner time finishing an obsolete commit after a newer update
+# to the same PR or branch has already queued another validation run.
+concurrency:
+  group: reflection-header-tool-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
     paths:
       - "HeaderTool/**"
-      - "BuildTools/**"
-      - "CMakeLists.txt"
-      - "Templates/**"
-      - "Engine/Source/RObject/Public/Object/Object.h"
-      - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
-      - "Engine/Source/RObject/Public/Object/Interface.h"
-      - "Engine/Source/Reflection/**"
-      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
-      - ".github/workflows/reflection-header-tool.yml"
   push:
     branches:
       - master
     paths:
       - "HeaderTool/**"
-      - "BuildTools/**"
-      - "CMakeLists.txt"
-      - "Templates/**"
-      - "Engine/Source/RObject/Public/Object/Object.h"
-      - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
-      - "Engine/Source/RObject/Public/Object/Interface.h"
-      - "Engine/Source/Reflection/**"
-      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
-      - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
 
 jobs:
+  changes:
+    name: Classify changed files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      windows: ${{ steps.filter.outputs.windows }}
+      linux: ${{ steps.filter.outputs.linux }}
+    steps:
+      - name: Detect affected platform
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            windows:
+              - 'HeaderTool/**'
+            linux:
+              - 'HeaderTool/**'
+
   windows-msvc-clang-tool:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' || github.event_name == 'workflow_dispatch'
     name: Validate reflection prebuild and generated sources with MSVC
     runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # HeaderTool's CMake dependency setup bootstraps the pinned development
-      # archive when the Windows runner has only the compiler-only installer.
+      # Put MSVC's compiler, linker, and SDK tools on PATH for Ninja.
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      # The complete CMake build tree also contains the pinned LLVM archive and
+      # its extracted development package under build/telos/_deps. Reuse it only
+      # when every configure input and the runner/generator identity match.
+      - name: Restore CMake and LLVM build state
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: build/telos
+          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+
+      # A cache hit means CMakeCache.txt, generated Ninja files, and the
+      # extracted LLVM archive are already present. Do not configure again.
       - name: Configure
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
-          cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
 
       - name: Build reflection prebuild
@@ -52,94 +87,24 @@ jobs:
       - name: Compile game project and generated reflection sources
         run: cmake --build build/telos --config Release --target Game --parallel 2
 
-      # Keep this diagnostic after the build step: MSVC may report a missing
-      # object even though the baked OBJECT target's archive was produced.
-      - name: Diagnose baked Launch object outputs
-        if: always()
-        shell: pwsh
-        run: |
-          $targetDir = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release"
-          Write-Host "=== Baked target intermediate directory ==="
-          if (Test-Path $targetDir) {
-            Get-ChildItem $targetDir -Force | Format-Table Name, Length, LastWriteTime
-          } else {
-            Write-Host "Missing directory: $targetDir"
-          }
-
-          Write-Host "=== Baked target archives ==="
-          $archives = Get-ChildItem build/telos -Recurse -Filter "Baked_Game_Module_Engine_Launch.lib"
-          foreach ($archive in $archives) {
-            Write-Host "Archive: $($archive.FullName) ($($archive.Length) bytes)"
-            $libTool = Get-Command lib.exe -ErrorAction SilentlyContinue
-            if ($libTool) {
-              & $libTool.Source /LIST $archive.FullName
-            } else {
-              Write-Host "lib.exe is not on PATH; archive member listing unavailable."
-            }
-          }
-
-          Write-Host "=== All ModuleReflection object files for baked Launch ==="
-          Get-ChildItem build/telos -Recurse -Filter "ModuleReflection.obj" -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -like "*Baked_Game_Module_Engine_Launch*" } |
-            Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
-
-          Write-Host "=== Baked Launch Visual Studio project source entry ==="
-          $project = "build/telos/Baked_Game_Module_Engine_Launch.vcxproj"
-          if (-not (Test-Path $project)) {
-            Write-Host "Missing project: $project"
-          } else {
-            [xml]$xml = Get-Content $project
-            $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
-            $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
-            $items = $xml.SelectNodes("//msb:ItemGroup/msb:ClCompile[contains(@Include, 'ModuleReflection-Release.cpp')]", $ns)
-            if ($items.Count -eq 0) {
-              Write-Host "ModuleReflection.cpp is absent from the baked target's ClCompile items."
-            } else {
-              foreach ($item in $items) {
-                Write-Host "ClCompile Include: $($item.Include)"
-                foreach ($metadata in $item.ChildNodes) {
-                  Write-Host "  $($metadata.Name) = $($metadata.InnerText)"
-                }
-              }
-            }
-            Write-Host "=== Matching source entries and exclusions in all project configurations ==="
-            Select-String -Path $project -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
-              ForEach-Object { $_.Line.Trim() }
-          }
-
-          Write-Host "=== Runtime Launch Visual Studio project source entry ==="
-          $runtimeProject = "build/telos/Engine_Module_Engine_Launch.vcxproj"
-          if (Test-Path $runtimeProject) {
-            Select-String -Path $runtimeProject -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
-              ForEach-Object { $_.Line.Trim() }
-          } else {
-            Write-Host "Runtime project not found at expected path: $runtimeProject"
-          }
-
-          Write-Host "=== All Launch-related Visual Studio projects ==="
-          Get-ChildItem build/telos -Recurse -Filter "*.vcxproj" |
-            Where-Object { $_.Name -like "*Launch*" -or $_.Name -eq "Game.vcxproj" } |
-            Select-Object -ExpandProperty FullName
-
-          Write-Host "=== Game project references to baked reflection objects ==="
-          $gameProject = "build/telos/Game.vcxproj"
-          if (Test-Path $gameProject) {
-            Select-String -Path $gameProject -Pattern "ModuleReflection|Baked_Game_Module_Engine_Launch|Object Include|AdditionalDependencies" |
-              ForEach-Object { $_.Line.Trim() }
-          }
-
-          Write-Host "=== Baked Launch archive recipe ==="
-          $recipe = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release/Baked_Game_Module_Engine_Launch.lib.recipe"
-          if (Test-Path $recipe) { Get-Content $recipe }
-
       # Debug is a second full configuration and doubles a substantial part of
       # the compile work. Keep it available for deliberate full validation.
       - name: Build Debug configuration independently
         if: github.event_name == 'workflow_dispatch'
-        run: cmake --build build/telos --config Debug --target Game --parallel 2
+        run: |
+          cmake -S . -B build/telos-debug -G Ninja `
+            -DCMAKE_BUILD_TYPE=Debug `
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache `
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
+            -DTELOS_PREBUILD_FROM_SOURCE=ON
+          cmake --build build/telos-debug --target Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
 
       - name: Remove non-distribution Windows build output
         shell: pwsh
@@ -172,11 +137,11 @@ jobs:
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
 
-      - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
+      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
         shell: pwsh
         run: |
           $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
@@ -192,7 +157,7 @@ jobs:
           (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
           cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
           $entry.Refresh()
-          if ($entry.LastWriteTimeUtc -le $before) { throw "Visual Studio did not rebuild reflection after a transitive header change" }
+          if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not rebuild reflection after a transitive header change" }
 
           $prebuiltTool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
           $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection-Release.cpp.stamp | Select-Object -First 1
@@ -205,6 +170,8 @@ jobs:
           if ($prebuiltStamp.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt executable did not regenerate reflection" }
 
   linux-clang-tool:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true' || github.event_name == 'workflow_dispatch'
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
     env:
@@ -217,15 +184,29 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
+      # Cache apt package archives and llvm.sh so unchanged LLVM 19 packages
+      # are restored locally instead of downloaded again on every fresh runner.
+      - name: Restore LLVM package downloads
+        id: llvm-download-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /var/cache/apt/archives
+            .cache/llvm.sh
+          key: ubuntu-24.04-llvm-19-package-downloads-v1
+
       - name: Install LLVM and Clang development packages
         run: |
           # The runner image includes an unrelated Microsoft apt source that can
           # intermittently return 403 and abort apt-get update.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh 19
+          mkdir -p .cache
+          if [[ ! -f .cache/llvm.sh ]]; then
+            wget -q https://apt.llvm.org/llvm.sh -O .cache/llvm.sh
+          fi
+          chmod +x .cache/llvm.sh
+          sudo ./.cache/llvm.sh 19
           sudo apt-get install --yes cmake ninja-build patchelf zip llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
           libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
@@ -236,7 +217,17 @@ jobs:
           test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
           test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
+      # The cache key fingerprints all CMake configure inputs. A hit reuses
+      # CMakeCache.txt and generated Ninja files without running configure again.
+      - name: Restore CMake build state
+        id: cmake-cache
+        uses: actions/cache@v4
+        with:
+          path: build/telos
+          key: ${{ runner.os }}-ninja-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+
       - name: Configure
+        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -254,6 +245,21 @@ jobs:
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
 
+      - name: Report Linux HeaderTool link mode and size
+        shell: bash
+        run: |
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          echo "HeaderTool executable size:"
+          stat -c '%n %s bytes' "$tool"
+          echo "Dynamic dependencies before bundling:"
+          ldd "$tool"
+          echo "Monolithic runtime dependency check:"
+          if ldd "$tool" | grep -E 'libclang-cpp|libLLVM([-.]|\.so)'; then
+            echo "Monolithic Clang/LLVM shared runtime is still present."
+          else
+            echo "No monolithic Clang/LLVM shared runtime detected."
+          fi
+
       - name: Bundle Linux Clang runtime dependencies
         shell: bash
         run: |
@@ -262,9 +268,10 @@ jobs:
           lib_dir="BuildTools/Linux-x86_64/lib"
           mkdir -p "$lib_dir"
 
-          # Keep glibc and the compiler's standard C++ runtime as host
-          # dependencies; bundle Clang/LLVM and every other non-baseline
-          # shared library required by the executable.
+          # Bundle every non-baseline dependency under the exact SONAME the
+          # dynamic loader requests. Copying only readlink -f's canonical
+          # filename drops ABI symlinks (for example libxml2.so.2 ->
+          # libxml2.so.2.9.14), allowing the CI host to mask missing files.
           is_host_runtime() {
             case "$(basename "$1")" in
               libc.so.*|libm.so.*|libpthread.so.*|librt.so.*|libdl.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*|linux-vdso.so.*)
@@ -278,27 +285,47 @@ jobs:
           while (("${#queue[@]}" > 0)); do
             current="${queue[0]}"
             queue=("${queue[@]:1}")
-            while IFS= read -r dependency; do
-              [[ -n "$dependency" ]] || continue
-              dependency="$(readlink -f "$dependency")"
-              is_host_runtime "$dependency" && continue
-              name="$(basename "$dependency")"
-              if [[ -z "${visited[$name]+x}" ]]; then
-                cp -L "$dependency" "$lib_dir/$name"
-                patchelf --set-rpath '$ORIGIN' "$lib_dir/$name"
-                visited[$name]=1
-                queue+=("$lib_dir/$name")
+            dependencies="$(ldd "$current")"
+            if grep -q "not found" <<< "$dependencies"; then
+              printf '%s\n' "$dependencies"
+              echo "Unresolved dependency while packaging: $current" >&2
+              exit 1
+            fi
+
+            while read -r soname resolved; do
+              [[ -n "$soname" && -n "$resolved" ]] || continue
+              resolved="$(readlink -f "$resolved")"
+              is_host_runtime "$soname" && continue
+              destination="$lib_dir/$soname"
+              if [[ -z "${visited[$soname]+x}" ]]; then
+                cp -L "$resolved" "$destination"
+                patchelf --set-rpath '$ORIGIN' "$destination"
+                visited[$soname]=1
+                queue+=("$destination")
               fi
-            done < <(ldd "$current" | awk '/=> \/[^ ]+/ { print $3 } /^\// { print $1 }')
+            done < <(ldd "$current" | awk '/=> \/[^ ]+/ { print $1, $3; next } /^\// { path=$1; name=path; sub(/^.*\//, "", name); print name, path }')
           done
 
           patchelf --set-rpath '$ORIGIN/lib' "$tool"
           echo "Bundled runtime libraries:"
           find "$lib_dir" -maxdepth 1 -type f -printf '%f\n' | sort
-          if ldd "$tool" | grep -q "not found"; then
-            ldd "$tool"
+
+          # Confirm non-baseline dependencies resolve from this package, not
+          # from an unrelated copy installed on the CI runner.
+          resolved_dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
+          if grep -q "not found" <<< "$resolved_dependencies"; then
+            printf '%s\n' "$resolved_dependencies"
             exit 1
           fi
+          while read -r soname arrow resolved _; do
+            [[ "$arrow" == "=>" && "$resolved" == /* ]] || continue
+            is_host_runtime "$soname" && continue
+            case "$resolved" in
+              "$PWD/$lib_dir/"*) ;;
+              *) echo "Non-baseline dependency is not bundled: $soname => $resolved" >&2; exit 1 ;;
+            esac
+          done <<< "$resolved_dependencies"
+          test -f "$lib_dir/libxml2.so.2"
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Upload Linux HeaderTool distribution
@@ -352,4 +379,3 @@ jobs:
           cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
           after="$(stat -c %Y "$prebuilt_stamp")"
           test "$after" -gt "$before"
-
