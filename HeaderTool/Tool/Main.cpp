@@ -2479,7 +2479,8 @@ int main(int Argc, char** Argv)
                 DependencyTarget = Argv[++Index];
             else if (Argument == "--header" && Index + 1 < Argc)
                 Headers.emplace_back(Argv[++Index]);
-            else if (Argument == "--include-dir" && Index + 1 < Argc)
+            else if (Argument == "--include-dir" && Index + 1 < Argc &&
+                     std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
             {
                 const std::string Value = Argv[++Index];
                 if (!Value.empty())
@@ -2488,7 +2489,8 @@ int main(int Argc, char** Argv)
                     CompilerArguments.emplace_back(Value);
                 }
             }
-            else if (Argument == "--system-include-dir" && Index + 1 < Argc)
+            else if (Argument == "--system-include-dir" && Index + 1 < Argc &&
+                     std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
             {
                 const std::string Value = Argv[++Index];
                 if (!Value.empty())
@@ -2497,7 +2499,8 @@ int main(int Argc, char** Argv)
                     CompilerArguments.emplace_back(Value);
                 }
             }
-            else if (Argument == "--define" && Index + 1 < Argc)
+            else if (Argument == "--define" && Index + 1 < Argc &&
+                     std::string_view(Argv[Index + 1]).rfind("--", 0) != 0)
             {
                 const std::string Value = Argv[++Index];
                 if (!Value.empty())
