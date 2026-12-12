@@ -53,6 +53,37 @@ jobs:
       - name: Compile game project and generated reflection sources
         run: cmake --build build/telos --config Release --target Game --parallel 2
 
+      # Keep this diagnostic after the build step: MSVC may report a missing
+      # object even though the baked OBJECT target's archive was produced.
+      - name: Diagnose baked Launch object outputs
+        if: always()
+        shell: pwsh
+        run: |
+          $targetDir = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release"
+          Write-Host "=== Baked target intermediate directory ==="
+          if (Test-Path $targetDir) {
+            Get-ChildItem $targetDir -Force | Format-Table Name, Length, LastWriteTime
+          } else {
+            Write-Host "Missing directory: $targetDir"
+          }
+
+          Write-Host "=== Baked target archives ==="
+          $archives = Get-ChildItem build/telos -Recurse -Filter "Baked_Game_Module_Engine_Launch.lib"
+          foreach ($archive in $archives) {
+            Write-Host "Archive: $($archive.FullName) ($($archive.Length) bytes)"
+            $libTool = Get-Command lib.exe -ErrorAction SilentlyContinue
+            if ($libTool) {
+              & $libTool.Source /LIST $archive.FullName
+            } else {
+              Write-Host "lib.exe is not on PATH; archive member listing unavailable."
+            }
+          }
+
+          Write-Host "=== All ModuleReflection object files for baked Launch ==="
+          Get-ChildItem build/telos -Recurse -Filter "ModuleReflection.obj" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*Baked_Game_Module_Engine_Launch*" } |
+            Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+
       - name: Build Debug configuration independently
         run: cmake --build build/telos --config Debug --target Game --parallel 2
 
