@@ -65,8 +65,8 @@ set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
 
-# The tests exercise whatever executable the pre-build stage provides, whether
-# it was built from source or resolved from the prebuilt Utils/ directory.
+# The tests exercise the checked-in prebuilt HeaderTool by default, or the
+# explicitly requested source build used by engine maintainers.
 if(TELOS_BUILD_TESTING)
     telos_prebuild_tool(REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES)
 
