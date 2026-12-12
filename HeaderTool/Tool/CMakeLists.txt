@@ -12,43 +12,99 @@ target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
 
-# On Linux, prefer Clang's component libraries over the monolithic
-# clang-cpp shared library. The component targets are static in the Ubuntu
-# LLVM development packages used by CI, allowing the required Clang/LLVM
-# code to be linked into the tool instead of shipping the very large
-# libclang-cpp + libLLVM shared runtime pair.
+# On Linux, link Clang and LLVM component archives as one archive group.
+# The distro's imported Clang targets pull in the 129 MB monolithic
+# libLLVM.so.19.1; direct archive linking keeps the checked-in tool self-contained
+# without exceeding GitHub's per-file size limit.
 if(UNIX AND NOT APPLE)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+    set(TELOS_CLANG_STATIC_COMPONENTS
         clangTooling
         clangFrontend
         clangAST
         clangBasic
         clangLex
+        clangParse
+        clangDriver
+        clangFormat
+        clangToolingInclusions
+        clangSerialization
+        clangSema
+        clangAPINotes
+        clangEdit
+        clangAnalysis
+        clangASTMatchers
+        clangSupport
+        clangToolingCore
+        clangRewrite
+    )
+    set(TELOS_CLANG_STATIC_LIBRARIES "")
+    foreach(_component IN LISTS TELOS_CLANG_STATIC_COMPONENTS)
+        unset(_component_archive)
+        find_file(_component_archive
+            NAMES "lib${_component}.a"
+            PATHS ${CLANG_LIBRARY_DIRS} ${LLVM_LIBRARY_DIRS}
+            NO_DEFAULT_PATH
+        )
+        if(NOT _component_archive)
+            message(FATAL_ERROR
+                "[Telos] Static Clang component archive not found: lib${_component}.a")
+        endif()
+        list(APPEND TELOS_CLANG_STATIC_LIBRARIES "${_component_archive}")
+        unset(_component_archive CACHE)
+    endforeach()
+
+    find_program(TELOS_LLVM_CONFIG
+        NAMES llvm-config-19 llvm-config
+        HINTS "${LLVM_TOOLS_BINARY_DIR}"
+        REQUIRED
+    )
+    execute_process(
+        COMMAND "${TELOS_LLVM_CONFIG}" --link-static --libs all
+        RESULT_VARIABLE _llvm_config_result
+        OUTPUT_VARIABLE _llvm_static_libraries
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT _llvm_config_result EQUAL 0)
+        message(FATAL_ERROR "[Telos] llvm-config failed to report static LLVM components.")
+    endif()
+    separate_arguments(TELOS_LLVM_STATIC_LIBRARIES NATIVE_COMMAND
+        "${_llvm_static_libraries}")
+    # Polly is an optional LLVM component and is not installed by the
+    # distro's llvm-19-dev package used for the standalone HeaderTool.
+    list(FILTER TELOS_LLVM_STATIC_LIBRARIES EXCLUDE REGEX "^-lPolly")
+    target_link_directories(TelosReflectionHeaderTool PRIVATE ${LLVM_LIBRARY_DIRS})
+
+    execute_process(
+        COMMAND "${TELOS_LLVM_CONFIG}" --link-static --system-libs
+        RESULT_VARIABLE _llvm_config_result
+        OUTPUT_VARIABLE _llvm_system_libraries
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT _llvm_config_result EQUAL 0)
+        message(FATAL_ERROR "[Telos] llvm-config failed to report static system libraries.")
+    endif()
+    separate_arguments(TELOS_LLVM_SYSTEM_LIBRARIES NATIVE_COMMAND
+        "${_llvm_system_libraries}")
+
+    target_link_options(TelosReflectionHeaderTool PRIVATE "LINKER:--as-needed")
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        "-Wl,--start-group"
+        ${TELOS_CLANG_STATIC_LIBRARIES}
+        ${TELOS_LLVM_STATIC_LIBRARIES}
+        "-Wl,--end-group"
+        ${TELOS_LLVM_SYSTEM_LIBRARIES}
     )
 elseif(TARGET clang-cpp)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
-else()
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE
-        clangTooling
-        clangFrontend
-        clangAST
-        clangBasic
-        clangLex
-    )
-endif()
-
-# Clang's shared LibTooling library does not consistently expose LLVM's
-# shared library as a transitive link dependency (notably on Debian/Ubuntu).
-# Resolve LLVM's Support component through the package helper so the correct
-# shared or component library is selected for the active LLVM installation.
-if(COMMAND llvm_map_components_to_libnames)
+elseif(COMMAND llvm_map_components_to_libnames)
     llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE ${TELOS_LLVM_LIBRARIES})
-elseif(TARGET LLVM)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE LLVM)
+    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+        clangTooling clangFrontend clangAST clangBasic clangLex
+        ${TELOS_LLVM_LIBRARIES}
+    )
 else()
     message(FATAL_ERROR
-        "[Telos] LLVM package did not provide a linkable Support component.")
+        "[Telos] LLVM/Clang package did not provide linkable components.")
 endif()
 
 # Build-tool executables are release outputs, not runtime engine binaries.

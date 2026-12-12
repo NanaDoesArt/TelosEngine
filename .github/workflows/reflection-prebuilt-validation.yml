@@ -3,6 +3,16 @@ name: Reflection Prebuilt Validation
 # HeaderTool source compilation and packaging live in reflection-header-tool.yml.
 
 on:
+  workflow_call:
+    inputs:
+      repository:
+        description: Repository containing the checked-in BuildTools distribution.
+        required: true
+        type: string
+      ref:
+        description: Branch or commit containing the distribution to validate.
+        required: true
+        type: string
   pull_request:
     paths:
       - "Engine/**"
@@ -44,6 +54,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -120,6 +133,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
 
       - name: Install engine build dependencies
         run: |

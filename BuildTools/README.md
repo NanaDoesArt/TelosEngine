@@ -18,14 +18,17 @@ BuildTools/
     *.dll
   Linux-x86_64/
     TelosReflectionHeaderTool
+    lib/*.so
     clang-resource/include/...
 ```
 
 The platform directory is selected from CMake's system name and processor.
 The Release executable and all files needed to run it are committed here.
-CI uploads matching build outputs as maintainer artifacts so they can be
-reviewed and committed when the HeaderTool implementation or its dependencies
-change. CI artifacts are a maintenance aid, not a runtime download step.
+When HeaderTool source or packaging changes in a same-repository pull request,
+CI builds and tests both platform distributions, commits the resulting files
+to that pull request's branch, and runs prebuilt engine validation against the newly committed
+checked-in tools. CI artifacts are only the handoff between platform build jobs and the
+commit job; they are not a runtime download step.
 
 CMake uses the checked-in executable by default. In this mode it does not
 include `HeaderTool/Target.cmake`, generate the HeaderTool project
@@ -44,7 +47,9 @@ This opt-in is OFF by default. When enabled, CMake includes the HeaderTool
 project descriptor and configures its source tree. A source build requires the
 LLVM/Clang development package. It writes the
 Release executable and its runtime files into the corresponding platform
-directory. Commit those outputs to the repository after validating them.
+directory. When building manually, commit those outputs to the repository
+after validating them. The pull-request CI workflow performs this update
+automatically for source-built distributions.
 
 The executable's Clang builtin headers are copied into
 `clang-resource/include` beside the binary. Windows runtime DLLs are copied
