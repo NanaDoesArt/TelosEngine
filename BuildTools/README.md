@@ -27,17 +27,22 @@ CI uploads matching build outputs as maintainer artifacts so they can be
 reviewed and committed when the HeaderTool implementation or its dependencies
 change. CI artifacts are a maintenance aid, not a runtime download step.
 
-CMake uses the checked-in executable by default. If the expected platform
-binary is missing, configuration fails with a distribution error rather than
-silently trying to install or build LLVM/Clang.
+CMake uses the checked-in executable by default. In this mode it does not
+include `HeaderTool/Target.cmake`, generate the HeaderTool project
+`CMakeLists.txt`, or add the HeaderTool source directory to the build. If the
+expected platform binary is missing, configuration fails with a distribution
+error rather than silently trying to install or build LLVM/Clang.
 
-Engine maintainers can explicitly build HeaderTool from source with:
+Only engine maintainers should explicitly configure and build HeaderTool from
+source:
 
 ```sh
 cmake -S . -B Build/CMake -DTELOS_PREBUILD_FROM_SOURCE=ON
 ```
 
-A source build requires the LLVM/Clang development package. It writes the
+This opt-in is OFF by default. When enabled, CMake includes the HeaderTool
+project descriptor and configures its source tree. A source build requires the
+LLVM/Clang development package. It writes the
 Release executable and its runtime files into the corresponding platform
 directory. Commit those outputs to the repository after validating them.
 
