@@ -105,8 +105,13 @@ file(MAKE_DIRECTORY "${MODULE_GENERATED_DIR}")
 # Reflection output depends on the active compile definitions and include
 # directories. Multi-config generators must not share generated state between
 # Debug, Release, and other configurations.
+# Keep each configuration's generated translation unit unique, but place it directly
+# in the module binary directory. Visual Studio object-library references must
+# resolve to the same object path that MSBuild assigns to this source; nesting the
+# source under Generated/<CONFIG> causes the VS generator to emit a flattened
+# TARGET_OBJECTS reference that does not match its nested ObjectFileName.
 set(MODULE_REFLECTION_DIR "${MODULE_GENERATED_DIR}/$<CONFIG>")
-set(MODULE_REFLECTION_CPP "${MODULE_REFLECTION_DIR}/ModuleReflection.cpp")
+set(MODULE_REFLECTION_CPP "${CMAKE_CURRENT_BINARY_DIR}/ModuleReflection-$<CONFIG>.cpp")
 set(MODULE_REFLECTION_SCRIPT "${MODULE_REFLECTION_CPP}.cmake-$<CONFIG>")
 set_source_files_properties("${MODULE_REFLECTION_CPP}" PROPERTIES GENERATED TRUE)
 
