@@ -46,7 +46,7 @@ jobs:
   windows-msvc-clang-tool:
     needs: changes
     if: needs.changes.outputs.windows == 'true' || github.event_name == 'workflow_dispatch'
-    name: Validate reflection prebuild and generated sources with MSVC
+    name: Build and package HeaderTool with MSVC
     runs-on: windows-2022
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -125,7 +125,7 @@ jobs:
   linux-clang-tool:
     needs: changes
     if: needs.changes.outputs.linux == 'true' || github.event_name == 'workflow_dispatch'
-    name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
+    name: Build and package HeaderTool with Clang
     runs-on: ubuntu-24.04
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -148,7 +148,7 @@ jobs:
             .cache/llvm.sh
           key: ubuntu-24.04-llvm-19-package-downloads-v1
 
-      - name: Install LLVM and Clang development packages
+      - name: Install HeaderTool build dependencies
         run: |
           # The runner image includes an unrelated Microsoft apt source that can
           # intermittently return 403 and abort apt-get update.
@@ -160,10 +160,8 @@ jobs:
           fi
           chmod +x .cache/llvm.sh
           sudo ./.cache/llvm.sh 19
-          sudo apt-get install --yes cmake ninja-build patchelf zip llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 \
-          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
-          libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-egl-backend-dev \
-          libdecor-0-dev libasound2-dev
+          sudo apt-get install --yes cmake ninja-build patchelf zip \
+            llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19
 
       - name: Verify required Clang AST headers
         run: |
