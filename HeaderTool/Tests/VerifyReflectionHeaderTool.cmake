@@ -608,6 +608,7 @@ file(WRITE "${ACTIVE_ALIAS_DIRECTORY}/ActiveAliases.h" [=[
 #pragma once
 #include "ReflectionAnnotations.h"
 #define TELOS_TEST_NOT_REFLECTION()
+#define GENERATED()
 #if 0
 #define TELOS_TEST_INACTIVE_ALIAS() RSTRUCT()
 #endif

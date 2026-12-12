@@ -137,7 +137,7 @@ jobs:
       - name: Configure workspace using staged prebuilt tool
         run: |
           configure_output="$(cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1)"
-          printf '%s\\n' "$configure_output"
+          printf '%s\n' "$configure_output"
           echo "$configure_output" | grep -q "Using prebuilt TelosReflectionHeaderTool"
 
       - name: Build game with prebuilt tool
@@ -147,11 +147,11 @@ jobs:
         run: |
           depfile="$(grep -rl "SmartPointer.h" build/prebuilt --include="*.d" | head -n 1)"
           test -n "$depfile"
-          before="$(find build/prebuilt -name '*.stamp' -printf '%T@ %p\\n' | sort)"
+          before="$(find build/prebuilt -name '*.stamp' -printf '%T@ %p\n' | sort)"
           sleep 2
           touch Engine/Source/Core/Public/Templates/SmartPointer.h
           cmake --build build/prebuilt --target Project_Game --parallel 2
-          after="$(find build/prebuilt -name '*.stamp' -printf '%T@ %p\\n' | sort)"
+          after="$(find build/prebuilt -name '*.stamp' -printf '%T@ %p\n' | sort)"
           test "$before" != "$after"
 
       - name: Configure Debug workspace with prebuilt tool
