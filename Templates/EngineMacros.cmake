@@ -164,7 +164,7 @@ function(telos_generate_reflection_sources)
             # later in the build, so do not require them to exist at configure time.
             set(EvaluatedInclude "$<TARGET_GENEX_EVAL:${ModuleTarget},${IncludeDir}>")
             list(APPEND Arguments
-                "$<$<BOOL:${EvaluatedInclude}>:--include-dir=${EvaluatedInclude}>")
+                "$<$<NOT:$<STREQUAL:${EvaluatedInclude},>>:--include-dir=${EvaluatedInclude}>")
         endforeach()
         # These are the host compiler's implicit system headers (including the
         # C++ standard library). Pass them as system paths, not -I paths: putting
@@ -177,7 +177,7 @@ function(telos_generate_reflection_sources)
             set(EvaluatedDefinition
                 "$<TARGET_GENEX_EVAL:${ModuleTarget},${Definition}>")
             list(APPEND Arguments
-                "$<$<BOOL:${EvaluatedDefinition}>:--define=${EvaluatedDefinition}>")
+                "$<$<NOT:$<STREQUAL:${EvaluatedDefinition},>>:--define=${EvaluatedDefinition}>")
         endforeach()
 
         # A stamp is the primary output so a successful no-content-change pass
