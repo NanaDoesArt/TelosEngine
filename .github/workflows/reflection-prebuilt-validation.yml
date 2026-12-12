@@ -85,7 +85,7 @@ jobs:
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Test AST discovery
-        run: ctest --test-dir build/prebuilt-validation --output-on-failure
+        run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
@@ -167,7 +167,7 @@ jobs:
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Test AST discovery
-        run: ctest --test-dir build/prebuilt-validation --output-on-failure
+        run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Verify checked-in HeaderTool and runtime dependencies
         shell: bash
