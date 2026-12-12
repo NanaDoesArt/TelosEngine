@@ -60,8 +60,11 @@ jobs:
           fi
           git fetch --no-tags origin "$BASE_SHA"
           changed_files="$(git diff --name-only "$BASE_SHA"...HEAD)"
-          if grep -Eq '^(Engine/|Templates/|Projects/|Game/)|(^|/)(CMakeLists\.txt|Build\.cmake|Target\.cmake)
-
+          if printf '%s\n' "$changed_files" | grep -Eq '^(Engine/|Templates/|Projects/|Game/)|(^|/)(CMakeLists\.txt|Build\.cmake|Target\.cmake)$'; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Compile game project and generated reflection sources
         if: steps.integration.outputs.required == 'true'
         run: cmake --build build/telos --config Release --target Game --parallel 2
@@ -273,8 +276,11 @@ jobs:
           fi
           git fetch --no-tags origin "$BASE_SHA"
           changed_files="$(git diff --name-only "$BASE_SHA"...HEAD)"
-          if grep -Eq '^(Engine/|Templates/|Projects/|Game/)|(^|/)(CMakeLists\.txt|Build\.cmake|Target\.cmake)
-
+          if printf '%s\n' "$changed_files" | grep -Eq '^(Engine/|Templates/|Projects/|Game/)|(^|/)(CMakeLists\.txt|Build\.cmake|Target\.cmake)$'; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Compile game project and generated reflection sources
         if: steps.integration.outputs.required == 'true'
         run: cmake --build build/telos --target Game --parallel 2
