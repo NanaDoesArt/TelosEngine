@@ -17,7 +17,7 @@ function(telos_prebuild_tool OUT_COMMAND OUT_DEPENDENCIES)
         message(FATAL_ERROR
             "[Telos] No pre-build tool is available. Mark a project with "
             "PREBUILD_STEP ON in its Target.cmake, or provide the prebuilt "
-            "executable named by PreBuild.cmake.")
+            "executable named by the selected project's Target.cmake.")
     endif()
 endfunction()
 
@@ -261,9 +261,8 @@ endfunction()
 function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
 
-    # The optional workspace descriptor names the pre-build project and where a
-    # prebuilt copy of its executable may live. Without a descriptor the single
-    # project that declares PREBUILD_STEP is selected.
+    # A project opts into the host-tool stage through its own Target.cmake.
+    # With one host tool, no separate workspace-level project selector is needed.
     set(TELOS_PREBUILD_PROJECT "")
     set(TELOS_PREBUILD_EXECUTABLE "")
     set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
@@ -271,12 +270,6 @@ function(telos_orchestrate_workspace)
         "Enable engine-developer tooling and build host tools from source (requires LLVM/Clang development files)" OFF)
     # Developer mode is an access-level switch: it allows projects marked
     # DEVELOPER_ONLY in their Target.cmake to participate in this workspace.
-    if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
-        include("${CMAKE_SOURCE_DIR}/PreBuild.cmake")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-            "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
-    endif()
-
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
     set(DISCOVERED_PROJECTS "")
     set(PREBUILD_PROJECTS "")

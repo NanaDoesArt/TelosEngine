@@ -14,8 +14,8 @@ set(PREBUILD_STEP ON)
 set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 ```
 
-The workspace descriptor `PreBuild.cmake` selects the project and looks for a
-prebuilt executable in `BuildTools/`:
+The workspace discovers the host-tool project from its `Target.cmake` descriptor
+and looks for its checked-in executable in `BuildTools/`:
 
 ```
 BuildTools/<system>-<processor>/TelosReflectionHeaderTool[.exe]
@@ -26,8 +26,9 @@ The `DEVELOPER_ONLY ON` project property prevents the HeaderTool source
 project from being added to ordinary engine configurations. Those builds use
 the checked-in executable. Engine developers lift that restriction in the
 normal workspace with `-DTELOS_ENGINE_DEVELOPER=ON`; the ordinary
-`TelosReflectionHeaderTool` target is then available. The project remains a
-pre-build tool and is not packaged as a runtime project.
+`TelosReflectionHeaderTool` target is then available. Its modules are discovered and configured through the same `Source/*/Build.cmake`
+path as every other project. The host executable is built from the module's
+`Private/Main.cpp`; the project is not packaged as a runtime project.
 
 ## Source build dependency
 
