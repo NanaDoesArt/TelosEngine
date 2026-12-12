@@ -102,7 +102,11 @@ set(MODULE_REFLECTION_HEADERS ${HEADER_FILES} ${PRIVATE_HEADER_FILES})
 list(REMOVE_DUPLICATES MODULE_REFLECTION_HEADERS)
 set(MODULE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated")
 file(MAKE_DIRECTORY "${MODULE_GENERATED_DIR}")
-set(MODULE_REFLECTION_CPP "${MODULE_GENERATED_DIR}/ModuleReflection.cpp")
+# Reflection output depends on the active compile definitions and include
+# directories. Multi-config generators must not share generated state between
+# Debug, Release, and other configurations.
+set(MODULE_REFLECTION_DIR "${MODULE_GENERATED_DIR}/$<CONFIG>")
+set(MODULE_REFLECTION_CPP "${MODULE_REFLECTION_DIR}/ModuleReflection.cpp")
 set(MODULE_REFLECTION_SCRIPT "${MODULE_REFLECTION_CPP}.cmake-$<CONFIG>")
 set_source_files_properties("${MODULE_REFLECTION_CPP}" PROPERTIES GENERATED TRUE)
 
@@ -156,6 +160,7 @@ target_include_directories(${API_TARGET} INTERFACE
         "${PUBLIC_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}/Public"
         "${MODULE_GENERATED_DIR}"
+        "${MODULE_REFLECTION_DIR}"
 )
 target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 
@@ -184,6 +189,7 @@ target_include_directories(${UNIQUE_TARGET_NAME}
         PRIVATE
             "${PRIVATE_DIR}"
             "${MODULE_GENERATED_DIR}"
+            "${MODULE_REFLECTION_DIR}"
 )
 # Propagate this module's own public API to consumers without making them link it.
 target_link_libraries(${UNIQUE_TARGET_NAME} PUBLIC ${API_TARGET})
@@ -252,7 +258,7 @@ set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_API_TARGET" "${API_TARGET}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_NAME" "${MODULE_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_ID_HEX" "${MODULE_ID_HEX}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_PATH_NAME" "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
-set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_GENERATED_DIR" "${MODULE_GENERATED_DIR}")
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_GENERATED_DIR" "${MODULE_REFLECTION_DIR}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_HEADERS" "${MODULE_REFLECTION_HEADERS}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SOURCE" "${MODULE_REFLECTION_CPP}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SCRIPT" "${MODULE_REFLECTION_SCRIPT}")

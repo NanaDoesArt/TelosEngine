@@ -51,6 +51,9 @@ jobs:
       - name: Compile game project and generated reflection sources
         run: cmake --build build/telos --config Release --target Project_Game --parallel 2
 
+      - name: Build Debug configuration independently
+        run: cmake --build build/telos --config Debug --target Project_Game --parallel 2
+
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
 
