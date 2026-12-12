@@ -219,6 +219,7 @@ function(telos_generate_reflection_sources)
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
         add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
+        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Module Reflection")
         add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
     endforeach()
 
@@ -226,6 +227,7 @@ function(telos_generate_reflection_sources)
     # This is an aggregate target only: it has no commands of its own, and its
     # per-module dependencies remain output/stamp based and incremental.
     add_custom_target(TelosReflectionPrebuild)
+    set_target_properties(TelosReflectionPrebuild PROPERTIES FOLDER "BuildTools")
     foreach(ModuleTarget IN LISTS Modules)
         get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
         if(ReflectionTarget)
@@ -369,15 +371,20 @@ function(telos_orchestrate_workspace)
             endif()
         endforeach()
 
-        if(NOT TELOS_PREBUILD_FROM_SOURCE AND PREBUILT_EXECUTABLE)
+        if(TELOS_PREBUILD_FROM_SOURCE)
+            set(PREBUILD_FROM_SOURCE ON)
+            message(STATUS
+                "[Telos] Building pre-build project '${TELOS_PREBUILD_PROJECT}' from source (maintainer opt-in).")
+        elseif(PREBUILT_EXECUTABLE)
             set_property(GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_PATH
                 "${PREBUILT_EXECUTABLE}")
             message(STATUS
-                "[Telos] Using prebuilt ${TELOS_PREBUILD_EXECUTABLE}: ${PREBUILT_EXECUTABLE}")
+                "[Telos] Using checked-in ${TELOS_PREBUILD_EXECUTABLE}: ${PREBUILT_EXECUTABLE}")
         else()
-            set(PREBUILD_FROM_SOURCE ON)
-            message(STATUS
-                "[Telos] Building pre-build project '${TELOS_PREBUILD_PROJECT}' from source.")
+            message(FATAL_ERROR
+                "[Telos] The checked-in HeaderTool is missing for ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}. "
+                "This is an engine distribution error. Engine users should not build HeaderTool or install LLVM. "
+                "Engine maintainers can opt into a source build with -DTELOS_PREBUILD_FROM_SOURCE=ON.")
         endif()
     elseif(TELOS_PREBUILD_FROM_SOURCE)
         message(FATAL_ERROR
