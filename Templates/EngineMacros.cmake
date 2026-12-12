@@ -269,22 +269,8 @@ function(telos_orchestrate_workspace)
     set(TELOS_PREBUILD_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
     option(TELOS_ENGINE_DEVELOPER
         "Enable engine-developer tooling and build host tools from source (requires LLVM/Clang development files)" OFF)
-    option(TELOS_PREBUILD_FROM_SOURCE
-        "ENGINE MAINTAINERS ONLY: configure and build the host pre-build tool from source (requires LLVM/Clang development files)" OFF)
-    option(TELOS_HEADER_TOOL_ONLY
-        "Configure only the source-built HeaderTool and its standalone tests" OFF)
-
-    # Engine-developer mode is the supported, discoverable entry point for
-    # maintainers. It opts into the source-built toolchain and exposes one
-    # aggregate target rather than requiring developers to know internal
-    # pre-build project target names.
-    if(TELOS_ENGINE_DEVELOPER)
-        set(TELOS_PREBUILD_FROM_SOURCE ON)
-        # This entry point configures the host-tool workspace only. Developers
-        # can configure the regular engine workspace separately for runtime
-        # compilation; this keeps tool setup independent of SDL/bgfx/etc.
-        set(TELOS_HEADER_TOOL_ONLY ON)
-    endif()
+    # Developer mode is an access-level switch: it allows projects marked
+    # DEVELOPER_ONLY in their Target.cmake to participate in this workspace.
     if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         include("${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -304,32 +290,21 @@ function(telos_orchestrate_workspace)
 
         list(APPEND DISCOVERED_PROJECTS "${ITEM}")
 
-        # The selected host tool is part of the source repository, but normal
-        # engine users consume its checked-in executable. Do not even include
-        # its Target.cmake descriptor or generate/configure its project unless
-        # a maintainer explicitly opts into a source build.
-        if(ITEM STREQUAL TELOS_PREBUILD_PROJECT AND NOT TELOS_PREBUILD_FROM_SOURCE)
-            if(NOT TELOS_PREBUILD_EXECUTABLE)
-                set(TELOS_PREBUILD_EXECUTABLE "${ITEM}")
-            endif()
-            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "UTILITY")
-            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "")
-            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "")
-            set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_PREBUILD" ON)
-            set_property(GLOBAL PROPERTY
-                "TELOS_PROJECT_${ITEM}_PREBUILD_EXECUTABLE" "${TELOS_PREBUILD_EXECUTABLE}")
-            list(APPEND PREBUILD_PROJECTS "${ITEM}")
-            message(STATUS
-                "[Telos] HeaderTool source project is excluded; a checked-in host executable is required.")
-            continue()
-        endif()
-
         set(TARGET_TYPE "LIBRARY")
         set(ENTRY_POINT_MODULE "")
         set(BAKED_IN_MODULES "")
         set(PREBUILD_STEP OFF)
         set(PREBUILD_EXECUTABLE "")
+        set(DEVELOPER_ONLY OFF)
         include("${ITEM_DIR}/Target.cmake")
+        if(DEVELOPER_ONLY AND NOT TELOS_ENGINE_DEVELOPER)
+            # Preserve project metadata needed to resolve a checked-in
+            # prebuilt executable, but do not generate or add its source tree.
+            set(TARGET_TYPE "UTILITY")
+            set(ENTRY_POINT_MODULE "")
+            set(BAKED_IN_MODULES "")
+        endif()
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_DEVELOPER_ONLY" "${DEVELOPER_ONLY}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "${BAKED_IN_MODULES}")
@@ -341,6 +316,12 @@ function(telos_orchestrate_workspace)
             list(APPEND PREBUILD_PROJECTS "${ITEM}")
             set_property(GLOBAL PROPERTY
                 "TELOS_PROJECT_${ITEM}_PREBUILD_EXECUTABLE" "${PREBUILD_EXECUTABLE}")
+        endif()
+
+        # Developer-only source projects are not part of an ordinary build.
+        # Their descriptors are still read so a prebuilt replacement can be used.
+        if(DEVELOPER_ONLY AND NOT TELOS_ENGINE_DEVELOPER)
+            continue()
         endif()
 
         # Generate project build files. A pre-build project has no runtime
@@ -407,10 +388,10 @@ function(telos_orchestrate_workspace)
             endif()
         endforeach()
 
-        if(TELOS_PREBUILD_FROM_SOURCE)
+        if(TELOS_ENGINE_DEVELOPER)
             set(PREBUILD_FROM_SOURCE ON)
             message(STATUS
-                "[Telos] Building pre-build project '${TELOS_PREBUILD_PROJECT}' from source (maintainer opt-in).")
+                "[Telos] Building developer-only pre-build project '${TELOS_PREBUILD_PROJECT}' from source.")
         elseif(PREBUILT_EXECUTABLE)
             set_property(GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_PATH
                 "${PREBUILT_EXECUTABLE}")
@@ -418,14 +399,9 @@ function(telos_orchestrate_workspace)
                 "[Telos] Using checked-in ${TELOS_PREBUILD_EXECUTABLE}: ${PREBUILT_EXECUTABLE}")
         else()
             message(FATAL_ERROR
-                "[Telos] The checked-in HeaderTool is missing for ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}. "
-                "This is an engine distribution error. Engine users should not build HeaderTool or install LLVM. "
-                "Engine maintainers can opt into a source build with -DTELOS_PREBUILD_FROM_SOURCE=ON.")
+                "[Telos] The checked-in pre-build executable is missing for ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}. "
+                "This is an engine distribution error. Enable TELOS_ENGINE_DEVELOPER only when building engine-internal source projects.")
         endif()
-    elseif(TELOS_PREBUILD_FROM_SOURCE)
-        message(FATAL_ERROR
-            "[Telos] TELOS_PREBUILD_FROM_SOURCE is ON but no project sets "
-            "PREBUILD_STEP in its Target.cmake.")
     endif()
 
     # 3. Configure the pre-build project first when building from source, then
@@ -435,37 +411,13 @@ function(telos_orchestrate_workspace)
         add_subdirectory("${TELOS_PREBUILD_PROJECT}")
     endif()
 
-    if(TELOS_ENGINE_DEVELOPER)
-        if(NOT TARGET TelosReflectionHeaderTool)
-            message(FATAL_ERROR
-                "[Telos] Engine-developer mode requires the HeaderTool source project "
-                "to define TelosReflectionHeaderTool.")
-        endif()
-        add_custom_target(TelosEngineDeveloper
-            COMMENT "[Telos] Building engine-developer host tools")
-        add_dependencies(TelosEngineDeveloper TelosReflectionHeaderTool)
-        set_target_properties(TelosEngineDeveloper PROPERTIES FOLDER "BuildTools")
-        message(STATUS
-            "[Telos] Engine-developer tooling enabled. Build it with --target TelosEngineDeveloper.")
-    endif()
-
-    # HeaderTool distribution builds are host-tool builds, not engine builds.
-    # Avoid configuring runtime projects and their third-party dependencies
-    # (SDL, RmlUi, etc.) when CI only needs to compile/package the host tool.
-    if(TELOS_HEADER_TOOL_ONLY)
-        if(NOT TELOS_PREBUILD_PROJECT)
-            message(FATAL_ERROR
-                "[Telos] TELOS_HEADER_TOOL_ONLY requires a configured pre-build project.")
-        endif()
-        message(STATUS
-            "[Telos] HeaderTool-only configuration: runtime projects and engine dependencies are excluded.")
-        return()
-    endif()
-
     set(RUNTIME_PROJECTS "")
     foreach(PROJ ${DISCOVERED_PROJECTS})
         get_property(IS_PREBUILD GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_PREBUILD")
-        if(NOT IS_PREBUILD)
+        get_property(IS_DEVELOPER_ONLY GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_DEVELOPER_ONLY")
+        if(IS_DEVELOPER_ONLY AND TELOS_ENGINE_DEVELOPER AND NOT IS_PREBUILD)
+            add_subdirectory("${PROJ}")
+        elseif(NOT IS_PREBUILD AND NOT IS_DEVELOPER_ONLY)
             list(APPEND RUNTIME_PROJECTS "${PROJ}")
         endif()
     endforeach()
