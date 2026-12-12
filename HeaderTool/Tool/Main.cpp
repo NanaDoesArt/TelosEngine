@@ -557,6 +557,15 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     std::vector<std::string> Interfaces;
 };
 
+struct FDiscoveredTypes
+{
+    std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
+};
+
 struct FReflectionParseState
 {
     std::vector<std::filesystem::path> Headers;
@@ -636,15 +645,6 @@ protected:
 
 private:
     FReflectionParseState& ParseState;
-};
-
-struct FDiscoveredTypes
-{
-    std::vector<std::string> Classes;
-    std::vector<std::string> Structs;
-    std::vector<std::string> Interfaces;
-    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
-    std::vector<FReflectedMemberDefinition> Members;
 };
 
 bool HasReflectionDeclarations(const std::filesystem::path& Header)
