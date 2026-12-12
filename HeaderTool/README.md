@@ -24,7 +24,9 @@ BuildTools/<system>-<processor>/clang-resource/include/...
 Normal engine builds use the checked-in executable. Engine developers opt in
 to source-built tooling with `-DTELOS_ENGINE_DEVELOPER=ON`, then build the
 aggregate `TelosEngineDeveloper` target. This enables the HeaderTool source
-project while retaining the full runtime workspace. The lower-level
+project in an isolated host-tools configuration. This keeps developer-tool setup
+independent of runtime dependencies; configure the regular engine workspace
+separately when building the engine itself. The lower-level
 `TELOS_PREBUILD_FROM_SOURCE` option remains available for isolated
 maintainer/CI workflows.
 
