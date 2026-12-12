@@ -40,6 +40,9 @@ jobs:
       windows: ${{ steps.filter.outputs.windows }}
       linux: ${{ steps.filter.outputs.linux }}
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Detect affected platform
         id: filter
         uses: dorny/paths-filter@v3
@@ -47,6 +50,9 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
+              - 'Templates/**'
+              - 'CMakeLists.txt'
+              - 'BuildTools/README.md'
               - '.github/workflows/reflection-header-tool.yml'
             linux:
               - 'HeaderTool/**'
