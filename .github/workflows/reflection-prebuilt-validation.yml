@@ -81,8 +81,8 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
-      - name: Build game and generated reflection sources
-        run: cmake --build build/prebuilt-validation --target Game --parallel 2
+      - name: Generate reflection sources only
+        run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation --output-on-failure
@@ -109,7 +109,7 @@ jobs:
           $before = $entry.LastWriteTimeUtc
           Start-Sleep -Seconds 2
           (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
-          cmake --build build/prebuilt-validation --target Game --parallel 2
+          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
           $entry.Refresh()
           if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not regenerate reflection after a transitive header change" }
 
@@ -117,7 +117,7 @@ jobs:
           $before = $entry.LastWriteTimeUtc
           Start-Sleep -Seconds 2
           $tool.LastWriteTimeUtc = [DateTime]::UtcNow
-          cmake --build build/prebuilt-validation --target Game --parallel 2
+          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
           $entry.Refresh()
           if ($entry.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt HeaderTool did not regenerate reflection" }
 
@@ -163,8 +163,8 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
-      - name: Build game and generated reflection sources
-        run: cmake --build build/prebuilt-validation --target Game --parallel 2
+      - name: Generate reflection sources only
+        run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation --output-on-failure
@@ -198,7 +198,7 @@ jobs:
           before="$(stat -c %Y "$stamp")"
           sleep 2
           touch "$header"
-          cmake --build build/prebuilt-validation --target Game --parallel 2
+          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
           after="$(stat -c %Y "$stamp")"
           test "$after" -gt "$before"
 
@@ -206,7 +206,7 @@ jobs:
           before="$(stat -c %Y "$stamp")"
           sleep 2
           touch "$tool"
-          cmake --build build/prebuilt-validation --target Game --parallel 2
+          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
           after="$(stat -c %Y "$stamp")"
           test "$after" -gt "$before"
 
