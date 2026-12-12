@@ -1,43 +1,84 @@
 # Reflection Header Tool
 
-`TelosReflectionHeaderTool` uses Clang's C++ frontend (LibTooling) to discover reflected declarations from the compiler's AST. It does not infer namespaces, class nesting, or declarations from source text.
+`TelosReflectionHeaderTool` uses Clang's C++ frontend (LibTooling) to discover
+reflected declarations from the compiler's AST. It does not infer namespaces,
+class nesting, or declarations from source text.
 
-## Pre-build stage
+## Host-tool project
 
-HeaderTool is a pre-build project. It declares this in `Target.cmake`:
+HeaderTool is a developer-only host-tool project. It declares its
+executable target in `Target.cmake`:
 
 ```cmake
-set(PREBUILD_STEP ON)
-set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
+set(DEVELOPER_ONLY ON)
+set(HOST_TOOL_TARGET "TelosReflectionHeaderTool")
 ```
 
-The workspace descriptor `PreBuild.cmake` selects the project and looks for a
-prebuilt executable in `BuildTools/`:
+The workspace discovers the host-tool project from its `Target.cmake` descriptor
+and looks for its checked-in executable in `BuildTools/`:
 
 ```
 BuildTools/<system>-<processor>/TelosReflectionHeaderTool[.exe]
 BuildTools/<system>-<processor>/clang-resource/include/...
 ```
 
-The HeaderTool source build writes its Release executable directly into
-`BuildTools/<system>-<processor>/`, alongside its Clang builtin headers. The
-workspace automatically uses that output on subsequent configurations. If the
-platform executable is absent, CMake builds HeaderTool from source; use
-`-DTELOS_PREBUILD_FROM_SOURCE=ON` to force that path even when an output exists.
+The `DEVELOPER_ONLY ON` project property prevents the HeaderTool source
+project from being added to ordinary engine configurations. Those builds use
+the checked-in executable. Engine developers lift that restriction in the
+normal workspace with `-DTELOS_ENGINE_DEVELOPER=ON`; the ordinary
+`TelosReflectionHeaderTool` target is then available. The host-tool source is
+discovered through the same `Source/*/Build.cmake` path as every other
+project. Its `Build.cmake` declares `MODULE_KIND HOST_TOOL` and builds the
+executable from `Private/Main.cpp`. Host-tool sources use the standard
+project/module discovery path but do not receive runtime-module boilerplate,
+enter the boot graph, or get packaged as runtime projects.
+
+The executable runs as a separate build process when CMake generates reflection
+sources. It has no engine application, `Launch`, `REngine`, or `RObject`
+dependency and never joins the runtime engine loop. Clang parses the source
+headers directly; the generated registration code is then compiled by the
+normal runtime module targets.
+
+For building or testing HeaderTool by itself, use the host-tools-only workspace
+mode. It discovers the normal project descriptor but stops before adding any
+runtime projects or configuring their third-party dependencies:
+
+```sh
+cmake -S . -B Build/HeaderTool \
+  -DTELOS_ENGINE_DEVELOPER=ON \
+  -DTELOS_HOST_TOOLS_ONLY=ON \
+  -DTELOS_LLVM_ROOT=/path/to/llvm
+cmake --build Build/HeaderTool --target TelosReflectionHeaderTool --config Release
+ctest --test-dir Build/HeaderTool -R "^ReflectionHeaderTool" --output-on-failure
+```
+
+This is the intended fast iteration path for HeaderTool changes. It does not
+configure or build Game, runtime engine modules, SDL, RmlUi, or bgfx.
 
 ## Source build dependency
 
-A source build requires an LLVM/Clang development package that exports
-`LLVMConfig.cmake` and `ClangConfig.cmake`, including the Clang LibTooling
-libraries. Configure CMake with the package prefix or explicit package
-directories when they are not in the default search path, for example:
+A source build requires LLVM 19.1.7 / Clang development files, including
+`LLVMConfig.cmake`, `ClangConfig.cmake`, Clang LibTooling libraries, a
+matching Clang executable, and the resource headers. Windows can download the
+pinned development archive automatically; Linux developers must install the
+matching LLVM/Clang development packages. The host-tools-only mode above needs only the LLVM/Clang development
+dependencies and the normal C++ build toolchain. A full workspace configure
+without `TELOS_HOST_TOOLS_ONLY` additionally configures runtime dependencies;
+see `BuildTools/README.md` for the full workspace package details.
+
+If LLVM is installed outside the standard package paths, configure with its
+installation prefix:
 
 ```sh
-cmake -S . -B Build/CMake -DCMAKE_PREFIX_PATH=/path/to/llvm -DTELOS_PREBUILD_FROM_SOURCE=ON
+cmake -S . -B Build/CMake \
+  -DTELOS_ENGINE_DEVELOPER=ON \
+  -DTELOS_LLVM_ROOT=/path/to/llvm
+cmake --build Build/CMake \
+  --target TelosReflectionHeaderTool --config Release
 ```
 
-This dependency is used only to build and run the header tool. Engine modules
-and packaged applications do not link against LLVM or Clang.
+LLVM and Clang are build dependencies of the host tool only. Engine modules
+and packaged applications do not link against them.
 
 The tool parses each reflected header with the module's include directories and
 preprocessor definitions collected from its CMake target dependency graph.
@@ -49,6 +90,5 @@ generated registration translation unit.
 ## Clang builtin headers
 
 A source build receives the matching Clang resource directory from CMake. A
-prebuilt tool locates it relative to its own executable (see
-`BuildTools/README.md`), so the distributed tool is self-contained.
-
+prebuilt tool locates it relative to its own executable, so the distributed
+tool is self-contained.

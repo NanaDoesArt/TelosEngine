@@ -1,5 +1,5 @@
 name: Reflection Header Tool
-# Validates HeaderTool project dependency wiring and the workspace prebuild.
+# Validates ordinary prebuilt use and developer-only HeaderTool source access.
 
 # Do not spend runner time finishing an obsolete commit after a newer update
 # to the same PR or branch has already queued another validation run.
@@ -14,12 +14,18 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
+      - "Templates/*.cmake"
+      - "CMakeLists.txt"
+      - "Tests/Resources/HeaderTool/**"
+      - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   push:
     branches:
       - master
     paths:
       - "HeaderTool/**"
+      - "Templates/EngineMacros.cmake"
+      - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
 
@@ -67,25 +73,22 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
-      # Cache only the LLVM SDK. The isolated HeaderTool configuration does
-      # not configure or compile the engine or its third-party dependencies.
+      # Cache the LLVM SDK used by the developer-only HeaderTool project.
       - name: Restore LLVM development package
         uses: actions/cache@v4
         with:
           path: build/telos/_deps
           key: windows-2022-llvm-clang-19.1.7-x64
 
-      - name: Configure HeaderTool-only build
+      - name: Configure isolated HeaderTool build
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DTELOS_PREBUILD_FROM_SOURCE=ON
-          -DTELOS_HEADER_TOOL_ONLY=ON
+          -DTELOS_ENGINE_DEVELOPER=ON
+          -DTELOS_HOST_TOOLS_ONLY=ON
 
-      # Source packaging builds the host tool only. Engine integration belongs
-      # to reflection-prebuilt-validation.yml, which consumes the distribution.
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target TelosReflectionHeaderTool --parallel
 
@@ -121,7 +124,7 @@ jobs:
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HEADER_TOOL_ONLY=ON
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HOST_TOOLS_ONLY=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build/prebuilt-tool-tests -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
@@ -163,6 +166,8 @@ jobs:
           fi
           chmod +x .cache/llvm.sh
           sudo ./.cache/llvm.sh 19
+          # This job configures only HeaderTool; no SDL/windowing/runtime
+          # dependencies are needed here.
           sudo apt-get install --yes cmake ninja-build patchelf zip \
             llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19
 
@@ -171,15 +176,15 @@ jobs:
           test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
           test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
-      - name: Configure HeaderTool-only build
+      - name: Configure isolated HeaderTool build
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DTELOS_PREBUILD_FROM_SOURCE=ON
-          -DTELOS_HEADER_TOOL_ONLY=ON
+          -DTELOS_ENGINE_DEVELOPER=ON
+          -DTELOS_HOST_TOOLS_ONLY=ON
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
@@ -289,7 +294,7 @@ jobs:
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HEADER_TOOL_ONLY=ON
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HOST_TOOLS_ONLY=ON
           ctest --test-dir build/prebuilt-tool-tests -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics

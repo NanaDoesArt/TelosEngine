@@ -23,33 +23,58 @@ BuildTools/
 ```
 
 The platform directory is selected from CMake's system name and processor.
-The Release executable and all files needed to run it are committed here.
+The Release executable and all files needed to run it are committed here. The
+engine invokes these executables only as build-time host processes; they are
+not runtime engine modules or application-loop participants.
 When HeaderTool source or packaging changes in a same-repository pull request,
 CI builds and tests both platform distributions, commits the resulting files
-to that pull request's branch, and runs prebuilt engine validation against the newly committed
-checked-in tools. CI artifacts are only the handoff between platform build jobs and the
-commit job; they are not a runtime download step.
+to that pull request's branch, and runs prebuilt engine validation against the
+newly committed tools. CI artifacts are only the handoff between platform
+build jobs and the commit job; they are not a runtime download step.
 
-CMake uses the checked-in executable by default. In this mode it does not
-include `HeaderTool/Target.cmake`, generate the HeaderTool project
-`CMakeLists.txt`, or add the HeaderTool source directory to the build. If the
-expected platform binary is missing, configuration fails with a distribution
-error rather than silently trying to install or build LLVM/Clang.
+CMake always reads each project's `Target.cmake` descriptor. The HeaderTool
+descriptor marks its source project `DEVELOPER_ONLY`; ordinary engine
+configurations do not generate or add that source project. They use the
+checked-in executable instead. If the expected platform binary is missing,
+configuration fails with a distribution error rather than silently trying to
+build LLVM/Clang-dependent tooling.
 
-Only engine maintainers should explicitly configure and build HeaderTool from
-source:
+## Engine developer tooling
+
+Engine developers and maintainers can lift this restriction with one
+workspace option:
 
 ```sh
-cmake -S . -B Build/CMake -DTELOS_PREBUILD_FROM_SOURCE=ON
+cmake -S . -B Build/CMake -DTELOS_ENGINE_DEVELOPER=ON
+cmake --build Build/CMake --target TelosReflectionHeaderTool --config Release
 ```
 
-This opt-in is OFF by default. When enabled, CMake includes the HeaderTool
-project descriptor and configures its source tree. A source build requires the
-LLVM/Clang development package. It writes the
-Release executable and its runtime files into the corresponding platform
-directory. When building manually, commit those outputs to the repository
-after validating them. The pull-request CI workflow performs this update
-automatically for source-built distributions.
+The option is OFF by default. When enabled, projects marked
+`DEVELOPER_ONLY ON` in their own `Target.cmake` are added to the normal
+workspace and expose their ordinary CMake targets. The HeaderTool is one such
+project. No special aggregate target or separate host-tools workspace is
+required. The regular engine projects remain part of the same configuration.
+
+Building HeaderTool from source requires LLVM 19.1.7 / Clang development
+files: LLVM and Clang CMake package files, Clang LibTooling libraries, a
+matching Clang executable, and its resource headers.
+
+- **Windows:** CMake automatically downloads and caches the pinned LLVM/Clang
+  development archive (approximately 1 GB) when it is not already installed.
+  This can be disabled with `-DTELOS_AUTO_DOWNLOAD_LLVM=OFF`; in that case,
+  provide `-DTELOS_LLVM_ROOT=<installation-prefix>`.
+- **Linux:** Install the matching development packages before configuring.
+  For Ubuntu 24.04 with LLVM 19, install `llvm-19-dev`, `libclang-19-dev`,
+  `libclang-cpp19-dev`, and `clang-19`. Because developer mode configures
+  the regular engine workspace too, also install the engine's normal Linux
+  desktop dependencies (X11/Wayland development headers and ALSA headers).
+  If LLVM is installed outside the standard package paths, set
+  `TELOS_LLVM_ROOT` to its installation prefix.
+
+The source build writes the Release executable and its runtime files into the
+corresponding platform directory. Validate and commit those outputs when
+building manually. The pull-request CI workflow updates the distributions
+automatically for source-built changes.
 
 The executable's Clang builtin headers are copied into
 `clang-resource/include` beside the binary. Windows runtime DLLs are copied

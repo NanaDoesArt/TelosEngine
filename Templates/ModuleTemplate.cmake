@@ -2,10 +2,9 @@
 # Copied into <Project>/Source/<Module>/CMakeLists.txt on every configure.
 # Never edit that copy: this file is the source of truth.
 #
-# <Module>.h is created once and belongs to the author.
-# Ordinary modules need no module class or entry-point source: CMake generates
-# the default entry point. A source file may still provide a custom entry point
-# with IMPLEMENT_MODULE(...) for engine-internal or specialized modules.
+# Runtime modules receive the standard public-header and module-entry-point
+# boilerplate. A source folder may instead declare MODULE_KIND HOST_TOOL in
+# Build.cmake and provide a host executable without entering the runtime graph.
 # ==============================================================================
 
 get_filename_component(MODULE_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
@@ -34,18 +33,9 @@ set_property(GLOBAL PROPERTY "TELOS_MODULE_ID_${MODULE_ID_HEX}" "${QUALIFIED_MOD
 set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 set(MODULE_CORE_H   "${PUBLIC_DIR}/${MODULE_NAME}.h")
+set(MODULE_KIND "RUNTIME_MODULE")
+set(MODULE_HOST_TOOL_TARGET "")
 
-file(MAKE_DIRECTORY "${PUBLIC_DIR}")
-file(MAKE_DIRECTORY "${PRIVATE_DIR}")
-
-if(NOT EXISTS "${MODULE_CORE_H}")
-    file(WRITE "${MODULE_CORE_H}"
-            "#pragma once\n\n"
-            "#include \"${MODULE_NAME}API.h\"\n\n"
-            "// Module-wide public header, and the module's precompiled header.\n"
-            "// Add module-wide includes here; put classes in their own headers.\n"
-    )
-endif()
 
 set(LOADING_PHASE "PostEngineInit")
 # Lifetime policy is an advanced opt-in. Ordinary modules default to Unloadable.
@@ -63,6 +53,41 @@ set(PRECOMPILE_HEADERS "")
 set(RUNTIME_ONLY_DEPENDENCY_MODULES "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
+
+# Source folders may describe either a runtime module or a host-side build
+# tool. Host tools use the same discovery/configuration convention, but do not
+# participate in the engine module graph or receive generated module boilerplate.
+if(MODULE_KIND STREQUAL "HOST_TOOL")
+    if(NOT MODULE_HOST_TOOL_TARGET OR NOT TARGET "${MODULE_HOST_TOOL_TARGET}")
+        message(FATAL_ERROR
+            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must set "
+            "MODULE_HOST_TOOL_TARGET to a target created by its Build.cmake.")
+    endif()
+    get_target_property(HOST_TOOL_TARGET_TYPE "${MODULE_HOST_TOOL_TARGET}" TYPE)
+    if(NOT HOST_TOOL_TARGET_TYPE STREQUAL "EXECUTABLE")
+        message(FATAL_ERROR
+            "[Telos] Host-tool target '${MODULE_HOST_TOOL_TARGET}' from "
+            "'${QUALIFIED_MODULE_NAME}' must be an executable.")
+    endif()
+    set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" OFF)
+    return()
+elseif(NOT MODULE_KIND STREQUAL "RUNTIME_MODULE")
+    message(FATAL_ERROR
+        "[Telos] Source '${QUALIFIED_MODULE_NAME}' has unsupported MODULE_KIND "
+        "'${MODULE_KIND}'. Use RUNTIME_MODULE or HOST_TOOL.")
+endif()
+
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" ON)
+
+file(MAKE_DIRECTORY "${PUBLIC_DIR}")
+file(MAKE_DIRECTORY "${PRIVATE_DIR}")
+if(NOT EXISTS "${MODULE_CORE_H}")
+    file(WRITE "${MODULE_CORE_H}"
+        "#pragma once\n\n"
+        "#include \"${MODULE_NAME}API.h\"\n\n"
+        "// Module-wide public header, and the module's precompiled header.\n"
+        "// Add module-wide includes here; put classes in their own headers.\n")
+endif()
 
 if(NOT MODULE_LIFETIME_POLICY MATCHES "^(Resident|Unloadable|Reloadable)$")
     message(FATAL_ERROR

@@ -1,6 +1,6 @@
 # Mandatory Project Target Descriptor
-# Host-side reflection tooling. This project is configured only when engine
-# maintainers explicitly enable TELOS_PREBUILD_FROM_SOURCE. Normal engine
-# builds use the checked-in platform executable and do not configure this source.
-set(PREBUILD_STEP ON)
-set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
+# Host-side reflection tooling is an engine-internal project. Its source target
+# is available only when TELOS_ENGINE_DEVELOPER is enabled. Ordinary engine
+# builds use the checked-in platform executable from BuildTools instead.
+set(DEVELOPER_ONLY ON)
+set(HOST_TOOL_TARGET "TelosReflectionHeaderTool")
