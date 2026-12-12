@@ -6,7 +6,8 @@ class nesting, or declarations from source text.
 
 ## Host-tool project
 
-HeaderTool is a developer-only host-tool project. It declares its executable target in `Target.cmake`:
+HeaderTool is a developer-only host-tool project. It declares its
+executable target in `Target.cmake`:
 
 ```cmake
 set(DEVELOPER_ONLY ON)
@@ -26,10 +27,17 @@ project from being added to ordinary engine configurations. Those builds use
 the checked-in executable. Engine developers lift that restriction in the
 normal workspace with `-DTELOS_ENGINE_DEVELOPER=ON`; the ordinary
 `TelosReflectionHeaderTool` target is then available. The host-tool source is
-discovered through the same `Source/*/Build.cmake` path as every other project. Its `Build.cmake` declares `MODULE_KIND HOST_TOOL`
-and builds the executable from `Private/Main.cpp`. Host-tool sources use the
-standard project/module discovery path but do not receive runtime-module
-boilerplate, enter the boot graph, or get packaged as runtime projects.
+discovered through the same `Source/*/Build.cmake` path as every other
+project. Its `Build.cmake` declares `MODULE_KIND HOST_TOOL` and builds the
+executable from `Private/Main.cpp`. Host-tool sources use the standard
+project/module discovery path but do not receive runtime-module boilerplate,
+enter the boot graph, or get packaged as runtime projects.
+
+The executable runs as a separate build process when CMake generates reflection
+sources. It has no engine application, `Launch`, `REngine`, or `RObject`
+dependency and never joins the runtime engine loop. Clang parses the source
+headers directly; the generated registration code is then compiled by the
+normal runtime module targets.
 
 ## Source build dependency
 

@@ -23,7 +23,9 @@ BuildTools/
 ```
 
 The platform directory is selected from CMake's system name and processor.
-The Release executable and all files needed to run it are committed here.
+The Release executable and all files needed to run it are committed here. The
+engine invokes these executables only as build-time host processes; they are
+not runtime engine modules or application-loop participants.
 When HeaderTool source or packaging changes in a same-repository pull request,
 CI builds and tests both platform distributions, commits the resulting files
 to that pull request's branch, and runs prebuilt engine validation against the
