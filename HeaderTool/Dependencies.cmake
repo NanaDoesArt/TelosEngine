@@ -67,30 +67,6 @@ endif()
 find_package(LLVM REQUIRED CONFIG)
 find_package(Clang REQUIRED CONFIG)
 
-# Ubuntu's Clang component archives export the monolithic LLVM shared target
-# transitively. The HeaderTool distribution links LLVM components statically
-# on Linux, so remove that shared target from every imported Clang component
-# while these imported targets are still in the directory where they were
-# created.
-if(UNIX AND NOT APPLE)
-    foreach(_telos_clang_target IN ITEMS
-            clangTooling clangFrontend clangAST clangBasic clangLex
-            clangParse clangDriver clangFormat clangToolingInclusions
-            clangSerialization clangSema clangAPINotes clangEdit
-            clangAnalysis clangASTMatchers clangSupport clangToolingCore
-            clangRewrite clangRewriteFrontend)
-        if(TARGET ${_telos_clang_target})
-            get_target_property(_telos_clang_links
-                ${_telos_clang_target} INTERFACE_LINK_LIBRARIES)
-            if(_telos_clang_links)
-                list(FILTER _telos_clang_links EXCLUDE REGEX "LLVM")
-                set_property(TARGET ${_telos_clang_target}
-                    PROPERTY INTERFACE_LINK_LIBRARIES "${_telos_clang_links}")
-            endif()
-        endif()
-    endforeach()
-endif()
-
 # LLVM 19.1.7's Windows binary package exports LLVMDebugInfoPDB with an
 # absolute path to the DIA SDK from the LLVM build machine (VS 2019 Professional).
 # That path is invalid on other Visual Studio editions/versions. Redirect the
