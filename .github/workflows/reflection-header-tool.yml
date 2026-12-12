@@ -11,28 +11,22 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
-      - "BuildTools/**"
       - "CMakeLists.txt"
-      - "Templates/**"
-      - "Engine/Source/RObject/Public/Object/Object.h"
-      - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
-      - "Engine/Source/RObject/Public/Object/Interface.h"
-      - "Engine/Source/Reflection/**"
-      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
+      - "**/CMakeLists.txt"
+      - "**/*.cmake"
+      - "**/Target.cmake"
+      - "**/Build.cmake"
       - ".github/workflows/reflection-header-tool.yml"
   push:
     branches:
       - master
     paths:
       - "HeaderTool/**"
-      - "BuildTools/**"
       - "CMakeLists.txt"
-      - "Templates/**"
-      - "Engine/Source/RObject/Public/Object/Object.h"
-      - "Engine/Source/RObject/Public/Object/ObjectRegistry.h"
-      - "Engine/Source/RObject/Public/Object/Interface.h"
-      - "Engine/Source/Reflection/**"
-      - "Engine/Source/Core/Public/Templates/SmartPointer.h"
+      - "**/CMakeLists.txt"
+      - "**/*.cmake"
+      - "**/Target.cmake"
+      - "**/Build.cmake"
       - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
 
@@ -54,17 +48,19 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
-              - 'Templates/**'
               - 'CMakeLists.txt'
-              - 'Engine/**'
-              - 'BuildTools/Windows-AMD64/**'
+              - '**/CMakeLists.txt'
+              - '**/*.cmake'
+              - '**/Target.cmake'
+              - '**/Build.cmake'
               - '.github/workflows/reflection-header-tool.yml'
             linux:
               - 'HeaderTool/**'
-              - 'Templates/**'
               - 'CMakeLists.txt'
-              - 'Engine/**'
-              - 'BuildTools/Linux-x86_64/**'
+              - '**/CMakeLists.txt'
+              - '**/*.cmake'
+              - '**/Target.cmake'
+              - '**/Build.cmake'
               - '.github/workflows/reflection-header-tool.yml'
 
   windows-msvc-clang-tool:
