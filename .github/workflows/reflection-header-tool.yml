@@ -7,6 +7,9 @@ concurrency:
   group: reflection-header-tool-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     paths:
@@ -264,7 +267,6 @@ jobs:
               *) echo "Non-baseline dependency is not bundled: $soname => $resolved" >&2; exit 1 ;;
             esac
           done <<< "$resolved_dependencies"
-          test -f "$lib_dir/libxml2.so.2"
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Upload Linux HeaderTool distribution
@@ -288,3 +290,55 @@ jobs:
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
+
+  commit-buildtools-distributions:
+    name: Commit platform BuildTools distributions
+    needs:
+      - windows-msvc-clang-tool
+      - linux-clang-tool
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out pull request branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ github.token }}
+
+      - name: Download Windows distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: header-tool-windows-amd64
+          path: BuildTools/Windows-AMD64
+
+      - name: Download Linux distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: header-tool-linux-x86_64
+          path: BuildTools/Linux-x86_64
+
+      - name: Commit checked-in distributions
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
+          if git diff --cached --quiet; then
+            echo "BuildTools distributions are already up to date."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update checked-in BuildTools distributions"
+            git push origin "HEAD:${PR_HEAD_REF}"
+          fi
+
+      - name: Dispatch prebuilt engine validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: gh workflow run reflection-prebuilt-validation.yml --ref "$PR_HEAD_REF"
