@@ -14,12 +14,16 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
+      - "Templates/EngineMacros.cmake"
+      - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   push:
     branches:
       - master
     paths:
       - "HeaderTool/**"
+      - "Templates/EngineMacros.cmake"
+      - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
 
@@ -88,6 +92,13 @@ jobs:
       # to reflection-prebuilt-validation.yml, which consumes the distribution.
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target TelosReflectionHeaderTool --parallel
+
+      - name: Verify engine-developer target
+        run: |
+          cmake -S . -B build/telos -DTELOS_ENGINE_DEVELOPER=ON -DTELOS_HEADER_TOOL_ONLY=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/telos --config Release --target TelosEngineDeveloper --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test HeaderTool reflection fixtures
         run: ctest --test-dir build/telos -C Release -R "^ReflectionHeaderTool" --output-on-failure
@@ -183,6 +194,11 @@ jobs:
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
+
+      - name: Verify engine-developer target
+        run: |
+          cmake -S . -B build/telos -DTELOS_ENGINE_DEVELOPER=ON -DTELOS_HEADER_TOOL_ONLY=OFF
+          cmake --build build/telos --target TelosEngineDeveloper --parallel
 
       - name: Test HeaderTool reflection fixtures
         run: ctest --test-dir build/telos -R "^ReflectionHeaderTool" --output-on-failure
