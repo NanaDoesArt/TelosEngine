@@ -1,17 +1,17 @@
 # This source folder contributes a host executable, not a runtime engine module.
 set(MODULE_KIND "HOST_TOOL")
-set(MODULE_HOST_TOOL_TARGET "TelosReflectionHeaderTool")
+set(MODULE_HOST_TOOL_TARGET "${PARENT_PROJECT_NAME}")
 
 # The project template discovers this Build.cmake like every other module;
 # the workspace invokes this executable during build-time reflection generation.
-add_executable(TelosReflectionHeaderTool EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
-target_compile_features(TelosReflectionHeaderTool PRIVATE cxx_std_20)
-target_include_directories(TelosReflectionHeaderTool SYSTEM PRIVATE
+add_executable(${PARENT_PROJECT_NAME} EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
+target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
+target_include_directories(HeaderTool SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS}
     ${CLANG_INCLUDE_DIRS}
 )
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
-target_compile_options(TelosReflectionHeaderTool PRIVATE ${LLVM_DEFINITIONS_LIST})
+target_compile_options(${PARENT_PROJECT_NAME} PRIVATE ${LLVM_DEFINITIONS_LIST})
 
 # On Linux, link Clang and LLVM component archives as one archive group.
 # The distro's imported Clang targets pull in the 129 MB monolithic
@@ -73,7 +73,7 @@ if(UNIX AND NOT APPLE)
     # Polly is an optional LLVM component and is not installed by the
     # distro's llvm-19-dev package used for the standalone HeaderTool.
     list(FILTER TELOS_LLVM_STATIC_LIBRARIES EXCLUDE REGEX "^-lPolly")
-    target_link_directories(TelosReflectionHeaderTool PRIVATE ${LLVM_LIBRARY_DIRS})
+    target_link_directories(${PARENT_PROJECT_NAME} PRIVATE ${LLVM_LIBRARY_DIRS})
 
     execute_process(
         COMMAND "${TELOS_LLVM_CONFIG}" --link-static --system-libs
@@ -87,8 +87,8 @@ if(UNIX AND NOT APPLE)
     separate_arguments(TELOS_LLVM_SYSTEM_LIBRARIES NATIVE_COMMAND
         "${_llvm_system_libraries}")
 
-    target_link_options(TelosReflectionHeaderTool PRIVATE "LINKER:--as-needed")
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+    target_link_options(${PARENT_PROJECT_NAME} PRIVATE "LINKER:--as-needed")
+    target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE
         "-Wl,--start-group"
         ${TELOS_CLANG_STATIC_LIBRARIES}
         ${TELOS_LLVM_STATIC_LIBRARIES}
@@ -96,10 +96,10 @@ if(UNIX AND NOT APPLE)
         ${TELOS_LLVM_SYSTEM_LIBRARIES}
     )
 elseif(TARGET clang-cpp)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE clang-cpp)
+    target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE clang-cpp)
 elseif(COMMAND llvm_map_components_to_libnames)
     llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
-    target_link_libraries(TelosReflectionHeaderTool PRIVATE
+    target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE
         clangTooling clangFrontend clangAST clangBasic clangLex
         ${TELOS_LLVM_LIBRARIES}
     )
@@ -114,7 +114,7 @@ endif()
 set(TELOS_BUILD_TOOLS_DIR
     "${CMAKE_SOURCE_DIR}/BuildTools/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
 file(MAKE_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}")
-set_target_properties(TelosReflectionHeaderTool PROPERTIES
+set_target_properties(${PARENT_PROJECT_NAME} PROPERTIES
     FOLDER "BuildTools"
     RUNTIME_OUTPUT_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}"
     LIBRARY_OUTPUT_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}"
@@ -129,7 +129,7 @@ foreach(CONFIGURATION DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     else()
         set(CONFIGURATION_OUTPUT_DIR "${TELOS_BUILD_TOOLS_DIR}/${CONFIGURATION}")
     endif()
-    set_target_properties(TelosReflectionHeaderTool PROPERTIES
+    set_target_properties(${PARENT_PROJECT_NAME} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION} "${CONFIGURATION_OUTPUT_DIR}"
         LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION} "${CONFIGURATION_OUTPUT_DIR}"
     )
@@ -137,20 +137,20 @@ endforeach()
 
 # Bundle Clang's builtin headers beside the executable so it remains usable
 # without depending on the original LLVM installation path.
-add_custom_command(TARGET TelosReflectionHeaderTool POST_BUILD
+add_custom_command(TARGET ${PARENT_PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:TelosReflectionHeaderTool>/clang-resource/include"
+        "$<TARGET_FILE_DIR:${PARENT_PROJECT_NAME}>/clang-resource/include"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${TELOS_CLANG_RESOURCE_DIR}/include"
-        "$<TARGET_FILE_DIR:TelosReflectionHeaderTool>/clang-resource/include"
+        "$<TARGET_FILE_DIR:${PARENT_PROJECT_NAME}>/clang-resource/include"
     VERBATIM
 )
 
 if(WIN32)
-    add_custom_command(TARGET TelosReflectionHeaderTool POST_BUILD
+    add_custom_command(TARGET ${PARENT_PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND}
-            "-DTELOS_RUNTIME_DLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:TelosReflectionHeaderTool>,|>"
-            "-DTELOS_RUNTIME_DLL_DEST=$<TARGET_FILE_DIR:TelosReflectionHeaderTool>"
+            "-DTELOS_RUNTIME_DLLS=$<JOIN:$<TARGET_RUNTIME_DLLS:${PARENT_PROJECT_NAME}>,|>"
+            "-DTELOS_RUNTIME_DLL_DEST=$<TARGET_FILE_DIR:${PARENT_PROJECT_NAME}>"
             -P "${PRIVATE_DIR}/CopyRuntimeDlls.cmake"
         VERBATIM
     )
