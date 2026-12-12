@@ -271,6 +271,8 @@ function(telos_orchestrate_workspace)
         "Enable engine-developer tooling and build host tools from source (requires LLVM/Clang development files)" OFF)
     option(TELOS_PREBUILD_FROM_SOURCE
         "ENGINE MAINTAINERS ONLY: configure and build the host pre-build tool from source (requires LLVM/Clang development files)" OFF)
+    option(TELOS_HEADER_TOOL_ONLY
+        "Configure only the source-built HeaderTool and its standalone tests" OFF)
 
     # Engine-developer mode is the supported, discoverable entry point for
     # maintainers. It opts into the source-built toolchain and exposes one
@@ -278,11 +280,10 @@ function(telos_orchestrate_workspace)
     # pre-build project target names.
     if(TELOS_ENGINE_DEVELOPER)
         set(TELOS_PREBUILD_FROM_SOURCE ON)
-        if(TELOS_HEADER_TOOL_ONLY)
-            message(FATAL_ERROR
-                "[Telos] TELOS_ENGINE_DEVELOPER cannot be combined with TELOS_HEADER_TOOL_ONLY. "
-                "Developer mode configures the complete engine workspace.")
-        endif()
+        # This entry point configures the host-tool workspace only. Developers
+        # can configure the regular engine workspace separately for runtime
+        # compilation; this keeps tool setup independent of SDL/bgfx/etc.
+        set(TELOS_HEADER_TOOL_ONLY ON)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/PreBuild.cmake")
         include("${CMAKE_SOURCE_DIR}/PreBuild.cmake")
@@ -451,8 +452,6 @@ function(telos_orchestrate_workspace)
     # HeaderTool distribution builds are host-tool builds, not engine builds.
     # Avoid configuring runtime projects and their third-party dependencies
     # (SDL, RmlUi, etc.) when CI only needs to compile/package the host tool.
-    option(TELOS_HEADER_TOOL_ONLY
-        "Configure only the source-built HeaderTool and its standalone tests" OFF)
     if(TELOS_HEADER_TOOL_ONLY)
         if(NOT TELOS_PREBUILD_PROJECT)
             message(FATAL_ERROR
