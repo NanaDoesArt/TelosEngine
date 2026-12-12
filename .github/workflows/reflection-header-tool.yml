@@ -64,61 +64,22 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
-      # Reuse the CMake/LLVM build tree across source revisions. The CMake
-      # fingerprint is the restore prefix; the full workspace fingerprint gives
-      # each content revision an immutable cache entry.
-      - name: Restore CMake and LLVM build state
-        id: cmake-cache
-        uses: actions/cache/restore@v4
+      # Cache only the LLVM SDK. The isolated HeaderTool configuration does
+      # not configure or compile the engine or its third-party dependencies.
+      - name: Restore LLVM development package
+        uses: actions/cache@v4
         with:
-          path: build/telos
-          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}-${{ hashFiles('**/*', '.github/**') }}
-          restore-keys: |
-            ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          path: build/telos/_deps
+          key: windows-2022-llvm-clang-19.1.7-x64
 
-      # Fresh GitHub checkouts assign new timestamps to every file. Normalize
-      # them, then reapply current timestamps only to files whose contents differ
-      # from the source manifest stored with the previous build tree. This keeps
-      # Ninja incremental across runners without hiding real source changes.
-      - name: Restore stable Ninja input timestamps
-        shell: pwsh
-        run: |
-          $baseline = [DateTime]::SpecifyKind([DateTime]::Parse("2000-01-01T00:00:00"), [DateTimeKind]::Utc)
-          $manifestPath = Join-Path $PWD "build/telos/.telos-ci-source-manifest.json"
-          $previous = @{}
-          if (Test-Path -LiteralPath $manifestPath) {
-            $manifestText = Get-Content -LiteralPath $manifestPath -Raw
-            if (-not [string]::IsNullOrWhiteSpace($manifestText)) {
-              $previous = ConvertFrom-Json -InputObject $manifestText -AsHashtable
-            }
-          }
-
-          $current = [ordered]@{}
-          foreach ($file in (git ls-files)) {
-            $fullPath = Join-Path $PWD $file
-            if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
-
-            [System.IO.File]::SetLastWriteTimeUtc($fullPath, $baseline)
-            $hash = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash
-            $current[$file] = $hash
-            if (-not $previous.ContainsKey($file) -or $previous[$file] -ne $hash) {
-              [System.IO.File]::SetLastWriteTimeUtc($fullPath, [DateTime]::UtcNow)
-              Write-Host "Changed build input: $file"
-            }
-          }
-
-          $current | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-
-      # A restored tree with the same CMake fingerprint already has valid Ninja
-      # files and LLVM packages, including when restored through a source revision.
-      - name: Configure
-        if: steps.cmake-cache.outputs.cache-matched-key == ''
+      - name: Configure HeaderTool-only build
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
+          -DTELOS_HEADER_TOOL_ONLY=ON
 
       # Source packaging builds the host tool only. Engine integration belongs
       # to reflection-prebuilt-validation.yml, which consumes the distribution.
@@ -132,15 +93,9 @@ jobs:
         if: always()
         run: sccache --show-stats
 
-      - name: Remove non-distribution Windows build output
+      - name: Verify Windows HeaderTool distribution
         shell: pwsh
         run: |
-          # The Debug configuration is built for CI validation, but only the
-          # Release executable and its matching resource headers are shipped.
-          $debugOutput = "BuildTools/Windows-AMD64/DEBUG"
-          if (Test-Path $debugOutput) {
-            Remove-Item $debugOutput -Recurse -Force
-          }
           if (-not (Test-Path "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe")) {
             throw "Release HeaderTool executable is missing"
           }
@@ -166,15 +121,6 @@ jobs:
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build/prebuilt -C Release -R "^ReflectionHeaderTool" --output-on-failure
-
-      # Cache entries are immutable. Save this content revision only after all
-      # validation succeeds, so the next identical checkout is fully incremental.
-      - name: Save CMake and LLVM build state
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: build/telos
-          key: ${{ runner.os }}-ninja-msvc-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}-${{ hashFiles('**/*', '.github/**') }}
 
   linux-clang-tool:
     needs: changes
@@ -224,17 +170,7 @@ jobs:
           test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
           test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
-      # The cache key fingerprints all CMake configure inputs. A hit reuses
-      # CMakeCache.txt and generated Ninja files without running configure again.
-      - name: Restore CMake build state
-        id: cmake-cache
-        uses: actions/cache@v4
-        with:
-          path: build/telos
-          key: ${{ runner.os }}-ninja-cmake-llvm19-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
-
-      - name: Configure
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
+      - name: Configure HeaderTool-only build
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -242,6 +178,7 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
+          -DTELOS_HEADER_TOOL_ONLY=ON
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
