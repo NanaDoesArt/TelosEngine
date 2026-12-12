@@ -35,22 +35,54 @@ else()
     )
 endif()
 
-# Do not pull in the 129 MB monolithic libLLVM shared object on Linux.
-# Link LLVM Support from its static component archive instead. The Clang
-# component archives above then resolve their LLVM references without shipping
-# a monolithic shared runtime in the checked-in BuildTools distribution.
+# Do not ship the 129 MB monolithic libLLVM shared object. Link the
+# required LLVM components from their static archives instead.
 if(UNIX AND NOT APPLE)
-    find_file(TELOS_LLVM_SUPPORT_STATIC_LIBRARY
-        NAMES libLLVMSupport.a
-        PATHS ${LLVM_LIBRARY_DIRS}
-        NO_DEFAULT_PATH
+    # Clang's imported component targets append the monolithic LLVM target as
+    # a transitive dependency. The actual Clang libraries are static archives,
+    # so remove that shared target and provide LLVM's static components below.
+    foreach(_clang_target IN ITEMS
+            clangTooling clangFrontend clangAST clangBasic clangLex)
+        if(TARGET ${_clang_target})
+            get_target_property(_clang_links ${_clang_target} INTERFACE_LINK_LIBRARIES)
+            if(_clang_links)
+                list(FILTER _clang_links EXCLUDE REGEX "(^|::)LLVM$")
+                set_property(TARGET ${_clang_target}
+                    PROPERTY INTERFACE_LINK_LIBRARIES "${_clang_links}")
+            endif()
+        endif()
+    endforeach()
+
+    set(_TELOS_LLVM_LINK_LLVM_DYLIB "${LLVM_LINK_LLVM_DYLIB}")
+    set(LLVM_LINK_LLVM_DYLIB OFF)
+    llvm_map_components_to_libnames(TELOS_LLVM_STATIC_LIBRARIES all)
+    set(LLVM_LINK_LLVM_DYLIB "${_TELOS_LLVM_LINK_LLVM_DYLIB}")
+
+    # LLVM's static archives expose their platform dependencies through
+    # llvm-config. Keep these explicit rather than relying on the shared dylib.
+    find_program(TELOS_LLVM_CONFIG
+        NAMES llvm-config-19 llvm-config
+        HINTS "${LLVM_TOOLS_BINARY_DIR}"
+        REQUIRED
     )
-    if(NOT TELOS_LLVM_SUPPORT_STATIC_LIBRARY)
-        message(FATAL_ERROR
-            "[Telos] The static LLVMSupport archive was not found in ${LLVM_LIBRARY_DIRS}.")
+    execute_process(
+        COMMAND "${TELOS_LLVM_CONFIG}" --link-static --system-libs
+        RESULT_VARIABLE _llvm_config_result
+        OUTPUT_VARIABLE _llvm_system_libraries
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT _llvm_config_result EQUAL 0)
+        message(FATAL_ERROR "[Telos] llvm-config failed to report static system libraries.")
     endif()
+    separate_arguments(TELOS_LLVM_SYSTEM_LIBRARIES NATIVE_COMMAND
+        "${_llvm_system_libraries}")
+
+    target_link_options(TelosReflectionHeaderTool PRIVATE "LINKER:--as-needed")
     target_link_libraries(TelosReflectionHeaderTool PRIVATE
-        "${TELOS_LLVM_SUPPORT_STATIC_LIBRARY}"
+        "-Wl,--start-group"
+        ${TELOS_LLVM_STATIC_LIBRARIES}
+        "-Wl,--end-group"
+        ${TELOS_LLVM_SYSTEM_LIBRARIES}
     )
 elseif(COMMAND llvm_map_components_to_libnames)
     llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
@@ -59,7 +91,7 @@ elseif(TARGET LLVM)
     target_link_libraries(TelosReflectionHeaderTool PRIVATE LLVM)
 else()
     message(FATAL_ERROR
-        "[Telos] LLVM package did not provide a linkable Support component.")
+        "[Telos] LLVM package did not provide linkable LLVM components.")
 endif()
 
 # Build-tool executables are release outputs, not runtime engine binaries.
