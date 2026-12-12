@@ -642,20 +642,6 @@ struct FDiscoveredTypes
     std::vector<FReflectedMemberDefinition> Members;
 };
 
-bool HasReflectionDeclarations(const std::filesystem::path& Header)
-{
-    // HeaderTool receives only headers owned by the current module. Use a cheap
-    // lexical prefilter before starting Clang: dependency headers remain visible
-    // to Clang through normal includes, but are never independent reflection jobs.
-    // False positives (for example, a marker in a comment) only cost one parse;
-    // matching the actual marker names avoids excluding valid macro-based APIs.
-    const std::string Content = ReadFile(Header);
-    return Content.find("RCLASS") != std::string::npos ||
-           Content.find("RSTRUCT") != std::string::npos ||
-           Content.find("RINTERFACE") != std::string::npos ||
-           Content.find("Telos.Reflection.Class") != std::string::npos;
-}
-
 FDiscoveredTypes DiscoverTypes(
     const std::filesystem::path& Header,
     const std::vector<std::string>& CompilerArguments)
@@ -829,12 +815,6 @@ void Generate(
 
     for (const std::filesystem::path& Header : Headers)
     {
-        // Ordinary headers do not need a Clang frontend invocation. This is the
-        // expensive part of the old pipeline: each invocation reparsed the full
-        // transitive include graph, including the same third-party headers.
-        if (!HasReflectionDeclarations(Header))
-            continue;
-
         FDiscoveredTypes Types = DiscoverTypes(Header, ParseArguments);
 
         for (const std::string& ClassName : Types.Classes)
