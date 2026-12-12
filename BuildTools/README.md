@@ -26,8 +26,8 @@ The platform directory is selected from CMake's system name and processor.
 The Release executable and all files needed to run it are committed here.
 When HeaderTool source or packaging changes in a same-repository pull request,
 CI builds and tests both platform distributions, commits the resulting files
-to that pull request's branch, and dispatches validation against the checked-in
-tools. CI artifacts are only the handoff between platform build jobs and the
+to that pull request's branch, and runs prebuilt engine validation against the newly committed
+checked-in tools. CI artifacts are only the handoff between platform build jobs and the
 commit job; they are not a runtime download step.
 
 CMake uses the checked-in executable by default. In this mode it does not
