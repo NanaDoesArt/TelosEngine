@@ -1,4 +1,4 @@
-﻿get_filename_component(DIR_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+get_filename_component(DIR_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
 project(${DIR_NAME} LANGUAGES CXX)
 
 # Target.cmake is the project descriptor. The workspace also reads it during
@@ -7,19 +7,17 @@ set(PREBUILD_STEP OFF)
 set(PREBUILD_EXECUTABLE "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Target.cmake")
 
-# Pre-build projects are configured before the runtime projects and are never
-# packaged. They provide host tools (for example the reflection header tool).
-if(PREBUILD_STEP)
-    include("${CMAKE_SOURCE_DIR}/Templates/PreBuildTemplate.cmake")
-    return()
-endif()
-
+# Dependencies belong to the project regardless of whether it produces runtime
+# modules or a host-side tool.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
     set(CMAKE_FOLDER "ThirdParty")
     include("${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
     unset(CMAKE_FOLDER)
 endif()
 
+# Every project uses the same Source/<Module>/Build.cmake discovery path.
+# In particular, a pre-build project is not a different kind of project: its
+# modules are configured normally, before runtime projects when required.
 set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 file(GLOB CHILDFOLDERS RELATIVE "${SOURCE_DIR}" CONFIGURE_DEPENDS "${SOURCE_DIR}/*")
 
@@ -47,6 +45,31 @@ endforeach()
 
 set_property(GLOBAL PROPERTY "${PROJECT_NAME}_COMPILED_MODULES" "${PREFIXED_MODULES}")
 set_property(GLOBAL APPEND PROPERTY "ALL_COMPILED_MODULES" "${PREFIXED_MODULES}")
+
+# Host-tool projects participate in the same project/module configuration,
+# but their host executable is deliberately not passed through runtime
+# packaging or the engine boot graph.
+if(PREBUILD_STEP)
+    if(NOT PREBUILD_EXECUTABLE)
+        message(FATAL_ERROR
+            "[Telos] Pre-build project '${DIR_NAME}' must set PREBUILD_EXECUTABLE "
+            "in its Target.cmake.")
+    endif()
+
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Tool/CMakeLists.txt")
+        add_subdirectory(Tool)
+    endif()
+
+    if(NOT TARGET "${PREBUILD_EXECUTABLE}")
+        message(FATAL_ERROR
+            "[Telos] Pre-build project '${DIR_NAME}' did not define the "
+            "'${PREBUILD_EXECUTABLE}' target.")
+    endif()
+
+    set_property(GLOBAL PROPERTY TELOS_PREBUILD_PROJECT "${DIR_NAME}")
+    set_property(GLOBAL PROPERTY TELOS_PREBUILD_EXECUTABLE_TARGET "${PREBUILD_EXECUTABLE}")
+    set_target_properties("${PREBUILD_EXECUTABLE}" PROPERTIES FOLDER "BuildTools")
+endif()
 
 # The project/package target is created once by telos_package_project(). Avoid
 # a second Project_<Name> aggregate target in IDE build-target selectors.
