@@ -6,8 +6,9 @@
 #     set(PREBUILD_STEP ON)
 #
 # in its Target.cmake. Pre-build projects are host-side tools: they are not
-# packaged, their modules do not join the boot graph, and they are configured
-# before the runtime projects.
+# packaged and their modules do not join the boot graph. The selected project
+# is configured before runtime projects only when source building is explicitly
+# enabled; otherwise CMake skips its source project entirely.
 #
 # Engine-maintained, platform-specific binaries are checked into BuildTools/.
 # Engine users consume those binaries and never configure HeaderTool or install
