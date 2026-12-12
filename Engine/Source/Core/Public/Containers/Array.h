@@ -1,4 +1,5 @@
 #pragma once
+#include "HAL/Memory.h"
 #include <EASTL/vector.h>
 #include <cassert>
 #include <cstddef>
