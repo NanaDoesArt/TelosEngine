@@ -113,6 +113,28 @@ foreach(EXPECTED
     endif()
 endforeach()
 
+# Ordinary module headers must not be sent through Clang. Deliberately
+# malformed C++ is safe here because the file has no reflection declarations;
+# this guards the inexpensive candidate filter against regressing to one AST
+# frontend invocation per header.
+set(PLAIN_HEADER_DIRECTORY "${OUTPUT}.plain")
+set(PLAIN_HEADER "${PLAIN_HEADER_DIRECTORY}/Unrelated.h")
+file(MAKE_DIRECTORY "${PLAIN_HEADER_DIRECTORY}")
+file(WRITE "${PLAIN_HEADER}" "struct FUnrelated { this is intentionally not valid C++;\n")
+execute_process(
+    COMMAND "${TOOL}" --module "HeaderTool_PlainHeaderTests"
+            --output "${PLAIN_HEADER_DIRECTORY}/ModuleReflection.cpp"
+            --generated-dir "${PLAIN_HEADER_DIRECTORY}/Generated"
+            --header "${PLAIN_HEADER}"
+    RESULT_VARIABLE PLAIN_HEADER_RESULT
+    OUTPUT_VARIABLE PLAIN_HEADER_STDOUT
+    ERROR_VARIABLE PLAIN_HEADER_STDERR
+)
+if(NOT PLAIN_HEADER_RESULT EQUAL 0)
+    message(FATAL_ERROR
+        "HeaderTool attempted to parse a header with no reflection declarations: ${PLAIN_HEADER_STDERR}")
+endif()
+
 # Verify that sidecars are removed when a header stops participating in
 # reflection, including outputs left by an earlier generation pass.
 set(LIFECYCLE_DIRECTORY "${OUTPUT}.lifecycle")

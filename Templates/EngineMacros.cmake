@@ -155,36 +155,71 @@ function(telos_generate_reflection_sources)
             list(APPEND Arguments --define "${Definition}")
         endforeach()
 
-        set(ScriptContent "execute_process(COMMAND \"$<TARGET_FILE:${ReflectionToolTarget}>\"")
-        foreach(Argument IN LISTS Arguments)
-            string(REPLACE "\\" "\\\\" EscapedArgument "${Argument}")
-            string(REPLACE "\"" "\\\"" EscapedArgument "${EscapedArgument}")
-            string(APPEND ScriptContent " \"${EscapedArgument}\"")
+        # A stamp is the primary output so a successful no-content-change pass
+        # is still recorded as complete. The generated C++ and sidecars are
+        # byproducts consumed by the module's normal compilation.
+        set(Stamp "${Output}.stamp")
+        set(SidecarByproducts "")
+        foreach(Header IN LISTS Headers)
+            get_filename_component(HeaderFilename "${Header}" NAME)
+            string(REGEX REPLACE "\\.[^.]*$" ".generated.h" SidecarFilename "${HeaderFilename}")
+            file(READ "${Header}" HeaderContent)
+            string(FIND "${HeaderContent}" "${SidecarFilename}" SidecarPosition)
+            if(NOT SidecarPosition EQUAL -1)
+                list(APPEND SidecarByproducts "${GeneratedDirectory}/${SidecarFilename}")
+            endif()
         endforeach()
-        string(APPEND ScriptContent
-            "\n    RESULT_VARIABLE ToolResult)\n"
-            "if(NOT ToolResult EQUAL 0)\n"
-            "    message(FATAL_ERROR \"Clang reflection parsing failed for ${ModuleName}.\")\n"
-            "endif()\n"
+        list(REMOVE_DUPLICATES SidecarByproducts)
+
+        # The HeaderTool executable and module-owned headers are real build
+        # dependencies. No workspace-wide always-out-of-date target is needed.
+        add_custom_command(
+            OUTPUT "${Stamp}"
+            BYPRODUCTS "${Output}" ${SidecarByproducts}
+            COMMAND "$<TARGET_FILE:${ReflectionToolTarget}>" ${Arguments}
+            COMMAND "${CMAKE_COMMAND}" -E touch "${Stamp}"
+            DEPENDS "${ReflectionToolTarget}" ${Headers}
+            COMMENT "Generating reflected registrations for ${ModuleName}..."
+            COMMAND_EXPAND_LISTS
+            VERBATIM
         )
-        get_property(ScriptPath GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SCRIPT")
-        file(GENERATE OUTPUT "${ScriptPath}" CONTENT "${ScriptContent}")
-        if(PrebuildCommands)
-            list(APPEND PrebuildCommands COMMAND)
-        endif()
-        list(APPEND PrebuildCommands "${CMAKE_COMMAND}" -P "${ScriptPath}")
+        set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
+        set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
+        add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
+        add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
     endforeach()
 
-    # Always run generation before compilation, while keeping the host executable
-    # incremental and outside the default build unless this step requires it.
-    add_custom_target(TelosReflectionPrebuild
-        ${PrebuildCommands}
-        COMMENT "Generating reflected registrations for Engine modules..."
-        VERBATIM)
-    add_dependencies(TelosReflectionPrebuild "${ReflectionToolTarget}")
-
+    # Preserve an explicit workspace entry point for CI and developers.
+    # This is an aggregate target only: it has no commands of its own, and its
+    # per-module dependencies remain output/stamp based and incremental.
+    add_custom_target(TelosReflectionPrebuild)
     foreach(ModuleTarget IN LISTS Modules)
-        add_dependencies("${ModuleTarget}" TelosReflectionPrebuild)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        if(ReflectionTarget)
+            add_dependencies(TelosReflectionPrebuild "${ReflectionTarget}")
+        endif()
+    endforeach()
+
+    # Reflection for a module must wait for dependency sidecars and rerun when
+    # those dependency reflection outputs are regenerated.
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        get_property(Stamp GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP")
+        get_property(Dependencies GLOBAL PROPERTY "${ModuleTarget}_DEPS")
+        get_property(PublicInterfaceDependencies GLOBAL PROPERTY "${ModuleTarget}_PUBLIC_INTERFACE_DEPS")
+        get_property(PrivateInterfaceDependencies GLOBAL PROPERTY "${ModuleTarget}_PRIVATE_INTERFACE_DEPS")
+        foreach(Dependency IN LISTS Dependencies PublicInterfaceDependencies PrivateInterfaceDependencies)
+            if(NOT Dependency)
+                continue()
+            endif()
+            string(REPLACE "::" "_" DependencyTarget "Module_${Dependency}")
+            get_property(DependencyStamp GLOBAL PROPERTY "${DependencyTarget}_REFLECTION_STAMP")
+            get_property(DependencyReflectionTarget GLOBAL PROPERTY "${DependencyTarget}_REFLECTION_TARGET")
+            if(DependencyStamp AND DependencyReflectionTarget)
+                add_custom_command(OUTPUT "${Stamp}" APPEND DEPENDS "${DependencyStamp}")
+                add_dependencies("${ReflectionTarget}" "${DependencyReflectionTarget}")
+            endif()
+        endforeach()
     endforeach()
 endfunction()
 
