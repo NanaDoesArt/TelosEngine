@@ -47,8 +47,9 @@ cmake --build Intermediate/Build/engine-developer --target TelosEngineDeveloper 
 ```
 
 The option is OFF by default. When enabled, CMake configures HeaderTool from
-source, exposes the stable `TelosEngineDeveloper` aggregate target, and keeps
-the normal runtime engine projects in the workspace. The aggregate currently
+source, exposes the stable `TelosEngineDeveloper` aggregate target, and configures only the host-tool workspace, without downloading or configuring
+runtime engine dependencies. Configure the normal engine workspace separately
+when you want to compile the engine itself. The aggregate currently
 builds `TelosReflectionHeaderTool`; additional engine-maintained host tools
 can be added behind this same entry point. Regular engine builds remain
 unchanged when developer mode is OFF.
