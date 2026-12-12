@@ -57,7 +57,7 @@ jobs:
         run: ctest --test-dir build/telos -C Release --output-on-failure
 
       - name: Stage prebuilt tool distribution
-        run: cmake --install build/telos --prefix "$env:GITHUB_WORKSPACE/Utils"
+        run: cmake --install build/telos --config Release --prefix "$env:GITHUB_WORKSPACE/Utils"
 
       - name: Configure workspace using staged prebuilt tool
         shell: pwsh
@@ -70,6 +70,26 @@ jobs:
 
       - name: Build game with prebuilt tool
         run: cmake --build build/prebuilt --config Release --target Project_Game --parallel 2
+
+      - name: Verify Visual Studio consumes transitive depfiles
+        shell: pwsh
+        run: |
+          $depfile = Get-ChildItem build/prebuilt -Recurse -Filter *.d |
+            Where-Object { (Get-Content $_.FullName -Raw) -match "SmartPointer.h" } |
+            Select-Object -First 1
+          if (-not $depfile) { throw "No reflection depfile tracks SmartPointer.h." }
+          $stamps = Get-ChildItem build/prebuilt -Recurse -Filter *.stamp
+          $before = @{}
+          foreach ($stamp in $stamps) { $before[$stamp.FullName] = $stamp.LastWriteTimeUtc }
+          Start-Sleep -Seconds 2
+          (Get-Item Engine/Source/Core/Public/Templates/SmartPointer.h).LastWriteTime = Get-Date
+          cmake --build build/prebuilt --config Release --target Project_Game --parallel 2
+          $changed = Get-ChildItem build/prebuilt -Recurse -Filter *.stamp |
+            Where-Object { $before.ContainsKey($_.FullName) -and $_.LastWriteTimeUtc -gt $before[$_.FullName] }
+          if (-not $changed) { throw "Touching a transitive header did not regenerate reflection." }
+
+      - name: Build Debug configuration with prebuilt tool
+        run: cmake --build build/prebuilt --config Debug --target Project_Game --parallel 2
 
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
@@ -122,3 +142,20 @@ jobs:
 
       - name: Build game with prebuilt tool
         run: cmake --build build/prebuilt --target Project_Game --parallel 2
+
+      - name: Verify Ninja consumes transitive depfiles
+        run: |
+          depfile="$(grep -rl "SmartPointer.h" build/prebuilt --include="*.d" | head -n 1)"
+          test -n "$depfile"
+          before="$(find build/prebuilt -name '*.stamp' -printf '%T@ %p\\n' | sort)"
+          sleep 2
+          touch Engine/Source/Core/Public/Templates/SmartPointer.h
+          cmake --build build/prebuilt --target Project_Game --parallel 2
+          after="$(find build/prebuilt -name '*.stamp' -printf '%T@ %p\\n' | sort)"
+          test "$before" != "$after"
+
+      - name: Configure Debug workspace with prebuilt tool
+        run: cmake -S . -B build/prebuilt-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build Debug configuration with prebuilt tool
+        run: cmake --build build/prebuilt-debug --target Project_Game --parallel 2

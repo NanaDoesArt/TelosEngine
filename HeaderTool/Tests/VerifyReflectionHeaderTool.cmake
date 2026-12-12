@@ -623,7 +623,8 @@ struct FUndefinedAliasFalsePositive {};
 #define TELOS_TEST_KIND_ALIAS() RSTRUCT()
 #undef TELOS_TEST_KIND_ALIAS
 #define TELOS_TEST_KIND_ALIAS() RCLASS()
-TELOS_TEST_KIND_ALIAS() class FActiveClassAlias {};
+class RObject {};
+TELOS_TEST_KIND_ALIAS() class FActiveClassAlias : public RObject { GENERATED() };
 ]=])
 execute_process(
     COMMAND "${TOOL}" --module "HeaderTool_ActiveAliasTests"
