@@ -164,7 +164,7 @@ jobs:
           $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection-Release.cpp.stamp | Where-Object {
             $depfile = Join-Path $_.DirectoryName "ModuleReflection-Release.cpp.d"
             ($_.FullName -notlike "*\Core\*") -and
-              ($_.FullName -like "*\Release\ModuleReflection-Release.cpp.stamp") -and
+              ($_.Name -eq "ModuleReflection-Release.cpp.stamp") -and
               (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
           } | Select-Object -First 1
           if (-not $entry) { throw "No non-Core reflection depfile contains the transitive SmartPointer.h header" }
