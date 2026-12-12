@@ -189,6 +189,17 @@ function(telos_generate_reflection_sources)
         add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
     endforeach()
 
+    # Preserve an explicit workspace entry point for CI and developers.
+    # This is an aggregate target only: it has no commands of its own, and its
+    # per-module dependencies remain output/stamp based and incremental.
+    add_custom_target(TelosReflectionPrebuild)
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        if(ReflectionTarget)
+            add_dependencies(TelosReflectionPrebuild "${ReflectionTarget}")
+        endif()
+    endforeach()
+
     # Reflection for a module must wait for dependency sidecars and rerun when
     # those dependency reflection outputs are regenerated.
     foreach(ModuleTarget IN LISTS Modules)
