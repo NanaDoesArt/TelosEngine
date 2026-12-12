@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "HeaderTool/**"
+      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"

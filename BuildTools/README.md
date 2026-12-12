@@ -1,42 +1,38 @@
-# Prebuilt tools
+# BuildTools
 
-This directory holds prebuilt host tools so contributors do not need the host
-toolchains that maintain them. `PreBuild.cmake` looks here first and falls back
-to a source build when a binary is missing.
+This directory is the release-output root for host-side build tools. CMake
+places each tool in a platform-specific subdirectory and reuses that executable
+on subsequent configurations.
 
-## Reflection header tool
+## Reflection Header Tool
 
-Expected layout:
+The HeaderTool Release output is:
 
 ```
 BuildTools/
-  TelosReflectionHeaderTool[.exe]
-  clang-resource/            # optional; Clang builtin headers
-    include/
-      stddef.h
-      ...
+  Windows-AMD64/
+    TelosReflectionHeaderTool.exe
+    clang-resource/include/...
+    *.dll
+  Linux-x86_64/
+    TelosReflectionHeaderTool
+    clang-resource/include/...
 ```
 
-A platform-specific subdirectory such as `BuildTools/Linux-x86_64/` or
-`BuildTools/Windows-AMD64/` is searched first, so one tree can carry binaries for
-more than one target. The flat layout above is the fallback.
+The exact platform directory is selected from CMake's system name and processor.
+The workspace checks this location before configuring the HeaderTool project.
+If the executable is absent, the pre-build stage builds HeaderTool from source
+and writes the Release output here. Set
+`-DTELOS_PREBUILD_FROM_SOURCE=ON` to force a source rebuild.
 
-`TelosReflectionHeaderTool` locates Clang's builtin headers in this order:
+The executable's Clang builtin headers are copied into
+`clang-resource/include` beside the binary. On Windows, required runtime DLLs
+are copied beside the executable as well.
+
+The tool locates Clang's builtin headers in this order:
 
 1. `TELOS_CLANG_RESOURCE_DIR` environment variable
 2. `CLANG_RESOURCE_DIR` compiled into the tool
 3. `<tool directory>/clang-resource`
 4. `<tool directory>/lib/clang/<version>` or `../lib/clang/<version>`
 5. Clang's compiled-in default resource path
-
-When the headers are supplied through `clang-resource/`, the package is
-self-contained with respect to Clang's builtin headers. The HeaderTool source build writes the Release executable and its matching
-Clang builtin headers directly into the platform-specific directory. The
-workspace selects that executable automatically on later configurations. If it
-is missing, CMake builds HeaderTool from source and places the output here.
-
-Force a source build with:
-
-```sh
-cmake -S . -B Intermediate/Build/<preset> -DTELOS_PREBUILD_FROM_SOURCE=ON
-```
