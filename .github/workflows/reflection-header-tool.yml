@@ -120,26 +120,13 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
 
-      - name: Build reflection prebuild
-        run: cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
+      # Source packaging builds the host tool only. Engine integration belongs
+      # to reflection-prebuilt-validation.yml, which consumes the distribution.
+      - name: Build HeaderTool
+        run: cmake --build build/telos --config Release --target TelosReflectionHeaderTool --parallel
 
-      - name: Compile game project and generated reflection sources
-        run: cmake --build build/telos --config Release --target Game --parallel 2
-
-      # Debug is a second full configuration and doubles a substantial part of
-      # the compile work. Keep it available for deliberate full validation.
-      - name: Build Debug configuration independently
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          cmake -S . -B build/telos-debug -G Ninja `
-            -DCMAKE_BUILD_TYPE=Debug `
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache `
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
-            -DTELOS_PREBUILD_FROM_SOURCE=ON
-          cmake --build build/telos-debug --target Game --parallel 2
-
-      - name: Test AST discovery
-        run: ctest --test-dir build/telos -C Release --output-on-failure
+      - name: Test HeaderTool reflection fixtures
+        run: ctest --test-dir build/telos -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics
         if: always()
@@ -178,35 +165,7 @@ jobs:
           & $tool.FullName --help | Out-Null
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
-
-      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
-        shell: pwsh
-        run: |
-          $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
-          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection-Release.cpp.stamp | Where-Object {
-            $depfile = Join-Path $_.DirectoryName "ModuleReflection-Release.cpp.d"
-            ($_.FullName -notlike "*\Core\*") -and
-              ($_.Name -eq "ModuleReflection-Release.cpp.stamp") -and
-              (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
-          } | Select-Object -First 1
-          if (-not $entry) { throw "No non-Core reflection depfile contains the transitive SmartPointer.h header" }
-          $before = $entry.LastWriteTimeUtc
-          Start-Sleep -Seconds 2
-          (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
-          cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
-          $entry.Refresh()
-          if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not rebuild reflection after a transitive header change" }
-
-          $prebuiltTool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
-          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection-Release.cpp.stamp | Select-Object -First 1
-          if (-not $prebuiltStamp) { throw "Prebuilt configure did not generate reflection stamps" }
-          $before = $prebuiltStamp.LastWriteTimeUtc
-          Start-Sleep -Seconds 2
-          $prebuiltTool.LastWriteTimeUtc = [DateTime]::UtcNow
-          cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
-          $prebuiltStamp.Refresh()
-          if ($prebuiltStamp.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt executable did not regenerate reflection" }
+          ctest --test-dir build/prebuilt -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
       # Cache entries are immutable. Save this content revision only after all
       # validation succeeds, so the next identical checkout is fully incremental.
@@ -284,14 +243,11 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
 
-      - name: Build
-        run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
+      - name: Build HeaderTool
+        run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
 
-      - name: Compile game project and generated reflection sources
-        run: cmake --build build/telos --target Game --parallel 2
-
-      - name: Test AST discovery
-        run: ctest --test-dir build/telos --output-on-failure
+      - name: Test HeaderTool reflection fixtures
+        run: ctest --test-dir build/telos -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Report Linux HeaderTool link mode and size
         shell: bash
@@ -392,13 +348,12 @@ jobs:
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+          ctest --test-dir build/prebuilt -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
 
-      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
         shell: bash
         run: |
           header="Engine/Source/Core/Public/Templates/SmartPointer.h"
