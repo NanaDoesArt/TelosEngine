@@ -254,6 +254,21 @@ jobs:
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
 
+      - name: Report Linux HeaderTool link mode and size
+        shell: bash
+        run: |
+          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          echo "HeaderTool executable size:"
+          stat -c '%n %s bytes' "$tool"
+          echo "Dynamic dependencies before bundling:"
+          ldd "$tool"
+          echo "Monolithic runtime dependency check:"
+          if ldd "$tool" | grep -E 'libclang-cpp|libLLVM([-.]|\.so)'; then
+            echo "Monolithic Clang/LLVM shared runtime is still present."
+          else
+            echo "No monolithic Clang/LLVM shared runtime detected."
+          fi
+
       - name: Bundle Linux Clang runtime dependencies
         shell: bash
         run: |
@@ -373,103 +388,3 @@ jobs:
           cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
           after="$(stat -c %Y "$prebuilt_stamp")"
           test "$after" -gt "$before"
-
-\t' read -r soname resolved; do
-              [[ -n "$soname" && -n "$resolved" ]] || continue
-              resolved="$(readlink -f "$resolved")"
-              is_host_runtime "$soname" && continue
-              destination="$lib_dir/$soname"
-              if [[ -z "${visited[$soname]+x}" ]]; then
-                cp -L "$resolved" "$destination"
-                patchelf --set-rpath '$ORIGIN' "$destination"
-                visited[$soname]=1
-                queue+=("$destination")
-              fi
-            done < <(ldd "$current" | awk '
-              /=> \/[^ ]+/ { print $1 "\t" $3; next }
-              /^\// {
-                path=$1
-                name=path
-                sub(/^.*\//, "", name)
-                print name "\t" path
-              }
-            ')
-          done
-
-          patchelf --set-rpath '$ORIGIN/lib' "$tool"
-          echo "Bundled runtime libraries:"
-          find "$lib_dir" -maxdepth 1 -type f -printf '%f\n' | sort
-
-          # ldd must resolve every non-baseline library from this package,
-          # never from a coincidentally installed copy on the CI runner.
-          resolved_dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
-          if grep -q "not found" <<< "$resolved_dependencies"; then
-            printf '%s\n' "$resolved_dependencies"
-            exit 1
-          fi
-          while IFS= read -r line; do
-            [[ "$line" == *"=>"* ]] || continue
-            soname="$(awk '{print $1}' <<< "$line")"
-            resolved="$(awk '{print $3}' <<< "$line")"
-            [[ "$resolved" == /* ]] || continue
-            is_host_runtime "$soname" && continue
-            case "$(readlink -f "$resolved")" in
-              "$(readlink -f "$lib_dir")"/*) ;;
-              *) echo "Non-baseline dependency is not bundled: $soname => $resolved" >&2; exit 1 ;;
-            esac
-          done <<< "$resolved_dependencies"
-          test -f "$lib_dir/libxml2.so.2"
-          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
-
-      - name: Upload Linux HeaderTool distribution
-        uses: actions/upload-artifact@v4
-        with:
-          name: header-tool-linux-x86_64
-          path: BuildTools/Linux-x86_64/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Validate BuildTools output and reuse
-        shell: bash
-        run: |
-          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
-          test -x "$tool"
-          test -d "BuildTools/Linux-x86_64/clang-resource/include"
-          "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
-
-      - name: Show compiler cache statistics
-        if: always()
-        run: sccache --show-stats
-
-      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
-        shell: bash
-        run: |
-          header="Engine/Source/Core/Public/Templates/SmartPointer.h"
-          stamp=""
-          while IFS= read -r candidate; do
-            depfile="${candidate%.stamp}.d"
-            if [[ "$candidate" != *"/Core/"* ]] && grep -Fq "SmartPointer.h" "$depfile"; then
-              stamp="$candidate"
-              break
-            fi
-          done < <(find build/telos -name ModuleReflection-Release.cpp.stamp -type f)
-          test -n "$stamp"
-          before="$(stat -c %Y "$stamp")"
-          sleep 2
-          touch "$header"
-          cmake --build build/telos --target TelosReflectionPrebuild --parallel
-          after="$(stat -c %Y "$stamp")"
-          test "$after" -gt "$before"
-
-          prebuilt_tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
-          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection-Release.cpp.stamp -type f | head -n 1)"
-          test -n "$prebuilt_stamp"
-          before="$(stat -c %Y "$prebuilt_stamp")"
-          sleep 2
-          touch "$prebuilt_tool"
-          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
-          after="$(stat -c %Y "$prebuilt_stamp")"
-          test "$after" -gt "$before"
-
