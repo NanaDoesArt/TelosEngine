@@ -38,8 +38,10 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
+              - '.github/workflows/reflection-header-tool.yml'
             linux:
               - 'HeaderTool/**'
+              - '.github/workflows/reflection-header-tool.yml'
 
   windows-msvc-clang-tool:
     needs: changes
