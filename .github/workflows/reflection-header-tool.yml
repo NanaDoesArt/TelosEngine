@@ -92,7 +92,7 @@ jobs:
             [xml]$xml = Get-Content $project
             $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
             $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
-            $items = $xml.SelectNodes("//msb:ItemGroup/msb:ClCompile[contains(@Include, 'ModuleReflection.cpp')]", $ns)
+            $items = $xml.SelectNodes("//msb:ItemGroup/msb:ClCompile[contains(@Include, 'ModuleReflection-Release.cpp')]", $ns)
             if ($items.Count -eq 0) {
               Write-Host "ModuleReflection.cpp is absent from the baked target's ClCompile items."
             } else {
@@ -104,14 +104,14 @@ jobs:
               }
             }
             Write-Host "=== Matching source entries and exclusions in all project configurations ==="
-            Select-String -Path $project -Pattern "ModuleReflection.cpp|ExcludedFromBuild" |
+            Select-String -Path $project -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
               ForEach-Object { $_.Line.Trim() }
           }
 
           Write-Host "=== Runtime Launch Visual Studio project source entry ==="
           $runtimeProject = "build/telos/Engine_Module_Engine_Launch.vcxproj"
           if (Test-Path $runtimeProject) {
-            Select-String -Path $runtimeProject -Pattern "ModuleReflection.cpp|ExcludedFromBuild" |
+            Select-String -Path $runtimeProject -Pattern "ModuleReflection-Release.cpp|ExcludedFromBuild" |
               ForEach-Object { $_.Line.Trim() }
           } else {
             Write-Host "Runtime project not found at expected path: $runtimeProject"
@@ -161,10 +161,10 @@ jobs:
         shell: pwsh
         run: |
           $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
-          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection.cpp.stamp | Where-Object {
-            $depfile = Join-Path $_.DirectoryName "ModuleReflection.cpp.d"
+          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection-Release.cpp.stamp | Where-Object {
+            $depfile = Join-Path $_.DirectoryName "ModuleReflection-Release.cpp.d"
             ($_.FullName -notlike "*\Core\*") -and
-              ($_.FullName -like "*\Release\ModuleReflection.cpp.stamp") -and
+              ($_.FullName -like "*\Release\ModuleReflection-Release.cpp.stamp") -and
               (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
           } | Select-Object -First 1
           if (-not $entry) { throw "No non-Core reflection depfile contains the transitive SmartPointer.h header" }
@@ -176,7 +176,7 @@ jobs:
           if ($entry.LastWriteTimeUtc -le $before) { throw "Visual Studio did not rebuild reflection after a transitive header change" }
 
           $prebuiltTool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
-          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection.cpp.stamp | Select-Object -First 1
+          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection-Release.cpp.stamp | Select-Object -First 1
           if (-not $prebuiltStamp) { throw "Prebuilt configure did not generate reflection stamps" }
           $before = $prebuiltStamp.LastWriteTimeUtc
           Start-Sleep -Seconds 2
@@ -257,7 +257,7 @@ jobs:
               stamp="$candidate"
               break
             fi
-          done < <(find build/telos -name ModuleReflection.cpp.stamp -type f)
+          done < <(find build/telos -name ModuleReflection-Release.cpp.stamp -type f)
           test -n "$stamp"
           before="$(stat -c %Y "$stamp")"
           sleep 2
@@ -267,7 +267,7 @@ jobs:
           test "$after" -gt "$before"
 
           prebuilt_tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
-          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection.cpp.stamp -type f | head -n 1)"
+          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection-Release.cpp.stamp -type f | head -n 1)"
           test -n "$prebuilt_stamp"
           before="$(stat -c %Y "$prebuilt_stamp")"
           sleep 2
