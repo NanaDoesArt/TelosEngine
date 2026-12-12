@@ -1233,10 +1233,21 @@ public:
             if (!std::isspace(static_cast<unsigned char>(Character)))
                 Compact.push_back(Character);
 
-        // #pragma once only controls duplicate inclusion. Other pragmas may
-        // mutate parser state (packing, visibility, diagnostics, etc.) and can
-        // affect a later candidate in a batched translation unit.
-        if (Compact != "#pragmaonce")
+        // These directives do not mutate the preprocessing or AST state
+        // observed by later headers. In particular, #pragma message is used
+        // by the batching regression test and must not disable batching.
+        const bool IsNonStatefulPragma =
+            Compact == "#pragmaonce" ||
+            Compact.rfind("#pragmamessage", 0) == 0 ||
+            Compact.rfind("#pragmacomment", 0) == 0 ||
+            Compact.rfind("#pragmaregion", 0) == 0 ||
+            Compact.rfind("#pragmaendregion", 0) == 0 ||
+            Compact.rfind("#pragmamark", 0) == 0;
+
+        // Unknown pragmas are treated conservatively: packing, visibility,
+        // compiler attributes, diagnostics, push_macro/pop_macro, and
+        // implementation-specific directives can all affect later parsing.
+        if (!IsNonStatefulPragma)
             ParseState.RequiresIsolatedParsing = true;
     }
 
