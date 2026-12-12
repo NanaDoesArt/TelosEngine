@@ -6,7 +6,6 @@ on:
     paths:
       - "HeaderTool/**"
       - "BuildTools/**"
-      - "BuildTools/**"
       - "CMakeLists.txt"
       - "Templates/**"
       - "Engine/Source/RObject/Public/Object/Object.h"
@@ -52,13 +51,21 @@ jobs:
         run: cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
 
       - name: Compile game project and generated reflection sources
-        run: cmake --build build/telos --config Release --target Project_Game --parallel 2
+        run: cmake --build build/telos --config Release --target Game --parallel 2
 
       - name: Build Debug configuration independently
-        run: cmake --build build/telos --config Debug --target Project_Game --parallel 2
+        run: cmake --build build/telos --config Debug --target Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
+
+      - name: Upload Windows HeaderTool distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: header-tool-windows-amd64
+          path: BuildTools/Windows-AMD64/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Validate BuildTools output and reuse
         shell: pwsh
@@ -136,10 +143,18 @@ jobs:
         run: cmake --build build/telos --target TelosReflectionPrebuild --parallel
 
       - name: Compile game project and generated reflection sources
-        run: cmake --build build/telos --target Project_Game --parallel 2
+        run: cmake --build build/telos --target Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos --output-on-failure
+
+      - name: Upload Linux HeaderTool distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: header-tool-linux-x86_64
+          path: BuildTools/Linux-x86_64/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Validate BuildTools output and reuse
         shell: bash
