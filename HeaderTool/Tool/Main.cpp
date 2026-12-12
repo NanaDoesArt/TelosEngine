@@ -66,6 +66,15 @@ struct FTypeMacroExpansion
     clang::SourceLocation End;
 };
 
+struct FDiscoveredTypes
+{
+    std::vector<std::string> Classes;
+    std::vector<std::string> Structs;
+    std::vector<std::string> Interfaces;
+    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
+    std::vector<FReflectedMemberDefinition> Members;
+};
+
 struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 {
     FClassVisitor(clang::ASTContext& Context,
@@ -571,15 +580,6 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
     const std::vector<FGeneratedBodyExpansion>& GeneratedBodies;
     std::unordered_map<std::string, size_t> TargetHeaderIndices;
     std::vector<FDiscoveredTypes> Results;
-};
-
-struct FDiscoveredTypes
-{
-    std::vector<std::string> Classes;
-    std::vector<std::string> Structs;
-    std::vector<std::string> Interfaces;
-    std::vector<FGeneratedBodyDefinition> BodyDefinitions;
-    std::vector<FReflectedMemberDefinition> Members;
 };
 
 struct FReflectionParseState
