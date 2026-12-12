@@ -41,12 +41,16 @@ if(UNIX AND NOT APPLE)
     # Clang's imported component targets append the monolithic LLVM target as
     # a transitive dependency. The actual Clang libraries are static archives,
     # so remove that shared target and provide LLVM's static components below.
-    foreach(_clang_target IN ITEMS
-            clangTooling clangFrontend clangAST clangBasic clangLex)
-        if(TARGET ${_clang_target})
+    get_property(_telos_imported_targets GLOBAL PROPERTY IMPORTED_TARGETS)
+    foreach(_clang_target IN LISTS _telos_imported_targets)
+        if(_clang_target MATCHES "^clang")
             get_target_property(_clang_links ${_clang_target} INTERFACE_LINK_LIBRARIES)
             if(_clang_links)
-                list(FILTER _clang_links EXCLUDE REGEX "(^|::)LLVM$")
+                # Clang's exported targets refer to the monolithic LLVM target
+                # through several layers (clangParse, clangDriver, etc.).
+                # Remove those references from every imported Clang target;
+                # the complete static LLVM component set is linked below.
+                list(FILTER _clang_links EXCLUDE REGEX "LLVM")
                 set_property(TARGET ${_clang_target}
                     PROPERTY INTERFACE_LINK_LIBRARIES "${_clang_links}")
             endif()
