@@ -63,8 +63,11 @@ matching Clang executable, and its resource headers.
   provide `-DTELOS_LLVM_ROOT=<installation-prefix>`.
 - **Linux:** Install the matching development packages before configuring.
   For Ubuntu 24.04 with LLVM 19, install `llvm-19-dev`, `libclang-19-dev`,
-  `libclang-cpp19-dev`, and `clang-19`. If LLVM is installed outside the
-  standard package paths, set `TELOS_LLVM_ROOT` to its installation prefix.
+  `libclang-cpp19-dev`, and `clang-19`. Because developer mode configures
+  the regular engine workspace too, also install the engine's normal Linux
+  desktop dependencies (X11/Wayland development headers and ALSA headers).
+  If LLVM is installed outside the standard package paths, set
+  `TELOS_LLVM_ROOT` to its installation prefix.
 
 The source build writes the Release executable and its runtime files into the
 corresponding platform directory. Validate and commit those outputs when

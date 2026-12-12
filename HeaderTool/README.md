@@ -38,8 +38,10 @@ A source build requires LLVM 19.1.7 / Clang development files, including
 `LLVMConfig.cmake`, `ClangConfig.cmake`, Clang LibTooling libraries, a
 matching Clang executable, and the resource headers. Windows can download the
 pinned development archive automatically; Linux developers must install the
-matching LLVM/Clang development packages (for example, the LLVM 19 packages
-listed in `BuildTools/README.md`).
+matching LLVM/Clang development packages. Developer mode configures the
+regular engine workspace as well, so the usual Linux desktop dependencies
+(X11/Wayland and ALSA development headers) are also required. See
+`BuildTools/README.md` for package details.
 
 If LLVM is installed outside the standard package paths, configure with its
 installation prefix:
