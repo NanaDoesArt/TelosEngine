@@ -3,8 +3,12 @@ project(${DIR_NAME} LANGUAGES CXX)
 
 # Target.cmake is the project descriptor. The workspace also reads it during
 # discovery; reading it again here keeps the generated file usable on its own.
-set(HOST_TOOL_TARGET "")
+set(PROJECT_KIND "RUNTIME")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Target.cmake")
+set(HOST_TOOL_TARGET "")
+if(PROJECT_KIND STREQUAL "HOST_TOOL")
+    set(HOST_TOOL_TARGET "${PROJECT_NAME}")
+endif()
 
 # Dependencies belong to the project regardless of whether it produces runtime
 # modules or a host-side tool.
