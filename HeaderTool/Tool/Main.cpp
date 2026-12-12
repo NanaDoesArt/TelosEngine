@@ -841,7 +841,7 @@ std::vector<FDiscoveredTypes> DiscoverTypes(
     std::ostringstream Source;
     for (const std::filesystem::path& Header : Headers)
         Source << "#include \"" << std::filesystem::absolute(Header).generic_string()
-               << "\"\\n";
+               << "\"\n";
 
     FReflectionParseState State;
     State.Headers = Headers;
