@@ -66,6 +66,15 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
+      # Keep fetched third-party sources independently of generated CMake state.
+      # Template/workspace changes should not force SDL, RmlUi, bgfx, etc. to be
+      # downloaded again; these are sources only and are not built by this job.
+      - name: Restore third-party source cache
+        uses: actions/cache@v4
+        with:
+          path: build/prebuilt-validation/_deps
+          key: ${{ runner.os }}-telos-third-party-sources-${{ hashFiles('Engine/Dependencies.cmake') }}
+
       - name: Restore prebuilt CMake build state
         id: cmake-cache
         uses: actions/cache@v4
@@ -147,6 +156,15 @@ jobs:
 
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
+
+      # Keep fetched third-party sources independently of generated CMake state.
+      # Template/workspace changes should not force SDL, RmlUi, bgfx, etc. to be
+      # downloaded again; these are sources only and are not built by this job.
+      - name: Restore third-party source cache
+        uses: actions/cache@v4
+        with:
+          path: build/prebuilt-validation/_deps
+          key: ${{ runner.os }}-telos-third-party-sources-${{ hashFiles('Engine/Dependencies.cmake') }}
 
       - name: Restore prebuilt CMake build state
         id: cmake-cache
