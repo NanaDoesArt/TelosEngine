@@ -30,29 +30,28 @@ to that pull request's branch, and runs prebuilt engine validation against the
 newly committed tools. CI artifacts are only the handoff between platform
 build jobs and the commit job; they are not a runtime download step.
 
-CMake uses the checked-in executable by default. In this mode it does not
-include `HeaderTool/Target.cmake`, generate the HeaderTool project
-`CMakeLists.txt`, or add the HeaderTool source directory to the build. If the
-expected platform binary is missing, configuration fails with a distribution
-error rather than silently trying to install or build LLVM/Clang.
+CMake always reads each project's `Target.cmake` descriptor. The HeaderTool
+descriptor marks its source project `DEVELOPER_ONLY`; ordinary engine
+configurations do not generate or add that source project. They use the
+checked-in executable instead. If the expected platform binary is missing,
+configuration fails with a distribution error rather than silently trying to
+build LLVM/Clang-dependent tooling.
 
 ## Engine developer tooling
 
-Engine developers and maintainers enable the complete developer toolchain
-explicitly:
+Engine developers and maintainers can lift this restriction with one
+workspace option:
 
 ```sh
-cmake -S . -B Intermediate/Build/engine-developer -DTELOS_ENGINE_DEVELOPER=ON
-cmake --build Intermediate/Build/engine-developer --target TelosEngineDeveloper --config Release
+cmake -S . -B Build/CMake -DTELOS_ENGINE_DEVELOPER=ON
+cmake --build Build/CMake --target TelosReflectionHeaderTool --config Release
 ```
 
-The option is OFF by default. When enabled, CMake configures HeaderTool from
-source, exposes the stable `TelosEngineDeveloper` aggregate target, and configures only the host-tool workspace, without downloading or configuring
-runtime engine dependencies. Configure the normal engine workspace separately
-when you want to compile the engine itself. The aggregate currently
-builds `TelosReflectionHeaderTool`; additional engine-maintained host tools
-can be added behind this same entry point. Regular engine builds remain
-unchanged when developer mode is OFF.
+The option is OFF by default. When enabled, projects marked
+`DEVELOPER_ONLY ON` in their own `Target.cmake` are added to the normal
+workspace and expose their ordinary CMake targets. The HeaderTool is one such
+project. No special aggregate target or separate host-tools workspace is
+required. The regular engine projects remain part of the same configuration.
 
 Building HeaderTool from source requires LLVM 19.1.7 / Clang development
 files: LLVM and Clang CMake package files, Clang LibTooling libraries, a
