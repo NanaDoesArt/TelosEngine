@@ -219,7 +219,7 @@ function(telos_generate_reflection_sources)
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
         add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
-        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Module Reflection")
+        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Modules")
         add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
     endforeach()
 
