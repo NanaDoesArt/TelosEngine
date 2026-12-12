@@ -39,6 +39,7 @@ if(UNIX AND NOT APPLE)
     )
     set(TELOS_CLANG_STATIC_LIBRARIES "")
     foreach(_component IN LISTS TELOS_CLANG_STATIC_COMPONENTS)
+        unset(_component_archive)
         find_file(_component_archive
             NAMES "lib${_component}.a"
             PATHS ${CLANG_LIBRARY_DIRS} ${LLVM_LIBRARY_DIRS}
