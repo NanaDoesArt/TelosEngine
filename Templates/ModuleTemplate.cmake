@@ -168,6 +168,7 @@ target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
         OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
         FOLDER "Modules"
+        EXCLUDE_FROM_ALL TRUE
         # Each dynamic module must keep its own copy of inline module state
         # (IMPLEMENT_MODULE's wrapper, module contribution registries, TClassReflection<T>).
         # Windows DLLs do that by default. On Linux/macOS, default-visibility symbols with the same name are
