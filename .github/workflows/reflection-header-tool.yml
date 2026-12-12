@@ -60,9 +60,7 @@ jobs:
       - name: Package prebuilt HeaderTool
         shell: pwsh
         run: |
-          $tool = Get-ChildItem build/telos -Recurse -Filter TelosReflectionHeaderTool.exe | Where-Object {
-            $_.FullName -like "*\Release\TelosReflectionHeaderTool.exe"
-          } | Select-Object -First 1
+          $tool = Get-Item "Build/Binaries/Release/TelosReflectionHeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "TelosReflectionHeaderTool.exe was not built" }
           $clang = Get-ChildItem build/telos/_deps -Recurse -Filter clang.exe | Select-Object -First 1
           if (-not $clang) { throw "Matching clang.exe was not found" }
@@ -162,8 +160,8 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          tool="$(find build/telos -type f -name TelosReflectionHeaderTool -executable | head -n 1)"
-          test -n "$tool"
+          tool="Build/Binaries/Release/TelosReflectionHeaderTool"
+          test -x "$tool"
           resource="$(/usr/lib/llvm-19/bin/clang -print-resource-dir)"
           package="$RUNNER_TEMP/TelosReflectionHeaderTool"
           mkdir -p "$package/clang-resource" "$package/lib"
