@@ -34,7 +34,6 @@ jobs:
   windows-msvc-clang-tool:
     name: Validate reflection prebuild and generated sources with MSVC
     runs-on: windows-2022
-
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -133,7 +132,10 @@ jobs:
           $recipe = "build/telos/Baked_Game_Module_Engine_Launch.dir/Release/Baked_Game_Module_Engine_Launch.lib.recipe"
           if (Test-Path $recipe) { Get-Content $recipe }
 
+      # Debug is a second full configuration and doubles a substantial part of
+      # the compile work. Keep it available for deliberate full validation.
       - name: Build Debug configuration independently
+        if: github.event_name == 'workflow_dispatch'
         run: cmake --build build/telos --config Debug --target Game --parallel 2
 
       - name: Test AST discovery
@@ -171,6 +173,7 @@ jobs:
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
           cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
 
       - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
@@ -204,10 +207,15 @@ jobs:
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
+    env:
+      SCCACHE_GHA_ENABLED: "true"
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Install LLVM and Clang development packages
         run: |
@@ -233,6 +241,8 @@ jobs:
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
 
       - name: Build
@@ -308,6 +318,10 @@ jobs:
           "$tool" --help >/dev/null
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
 
       - name: Verify Ninja transitive depfile and prebuilt tool dependencies
         shell: bash
