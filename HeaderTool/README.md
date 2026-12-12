@@ -53,3 +53,9 @@ generated registration translation unit.
 A source build receives the matching Clang resource directory from CMake. A
 prebuilt tool locates it relative to its own executable (see
 `Utils/README.md`), so the distributed tool is self-contained.
+
+
+CI packages the prebuilt HeaderTool for Windows x64 and Linux x86-64, including
+Clang resource headers and the non-system runtime libraries needed to run the
+tool. These archives are validated by configuring a clean workspace that uses
+the packaged executable rather than compiling HeaderTool from source.

@@ -165,14 +165,17 @@ jobs:
           package="$RUNNER_TEMP/TelosReflectionHeaderTool"
           mkdir -p "$package/clang-resource" "$package/lib"
           cp "$tool" "$package/"
+          test -d "$resource/include"
           cp -R "$resource/include" "$package/clang-resource/"
           ldd "$tool" | tee "$RUNNER_TEMP/header-tool-ldd.txt"
           ldd "$tool" | awk '/=> \/usr\/lib\/llvm-19\/lib\// {print $3} /^\/usr\/lib\/llvm-19\/lib\// {print $1}' | sort -u | while read -r library; do
             cp -L "$library" "$package/lib/"
           done
+          find "$package" -maxdepth 2 -type f -printf '%p %s bytes\\n'
           patchelf --set-rpath '$ORIGIN/lib' "$package/TelosReflectionHeaderTool"
           patchelf --print-rpath "$package/TelosReflectionHeaderTool"
           (cd "$RUNNER_TEMP" && zip -qr TelosReflectionHeaderTool-Linux-x86_64.zip TelosReflectionHeaderTool)
+          unzip -t "$RUNNER_TEMP/TelosReflectionHeaderTool-Linux-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: TelosReflectionHeaderTool-Linux-x86_64
