@@ -34,18 +34,9 @@ set_property(GLOBAL PROPERTY "TELOS_MODULE_ID_${MODULE_ID_HEX}" "${QUALIFIED_MOD
 set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 set(MODULE_CORE_H   "${PUBLIC_DIR}/${MODULE_NAME}.h")
+set(MODULE_KIND "RUNTIME_MODULE")
+set(MODULE_HOST_TOOL_TARGET "")
 
-file(MAKE_DIRECTORY "${PUBLIC_DIR}")
-file(MAKE_DIRECTORY "${PRIVATE_DIR}")
-
-if(NOT EXISTS "${MODULE_CORE_H}")
-    file(WRITE "${MODULE_CORE_H}"
-            "#pragma once\n\n"
-            "#include \"${MODULE_NAME}API.h\"\n\n"
-            "// Module-wide public header, and the module's precompiled header.\n"
-            "// Add module-wide includes here; put classes in their own headers.\n"
-    )
-endif()
 
 set(LOADING_PHASE "PostEngineInit")
 # Lifetime policy is an advanced opt-in. Ordinary modules default to Unloadable.
@@ -59,12 +50,39 @@ set(PRIVATE_INTERFACE_DEPENDENCY_MODULES "")
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES "")
 set(THIRD_PARTY_DEPENDENCIES "")
 set(PRECOMPILE_HEADERS "")
-# Reflection is enabled by default; specialized host-tool modules may opt out.
-set(MODULE_REFLECTION_ENABLED ON)
 # Optional ordering dependency: included in boot/package closure, not native linking.
 set(RUNTIME_ONLY_DEPENDENCY_MODULES "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
+
+# Source folders may describe either a runtime module or a host-side build
+# tool. Host tools use the same discovery/configuration convention, but do not
+# participate in the engine module graph or receive generated module boilerplate.
+if(MODULE_KIND STREQUAL "HOST_TOOL")
+    if(NOT MODULE_HOST_TOOL_TARGET OR NOT TARGET "${MODULE_HOST_TOOL_TARGET}")
+        message(FATAL_ERROR
+            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must set "
+            "MODULE_HOST_TOOL_TARGET to a target created by its Build.cmake.")
+    endif()
+    set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" OFF)
+    return()
+elseif(NOT MODULE_KIND STREQUAL "RUNTIME_MODULE")
+    message(FATAL_ERROR
+        "[Telos] Source '${QUALIFIED_MODULE_NAME}' has unsupported MODULE_KIND "
+        "'${MODULE_KIND}'. Use RUNTIME_MODULE or HOST_TOOL.")
+endif()
+
+set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" ON)
+
+file(MAKE_DIRECTORY "${PUBLIC_DIR}")
+file(MAKE_DIRECTORY "${PRIVATE_DIR}")
+if(NOT EXISTS "${MODULE_CORE_H}")
+    file(WRITE "${MODULE_CORE_H}"
+        "#pragma once\n\n"
+        "#include \"${MODULE_NAME}API.h\"\n\n"
+        "// Module-wide public header, and the module's precompiled header.\n"
+        "// Add module-wide includes here; put classes in their own headers.\n")
+endif()
 
 if(NOT MODULE_LIFETIME_POLICY MATCHES "^(Resident|Unloadable|Reloadable)$")
     message(FATAL_ERROR
@@ -145,9 +163,7 @@ if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
 endif()
 
 # Generated registrations are appended after custom entry-point source scanning.
-if(MODULE_REFLECTION_ENABLED)
-    list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
-endif()
+list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 
 # Target Runtime Registration
 add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
@@ -270,7 +286,6 @@ set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_NAME" "${MODULE_NAME}
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_ID_HEX" "${MODULE_ID_HEX}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_MODULE_PATH_NAME" "${PARENT_PROJECT_NAME}::${MODULE_NAME}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_GENERATED_DIR" "${MODULE_REFLECTION_DIR}")
-set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_ENABLED" "${MODULE_REFLECTION_ENABLED}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_HEADERS" "${MODULE_REFLECTION_HEADERS}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SOURCE" "${MODULE_REFLECTION_CPP}")
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_REFLECTION_SCRIPT" "${MODULE_REFLECTION_SCRIPT}")

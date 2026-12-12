@@ -38,9 +38,20 @@ foreach(MODULE ${CURRENT_PROJECT_MODULES})
     add_subdirectory("Source/${MODULE}")
 endforeach()
 
+# Only runtime modules enter the module graph. Host-tool source folders
+# still use normal discovery, but their Build.cmake creates a host executable.
+set(CURRENT_PROJECT_RUNTIME_MODULES "")
+foreach(MODULE IN LISTS CURRENT_PROJECT_MODULES)
+    set(MODULE_TARGET "Module_${PROJECT_NAME}_${MODULE}")
+    get_property(IS_RUNTIME_MODULE GLOBAL PROPERTY "${MODULE_TARGET}_IS_RUNTIME_MODULE")
+    if(IS_RUNTIME_MODULE)
+        list(APPEND CURRENT_PROJECT_RUNTIME_MODULES "${MODULE}")
+    endif()
+endforeach()
+
 set(PREFIXED_MODULES "")
-foreach(MODULE ${CURRENT_PROJECT_MODULES})
-    list(APPEND PREFIXED_MODULES "Module_${PARENT_PROJECT_NAME}_${MODULE}")
+foreach(MODULE IN LISTS CURRENT_PROJECT_RUNTIME_MODULES)
+    list(APPEND PREFIXED_MODULES "Module_${PROJECT_NAME}_${MODULE}")
 endforeach()
 
 set_property(GLOBAL PROPERTY "${PROJECT_NAME}_COMPILED_MODULES" "${PREFIXED_MODULES}")
