@@ -162,8 +162,9 @@ function(telos_generate_reflection_sources)
         foreach(IncludeDir IN LISTS IncludeDirs)
             # Some include roots (notably generated API directories) may be created
             # later in the build, so do not require them to exist at configure time.
-            list(APPEND Arguments --include-dir
-                "$<TARGET_GENEX_EVAL:${ModuleTarget},${IncludeDir}>")
+            set(EvaluatedInclude "$<TARGET_GENEX_EVAL:${ModuleTarget},${IncludeDir}>")
+            list(APPEND Arguments
+                "$<$<BOOL:${EvaluatedInclude}>:--include-dir=${EvaluatedInclude}>")
         endforeach()
         # These are the host compiler's implicit system headers (including the
         # C++ standard library). Pass them as system paths, not -I paths: putting
@@ -173,8 +174,10 @@ function(telos_generate_reflection_sources)
             list(APPEND Arguments --system-include-dir "${SystemIncludeDir}")
         endforeach()
         foreach(Definition IN LISTS CompileDefinitions)
-            list(APPEND Arguments --define
+            set(EvaluatedDefinition
                 "$<TARGET_GENEX_EVAL:${ModuleTarget},${Definition}>")
+            list(APPEND Arguments
+                "$<$<BOOL:${EvaluatedDefinition}>:--define=${EvaluatedDefinition}>")
         endforeach()
 
         # A stamp is the primary output so a successful no-content-change pass
