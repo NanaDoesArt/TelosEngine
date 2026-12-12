@@ -1,4 +1,6 @@
 # Host-side Clang LibTooling executable owned by the HeaderTool module.
+set(MODULE_REFLECTION_ENABLED OFF)
+# Host-side Clang LibTooling executable owned by the HeaderTool module.
 # The project template discovers this Build.cmake like every other module;
 # the workspace pre-build stage consumes this executable before runtime builds.
 add_executable(TelosReflectionHeaderTool EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
