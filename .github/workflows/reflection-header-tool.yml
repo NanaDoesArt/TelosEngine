@@ -158,6 +158,7 @@ jobs:
       - name: Package prebuilt HeaderTool
         shell: bash
         run: |
+          set -euxo pipefail
           tool="$(find build/telos -type f -name TelosReflectionHeaderTool -executable | head -n 1)"
           test -n "$tool"
           resource="$(/usr/lib/llvm-19/bin/clang -print-resource-dir)"
@@ -165,10 +166,12 @@ jobs:
           mkdir -p "$package/clang-resource" "$package/lib"
           cp "$tool" "$package/"
           cp -R "$resource/include" "$package/clang-resource/"
+          ldd "$tool" | tee "$RUNNER_TEMP/header-tool-ldd.txt"
           ldd "$tool" | awk '/=> \/usr\/lib\/llvm-19\/lib\// {print $3} /^\/usr\/lib\/llvm-19\/lib\// {print $1}' | sort -u | while read -r library; do
             cp -L "$library" "$package/lib/"
           done
           patchelf --set-rpath '$ORIGIN/lib' "$package/TelosReflectionHeaderTool"
+          patchelf --print-rpath "$package/TelosReflectionHeaderTool"
           (cd "$RUNNER_TEMP" && zip -qr TelosReflectionHeaderTool-Linux-x86_64.zip TelosReflectionHeaderTool)
       - uses: actions/upload-artifact@v4
         with:
