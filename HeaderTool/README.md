@@ -9,6 +9,7 @@ class nesting, or declarations from source text.
 HeaderTool is a pre-build project. It declares this in `Target.cmake`:
 
 ```cmake
+set(DEVELOPER_ONLY ON)
 set(PREBUILD_STEP ON)
 set(PREBUILD_EXECUTABLE "TelosReflectionHeaderTool")
 ```
@@ -21,14 +22,12 @@ BuildTools/<system>-<processor>/TelosReflectionHeaderTool[.exe]
 BuildTools/<system>-<processor>/clang-resource/include/...
 ```
 
-Normal engine builds use the checked-in executable. Engine developers opt in
-to source-built tooling with `-DTELOS_ENGINE_DEVELOPER=ON`, then build the
-aggregate `TelosEngineDeveloper` target. This enables the HeaderTool source
-project in an isolated host-tools configuration. This keeps developer-tool setup
-independent of runtime dependencies; configure the regular engine workspace
-separately when building the engine itself. The lower-level
-`TELOS_PREBUILD_FROM_SOURCE` option remains available for isolated
-maintainer/CI workflows.
+The `DEVELOPER_ONLY ON` project property prevents the HeaderTool source
+project from being added to ordinary engine configurations. Those builds use
+the checked-in executable. Engine developers lift that restriction in the
+normal workspace with `-DTELOS_ENGINE_DEVELOPER=ON`; the ordinary
+`TelosReflectionHeaderTool` target is then available. The project remains a
+pre-build tool and is not packaged as a runtime project.
 
 ## Source build dependency
 
@@ -43,11 +42,11 @@ If LLVM is installed outside the standard package paths, configure with its
 installation prefix:
 
 ```sh
-cmake -S . -B Intermediate/Build/engine-developer \
+cmake -S . -B Build/CMake \
   -DTELOS_ENGINE_DEVELOPER=ON \
   -DTELOS_LLVM_ROOT=/path/to/llvm
-cmake --build Intermediate/Build/engine-developer \
-  --target TelosEngineDeveloper --config Release
+cmake --build Build/CMake \
+  --target TelosReflectionHeaderTool --config Release
 ```
 
 LLVM and Clang are build dependencies of the host tool only. Engine modules
