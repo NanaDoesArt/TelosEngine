@@ -99,7 +99,7 @@ jobs:
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
         run: |
-          $tool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe" -ErrorAction SilentlyContinue
+          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Checked-in Windows HeaderTool is missing" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Checked-in Clang resource headers are missing" }
           & $tool.FullName --help | Out-Null
@@ -122,7 +122,7 @@ jobs:
           $entry.Refresh()
           if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not regenerate reflection after a transitive header change" }
 
-          $tool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe"
+          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe"
           $before = $entry.LastWriteTimeUtc
           Start-Sleep -Seconds 2
           $tool.LastWriteTimeUtc = [DateTime]::UtcNow
@@ -190,7 +190,7 @@ jobs:
       - name: Verify checked-in HeaderTool and runtime dependencies
         shell: bash
         run: |
-          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
@@ -220,7 +220,7 @@ jobs:
           after="$(stat -c %Y "$stamp")"
           test "$after" -gt "$before"
 
-          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          tool="BuildTools/Linux-x86_64/HeaderTool"
           before="$(stat -c %Y "$stamp")"
           sleep 2
           touch "$tool"
