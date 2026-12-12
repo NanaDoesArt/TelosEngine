@@ -85,6 +85,32 @@ jobs:
           cmake -S . -B build/prebuilt -G "Visual Studio 17 2022" -A x64
           cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
 
+      - name: Verify Visual Studio transitive depfile and prebuilt tool dependencies
+        shell: pwsh
+        run: |
+          $header = "Engine/Source/RObject/Public/Object/Object.h"
+          $entry = Get-ChildItem build/telos -Recurse -Filter ModuleReflection.cpp.stamp | Where-Object {
+            $depfile = Join-Path $_.DirectoryName "ModuleReflection.cpp.d"
+            (Test-Path $depfile) -and (Select-String -Path $depfile -SimpleMatch "Object.h" -Quiet)
+          } | Select-Object -First 1
+          if (-not $entry) { throw "No reflection depfile contains the shared Object.h header" }
+          $before = $entry.LastWriteTimeUtc
+          Start-Sleep -Seconds 2
+          (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
+          cmake --build build/telos --config Release --target TelosReflectionPrebuild --parallel
+          $entry.Refresh()
+          if ($entry.LastWriteTimeUtc -le $before) { throw "Visual Studio did not rebuild reflection after a transitive header change" }
+
+          $prebuiltTool = Get-Item "Utils/Windows-AMD64/TelosReflectionHeaderTool.exe"
+          $prebuiltStamp = Get-ChildItem build/prebuilt -Recurse -Filter ModuleReflection.cpp.stamp | Select-Object -First 1
+          if (-not $prebuiltStamp) { throw "Prebuilt configure did not generate reflection stamps" }
+          $before = $prebuiltStamp.LastWriteTimeUtc
+          Start-Sleep -Seconds 2
+          $prebuiltTool.LastWriteTimeUtc = [DateTime]::UtcNow
+          cmake --build build/prebuilt --config Release --target TelosReflectionPrebuild --parallel
+          $prebuiltStamp.Refresh()
+          if ($prebuiltStamp.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt executable did not regenerate reflection" }
+
   linux-clang-tool:
     name: Configure TelosEngine workspace, run reflection prebuild, and test AST discovery
     runs-on: ubuntu-24.04
@@ -153,4 +179,31 @@ jobs:
           cp -R "$RUNNER_TEMP/prebuilt/TelosReflectionHeaderTool/." Utils/Linux-x86_64/
           cmake -S . -B build/prebuilt -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+
+      - name: Verify Ninja transitive depfile and prebuilt tool dependencies
+        shell: bash
+        run: |
+          header="Engine/Source/RObject/Public/Object/Object.h"
+          stamp=""
+          while IFS= read -r candidate; do
+            depfile="${candidate%.stamp}.d"
+            if grep -Fq "Object.h" "$depfile"; then stamp="$candidate"; break; fi
+          done < <(find build/telos -name ModuleReflection.cpp.stamp -type f)
+          test -n "$stamp"
+          before="$(stat -c %Y "$stamp")"
+          sleep 2
+          touch "$header"
+          cmake --build build/telos --target TelosReflectionPrebuild --parallel
+          after="$(stat -c %Y "$stamp")"
+          test "$after" -gt "$before"
+
+          prebuilt_tool="Utils/Linux-x86_64/TelosReflectionHeaderTool"
+          prebuilt_stamp="$(find build/prebuilt -name ModuleReflection.cpp.stamp -type f | head -n 1)"
+          test -n "$prebuilt_stamp"
+          before="$(stat -c %Y "$prebuilt_stamp")"
+          sleep 2
+          touch "$prebuilt_tool"
+          cmake --build build/prebuilt --target TelosReflectionPrebuild --parallel
+          after="$(stat -c %Y "$prebuilt_stamp")"
+          test "$after" -gt "$before"
 

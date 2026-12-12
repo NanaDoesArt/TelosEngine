@@ -42,9 +42,11 @@ This dependency is used only to build and run the header tool. Engine modules
 and packaged applications do not link against LLVM or Clang.
 
 The tool parses each reflected header with the module's include directories and
-preprocessor definitions collected from its CMake target dependency graph. The
-module's normal compiler still builds the generated registration translation
-unit.
+preprocessor definitions collected from its CMake target dependency graph.
+Configuration-dependent inputs produce configuration-specific registration
+sources and sidecars, so multi-config generators never share generated state
+between Debug and Release. The module's normal compiler still builds the
+generated registration translation unit.
 
 ## Clang builtin headers
 
