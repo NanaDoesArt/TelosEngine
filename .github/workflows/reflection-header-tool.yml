@@ -80,7 +80,7 @@ jobs:
           path: build/telos/_deps
           key: windows-2022-llvm-clang-19.1.7-x64
 
-      - name: Configure engine developer mode
+      - name: Configure isolated HeaderTool build
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -176,7 +176,7 @@ jobs:
           test -f /usr/lib/llvm-19/include/clang/Frontend/ASTUnit.h
           test -f /usr/lib/llvm-19/include/clang/Tooling/Tooling.h
 
-      - name: Configure engine developer mode
+      - name: Configure isolated HeaderTool build
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
