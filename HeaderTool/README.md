@@ -1,6 +1,8 @@
 # Reflection Header Tool
 
-`TelosReflectionHeaderTool` uses Clang's C++ frontend (LibTooling) to discover reflected declarations from the compiler's AST. It does not infer namespaces, class nesting, or declarations from source text.
+`TelosReflectionHeaderTool` uses Clang's C++ frontend (LibTooling) to discover
+reflected declarations from the compiler's AST. It does not infer namespaces,
+class nesting, or declarations from source text.
 
 ## Pre-build stage
 
@@ -19,25 +21,35 @@ BuildTools/<system>-<processor>/TelosReflectionHeaderTool[.exe]
 BuildTools/<system>-<processor>/clang-resource/include/...
 ```
 
-The HeaderTool source build writes its Release executable directly into
-`BuildTools/<system>-<processor>/`, alongside its Clang builtin headers. The
-workspace automatically uses that output on subsequent configurations. If the
-platform executable is absent, CMake builds HeaderTool from source; use
-`-DTELOS_PREBUILD_FROM_SOURCE=ON` to force that path even when an output exists.
+Normal engine builds use the checked-in executable. Engine developers opt in
+to source-built tooling with `-DTELOS_ENGINE_DEVELOPER=ON`, then build the
+aggregate `TelosEngineDeveloper` target. This enables the HeaderTool source
+project while retaining the full runtime workspace. The lower-level
+`TELOS_PREBUILD_FROM_SOURCE` option remains available for isolated
+maintainer/CI workflows.
 
 ## Source build dependency
 
-A source build requires an LLVM/Clang development package that exports
-`LLVMConfig.cmake` and `ClangConfig.cmake`, including the Clang LibTooling
-libraries. Configure CMake with the package prefix or explicit package
-directories when they are not in the default search path, for example:
+A source build requires LLVM 19.1.7 / Clang development files, including
+`LLVMConfig.cmake`, `ClangConfig.cmake`, Clang LibTooling libraries, a
+matching Clang executable, and the resource headers. Windows can download the
+pinned development archive automatically; Linux developers must install the
+matching LLVM/Clang development packages (for example, the LLVM 19 packages
+listed in `BuildTools/README.md`).
+
+If LLVM is installed outside the standard package paths, configure with its
+installation prefix:
 
 ```sh
-cmake -S . -B Build/CMake -DCMAKE_PREFIX_PATH=/path/to/llvm -DTELOS_PREBUILD_FROM_SOURCE=ON
+cmake -S . -B Intermediate/Build/engine-developer \
+  -DTELOS_ENGINE_DEVELOPER=ON \
+  -DTELOS_LLVM_ROOT=/path/to/llvm
+cmake --build Intermediate/Build/engine-developer \
+  --target TelosEngineDeveloper --config Release
 ```
 
-This dependency is used only to build and run the header tool. Engine modules
-and packaged applications do not link against LLVM or Clang.
+LLVM and Clang are build dependencies of the host tool only. Engine modules
+and packaged applications do not link against them.
 
 The tool parses each reflected header with the module's include directories and
 preprocessor definitions collected from its CMake target dependency graph.
@@ -49,6 +61,5 @@ generated registration translation unit.
 ## Clang builtin headers
 
 A source build receives the matching Clang resource directory from CMake. A
-prebuilt tool locates it relative to its own executable (see
-`BuildTools/README.md`), so the distributed tool is self-contained.
-
+prebuilt tool locates it relative to its own executable, so the distributed
+tool is self-contained.
