@@ -307,7 +307,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      actions: write
     steps:
       - name: Check out pull request branch
         uses: actions/checkout@v4
@@ -343,8 +342,14 @@ jobs:
             git push origin "HEAD:${PR_HEAD_REF}"
           fi
 
-      - name: Dispatch prebuilt engine validation
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: gh workflow run reflection-prebuilt-validation.yml --ref "$PR_HEAD_REF"
+
+  validate-prebuilt-engine:
+    name: Validate engine against committed BuildTools
+    needs: commit-buildtools-distributions
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/reflection-prebuilt-validation.yml
+    with:
+      repository: ${{ github.event.pull_request.head.repo.full_name }}
+      ref: ${{ github.event.pull_request.head.ref }}
