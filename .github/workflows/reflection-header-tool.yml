@@ -1,6 +1,12 @@
 name: Reflection Header Tool
 # Validates HeaderTool project dependency wiring and the workspace prebuild.
 
+# Do not spend runner time finishing an obsolete commit after a newer update
+# to the same PR or branch has already queued another validation run.
+concurrency:
+  group: reflection-header-tool-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
     paths:
@@ -34,9 +40,15 @@ jobs:
   windows-msvc-clang-tool:
     name: Validate reflection prebuild and generated sources with MSVC
     runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       # HeaderTool's CMake dependency setup bootstraps the pinned development
       # archive when the Windows runner has only the compiler-only installer.
@@ -44,6 +56,8 @@ jobs:
         run: >
           cmake -S . -B build/telos -G "Visual Studio 17 2022" -A x64
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_PREBUILD_FROM_SOURCE=ON
 
       - name: Build reflection prebuild
@@ -140,6 +154,10 @@ jobs:
 
       - name: Test AST discovery
         run: ctest --test-dir build/telos -C Release --output-on-failure
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
 
       - name: Remove non-distribution Windows build output
         shell: pwsh
