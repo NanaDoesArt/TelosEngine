@@ -71,11 +71,6 @@ if(UNIX AND NOT APPLE)
         "${_llvm_static_libraries}")
     target_link_directories(TelosReflectionHeaderTool PRIVATE ${LLVM_LIBRARY_DIRS})
 
-    find_program(TELOS_LLVM_CONFIG
-        NAMES llvm-config-19 llvm-config
-        HINTS "${LLVM_TOOLS_BINARY_DIR}"
-        REQUIRED
-    )
     execute_process(
         COMMAND "${TELOS_LLVM_CONFIG}" --link-static --system-libs
         RESULT_VARIABLE _llvm_config_result
