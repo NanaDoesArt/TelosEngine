@@ -1,24 +1,27 @@
-# Reflection Header Tool
+# HeaderTool
 
-`TelosReflectionHeaderTool` uses Clang's C++ frontend (LibTooling) to discover
+`HeaderTool` uses Clang's C++ frontend (LibTooling) to discover
 reflected declarations from the compiler's AST. It does not infer namespaces,
 class nesting, or declarations from source text.
 
 ## Host-tool project
 
-HeaderTool is a developer-only host-tool project. It declares its
-executable target in `Target.cmake`:
+HeaderTool is a developer-only host-tool project. Its descriptor declares
+only its project kind and developer visibility:
 
 ```cmake
 set(DEVELOPER_ONLY ON)
-set(HOST_TOOL_TARGET "TelosReflectionHeaderTool")
+set(PROJECT_KIND "HOST_TOOL")
 ```
+
+The executable target name is derived from the project folder (`HeaderTool`);
+there is no independently configurable executable name.
 
 The workspace discovers the host-tool project from its `Target.cmake` descriptor
-and looks for its checked-in executable in `BuildTools/`:
+and looks for the project-named executable in `BuildTools/`:
 
 ```
-BuildTools/<system>-<processor>/TelosReflectionHeaderTool[.exe]
+BuildTools/<system>-<processor>/HeaderTool[.exe]
 BuildTools/<system>-<processor>/clang-resource/include/...
 ```
 
@@ -26,7 +29,7 @@ The `DEVELOPER_ONLY ON` project property prevents the HeaderTool source
 project from being added to ordinary engine configurations. Those builds use
 the checked-in executable. Engine developers lift that restriction in the
 normal workspace with `-DTELOS_ENGINE_DEVELOPER=ON`; the ordinary
-`TelosReflectionHeaderTool` target is then available. The host-tool source is
+`HeaderTool` target is then available. The host-tool source is
 discovered through the same `Source/*/Build.cmake` path as every other
 project. Its `Build.cmake` declares `MODULE_KIND HOST_TOOL` and builds the
 executable from `Private/Main.cpp`. Host-tool sources use the standard
@@ -48,7 +51,7 @@ cmake -S . -B Build/HeaderTool \
   -DTELOS_ENGINE_DEVELOPER=ON \
   -DTELOS_HOST_TOOLS_ONLY=ON \
   -DTELOS_LLVM_ROOT=/path/to/llvm
-cmake --build Build/HeaderTool --target TelosReflectionHeaderTool --config Release
+cmake --build Build/HeaderTool --target HeaderTool --config Release
 ctest --test-dir Build/HeaderTool -R "^ReflectionHeaderTool" --output-on-failure
 ```
 
@@ -74,7 +77,7 @@ cmake -S . -B Build/CMake \
   -DTELOS_ENGINE_DEVELOPER=ON \
   -DTELOS_LLVM_ROOT=/path/to/llvm
 cmake --build Build/CMake \
-  --target TelosReflectionHeaderTool --config Release
+  --target HeaderTool --config Release
 ```
 
 LLVM and Clang are build dependencies of the host tool only. Engine modules

@@ -80,7 +80,7 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
-    telos_get_host_tool(TelosReflectionHeaderTool ReflectionToolCommand ReflectionToolDependencies)
+    telos_get_host_tool(HeaderTool ReflectionToolCommand ReflectionToolDependencies)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
     set(PrebuildCommands "")
@@ -225,7 +225,10 @@ function(telos_generate_reflection_sources)
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
         set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
         add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
-        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES FOLDER "Modules" EXCLUDE_FROM_ALL TRUE)
+        get_target_property(ModuleFolder "${ModuleTarget}" FOLDER)
+        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES
+            FOLDER "${ModuleFolder}"
+            EXCLUDE_FROM_ALL TRUE)
         add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
     endforeach()
 
@@ -288,8 +291,15 @@ function(telos_orchestrate_workspace)
         set(ENTRY_POINT_MODULE "")
         set(BAKED_IN_MODULES "")
         set(DEVELOPER_ONLY OFF)
-        set(HOST_TOOL_TARGET "")
+        set(PROJECT_KIND "RUNTIME")
         include("${ITEM_DIR}/Target.cmake")
+        set(HOST_TOOL_TARGET "")
+        if(PROJECT_KIND STREQUAL "HOST_TOOL")
+            # The project folder is the host executable identity.
+            set(HOST_TOOL_TARGET "${ITEM}")
+        elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
+            message(FATAL_ERROR "[Telos] Project ${ITEM} has unsupported PROJECT_KIND ${PROJECT_KIND}.")
+        endif()
 
         if(HOST_TOOL_TARGET)
             if(NOT HOST_TOOL_TARGET MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")

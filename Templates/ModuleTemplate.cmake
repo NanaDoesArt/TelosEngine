@@ -34,7 +34,6 @@ set(PUBLIC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Public")
 set(PRIVATE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 set(MODULE_CORE_H   "${PUBLIC_DIR}/${MODULE_NAME}.h")
 set(MODULE_KIND "RUNTIME_MODULE")
-set(MODULE_HOST_TOOL_TARGET "")
 
 
 set(LOADING_PHASE "PostEngineInit")
@@ -58,16 +57,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 # tool. Host tools use the same discovery/configuration convention, but do not
 # participate in the engine module graph or receive generated module boilerplate.
 if(MODULE_KIND STREQUAL "HOST_TOOL")
-    if(NOT MODULE_HOST_TOOL_TARGET OR NOT TARGET "${MODULE_HOST_TOOL_TARGET}")
+    # The project folder names its host executable; source descriptors do not
+    # get to invent a second target identity.
+    if(NOT TARGET "${PARENT_PROJECT_NAME}")
         message(FATAL_ERROR
-            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must set "
-            "MODULE_HOST_TOOL_TARGET to a target created by its Build.cmake.")
+            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must define "
+            "the project-named executable target '${PARENT_PROJECT_NAME}'.")
     endif()
-    get_target_property(HOST_TOOL_TARGET_TYPE "${MODULE_HOST_TOOL_TARGET}" TYPE)
+    get_target_property(HOST_TOOL_TARGET_TYPE "${PARENT_PROJECT_NAME}" TYPE)
     if(NOT HOST_TOOL_TARGET_TYPE STREQUAL "EXECUTABLE")
         message(FATAL_ERROR
-            "[Telos] Host-tool target '${MODULE_HOST_TOOL_TARGET}' from "
-            "'${QUALIFIED_MODULE_NAME}' must be an executable.")
+            "[Telos] Host-tool target '${PARENT_PROJECT_NAME}' must be an executable.")
     endif()
     set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" OFF)
     return()
@@ -186,7 +186,7 @@ add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME} ALIAS ${UNIQUE_TARGET_NAME})
 set(API_TARGET "${UNIQUE_TARGET_NAME}_API")
 add_library(${API_TARGET} INTERFACE)
 add_library(${PARENT_PROJECT_NAME}::${MODULE_NAME}API ALIAS ${API_TARGET})
-set_target_properties(${API_TARGET} PROPERTIES FOLDER "Modules")
+set_target_properties(${API_TARGET} PROPERTIES FOLDER "${PARENT_PROJECT_NAME}/Modules")
 target_include_directories(${API_TARGET} INTERFACE
         "${PUBLIC_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}/Public"
@@ -197,7 +197,7 @@ target_compile_features(${API_TARGET} INTERFACE cxx_std_20)
 
 set_target_properties(${UNIQUE_TARGET_NAME} PROPERTIES
         OUTPUT_NAME "Telos-${PARENT_PROJECT_NAME}-${MODULE_NAME}"
-        FOLDER "Modules"
+        FOLDER "${PARENT_PROJECT_NAME}/Modules"
         EXCLUDE_FROM_ALL TRUE
         # Each dynamic module must keep its own copy of inline module state
         # (IMPLEMENT_MODULE's wrapper, module contribution registries, TClassReflection<T>).

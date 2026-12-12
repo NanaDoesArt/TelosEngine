@@ -40,6 +40,9 @@ jobs:
       windows: ${{ steps.filter.outputs.windows }}
       linux: ${{ steps.filter.outputs.linux }}
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Detect affected platform
         id: filter
         uses: dorny/paths-filter@v3
@@ -47,9 +50,15 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
+              - 'Templates/**'
+              - 'CMakeLists.txt'
+              - 'BuildTools/README.md'
               - '.github/workflows/reflection-header-tool.yml'
             linux:
               - 'HeaderTool/**'
+              - 'Templates/**'
+              - 'CMakeLists.txt'
+              - 'BuildTools/README.md'
               - '.github/workflows/reflection-header-tool.yml'
 
   windows-msvc-clang-tool:
@@ -90,7 +99,7 @@ jobs:
           -DTELOS_HOST_TOOLS_ONLY=ON
 
       - name: Build HeaderTool
-        run: cmake --build build/telos --config Release --target TelosReflectionHeaderTool --parallel
+        run: cmake --build build/telos --config Release --target HeaderTool --parallel
 
       - name: Test HeaderTool reflection fixtures
         run: ctest --test-dir build/telos -C Release -R "^ReflectionHeaderTool" --output-on-failure
@@ -102,7 +111,7 @@ jobs:
       - name: Verify Windows HeaderTool distribution
         shell: pwsh
         run: |
-          if (-not (Test-Path "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe")) {
+          if (-not (Test-Path "BuildTools/Windows-AMD64/HeaderTool.exe")) {
             throw "Release HeaderTool executable is missing"
           }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) {
@@ -120,7 +129,7 @@ jobs:
       - name: Validate BuildTools output and reuse
         shell: pwsh
         run: |
-          $tool = Get-Item "BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe" -ErrorAction SilentlyContinue
+          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
@@ -187,7 +196,7 @@ jobs:
           -DTELOS_HOST_TOOLS_ONLY=ON
 
       - name: Build HeaderTool
-        run: cmake --build build/telos --target TelosReflectionHeaderTool --parallel
+        run: cmake --build build/telos --target HeaderTool --parallel
 
       - name: Test HeaderTool reflection fixtures
         run: ctest --test-dir build/telos -R "^ReflectionHeaderTool" --output-on-failure
@@ -195,7 +204,7 @@ jobs:
       - name: Report Linux HeaderTool link mode and size
         shell: bash
         run: |
-          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          tool="BuildTools/Linux-x86_64/HeaderTool"
           echo "HeaderTool executable size:"
           stat -c '%n %s bytes' "$tool"
           echo "Dynamic dependencies before bundling:"
@@ -211,7 +220,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          tool="BuildTools/Linux-x86_64/HeaderTool"
           lib_dir="BuildTools/Linux-x86_64/lib"
           mkdir -p "$lib_dir"
 
@@ -290,7 +299,7 @@ jobs:
       - name: Validate BuildTools output and reuse
         shell: bash
         run: |
-          tool="BuildTools/Linux-x86_64/TelosReflectionHeaderTool"
+          tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
@@ -336,7 +345,8 @@ jobs:
         env:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          chmod +x BuildTools/Linux-x86_64/TelosReflectionHeaderTool
+          chmod +x BuildTools/Linux-x86_64/HeaderTool
+          git rm -f --ignore-unmatch BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe BuildTools/Linux-x86_64/TelosReflectionHeaderTool
           git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
           if git diff --cached --quiet; then
             echo "BuildTools distributions are already up to date."

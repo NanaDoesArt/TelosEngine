@@ -1,6 +1,4 @@
-# Mandatory Project Target Descriptor
-# Host-side reflection tooling is an engine-internal project. Its source target
-# is available only when TELOS_ENGINE_DEVELOPER is enabled. Ordinary engine
-# builds use the checked-in platform executable from BuildTools instead.
+# Host-side build tool project. Its executable target and distribution name
+# are derived from this project folder: HeaderTool.
 set(DEVELOPER_ONLY ON)
-set(HOST_TOOL_TARGET "TelosReflectionHeaderTool")
+set(PROJECT_KIND "HOST_TOOL")
