@@ -203,6 +203,7 @@ set(MACRO_ISOLATION_DIRECTORY "${OUTPUT}.macro-isolation")
 file(MAKE_DIRECTORY "${MACRO_ISOLATION_DIRECTORY}")
 file(WRITE "${MACRO_ISOLATION_DIRECTORY}/DefinesMacro.h" [=[
 #pragma once
+#include "ReflectionAnnotations.h"
 #define TELOS_HEADER_LOCAL_SWITCH 1
 RSTRUCT() struct FMacroDefiningType {};
 ]=])
