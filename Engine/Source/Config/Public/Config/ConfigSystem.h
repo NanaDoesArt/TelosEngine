@@ -79,6 +79,8 @@ public:
         const FString& PrimaryConfigPath = FString(),
         FString* OutError = nullptr);
     bool LoadCategoryFromFile(const FString& Category, const FString& Path, FString* OutError = nullptr);
+    bool SaveCategoryToFile(const FString& Category, const FString& Path, FString* OutError = nullptr) const;
+    void SetString(const char* Category, const char* Section, const char* Key, const FString& Value);
     void Reset();
 
     // RCLASS(Config=Game) selects Config/Game.ini; each declaring type's canonical
