@@ -71,26 +71,16 @@ set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
 
-# The tests exercise the checked-in prebuilt build tool by default, or the
-# source-built tool when engine-developer access is enabled.
+# Build-tool projects own their fixture tests. The workspace discovers
+# their test descriptors just like it discovers their build stages, so the
+# root project does not need to know individual tool names or commands.
 if(TELOS_BUILD_TESTING)
-    telos_get_build_tool(HeaderTool REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES REFLECTION_BUILD_STAGE)
-
-    add_test(
-        NAME ReflectionHeaderToolDiscovery
-        COMMAND ${CMAKE_COMMAND}
-            -DTOOL=${REFLECTION_TOOL_COMMAND}
-            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/Fixtures/ReflectionFixture.h
-            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/ReflectionFixture.gen.cpp
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/VerifyReflectionHeaderTool.cmake
-    )
-
-    add_test(
-        NAME ReflectionHeaderToolCrossModuleInterfaces
-        COMMAND ${CMAKE_COMMAND}
-            -DTOOL=${REFLECTION_TOOL_COMMAND}
-            -DFIXTURE_DIRECTORY=${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/Fixtures/CrossModule
-            -DOUTPUT_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/HeaderToolTests/CrossModule
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/Resources/HeaderTool/VerifyReflectionCrossModule.cmake
-    )
+    get_property(BUILD_TOOL_PROJECTS GLOBAL PROPERTY TELOS_BUILD_TOOL_PROJECTS)
+    foreach(BUILD_TOOL_PROJECT_NAME IN LISTS BUILD_TOOL_PROJECTS)
+        set(BUILD_TOOL_TESTS_FILE
+            "${CMAKE_SOURCE_DIR}/${BUILD_TOOL_PROJECT_NAME}/Tests.cmake")
+        if(EXISTS "${BUILD_TOOL_TESTS_FILE}")
+            include("${BUILD_TOOL_TESTS_FILE}")
+        endif()
+    endforeach()
 endif()
