@@ -119,6 +119,46 @@ private:
     bool bOwnsHandle = false;
 };
 
+
+class FBGFXVertexBuffer final : public IRHIVertexBuffer
+{
+public:
+    FBGFXVertexBuffer(const FRHIVertexBufferDesc& InDesc, bgfx::VertexBufferHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXVertexBuffer() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    const FRHIVertexBufferDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::VertexBufferHandle GetHandle() const { return Handle; }
+private:
+    FRHIVertexBufferDesc Desc;
+    bgfx::VertexBufferHandle Handle = BGFX_INVALID_HANDLE;
+};
+
+class FBGFXIndexBuffer final : public IRHIIndexBuffer
+{
+public:
+    FBGFXIndexBuffer(const FRHIIndexBufferDesc& InDesc, bgfx::IndexBufferHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXIndexBuffer() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    const FRHIIndexBufferDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::IndexBufferHandle GetHandle() const { return Handle; }
+private:
+    FRHIIndexBufferDesc Desc;
+    bgfx::IndexBufferHandle Handle = BGFX_INVALID_HANDLE;
+};
+
+class FBGFXShaderProgram final : public IRHIShaderProgram
+{
+public:
+    explicit FBGFXShaderProgram(bgfx::ProgramHandle InHandle) : Handle(InHandle) {}
+    ~FBGFXShaderProgram() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::ProgramHandle GetHandle() const { return Handle; }
+private:
+    bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
+};
+
 class FBGFXDevice;
 
 class FBGFXRenderTarget final : public IRHIRenderTarget
@@ -164,6 +204,12 @@ public:
     void Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport) override;
     void SetClearColor(const FRHIColor& Color) override;
     void Clear() override;
+    void SetPipelineState(const FRHIPipelineState& State) override;
+    void BindProgram(IRHIShaderProgram& Program) override;
+    void BindVertexBuffer(IRHIVertexBuffer& Buffer) override;
+    void BindIndexBuffer(IRHIIndexBuffer& Buffer) override;
+    void Draw(uint32_t VertexCount, uint32_t FirstVertex) override;
+    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex, int32_t BaseVertex) override;
     void End() override;
 
     bgfx::ViewId GetViewId() const { return ViewId; }
@@ -175,6 +221,9 @@ private:
     FRHIColor ClearColor;
     bool bClearRequested = false;
     bool bTouched = false;
+    bgfx::ProgramHandle BoundProgram = BGFX_INVALID_HANDLE;
+    FRHIPipelineState PipelineState;
+    bool bHasVertexBuffer = false;
 };
 
 class FBGFXDevice final : public IRHIDevice
@@ -189,6 +238,9 @@ public:
 
     TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) override;
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
+    TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
+    TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
+    TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
     void BeginFrame() override;
@@ -467,6 +519,89 @@ void FBGFXPass::Clear()
     bTouched = true;
 }
 
+
+void FBGFXPass::SetPipelineState(const FRHIPipelineState& State)
+{
+    PipelineState = State;
+}
+
+void FBGFXPass::BindProgram(IRHIShaderProgram& Program)
+{
+    auto* BGFXProgram = dynamic_cast<FBGFXShaderProgram*>(&Program);
+    BoundProgram = BGFXProgram && BGFXProgram->IsValid()
+        ? BGFXProgram->GetHandle()
+        : BGFX_INVALID_HANDLE;
+}
+
+void FBGFXPass::BindVertexBuffer(IRHIVertexBuffer& Buffer)
+{
+    auto* BGFXBuffer = dynamic_cast<FBGFXVertexBuffer*>(&Buffer);
+    if (!BGFXBuffer || !BGFXBuffer->IsValid())
+    {
+        bHasVertexBuffer = false;
+        return;
+    }
+    bgfx::setVertexBuffer(0, BGFXBuffer->GetHandle());
+    bHasVertexBuffer = true;
+}
+
+void FBGFXPass::BindIndexBuffer(IRHIIndexBuffer& Buffer)
+{
+    auto* BGFXBuffer = dynamic_cast<FBGFXIndexBuffer*>(&Buffer);
+    if (!BGFXBuffer || !BGFXBuffer->IsValid())
+    {
+        return;
+    }
+    bgfx::setIndexBuffer(BGFXBuffer->GetHandle());
+}
+
+namespace
+{
+    uint64_t ToBGFXPipelineFlags(const FRHIPipelineState& State)
+    {
+        uint64_t Flags = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+        if (State.bDepthTest)
+        {
+            switch (State.DepthCompare)
+            {
+            case ERHIDepthCompare::Always: Flags |= BGFX_STATE_DEPTH_TEST_ALWAYS; break;
+            case ERHIDepthCompare::Less: Flags |= BGFX_STATE_DEPTH_TEST_LESS; break;
+            case ERHIDepthCompare::LessEqual: Flags |= BGFX_STATE_DEPTH_TEST_LEQUAL; break;
+            case ERHIDepthCompare::Equal: Flags |= BGFX_STATE_DEPTH_TEST_EQUAL; break;
+            case ERHIDepthCompare::GreaterEqual: Flags |= BGFX_STATE_DEPTH_TEST_GEQUAL; break;
+            case ERHIDepthCompare::Greater: Flags |= BGFX_STATE_DEPTH_TEST_GREATER; break;
+            case ERHIDepthCompare::NotEqual: Flags |= BGFX_STATE_DEPTH_TEST_NOTEQUAL; break;
+            case ERHIDepthCompare::Never: Flags |= BGFX_STATE_DEPTH_TEST_NEVER; break;
+            }
+        }
+        if (State.bDepthWrite) Flags |= BGFX_STATE_WRITE_Z;
+        if (State.bBlendEnabled) Flags |= BGFX_STATE_BLEND_ALPHA;
+        if (State.CullMode == ERHICullMode::Clockwise) Flags |= BGFX_STATE_CULL_CW;
+        if (State.CullMode == ERHICullMode::CounterClockwise) Flags |= BGFX_STATE_CULL_CCW;
+        return Flags;
+    }
+}
+
+void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
+{
+    if (bHasVertexBuffer && bgfx::isValid(BoundProgram) && VertexCount > 0)
+    {
+        bgfx::setState(ToBGFXPipelineFlags(PipelineState));
+        bgfx::submit(ViewId, BoundProgram);
+        bTouched = true;
+    }
+}
+
+void FBGFXPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex, int32_t BaseVertex)
+{
+    if (bHasVertexBuffer && bgfx::isValid(BoundProgram) && IndexCount > 0)
+    {
+        bgfx::setState(ToBGFXPipelineFlags(PipelineState));
+        bgfx::submit(ViewId, BoundProgram);
+        bTouched = true;
+    }
+}
+
 void FBGFXPass::End()
 {
     if (!bTouched)
@@ -646,6 +781,103 @@ TUniquePtr<IRHITexture> FBGFXDevice::CreateTexture(const FRHITextureDesc& InDesc
     }
 
     return TUniquePtr<IRHITexture>(new FBGFXTexture(InDesc, Handle, true));
+}
+
+
+TUniquePtr<IRHIVertexBuffer> FBGFXDevice::CreateVertexBuffer(
+    const FRHIVertexBufferDesc& InDesc,
+    const void* InitialData)
+{
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || !InDesc.Layout.IsValid())
+        return TUniquePtr<IRHIVertexBuffer>();
+
+    bgfx::VertexLayout Layout;
+    Layout.begin();
+    for (uint8_t Index = 0; Index < InDesc.Layout.AttributeCount; ++Index)
+    {
+        const FRHIVertexAttribute& Attribute = InDesc.Layout.Attributes[Index];
+        bgfx::Attrib::Enum Semantic = bgfx::Attrib::Position;
+        switch (Attribute.Element)
+        {
+        case ERHIVertexElement::Position: Semantic = bgfx::Attrib::Position; break;
+        case ERHIVertexElement::Normal: Semantic = bgfx::Attrib::Normal; break;
+        case ERHIVertexElement::Tangent: Semantic = bgfx::Attrib::Tangent; break;
+        case ERHIVertexElement::Bitangent: Semantic = bgfx::Attrib::Bitangent; break;
+        case ERHIVertexElement::TexCoord0: Semantic = bgfx::Attrib::TexCoord0; break;
+        case ERHIVertexElement::TexCoord1: Semantic = bgfx::Attrib::TexCoord1; break;
+        case ERHIVertexElement::Color0: Semantic = bgfx::Attrib::Color0; break;
+        case ERHIVertexElement::BlendIndices: Semantic = bgfx::Attrib::Indices; break;
+        case ERHIVertexElement::BlendWeights: Semantic = bgfx::Attrib::Weight; break;
+        }
+
+        uint8_t Components = 3;
+        bgfx::AttribType::Enum Type = bgfx::AttribType::Float;
+        bool bNormalized = false;
+        switch (Attribute.Format)
+        {
+        case ERHIVertexFormat::Float1: Components = 1; break;
+        case ERHIVertexFormat::Float2: Components = 2; break;
+        case ERHIVertexFormat::Float3: Components = 3; break;
+        case ERHIVertexFormat::Float4: Components = 4; break;
+        case ERHIVertexFormat::UInt8x4: Components = 4; Type = bgfx::AttribType::Uint8; break;
+        case ERHIVertexFormat::UNorm8x4: Components = 4; Type = bgfx::AttribType::Uint8; bNormalized = true; break;
+        case ERHIVertexFormat::Int16x2: Components = 2; Type = bgfx::AttribType::Int16; break;
+        case ERHIVertexFormat::Int16x4: Components = 4; Type = bgfx::AttribType::Int16; break;
+        case ERHIVertexFormat::SNorm16x2: Components = 2; Type = bgfx::AttribType::Int16; bNormalized = true; break;
+        case ERHIVertexFormat::SNorm16x4: Components = 4; Type = bgfx::AttribType::Int16; bNormalized = true; break;
+        }
+        Layout.add(Semantic, Components, Type, bNormalized);
+    }
+    Layout.end();
+
+    const bgfx::Memory* Memory = bgfx::copy(InitialData, InDesc.Size);
+    const bgfx::VertexBufferHandle Handle = bgfx::createVertexBuffer(Memory, Layout);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIVertexBuffer>();
+
+    return TUniquePtr<IRHIVertexBuffer>(new FBGFXVertexBuffer(InDesc, Handle));
+}
+
+TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
+    const FRHIIndexBufferDesc& InDesc,
+    const void* InitialData)
+{
+    if (!bInitialized || !InitialData || InDesc.Size == 0)
+        return TUniquePtr<IRHIIndexBuffer>();
+
+    const uint16_t Flags = InDesc.b32BitIndices ? BGFX_BUFFER_INDEX32 : BGFX_BUFFER_NONE;
+    const bgfx::IndexBufferHandle Handle = bgfx::createIndexBuffer(
+        bgfx::copy(InitialData, InDesc.Size), Flags);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIIndexBuffer>();
+
+    return TUniquePtr<IRHIIndexBuffer>(new FBGFXIndexBuffer(InDesc, Handle));
+}
+
+TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
+    const FRHIShaderProgramDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIShaderProgram>();
+
+    const bgfx::ShaderHandle VertexShader = bgfx::createShader(
+        bgfx::copy(InDesc.VertexShaderData, InDesc.VertexShaderSize));
+    if (!bgfx::isValid(VertexShader))
+        return TUniquePtr<IRHIShaderProgram>();
+
+    const bgfx::ShaderHandle FragmentShader = bgfx::createShader(
+        bgfx::copy(InDesc.FragmentShaderData, InDesc.FragmentShaderSize));
+    if (!bgfx::isValid(FragmentShader))
+    {
+        bgfx::destroy(VertexShader);
+        return TUniquePtr<IRHIShaderProgram>();
+    }
+
+    const bgfx::ProgramHandle Program = bgfx::createProgram(VertexShader, FragmentShader, true);
+    if (!bgfx::isValid(Program))
+        return TUniquePtr<IRHIShaderProgram>();
+
+    return TUniquePtr<IRHIShaderProgram>(new FBGFXShaderProgram(Program));
 }
 
 TUniquePtr<IRHIPass> FBGFXDevice::CreatePass(const char* DebugName)
