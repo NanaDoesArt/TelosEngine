@@ -1,4 +1,5 @@
 ﻿#include "Object/Object.h"
+#include "Object/Package.h"
 #include "ReflectionRegistry.h"
 #include "Logging/Log.h"
 #include <algorithm>
@@ -1073,6 +1074,17 @@ void FObjectRegistry::EnsureBootstrapClasses()
             Fatal,
             "[ObjectRegistry] Failed to register the bootstrap class '{}'.",
             FObjectScope::StaticClassName()
+        );
+        return;
+    }
+
+    if (RegisterClass<RPackage>(BootstrapModuleName) == EClassRegistrationResult::Failed)
+    {
+        TELOS_LOG(
+            LogCore,
+            Fatal,
+            "[ObjectRegistry] Failed to register the intrinsic package class '{}'.",
+            RPackage::StaticClassName()
         );
         return;
     }
