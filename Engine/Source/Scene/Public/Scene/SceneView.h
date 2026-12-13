@@ -4,6 +4,7 @@
 #include "Math/Color.h"
 #include "Math/IntRect.h"
 #include <rtm/matrix4x4f.h>
+#include <cstdint>
 #include <cmath>
 #include <cstring>
 
