@@ -71,10 +71,10 @@ set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 telos_orchestrate_workspace()
 
-# The tests exercise the checked-in prebuilt HeaderTool by default, or the
-# source-built host tool when engine-developer access is enabled.
+# The tests exercise the checked-in prebuilt build tool by default, or the
+# source-built tool when engine-developer access is enabled.
 if(TELOS_BUILD_TESTING)
-    telos_get_host_tool(HeaderTool REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES)
+    telos_get_build_tool(HeaderTool REFLECTION_TOOL_COMMAND REFLECTION_TOOL_DEPENDENCIES REFLECTION_BUILD_STAGE)
 
     add_test(
         NAME ReflectionHeaderToolDiscovery
