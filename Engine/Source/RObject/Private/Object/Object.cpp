@@ -1183,6 +1183,14 @@ bool FObjectRegistry::RegisterModulePackage(
         return false;
     }
 
+    if (FModuleManager::Get().IsModuleUnloading(ModuleName))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Refused to register a package for '{}' during module teardown.",
+            ModuleName.CStr());
+        return false;
+    }
+
     if (RPackage** Existing = ModulePackages.Find(ModuleName))
     {
         if (*Existing && (*Existing)->GetPackagePath() == PackagePath)
