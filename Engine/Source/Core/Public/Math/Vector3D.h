@@ -19,9 +19,9 @@ namespace Math
             static float GetX(SimdType V) { return rtm::vector_get_x(V); }
             static float GetY(SimdType V) { return rtm::vector_get_y(V); }
             static float GetZ(SimdType V) { return rtm::vector_get_z(V); }
-            static float Length(SimdType V) { return rtm::vector_length3(V); }
-            static float LengthSquared(SimdType V) { return rtm::vector_length_squared3(V); }
-            static float Dot(SimdType A, SimdType B) { return rtm::vector_dot3(A, B); }
+            static float Length(SimdType V) { return rtm::scalar_cast(rtm::vector_length3_as_scalar(V)); }
+            static float LengthSquared(SimdType V) { return rtm::scalar_cast(rtm::vector_length_squared3_as_scalar(V)); }
+            static float Dot(SimdType A, SimdType B) { return rtm::scalar_cast(rtm::vector_dot3_as_scalar(A, B)); }
             static SimdType Normalize(SimdType V) { return rtm::vector_normalize3(V); }
             static SimdType Cross(SimdType A, SimdType B) { return rtm::vector_cross3(A, B); }
         };
@@ -34,9 +34,9 @@ namespace Math
             static double GetX(SimdType V) { return rtm::vector_get_x(V); }
             static double GetY(SimdType V) { return rtm::vector_get_y(V); }
             static double GetZ(SimdType V) { return rtm::vector_get_z(V); }
-            static double Length(SimdType V) { return rtm::vector_length3(V); }
-            static double LengthSquared(SimdType V) { return rtm::vector_length_squared3(V); }
-            static double Dot(SimdType A, SimdType B) { return rtm::vector_dot3(A, B); }
+            static double Length(SimdType V) { return rtm::scalar_cast(rtm::vector_length3_as_scalar(V)); }
+            static double LengthSquared(SimdType V) { return rtm::scalar_cast(rtm::vector_length_squared3_as_scalar(V)); }
+            static double Dot(SimdType A, SimdType B) { return rtm::scalar_cast(rtm::vector_dot3_as_scalar(A, B)); }
             static SimdType Normalize(SimdType V) { return rtm::vector_normalize3(V); }
             static SimdType Cross(SimdType A, SimdType B) { return rtm::vector_cross3(A, B); }
         };
