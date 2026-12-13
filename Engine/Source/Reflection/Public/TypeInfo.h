@@ -74,10 +74,16 @@ struct FTypeInfo
     // moving it to another module changes the path; moving its source file does not.
     FString Path;
 
+    // Virtual package identity used in canonical reflected paths. This is
+    // independent of the module that owns the implementation and metadata.
+    // Example: /Engine/RObject for a class implemented by Engine_RObject.
+    FString PackagePath;
+
     // Internal module identity used by the loader and lifetime system.
     FString OwningModule;
 
-    // Human-facing module identity used only in canonical reflected paths.
+    // Legacy canonical module identity. Retained for source compatibility while
+    // modules migrate to explicit package contributions; it is not package ownership.
     FString CanonicalModuleName;
 
     // The C++ token written at the registration site ("FPlayerData", "RegistryTest::FOuter"),
