@@ -361,11 +361,6 @@ function(telos_orchestrate_workspace)
         "Enable engine-developer tooling and build developer-only build tools from source (requires LLVM/Clang development files)" OFF)
     option(TELOS_BUILD_TOOLS_ONLY
         "Configure only developer build tools; skip runtime projects and third-party engine dependencies" OFF)
-    if(DEFINED TELOS_HOST_TOOLS_ONLY AND TELOS_HOST_TOOLS_ONLY)
-        set(TELOS_BUILD_TOOLS_ONLY ON CACHE BOOL
-            "Configure only developer build tools; skip runtime projects and third-party engine dependencies" FORCE)
-    endif()
-
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
     set(DISCOVERED_PROJECTS "")
     set(BUILD_TOOL_PROJECTS "")
