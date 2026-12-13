@@ -386,7 +386,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
 
         FConfigSystem::Get().SetString("Engine", "Engine", "FrameRate", FString("144"));
-        const bool bSaved = FConfigSystem::Get().SaveCategory(&ErrorText);
+        const bool bSaved = FConfigSystem::Get().SaveCategory(FString("Engine"), &ErrorText);
         FConfigFile RoundTrip;
         const bool bReloaded = bSaved &&
             FConfigFile::LoadFromFile(FString((User / "Engine.ini").string().c_str()), RoundTrip, &ErrorText);
