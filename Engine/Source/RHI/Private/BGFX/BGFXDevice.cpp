@@ -593,10 +593,10 @@ void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
     }
 }
 
-void FBGFXPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex, int32_t BaseVertex)
+void FBGFXPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
     if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundIndexBuffer)
-        && bgfx::isValid(BoundProgram) && IndexCount > 0 && BaseVertex == 0)
+        && bgfx::isValid(BoundProgram) && IndexCount > 0)
     {
         bgfx::setVertexBuffer(0, BoundVertexBuffer);
         bgfx::setIndexBuffer(BoundIndexBuffer, FirstIndex, IndexCount);
