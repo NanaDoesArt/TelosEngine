@@ -58,6 +58,7 @@ public:
     FScene& operator=(const FScene&) = delete;
 
     uint64_t AddPrimitive(const FScenePrimitive& Primitive);
+    bool UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& Primitive);
     bool RemovePrimitive(uint64_t PrimitiveId);
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
     uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
