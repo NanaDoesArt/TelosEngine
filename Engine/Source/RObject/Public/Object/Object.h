@@ -246,10 +246,15 @@ T* NewObject()
     RObject* Owner = Registry.GetConstructionSite();
     if (!Owner)
     {
-        // Which DLL compiled this call decides the owner. That is the point: the object cannot
-        // outlive the code that made it. The runtime owns the scope; the module manager does not
-        // know that objects exist.
-        Owner = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
+        // The module's declared package is the default hierarchy owner. Its
+        // lifetime is still rooted beneath the module scope, so package identity
+        // and module lifetime remain separate concerns.
+        Owner = Registry.GetModulePackage(FString(TELOS_CURRENT_MODULE_NAME));
+        if (!Owner)
+        {
+            // Compatibility for modules that have not declared a package yet.
+            Owner = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
+        }
     }
     if (!Owner)
     {
