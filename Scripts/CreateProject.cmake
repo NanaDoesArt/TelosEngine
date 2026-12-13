@@ -37,7 +37,18 @@ file(WRITE "${PROJ_DIR}/Target.cmake"
         "set(ENTRY_POINT_MODULE \"Engine::Launch\") # Module providing EngineMain()\n"
 )
 
-# 2. Scaffold the mandatory default module (${PROJ_NAME}::${PROJ_NAME})
+# 2. Scaffold the project's default configuration.
+# This mirrors workspace CMake discovery and gives newly created projects a
+# source-controlled DefaultEngine.ini immediately, without waiting for configure.
+set(PROJECT_CONFIG_DIR "${PROJ_DIR}/Config")
+file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
+configure_file(
+    "${ROOT_DIR}/Templates/Config/DefaultEngine.ini"
+    "${PROJECT_CONFIG_DIR}/DefaultEngine.ini"
+    COPYONLY
+)
+
+# 3. Scaffold the mandatory default module (${PROJ_NAME}::${PROJ_NAME})
 set(MOD_DIR "${PROJ_DIR}/Source/${PROJ_NAME}")
 file(MAKE_DIRECTORY "${MOD_DIR}/Public")
 file(MAKE_DIRECTORY "${MOD_DIR}/Private")
@@ -57,4 +68,5 @@ file(WRITE "${MOD_DIR}/Build.cmake"
 )
 
 message(STATUS "[Telos] Created project '${PROJ_NAME}' (${TARGET_TYPE}) with default module '${PROJ_NAME}::${PROJ_NAME}'.")
+message(STATUS "[Telos] Created project configuration at '${PROJECT_CONFIG_DIR}/DefaultEngine.ini'.")
 message(STATUS "[Telos] Reload CMake to add it to your IDE.")
