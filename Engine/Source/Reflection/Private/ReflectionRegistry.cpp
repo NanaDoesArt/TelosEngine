@@ -40,8 +40,8 @@ namespace
         return Instance;
     }
 
-    // Example: module Game::Game + C++ type Game::Characters::Player
-    // -> /Script/Game::Game.Game.Characters.Player.
+    // Example: package /Game/Game + C++ type Game::Characters::Player
+    // -> /Game/Game.Game.Characters.Player.
     // Reserved path-segment characters in module names are percent-encoded so a module
     // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
     // Source-file location is deliberately not part of reflected type identity.
