@@ -364,3 +364,20 @@ private:
 // Legacy compatibility for local classes that are not processed by HeaderTool. A
 // HeaderTool-managed RCLASS derives its interface list directly from public C++ bases, so
 // reflected classes should not declare a second interface list.
+
+#define TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, UniqueId) \
+    namespace { \
+        static bool TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)(const FString& ModuleName) \
+        { \
+            return FObjectRegistry::Get().RegisterModulePackage(ModuleName, FString(PackagePath)); \
+        } \
+        static FModuleStartupRegistrar TELOS_OBJECT_REGISTRAR_JOIN(GModulePackageRegistrar_, UniqueId)( \
+            FString(TELOS_CURRENT_MODULE_NAME), __FILE__, __LINE__, \
+            &TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)); \
+    }
+
+// Declare the module's default virtual package in its module entry point.
+// This contributes a package identity and creates its RPackage before generated
+// reflected class contributions are registered.
+#define REGISTER_MODULE_PACKAGE(PackagePath) \
+    TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, __COUNTER__)
