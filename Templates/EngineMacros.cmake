@@ -29,6 +29,18 @@ function(telos_get_build_tool BUILD_TOOL_NAME OUT_COMMAND OUT_DEPENDENCIES OUT_S
         "restore its platform distribution in BuildTools/.")
 endfunction()
 
+function(telos_get_build_tool_for_capability CAPABILITY OUT_COMMAND OUT_DEPENDENCIES OUT_BUILD_TOOL_NAME OUT_STAGE)
+    get_property(BUILD_TOOL_NAME GLOBAL PROPERTY "TELOS_BUILD_TOOL_CAPABILITY_${CAPABILITY}_PROJECT")
+    if(NOT BUILD_TOOL_NAME)
+        message(FATAL_ERROR "[Telos] No build tool provides capability '${CAPABILITY}'.")
+    endif()
+    telos_get_build_tool("${BUILD_TOOL_NAME}" TOOL_COMMAND TOOL_DEPENDENCIES TOOL_STAGE)
+    set(${OUT_COMMAND} "${TOOL_COMMAND}" PARENT_SCOPE)
+    set(${OUT_DEPENDENCIES} "${TOOL_DEPENDENCIES}" PARENT_SCOPE)
+    set(${OUT_BUILD_TOOL_NAME} "${BUILD_TOOL_NAME}" PARENT_SCOPE)
+    set(${OUT_STAGE} "${TOOL_STAGE}" PARENT_SCOPE)
+endfunction()
+
 function(telos_register_build_stage_target STAGE BUILD_TOOL_NAME OPERATION_TARGET)
     if(NOT STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
         message(FATAL_ERROR "[Telos] Invalid build stage '${STAGE}'.")
@@ -149,7 +161,7 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
-    telos_get_build_tool(HeaderTool ReflectionToolCommand ReflectionToolDependencies ReflectionBuildStage)
+    telos_get_build_tool_for_capability(REFLECTION ReflectionToolCommand ReflectionToolDependencies ReflectionBuildTool ReflectionBuildStage)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
     set(PrebuildCommands "")
@@ -298,7 +310,7 @@ function(telos_generate_reflection_sources)
         set_target_properties("${ModuleTarget}_Reflection" PROPERTIES
             FOLDER "${ModuleFolder}"
             EXCLUDE_FROM_ALL TRUE)
-        telos_register_build_stage_target("${ReflectionBuildStage}" HeaderTool "${ModuleTarget}_Reflection")
+        telos_register_build_stage_target("${ReflectionBuildStage}" "${ReflectionBuildTool}" "${ModuleTarget}_Reflection")
     endforeach()
 
     # Preserve an explicit workspace entry point for CI and developers.
