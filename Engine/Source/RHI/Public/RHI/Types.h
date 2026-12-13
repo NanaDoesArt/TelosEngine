@@ -236,3 +236,19 @@ struct FRHIPipelineState
     bool bDepthWrite = true;
     bool bBlendEnabled = false;
 };
+
+enum class ERHIUniformType : uint8_t
+{
+    Sampler,
+    Vec4,
+    Mat4
+};
+
+struct FRHIUniformDesc
+{
+    const char* Name = nullptr;
+    ERHIUniformType Type = ERHIUniformType::Sampler;
+    uint16_t Count = 1;
+
+    bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
+};
