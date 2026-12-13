@@ -232,7 +232,45 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
         ProjectDirectory = std::filesystem::path(Environment);
     else
-        ProjectDirectory = std::filesystem::current_path(Error);
+    {
+        const std::filesystem::path WorkingDirectory = std::filesystem::current_path(Error);
+        if (!Error)
+        {
+            auto FindProjectRoot = [](std::filesystem::path Candidate) -> std::filesystem::path
+            {
+                while (!Candidate.empty())
+                {
+                    std::error_code ProbeError;
+                    const bool bHasEngineConfig =
+                        std::filesystem::is_directory(Candidate / "Engine" / "Config", ProbeError) &&
+                        !ProbeError;
+                    ProbeError.clear();
+                    const bool bHasGameConfig =
+                        std::filesystem::is_directory(Candidate / "Game" / "Config", ProbeError) &&
+                        !ProbeError;
+                    ProbeError.clear();
+                    const bool bHasProjectConfig =
+                        std::filesystem::is_directory(Candidate / "Config", ProbeError) &&
+                        !ProbeError;
+                    if (bHasEngineConfig && (bHasGameConfig || bHasProjectConfig))
+                        return Candidate;
+
+                    const std::filesystem::path Parent = Candidate.parent_path();
+                    if (Parent == Candidate)
+                        break;
+                    Candidate = Parent;
+                }
+                return {};
+            };
+
+            ProjectDirectory = FindProjectRoot(WorkingDirectory);
+            if (ProjectDirectory.empty())
+                ProjectDirectory = FindProjectRoot(
+                    std::filesystem::path(FPaths::GetDirectoryName(ExecutablePath).CStr()));
+            if (ProjectDirectory.empty())
+                ProjectDirectory = WorkingDirectory;
+        }
+    }
     if (Error || ProjectDirectory.empty())
     {
         SetError(OutError, "Could not determine the project directory for configuration discovery.");
@@ -298,7 +336,9 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     }
 
     const bool bLoadedLayers =
-        LoadFromLayeredDirectories(Layers, sizeof(Layers) / sizeof(Layers[0]), OutError);
+        LoadFromLayeredDirectories(
+            Layers, sizeof(Layers) / sizeof(Layers[0]), OutError,
+            FString(UserConfig.string().c_str()));
     if (bLoadedLayers)
         UserConfigDirectory = FString(UserConfig.string().c_str());
     return bLoadedLayers;
@@ -463,9 +503,17 @@ bool FConfigSystem::SaveCategory(const FString& Category, FString* OutError) con
         return false;
     }
 
+    const FConfigFile* UserSource = UserCategoryFiles.Find(NormalizeCategory(Category));
+    if (!UserSource)
+    {
+        if (OutError)
+            OutError->Empty();
+        return true;
+    }
+
     const FString FileName = FString((std::string(Category.CStr()) + ".ini").c_str());
     const FString Path = FPaths::Combine(UserConfigDirectory, FileName);
-    return SaveCategoryToFile(Category, Path, OutError);
+    return UserSource->SaveToFile(Path, OutError);
 }
 
 void FConfigSystem::SetString(
@@ -485,17 +533,29 @@ void FConfigSystem::SetString(
         return;
 
     Source->SetValue(Section, Key, Value);
+
+    FConfigFile* UserSource = UserCategoryFiles.Find(Normalized);
+    if (!UserSource)
+    {
+        UserCategoryFiles.Add(Normalized, FConfigFile{});
+        UserSource = UserCategoryFiles.Find(Normalized);
+    }
+    if (UserSource)
+        UserSource->SetValue(Section, Key, Value);
+
     if (Normalized == "engine")
         File = *Source;
     bLoaded = true;
 }
 
 bool FConfigSystem::LoadFromLayeredDirectories(
-    const FString* Directories, std::size_t DirectoryCount, FString* OutError)
+    const FString* Directories, std::size_t DirectoryCount, FString* OutError,
+    const FString& WritableDirectory)
 {
     Reset();
     if (OutError)
         OutError->Empty();
+    UserConfigDirectory = WritableDirectory;
     if (DirectoryCount > 0 && !Directories)
     {
         SetError(OutError, "Config directory list is null.");
@@ -565,11 +625,35 @@ bool FConfigSystem::LoadFromLayeredDirectories(
 
             if (Name.empty())
                 continue;
+            const FString Category(Name.c_str());
             if (!LoadCategoryFromFile(
-                FString(Name.c_str()), FString(FilePath.string().c_str()), OutError))
+                Category, FString(FilePath.string().c_str()), OutError))
             {
                 Reset();
                 return false;
+            }
+
+            if (!UserConfigDirectory.IsEmpty())
+            {
+                std::error_code UserPathError;
+                const auto CurrentDirectory = std::filesystem::weakly_canonical(DirectoryPath, UserPathError);
+                const auto WritablePath = std::filesystem::weakly_canonical(
+                    std::filesystem::path(UserConfigDirectory.CStr()), UserPathError);
+                if (!UserPathError && CurrentDirectory == WritablePath)
+                {
+                    FConfigFile UserLayer;
+                    if (!FConfigFile::LoadFromFile(
+                        FString(FilePath.string().c_str()), UserLayer, OutError))
+                    {
+                        Reset();
+                        return false;
+                    }
+                    FConfigFile* ExistingUser = UserCategoryFiles.Find(NormalizeCategory(Category));
+                    if (ExistingUser)
+                        ExistingUser->MergeFrom(UserLayer);
+                    else
+                        UserCategoryFiles.Add(NormalizeCategory(Category), std::move(UserLayer));
+                }
             }
         }
     }
@@ -581,6 +665,7 @@ void FConfigSystem::Reset()
 {
     File = FConfigFile{};
     CategoryFiles.Empty();
+    UserCategoryFiles.Empty();
     LoadedPath.Empty();
     UserConfigDirectory.Empty();
     bLoaded = false;
