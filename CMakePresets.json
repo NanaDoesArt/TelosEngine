@@ -67,6 +67,38 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "win-developer-debug",
+      "displayName": "Windows Debug (Engine Developer)",
+      "inherits": "win-debug",
+      "cacheVariables": {
+        "TELOS_ENGINE_DEVELOPER": "ON"
+      }
+    },
+    {
+      "name": "win-developer-release",
+      "displayName": "Windows Release (Engine Developer)",
+      "inherits": "win-release",
+      "cacheVariables": {
+        "TELOS_ENGINE_DEVELOPER": "ON"
+      }
+    },
+    {
+      "name": "unix-developer-debug",
+      "displayName": "Linux/macOS Debug (Engine Developer)",
+      "inherits": "unix-debug",
+      "cacheVariables": {
+        "TELOS_ENGINE_DEVELOPER": "ON"
+      }
+    },
+    {
+      "name": "unix-developer-release",
+      "displayName": "Linux/macOS Release (Engine Developer)",
+      "inherits": "unix-release",
+      "cacheVariables": {
+        "TELOS_ENGINE_DEVELOPER": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -89,6 +121,26 @@
       "name": "unix-release",
       "displayName": "Build Linux/macOS Release",
       "configurePreset": "unix-release"
+    },
+    {
+      "name": "win-developer-debug",
+      "displayName": "Build Windows Debug (Engine Developer)",
+      "configurePreset": "win-developer-debug"
+    },
+    {
+      "name": "win-developer-release",
+      "displayName": "Build Windows Release (Engine Developer)",
+      "configurePreset": "win-developer-release"
+    },
+    {
+      "name": "unix-developer-debug",
+      "displayName": "Build Linux/macOS Debug (Engine Developer)",
+      "configurePreset": "unix-developer-debug"
+    },
+    {
+      "name": "unix-developer-release",
+      "displayName": "Build Linux/macOS Release (Engine Developer)",
+      "configurePreset": "unix-developer-release"
     }
   ]
 }
