@@ -634,12 +634,31 @@ void FBGFXPass::BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Te
 void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count)
 {
     auto* BGFXUniform = static_cast<FBGFXUniform*>(&Uniform);
-    if (BGFXUniform->IsValid() && Data && Count > 0
-        && BGFXUniform->GetDesc().Type != ERHIUniformType::Sampler
-        && Count <= BGFXUniform->GetDesc().Count)
+    if (!BGFXUniform->IsValid() || !Data || Count == 0
+        || BGFXUniform->GetDesc().Type == ERHIUniformType::Sampler
+        || Count > BGFXUniform->GetDesc().Count)
+        return;
+
+    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
     {
-        bgfx::setUniform(BGFXUniform->GetHandle(), Data, Count);
+        const float* Source = static_cast<const float*>(Data);
+        TArray<float> Transposed;
+        Transposed.Reserve(static_cast<int32_t>(Count) * 16);
+        for (uint16_t MatrixIndex = 0; MatrixIndex < Count; ++MatrixIndex)
+        {
+            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * 16;
+            for (uint32_t Row = 0; Row < 4; ++Row)
+            {
+                for (uint32_t Column = 0; Column < 4; ++Column)
+                    Transposed.Add(Matrix[Row * 4 + Column]);
+            }
+        }
+        // bgfx shader uniforms use the native column-major matrix representation.
+        bgfx::setUniform(BGFXUniform->GetHandle(), Transposed.GetData(), Count);
+        return;
     }
+
+    bgfx::setUniform(BGFXUniform->GetHandle(), Data, Count);
 }
 
 void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
