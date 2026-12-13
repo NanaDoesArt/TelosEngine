@@ -223,9 +223,11 @@ public:
     void SetPipelineState(const FRHIPipelineState& State) override;
     void BindProgram(IRHIShaderProgram& Program) override;
     void BindVertexBuffer(IRHIVertexBuffer& Buffer) override;
-    void BindIndexBuffer(IRHIIndexBuffer& Buffer) override;\n    void BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture) override;\n    void SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count) override;
+    void BindIndexBuffer(IRHIIndexBuffer& Buffer) override;
+    void BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture) override;
+    void SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count) override;
     void Draw(uint32_t VertexCount, uint32_t FirstVertex) override;
-    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex, int32_t BaseVertex) override;
+    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex) override;
     void End() override;
 
     bgfx::ViewId GetViewId() const { return ViewId; }
@@ -257,7 +259,8 @@ public:
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
     TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
     TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
-    TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;\n    TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
+    TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
     void BeginFrame() override;
