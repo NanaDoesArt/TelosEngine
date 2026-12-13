@@ -8,9 +8,12 @@ set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
         Engine::RObject
         Engine::Surface
+        Engine::RenderCore
 )
 
-set(PRIVATE_DEPENDENCY_MODULES)
+set(PRIVATE_DEPENDENCY_MODULES
+        Engine::Scene
+)
 
 set(THIRD_PARTY_DEPENDENCIES
     # External libraries fetched in Project/Dependencies.cmake

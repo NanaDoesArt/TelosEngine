@@ -44,7 +44,7 @@ static int RunEngine(int argc, char* argv[])
 
     if (ErrorLevel == 0)
     {
-        GEngineLoop.Run();
+        GEngineLoop.Start();
     }
 
     GEngineLoop.Shutdown();

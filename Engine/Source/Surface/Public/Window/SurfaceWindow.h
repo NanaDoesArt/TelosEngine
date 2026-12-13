@@ -3,10 +3,16 @@
 #include "SurfaceAPI.h"
 #include "Application/Window.h"
 #include "Math/Math.h"
+#include "Render/SurfaceRenderTarget.h"
+#include "RenderCore/Renderer.h"
 #include "Templates/SmartPointer.h"
+#include "Viewport/SurfaceViewportManager.h"
 #include "Widget/SurfaceCompoundWidget.h"
 
 class FSurfaceApplication;
+class FSurfaceRenderer;
+class IRHIDevice;
+class ISurfaceInputHandler;
 
 struct FSurfaceWindowDefinition
 {
@@ -28,6 +34,8 @@ public:
     {
     }
 
+    ~SurfaceWindow() override;
+
     const FString& GetTitle() const { return Definition.Title; }
     FVector2D GetClientSize() const { return Definition.ClientSize; }
     const FSurfaceWindowDefinition& GetDefinition() const { return Definition; }
@@ -39,6 +47,29 @@ public:
         return NativeWindow ? NativeWindow->GetNativeWindowHandle() : FNativeWindowHandle{};
     }
 
+    // Drawable size in pixels: the coordinate space of the window render target.
+    void GetFramebufferSize(int32& OutWidth, int32& OutHeight) const
+    {
+        if (NativeWindow)
+        {
+            NativeWindow->GetFramebufferSize(OutWidth, OutHeight);
+            return;
+        }
+
+        OutWidth = static_cast<int32>(Definition.ClientSize.X);
+        OutHeight = static_cast<int32>(Definition.ClientSize.Y);
+    }
+
+    // The render target Surface owns for this window. Engine wraps it in its
+    // game-thread-facing FRenderTarget; Surface code uses it directly.
+    FSurfaceRenderTarget* GetRenderTarget() const { return RenderTarget.Get(); }
+    FRenderer* GetRenderer() const { return Renderer.Get(); }
+    FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
+    IRHIDevice* GetRenderDevice() const;
+
+    void SetInputHandler(ISurfaceInputHandler* InHandler) { InputHandler = InHandler; }
+    ISurfaceInputHandler* GetInputHandler() const { return InputHandler; }
+
     bool IsVisible() const { return NativeWindow && NativeWindow->IsVisible(); }
     void Show() { if (NativeWindow) NativeWindow->Show(); }
     void Hide() { if (NativeWindow) NativeWindow->Hide(); }
@@ -46,6 +77,7 @@ public:
 
 private:
     friend class FSurfaceApplication;
+    friend class FSurfaceRenderer;
 
     FWindowDefinition MakeNativeDefinition() const
     {
@@ -61,8 +93,17 @@ private:
     void AttachNativeWindow(FWindow* InWindow) { NativeWindow = InWindow; }
     void DetachNativeWindow() { NativeWindow = nullptr; }
 
+    bool CreateRenderObjects(IRHIDevice& Device, uint32_t Width, uint32_t Height);
+    void DestroyRenderObjects();
+    bool ResizeRenderObjects(uint32_t Width, uint32_t Height);
+
     FSurfaceWindowDefinition Definition;
     FWindow* NativeWindow = nullptr; // FApplication owns the native FWindow.
+
+    TUniquePtr<FSurfaceRenderTarget> RenderTarget;
+    TUniquePtr<FRenderer> Renderer;
+    TUniquePtr<FSurfaceViewportManager> ViewportManager;
+    ISurfaceInputHandler* InputHandler = nullptr;
 };
 
 template <typename TSurface, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>

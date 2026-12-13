@@ -1,0 +1,106 @@
+#pragma once
+
+#include "RHIAPI.h"
+#include "RHI/Types.h"
+#include "Templates/SmartPointer.h"
+
+// ==============================================================================
+// RHI device, render target and render-pass interfaces.
+//
+// A render pass is the unit a renderer submits work into. In the current BGFX
+// backend one pass maps to one BGFX view; that mapping is an implementation detail
+// and must not appear above this header.
+// ==============================================================================
+
+class RHI_API IRHITexture
+{
+public:
+    virtual ~IRHITexture() = default;
+
+    IRHITexture(const IRHITexture&) = delete;
+    IRHITexture& operator=(const IRHITexture&) = delete;
+
+    virtual const FRHITextureDesc& GetDesc() const = 0;
+    virtual bool IsValid() const = 0;
+
+protected:
+    IRHITexture() = default;
+};
+
+class RHI_API IRHIRenderTarget
+{
+public:
+    virtual ~IRHIRenderTarget() = default;
+
+    IRHIRenderTarget(const IRHIRenderTarget&) = delete;
+    IRHIRenderTarget& operator=(const IRHIRenderTarget&) = delete;
+
+    virtual const FRHIRenderTargetDesc& GetDesc() const = 0;
+    virtual bool IsWindowTarget() const = 0;
+    virtual bool IsValid() const = 0;
+    virtual bool Resize(uint32_t Width, uint32_t Height) = 0;
+
+    // Target-owned texture views. They remain valid only while the target is alive and
+    // are null when the backend cannot expose the attachment (for example, a device-
+    // owned main swap chain).
+    virtual IRHITexture* GetColorTexture() = 0;
+    virtual IRHITexture* GetDepthTexture() = 0;
+
+    uint32_t GetWidth() const { return GetDesc().Width; }
+    uint32_t GetHeight() const { return GetDesc().Height; }
+
+protected:
+    IRHIRenderTarget() = default;
+};
+
+class RHI_API IRHIPass
+{
+public:
+    virtual ~IRHIPass() = default;
+
+    IRHIPass(const IRHIPass&) = delete;
+    IRHIPass& operator=(const IRHIPass&) = delete;
+
+    // Binds the pass to a target and the target-relative pixel rectangle it may write.
+    virtual void Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport) = 0;
+
+    virtual void SetClearColor(const FRHIColor& Color) = 0;
+    virtual void Clear() = 0;
+
+    // Declares that the pass must be processed even when it has no draw calls.
+    // Renderers call this after submitting their work.
+    virtual void End() = 0;
+
+protected:
+    IRHIPass() = default;
+};
+
+class RHI_API IRHIDevice
+{
+public:
+    virtual ~IRHIDevice() = default;
+
+    IRHIDevice(const IRHIDevice&) = delete;
+    IRHIDevice& operator=(const IRHIDevice&) = delete;
+
+    virtual bool Initialize(const FRHIDeviceDesc& Desc) = 0;
+    virtual void Shutdown() = 0;
+    virtual bool IsInitialized() const = 0;
+    virtual const char* GetBackendName() const = 0;
+
+    virtual TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) = 0;
+    virtual TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;
+
+    virtual void BeginFrame() = 0;
+    virtual void EndFrame() = 0;
+    virtual void WaitIdle() = 0;
+
+protected:
+    IRHIDevice() = default;
+};
+
+// Creates a device from the first registered RHI backend. The RHI module registers
+// its BGFX backend during module startup; a future backend can replace it without
+// changing RenderCore, Surface, or Engine.
+RHI_API TUniquePtr<IRHIDevice> CreateRHIDevice();

@@ -1,0 +1,137 @@
+#include "Viewport/SurfaceViewportManager.h"
+
+#include "RenderCore/Renderer.h"
+#include "Viewport/SurfaceViewport.h"
+
+FSurfaceViewportManager::FSurfaceViewportManager(FRenderer& InRenderer)
+    : Renderer(InRenderer)
+{
+}
+
+FSurfaceViewportManager::~FSurfaceViewportManager()
+{
+    RemoveAllViewports();
+}
+
+void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
+{
+    if (ContainsViewport(&Viewport))
+    {
+        return;
+    }
+
+    const int32_t InsertIndex = FindInsertIndex(Viewport.GetSortOrder());
+    Viewports.Emplace(nullptr);
+    for (int32_t Index = Viewports.Num() - 1; Index > InsertIndex; --Index)
+    {
+        Viewports[Index] = Viewports[Index - 1];
+    }
+    Viewports[InsertIndex] = &Viewport;
+
+    Renderer.AddLayer(&Viewport);
+}
+
+bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
+{
+    for (int32_t Index = 0; Index < Viewports.Num(); ++Index)
+    {
+        if (Viewports[Index] != &Viewport)
+        {
+            continue;
+        }
+
+        Renderer.RemoveLayer(&Viewport);
+        Viewports.RemoveAt(Index);
+        return true;
+    }
+
+    return false;
+}
+
+void FSurfaceViewportManager::RemoveAllViewports()
+{
+    for (ISurfaceViewport* Viewport : Viewports)
+    {
+        if (Viewport)
+        {
+            Renderer.RemoveLayer(Viewport);
+        }
+    }
+
+    Viewports.Empty();
+}
+
+bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport) const
+{
+    for (const ISurfaceViewport* Existing : Viewports)
+    {
+        if (Existing == Viewport)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& SurfacePoint) const
+{
+    // Later entries sit above earlier ones, so hit-test from the top down.
+    for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
+    {
+        ISurfaceViewport* Viewport = Viewports[Index];
+        if (Viewport && Viewport->GetViewportRect().Contains(SurfacePoint))
+        {
+            return Viewport;
+        }
+    }
+
+    return nullptr;
+}
+
+bool FSurfaceViewportManager::RouteSurfaceInput(
+    const FApplicationEvent& Event,
+    const FIntPoint& SurfacePoint) const
+{
+    for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
+    {
+        ISurfaceViewport* Viewport = Viewports[Index];
+        if (!Viewport || !Viewport->GetViewportRect().Contains(SurfacePoint))
+        {
+            continue;
+        }
+
+        const FIntRect Rect = Viewport->GetViewportRect();
+        const FIntPoint LocalPoint(SurfacePoint.X - Rect.Min.X, SurfacePoint.Y - Rect.Min.Y);
+        if (Viewport->OnSurfaceInput(Event, LocalPoint))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void FSurfaceViewportManager::ResizeViewports(const FIntPoint& NewSurfaceSize)
+{
+    for (ISurfaceViewport* Viewport : Viewports)
+    {
+        if (Viewport)
+        {
+            Viewport->OnSurfaceResized(NewSurfaceSize);
+        }
+    }
+}
+
+int32_t FSurfaceViewportManager::FindInsertIndex(int32_t SortOrder) const
+{
+    for (int32_t Index = 0; Index < Viewports.Num(); ++Index)
+    {
+        if (SortOrder < Viewports[Index]->GetSortOrder())
+        {
+            return Index;
+        }
+    }
+
+    return Viewports.Num();
+}

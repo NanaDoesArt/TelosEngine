@@ -1,7 +1,10 @@
 #include "Application/SurfaceApplication.h"
 
 #include "Application/Application.h"
+#include "Input/SurfaceInputHandler.h"
 #include "Logging/Log.h"
+#include "Render/SurfaceRenderer.h"
+#include "Window/SurfaceWindowManager.h"
 
 #include <cassert>
 
@@ -52,16 +55,46 @@ void FSurfaceApplication::Initialize()
     FApplication& Application = FApplication::Get();
     bPreviousAutoExitOnWindowClose = Application.GetAutoExitOnWindowClose();
     Application.SetAutoExitOnWindowClose(false);
+
+    SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(new FSurfaceRenderer());
+    WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
+
+    // Device creation is lazy in the BGFX backend: the first window swap chain initializes
+    // the device. Initialize() here only prepares the RHI abstraction so a missing backend
+    // is reported at window creation.
+    if (!SurfaceRenderer->Initialize())
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] No RHI device is available yet; window creation will fail.");
+    }
+
     bInitialized = true;
 }
 
 void FSurfaceApplication::Shutdown()
 {
-    // Surface windows must release their native FWindows before the Application backend shuts
-    // down. FApplication remains independently owned by the Application module.
+    // Render targets must go before the native windows they present into, and the device
+    // must outlive every render target.
     while (!Windows.IsEmpty())
     {
         TSharedRef<SurfaceWindow> Window = Windows[Windows.Num() - 1];
+
+        ISurfaceInputHandler* Handler = Window->GetInputHandler();
+        if (Handler)
+        {
+            Handler->OnSurfaceWindowDestroyed(*Window);
+            Window->SetInputHandler(nullptr);
+        }
+
+        if (WindowManager)
+        {
+            WindowManager->UnregisterWindow(*Window);
+        }
+
+        if (SurfaceRenderer)
+        {
+            SurfaceRenderer->ShutdownWindow(*Window);
+        }
 
         if (Window->NativeWindow)
         {
@@ -73,6 +106,9 @@ void FSurfaceApplication::Shutdown()
     }
 
     PendingEvents.Empty();
+
+    WindowManager.Reset();
+    SurfaceRenderer.Reset();
 
     if (bInitialized)
     {
@@ -124,7 +160,30 @@ bool FSurfaceApplication::AddWindow(
     }
 
     Window->AttachNativeWindow(NativeWindow);
+
+    // The drawable size, not the requested client size, is what the swap chain must match.
+    int32 FramebufferWidth = 0;
+    int32 FramebufferHeight = 0;
+    NativeWindow->GetFramebufferSize(FramebufferWidth, FramebufferHeight);
+    if (FramebufferWidth <= 0 || FramebufferHeight <= 0)
+    {
+        FramebufferWidth = static_cast<int32>(Definition.ClientSize.X);
+        FramebufferHeight = static_cast<int32>(Definition.ClientSize.Y);
+    }
+
+    if (!SurfaceRenderer->InitializeWindow(
+            *Window,
+            static_cast<uint32_t>(FramebufferWidth),
+            static_cast<uint32_t>(FramebufferHeight)))
+    {
+        TELOS_LOG(LogCore, Error, "[Surface] Failed to create the window's render target.");
+        FApplication::Get().DestroyWindow(NativeWindow);
+        Window->DetachNativeWindow();
+        return false;
+    }
+
     Windows.Add(Window);
+    WindowManager->RegisterWindow(*Window);
 
     if (bShowImmediately && Definition.bInitiallyVisible)
     {
@@ -142,6 +201,17 @@ bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
         {
             continue;
         }
+
+        WindowManager->UnregisterWindow(*Window);
+
+        ISurfaceInputHandler* Handler = Window->GetInputHandler();
+        if (Handler)
+        {
+            Handler->OnSurfaceWindowDestroyed(*Window);
+            Window->SetInputHandler(nullptr);
+        }
+
+        SurfaceRenderer->ShutdownWindow(*Window);
 
         if (Window->NativeWindow)
         {
@@ -174,7 +244,22 @@ SurfaceWindow* FSurfaceApplication::FindWindow(FWindowId Id) const
     return nullptr;
 }
 
-void FSurfaceApplication::Tick()
+FSurfaceRenderer* FSurfaceApplication::GetSurfaceRenderer() const
+{
+    return SurfaceRenderer.Get();
+}
+
+FSurfaceWindowManager* FSurfaceApplication::GetWindowManager() const
+{
+    return WindowManager.Get();
+}
+
+IRHIDevice* FSurfaceApplication::GetRenderDevice() const
+{
+    return SurfaceRenderer ? SurfaceRenderer->GetDevice() : nullptr;
+}
+
+void FSurfaceApplication::Tick(float DeltaSeconds)
 {
     if (!bInitialized)
     {
@@ -184,6 +269,66 @@ void FSurfaceApplication::Tick()
     FApplication& Application = FApplication::Get();
     Application.PumpEvents();
     Application.DrainEvents(PendingEvents);
+
+    // Follow every drawable resize before input is routed: mouse coordinates are in
+    // window space and viewport hit-testing maps them through the current target size.
+    for (const TSharedRef<SurfaceWindow>& Window : Windows)
+    {
+        if (!Window->NativeWindow)
+        {
+            continue;
+        }
+
+        int32 FramebufferWidth = 0;
+        int32 FramebufferHeight = 0;
+        Window->NativeWindow->GetFramebufferSize(FramebufferWidth, FramebufferHeight);
+
+        FSurfaceRenderTarget* Target = Window->GetRenderTarget();
+        if (!Target || FramebufferWidth <= 0 || FramebufferHeight <= 0)
+        {
+            continue;
+        }
+
+        if (Target->GetWidth() != static_cast<uint32_t>(FramebufferWidth)
+            || Target->GetHeight() != static_cast<uint32_t>(FramebufferHeight))
+        {
+            if (Window->ResizeRenderObjects(
+                    static_cast<uint32_t>(FramebufferWidth),
+                    static_cast<uint32_t>(FramebufferHeight)))
+            {
+                ISurfaceInputHandler* Handler = Window->GetInputHandler();
+                if (Handler)
+                {
+                    Handler->OnSurfaceResize(
+                        *Window,
+                        static_cast<uint32_t>(FramebufferWidth),
+                        static_cast<uint32_t>(FramebufferHeight));
+                }
+            }
+        }
+    }
+
+    // Each window's input handler decides which viewport receives the event. The event is
+    // still drained afterwards so the engine's global extension point also sees it.
+    if (WindowManager)
+    {
+        for (const FApplicationEvent& Event : PendingEvents)
+        {
+            WindowManager->RouteEvent(Event);
+        }
+    }
+
+    if (SurfaceRenderer && SurfaceRenderer->IsInitialized())
+    {
+        SurfaceRenderer->BeginFrame();
+
+        for (const TSharedRef<SurfaceWindow>& Window : Windows)
+        {
+            SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
+        }
+
+        SurfaceRenderer->EndFrame();
+    }
 }
 
 bool FSurfaceApplication::IsExitRequested() const

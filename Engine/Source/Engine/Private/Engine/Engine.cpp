@@ -27,7 +27,7 @@ void REngine::Shutdown()
 void REngine::Tick(const FFrameTime& FrameTime)
 {
     FSurfaceApplication& Application = FSurfaceApplication::Get();
-    Application.Tick();
+    Application.Tick(static_cast<float>(FrameTime.DeltaSeconds));
 
     // Surface owns the pending queue. Drain it every frame and forward each event
     // through the engine extension point so an unhandled event cannot accumulate.
