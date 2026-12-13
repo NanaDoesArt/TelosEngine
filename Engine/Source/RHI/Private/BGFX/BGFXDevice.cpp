@@ -287,8 +287,6 @@ bool FBGFXRenderTarget::CreateOffscreenResources()
 
     if (!bgfx::isValid(FrameBuffer))
     {
-        ColorTexture = BGFX_INVALID_HANDLE;
-        DepthTexture = BGFX_INVALID_HANDLE;
         DestroyOffscreenResources();
         return false;
     }
