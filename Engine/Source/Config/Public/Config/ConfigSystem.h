@@ -84,6 +84,8 @@ public:
         const FString* Directories, std::size_t DirectoryCount, FString* OutError = nullptr);
     bool LoadCategoryFromFile(const FString& Category, const FString& Path, FString* OutError = nullptr);
     bool SaveCategoryToFile(const FString& Category, const FString& Path, FString* OutError = nullptr) const;
+    bool SaveCategory(const FString& Category, FString* OutError = nullptr) const;
+    const FString& GetUserConfigDirectory() const { return UserConfigDirectory; }
     void SetString(const char* Category, const char* Section, const char* Key, const FString& Value);
     void Reset();
 
@@ -165,5 +167,6 @@ private:
     FConfigFile File;
     TMap<FString, FConfigFile> CategoryFiles;
     FString LoadedPath;
+    FString UserConfigDirectory;
     bool bLoaded = false;
 };
