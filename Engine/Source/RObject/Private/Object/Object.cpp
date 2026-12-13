@@ -138,7 +138,8 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     const FString& ModuleName,
     TFunction<RObject*()> Factory,
     TFunction<void(RObject*)> CdoDeleter,
-    void (*AttachInterfaces)(FClassInfo&))
+    void (*AttachInterfaces)(FClassInfo&),
+    void* (*CastToSuper)(void*))
 {
     CheckGameThread("RegisterClass");
 
@@ -245,6 +246,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     FClassInfo NewClass;
     NewClass.TypeInfo = &TypeInfo;
     NewClass.SuperClassName = SuperName;
+    NewClass.CastToSuper = CastToSuper;
     NewClass.Factory = std::move(Factory);
     NewClass.CdoDeleter = std::move(CdoDeleter);
 

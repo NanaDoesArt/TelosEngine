@@ -151,7 +151,9 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     if (!ConfigPath.empty())
     {
         FString LoadError;
-        if (!FConfigSystem::Get().LoadFromFile(FString(ConfigPath.c_str()), &LoadError))
+        const FString ConfigPathValue(ConfigPath.c_str());
+        const FString ConfigDirectory = FPaths::GetDirectoryName(ConfigPathValue);
+        if (!FConfigSystem::Get().LoadFromDirectory(ConfigDirectory, ConfigPathValue, &LoadError))
         {
             TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", LoadError.CStr());
             return 4;
@@ -265,6 +267,17 @@ int32 FEngineLoop::Init()
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: failed to construct the engine instance.");
         return 6;
+    }
+
+    // Apply reflected Config properties after the selected class and its metadata are registered,
+    // but before engine initialization consumes those values.
+    FString ObjectConfigError;
+    if (!FConfigSystem::Get().ApplyObjectConfig(*GEngine, &ObjectConfigError))
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: could not apply engine object config: {}", ObjectConfigError.CStr());
+        Destroy(GEngine);
+        GEngine = nullptr;
+        return 7;
     }
 
     // Subscribe before Init(): engine initialization itself is allowed to request shutdown.

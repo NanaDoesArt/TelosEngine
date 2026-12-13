@@ -178,6 +178,7 @@ bool FConfigSystem::LoadCategoryFromFile(
     }
 
     CategoryFiles.Add(Key, std::move(Loaded));
+    bLoaded = true;
     return true;
 }
 
@@ -280,6 +281,9 @@ const FConfigFile* FConfigSystem::FindCategoryFile(const FString& Category) cons
 
 bool FConfigSystem::ApplyObjectConfig(RObject& Object, FString* OutError) const
 {
+    if (OutError)
+        OutError->Empty();
+
     const FClassInfo* RuntimeClass = Object.GetClass();
     if (!RuntimeClass)
     {
@@ -329,6 +333,9 @@ bool FConfigSystem::ApplyObjectConfig(
         SetError(OutError, "Cannot apply config to an object without registered class metadata.");
         return false;
     }
+
+    if (RuntimeClass->GetTypeInfo()->Metadata.Has("Transient"))
+        return true;
 
     const FString* DeclaredCategory = nullptr;
     for (const FClassInfo* Current = RuntimeClass; Current; Current = Current->SuperClass)
