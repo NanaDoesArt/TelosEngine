@@ -142,8 +142,8 @@ private:
     FRHIRenderTargetDesc Desc;
     bool bMainSwapChain = false;
     bgfx::FrameBufferHandle FrameBuffer = BGFX_INVALID_HANDLE;
-    bgfx::TextureHandle PendingColorTexture = BGFX_INVALID_HANDLE;
-    bgfx::TextureHandle PendingDepthTexture = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle ColorTexture = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle DepthTexture = BGFX_INVALID_HANDLE;
     TUniquePtr<FBGFXTexture> ColorTextureView;
     TUniquePtr<FBGFXTexture> DepthTextureView;
 };
@@ -181,6 +181,7 @@ public:
     const char* GetBackendName() const override { return "BGFX"; }
 
     TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) override;
+    TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
     void BeginFrame() override;
@@ -561,6 +562,40 @@ TUniquePtr<IRHIRenderTarget> FBGFXDevice::CreateRenderTarget(const FRHIRenderTar
     }
 
     return TUniquePtr<IRHIRenderTarget>(Target);
+}
+
+TUniquePtr<IRHITexture> FBGFXDevice::CreateTexture(const FRHITextureDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid() || InDesc.Depth != 1
+        || InDesc.Width > MaxBGFXDimension || InDesc.Height > MaxBGFXDimension)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] Cannot create texture '{}': invalid device state or description.",
+            InDesc.DebugName ? InDesc.DebugName : "Unnamed");
+        return TUniquePtr<IRHITexture>();
+    }
+
+    const bgfx::TextureFormat::Enum Format = ToBGFXFormat(
+        InDesc.Format,
+        InDesc.Usage == ERHITextureUsage::DepthStencil);
+    const uint64_t Flags = ToBGFXTextureFlags(InDesc);
+    const bgfx::TextureHandle Handle = bgfx::createTexture2D(
+        static_cast<uint16_t>(InDesc.Width),
+        static_cast<uint16_t>(InDesc.Height),
+        InDesc.NumMips > 1,
+        1,
+        Format,
+        Flags);
+
+    if (!bgfx::isValid(Handle))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] Failed to create texture '{}'.",
+            InDesc.DebugName ? InDesc.DebugName : "Unnamed");
+        return TUniquePtr<IRHITexture>();
+    }
+
+    return TUniquePtr<IRHITexture>(new FBGFXTexture(InDesc, Handle, true));
 }
 
 TUniquePtr<IRHIPass> FBGFXDevice::CreatePass(const char* DebugName)
