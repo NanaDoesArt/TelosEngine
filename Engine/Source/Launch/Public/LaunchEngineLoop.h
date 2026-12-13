@@ -18,8 +18,8 @@ public:
     // Initialize process services before loading runtime modules.
     int PreInit(int argc, char* argv[]);
     int32 Init();
-    void Run();
-    void TickFrame();
+    void Start();
+    void Tick();
     void Shutdown();
 
     ~FEngineLoop();

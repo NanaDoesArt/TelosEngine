@@ -210,7 +210,7 @@ int32 FEngineLoop::Init()
     return 0;
 }
 
-void FEngineLoop::Run()
+void FEngineLoop::Start()
 {
     if (State != EState::Initialized)
     {
@@ -219,11 +219,11 @@ void FEngineLoop::Run()
 
     while (!IsExitRequested() && GEngine)
     {
-        TickFrame();
+        Tick();
     }
 }
 
-void FEngineLoop::TickFrame()
+void FEngineLoop::Tick()
 {
     if (State != EState::Initialized || IsExitRequested() || !GEngine)
     {
