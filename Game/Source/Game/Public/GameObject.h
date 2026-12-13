@@ -20,7 +20,16 @@ public:
         OnHealthChanged.Broadcast(Health);
         TELOS_LOG(LogCore, Info, "Entity created!");
     }
+    
+    RPROPERTY()
     int32 number = 10;
+    
+    RFUNCTION()
+    float GetNumber();
+    
+    RFUNCTION()
+    WGameObject* GetOwner(TFunction<bool(WGameObject*)>);
+    
 
     float Health = 10.0f;
 
