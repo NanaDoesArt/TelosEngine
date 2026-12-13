@@ -58,6 +58,6 @@ struct FMetadata
 
     bool IsEmpty() const
     {
-        return Entries.IsEmpty();
+        return Entries.Num() == 0;
     }
 };
