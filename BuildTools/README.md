@@ -38,9 +38,7 @@ build-tool project declares `PROJECT_KIND BUILD_TOOL`, its `BUILD_STAGE`, and
 configure that source project; it must resolve the checked-in executable from
 `BuildTools/<platform>/` (with a flat-directory fallback). A missing executable
 is a distribution error and configuration fails rather than silently trying
-to build LLVM/Clang-dependent source. If the expected platform binary is missing,
-configuration fails with a distribution error rather than silently trying to
-build LLVM/Clang-dependent tooling.
+to build LLVM/Clang-dependent source.
 
 ## Engine developer tooling
 
@@ -93,8 +91,8 @@ matching Clang executable, and its resource headers.
 
 The generic project template places each build-tool executable in the
 corresponding platform directory. Multi-configuration Debug builds use a
-`DEBUG/` subdirectory; the Release distribution remains at the platform root. Tool-specific packaging steps place any
-additional runtime files beside it. Validate and commit those outputs when
+`DEBUG/` subdirectory; the Release distribution remains at the platform root.
+Tool-specific packaging steps place any additional runtime files beside it. Validate and commit those outputs when
 building manually. The pull-request CI workflow updates the distributions
 automatically for source-built changes.
 
