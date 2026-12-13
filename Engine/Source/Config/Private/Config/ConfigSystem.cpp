@@ -298,7 +298,7 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     }
 
     const bool bLoadedLayers =
-        LoadFromLayeredDirectories(Layers, sizeof(Layers) / sizeof(Layers[0]), OutError);
+        LoadFromLayeredDirectories(\n            Layers, sizeof(Layers) / sizeof(Layers[0]), OutError,\n            FString(UserConfig.string().c_str()));
     if (bLoadedLayers)
         UserConfigDirectory = FString(UserConfig.string().c_str());
     return bLoadedLayers;
@@ -463,9 +463,17 @@ bool FConfigSystem::SaveCategory(const FString& Category, FString* OutError) con
         return false;
     }
 
+    const FConfigFile* UserSource = UserCategoryFiles.Find(NormalizeCategory(Category));
+    if (!UserSource)
+    {
+        if (OutError)
+            OutError->Empty();
+        return true;
+    }
+
     const FString FileName = FString((std::string(Category.CStr()) + ".ini").c_str());
     const FString Path = FPaths::Combine(UserConfigDirectory, FileName);
-    return SaveCategoryToFile(Category, Path, OutError);
+    return UserSource->SaveToFile(Path, OutError);
 }
 
 void FConfigSystem::SetString(
@@ -485,6 +493,16 @@ void FConfigSystem::SetString(
         return;
 
     Source->SetValue(Section, Key, Value);
+
+    FConfigFile* UserSource = UserCategoryFiles.Find(Normalized);
+    if (!UserSource)
+    {
+        UserCategoryFiles.Add(Normalized, FConfigFile{});
+        UserSource = UserCategoryFiles.Find(Normalized);
+    }
+    if (UserSource)
+        UserSource->SetValue(Section, Key, Value);
+
     if (Normalized == "engine")
         File = *Source;
     bLoaded = true;
@@ -565,11 +583,35 @@ bool FConfigSystem::LoadFromLayeredDirectories(
 
             if (Name.empty())
                 continue;
+            const FString Category(Name.c_str());
             if (!LoadCategoryFromFile(
-                FString(Name.c_str()), FString(FilePath.string().c_str()), OutError))
+                Category, FString(FilePath.string().c_str()), OutError))
             {
                 Reset();
                 return false;
+            }
+
+            if (!UserConfigDirectory.IsEmpty())
+            {
+                std::error_code UserPathError;
+                const auto CurrentDirectory = std::filesystem::weakly_canonical(DirectoryPath, UserPathError);
+                const auto WritablePath = std::filesystem::weakly_canonical(
+                    std::filesystem::path(UserConfigDirectory.CStr()), UserPathError);
+                if (!UserPathError && CurrentDirectory == WritablePath)
+                {
+                    FConfigFile UserLayer;
+                    if (!FConfigFile::LoadFromFile(
+                        FString(FilePath.string().c_str()), UserLayer, OutError))
+                    {
+                        Reset();
+                        return false;
+                    }
+                    FConfigFile* ExistingUser = UserCategoryFiles.Find(NormalizeCategory(Category));
+                    if (ExistingUser)
+                        ExistingUser->MergeFrom(UserLayer);
+                    else
+                        UserCategoryFiles.Add(NormalizeCategory(Category), std::move(UserLayer));
+                }
             }
         }
     }
