@@ -358,7 +358,7 @@ function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
     set(BUILD_TOOLS_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
     option(TELOS_ENGINE_DEVELOPER
-        "Enable engine-developer tooling and build developer-only build tools from source (requires LLVM/Clang development files)" OFF)
+        "Enable engine-developer projects and build developer-only build tools from source" OFF)
     option(TELOS_BUILD_TOOLS_ONLY
         "Configure only developer build tools; skip runtime projects and third-party engine dependencies" OFF)
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
