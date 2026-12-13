@@ -94,8 +94,8 @@ namespace
                 return false;
             }
 
-            // Destroys the module's lifetime scope and refuses the unload if objects of this
-            // module's classes survive in another module's scope.
+            // Destroys the module's package hierarchy and refuses the unload if objects of this
+            // module's classes survive in another package.
             if (!Registry.ReleaseModuleObjects(ModuleName))
             {
                 return false;
