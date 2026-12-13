@@ -1213,6 +1213,64 @@ RObject* FObjectRegistry::GetOrCreateModuleScope(const FString& ModuleName)
     return Scope;
 }
 
+bool FObjectRegistry::RegisterModulePackage(
+    const FString& ModuleName,
+    const FString& PackagePath)
+{
+    CheckGameThread("RegisterModulePackage");
+    EnsureBootstrapClasses();
+
+    if (ModuleName.IsEmpty() || PackagePath.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Cannot register an empty module name or package path.");
+        return false;
+    }
+
+    if (RPackage** Existing = ModulePackages.Find(ModuleName))
+    {
+        if (*Existing && (*Existing)->GetPackagePath() == PackagePath)
+        {
+            return true;
+        }
+
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Module '{}' already has a different package registered.",
+            ModuleName.CStr());
+        return false;
+    }
+
+    if (!FReflectionRegistry::Get().RegisterModulePackage(ModuleName, PackagePath))
+    {
+        return false;
+    }
+
+    RObject* ModuleScope = GetOrCreateModuleScope(ModuleName);
+    RPackage* Package = ModuleScope ? NewObject<RPackage>(ModuleScope) : nullptr;
+    if (!Package)
+    {
+        FReflectionRegistry::Get().UnregisterModulePackages(ModuleName);
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Failed to create package '{}' for module '{}'.",
+            PackagePath.CStr(), ModuleName.CStr());
+        return false;
+    }
+
+    Package->SetPackagePath(PackagePath);
+    ModulePackages.Add(ModuleName, Package);
+    TELOS_LOG(LogCore, Info,
+        "[ObjectRegistry] Registered package '{}' for module '{}'.",
+        PackagePath.CStr(), ModuleName.CStr());
+    return true;
+}
+
+RPackage* FObjectRegistry::GetModulePackage(const FString& ModuleName) const
+{
+    CheckGameThread("GetModulePackage");
+    RPackage* const* Package = ModulePackages.Find(ModuleName);
+    return Package ? *Package : nullptr;
+}
+
 bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
 {
     CheckGameThread("ReleaseModuleObjects");
@@ -1270,6 +1328,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
     // reentrant lookups cannot return a scope that is already being destroyed.
     if (bHasScope)
     {
+        ModulePackages.Remove(ModuleName);
         ModuleScopes.Remove(ModuleName);
         if (Scope)
         {
