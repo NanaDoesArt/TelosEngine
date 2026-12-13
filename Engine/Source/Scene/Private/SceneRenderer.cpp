@@ -1,6 +1,7 @@
 #include "Scene/SceneRenderer.h"
 
 #include "RenderCore/Renderer.h"
+#include "Scene/Scene.h"
 
 FSceneRenderer::~FSceneRenderer() = default;
 
@@ -9,25 +10,62 @@ void FSceneRenderer::RenderViewFamily(
     const FSceneViewFamily& ViewFamily)
 {
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
-    {
         return;
-    }
 
-    // Each view owns a rectangle in the shared target. Begin/end per view keeps
-    // viewport/scissor state local and lets multiple views share one submission.
+    TArray<const FScenePrimitive*> VisiblePrimitives;
     for (const FSceneView& View : ViewFamily.Views)
     {
         if (!View.IsValid())
-        {
             continue;
-        }
 
         Context.Pass.Begin(Context.Target, View.ViewRect);
         Context.Pass.SetClearColor(View.BackgroundColor);
         Context.Pass.Clear();
 
-        // Primitive gathering and draw submission will be added here. This is the
-        // stable view-family boundary for visibility and render-graph integration.
+        VisiblePrimitives.Empty();
+        ViewFamily.Scene->GatherVisiblePrimitives(View.VisibilityMask, VisiblePrimitives);
+
+        for (const FScenePrimitive* Primitive : VisiblePrimitives)
+        {
+            if (!Primitive || !Primitive->IsRenderable())
+                continue;
+
+            Context.Pass.SetPipelineState(Primitive->PipelineState);
+            Context.Pass.BindProgram(*Primitive->Program);
+            Context.Pass.BindVertexBuffer(*Primitive->VertexBuffer);
+
+            if (Primitive->ViewProjectionUniform)
+                Context.Pass.SetUniform(
+                    *Primitive->ViewProjectionUniform,
+                    &View.ViewProjectionMatrix,
+                    1);
+
+            if (Primitive->WorldTransformUniform)
+                Context.Pass.SetUniform(
+                    *Primitive->WorldTransformUniform,
+                    Primitive->WorldTransform,
+                    1);
+
+            if (Primitive->BaseColorSampler && Primitive->BaseColorTexture
+                && Primitive->BaseColorTexture->IsValid())
+            {
+                Context.Pass.BindTexture(
+                    0,
+                    *Primitive->BaseColorSampler,
+                    *Primitive->BaseColorTexture);
+            }
+
+            if (Primitive->IndexCount > 0)
+            {
+                Context.Pass.BindIndexBuffer(*Primitive->IndexBuffer);
+                Context.Pass.DrawIndexed(Primitive->IndexCount, Primitive->FirstIndex);
+            }
+            else
+            {
+                Context.Pass.Draw(Primitive->VertexCount, Primitive->FirstVertex);
+            }
+        }
+
         Context.Pass.End();
     }
 }
