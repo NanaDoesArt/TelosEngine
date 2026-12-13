@@ -398,7 +398,6 @@ FPropertyInfo MakeEngineReference(const char* PropertyName)
     Property.GetConst = &TProperty::GetConst;
     Property.Reference = EPropertyReference::EngineObject;
     Property.ResolveReference = &TProperty::ResolveReferenceValue;
-    Property.GetReferencePersistentID = &TProperty::GetReferencePersistentIDValue;
     if constexpr (!TProperty::bIsReadOnly)
     {
         Property.GetMutable = &TProperty::GetMutable;
