@@ -90,3 +90,42 @@ bool LoadObject(
     OutObject = static_cast<T*>(Loaded);
     return true;
 }
+
+
+// Object graph operations discover references through RObject reflection. Loading
+// registers every member before deserializing any payload, enabling forward and
+// cyclic references without retaining pointers into growable containers.
+RObject_API bool SaveObjectGraph(FArchive& Ar, RObject* Root);
+RObject_API bool LoadObjectGraph(
+    FArchive& Ar,
+    RObject*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredBaseClass = nullptr,
+    const FClassInfo* RequiredExactClass = nullptr);
+
+template <typename T>
+bool LoadObjectGraph(
+    FArchive& Ar,
+    T*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredExactClass = nullptr)
+{
+    static_assert(std::is_base_of_v<RObject, T>,
+        "LoadObjectGraph<T>() requires T to derive from RObject.");
+    const FClassInfo* RequiredBaseClass =
+        FObjectRegistry::Get().FindClass(T::StaticClassName());
+    if (!RequiredBaseClass)
+    {
+        OutRoot = nullptr;
+        Ar.SetError();
+        return false;
+    }
+    RObject* Loaded = nullptr;
+    if (!LoadObjectGraph(Ar, Loaded, Outer, RequiredBaseClass, RequiredExactClass))
+    {
+        OutRoot = nullptr;
+        return false;
+    }
+    OutRoot = static_cast<T*>(Loaded);
+    return true;
+}
