@@ -261,8 +261,6 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         FString(ProjectPlatformConfig.string().c_str()),
         FString(UserConfig.string().c_str())
     };
-    UserConfigDirectory = FString(UserConfig.string().c_str());
-
     // If no source directories exist, keep built-in defaults. Packaged Config/
     // next to the executable remains a compatibility fallback for deployed builds.
     bool bFoundLayer = false;
@@ -278,7 +276,11 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         return true;
     }
 
-    return LoadFromLayeredDirectories(Layers, sizeof(Layers) / sizeof(Layers[0]), OutError);
+    const bool bLoadedLayers =
+        LoadFromLayeredDirectories(Layers, sizeof(Layers) / sizeof(Layers[0]), OutError);
+    if (bLoadedLayers)
+        UserConfigDirectory = FString(UserConfig.string().c_str());
+    return bLoadedLayers;
 }
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
