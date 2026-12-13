@@ -371,9 +371,18 @@ bool LoadObjectGraph(
     }
 
     std::unordered_map<std::string, RObject*> ObjectsByPersistentID;
-    ObjectsByPersistentID.reserve(Records.size());
-    for (const FGraphRecord& Record : Records)
-        ObjectsByPersistentID.emplace(Record.Object->GetPersistentID().CStr(), Record.Object);
+    try
+    {
+        ObjectsByPersistentID.reserve(Records.size());
+        for (const FGraphRecord& Record : Records)
+            ObjectsByPersistentID.emplace(Record.Object->GetPersistentID().CStr(), Record.Object);
+    }
+    catch (...)
+    {
+        Ar.SetError();
+        Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
+        return false;
+    }
 
     {
         FScopedGraphReferenceSerializer ReferenceSerializer(Ar, &ObjectsByPersistentID);
