@@ -1,5 +1,6 @@
 #include "Config/ConfigFile.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -268,13 +270,24 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         return false;
     }
 
-    // Keys are stored as normalized "section<US>key" pairs. Emit sections in
-    // deterministic map order so saved files remain stable across runs.
-    std::string CurrentSection;
-    bool bHasSection = false;
+    // TMap is unordered, so sort the flattened keys before writing to keep
+    // serialized files deterministic across runs and platforms.
+    std::vector<std::pair<std::string, std::string>> SerializedEntries;
+    SerializedEntries.reserve(static_cast<std::size_t>(Entries.Num()));
     for (auto It = Entries.begin(); It != Entries.end(); ++It)
     {
-        const std::string Combined(It->first.CStr(), static_cast<std::size_t>(It->first.Len()));
+        SerializedEntries.emplace_back(
+            std::string(It->first.CStr(), static_cast<std::size_t>(It->first.Len())),
+            std::string(It->second.CStr(), static_cast<std::size_t>(It->second.Len())));
+    }
+    std::sort(SerializedEntries.begin(), SerializedEntries.end(),
+        [](const auto& A, const auto& B) { return A.first < B.first; });
+
+    std::string CurrentSection;
+    bool bHasSection = false;
+    for (const auto& Entry : SerializedEntries)
+    {
+        const std::string& Combined = Entry.first;
         const std::size_t Separator = Combined.find('\x1f');
         const std::string Section = Separator == std::string::npos ? std::string() : Combined.substr(0, Separator);
         const std::string Key = Separator == std::string::npos ? Combined : Combined.substr(Separator + 1);
@@ -288,9 +301,8 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
             bHasSection = true;
         }
 
-        const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
         Output << Key << '=';
-        Output << Value << '\n';
+        Output << Entry.second << '\n';
     }
 
     Output.flush();
