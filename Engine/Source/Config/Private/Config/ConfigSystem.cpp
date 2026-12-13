@@ -269,14 +269,20 @@ bool FConfigSystem::LoadCategoryFromFile(
     if (!FConfigFile::LoadFromFile(Path, Loaded, OutError))
         return false;
 
+    FConfigFile* Existing = CategoryFiles.Find(Key);
+    if (Existing)
+        Existing->MergeFrom(Loaded);
+    else
+        CategoryFiles.Add(Key, std::move(Loaded));
+
     if (Key == "engine")
     {
-        File = Loaded;
+        const FConfigFile* Merged = CategoryFiles.Find(Key);
+        if (Merged)
+            File = *Merged;
         LoadedPath = Path;
-        bLoaded = true;
     }
 
-    CategoryFiles.Add(Key, std::move(Loaded));
     bLoaded = true;
     return true;
 }
@@ -363,6 +369,43 @@ bool FConfigSystem::LoadFromDirectory(
     }
 
     return true;
+}
+
+bool FConfigSystem::SaveCategoryToFile(
+    const FString& Category, const FString& Path, FString* OutError) const
+{
+    if (OutError)
+        OutError->Empty();
+
+    const FConfigFile* Source = FindCategoryFile(Category);
+    if (!Source)
+    {
+        SetError(OutError, std::format("Config category '{}' has not been loaded.", Category.CStr()));
+        return false;
+    }
+    return Source->SaveToFile(Path, OutError);
+}
+
+void FConfigSystem::SetString(
+    const char* Category, const char* Section, const char* Key, const FString& Value)
+{
+    const FString Normalized = NormalizeCategory(FString(Category ? Category : ""));
+    if (Normalized.IsEmpty() || !Key || !*Key)
+        return;
+
+    FConfigFile* Source = CategoryFiles.Find(Normalized);
+    if (!Source)
+    {
+        CategoryFiles.Add(Normalized, FConfigFile{});
+        Source = CategoryFiles.Find(Normalized);
+    }
+    if (!Source)
+        return;
+
+    Source->SetValue(Section, Key, Value);
+    if (Normalized == "engine")
+        File = *Source;
+    bLoaded = true;
 }
 
 void FConfigSystem::Reset()
