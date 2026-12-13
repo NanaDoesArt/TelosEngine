@@ -7,7 +7,10 @@
 #include "RenderCore/RenderTargetResource.h"
 #include "Window/SurfaceWindow.h"
 
-FSurfaceRenderer::FSurfaceRenderer() = default;
+FSurfaceRenderer::FSurfaceRenderer(IRHIDevice* InDevice)
+    : Device(InDevice)
+{
+}
 
 FSurfaceRenderer::~FSurfaceRenderer()
 {
@@ -16,52 +19,31 @@ FSurfaceRenderer::~FSurfaceRenderer()
 
 bool FSurfaceRenderer::Initialize()
 {
-    return EnsureDevice();
-}
-
-void FSurfaceRenderer::Shutdown()
-{
-    Device.Reset();
-}
-
-bool FSurfaceRenderer::IsInitialized() const
-{
-    return Device.IsValid();
-}
-
-bool FSurfaceRenderer::EnsureDevice()
-{
-    if (Device.IsValid())
+    if (!Device || !Device->IsInitialized())
     {
-        return true;
-    }
-
-    Device = CreateRHIDevice();
-    if (!Device.IsValid())
-    {
-        TELOS_LOG(LogCore, Error, "[Surface] No RHI device is available.");
-        return false;
-    }
-
-    FRHIDeviceDesc Desc;
-#if !defined(NDEBUG)
-    Desc.bEnableDebug = true;
-#endif
-    Desc.bVSync = true;
-
-    if (!Device->Initialize(Desc))
-    {
-        TELOS_LOG(LogCore, Error, "[Surface] RHI device initialization failed.");
-        Device.Reset();
+        TELOS_LOG(LogCore, Error,
+            "[Surface] Cannot initialize the compositor without an initialized engine RHI device.");
         return false;
     }
 
     return true;
 }
 
+void FSurfaceRenderer::Shutdown()
+{
+    // The device is borrowed. Surface must release its windows/targets before Engine
+    // shuts the device down, but it must never destroy the device itself.
+    Device = nullptr;
+}
+
+bool FSurfaceRenderer::IsInitialized() const
+{
+    return Device != nullptr && Device->IsInitialized();
+}
+
 bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
 {
-    if (!EnsureDevice())
+    if (!IsInitialized())
     {
         return false;
     }
@@ -76,7 +58,7 @@ void FSurfaceRenderer::ShutdownWindow(SurfaceWindow& Window)
 
 void FSurfaceRenderer::BeginFrame()
 {
-    if (Device.IsValid())
+    if (IsInitialized())
     {
         Device->BeginFrame();
     }
@@ -87,7 +69,7 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     FSurfaceRenderTarget* Target = Window.GetRenderTarget();
     FRenderer* Renderer = Window.GetRenderer();
 
-    if (!Device.IsValid() || !Target || !Target->IsValid() || !Renderer)
+    if (!IsInitialized() || !Target || !Target->IsValid() || !Renderer)
     {
         return;
     }
@@ -99,8 +81,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         return;
     }
 
-    // Paint the window background first. Surface viewports draw inside their own
-    // passes afterwards, so a scene viewport can cover only its rectangle.
+    // Surface is the top-level compositor: clear the window once, then let its
+    // ordered layers contribute their contents within the target.
     BackgroundPass->Begin(Resource, Resource.GetRect());
     BackgroundPass->SetClearColor(Target->GetClearColor());
     BackgroundPass->Clear();
@@ -117,7 +99,7 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
 
 void FSurfaceRenderer::EndFrame()
 {
-    if (Device.IsValid())
+    if (IsInitialized())
     {
         Device->EndFrame();
     }
