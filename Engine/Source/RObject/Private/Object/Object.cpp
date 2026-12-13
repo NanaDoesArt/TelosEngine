@@ -1053,6 +1053,16 @@ void FObjectRegistry::EnsureBootstrapClasses()
         return;
     }
 
+    // Bootstrap object types have a stable engine package identity independent of
+    // the synthetic module name used to keep their implementation resident.
+    if (!FReflectionRegistry::Get().RegisterModulePackage(
+            FString(BootstrapModuleName), FString("/Engine/RObject")))
+    {
+        TELOS_LOG(LogCore, Fatal,
+            "[ObjectRegistry] Failed to register the intrinsic RObject package identity.");
+        return;
+    }
+
     // Set before registering: RegisterClass constructs a default object, and that constructor
     // may re-enter the registry.
     bBootstrapClassesRegistered = true;
@@ -1218,7 +1228,6 @@ bool FObjectRegistry::RegisterModulePackage(
     const FString& PackagePath)
 {
     CheckGameThread("RegisterModulePackage");
-    EnsureBootstrapClasses();
 
     if (ModuleName.IsEmpty() || PackagePath.IsEmpty())
     {
@@ -1244,6 +1253,8 @@ bool FObjectRegistry::RegisterModulePackage(
     {
         return false;
     }
+
+    EnsureBootstrapClasses();
 
     RObject* ModuleScope = GetOrCreateModuleScope(ModuleName);
     RPackage* Package = ModuleScope ? NewObject<RPackage>(ModuleScope) : nullptr;
