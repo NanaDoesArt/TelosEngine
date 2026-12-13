@@ -48,6 +48,9 @@ set(PRIVATE_INTERFACE_DEPENDENCY_MODULES "")
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES "")
 set(THIRD_PARTY_DEPENDENCIES "")
 set(PRECOMPILE_HEADERS "")
+# Optional virtual package owned by this module. When set, CMake generates the
+# module-name .gen.cpp contribution from Templates/ModulePackage.cpp.in.
+set(MODULE_PACKAGE_PATH "")
 # Optional ordering dependency: included in boot/package closure, not native linking.
 set(RUNTIME_ONLY_DEPENDENCY_MODULES "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
@@ -141,6 +144,25 @@ set(MODULE_REFLECTION_DIR "${MODULE_GENERATED_DIR}/$<CONFIG>")
 set(MODULE_REFLECTION_CPP "${CMAKE_CURRENT_BINARY_DIR}/ModuleReflection-$<CONFIG>.cpp")
 set(MODULE_REFLECTION_SCRIPT "${MODULE_REFLECTION_CPP}.cmake-$<CONFIG>")
 set_source_files_properties("${MODULE_REFLECTION_CPP}" PROPERTIES GENERATED TRUE)
+
+# A module package is generated as a module-named translation unit rather than
+# being hand-written into the module's lifecycle/source file. Its startup
+# contribution is registered before HeaderTool-generated class contributions.
+if(MODULE_PACKAGE_PATH)
+    if(NOT MODULE_PACKAGE_PATH MATCHES "^/[^/]+(/[^/]+)*$")
+        message(FATAL_ERROR
+            "[Telos] Module '${QUALIFIED_MODULE_NAME}' has invalid MODULE_PACKAGE_PATH "
+            "'${MODULE_PACKAGE_PATH}'. Use an absolute package path without a trailing slash.")
+    endif()
+
+    set(MODULE_PACKAGE_CPP "${MODULE_GENERATED_DIR}/${MODULE_NAME}.gen.cpp")
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/Templates/ModulePackage.cpp.in"
+        "${MODULE_PACKAGE_CPP}"
+        @ONLY
+    )
+    list(APPEND SOURCE_FILES "${MODULE_PACKAGE_CPP}")
+endif()
 
 # A normal module has no author-defined lifecycle class. Generate its entry point
 # into the build tree so the module still exports the same validated C ABI and

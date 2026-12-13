@@ -15,6 +15,7 @@
 #include "Templates/Function.h"
 
 class RObject;
+class RPackage;
 
 // Result of a class registration.
 //
@@ -249,19 +250,21 @@ public:
     void CheckGameThread(const char* Operation) const;
     
     // ==========================================================================
-    // Module lifetime roots.
+    // Module package roots.
     //
-    // One scope per module, owned here. The module manager calls none of this: it only
-    // notifies registered runtimes, and the object runtime forwards to these methods.
-    //
-    // The scope is created eagerly when a module loads and lazily as a backstop (static
-    // initialization, or a load that happened before the runtime was registered).
+    // Each module explicitly contributes its virtual package before class
+    // contributions run. The package is the hierarchy root; module lifetime
+    // accounting remains based on class ownership and live-instance records.
     // ==========================================================================
-    RObject* GetOrCreateModuleScope(const FString& ModuleName);
+    // Registers the module's default virtual package. Its path is an explicit
+    // namespace contribution and is never inferred from ModuleName.
+    bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
+    RObject* GetModulePackage(const FString& ModuleName) const;
+    RPackage* FindPackageByPath(const FString& PackagePath) const;
 
     // Preflights every instance of the module's classes before mutation. If an instance is
-    // owned outside the module's scope, returns false and leaves the scope untouched. Otherwise
-    // destroys the scope and returns true. Foreign CDO subobjects are checked here as well.
+    // owned outside the module's package, returns false and leaves the package untouched. Otherwise
+    // destroys the package hierarchy and returns true. Foreign CDO subobjects are checked here as well.
     bool ReleaseModuleObjects(const FString& ModuleName);
 
     // Low-level runtime registration. TypeInfo must be the descriptor FReflectionRegistry
@@ -309,7 +312,7 @@ public:
     // and return true. Never mutates anything. Checks the pins that ReleaseModuleObjects()
     // cannot clear: a subclass in another module, or a default subobject sitting inside another
     // module's default object. Ordinary instances are checked separately by ReleaseModuleObjects()
-    // before that method destroys the module's scope.
+    // before that method destroys the module's package hierarchy.
     bool CanUnregisterModuleClasses(const FString& ModuleName) const;
 
     // Removes every class this module owns, retrying across base/subclass pairs the same way
@@ -327,6 +330,12 @@ public:
     // then registers the object-runtime record that points at the resulting FTypeInfo. The type
     // is removed again if the runtime registration fails, unless it already belonged to another
     // module's copy of the same header.
+    template <typename TClass>
+    EClassRegistrationResult RegisterIntrinsicClass()
+    {
+        return RegisterClass<TClass>(FString(BootstrapModuleName));
+    }
+
     template <typename TClass>
     EClassRegistrationResult RegisterClass(const FString& ModuleName)
     {
@@ -449,7 +458,7 @@ public:
     const FClassInfo* FindClassByPath(const FString& Path) const;
 
     // Resolves a class identity: the canonical reflected path first
-    // (/Script/<Project>::<Module>.<Namespace>.<Type>), then the compiler-qualified C++ name. This is the lookup a configuration file or a save
+    // (<PackagePath>.<Namespace>.<Type>), then the compiler-qualified C++ name. This is the lookup a configuration file or a save
     // record goes through. It never loads a module: a class whose module is not loaded simply
     // does not resolve. Returns null for an empty or unknown identity.
     const FClassInfo* ResolveClass(const FString& PathOrName) const;
@@ -519,13 +528,6 @@ public:
 
 private:
 
-    // Creates an FObjectScope with no outer. The ONLY object in the engine allowed to have no
-    // owner, and not reachable from game code. Caller becomes responsible for DestroyScope().
-    RObject* CreateScope(const FString& ScopeName);
-
-    // Destroys a scope and its whole subtree. Fatal if handed something that is not a scope.
-    void DestroyScope(RObject* Scope);
-
     enum class EInstanceKind : uint8_t
     {
         Ordinary,           // created outside a constructor, counted in FClassInfo::LiveInstanceCount
@@ -549,7 +551,7 @@ private:
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
 
-    // Registers the engine's own bootstrap classes (RObject, FObjectScope) on first use.
+    // Registers the engine's own bootstrap classes (RObject, RPackage) on first use.
     // Nobody registers these by hand. FObjectManager-independent: everything that needs a
     // FClassInfo goes through the registry first, so ordering is guaranteed.
     void EnsureBootstrapClasses();
@@ -566,7 +568,8 @@ private:
     // every one of those pointers, so update the caches above in the same change if you ever do.
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
-    TMap<FString, RObject*> ModuleScopes;
+    TMap<FString, RPackage*> ModulePackages;
+    TMap<FString, RPackage*> PackagesByPath;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
     FCdoBuildContext* ActiveCdoContext = nullptr;

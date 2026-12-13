@@ -136,36 +136,6 @@ inline void Destroy(RObject* Obj)
 }
 
 // ==============================================================================
-// Lifetime scope object
-//
-// One instance per loaded module. Created by FObjectRegistry::GetOrCreateModuleScope() when
-// the module is loaded and destroyed by FObjectRegistry::ReleaseModuleObjects() when it
-// unloads. Every object a module creates with NewObject<T>() outside a constructor hangs off
-// this scope, so a module's objects die with the module and never leak.
-// 
-// The registry owns the name -> scope map. The module manager never sees a scope, an RObject
-// or this class.
-//
-// Not RCLASS'd on purpose: this is an object-runtime bootstrap type, registered exactly
-// once by the object runtime on first use (see EnsureBootstrapClasses()), not by a module
-// contribution.
-// ==============================================================================
-class RObject_API FObjectScope : public RObject
-{
-public:
-    using Super = RObject;
-    using ThisClass = FObjectScope;
-
-    FObjectScope() = default;
-
-    // Set by FObjectRegistry::CreateScope(). Used only for diagnostics.
-    FString ScopeName;
-
-    static const char* StaticClassName() { return "FObjectScope"; }
-    const char* GetClassName() const override { return "FObjectScope"; }
-};
-
-// ==============================================================================
 // Safe Cross-DLL Cast<T>()
 //
 // Cast<To>() works for both kinds of target:
@@ -227,17 +197,17 @@ const To* Cast(const From* Src)
 // ==============================================================================
 // Object creation. This is the only creation function game code needs.
 //
-//   NewObject<T>()        owner = whatever is being constructed right now; if nothing is,
-//                                 the module whose code made the call.
-//   NewObject<T>(Outer)   owner = Outer.
+//   NewObject<T>()        outer = whatever is being constructed right now; if nothing is,
+//                                 the calling module's declared package.
+//   NewObject<T>(Outer)   outer = Outer.
 //
-// Inside a constructor the object being built is the only owner with a sane lifetime, so
-// default subobjects are created exactly like everything else. Outside a constructor the
-// calling module is the only owner you cannot accidentally outlive: the object dies when that
-// module unloads. There is deliberately no way to create an object with no owner.
+// Inside a constructor the object being built owns its default subobjects. Outside a
+// constructor, the module's declared package is the default outer. Package hierarchy
+// and module-code lifetime are tracked independently. NewObject never creates an
+// unowned object; package roots are created internally by the registry.
 // ==============================================================================
 // ModuleId is part of the specialization identity. Different baked modules must not
-// COMDAT-merge NewObject<T>() and inherit another module's lifetime scope.
+// COMDAT-merge NewObject<T>() and inherit another module's package identity.
 template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 T* NewObject()
 {
@@ -246,14 +216,14 @@ T* NewObject()
     RObject* Owner = Registry.GetConstructionSite();
     if (!Owner)
     {
-        // Which DLL compiled this call decides the owner. That is the point: the object cannot
-        // outlive the code that made it. The runtime owns the scope; the module manager does not
-        // know that objects exist.
-        Owner = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
+        // The module's declared package is the default hierarchy root; module
+        // lifetime is tracked independently by the object registry.
+        Owner = Registry.GetModulePackage(FString(TELOS_CURRENT_MODULE_NAME));
     }
     if (!Owner)
     {
-        return nullptr;   // GetOrCreateModuleScope() already logged why
+        TELOS_LOG(LogCore, Error, "[ObjectRegistry] No package is registered for module '{}'. Declare REGISTER_MODULE_PACKAGE in the module.", TELOS_CURRENT_MODULE_NAME);
+        return nullptr;
     }
 
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
@@ -364,3 +334,38 @@ private:
 // Legacy compatibility for local classes that are not processed by HeaderTool. A
 // HeaderTool-managed RCLASS derives its interface list directly from public C++ bases, so
 // reflected classes should not declare a second interface list.
+
+// Explicit registration for engine-intrinsic object classes. Unlike RCLASS
+// contributions, these classes are registered by the object runtime bootstrap
+// and do not depend on HeaderTool-generated module metadata.
+#define REGISTER_INTRINSIC_OBJECT_CLASS(ClassName) \
+    FObjectRegistry::Get().RegisterIntrinsicClass<ClassName>()
+
+// Intrinsic RObject classes are declared by the object runtime rather than discovered
+// by HeaderTool. Their package identity is explicit because intrinsic package roots
+// have no outer from which that identity could be derived.
+#define DECLARE_INTRINSIC_CLASS(ClassName, SuperClass, InPackagePath) \
+public: \
+    using Super = SuperClass; \
+    using ThisClass = ClassName; \
+    static const char* StaticClassName() { return #ClassName; } \
+    static const char* StaticPackagePath() { return InPackagePath; } \
+    const char* GetClassName() const override { return StaticClassName(); } \
+    void* GetReflectionAddress() override { return static_cast<void*>(this); }
+
+#define TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, UniqueId) \
+    namespace { \
+        static bool TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)(const FString& ModuleName) \
+        { \
+            return FObjectRegistry::Get().RegisterModulePackage(ModuleName, FString(PackagePath)); \
+        } \
+        static FModuleStartupRegistrar TELOS_OBJECT_REGISTRAR_JOIN(GModulePackageRegistrar_, UniqueId)( \
+            FString(TELOS_CURRENT_MODULE_NAME), __FILE__, __LINE__, \
+            &TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)); \
+    }
+
+// Declare the module's default virtual package. CMake emits this contribution
+// in a module-named generated translation unit, before HeaderTool-generated
+// reflected class contributions are registered.
+#define REGISTER_MODULE_PACKAGE(PackagePath) \
+    TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, __COUNTER__)

@@ -1,6 +1,7 @@
 # Module Build Dependencies & Boot Stage
 # Loading Phases: PreDefault, Default, PostEngineInit
 set(LOADING_PHASE "PreDefault")
+set(MODULE_PACKAGE_PATH "/Game/Game")
 
 # Modules exposed in this module's Public/ headers (inherited by consumers)
 set(PUBLIC_DEPENDENCY_MODULES

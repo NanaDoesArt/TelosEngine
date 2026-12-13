@@ -102,6 +102,13 @@ class Reflection_API FReflectionRegistry
 public:
     static FReflectionRegistry& Get();
 
+    // A loaded module contributes its default virtual package before reflected
+    // classes are registered. Package identity is independent of the module's
+    // loader/lifetime name; class-specific package contributions can be added later.
+    bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
+    bool UnregisterModulePackages(const FString& ModuleName);
+    FString GetModulePackagePath(const FString& ModuleName) const;
+
     // Low-level registration. The caller has already described the type, including its
     // property list. The registry validates the descriptor, takes ownership of its
     // strings and property array, registers the type shell immediately (so later types
@@ -144,7 +151,7 @@ public:
     const FTypeInfo* FindType(const char* Name) const;
     const FTypeInfo* FindType(const FString& Name) const;
 
-    // Finds a registered type by its canonical path, e.g. /Script/Game::Game.Characters.Player.
+    // Finds a registered type by its canonical package path, e.g. /Game/Game.Game.Characters.Player.
     const FTypeInfo* FindTypeByPath(const char* Path) const;
     const FTypeInfo* FindTypeByPath(const FString& Path) const;
 

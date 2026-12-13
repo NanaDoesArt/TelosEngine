@@ -26,6 +26,9 @@ namespace
     struct FReflectionStorage
     {
         TMap<FString, FTypeInfo> Types;
+        // One default virtual package per module for the initial contribution model.
+        // This is a namespace mapping, not an ownership or lifetime relationship.
+        TMap<FString, FString> ModulePackages;
         // Path lookup stores the internal key rather than a descriptor pointer, avoiding
         // a second pointer-lifetime invariant.
         TMap<FString, FString> TypesByPath;
@@ -37,36 +40,47 @@ namespace
         return Instance;
     }
 
-    // Example: module Game::Game + C++ type Game::Characters::Player
-    // -> /Script/Game::Game.Game.Characters.Player.
+    // Example: package /Game/Game + C++ type Game::Characters::Player
+    // -> /Game/Game.Game.Characters.Player.
     // Reserved path-segment characters in module names are percent-encoded so a module
     // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
     // Source-file location is deliberately not part of reflected type identity.
-    FString MakeReflectedTypePath(const FString& ModuleName, const FString& TypeName)
+    FString MakeReflectedTypePath(
+        const FString& PackagePath,
+        const FString& ModuleName,
+        const FString& TypeName)
     {
-        FString Path("/Script/");
-
-        const char* ModuleCursor = ModuleName.CStr();
-        while (*ModuleCursor)
+        FString Path;
+        if (!PackagePath.IsEmpty())
         {
-            switch (*ModuleCursor)
+            Path = PackagePath;
+        }
+        else
+        {
+            // Compatibility for modules that have not yet declared a package
+            // contribution. New engine modules should always provide PackagePath.
+            Path = FString("/Script/");
+            const char* ModuleCursor = ModuleName.CStr();
+            while (*ModuleCursor)
             {
-            case '%': Path.Append("%25"); break;
-            case '.': Path.Append("%2E"); break;
-            case '/': Path.Append("%2F"); break;
-            case '\\': Path.Append("%5C"); break;
-            default:
-            {
-                const char Character[2] = { *ModuleCursor, '\0' };
-                Path.Append(Character);
-                break;
+                switch (*ModuleCursor)
+                {
+                case '%': Path.Append("%25"); break;
+                case '.': Path.Append("%2E"); break;
+                case '/': Path.Append("%2F"); break;
+                case '\\': Path.Append("%5C"); break;
+                default:
+                {
+                    const char Character[2] = { *ModuleCursor, '\0' };
+                    Path.Append(Character);
+                    break;
+                }
+                }
+                ++ModuleCursor;
             }
-            }
-            ++ModuleCursor;
         }
 
         Path.Append(".");
-
         const char* Cursor = TypeName.CStr();
         while (*Cursor)
         {
@@ -81,7 +95,6 @@ namespace
             Path.Append(Character);
             ++Cursor;
         }
-
         return Path;
     }
 
@@ -687,6 +700,19 @@ namespace
             return false;
         }
 
+        if (Existing.OwningModule == Incoming.OwningModule &&
+            Existing.PackagePath != Incoming.PackagePath)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Package identity mismatch for '{}': '{}' registered package '{}', '{}' registered package '{}'. Rebuild every module against the same package contribution.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.PackagePath.CStr(),
+                Incoming.OwningModule.CStr(),
+                Incoming.PackagePath.CStr());
+            return false;
+        }
+
         if (Existing.Kind != Incoming.Kind)
         {
             TELOS_LOG(
@@ -1024,6 +1050,61 @@ FReflectionRegistry& FReflectionRegistry::Get()
     return Instance;
 }
 
+bool FReflectionRegistry::RegisterModulePackage(
+    const FString& ModuleName,
+    const FString& PackagePath)
+{
+    if (ModuleName.IsEmpty() || PackagePath.IsEmpty() ||
+        PackagePath.CStr()[0] != '/' ||
+        PackagePath.CStr()[PackagePath.Len() - 1] == '/' ||
+        PackagePath.CStr()[PackagePath.Len() - 1] == '.')
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing invalid package contribution '{}' -> '{}'. Package paths must be absolute virtual paths without a trailing separator.",
+            ModuleName.CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    if (FString* Existing = Storage().ModulePackages.Find(ModuleName))
+    {
+        if (*Existing == PackagePath)
+        {
+            return true;
+        }
+
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Module '{}' already contributes package '{}'; it cannot also contribute '{}' as its default package.",
+            ModuleName.CStr(), Existing->CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    for (const auto& Pair : Storage().ModulePackages)
+    {
+        if (Pair.second == PackagePath)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Package path '{}' is already contributed by module '{}'; package paths must be unique in the initial one-package-per-module model.",
+                PackagePath.CStr(), Pair.first.CStr());
+            return false;
+        }
+    }
+
+    Storage().ModulePackages.Add(ModuleName, PackagePath);
+    return true;
+}
+
+bool FReflectionRegistry::UnregisterModulePackages(const FString& ModuleName)
+{
+    Storage().ModulePackages.Remove(ModuleName);
+    return true;
+}
+
+FString FReflectionRegistry::GetModulePackagePath(const FString& ModuleName) const
+{
+    const FString* PackagePath = Storage().ModulePackages.Find(ModuleName);
+    return PackagePath ? *PackagePath : FString();
+}
+
 ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 {
     EnsureBuiltinTypes(*this);
@@ -1058,7 +1139,12 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         Info.CanonicalModuleName = Info.OwningModule;
     }
 
-    const FString ExpectedPath = MakeReflectedTypePath(Info.CanonicalModuleName, Info.Name);
+    if (Info.PackagePath.IsEmpty())
+    {
+        Info.PackagePath = GetModulePackagePath(Info.OwningModule);
+    }
+
+    const FString ExpectedPath = MakeReflectedTypePath(Info.PackagePath, Info.CanonicalModuleName, Info.Name);
     if (!Info.Path.IsEmpty() && Info.Path != ExpectedPath)
     {
         TELOS_LOG(
@@ -1492,6 +1578,7 @@ bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
         );
     }
 
+    UnregisterModulePackages(ModuleName);
     return true;
 }
 
