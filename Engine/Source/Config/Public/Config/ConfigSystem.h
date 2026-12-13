@@ -69,9 +69,9 @@ public:
     static void Destroy();
     static FConfigSystem& Get();
 
-    // Resolve command-line/environment overrides and the packaged Config/ directory,
-    // then load every .ini category found there. A missing packaged Config/ directory
-    // is a valid default-only configuration; an explicitly requested missing file is an error.
+    // Discover engine, project, platform, and user config layers. --ProjectDir or
+    // TELOS_PROJECT_DIR selects the project root; --EngineConfig remains an explicit
+    // single-file override for tools and compatibility.
     bool Initialize(int argc, char* argv[], FString* OutError = nullptr);
     bool LoadFromFile(const FString& Path, FString* OutError = nullptr);
     bool LoadFromDirectory(
@@ -81,7 +81,8 @@ public:
     // Directories are applied from lowest to highest priority. Files sharing a
     // category are merged, with later directories overriding earlier values.
     bool LoadFromLayeredDirectories(
-        const FString* Directories, std::size_t DirectoryCount, FString* OutError = nullptr);
+        const FString* Directories, std::size_t DirectoryCount, FString* OutError = nullptr,
+        const FString& WritableDirectory = FString());
     bool LoadCategoryFromFile(const FString& Category, const FString& Path, FString* OutError = nullptr);
     bool SaveCategoryToFile(const FString& Category, const FString& Path, FString* OutError = nullptr) const;
     bool SaveCategory(const FString& Category, FString* OutError = nullptr) const;
@@ -166,6 +167,8 @@ private:
     FConfigSystem() = default;
     FConfigFile File;
     TMap<FString, FConfigFile> CategoryFiles;
+    // Tracks only values explicitly changed by the user, never merged defaults.
+    TMap<FString, FConfigFile> UserCategoryFiles;
     FString LoadedPath;
     FString UserConfigDirectory;
     bool bLoaded = false;
