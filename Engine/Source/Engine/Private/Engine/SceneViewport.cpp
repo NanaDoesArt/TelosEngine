@@ -78,7 +78,7 @@ void FSceneViewport::Render(FRenderContext& Context)
     }
 
     FRenderTargetResource* Resource = GetRenderTargetResource();
-    RCamera* Camera = World->GetActiveCamera();
+    WCamera* Camera = World->GetActiveCamera();
     if (!Resource || !Pass.IsValid() || !Camera)
     {
         return;
@@ -102,7 +102,7 @@ void FSceneViewport::Render(FRenderContext& Context)
     }
 
     // Canonical engine coordinates are left-handed: +X forward, +Y right,
-    // +Z up. RCamera rotation uses Unreal-style pitch/yaw/roll in degrees.
+    // +Z up. WCamera rotation uses Unreal-style pitch/yaw/roll in degrees.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
     const FVector3f& Euler = Camera->GetWorldRotation();
     const rtm::quatf Rotation = rtm::quat_normalize(
