@@ -1,5 +1,7 @@
 #include "GameFramework/World.h"
 
+#include "GameFramework/Camera.h"
+
 void RWorld::BeginPlay()
 {
     if (bHasBegunPlay)
@@ -24,4 +26,14 @@ void RWorld::Tick(float DeltaSeconds)
     for (RObject* Object : Objects)
         if (WObject* WorldObject = Cast<WObject>(Object))
             WorldObject->Tick(DeltaSeconds);
+}
+
+RCamera* RWorld::GetActiveCamera() const
+{
+    for (RObject* Object : GetChildren())
+        if (RCamera* Camera = Cast<RCamera>(Object))
+            if (Camera->IsActive())
+                return Camera;
+
+    return nullptr;
 }
