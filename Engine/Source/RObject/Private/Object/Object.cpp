@@ -1043,7 +1043,7 @@ bool FObjectRegistry::IsClassDefaultObject(uint64_t UniqueID) const
 }
 
 // ==============================================================================
-// Module lifetime scopes
+// Module package roots
 // ==============================================================================
 
 void FObjectRegistry::EnsureBootstrapClasses()
@@ -1077,17 +1077,6 @@ void FObjectRegistry::EnsureBootstrapClasses()
         return;
     }
 
-    if (REGISTER_INTRINSIC_OBJECT_CLASS(FObjectScope) == EClassRegistrationResult::Failed)
-    {
-        TELOS_LOG(
-            LogCore,
-            Fatal,
-            "[ObjectRegistry] Failed to register the bootstrap class '{}'.",
-            FObjectScope::StaticClassName()
-        );
-        return;
-    }
-
     if (REGISTER_INTRINSIC_OBJECT_CLASS(RPackage) == EClassRegistrationResult::Failed)
     {
         TELOS_LOG(
@@ -1110,17 +1099,12 @@ void FObjectRegistry::Shutdown()
     }
     bShutdownExecuted = true;
 
-    // Resident modules intentionally remain mapped until process termination, so their
-    // ordinary unload callbacks never release their object scopes. We can safely release
-    // those scopes now: the modules are still loaded, and ReleaseModuleObjects() performs
-    // the same ownership preflight used by normal module teardown.
-    //
-    // Do not do this for nonresident or unknown modules. A nonresident module may already
-    // have been unmapped after a failed/partial teardown, and destroying its objects could
-    // dispatch destructors into unloaded code. Such scopes remain diagnostic failures.
+    // Resident modules intentionally remain mapped until process termination.
+    // Their packages remain valid until this final object-runtime shutdown, while
+    // nonresident modules must already have released their package roots.
     std::vector<FString> ResidentModules;
     FModuleManager& Modules = FModuleManager::Get();
-    for (const auto& Pair : ModuleScopes)
+    for (const auto& Pair : ModulePackages)
     {
         if (Modules.GetModuleLifetimePolicy(Pair.first) == EModuleLifetimePolicy::Resident)
         {
@@ -1135,18 +1119,18 @@ void FObjectRegistry::Shutdown()
             TELOS_LOG(
                 LogCore,
                 Error,
-                "[ObjectRegistry] Could not release the lifetime scope for resident module '{}'.",
+                "[ObjectRegistry] Could not release the package for resident module '{}'.",
                 ModuleName.CStr()
             );
         }
     }
 
-    // Anything still present is either a nonresident module that failed to unload or a
-    // module whose lifetime policy is unknown. Keep the scope alive through the audit so
-    // it is counted and reported, then discard the registry's lookup entries.
-    for (const auto& Pair : ModuleScopes)
+    // Packages that remain belong to a module whose teardown failed or whose
+    // lifetime policy is unknown. Keep them alive through the audit, then drop
+    // only the lookup table; their objects remain visible as shutdown survivors.
+    for (const auto& Pair : ModulePackages)
     {
-        const FObjectScope* Scope = static_cast<const FObjectScope*>(Pair.second);
+        const RPackage* Package = Pair.second;
         const EModuleLifetimePolicy Policy = Modules.GetModuleLifetimePolicy(Pair.first);
         const char* PolicyName =
             Policy == EModuleLifetimePolicy::Resident ? "Resident (release failed)" :
@@ -1155,16 +1139,16 @@ void FObjectRegistry::Shutdown()
         TELOS_LOG(
             LogCore,
             Error,
-            "[ObjectRegistry] Lifetime scope for module '{}' survived object runtime shutdown "
-            "(policy: {}, scope ID: {}, {} child object(s)).",
+            "[ObjectRegistry] Package '{}' for module '{}' survived object runtime shutdown "
+            "(policy: {}, package ID: {}, {} child object(s)).",
+            Package ? Package->GetPackagePath().CStr() : "<null>",
             Pair.first.CStr(),
             PolicyName,
-            Scope->GetUniqueID(),
-            Scope->GetChildren().Num()
+            Package ? Package->GetUniqueID() : 0,
+            Package ? Package->GetChildren().Num() : 0
         );
     }
     ModulePackages.Empty();
-    ModuleScopes.Empty();
 
     AuditLiveObjects("engine shutdown");
 
@@ -1184,44 +1168,6 @@ void FObjectRegistry::Shutdown()
             }
         }
     }
-}
-
-RObject* FObjectRegistry::GetOrCreateModuleScope(const FString& ModuleName)
-{
-    CheckGameThread("GetOrCreateModuleScope");
-
-    if (RObject** Existing = ModuleScopes.Find(ModuleName))
-    {
-        return *Existing;
-    }
-
-    // Static initialization before LoadModule inserts a record is allowed. Once teardown
-    // begins, however, destructors must not recreate the scope.
-    if (FModuleManager::Get().IsModuleUnloading(ModuleName))
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] Refused to create a lifetime scope for '{}' during teardown.",
-            ModuleName.CStr()
-        );
-        return nullptr;
-    }
-
-    RObject* Scope = CreateScope(ModuleName);
-    if (!Scope)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] Failed to create the lifetime scope for '{}'.",
-            ModuleName.CStr()
-        );
-        return nullptr;
-    }
-
-    ModuleScopes.Add(ModuleName, Scope);
-    return Scope;
 }
 
 bool FObjectRegistry::RegisterModulePackage(
@@ -1257,8 +1203,10 @@ bool FObjectRegistry::RegisterModulePackage(
 
     EnsureBootstrapClasses();
 
-    RObject* ModuleScope = GetOrCreateModuleScope(ModuleName);
-    RPackage* Package = ModuleScope ? NewObject<RPackage>(ModuleScope) : nullptr;
+    FClassInfo* PackageClass = Classes.Find(RPackage::StaticClassName());
+    RPackage* Package = PackageClass
+        ? static_cast<RPackage*>(ConstructInternal(PackageClass, nullptr))
+        : nullptr;
     if (!Package)
     {
         FReflectionRegistry::Get().UnregisterModulePackages(ModuleName);
@@ -1287,13 +1235,12 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
 {
     CheckGameThread("ReleaseModuleObjects");
 
-    RObject* const* Found = ModuleScopes.Find(ModuleName);
-    const bool bHasScope = Found != nullptr;
-    RObject* Scope = Found ? *Found : nullptr;
+    RPackage* const* Found = ModulePackages.Find(ModuleName);
+    RPackage* Package = Found ? *Found : nullptr;
 
-    // Preflight every live instance of a class owned by this module. Ordinary instances beneath
-    // this module's scope will be destroyed with it; instances in another scope must block the
-    // unload. Foreign CDO subobjects are checked here too, so this method is safe on its own.
+    // Preflight every live instance of a class owned by this module. Ordinary instances
+    // beneath its package will be destroyed with it; instances in another package must
+    // block unload. Foreign CDO subobjects are checked here too.
     // This pass is read-only: a failed release leaves the scope and its children untouched.
     for (const auto& ClassPair : Classes)
     {
@@ -1318,7 +1265,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
                     continue;
                 }
             }
-            else if (Scope && Record.Instance && IsOwnedBy(Record.Instance, Scope))
+            else if (Package && Record.Instance && IsOwnedBy(Record.Instance, Package))
             {
                 continue;
             }
@@ -1327,7 +1274,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
                 LogCore,
                 Error,
                 "[ObjectRegistry] Cannot release objects for '{}': instance of '{}' (ID: {}) "
-                "is not owned by that module's lifetime scope. The module must remain loaded.",
+                "is not owned by that module's package. The module must remain loaded.",
                 ModuleName.CStr(),
                 ClassInfo.GetName().CStr(),
                 Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first
@@ -1336,16 +1283,12 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
         }
     }
 
-    // No externally-owned instances remain. Remove package/scope lookups before
-    // destroying the hierarchy so reentrant lookups cannot return dying objects.
+    // No externally-owned instances remain. Remove the lookup before destroying
+    // the package so reentrant lookups cannot return a dying root.
     ModulePackages.Remove(ModuleName);
-    if (bHasScope)
+    if (Package)
     {
-        ModuleScopes.Remove(ModuleName);
-        if (Scope)
-        {
-            DestroyScope(Scope);
-        }
+        DestroyObject(Package);
     }
 
     int32_t LiveCount = 0;
@@ -1355,7 +1298,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
         TELOS_LOG(
             LogCore,
             Error,
-            "[ObjectRegistry] '{}' still has {} live object(s) after its scope was released. "
+            "[ObjectRegistry] '{}' still has {} live object(s) after its package was released. "
             "The object registry's ownership accounting is inconsistent.",
             ModuleName.CStr(),
             LiveCount
@@ -1367,69 +1310,9 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
 }
 
 
-RObject* FObjectRegistry::CreateScope(const FString& ScopeName)
-{
-    CheckGameThread("CreateScope");
-    EnsureBootstrapClasses();
-
-    FClassInfo* ScopeClass = Classes.Find(FObjectScope::StaticClassName());
-    if (!ScopeClass || !ScopeClass->Factory)
-    {
-        // Unreachable: EnsureBootstrapClasses() registers it or aborts. Kept as a backstop.
-        TELOS_LOG(LogCore, Fatal, "[ObjectRegistry] '{}' is not registered; cannot create a lifetime scope.", FObjectScope::StaticClassName());
-        return nullptr;
-    }
-
-    // Constructed with no outer on purpose: the scope is the root of a module's subtree, owned
-    // by the registry, not by another object. This is the only path in the engine that bypasses
-    // the "every object has an outer" rule.
-    FObjectScope* Scope = static_cast<FObjectScope*>(ConstructInternal(ScopeClass, nullptr));
-    if (!Scope)
-    {
-        TELOS_LOG(LogCore, Fatal, "[ObjectRegistry] Failed to construct the lifetime scope '{}'.", ScopeName.CStr());
-        return nullptr;
-    }
-
-    Scope->ScopeName = ScopeName;
-    TELOS_LOG(LogCore, Verbose, "[ObjectRegistry] Created lifetime scope '{}' (ID: {})", ScopeName.CStr(), Scope->GetUniqueID());
-    return Scope;
-}
-
-void FObjectRegistry::DestroyScope(RObject* Scope)
-{
-    CheckGameThread("DestroyScope");
-    if (!Scope)
-    {
-        return;
-    }
-
-    const FClassInfo* ScopeClass = Classes.Find(FObjectScope::StaticClassName());
-    if (!ScopeClass || !Scope->IsA(ScopeClass))
-    {
-        TELOS_LOG(
-            LogCore,
-            Fatal,
-            "[ObjectRegistry] DestroyScope() was given an object of class '{}', which is not a lifetime scope.",
-            Scope->GetClassName()
-        );
-        return;
-    }
-
-    const int32_t Children = Scope->GetChildren().Num();
-    if (Children != 0)
-    {
-        const FObjectScope* Named = static_cast<const FObjectScope*>(Scope);
-        TELOS_LOG(LogCore, Verbose, "[ObjectRegistry] Lifetime scope '{}' is taking {} object(s) with it.", Named->ScopeName.CStr(), Children);
-    }
-
-    delete Scope;   // cascades through DestroyChildren()
-}
-
 int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
 {
     CheckGameThread("AuditLiveObjects");
-
-    const FClassInfo* ScopeClass = Classes.Find(FObjectScope::StaticClassName());
 
     int32_t Survivors = 0;
     for (const auto& Pair : LiveInstances)
@@ -1439,24 +1322,6 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
         // Class default objects are metadata, and default subobjects are owned by one.
         if (Record.Kind != EInstanceKind::Ordinary)
         {
-            continue;
-        }
-
-        // A surviving scope means a module was never unloaded. Report it as the leak it is:
-        // everything it owns is still alive too.
-        if (Record.ClassInfo == ScopeClass)
-        {
-            const FObjectScope* Scope = static_cast<const FObjectScope*>(Record.Instance);
-            TELOS_LOG(
-                LogCore,
-                Error,
-                "[ObjectRegistry] Lifetime scope survived at {}: '{}' (ID: {}) still owns {} object(s). Its teardown did not release the scope.",
-                Phase,
-                Scope->ScopeName.CStr(),
-                Pair.first,
-                Scope->GetChildren().Num()
-            );
-            ++Survivors;
             continue;
         }
 
