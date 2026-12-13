@@ -1268,7 +1268,7 @@ bool FObjectRegistry::RegisterModulePackage(
     return true;
 }
 
-RPackage* FObjectRegistry::GetModulePackage(const FString& ModuleName) const
+RObject* FObjectRegistry::GetModulePackage(const FString& ModuleName) const
 {
     CheckGameThread("GetModulePackage");
     RPackage* const* Package = ModulePackages.Find(ModuleName);
