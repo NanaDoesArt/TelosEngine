@@ -1163,6 +1163,7 @@ void FObjectRegistry::Shutdown()
             Scope->GetChildren().Num()
         );
     }
+    ModulePackages.Empty();
     ModuleScopes.Empty();
 
     AuditLiveObjects("engine shutdown");
@@ -1335,11 +1336,11 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
         }
     }
 
-    // No externally-owned instances remain. Remove the entry before destroying the scope so
-    // reentrant lookups cannot return a scope that is already being destroyed.
+    // No externally-owned instances remain. Remove package/scope lookups before
+    // destroying the hierarchy so reentrant lookups cannot return dying objects.
+    ModulePackages.Remove(ModuleName);
     if (bHasScope)
     {
-        ModulePackages.Remove(ModuleName);
         ModuleScopes.Remove(ModuleName);
         if (Scope)
         {
