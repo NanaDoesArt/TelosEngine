@@ -45,7 +45,7 @@ FSurfaceApplication::~FSurfaceApplication()
     Shutdown();
 }
 
-void FSurfaceApplication::Initialize()
+void FSurfaceApplication::Initialize(IRHIDevice* InDevice)
 {
     if (bInitialized)
     {
@@ -56,16 +56,13 @@ void FSurfaceApplication::Initialize()
     bPreviousAutoExitOnWindowClose = Application.GetAutoExitOnWindowClose();
     Application.SetAutoExitOnWindowClose(false);
 
-    SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(new FSurfaceRenderer());
+    SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(new FSurfaceRenderer(InDevice));
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
 
-    // Device creation is lazy in the BGFX backend: the first window swap chain initializes
-    // the device. Initialize() here only prepares the RHI abstraction so a missing backend
-    // is reported at window creation.
     if (!SurfaceRenderer->Initialize())
     {
         TELOS_LOG(LogCore, Warning,
-            "[Surface] No RHI device is available yet; window creation will fail.");
+            "[Surface] Compositor initialized without rendering; window creation will fail.");
     }
 
     bInitialized = true;
@@ -73,8 +70,8 @@ void FSurfaceApplication::Initialize()
 
 void FSurfaceApplication::Shutdown()
 {
-    // Render targets must go before the native windows they present into, and the device
-    // must outlive every render target.
+    // Render targets must go before the native windows they present into. The borrowed
+    // RHI device is owned by Engine and is deliberately not shut down here.
     while (!Windows.IsEmpty())
     {
         TSharedRef<SurfaceWindow> Window = Windows[Windows.Num() - 1];
@@ -161,7 +158,6 @@ bool FSurfaceApplication::AddWindow(
 
     Window->AttachNativeWindow(NativeWindow);
 
-    // The drawable size, not the requested client size, is what the swap chain must match.
     int32 FramebufferWidth = 0;
     int32 FramebufferHeight = 0;
     NativeWindow->GetFramebufferSize(FramebufferWidth, FramebufferHeight);
@@ -171,7 +167,7 @@ bool FSurfaceApplication::AddWindow(
         FramebufferHeight = static_cast<int32>(Definition.ClientSize.Y);
     }
 
-    if (!SurfaceRenderer->InitializeWindow(
+    if (!SurfaceRenderer || !SurfaceRenderer->InitializeWindow(
             *Window,
             static_cast<uint32_t>(FramebufferWidth),
             static_cast<uint32_t>(FramebufferHeight)))
@@ -211,7 +207,10 @@ bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
             Window->SetInputHandler(nullptr);
         }
 
-        SurfaceRenderer->ShutdownWindow(*Window);
+        if (SurfaceRenderer)
+        {
+            SurfaceRenderer->ShutdownWindow(*Window);
+        }
 
         if (Window->NativeWindow)
         {
@@ -270,8 +269,6 @@ void FSurfaceApplication::Tick(float DeltaSeconds)
     Application.PumpEvents();
     Application.DrainEvents(PendingEvents);
 
-    // Follow every drawable resize before input is routed: mouse coordinates are in
-    // window space and viewport hit-testing maps them through the current target size.
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
     {
         if (!Window->NativeWindow)
@@ -308,8 +305,6 @@ void FSurfaceApplication::Tick(float DeltaSeconds)
         }
     }
 
-    // Each window's input handler decides which viewport receives the event. The event is
-    // still drained afterwards so the engine's global extension point also sees it.
     if (WindowManager)
     {
         for (const FApplicationEvent& Event : PendingEvents)
