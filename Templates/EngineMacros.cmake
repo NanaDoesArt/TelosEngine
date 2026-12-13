@@ -1,4 +1,456 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
+# Resolve a build tool from either its developer-built target or its
+# checked-in platform distribution.
+function(telos_get_build_tool BUILD_TOOL_NAME OUT_COMMAND OUT_DEPENDENCIES)
+    if(TARGET "${BUILD_TOOL_NAME}")
+        get_target_property(TOOL_TYPE "${BUILD_TOOL_NAME}" TYPE)
+        if(NOT TOOL_TYPE STREQUAL "EXECUTABLE")
+            message(FATAL_ERROR "[Telos] Build tool '${BUILD_TOOL_NAME}' must be an executable.")
+        endif()
+        set(${OUT_COMMAND} "$<TARGET_FILE:${BUILD_TOOL_NAME}>" PARENT_SCOPE)
+        set(${OUT_DEPENDENCIES} "${BUILD_TOOL_NAME}" PARENT_SCOPE)
+        return()
+    endif()
+    get_property(TOOL_PATH GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_PREBUILT_PATH")
+    if(TOOL_PATH AND EXISTS "${TOOL_PATH}")
+        set(${OUT_COMMAND} "${TOOL_PATH}" PARENT_SCOPE)
+        set(${OUT_DEPENDENCIES} "${TOOL_PATH}" PARENT_SCOPE)
+        return()
+    endif()
+    message(FATAL_ERROR
+        "[Telos] Build tool '${BUILD_TOOL_NAME}' is unavailable. Enable "
+        "TELOS_ENGINE_DEVELOPER to build its developer-only source project, or "
+        "restore its platform distribution in BuildTools/.")
+endfunction()
 
+function(telos_register_build_stage_target STAGE OPERATION_TARGET)
+    if(NOT STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
+        message(FATAL_ERROR "[Telos] Invalid build stage '${STAGE}'.")
+    endif()
+    if(NOT TARGET "${OPERATION_TARGET}")
+        message(FATAL_ERROR "[Telos] Cannot register missing target '${OPERATION_TARGET}' with build stage '${STAGE}'.")
+    endif()
+    get_property(DECLARED_STAGES GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES)
+    if(NOT STAGE IN_LIST DECLARED_STAGES)
+        message(FATAL_ERROR "[Telos] Build operation '${OPERATION_TARGET}' uses undeclared build stage '${STAGE}'.")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY "TELOS_BUILD_STAGE_${STAGE}_OPERATIONS" "${OPERATION_TARGET}")
+endfunction()
+
+function(telos_finalize_build_stages)
+    get_property(DECLARED_STAGES GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES)
+    get_property(RUNTIME_MODULES GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+    foreach(STAGE IN LISTS DECLARED_STAGES)
+        get_property(OPERATIONS GLOBAL PROPERTY "TELOS_BUILD_STAGE_${STAGE}_OPERATIONS")
+        if(NOT OPERATIONS)
+            continue()
+        endif()
+        list(REMOVE_DUPLICATES OPERATIONS)
+        set(STAGE_TARGET "TelosBuildStage_${STAGE}")
+        add_custom_target("${STAGE_TARGET}")
+        set_target_properties("${STAGE_TARGET}" PROPERTIES FOLDER "BuildTools")
+        foreach(OPERATION IN LISTS OPERATIONS)
+            add_dependencies("${STAGE_TARGET}" "${OPERATION}")
+        endforeach()
+        if(STAGE STREQUAL "PRE_BUILD")
+            foreach(MODULE_TARGET IN LISTS RUNTIME_MODULES)
+                if(TARGET "${MODULE_TARGET}")
+                    add_dependencies("${MODULE_TARGET}" "${STAGE_TARGET}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
+endfunction()
+
+
+function(_telos_collect_reflection_interface TargetName Includes Definitions Visited
+        OutIncludes OutDefinitions OutVisited)
+    if(NOT TARGET "${TargetName}" OR TargetName IN_LIST Visited)
+        set(${OutIncludes} "${Includes}" PARENT_SCOPE)
+        set(${OutDefinitions} "${Definitions}" PARENT_SCOPE)
+        set(${OutVisited} "${Visited}" PARENT_SCOPE)
+        return()
+    endif()
+    list(APPEND Visited "${TargetName}")
+    foreach(PropertyName INTERFACE_INCLUDE_DIRECTORIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+        get_target_property(TargetValues "${TargetName}" ${PropertyName})
+        if(TargetValues AND NOT TargetValues STREQUAL "TargetValues-NOTFOUND")
+            foreach(Value IN LISTS TargetValues)
+                if(Value MATCHES "\\$<")
+                    list(APPEND Includes "$<TARGET_GENEX_EVAL:${TargetName},${Value}>")
+                else()
+                    list(APPEND Includes "${Value}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
+    get_target_property(TargetDefinitions "${TargetName}" INTERFACE_COMPILE_DEFINITIONS)
+    if(TargetDefinitions AND NOT TargetDefinitions STREQUAL "TargetDefinitions-NOTFOUND")
+        foreach(Value IN LISTS TargetDefinitions)
+            if(Value MATCHES "\\$<")
+                list(APPEND Definitions "$<TARGET_GENEX_EVAL:${TargetName},${Value}>")
+            else()
+                list(APPEND Definitions "${Value}")
+            endif()
+        endforeach()
+    endif()
+    get_target_property(Dependencies "${TargetName}" INTERFACE_LINK_LIBRARIES)
+    if(Dependencies AND NOT Dependencies STREQUAL "Dependencies-NOTFOUND")
+        foreach(Dependency IN LISTS Dependencies)
+            if(TARGET "${Dependency}")
+                _telos_collect_reflection_interface(
+                    "${Dependency}" "${Includes}" "${Definitions}" "${Visited}"
+                    ChildIncludes ChildDefinitions ChildVisited)
+                set(Includes "${ChildIncludes}")
+                set(Definitions "${ChildDefinitions}")
+                set(Visited "${ChildVisited}")
+            endif()
+        endforeach()
+    endif()
+    list(REMOVE_DUPLICATES Includes)
+    list(REMOVE_DUPLICATES Definitions)
+    list(REMOVE_DUPLICATES Visited)
+    set(${OutIncludes} "${Includes}" PARENT_SCOPE)
+    set(${OutDefinitions} "${Definitions}" PARENT_SCOPE)
+    set(${OutVisited} "${Visited}" PARENT_SCOPE)
+endfunction()
+
+function(telos_generate_reflection_sources)
+    telos_get_build_tool(HeaderTool ReflectionToolCommand ReflectionToolDependencies)
+
+    get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+    set(PrebuildCommands "")
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
+        get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
+        get_property(ModuleName GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_NAME")
+        if(NOT Output)
+            message(FATAL_ERROR "[Telos] Missing reflection output for ${ModuleTarget}.")
+        endif()
+
+        get_target_property(IncludeDirs "${ModuleTarget}" INCLUDE_DIRECTORIES)
+        get_target_property(CompileDefinitions "${ModuleTarget}" COMPILE_DEFINITIONS)
+        if(NOT IncludeDirs OR IncludeDirs STREQUAL "IncludeDirs-NOTFOUND")
+            set(IncludeDirs "")
+        endif()
+        if(NOT CompileDefinitions OR CompileDefinitions STREQUAL "CompileDefinitions-NOTFOUND")
+            set(CompileDefinitions "")
+        endif()
+
+
+        get_target_property(LinkedTargets "${ModuleTarget}" LINK_LIBRARIES)
+        set(VisitedTargets "")
+        set(DependencyIncludes "")
+        set(DependencyDefinitions "")
+        if(LinkedTargets AND NOT LinkedTargets STREQUAL "LinkedTargets-NOTFOUND")
+            foreach(LinkedTarget IN LISTS LinkedTargets)
+                if(TARGET "${LinkedTarget}")
+                    _telos_collect_reflection_interface(
+                        "${LinkedTarget}" "${DependencyIncludes}" "${DependencyDefinitions}"
+                        "${VisitedTargets}" NextIncludes NextDefinitions NextVisited)
+                    set(DependencyIncludes "${NextIncludes}")
+                    set(DependencyDefinitions "${NextDefinitions}")
+                    set(VisitedTargets "${NextVisited}")
+                endif()
+            endforeach()
+        endif()
+
+        list(APPEND IncludeDirs ${DependencyIncludes})
+        list(APPEND CompileDefinitions ${DependencyDefinitions})
+        list(REMOVE_DUPLICATES IncludeDirs)
+        list(REMOVE_DUPLICATES CompileDefinitions)
+
+        set(Arguments --module "${ModuleName}" --output "${Output}")
+        get_property(GeneratedDirectory GLOBAL PROPERTY "${ModuleTarget}_GENERATED_DIR")
+        if(NOT GeneratedDirectory)
+            message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
+        endif()
+        list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
+        # A source build can hand the tool its Clang resource directory. A
+        # prebuilt tool locates its bundled resource directory itself, so this
+        # block is optional rather than a configure-time requirement.
+        get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
+        if(ClangResourceDir)
+            if(NOT IS_DIRECTORY "${ClangResourceDir}")
+                message(FATAL_ERROR
+                    "[Telos] Clang resource directory does not exist: ${ClangResourceDir}")
+            endif()
+            if(NOT IS_DIRECTORY "${ClangResourceDir}/include")
+                message(FATAL_ERROR
+                    "[Telos] Clang resource directory has no builtin include directory: ${ClangResourceDir}/include")
+            endif()
+            list(APPEND Arguments
+                --clang-arg "-resource-dir=${ClangResourceDir}"
+                --clang-arg -isystem
+                --clang-arg "${ClangResourceDir}/include"
+            )
+        endif()
+        if(CMAKE_CXX_COMPILER_TARGET)
+            list(APPEND Arguments --clang-arg "--target=${CMAKE_CXX_COMPILER_TARGET}")
+        endif()
+        if(CMAKE_SYSROOT)
+            list(APPEND Arguments --clang-arg "--sysroot=${CMAKE_SYSROOT}")
+        endif()
+        if(MSVC)
+            list(APPEND Arguments
+                --clang-arg -fms-compatibility
+                --clang-arg -fms-extensions
+                --clang-arg -fdelayed-template-parsing
+            )
+        endif()
+        foreach(Header IN LISTS Headers)
+            list(APPEND Arguments --header "${Header}")
+        endforeach()
+        foreach(IncludeDir IN LISTS IncludeDirs)
+            # Some include roots (notably generated API directories) may be created
+            # later in the build, so do not require them to exist at configure time.
+            set(EvaluatedInclude "$<TARGET_GENEX_EVAL:${ModuleTarget},${IncludeDir}>")
+            list(APPEND Arguments "--include-dir=${EvaluatedInclude}")
+        endforeach()
+        # These are the host compiler's implicit system headers (including the
+        # C++ standard library). Pass them as system paths, not -I paths: putting
+        # GCC's intrinsic headers ahead of Clang's resource headers makes Clang
+        # parse GCC-only builtins such as __builtin_ia32_cmpgtps.
+        foreach(SystemIncludeDir IN LISTS CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+            list(APPEND Arguments --system-include-dir "${SystemIncludeDir}")
+        endforeach()
+        foreach(Definition IN LISTS CompileDefinitions)
+            set(EvaluatedDefinition
+                "$<TARGET_GENEX_EVAL:${ModuleTarget},${Definition}>")
+            list(APPEND Arguments "--define=${EvaluatedDefinition}")
+        endforeach()
+
+        # A stamp is the primary output so a successful no-content-change pass
+        # is still recorded as complete. The generated C++ and sidecars are
+        # byproducts consumed by the module's normal compilation.
+        set(Stamp "${Output}.stamp")
+        set(DependencyFile "${Output}.d")
+        list(APPEND Arguments
+            --dependency-file "${DependencyFile}"
+            --dependency-target "${Stamp}")
+        set(SidecarByproducts "")
+        foreach(Header IN LISTS Headers)
+            get_filename_component(HeaderFilename "${Header}" NAME)
+            string(REGEX REPLACE "\\.[^.]*$" ".generated.h" SidecarFilename "${HeaderFilename}")
+            file(READ "${Header}" HeaderContent)
+            string(FIND "${HeaderContent}" "${SidecarFilename}" SidecarPosition)
+            if(NOT SidecarPosition EQUAL -1)
+                list(APPEND SidecarByproducts "${GeneratedDirectory}/${SidecarFilename}")
+            endif()
+        endforeach()
+        list(REMOVE_DUPLICATES SidecarByproducts)
+
+        # The pre-build executable and module-owned headers are real build
+        # dependencies. The depfile additionally records every transitively
+        # included header Clang opened, so a change to a shared engine header
+        # reruns reflection even when no explicit module header changed.
+        # CMake 3.21+ supports DEPFILE for Ninja, Makefiles, Visual Studio,
+        # and Xcode generators. Keep transitive include tracking generator-
+        # independent so shared-header edits always retrigger reflection.
+        add_custom_command(
+            OUTPUT "${Stamp}"
+            BYPRODUCTS "${Output}" ${SidecarByproducts}
+            COMMAND "${ReflectionToolCommand}" ${Arguments}
+            COMMAND "${CMAKE_COMMAND}" -E touch "${Stamp}"
+            DEPENDS ${ReflectionToolDependencies} ${Headers}
+            DEPFILE "${DependencyFile}"
+            COMMENT "Generating reflected registrations for ${ModuleName}..."
+            COMMAND_EXPAND_LISTS
+            VERBATIM
+        )
+        set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP" "${Stamp}")
+        set_property(GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET" "${ModuleTarget}_Reflection")
+        add_custom_target("${ModuleTarget}_Reflection" DEPENDS "${Stamp}")
+        get_target_property(ModuleFolder "${ModuleTarget}" FOLDER)
+        set_target_properties("${ModuleTarget}_Reflection" PROPERTIES
+            FOLDER "${ModuleFolder}"
+            EXCLUDE_FROM_ALL TRUE)
+        telos_register_build_stage_target(PRE_BUILD "${ModuleTarget}_Reflection")
+    endforeach()
+
+    # Preserve an explicit workspace entry point for CI and developers.
+    # This is an aggregate target only: it has no commands of its own, and its
+    # per-module dependencies remain output/stamp based and incremental.
+    add_custom_target(TelosReflection)
+    set_target_properties(TelosReflection PROPERTIES FOLDER "BuildTools" EXCLUDE_FROM_ALL TRUE)
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        if(ReflectionTarget)
+            add_dependencies(TelosReflection "${ReflectionTarget}")
+        endif()
+    endforeach()
+
+    # Reflection for a module must wait for dependency sidecars and rerun when
+    # those dependency reflection outputs are regenerated.
+    foreach(ModuleTarget IN LISTS Modules)
+        get_property(ReflectionTarget GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_TARGET")
+        get_property(Stamp GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_STAMP")
+        get_property(Dependencies GLOBAL PROPERTY "${ModuleTarget}_DEPS")
+        get_property(PublicInterfaceDependencies GLOBAL PROPERTY "${ModuleTarget}_PUBLIC_INTERFACE_DEPS")
+        get_property(PrivateInterfaceDependencies GLOBAL PROPERTY "${ModuleTarget}_PRIVATE_INTERFACE_DEPS")
+        foreach(Dependency IN LISTS Dependencies PublicInterfaceDependencies PrivateInterfaceDependencies)
+            if(NOT Dependency)
+                continue()
+            endif()
+            string(REPLACE "::" "_" DependencyTarget "Module_${Dependency}")
+            get_property(DependencyStamp GLOBAL PROPERTY "${DependencyTarget}_REFLECTION_STAMP")
+            get_property(DependencyReflectionTarget GLOBAL PROPERTY "${DependencyTarget}_REFLECTION_TARGET")
+            if(DependencyStamp AND DependencyReflectionTarget)
+                add_custom_command(OUTPUT "${Stamp}" APPEND DEPENDS "${DependencyStamp}")
+                add_dependencies("${ReflectionTarget}" "${DependencyReflectionTarget}")
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
+function(telos_orchestrate_workspace)
+    set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
+    set(BUILD_TOOLS_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
+    option(TELOS_ENGINE_DEVELOPER
+        "Enable engine-developer tooling and build developer-only build tools from source (requires LLVM/Clang development files)" OFF)
+    option(TELOS_BUILD_TOOLS_ONLY
+        "Configure only developer build tools; skip runtime projects and third-party engine dependencies" OFF)
+    if(DEFINED TELOS_HOST_TOOLS_ONLY AND TELOS_HOST_TOOLS_ONLY)
+        set(TELOS_BUILD_TOOLS_ONLY ON CACHE BOOL
+            "Configure only developer build tools; skip runtime projects and third-party engine dependencies" FORCE)
+    endif()
+
+    file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
+    set(DISCOVERED_PROJECTS "")
+    set(BUILD_TOOL_PROJECTS "")
+    set(DEVELOPER_PROJECTS "")
+    set(RUNTIME_PROJECTS "")
+    set_property(GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES "")
+
+    # All projects use the same descriptor discovery. A build tool is a
+    # project role with an assigned stage, not a separate project-discovery path.
+    foreach(ITEM IN LISTS ROOT_ITEMS)
+        set(ITEM_DIR "${CMAKE_SOURCE_DIR}/${ITEM}")
+        if(NOT IS_DIRECTORY "${ITEM_DIR}" OR NOT EXISTS "${ITEM_DIR}/Target.cmake")
+            continue()
+        endif()
+        list(APPEND DISCOVERED_PROJECTS "${ITEM}")
+
+        set(TARGET_TYPE "LIBRARY")
+        set(ENTRY_POINT_MODULE "")
+        set(BAKED_IN_MODULES "")
+        set(DEVELOPER_ONLY OFF)
+        set(PROJECT_KIND "RUNTIME")
+        set(BUILD_STAGE "")
+        include("${ITEM_DIR}/Target.cmake")
+
+        if(PROJECT_KIND STREQUAL "BUILD_TOOL")
+            if(NOT DEVELOPER_ONLY)
+                message(FATAL_ERROR "[Telos] Build-tool project '${ITEM}' must declare DEVELOPER_ONLY ON.")
+            endif()
+            if(NOT BUILD_STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
+                message(FATAL_ERROR "[Telos] Build-tool project '${ITEM}' must declare a valid BUILD_STAGE (for example PRE_BUILD).")
+            endif()
+            get_property(DECLARING_PROJECT GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT")
+            if(DECLARING_PROJECT)
+                message(FATAL_ERROR "[Telos] Build tool '${ITEM}' is declared more than once.")
+            endif()
+            set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT" "${ITEM}")
+            set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_STAGE" "${BUILD_STAGE}")
+            set_property(GLOBAL APPEND PROPERTY TELOS_DECLARED_BUILD_STAGES "${BUILD_STAGE}")
+            list(APPEND BUILD_TOOL_PROJECTS "${ITEM}")
+
+            if(NOT TELOS_ENGINE_DEVELOPER)
+                set(TOOL_DISTRIBUTION "")
+                foreach(CANDIDATE
+                        "${BUILD_TOOLS_DIR}/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}"
+                        "${BUILD_TOOLS_DIR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}")
+                    if(EXISTS "${CANDIDATE}")
+                        set(TOOL_DISTRIBUTION "${CANDIDATE}")
+                        break()
+                    endif()
+                endforeach()
+                if(NOT TOOL_DISTRIBUTION)
+                    message(FATAL_ERROR
+                        "[Telos] Required build tool '${ITEM}' is missing for ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}. "
+                        "Expected ${BUILD_TOOLS_DIR}/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}. "
+                        "This is an incomplete engine distribution; normal users must not need LLVM/Clang development files.")
+                endif()
+                set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PREBUILT_PATH" "${TOOL_DISTRIBUTION}")
+                message(STATUS "[Telos] Using build tool '${ITEM}': ${TOOL_DISTRIBUTION}")
+            else()
+                message(STATUS "[Telos] Building developer-only build tool '${ITEM}' from source (stage ${BUILD_STAGE}).")
+            endif()
+        elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
+            message(FATAL_ERROR "[Telos] Project '${ITEM}' has unsupported PROJECT_KIND '${PROJECT_KIND}'.")
+        endif()
+
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_KIND" "${PROJECT_KIND}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BUILD_STAGE" "${BUILD_STAGE}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_DEVELOPER_ONLY" "${DEVELOPER_ONLY}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "${BAKED_IN_MODULES}")
+
+        if(DEVELOPER_ONLY AND NOT TELOS_ENGINE_DEVELOPER)
+            continue()
+        endif()
+
+        configure_file("${TEMPLATE_DIR}/ProjectTemplate.cmake" "${ITEM_DIR}/CMakeLists.txt" COPYONLY)
+        if(PROJECT_KIND STREQUAL "RUNTIME")
+            set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
+            file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
+            if(NOT EXISTS "${PROJECT_CONFIG_DIR}/Engine.ini")
+                configure_file("${TEMPLATE_DIR}/Config/Engine.ini" "${PROJECT_CONFIG_DIR}/Engine.ini" COPYONLY)
+            endif()
+        endif()
+    endforeach()
+
+    list(REMOVE_DUPLICATES BUILD_TOOL_PROJECTS)
+    set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
+
+    if(TELOS_BUILD_TOOLS_ONLY)
+        if(NOT BUILD_TOOL_PROJECTS)
+            message(FATAL_ERROR "[Telos] No build-tool projects were discovered.")
+        endif()
+        if(TELOS_ENGINE_DEVELOPER)
+            foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
+                add_subdirectory("${PROJ}")
+            endforeach()
+        endif()
+        return()
+    endif()
+
+    if(TELOS_ENGINE_DEVELOPER)
+        foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
+            add_subdirectory("${PROJ}")
+        endforeach()
+    endif()
+
+    foreach(PROJ IN LISTS DISCOVERED_PROJECTS)
+        get_property(PROJECT_KIND GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_KIND")
+        get_property(IS_DEVELOPER_ONLY GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_DEVELOPER_ONLY")
+        if(PROJECT_KIND STREQUAL "BUILD_TOOL")
+            continue()
+        elseif(IS_DEVELOPER_ONLY)
+            if(TELOS_ENGINE_DEVELOPER)
+                list(APPEND DEVELOPER_PROJECTS "${PROJ}")
+            endif()
+        else()
+            list(APPEND RUNTIME_PROJECTS "${PROJ}")
+        endif()
+    endforeach()
+    foreach(PROJ IN LISTS DEVELOPER_PROJECTS)
+        add_subdirectory("${PROJ}")
+    endforeach()
+    foreach(PROJ IN LISTS RUNTIME_PROJECTS)
+        add_subdirectory("${PROJ}")
+    endforeach()
+
+    telos_generate_reflection_sources()
+    foreach(PROJ IN LISTS RUNTIME_PROJECTS)
+        telos_compute_project_baked_modules("${PROJ}")
+    endforeach()
+    telos_resolve_module_lifetime_policies()
+    foreach(PROJ IN LISTS RUNTIME_PROJECTS)
+        telos_package_project("${PROJ}")
+    endforeach()
+    telos_finalize_build_stages()
+endfunction()
