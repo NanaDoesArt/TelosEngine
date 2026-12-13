@@ -140,14 +140,13 @@ namespace Fixture
         virtual int ReadComment() const = 0;
     };
 
-    RCLASS() /* comment-separated base */
-    class FCommentBase : public RObject
+    RCLASS() class /* comment-separated base */
+    FCommentBase : public RObject
     {
         GENERATED()
     };
 
-    RCLASS()
-    class FCommentDerived : public /* comment before base */ FCommentBase
+    RCLASS() class FCommentDerived : public /* comment before base */ FCommentBase
     {
         GENERATED()
     };

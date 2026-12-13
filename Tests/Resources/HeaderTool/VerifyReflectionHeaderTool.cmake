@@ -98,6 +98,8 @@ foreach(EXPECTED
         "MakeProperty<Fixture::FVector, &Fixture::FVector::X>"
         "MakeFunction<Fixture::FVector, &Fixture::FVector::Length>"
         "SetMetadata(MakeMetadata"
+        "TClassReflection<Fixture::FRoot>::SetMetadata(MakeMetadata({FMetadataEntry{FString(\"Config\"), FString(\"Game\")}, FMetadataEntry{FString(\"Transient\"), FString(\"\")}}))"
+        "RegisterReflectedTypeWithMetadata<Fixture::FVector>(FString(\"HeaderTool_Tests\"), ETypeKind::Struct, \"Fixture::FVector\", MakeMetadata({FMetadataEntry{FString(\"Config\"), FString(\"Game\")}, FMetadataEntry{FString(\"Transient\"), FString(\"\")}})"
         "WithMetadata(MakeProperty<Fixture::FVector, &Fixture::FVector::X>"
         "BlueprintCallable"
         "CallInEditor"

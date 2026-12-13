@@ -10,8 +10,9 @@
 #include <initializer_list>
 #include <utility>
 
-// Clang-only declaration annotations consumed by TelosReflectionHeaderTool.
-// They do not alter the runtime ABI and expand to nothing for the runtime compiler.
+// Clang-only member annotations consumed by TelosReflectionHeaderTool.
+// Type-prefix macros (RCLASS/RSTRUCT) are read from active preprocessor expansions.
+// None of these markers alter the runtime ABI.
 #if defined(__clang__)
     #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property", #__VA_ARGS__)))
     #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function", #__VA_ARGS__)))
@@ -19,11 +20,9 @@
     #define RPROPERTY(...)
     #define RFUNCTION(...)
 #endif
-#if defined(__clang__)
-    #define RSTRUCT(...) __attribute__((annotate("Telos.Reflection.Struct", #__VA_ARGS__)))
-#else
-    #define RSTRUCT(...)
-#endif
+// Type-level metadata is read from the active macro invocation by HeaderTool.
+// These declaration-prefix markers must not inject attributes before class/struct.
+#define RSTRUCT(...)
 
 // The HeaderTool specializes this access shim in the owning module's generated source.
 // Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so

@@ -6,6 +6,7 @@
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/MacroArgs.h>
 #include <clang/Lex/Lexer.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
@@ -522,20 +523,11 @@ struct FGeneratedBodyExpansion { clang::SourceLocation Location; };
 struct FGeneratedBodyDefinition { unsigned Line = 0; std::string Declaration; };
 struct FMetadataDefinition { std::string Name, Value; };
 
-std::vector<FMetadataDefinition> ParseMetadata(
-    const clang::AnnotateAttr* Annotation,
+std::vector<FMetadataDefinition> ParseMetadataText(
+    const std::string& Text,
     const std::string& Declaration)
 {
     std::vector<FMetadataDefinition> Result;
-    if (!Annotation || Annotation->args().empty())
-        return Result;
-
-    const auto* Literal = llvm::dyn_cast<clang::StringLiteral>(
-        (*Annotation->args().begin())->IgnoreParenImpCasts());
-    if (!Literal)
-        throw std::runtime_error("Metadata on '" + Declaration + "' must use literal arguments.");
-
-    const std::string Text = Literal->getString().str();
     auto Trim = [](const std::string& Value)
     {
         const size_t First = Value.find_first_not_of(" \t\r\n");
@@ -600,6 +592,21 @@ std::vector<FMetadataDefinition> ParseMetadata(
     return Result;
 }
 
+std::vector<FMetadataDefinition> ParseMetadata(
+    const clang::AnnotateAttr* Annotation,
+    const std::string& Declaration)
+{
+    if (!Annotation || Annotation->args().empty())
+        return {};
+
+    const auto* Literal = llvm::dyn_cast<clang::StringLiteral>(
+        (*Annotation->args().begin())->IgnoreParenImpCasts());
+    if (!Literal)
+        throw std::runtime_error("Metadata on '" + Declaration + "' must use literal arguments.");
+
+    return ParseMetadataText(Literal->getString().str(), Declaration);
+}
+
 struct FReflectedMemberDefinition
 {
     enum class EKind { Property, Function };
@@ -612,6 +619,7 @@ struct FReflectedMemberDefinition
 struct FTypeMacroExpansion
 {
     std::string Name;
+    std::string Metadata;
     clang::SourceLocation Begin;
     clang::SourceLocation End;
 };
@@ -683,9 +691,25 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
             if (!Name.empty())
             {
                 if (Expansion.Name == "RCLASS")
+                {
                     HeaderTypes.Classes.push_back(Name);
+                    if (!Expansion.Metadata.empty())
+                    {
+                        const auto Metadata = ParseMetadataText(Expansion.Metadata, Name);
+                        if (!Metadata.empty())
+                            HeaderTypes.TypeMetadata[Name] = Metadata;
+                    }
+                }
                 else if (Expansion.Name == "RSTRUCT")
+                {
                     HeaderTypes.Structs.push_back(Name);
+                    if (!Expansion.Metadata.empty())
+                    {
+                        const auto Metadata = ParseMetadataText(Expansion.Metadata, Name);
+                        if (!Metadata.empty())
+                            HeaderTypes.TypeMetadata[Name] = Metadata;
+                    }
+                }
                 else if (Expansion.Name == "RINTERFACE")
                     HeaderTypes.Interfaces.push_back(Name);
             }
@@ -1418,7 +1442,7 @@ public:
     void MacroExpands(const clang::Token& MacroName,
                       const clang::MacroDefinition& Definition,
                       clang::SourceRange Range,
-                      const clang::MacroArgs*) override
+                      const clang::MacroArgs* Arguments) override
     {
         RecordMacroUse(MacroName);
 
@@ -1433,8 +1457,24 @@ public:
             // Classify the active definition at the expansion site. The
             // include-graph scan is only a candidate filter; it must not let an
             // inactive or superseded #define decide the reflected declaration.
+            std::string Metadata;
+            if ((Kind == "RCLASS" || Kind == "RSTRUCT") &&
+                Arguments && Arguments->getNumMacroArguments() > 0)
+            {
+                // RCLASS/RSTRUCT are declaration-prefix markers and intentionally
+                // expand to nothing. Preserve their unexpanded variadic tokens here:
+                // Clang has no AnnotateAttr to inspect for a prefix-position macro.
+                const clang::Token* Argument = Arguments->getUnexpArgument(0);
+                for (; Argument && !Argument->is(clang::tok::eof); ++Argument)
+                {
+                    if (!Metadata.empty())
+                        Metadata.push_back(' ');
+                    Metadata += clang::Lexer::getSpelling(
+                        *Argument, Sources, Preprocessor.getLangOpts());
+                }
+            }
             ParseState.TypeMacros.push_back({
-                Kind, MacroName.getLocation(), Range.getEnd()});
+                Kind, std::move(Metadata), MacroName.getLocation(), Range.getEnd()});
         }
         else if (Name == "GENERATED")
             ParseState.GeneratedBodies.push_back({MacroName.getLocation()});
