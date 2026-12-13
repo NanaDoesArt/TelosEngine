@@ -74,10 +74,10 @@ void RWorld::Tick(float DeltaSeconds)
     }
 }
 
-RCamera* RWorld::GetActiveCamera() const
+WCamera* RWorld::GetActiveCamera() const
 {
     for (RObject* Object : GetChildren())
-        if (RCamera* Camera = Cast<RCamera>(Object))
+        if (WCamera* Camera = Cast<WCamera>(Object))
             if (Camera->IsActive())
                 return Camera;
 
