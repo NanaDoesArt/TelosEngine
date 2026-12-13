@@ -6,6 +6,7 @@
 #include <clang/Frontend/FrontendAction.h>
 #include <clang/AST/ASTConsumer.h>
 #include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/MacroArgs.h>
 #include <clang/Lex/Lexer.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
@@ -1457,7 +1458,8 @@ public:
             // include-graph scan is only a candidate filter; it must not let an
             // inactive or superseded #define decide the reflected declaration.
             std::string Metadata;
-            if ((Kind == "RCLASS" || Kind == "RSTRUCT") && Arguments)
+            if ((Kind == "RCLASS" || Kind == "RSTRUCT") &&
+                Arguments && Arguments->getNumMacroArguments() > 0)
             {
                 // RCLASS/RSTRUCT are declaration-prefix markers and intentionally
                 // expand to nothing. Preserve their unexpanded variadic tokens here:
