@@ -115,7 +115,8 @@ public:
     bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height,
         const void* Data, uint32_t DataSize) override
     {
-        if (!bOwnsHandle || !IsValid() || !Data || Width == 0 || Height == 0 || Mip >= Desc.NumMips)
+        if (!bOwnsHandle || !IsValid() || !Data || Width == 0 || Height == 0
+            || Mip >= Desc.NumMips || Mip >= 32)
             return false;
         const uint32_t MipWidth = std::max(1u, Desc.Width >> Mip);
         const uint32_t MipHeight = std::max(1u, Desc.Height >> Mip);
@@ -814,8 +815,17 @@ TUniquePtr<IRHIRenderTarget> FBGFXDevice::CreateRenderTarget(const FRHIRenderTar
 
 TUniquePtr<IRHITexture> FBGFXDevice::CreateTexture(const FRHITextureDesc& InDesc)
 {
+    uint32_t FullMipCount = 1;
+    for (uint32_t MipWidth = InDesc.Width, MipHeight = InDesc.Height;
+        MipWidth > 1 || MipHeight > 1; ++FullMipCount)
+    {
+        MipWidth = std::max(1u, MipWidth / 2);
+        MipHeight = std::max(1u, MipHeight / 2);
+    }
+
     if (!bInitialized || !InDesc.IsValid() || InDesc.Depth != 1
-        || InDesc.Width > MaxBGFXDimension || InDesc.Height > MaxBGFXDimension)
+        || InDesc.Width > MaxBGFXDimension || InDesc.Height > MaxBGFXDimension
+        || (InDesc.NumMips != 1 && InDesc.NumMips != FullMipCount))
     {
         TELOS_LOG(LogCore, Error,
             "[RHI/BGFX] Cannot create texture '{}': invalid device state or description.",
