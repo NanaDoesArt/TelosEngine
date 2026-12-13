@@ -152,7 +152,7 @@ void FSceneViewport::Render(FRenderContext& Context)
     };
     View.ViewProjectionMatrix = rtm::matrix_mul(View.ViewMatrix, View.ProjectionMatrix);
 
-    FSceneViewFamily ViewFamily(*Resource, Context.DeltaSeconds);
+    FSceneViewFamily ViewFamily(World->GetScene(), *Resource, Context.DeltaSeconds);
     ViewFamily.AddView(View);
 
     FRenderContext ViewContext{
