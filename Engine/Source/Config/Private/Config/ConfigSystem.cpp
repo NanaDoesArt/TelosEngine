@@ -154,6 +154,8 @@ void FConfigSystem::Destroy()
 FConfigSystem& FConfigSystem::Get()
 {
     assert(GConfigSystem && "FConfigSystem::Get() called outside the Config module lifetime.");
+    if (!GConfigSystem)
+        std::abort();
     return *GConfigSystem;
 }
 
