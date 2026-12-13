@@ -22,7 +22,7 @@ BuildTools/
     clang-resource/include/...
 ```
 
-The platform directory is selected from CMake's system name and processor.
+The platform directory is selected from CMake's host system name and processor.
 The Release executable and all files needed to run it are committed here. The
 engine invokes these executables only as build-time processes; they are
 not runtime engine modules or application-loop participants.
