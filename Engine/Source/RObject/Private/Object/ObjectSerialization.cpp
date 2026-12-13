@@ -156,13 +156,8 @@ bool LoadObject(
 
     Ar << Tag;
     Ar << Version;
-    Ar << ClassPath;
-    if (!Ar.IsError() && Version >= 2u)
-        Ar << PersistentID;
     if (Ar.IsError())
-    {
         return false;
-    }
 
     if (Tag != ObjectRecordTag)
     {
@@ -191,6 +186,12 @@ bool LoadObject(
         Ar.SetError();
         return false;
     }
+
+    Ar << ClassPath;
+    if (!Ar.IsError() && Version >= 2u)
+        Ar << PersistentID;
+    if (Ar.IsError())
+        return false;
 
     if (ClassPath.IsEmpty() || (Version >= 2u && PersistentID.IsEmpty()))
     {
