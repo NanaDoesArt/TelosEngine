@@ -20,13 +20,15 @@ namespace
         std::unordered_set<RObject*> Seen;
     };
 
-    FGraphDiscovery* GActiveGraphDiscovery = nullptr;
-
-    void CollectGraphReference(RObject* Referenced, const FPropertyInfo&)
+    void CollectGraphReference(
+        RObject* Referenced,
+        const FPropertyInfo&,
+        void* RawContext)
     {
-        if (Referenced && GActiveGraphDiscovery &&
-            GActiveGraphDiscovery->Seen.insert(Referenced).second)
-            GActiveGraphDiscovery->Pending.push_back(Referenced);
+        auto* Discovery = static_cast<FGraphDiscovery*>(RawContext);
+        if (Referenced && Discovery &&
+            Discovery->Seen.insert(Referenced).second)
+            Discovery->Pending.push_back(Referenced);
     }
 
     bool DiscoverObjectGraph(RObject* Root, std::vector<RObject*>& OutObjects)
@@ -36,8 +38,6 @@ namespace
         FGraphDiscovery Discovery;
         Discovery.Seen.insert(Root);
         Discovery.Pending.push_back(Root);
-        FGraphDiscovery* Previous = GActiveGraphDiscovery;
-        GActiveGraphDiscovery = &Discovery;
         try
         {
             for (size_t Index = 0; Index < Discovery.Pending.size(); ++Index)
@@ -46,21 +46,18 @@ namespace
                 const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
                 if (!Class || !Class->GetTypeInfo())
                 {
-                    GActiveGraphDiscovery = Previous;
                     return false;
                 }
                 Discovery.Objects.push_back(Object);
                 ObjectVisitation::VisitEngineReferences(
                     *Class->GetTypeInfo(), Object->GetReflectionAddress(),
-                    &CollectGraphReference);
+                    &CollectGraphReference, &Discovery);
             }
         }
         catch (...)
         {
-            GActiveGraphDiscovery = Previous;
             return false;
         }
-        GActiveGraphDiscovery = Previous;
         OutObjects = std::move(Discovery.Objects);
         return true;
     }

@@ -7,16 +7,18 @@ namespace
 {
     struct FForwardContext
     {
-        FEngineReferenceVisitor Visitor;
+        FEngineReferenceVisitor Visitor = nullptr;
+        FEngineReferenceVisitorWithContext ContextVisitor = nullptr;
+        void* UserContext = nullptr;
     };
 
     void ForwardReference(void* Referenced, const FPropertyInfo& Property, void* RawContext)
     {
         auto* Context = static_cast<FForwardContext*>(RawContext);
         if (Context->Visitor)
-        {
             Context->Visitor(static_cast<RObject*>(Referenced), Property);
-        }
+        else if (Context->ContextVisitor)
+            Context->ContextVisitor(static_cast<RObject*>(Referenced), Property, Context->UserContext);
     }
 }
 
@@ -25,7 +27,7 @@ int32_t ObjectVisitation::VisitEngineReferences(
     void* Value,
     FEngineReferenceVisitor Visitor)
 {
-    FForwardContext Context{ Visitor };
+    FForwardContext Context{ Visitor, nullptr, nullptr };
     return ReflectionVisitation::VisitReferenceProperties(
         Type,
         Value,
@@ -41,7 +43,38 @@ int32_t ObjectVisitation::VisitEngineReferences(
     if (!OwnerType)
         return 0;
 
-    FForwardContext Context{ Visitor };
+    FForwardContext Context{ Visitor, nullptr, nullptr };
+    return ReflectionVisitation::VisitReferenceProperties(
+        OwnerType,
+        Value,
+        &ForwardReference,
+        &Context);
+}
+
+int32_t ObjectVisitation::VisitEngineReferences(
+    const FTypeInfo& Type,
+    void* Value,
+    FEngineReferenceVisitorWithContext Visitor,
+    void* UserContext)
+{
+    FForwardContext Context{ nullptr, Visitor, UserContext };
+    return ReflectionVisitation::VisitReferenceProperties(
+        Type,
+        Value,
+        &ForwardReference,
+        &Context);
+}
+
+int32_t ObjectVisitation::VisitEngineReferences(
+    const FTypeInfoHandle& OwnerType,
+    void* Value,
+    FEngineReferenceVisitorWithContext Visitor,
+    void* UserContext)
+{
+    if (!OwnerType)
+        return 0;
+
+    FForwardContext Context{ nullptr, Visitor, UserContext };
     return ReflectionVisitation::VisitReferenceProperties(
         OwnerType,
         Value,
