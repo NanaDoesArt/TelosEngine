@@ -223,7 +223,8 @@ T* NewObject()
     }
     if (!Owner)
     {
-        return nullptr;   // The package/scope lookup already logged why
+        TELOS_LOG(LogCore, Error, "[ObjectRegistry] No package is registered for module '{}'. Declare REGISTER_MODULE_PACKAGE in the module.", TELOS_CURRENT_MODULE_NAME);
+        return nullptr;
     }
 
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
