@@ -102,6 +102,13 @@ class Reflection_API FReflectionRegistry
 public:
     static FReflectionRegistry& Get();
 
+    // A loaded module contributes one or more virtual package identities before
+    // reflected classes are registered. Package identity is independent of the
+    // module's loader/lifetime name.
+    bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
+    bool UnregisterModulePackages(const FString& ModuleName);
+    FString GetModulePackagePath(const FString& ModuleName) const;
+
     // Low-level registration. The caller has already described the type, including its
     // property list. The registry validates the descriptor, takes ownership of its
     // strings and property array, registers the type shell immediately (so later types
