@@ -53,6 +53,36 @@ protected:
     IRHIRenderTarget() = default;
 };
 
+
+class RHI_API IRHIVertexBuffer
+{
+public:
+    virtual ~IRHIVertexBuffer() = default;
+    virtual const FRHIVertexBufferDesc& GetDesc() const = 0;
+    virtual bool IsValid() const = 0;
+protected:
+    IRHIVertexBuffer() = default;
+};
+
+class RHI_API IRHIIndexBuffer
+{
+public:
+    virtual ~IRHIIndexBuffer() = default;
+    virtual const FRHIIndexBufferDesc& GetDesc() const = 0;
+    virtual bool IsValid() const = 0;
+protected:
+    IRHIIndexBuffer() = default;
+};
+
+class RHI_API IRHIShaderProgram
+{
+public:
+    virtual ~IRHIShaderProgram() = default;
+    virtual bool IsValid() const = 0;
+protected:
+    IRHIShaderProgram() = default;
+};
+
 class RHI_API IRHIPass
 {
 public:
