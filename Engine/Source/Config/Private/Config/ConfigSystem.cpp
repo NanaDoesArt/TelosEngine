@@ -627,6 +627,7 @@ void FConfigSystem::Reset()
 {
     File = FConfigFile{};
     CategoryFiles.Empty();
+    UserCategoryFiles.Empty();
     LoadedPath.Empty();
     UserConfigDirectory.Empty();
     bLoaded = false;
