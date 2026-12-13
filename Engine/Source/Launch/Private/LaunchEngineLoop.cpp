@@ -39,7 +39,6 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     FrameNumber = 0;
     LastTickTimeSeconds = 0.0;
     ConfiguredEngineClass.clear();
-    EngineConfigPath.clear();
     TargetFrameRate = 60.0;
     EngineExitHandle.Reset();
     Diagnostics.reset();
@@ -52,34 +51,6 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     FThreadPool::Get().Init();
     bThreadPoolStarted = true;
     State = EState::PreInitialized;
-
-    FString ConfigError;
-    if (!GConfig.Initialize(argc, argv, &ConfigError))
-    {
-        TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", ConfigError.CStr());
-        return 3;
-    }
-
-    EngineConfigPath = GConfig.GetLoadedPath().CStr();
-    const FString ConfiguredClass = GConfig.GetString("Engine", "EngineClass");
-    TargetFrameRate = GConfig.GetValue<double>("Engine", "FrameRate", 60.0);
-    if (!ConfiguredClass.IsEmpty())
-        ConfiguredEngineClass = ConfiguredClass.CStr();
-
-    if (!EngineConfigPath.empty())
-    {
-        TELOS_LOG(
-            LogCore,
-            Info,
-            "[Launch] Engine config '{}': EngineClass={}",
-            EngineConfigPath.c_str(),
-            ConfiguredEngineClass.empty() ? "RDefaultEngine" : ConfiguredEngineClass.c_str()
-        );
-    }
-    else
-    {
-        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using built-in defaults.");
-    }
 
     return 0;
 }
@@ -132,6 +103,36 @@ int32 FEngineLoop::Init()
         }
     }
 
+    // Config is a boot module, so its service is available only after the boot graph
+    // has been loaded. Keep all config discovery and file validation inside that service.
+    FConfigSystem& Config = FConfigSystem::Get();
+    FString ConfigError;
+    if (!Config.Initialize(argc, argv, &ConfigError))
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", ConfigError.CStr());
+        return 3;
+    }
+
+    const FString ConfiguredClass = Config.GetString("Engine", "EngineClass");
+    TargetFrameRate = Config.GetValue<double>("Engine", "FrameRate", 60.0);
+    if (!ConfiguredClass.IsEmpty())
+        ConfiguredEngineClass = ConfiguredClass.CStr();
+
+    if (!Config.GetLoadedPath().IsEmpty())
+    {
+        TELOS_LOG(
+            LogCore,
+            Info,
+            "[Launch] Engine config '{}': EngineClass={}",
+            Config.GetLoadedPath().CStr(),
+            ConfiguredEngineClass.empty() ? "RDefaultEngine" : ConfiguredEngineClass.c_str()
+        );
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using built-in defaults.");
+    }
+
     // Resolve configured types only after their boot modules have registered reflection metadata.
     FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* EngineClass = nullptr;
@@ -146,7 +147,7 @@ int32 FEngineLoop::Init()
                 "[Launch] Fatal: configured engine class '{}' from '{}' is not registered or does not derive from '{}'. "
                 "The class's module must be a boot module; use its canonical path or qualified C++ type name.",
                 ConfiguredEngineClass.c_str(),
-                EngineConfigPath.empty() ? "<command line>" : EngineConfigPath.c_str(),
+                Config.GetLoadedPath().IsEmpty() ? "<command line>" : Config.GetLoadedPath().CStr(),
                 REngine::StaticClassName()
             );
             return 4;
@@ -173,7 +174,7 @@ int32 FEngineLoop::Init()
     // Apply reflected Config properties after the selected class and its metadata are registered,
     // but before engine initialization consumes those values.
     FString ObjectConfigError;
-    if (!GConfig.ApplyObjectConfig(*GEngine, &ObjectConfigError))
+    if (!Config.ApplyObjectConfig(*GEngine, &ObjectConfigError))
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: could not apply engine object config: {}", ObjectConfigError.CStr());
         Destroy(GEngine);
