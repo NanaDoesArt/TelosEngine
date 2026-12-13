@@ -93,12 +93,6 @@ public:
         return nullptr;
     }
 
-    template <typename T>
-    const T* GetTypedOuter()
-    {
-        return const_cast<RObject*>(this)->template GetTypedOuter<T>();
-    }
-
     void DestroyChildren();
 
     // Single process-wide counter, owned by Core.dll. Never a header static:
