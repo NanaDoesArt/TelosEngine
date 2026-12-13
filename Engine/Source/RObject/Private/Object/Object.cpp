@@ -1102,7 +1102,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
         return;
     }
 
-    IntrinsicPackage->SetPackagePath(FString("/Engine/RObject"));
+    IntrinsicPackage->SetPackagePath(FString(RPackage::StaticPackagePath()));
     ModulePackages.Add(FString(BootstrapModuleName), IntrinsicPackage);
     PackagesByPath.Add(IntrinsicPackage->GetPackagePath(), IntrinsicPackage);
 }
