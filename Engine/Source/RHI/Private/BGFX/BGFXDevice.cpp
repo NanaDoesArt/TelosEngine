@@ -112,6 +112,7 @@ public:
 
     const FRHITextureDesc& GetDesc() const override { return Desc; }
     bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::TextureHandle GetHandle() const { return Handle; }
 
 private:
     FRHITextureDesc Desc;
@@ -119,6 +120,21 @@ private:
     bool bOwnsHandle = false;
 };
 
+
+
+class FBGFXUniform final : public IRHIUniform
+{
+public:
+    FBGFXUniform(const FRHIUniformDesc& InDesc, bgfx::UniformHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXUniform() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    const FRHIUniformDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::UniformHandle GetHandle() const { return Handle; }
+private:
+    FRHIUniformDesc Desc;
+    bgfx::UniformHandle Handle = BGFX_INVALID_HANDLE;
+};
 
 class FBGFXVertexBuffer final : public IRHIVertexBuffer
 {
@@ -207,7 +223,7 @@ public:
     void SetPipelineState(const FRHIPipelineState& State) override;
     void BindProgram(IRHIShaderProgram& Program) override;
     void BindVertexBuffer(IRHIVertexBuffer& Buffer) override;
-    void BindIndexBuffer(IRHIIndexBuffer& Buffer) override;
+    void BindIndexBuffer(IRHIIndexBuffer& Buffer) override;\n    void BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture) override;\n    void SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count) override;
     void Draw(uint32_t VertexCount, uint32_t FirstVertex) override;
     void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex, int32_t BaseVertex) override;
     void End() override;
@@ -241,7 +257,7 @@ public:
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
     TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
     TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
-    TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;\n    TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
     void BeginFrame() override;
@@ -582,6 +598,29 @@ namespace
     }
 }
 
+
+void FBGFXPass::BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture)
+{
+    auto* BGFXSampler = static_cast<FBGFXUniform*>(&Sampler);
+    auto* BGFXTexture = static_cast<FBGFXTexture*>(&Texture);
+    if (BGFXSampler->IsValid() && BGFXTexture->IsValid()
+        && BGFXSampler->GetDesc().Type == ERHIUniformType::Sampler)
+    {
+        bgfx::setTexture(Stage, BGFXSampler->GetHandle(), BGFXTexture->GetHandle());
+    }
+}
+
+void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count)
+{
+    auto* BGFXUniform = static_cast<FBGFXUniform*>(&Uniform);
+    if (BGFXUniform->IsValid() && Data && Count > 0
+        && BGFXUniform->GetDesc().Type != ERHIUniformType::Sampler
+        && Count <= BGFXUniform->GetDesc().Count)
+    {
+        bgfx::setUniform(BGFXUniform->GetHandle(), Data, Count);
+    }
+}
+
 void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
     if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundProgram) && VertexCount > 0)
@@ -882,6 +921,27 @@ TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
         return TUniquePtr<IRHIShaderProgram>();
 
     return TUniquePtr<IRHIShaderProgram>(new FBGFXShaderProgram(Program));
+}
+
+
+TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIUniform>();
+
+    bgfx::UniformType::Enum Type = bgfx::UniformType::Sampler;
+    switch (InDesc.Type)
+    {
+    case ERHIUniformType::Sampler: Type = bgfx::UniformType::Sampler; break;
+    case ERHIUniformType::Vec4: Type = bgfx::UniformType::Vec4; break;
+    case ERHIUniformType::Mat4: Type = bgfx::UniformType::Mat4; break;
+    }
+
+    const bgfx::UniformHandle Handle = bgfx::createUniform(InDesc.Name, Type, InDesc.Count);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIUniform>();
+
+    return TUniquePtr<IRHIUniform>(new FBGFXUniform(InDesc, Handle));
 }
 
 TUniquePtr<IRHIPass> FBGFXDevice::CreatePass(const char* DebugName)
