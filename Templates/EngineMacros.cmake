@@ -454,16 +454,24 @@ function(telos_orchestrate_workspace)
 
         configure_file("${TEMPLATE_DIR}/ProjectTemplate.cmake" "${ITEM_DIR}/CMakeLists.txt" COPYONLY)
         if(PROJECT_KIND STREQUAL "RUNTIME")
-            set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
-            file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
-            # Project defaults are source-controlled inputs. Seed them from the
-            # engine template once, but never overwrite project-owned edits.
-            if(NOT EXISTS "${PROJECT_CONFIG_DIR}/DefaultEngine.ini")
-                configure_file(
-                    "${TEMPLATE_DIR}/Config/DefaultEngine.ini"
-                    "${PROJECT_CONFIG_DIR}/DefaultEngine.ini"
-                    COPYONLY
-                )
+            # Configuration templates are conventions, not project-specific
+            # CMake behavior. Copy every available template into each runtime
+            # project's Config directory, preserving project-owned edits.
+            file(GLOB CONFIG_TEMPLATES CONFIGURE_DEPENDS
+                "${TEMPLATE_DIR}/Config/*.ini")
+            if(CONFIG_TEMPLATES)
+                set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
+                file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
+                foreach(CONFIG_TEMPLATE IN LISTS CONFIG_TEMPLATES)
+                    get_filename_component(CONFIG_FILENAME "${CONFIG_TEMPLATE}" NAME)
+                    if(NOT EXISTS "${PROJECT_CONFIG_DIR}/${CONFIG_FILENAME}")
+                        configure_file(
+                            "${CONFIG_TEMPLATE}"
+                            "${PROJECT_CONFIG_DIR}/${CONFIG_FILENAME}"
+                            COPYONLY
+                        )
+                    endif()
+                endforeach()
             endif()
         endif()
     endforeach()
