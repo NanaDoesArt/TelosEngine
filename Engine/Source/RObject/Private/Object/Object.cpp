@@ -1474,6 +1474,16 @@ void RObject::SetOuter(RObject* InOuter)
 {
     FObjectRegistry::Get().CheckGameThread("SetOuter");
 
+    // Packages are permanent hierarchy roots. They may own objects, but can never
+    // themselves be attached beneath another object.
+    if (IsA<RPackage>() && InOuter != nullptr)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Rejected SetOuter() on package '{}': package outers must remain null.",
+            GetClassName());
+        return;
+    }
+
     if (Outer == InOuter)
     {
         return;
