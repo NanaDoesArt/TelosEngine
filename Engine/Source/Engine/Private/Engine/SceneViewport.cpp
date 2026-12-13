@@ -2,7 +2,7 @@
 
 #include "Core.h"
 #include "Engine/SceneViewportManager.h"
-#include "GameFramework/Camera.h"
+#include "GameFramework/WCamera.h"
 #include "GameFramework/World.h"
 
 #include <cmath>
