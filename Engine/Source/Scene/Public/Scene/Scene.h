@@ -1,9 +1,50 @@
 #pragma once
 
 #include "SceneAPI.h"
+#include "Containers/Array.h"
+#include "RenderCore/GPUResources.h"
+#include "RenderCore/Texture.h"
 
-// Renderer-facing representation of a world's renderable state.
-// It is owned by RWorld, but contains no RObject or gameplay-module dependencies.
+#include <cstdint>
+
+// A renderer-facing primitive. Resources are non-owning and must outlive the
+// primitive registration. Gameplay objects never enter the Scene module.
+struct FScenePrimitive
+{
+    uint64_t Id = 0;
+    FVertexBuffer* VertexBuffer = nullptr;
+    FIndexBuffer* IndexBuffer = nullptr;
+    FShaderProgram* Program = nullptr;
+    FShaderUniform* ViewProjectionUniform = nullptr;
+    FShaderUniform* WorldTransformUniform = nullptr;
+    FShaderUniform* BaseColorSampler = nullptr;
+    FTexture* BaseColorTexture = nullptr;
+
+    FRHIPipelineState PipelineState;
+    float WorldTransform[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    uint32_t VertexCount = 0;
+    uint32_t IndexCount = 0;
+    uint32_t FirstVertex = 0;
+    uint32_t FirstIndex = 0;
+    uint32_t VisibilityMask = 0xffffffffu;
+    bool bVisible = true;
+
+    bool IsRenderable() const
+    {
+        return bVisible && VertexBuffer && VertexBuffer->IsValid()
+            && Program && Program->IsValid()
+            && (IndexCount == 0 || (IndexBuffer && IndexBuffer->IsValid()))
+            && (IndexCount > 0 || VertexCount > 0);
+    }
+};
+
+// Renderer-facing representation of a world's renderable state. It is owned by
+// RWorld and deliberately has no RObject or gameplay-module dependencies.
 class Scene_API FScene
 {
 public:
@@ -12,4 +53,13 @@ public:
 
     FScene(const FScene&) = delete;
     FScene& operator=(const FScene&) = delete;
+
+    uint64_t AddPrimitive(const FScenePrimitive& Primitive);
+    bool RemovePrimitive(uint64_t PrimitiveId);
+    void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
+    uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
+
+private:
+    TArray<FScenePrimitive> Primitives;
+    uint64_t NextPrimitiveId = 1;
 };
