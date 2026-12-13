@@ -10,7 +10,7 @@ namespace
     // The object runtime.
     //
     // This is the only place where the module lifecycle meets object lifetime. Core sees
-    // an IModuleRuntime and two strings; it never sees RObject, FObjectRegistry or a scope.
+    // an IModuleRuntime and two strings; it never sees RObject, FObjectRegistry or packages.
     //
     // The runtime is a function-local static in this module. The manager removes the
     // registration before this module's library is freed, and never deletes the runtime.
