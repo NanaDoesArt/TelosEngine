@@ -981,6 +981,21 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Name, \"Name\")"));
         REFLECT_CHECK(!Generated.Contains(",\n);"));
 
+        FTypeInfo MetadataType = *Registry.FindType<FPlayerData>();
+        MetadataType.Metadata = MakeMetadata({
+            FMetadataEntry{FString("Config"), FString("Game")}
+        });
+        MetadataType.Properties[0].Metadata = MakeMetadata({
+            FMetadataEntry{FString("Transient"), FString()}
+        });
+        const FString MetadataGenerated = ReflectionCodegen::EmitRegistration(MetadataType);
+        REFLECT_CHECK(MetadataGenerated.Contains(
+            "RegisterReflectedTypeWithMetadata<ReflectionTest::FPlayerData>"));
+        REFLECT_CHECK(MetadataGenerated.Contains("MakeMetadata"));
+        REFLECT_CHECK(MetadataGenerated.Contains("WithMetadata(RREFLECT_PROPERTY("));
+        REFLECT_CHECK(MetadataGenerated.Contains("Config"));
+        REFLECT_CHECK(MetadataGenerated.Contains("Transient"));
+
         // A descriptor built by hand carries no source tokens; the generator refuses
         // rather than inventing a C++ name.
         FTypeInfo HandBuilt;
