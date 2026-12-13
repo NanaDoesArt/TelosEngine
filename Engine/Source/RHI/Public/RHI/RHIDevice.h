@@ -108,6 +108,15 @@ public:
     virtual void SetClearColor(const FRHIColor& Color) = 0;
     virtual void Clear() = 0;
 
+    virtual void SetPipelineState(const FRHIPipelineState& State) = 0;
+    virtual void BindProgram(IRHIShaderProgram& Program) = 0;
+    virtual void BindVertexBuffer(IRHIVertexBuffer& Buffer) = 0;
+    virtual void BindIndexBuffer(IRHIIndexBuffer& Buffer) = 0;
+    virtual void BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture) = 0;
+    virtual void SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count = 1) = 0;
+    virtual void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0) = 0;
+    virtual void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0) = 0;
+
     // Declares that the pass must be processed even when it has no draw calls.
     // Renderers call this after submitting their work.
     virtual void End() = 0;
@@ -131,6 +140,10 @@ public:
 
     virtual TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) = 0;
     virtual TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) = 0;
+    virtual TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) = 0;
+    virtual TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) = 0;
     virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;
 
     virtual void BeginFrame() = 0;
