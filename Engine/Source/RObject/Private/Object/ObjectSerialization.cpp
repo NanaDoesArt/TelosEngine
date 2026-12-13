@@ -4,10 +4,69 @@
 
 namespace
 {
-    void* ResolvePersistentObjectReference(const FString& PersistentID, void*)
+    // RObject owns the identity policy and wire representation. Generic Serialization
+    // only asks the archive consumer to serialize an opaque reference slot.
+    bool SerializePersistentObjectReference(FArchive& Ar, void*& Reference, void*)
     {
-        return FObjectRegistry::Get().FindObjectByPersistentID(PersistentID);
+        FString PersistentID;
+        if (Ar.IsSaving())
+        {
+            RObject* Object = static_cast<RObject*>(Reference);
+            if (Object)
+            {
+                PersistentID = Object->GetPersistentID();
+                if (PersistentID.IsEmpty())
+                {
+                    Ar.SetError();
+                    return false;
+                }
+            }
+        }
+
+        Ar << PersistentID;
+        if (Ar.IsError())
+            return false;
+
+        if (Ar.IsLoading())
+        {
+            Reference = PersistentID.IsEmpty()
+                ? nullptr
+                : static_cast<void*>(FObjectRegistry::Get().FindObjectByPersistentID(PersistentID));
+            if (!PersistentID.IsEmpty() && !Reference)
+            {
+                // Individual records still require an already-registered target.
+                // The graph operation will replace this policy with its load context.
+                Ar.SetError();
+                return false;
+            }
+        }
+        return !Ar.IsError();
     }
+
+    class FScopedObjectReferenceSerializer
+    {
+    public:
+        explicit FScopedObjectReferenceSerializer(FArchive& InArchive)
+            : Archive(InArchive),
+              PreviousSerializer(InArchive.GetReferenceSerializer()),
+              PreviousContext(InArchive.GetReferenceSerializerContext())
+        {
+            Archive.SetReferenceSerializer(&SerializePersistentObjectReference, nullptr);
+        }
+
+        ~FScopedObjectReferenceSerializer()
+        {
+            Archive.SetReferenceSerializer(PreviousSerializer, PreviousContext);
+        }
+
+        FScopedObjectReferenceSerializer(const FScopedObjectReferenceSerializer&) = delete;
+        FScopedObjectReferenceSerializer& operator=(const FScopedObjectReferenceSerializer&) = delete;
+
+    private:
+        FArchive& Archive;
+        FArchive::FReferenceSerializer PreviousSerializer;
+        void* PreviousContext;
+    };
 }
 
 bool SaveObject(FArchive& Ar, RObject* Object)
@@ -54,6 +113,7 @@ bool SaveObject(FArchive& Ar, RObject* Object)
         return false;
     }
 
+    FScopedObjectReferenceSerializer ReferenceSerializer(Ar);
     try
     {
         Object->Serialize(Ar);
@@ -239,8 +299,7 @@ bool LoadObject(
         return false;
     }
 
-    Ar.SetObjectReferenceResolver(&ResolvePersistentObjectReference, nullptr);
-
+    FScopedObjectReferenceSerializer ReferenceSerializer(Ar);
     try
     {
         Object->Serialize(Ar);
