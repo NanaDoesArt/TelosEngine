@@ -49,7 +49,9 @@ namespace
         SwapChain.height = Desc.Height;
         SwapChain.formatColor = ToBGFXFormat(Desc.ColorFormat, false);
         SwapChain.formatDepthStencil = ToBGFXFormat(Desc.DepthFormat, true);
-        SwapChain.flags = Desc.bVSync ? BGFX_SWAP_CHAIN_NONE : BGFX_SWAP_CHAIN_NONE;
+        SwapChain.flags = Desc.ColorFormat == ERHIFormat::RGBA8Srgb
+            ? BGFX_SWAP_CHAIN_SRGB_BACKBUFFER
+            : BGFX_SWAP_CHAIN_NONE;
     }
 
     bgfx::NativeWindowHandleType::Enum ToBGFXWindowHandleType(ENativeWindowKind Kind)
@@ -71,6 +73,11 @@ namespace
         if (Desc.Usage == ERHITextureUsage::DepthStencil)
         {
             Flags |= BGFX_TEXTURE_RT;
+        }
+
+        if (Desc.Format == ERHIFormat::RGBA8Srgb)
+        {
+            Flags |= BGFX_TEXTURE_SRGB;
         }
 
         return Flags;
