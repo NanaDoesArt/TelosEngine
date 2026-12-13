@@ -1056,7 +1056,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
     // Bootstrap object types have a stable engine package identity independent of
     // the synthetic module name used to keep their implementation resident.
     if (!FReflectionRegistry::Get().RegisterModulePackage(
-            FString(BootstrapModuleName), FString("/Engine/RObject")))
+            FString(BootstrapModuleName), FString(RPackage::StaticPackagePath())))
     {
         TELOS_LOG(LogCore, Fatal,
             "[ObjectRegistry] Failed to register the intrinsic RObject package identity.");
