@@ -15,7 +15,7 @@ class FFramePacer;
 class FEngineLoop
 {
 public:
-    // Initialize process services and configuration before loading runtime modules.
+    // Initialize process services before loading runtime modules.
     int PreInit(int argc, char* argv[]);
     int32 Init();
     void Run();
@@ -48,6 +48,8 @@ private:
     };
 
     std::string ConfiguredEngineClass;
+    int ArgumentCount = 0;
+    char** Arguments = nullptr;
 
     std::atomic<bool> bExitRequested{ false };
     EState State = EState::Uninitialized;
