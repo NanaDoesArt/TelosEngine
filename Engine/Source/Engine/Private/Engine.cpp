@@ -1,5 +1,4 @@
 #include "Engine.h"
-#include "Object/Object.h"
 #include "Core.h"
 #include "Modules/ModuleInterface.h"
 
@@ -20,4 +19,3 @@ public:
 
 IMPLEMENT_MODULE(FEngineModule)
 
-REGISTER_MODULE_PACKAGE("/Engine/Engine")
