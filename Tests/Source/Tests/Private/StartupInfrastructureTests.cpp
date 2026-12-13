@@ -284,7 +284,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
     }
 
-    // The process-wide GConfig facade owns category discovery and provides typed access
+    // The process-wide FConfigSystem::Get() facade owns category discovery and provides typed access
     // without requiring callers to locate or open each .ini file themselves.
     {
         const std::filesystem::path Directory =
@@ -311,30 +311,30 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         std::string ExplicitArgument = "--EngineConfig=" + (Directory / "Engine.ini").string();
         char ProgramName[] = "Tests";
         char* Arguments[] = { ProgramName, ExplicitArgument.data() };
-        const bool bLoaded = bFilesWritten && GConfig.Initialize(2, Arguments, &Error);
+        const bool bLoaded = bFilesWritten && FConfigSystem::Get().Initialize(2, Arguments, &Error);
         Verify(
-            bLoaded && Error.IsEmpty() && GConfig.IsLoaded() &&
-            &GConfig == &FConfigSystem::Get(),
+            bLoaded && Error.IsEmpty() && FConfigSystem::Get().IsLoaded() &&
+            &FConfigSystem::Get() == &FConfigSystem::Get(),
             "GlobalConfigInitialized",
-            "GConfig is the process-wide configuration service and loads the selected directory."
+            "FConfigSystem::Get() is the process-wide configuration service and loads the selected directory."
         );
         Verify(
-            GConfig.GetValue<double>("Engine", "FrameRate", 60.0) == 144.0 &&
-            GConfig.GetString("Game", "Game", "DisplayName") == "Telos",
+            FConfigSystem::Get().GetValue<double>("Engine", "FrameRate", 60.0) == 144.0 &&
+            FConfigSystem::Get().GetString("Game", "Game", "DisplayName") == "Telos",
             "GlobalConfigCategoryAccess",
-            "GConfig provides concise typed access to the primary and named category files."
+            "FConfigSystem::Get() provides concise typed access to the primary and named category files."
         );
 
         std::string MissingConfigArgument = "--EngineConfig=" + (Directory / "Missing.ini").string();
         char* MissingConfigArguments[] = { ProgramName, MissingConfigArgument.data() };
         Verify(
-            !GConfig.Initialize(2, MissingConfigArguments, &Error) &&
-            !Error.IsEmpty() && !GConfig.IsLoaded(),
+            !FConfigSystem::Get().Initialize(2, MissingConfigArguments, &Error) &&
+            !Error.IsEmpty() && !FConfigSystem::Get().IsLoaded(),
             "GlobalConfigRejectsMissingExplicitFile",
             "An explicitly requested missing config file is rejected centrally and leaves no stale loaded state."
         );
 
-        GConfig.Reset();
+        FConfigSystem::Get().Reset();
         std::filesystem::remove_all(Directory, FileError);
     }
 
@@ -369,7 +369,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             const bool bParsed = FConfigFile::Parse(
                 FString(ConfigText.c_str()), ObjectConfig, &Error);
             const bool bApplied = bParsed &&
-                GConfig.ApplyObjectConfig(
+                FConfigSystem::Get().ApplyObjectConfig(
                     *ConfiguredEngine, ObjectConfig, FString("Engine"), &Error);
 
             Verify(
