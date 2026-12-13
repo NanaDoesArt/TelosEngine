@@ -261,9 +261,13 @@ bool FBGFXRenderTarget::CreateOffscreenResources()
         return false;
     }
 
-    const uint64_t TextureFlags = BGFX_TEXTURE_RT
+    uint64_t TextureFlags = BGFX_TEXTURE_RT
         | BGFX_SAMPLER_U_CLAMP
         | BGFX_SAMPLER_V_CLAMP;
+    if (Desc.ColorFormat == ERHIFormat::RGBA8Srgb)
+    {
+        TextureFlags |= BGFX_TEXTURE_SRGB;
+    }
 
     ColorTexture = bgfx::createTexture2D(
         static_cast<uint16_t>(std::min(Desc.Width, MaxBGFXDimension)),
@@ -513,10 +517,7 @@ bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
 
     if (InitialTarget.Kind == ERHIRenderTargetKind::Window)
     {
-        Init.swapChain.nwh = reinterpret_cast<void*>(InitialTarget.Window.Window);
-        Init.swapChain.ndt = reinterpret_cast<void*>(InitialTarget.Window.Display);
-        Init.swapChain.width = InitialTarget.Width;
-        Init.swapChain.height = InitialTarget.Height;
+        ConfigureSwapChain(Init.swapChain, InitialTarget);
     }
 
     if (!bgfx::init(Init))
