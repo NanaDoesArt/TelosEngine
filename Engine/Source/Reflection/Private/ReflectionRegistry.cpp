@@ -700,7 +700,8 @@ namespace
             return false;
         }
 
-        if (Existing.PackagePath != Incoming.PackagePath)
+        if (Existing.OwningModule == Incoming.OwningModule &&
+            Existing.PackagePath != Incoming.PackagePath)
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Package identity mismatch for '{}': '{}' registered package '{}', '{}' registered package '{}'. Rebuild every module against the same package contribution.",
