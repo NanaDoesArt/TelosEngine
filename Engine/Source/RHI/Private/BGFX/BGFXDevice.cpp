@@ -647,9 +647,9 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
         for (uint16_t MatrixIndex = 0; MatrixIndex < Count; ++MatrixIndex)
         {
             const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * 16;
-            for (uint32_t Row = 0; Row < 4; ++Row)
+            for (uint32_t Column = 0; Column < 4; ++Column)
             {
-                for (uint32_t Column = 0; Column < 4; ++Column)
+                for (uint32_t Row = 0; Row < 4; ++Row)
                     Transposed.Add(Matrix[Row * 4 + Column]);
             }
         }
