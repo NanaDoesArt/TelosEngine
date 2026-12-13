@@ -284,7 +284,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
     }
 
-    // The process-wide FConfigSystem::Get() facade owns category discovery and provides typed access
+    // The Config service owns category discovery and provides typed access
     // without requiring callers to locate or open each .ini file themselves.
     {
         const std::filesystem::path Directory =
@@ -313,15 +313,14 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         char* Arguments[] = { ProgramName, ExplicitArgument.data() };
         const bool bLoaded = bFilesWritten && FConfigSystem::Get().Initialize(2, Arguments, &Error);
         Verify(
-            bLoaded && Error.IsEmpty() && FConfigSystem::Get().IsLoaded() &&
-            &FConfigSystem::Get() == &FConfigSystem::Get(),
-            "GlobalConfigInitialized",
-            "FConfigSystem::Get() is the process-wide configuration service and loads the selected directory."
+            bLoaded && Error.IsEmpty() && FConfigSystem::Get().IsLoaded(),
+            "ConfigServiceInitialized",
+            "The module-owned configuration service loads the selected directory."
         );
         Verify(
             FConfigSystem::Get().GetValue<double>("Engine", "FrameRate", 60.0) == 144.0 &&
             FConfigSystem::Get().GetString("Game", "Game", "DisplayName") == "Telos",
-            "GlobalConfigCategoryAccess",
+            "ConfigServiceCategoryAccess",
             "FConfigSystem::Get() provides concise typed access to the primary and named category files."
         );
 
@@ -330,7 +329,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         Verify(
             !FConfigSystem::Get().Initialize(2, MissingConfigArguments, &Error) &&
             !Error.IsEmpty() && !FConfigSystem::Get().IsLoaded(),
-            "GlobalConfigRejectsMissingExplicitFile",
+            "ConfigServiceRejectsMissingExplicitFile",
             "An explicitly requested missing config file is rejected centrally and leaves no stale loaded state."
         );
 
