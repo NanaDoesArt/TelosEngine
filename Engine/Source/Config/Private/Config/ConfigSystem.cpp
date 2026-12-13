@@ -500,8 +500,8 @@ bool FConfigSystem::LoadFromLayeredDirectories(
         }
 
         std::vector<std::filesystem::path> Files;
-        std::filesystem::recursive_directory_iterator Iterator(DirectoryPath, Error);
-        const std::filesystem::recursive_directory_iterator End;
+        std::filesystem::directory_iterator Iterator(DirectoryPath, Error);
+        const std::filesystem::directory_iterator End;
         for (; !Error && Iterator != End; Iterator.increment(Error))
         {
             if (Iterator->is_regular_file(Error) && !Error)
