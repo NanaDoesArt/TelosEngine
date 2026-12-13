@@ -250,16 +250,12 @@ public:
     void CheckGameThread(const char* Operation) const;
     
     // ==========================================================================
-    // Module lifetime roots.
+    // Module package roots.
     //
-    // One scope per module, owned here. The module manager calls none of this: it only
-    // notifies registered runtimes, and the object runtime forwards to these methods.
-    //
-    // The scope is created eagerly when a module loads and lazily as a backstop (static
-    // initialization, or a load that happened before the runtime was registered).
+    // Each module explicitly contributes its virtual package before class
+    // contributions run. The package is the hierarchy root; module lifetime
+    // accounting remains based on class ownership and live-instance records.
     // ==========================================================================
-    RObject* GetOrCreateModuleScope(const FString& ModuleName);
-
     // Registers the module's default virtual package. Its path is an explicit
     // namespace contribution and is never inferred from ModuleName.
     bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
@@ -531,13 +527,6 @@ public:
 
 private:
 
-    // Creates an FObjectScope with no outer. The ONLY object in the engine allowed to have no
-    // owner, and not reachable from game code. Caller becomes responsible for DestroyScope().
-    RObject* CreateScope(const FString& ScopeName);
-
-    // Destroys a scope and its whole subtree. Fatal if handed something that is not a scope.
-    void DestroyScope(RObject* Scope);
-
     enum class EInstanceKind : uint8_t
     {
         Ordinary,           // created outside a constructor, counted in FClassInfo::LiveInstanceCount
@@ -561,7 +550,7 @@ private:
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
 
-    // Registers the engine's own bootstrap classes (RObject, FObjectScope) on first use.
+    // Registers the engine's own bootstrap classes (RObject, RPackage) on first use.
     // Nobody registers these by hand. FObjectManager-independent: everything that needs a
     // FClassInfo goes through the registry first, so ordering is guaranteed.
     void EnsureBootstrapClasses();
@@ -578,7 +567,6 @@ private:
     // every one of those pointers, so update the caches above in the same change if you ever do.
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
-    TMap<FString, RObject*> ModuleScopes;
     TMap<FString, RPackage*> ModulePackages;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
