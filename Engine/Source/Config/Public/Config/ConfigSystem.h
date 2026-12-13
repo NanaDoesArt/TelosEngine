@@ -64,6 +64,9 @@ class RObject;
 class Config_API FConfigSystem
 {
 public:
+    // The Config module owns this service's lifetime.
+    static bool Create();
+    static void Destroy();
     static FConfigSystem& Get();
 
     // Resolve command-line/environment overrides and the packaged Config/ directory,
@@ -158,7 +161,3 @@ private:
     FString LoadedPath;
     bool bLoaded = false;
 };
-
-// Process-wide configuration service. The reference is always valid; callers do not
-// need to guard every access or know how the backing files were discovered.
-extern Config_API FConfigSystem& GConfig;
