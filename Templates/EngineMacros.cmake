@@ -382,6 +382,7 @@ function(telos_orchestrate_workspace)
         set(DEVELOPER_ONLY OFF)
         set(PROJECT_KIND "RUNTIME")
         set(BUILD_STAGE "")
+        set(BUILD_TOOL_CAPABILITY "")
         include("${ITEM_DIR}/Target.cmake")
 
         if(PROJECT_KIND STREQUAL "BUILD_TOOL")
@@ -397,6 +398,20 @@ function(telos_orchestrate_workspace)
             endif()
             set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT" "${ITEM}")
             set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_STAGE" "${BUILD_STAGE}")
+            if(BUILD_TOOL_CAPABILITY)
+                if(NOT BUILD_TOOL_CAPABILITY MATCHES "^[A-Z][A-Z0-9_]*$")
+                    message(FATAL_ERROR "[Telos] Build tool '${ITEM}' declares invalid BUILD_TOOL_CAPABILITY '${BUILD_TOOL_CAPABILITY}'.")
+                endif()
+                get_property(CAPABILITY_PROVIDER GLOBAL PROPERTY
+                    "TELOS_BUILD_TOOL_CAPABILITY_${BUILD_TOOL_CAPABILITY}_PROJECT")
+                if(CAPABILITY_PROVIDER)
+                    message(FATAL_ERROR
+                        "[Telos] Build-tool capability '${BUILD_TOOL_CAPABILITY}' is provided by both "
+                        "'${CAPABILITY_PROVIDER}' and '${ITEM}'.")
+                endif()
+                set_property(GLOBAL PROPERTY
+                    "TELOS_BUILD_TOOL_CAPABILITY_${BUILD_TOOL_CAPABILITY}_PROJECT" "${ITEM}")
+            endif()
             set_property(GLOBAL APPEND PROPERTY TELOS_DECLARED_BUILD_STAGES "${BUILD_STAGE}")
             list(APPEND BUILD_TOOL_PROJECTS "${ITEM}")
 
