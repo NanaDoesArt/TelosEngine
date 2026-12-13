@@ -537,6 +537,7 @@ struct FTypeMacroExpansion
 struct FDiscoveredTypes
 {
     std::vector<std::string> Classes;
+    std::unordered_map<std::string, std::string> ClassSuperNames;
     std::vector<std::string> Structs;
     std::vector<std::string> Interfaces;
     std::vector<FGeneratedBodyDefinition> BodyDefinitions;
@@ -697,6 +698,9 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                         // Ordinary C++ mixins are intentionally not object superclasses.
                         // Their presence must not replace the RObject-derived base in Super.
                     }
+
+                    if (IsClass)
+                        HeaderTypes.ClassSuperNames[RecordName] = SuperName;
 
                     std::ostringstream TypeList;
                     TypeList << "TInterfaceList<";
@@ -2309,10 +2313,64 @@ void Generate(
         }
     }
 
-    for (const auto& Entry : ReflectedHeaders)
+    // Register reflected classes in base-before-derived order. Header discovery is
+    // grouped by header and sorted by name, neither of which represents C++ inheritance
+    // order. Keep the original discovery order as the stable tie-breaker for unrelated
+    // classes, while deferring a class until its reflected superclass has registered.
+    std::vector<std::pair<std::string, std::string>> PendingClassRegistrations;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
     {
         for (const std::string& ClassName : Entry.Types.Classes)
+        {
+            const auto Super = Entry.Types.ClassSuperNames.find(ClassName);
+            PendingClassRegistrations.emplace_back(
+                ClassName,
+                Super == Entry.Types.ClassSuperNames.end() ? std::string() : Super->second);
+        }
+    }
+
+    std::unordered_set<std::string> RegisteredClassNames;
+    while (!PendingClassRegistrations.empty())
+    {
+        bool bMadeProgress = false;
+        std::vector<std::pair<std::string, std::string>> DeferredRegistrations;
+        DeferredRegistrations.reserve(PendingClassRegistrations.size());
+
+        for (const auto& Registration : PendingClassRegistrations)
+        {
+            const std::string& ClassName = Registration.first;
+            const std::string& SuperName = Registration.second;
+            const bool bSuperIsPending = std::any_of(
+                PendingClassRegistrations.begin(),
+                PendingClassRegistrations.end(),
+                [&SuperName](const auto& Candidate)
+                {
+                    return Candidate.first == SuperName;
+                });
+
+            if (!SuperName.empty() && bSuperIsPending &&
+                RegisteredClassNames.find(SuperName) == RegisteredClassNames.end())
+            {
+                DeferredRegistrations.push_back(Registration);
+                continue;
+            }
+
             Generated << "REGISTER_OBJECT_CLASS(" << ClassName << ")\n";
+            RegisteredClassNames.insert(ClassName);
+            bMadeProgress = true;
+        }
+
+        if (!bMadeProgress)
+        {
+            std::ostringstream Message;
+            Message << "Could not order reflected class registrations in module '"
+                    << ModuleName << "' because their superclass dependencies contain a cycle:";
+            for (const auto& Registration : DeferredRegistrations)
+                Message << " " << Registration.first << " : " << Registration.second << ";";
+            throw std::runtime_error(Message.str());
+        }
+
+        PendingClassRegistrations = std::move(DeferredRegistrations);
     }
 
     for (const FReflectedHeader& Entry : ReflectedHeaders)
