@@ -3,8 +3,8 @@
 # Never edit that copy: this file is the source of truth.
 #
 # Runtime modules receive the standard public-header and module-entry-point
-# boilerplate. A source folder may instead declare MODULE_KIND HOST_TOOL in
-# Build.cmake and provide a host executable without entering the runtime graph.
+# boilerplate. A source folder may instead declare MODULE_KIND BUILD_TOOL in
+# Build.cmake and provide a build executable without entering the runtime graph.
 # ==============================================================================
 
 get_filename_component(MODULE_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
@@ -53,28 +53,30 @@ set(RUNTIME_ONLY_DEPENDENCY_MODULES "")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Build.cmake")
 
-# Source folders may describe either a runtime module or a host-side build
-# tool. Host tools use the same discovery/configuration convention, but do not
-# participate in the engine module graph or receive generated module boilerplate.
-if(MODULE_KIND STREQUAL "HOST_TOOL")
-    # The project folder names its host executable; source descriptors do not
-    # get to invent a second target identity.
+# Build-tool source folders use the same discovery convention as runtime
+# modules, but do not enter the engine module graph or receive runtime boilerplate.
+if(MODULE_KIND STREQUAL "BUILD_TOOL")
+    if(NOT PROJECT_KIND STREQUAL "BUILD_TOOL")
+        message(FATAL_ERROR
+            "[Telos] Source '${QUALIFIED_MODULE_NAME}' declares MODULE_KIND BUILD_TOOL, "
+            "but its project is not PROJECT_KIND BUILD_TOOL.")
+    endif()
     if(NOT TARGET "${PARENT_PROJECT_NAME}")
         message(FATAL_ERROR
-            "[Telos] Host-tool source '${QUALIFIED_MODULE_NAME}' must define "
+            "[Telos] Build-tool source '${QUALIFIED_MODULE_NAME}' must define "
             "the project-named executable target '${PARENT_PROJECT_NAME}'.")
     endif()
-    get_target_property(HOST_TOOL_TARGET_TYPE "${PARENT_PROJECT_NAME}" TYPE)
-    if(NOT HOST_TOOL_TARGET_TYPE STREQUAL "EXECUTABLE")
+    get_target_property(BUILD_TOOL_TARGET_TYPE "${PARENT_PROJECT_NAME}" TYPE)
+    if(NOT BUILD_TOOL_TARGET_TYPE STREQUAL "EXECUTABLE")
         message(FATAL_ERROR
-            "[Telos] Host-tool target '${PARENT_PROJECT_NAME}' must be an executable.")
+            "[Telos] Build-tool target '${PARENT_PROJECT_NAME}' must be an executable.")
     endif()
     set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" OFF)
     return()
 elseif(NOT MODULE_KIND STREQUAL "RUNTIME_MODULE")
     message(FATAL_ERROR
         "[Telos] Source '${QUALIFIED_MODULE_NAME}' has unsupported MODULE_KIND "
-        "'${MODULE_KIND}'. Use RUNTIME_MODULE or HOST_TOOL.")
+        "'${MODULE_KIND}'. Use RUNTIME_MODULE or BUILD_TOOL.")
 endif()
 
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" ON)
