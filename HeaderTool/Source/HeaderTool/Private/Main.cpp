@@ -2422,7 +2422,7 @@ void Generate(
                 continue;
             Generated << "static const bool GReflectedClassMetadata_" << ClassMetadataIndex++
                       << " = TClassReflection<" << ClassName << ">::SetMetadata("
-                      << EmitMetadataExpression(Metadata->second) << ");\\n";
+                      << EmitMetadataExpression(Metadata->second) << ");\n";
         }
     }
 
