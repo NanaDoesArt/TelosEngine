@@ -6,7 +6,7 @@
 #include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
-class RCamera;
+class WCamera;
 class FScene;
 class FSceneViewport;
 
@@ -25,7 +25,7 @@ public:
     void Tick(float DeltaSeconds);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
-    RCamera* GetActiveCamera() const;
+    WCamera* GetActiveCamera() const;
 private:
     friend class FSceneViewport;
     FScene& GetScene() const;
@@ -33,3 +33,7 @@ private:
     TUniquePtr<FScene> Scene;
     bool bHasBegunPlay = false;
 };
+
+// The engine's default active gameplay world. Contextual code should prefer
+// WObject::GetWorld() when multiple worlds may exist (editor, preview, PIE, etc.).
+extern Engine_API RWorld* GWorld;
