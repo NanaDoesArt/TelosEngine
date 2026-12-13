@@ -157,7 +157,8 @@ bool LoadObject(
     Ar << Tag;
     Ar << Version;
     Ar << ClassPath;
-    Ar << PersistentID;
+    if (!Ar.IsError() && Version >= 2u)
+        Ar << PersistentID;
     if (Ar.IsError())
     {
         return false;
