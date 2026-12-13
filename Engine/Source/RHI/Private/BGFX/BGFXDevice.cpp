@@ -837,7 +837,9 @@ TUniquePtr<IRHIVertexBuffer> FBGFXDevice::CreateVertexBuffer(
     const FRHIVertexBufferDesc& InDesc,
     const void* InitialData)
 {
-    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static || !InDesc.Layout.IsValid() || InDesc.Layout.Stride > 255)
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static
+        || !InDesc.Layout.IsValid() || InDesc.Layout.Stride > 255
+        || InDesc.Size % InDesc.Layout.Stride != 0)
         return TUniquePtr<IRHIVertexBuffer>();
 
     bgfx::VertexLayout Layout;
@@ -905,7 +907,8 @@ TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
     const FRHIIndexBufferDesc& InDesc,
     const void* InitialData)
 {
-    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static)
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static
+        || InDesc.Size % (InDesc.b32BitIndices ? sizeof(uint32_t) : sizeof(uint16_t)) != 0)
         return TUniquePtr<IRHIIndexBuffer>();
 
     const uint16_t Flags = InDesc.b32BitIndices ? BGFX_BUFFER_INDEX32 : BGFX_BUFFER_NONE;
