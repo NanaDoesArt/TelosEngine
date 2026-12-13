@@ -83,6 +83,17 @@ protected:
     IRHIShaderProgram() = default;
 };
 
+
+class RHI_API IRHIUniform
+{
+public:
+    virtual ~IRHIUniform() = default;
+    virtual const FRHIUniformDesc& GetDesc() const = 0;
+    virtual bool IsValid() const = 0;
+protected:
+    IRHIUniform() = default;
+};
+
 class RHI_API IRHIPass
 {
 public:
