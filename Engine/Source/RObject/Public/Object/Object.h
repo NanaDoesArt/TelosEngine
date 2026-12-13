@@ -229,15 +229,15 @@ const To* Cast(const From* Src)
 //
 //   NewObject<T>()        outer = whatever is being constructed right now; if nothing is,
 //                                 the calling module's declared package.
-//   NewObject<T>(Outer)   owner = Outer.
+//   NewObject<T>(Outer)   outer = Outer.
 //
-// Inside a constructor the object being built is the only owner with a sane lifetime, so
-// default subobjects are created exactly like everything else. Outside a constructor the
-// calling module is the only owner you cannot accidentally outlive: the object dies when that
-// module unloads. There is deliberately no way to create an object with no owner.
+// Inside a constructor the object being built owns its default subobjects. Outside a
+// constructor, the module's package is the default outer; that package is itself owned by
+// the module's lifetime scope. Package hierarchy and module-code lifetime are therefore
+// separate but coordinated. There is deliberately no way to create an unowned object.
 // ==============================================================================
 // ModuleId is part of the specialization identity. Different baked modules must not
-// COMDAT-merge NewObject<T>() and inherit another module's lifetime scope.
+// COMDAT-merge NewObject<T>() and inherit another module's package identity.
 template <typename T, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 T* NewObject()
 {
@@ -258,7 +258,7 @@ T* NewObject()
     }
     if (!Owner)
     {
-        return nullptr;   // GetOrCreateModuleScope() already logged why
+        return nullptr;   // The package/scope lookup already logged why
     }
 
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
