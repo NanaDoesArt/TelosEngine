@@ -46,6 +46,7 @@ public:
     // Wraps a target-owned RHI attachment without taking ownership of it.
     bool CreateExternal(const FTextureDesc& InDesc, IRHITexture* InTexture);
     void Destroy();
+    bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height, const void* Data, uint32_t DataSize);
 
     bool IsValid() const;
     const FTextureDesc& GetDesc() const { return Desc; }
