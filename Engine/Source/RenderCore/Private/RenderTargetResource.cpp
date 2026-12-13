@@ -119,7 +119,18 @@ bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetReso
     ColorDesc.NumMips = 1;
     ColorDesc.Format = Desc.ColorFormat;
     ColorDesc.bRenderTarget = true;
-    if (!ColorTexture.Create(ColorDesc))
+    IRHITexture* ColorAttachment = Target->GetColorTexture();
+    if (ColorAttachment)
+    {
+        if (!ColorTexture.CreateExternal(ColorDesc, ColorAttachment))
+        {
+            PrimaryPass.Reset();
+            Target.Reset();
+            Device = nullptr;
+            return false;
+        }
+    }
+    else if (!Desc.bWindow)
     {
         PrimaryPass.Reset();
         Target.Reset();
