@@ -17,12 +17,43 @@ void RWorld::BeginPlay()
 
     bHasBegunPlay = true;
 
-    // Snapshot the child list: BeginPlay implementations may create or destroy
-    // objects, which must not invalidate this traversal.
-    const TArray<RObject*> Objects = GetChildren();
-    for (RObject* Object : Objects)
-        if (WObject* WorldObject = Cast<WObject>(Object))
+    // Resolve each child by its stable object ID immediately before calling it.
+    // BeginPlay may destroy siblings or create additional world objects.
+    TArray<uint64_t> BegunObjects;
+    for (;;)
+    {
+        RObject* NextObject = nullptr;
+        for (RObject* Child : GetChildren())
+        {
+            const uint64_t ObjectID = Child->GetUniqueID();
+            if (!BegunObjects.Contains(ObjectID))
+            {
+                BegunObjects.Add(ObjectID);
+                NextObject = FObjectRegistry::Get().FindInstance(ObjectID);
+                if (NextObject)
+                    break;
+            }
+        }
+
+        if (!NextObject)
+        {
+            // A removed child may have been the last unprocessed entry. Re-scan
+            // once; the loop exits when every currently-owned child was visited.
+            bool bHasPendingChild = false;
+            for (RObject* Child : GetChildren())
+                if (!BegunObjects.Contains(Child->GetUniqueID()))
+                {
+                    bHasPendingChild = true;
+                    break;
+                }
+            if (!bHasPendingChild)
+                break;
+            continue;
+        }
+
+        if (WObject* WorldObject = Cast<WObject>(NextObject))
             WorldObject->BeginPlay();
+    }
 }
 
 void RWorld::Tick(float DeltaSeconds)
@@ -30,10 +61,17 @@ void RWorld::Tick(float DeltaSeconds)
     if (!bHasBegunPlay)
         return;
 
-    const TArray<RObject*> Objects = GetChildren();
-    for (RObject* Object : Objects)
+    TArray<uint64_t> ObjectIDs;
+    for (RObject* Child : GetChildren())
+        ObjectIDs.Add(Child->GetUniqueID());
+
+    for (uint64_t ObjectID : ObjectIDs)
+    {
+        // A previous Tick may have destroyed this child or one of its siblings.
+        RObject* Object = FObjectRegistry::Get().FindInstance(ObjectID);
         if (WObject* WorldObject = Cast<WObject>(Object))
             WorldObject->Tick(DeltaSeconds);
+    }
 }
 
 RCamera* RWorld::GetActiveCamera() const
