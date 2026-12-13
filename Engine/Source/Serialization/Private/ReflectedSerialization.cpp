@@ -239,15 +239,13 @@ namespace
             }
             if (Array.bElementsAreReferences)
             {
-                if (!Array.GetPersistentID)
+                if (!Array.ResolveReference)
                 {
                     Archive.SetError();
                     return false;
                 }
-                FString PersistentID = Array.GetPersistentID(Element);
-                void* Object = nullptr;
-                if (!SerializeObjectReference(Archive, PersistentID, Object,
-                    Array.ResolveReference ? Array.ResolveReference(Element) != nullptr : false))
+                void* Object = Array.ResolveReference(Element);
+                if (!SerializeReference(Archive, Object))
                     return false;
             }
             else if (!SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType))
@@ -276,7 +274,6 @@ namespace
         const FTypeInfo* KeyType;
         const FTypeInfo* ValueType;
         bool bValuesAreReferences = false;
-        FString (*GetValuePersistentID)(const void*) = nullptr;
         void* (*MapResolveValueReference)(const void*) = nullptr;
         uint32_t SerializedCount = 0;
     };
@@ -294,15 +291,13 @@ namespace
         }
         if (Context.bValuesAreReferences)
         {
-            if (!Context.GetValuePersistentID)
+            if (!Context.MapResolveValueReference)
             {
                 Context.Archive->SetError();
                 return;
             }
-            FString PersistentID = Context.GetValuePersistentID(Value);
-            void* Object = nullptr;
-            if (!SerializeObjectReference(*Context.Archive, PersistentID, Object,
-                Context.MapResolveValueReference ? Context.MapResolveValueReference(Value) != nullptr : false))
+            void* Object = Context.MapResolveValueReference(Value);
+            if (!SerializeReference(*Context.Archive, Object))
                 return;
         }
         else if (!SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType))
@@ -351,7 +346,7 @@ namespace
 
         if (Archive.IsSaving())
         {
-            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, Map.bValuesAreReferences, Map.GetValuePersistentID, Map.ResolveValueReference, 0 };
+            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, Map.bValuesAreReferences, Map.ResolveValueReference, 0 };
             Map.ForEach(Value, &SerializeMapEntry, &Context);
             if (!Archive.IsError() && Context.SerializedCount != Count)
                 Archive.SetError();
@@ -401,9 +396,8 @@ namespace
             }
             if (Map.bValuesAreReferences)
             {
-                FString PersistentID;
                 void* Object = nullptr;
-                if (!SerializeObjectReference(Archive, PersistentID, Object, false) ||
+                if (!SerializeReference(Archive, Object) ||
                     !Map.AssignValueReference || !Map.AssignValueReference(MappedValue, Object))
                 {
                     Archive.SetError();
@@ -449,15 +443,13 @@ namespace
             {
                 if (Archive.IsSaving())
                 {
-                    if (!Property.GetReferencePersistentID)
+                    if (!Property.ResolveReference)
                     {
                         Archive.SetError();
                         return false;
                     }
-                    FString PersistentID = Property.GetReferencePersistentID(Value);
-                    void* Object = nullptr;
-                    if (!SerializeObjectReference(Archive, PersistentID, Object,
-                        Property.ResolveReference(Value) != nullptr))
+                    void* Object = Property.ResolveReference(Value);
+                    if (!SerializeReference(Archive, Object))
                         return false;
                 }
                 else
@@ -467,9 +459,8 @@ namespace
                         Archive.SetError();
                         return false;
                     }
-                    FString PersistentID;
                     void* Object = nullptr;
-                    if (!SerializeObjectReference(Archive, PersistentID, Object, false) ||
+                    if (!SerializeReference(Archive, Object) ||
                         !Property.AssignReference(Value, Object))
                     {
                         Archive.SetError();
