@@ -8,7 +8,7 @@
 // Camera state is gameplay/world state. The renderer receives only the matrices
 // copied into FSceneView; it never retains this object.
 RCLASS()
-class Engine_API RCamera final : public WObject
+class Engine_API WCamera final : public WObject
 {
     GENERATED()
 
