@@ -370,6 +370,12 @@ private:
 // HeaderTool-managed RCLASS derives its interface list directly from public C++ bases, so
 // reflected classes should not declare a second interface list.
 
+// Explicit registration for engine-intrinsic object classes. Unlike RCLASS
+// contributions, these classes are registered by the object runtime bootstrap
+// and do not depend on HeaderTool-generated module metadata.
+#define REGISTER_INTRINSIC_OBJECT_CLASS(ClassName) \
+    FObjectRegistry::Get().RegisterIntrinsicClass<ClassName>()
+
 #define TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, UniqueId) \
     namespace { \
         static bool TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)(const FString& ModuleName) \
