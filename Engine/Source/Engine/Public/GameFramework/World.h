@@ -5,6 +5,8 @@
 #include "GameFramework/WorldObject.h"
 #include "World.generated.h"
 
+class RCamera;
+
 // A runtime world owns its gameplay objects through the RObject outer hierarchy.
 // Configuration metadata describes the source of world defaults; individual world
 // instances remain ordinary runtime objects and are not global configuration objects.
@@ -18,6 +20,9 @@ public:
     void Tick(float DeltaSeconds);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
+
+    // Returns the first active camera directly owned by this world.
+    RCamera* GetActiveCamera() const;
 
 private:
     bool bHasBegunPlay = false;
