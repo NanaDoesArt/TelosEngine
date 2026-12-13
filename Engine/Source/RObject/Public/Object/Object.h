@@ -341,6 +341,17 @@ private:
 #define REGISTER_INTRINSIC_OBJECT_CLASS(ClassName) \
     FObjectRegistry::Get().RegisterIntrinsicClass<ClassName>()
 
+// Intrinsic RObject classes are declared directly by the object runtime rather than
+// discovered by HeaderTool. This supplies the same cast/reflection identity surface
+// as GENERATED(), without declaring or synthesizing a constructor.
+#define DECLARE_CASTED_CLASS_INTRINSIC_NO_CTOR(ClassName, SuperClass) \
+public: \
+    using Super = SuperClass; \
+    using ThisClass = ClassName; \
+    static const char* StaticClassName() { return #ClassName; } \
+    const char* GetClassName() const override { return StaticClassName(); } \
+    void* GetReflectionAddress() override { return static_cast<void*>(this); }
+
 #define TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, UniqueId) \
     namespace { \
         static bool TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)(const FString& ModuleName) \
