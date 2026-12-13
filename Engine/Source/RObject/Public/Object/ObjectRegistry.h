@@ -334,6 +334,12 @@ public:
     // is removed again if the runtime registration fails, unless it already belonged to another
     // module's copy of the same header.
     template <typename TClass>
+    EClassRegistrationResult RegisterIntrinsicClass()
+    {
+        return RegisterClass<TClass>(FString(BootstrapModuleName));
+    }
+
+    template <typename TClass>
     EClassRegistrationResult RegisterClass(const FString& ModuleName)
     {
         // RCLASS derives StaticClassName() from the same token reflection uses as the type's
