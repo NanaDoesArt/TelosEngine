@@ -697,6 +697,18 @@ namespace
             return false;
         }
 
+        if (Existing.PackagePath != Incoming.PackagePath)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Package identity mismatch for '{}': '{}' registered package '{}', '{}' registered package '{}'. Rebuild every module against the same package contribution.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.PackagePath.CStr(),
+                Incoming.OwningModule.CStr(),
+                Incoming.PackagePath.CStr());
+            return false;
+        }
+
         if (Existing.Kind != Incoming.Kind)
         {
             TELOS_LOG(
