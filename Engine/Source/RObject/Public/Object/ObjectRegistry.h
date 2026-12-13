@@ -259,7 +259,7 @@ public:
     // Registers the module's default virtual package. Its path is an explicit
     // namespace contribution and is never inferred from ModuleName.
     bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
-    RPackage* GetModulePackage(const FString& ModuleName) const;
+    RObject* GetModulePackage(const FString& ModuleName) const;
     RPackage* FindPackageByPath(const FString& PackagePath) const;
 
     // Preflights every instance of the module's classes before mutation. If an instance is
