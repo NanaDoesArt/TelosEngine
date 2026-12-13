@@ -509,11 +509,13 @@ void FConfigSystem::SetString(
 }
 
 bool FConfigSystem::LoadFromLayeredDirectories(
-    const FString* Directories, std::size_t DirectoryCount, FString* OutError)
+    const FString* Directories, std::size_t DirectoryCount, FString* OutError,
+    const FString& WritableDirectory)
 {
     Reset();
     if (OutError)
         OutError->Empty();
+    UserConfigDirectory = WritableDirectory;
     if (DirectoryCount > 0 && !Directories)
     {
         SetError(OutError, "Config directory list is null.");
