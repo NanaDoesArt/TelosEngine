@@ -81,6 +81,19 @@ bool FTexture::CreateExternal(const FTextureDesc& InDesc, IRHITexture* InTexture
     return true;
 }
 
+bool FTexture::Update(
+    uint8_t Mip,
+    uint16_t X,
+    uint16_t Y,
+    uint16_t Width,
+    uint16_t Height,
+    const void* Data,
+    uint32_t DataSize)
+{
+    IRHITexture* Texture = GetRHITexture();
+    return Texture && Texture->Update(Mip, X, Y, Width, Height, Data, DataSize);
+}
+
 bool FTexture::IsValid() const
 {
     return Desc.IsValid()
