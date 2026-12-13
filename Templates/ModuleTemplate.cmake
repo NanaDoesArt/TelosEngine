@@ -145,7 +145,6 @@ set(MODULE_REFLECTION_CPP "${CMAKE_CURRENT_BINARY_DIR}/ModuleReflection-$<CONFIG
 set(MODULE_REFLECTION_SCRIPT "${MODULE_REFLECTION_CPP}.cmake-$<CONFIG>")
 set_source_files_properties("${MODULE_REFLECTION_CPP}" PROPERTIES GENERATED TRUE)
 
-
 # A module package is generated as a module-named translation unit rather than
 # being hand-written into the module's lifecycle/source file. Its startup
 # contribution is registered before HeaderTool-generated class contributions.
