@@ -531,7 +531,7 @@ std::vector<FMetadataDefinition> ParseMetadata(
         return Result;
 
     const auto* Literal = llvm::dyn_cast<clang::StringLiteral>(
-        Annotation->args().front()->IgnoreParenImpCasts());
+        (*Annotation->args().begin())->IgnoreParenImpCasts());
     if (!Literal)
         throw std::runtime_error("Metadata on '" + Declaration + "' must use literal arguments.");
 
