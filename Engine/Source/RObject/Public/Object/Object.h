@@ -352,8 +352,8 @@ private:
             &TELOS_OBJECT_REGISTRAR_JOIN(TelosRegisterModulePackage_, UniqueId)); \
     }
 
-// Declare the module's default virtual package in its module entry point.
-// This contributes a package identity and creates its RPackage before generated
+// Declare the module's default virtual package. CMake emits this contribution
+// in a module-named generated translation unit, before HeaderTool-generated
 // reflected class contributions are registered.
 #define REGISTER_MODULE_PACKAGE(PackagePath) \
     TELOS_REGISTER_MODULE_PACKAGE_IMPL(PackagePath, __COUNTER__)
