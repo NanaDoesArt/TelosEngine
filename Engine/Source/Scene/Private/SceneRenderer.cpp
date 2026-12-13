@@ -27,7 +27,8 @@ void FSceneRenderer::RenderViewFamily(
 
         for (const FScenePrimitive* Primitive : VisiblePrimitives)
         {
-            if (!Primitive || !Primitive->IsRenderable())
+            if (!Primitive || !Primitive->IsRenderable()
+                || (Primitive->bHasBounds && !View.IntersectsSphere(Primitive->BoundsCenter, Primitive->BoundsRadius)))
                 continue;
 
             Context.Pass.SetPipelineState(Primitive->PipelineState);
