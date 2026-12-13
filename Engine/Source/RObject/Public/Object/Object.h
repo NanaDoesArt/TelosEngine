@@ -74,6 +74,31 @@ public:
         return IsA(FObjectRegistry::Get().FindClass(T::StaticClassName()));
     }
 
+    // Finds the nearest object of type T in this object's Outer chain.
+    // The current object is intentionally excluded, matching Unreal's GetTypedOuter().
+    template <typename T>
+    T* GetTypedOuter() const
+    {
+        static_assert(std::is_base_of_v<RObject, T>,
+            "GetTypedOuter<T>() requires T to derive from RObject.");
+
+        for (RObject* Current = Outer; Current; Current = Current->GetOuter())
+        {
+            if (Current->template IsA<T>())
+            {
+                return static_cast<T*>(Current);
+            }
+        }
+
+        return nullptr;
+    }
+
+    template <typename T>
+    const T* GetTypedOuter()
+    {
+        return const_cast<RObject*>(this)->template GetTypedOuter<T>();
+    }
+
     void DestroyChildren();
 
     // Single process-wide counter, owned by Core.dll. Never a header static:
