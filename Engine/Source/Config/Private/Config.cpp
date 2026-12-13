@@ -1,5 +1,8 @@
 #include "Config.h"
 #include "Core.h"
+#include "Config/ConfigSystem.h"
+
+Config_API FConfigSystem& GConfig = FConfigSystem::Get();
 
 class FConfigModule : public IModuleInterface
 {

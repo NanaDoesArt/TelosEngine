@@ -5,7 +5,6 @@
 #include "Config/ConfigSystem.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
-#include "Misc/Paths.h"
 #include "Async/ThreadPool.h"
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"
@@ -15,7 +14,6 @@
 #include "FramePacer.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <format>
 #include <memory>
 #include <string>
@@ -27,90 +25,6 @@ FEngineLoop::~FEngineLoop() = default;
 namespace
 {
     constexpr double MaxSimulationDeltaSeconds = 0.25;
-
-    std::string GetArgumentValue(int argc, char* argv[], const char* Prefix)
-    {
-        const std::string PrefixString(Prefix ? Prefix : "");
-        if (PrefixString.empty())
-        {
-            return {};
-        }
-
-        for (int Index = 1; Index < argc; ++Index)
-        {
-            if (!argv[Index])
-            {
-                continue;
-            }
-
-            const std::string Argument(argv[Index]);
-            if (Argument.size() >= PrefixString.size() &&
-                Argument.compare(0, PrefixString.size(), PrefixString) == 0)
-            {
-                return Argument.substr(PrefixString.size());
-            }
-        }
-        return {};
-    }
-
-    // Resolves the project's packaged config location. Packaging stages Config/ next to
-    // the executable, so runtime behavior is independent of the process working directory.
-    // Explicit relative paths are intentionally interpreted relative to the working directory.
-    bool ResolveEngineConfigPath(int argc, char* argv[], std::string& OutPath, std::string& OutError)
-    {
-        OutPath.clear();
-        OutError.clear();
-
-        std::string Explicit = GetArgumentValue(argc, argv, "--EngineConfig=");
-        if (Explicit.empty())
-        {
-            Explicit = GetArgumentValue(argc, argv, "-EngineConfig=");
-        }
-        if (Explicit.empty())
-        {
-            if (const char* Environment = std::getenv("TELOS_ENGINE_CONFIG"))
-            {
-                Explicit = Environment;
-            }
-        }
-
-        if (!Explicit.empty())
-        {
-            const FString AbsolutePath = FPaths::GetAbsolutePath(FString(Explicit.c_str()));
-            const FString Candidate = AbsolutePath.IsEmpty()
-                ? FString(Explicit.c_str())
-                : AbsolutePath;
-
-            if (!FPaths::IsRegularFile(Candidate))
-            {
-                OutError = "Engine config file not found: " + Explicit;
-                return false;
-            }
-
-            OutPath = Candidate.CStr();
-            return true;
-        }
-
-        const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
-        if (ExecutablePath.IsEmpty())
-        {
-            OutError = "Could not determine the running executable path.";
-            return false;
-        }
-
-        const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
-        const FString ConfigPath = FPaths::Combine(
-            FPaths::Combine(ExecutableDirectory, FString("Config")),
-            FString("Engine.ini")
-        );
-
-        if (FPaths::IsRegularFile(ConfigPath))
-        {
-            OutPath = ConfigPath.CStr();
-        }
-
-        return true;
-    }
 }
 
 int FEngineLoop::PreInit(int argc, char* argv[])
@@ -127,7 +41,6 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     ConfiguredEngineClass.clear();
     EngineConfigPath.clear();
     TargetFrameRate = 60.0;
-    FConfigSystem::Get().Reset();
     EngineExitHandle.Reset();
     Diagnostics.reset();
     FramePacer.reset();
@@ -140,33 +53,21 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     bThreadPoolStarted = true;
     State = EState::PreInitialized;
 
-    std::string ConfigPath;
-    std::string ConfigError;
-    if (!ResolveEngineConfigPath(argc, argv, ConfigPath, ConfigError))
+    FString ConfigError;
+    if (!GConfig.Initialize(argc, argv, &ConfigError))
     {
-        TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", ConfigError.c_str());
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", ConfigError.CStr());
         return 3;
     }
 
-    if (!ConfigPath.empty())
+    EngineConfigPath = GConfig.GetLoadedPath().CStr();
+    const FString ConfiguredClass = GConfig.GetString("Engine", "EngineClass");
+    TargetFrameRate = GConfig.GetValue<double>("Engine", "FrameRate", 60.0);
+    if (!ConfiguredClass.IsEmpty())
+        ConfiguredEngineClass = ConfiguredClass.CStr();
+
+    if (!EngineConfigPath.empty())
     {
-        FString LoadError;
-        const FString ConfigPathValue(ConfigPath.c_str());
-        const FString ConfigDirectory = FPaths::GetDirectoryName(ConfigPathValue);
-        if (!FConfigSystem::Get().LoadFromDirectory(ConfigDirectory, ConfigPathValue, &LoadError))
-        {
-            TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", LoadError.CStr());
-            return 4;
-        }
-
-        EngineConfigPath = ConfigPath;
-        const FString ConfiguredClass = FConfigSystem::Get().GetString("Engine", "EngineClass");
-        TargetFrameRate = FConfigSystem::Get().GetValue<double>("Engine", "FrameRate", 60.0);
-        if (!ConfiguredClass.IsEmpty())
-        {
-            ConfiguredEngineClass = ConfiguredClass.CStr();
-        }
-
         TELOS_LOG(
             LogCore,
             Info,
@@ -177,7 +78,7 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     }
     else
     {
-        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using RDefaultEngine.");
+        TELOS_LOG(LogCore, Info, "[Launch] No Config/Engine.ini found; using built-in defaults.");
     }
 
     return 0;
@@ -272,7 +173,7 @@ int32 FEngineLoop::Init()
     // Apply reflected Config properties after the selected class and its metadata are registered,
     // but before engine initialization consumes those values.
     FString ObjectConfigError;
-    if (!FConfigSystem::Get().ApplyObjectConfig(*GEngine, &ObjectConfigError))
+    if (!GConfig.ApplyObjectConfig(*GEngine, &ObjectConfigError))
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: could not apply engine object config: {}", ObjectConfigError.CStr());
         Destroy(GEngine);

@@ -2,8 +2,11 @@
 
 #include "Object/Object.h"
 #include "Templates/TypeName.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/Paths.h"
 
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -134,6 +137,82 @@ FConfigSystem& FConfigSystem::Get()
 {
     static FConfigSystem Instance;
     return Instance;
+}
+
+bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
+{
+    Reset();
+    if (OutError)
+        OutError->Empty();
+
+    auto FindArgument = [argc, argv](const char* Prefix) -> std::string
+    {
+        const std::string PrefixText(Prefix ? Prefix : "");
+        for (int Index = 1; Index < argc; ++Index)
+        {
+            if (!argv || !argv[Index])
+                continue;
+
+            const std::string Argument(argv[Index]);
+            if (Argument.size() >= PrefixText.size() &&
+                Argument.compare(0, PrefixText.size(), PrefixText) == 0)
+            {
+                return Argument.substr(PrefixText.size());
+            }
+        }
+        return {};
+    };
+
+    std::string ExplicitPath = FindArgument("--EngineConfig=");
+    if (ExplicitPath.empty())
+        ExplicitPath = FindArgument("-EngineConfig=");
+    if (ExplicitPath.empty())
+    {
+        if (const char* Environment = std::getenv("TELOS_ENGINE_CONFIG"))
+            ExplicitPath = Environment;
+    }
+
+    if (!ExplicitPath.empty())
+    {
+        const FString AbsolutePath = FPaths::GetAbsolutePath(FString(ExplicitPath.c_str()));
+        if (AbsolutePath.IsEmpty() || !FPaths::IsRegularFile(AbsolutePath))
+        {
+            SetError(OutError, std::format(
+                "Explicit engine config file does not exist or is not a regular file: {}",
+                ExplicitPath));
+            return false;
+        }
+
+        const FString Directory = FPaths::GetDirectoryName(AbsolutePath);
+        return LoadFromDirectory(Directory, AbsolutePath, OutError);
+    }
+
+    const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
+    if (ExecutablePath.IsEmpty())
+    {
+        SetError(OutError, "Could not determine the running executable path while locating configuration.");
+        return false;
+    }
+
+    const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
+    const FString ConfigDirectory = FPaths::Combine(ExecutableDirectory, FString("Config"));
+
+    std::error_code Error;
+    const bool bHasConfigDirectory =
+        std::filesystem::is_directory(std::filesystem::path(ConfigDirectory.CStr()), Error);
+    if (Error)
+    {
+        SetError(OutError, std::format(
+            "Could not inspect packaged config directory '{}'.", ConfigDirectory.CStr()));
+        return false;
+    }
+
+    // Packaged config is optional. Running without a Config/ directory simply keeps
+    // built-in defaults; the service still owns this policy and callers stay simple.
+    if (!bHasConfigDirectory)
+        return true;
+
+    return LoadFromDirectory(ConfigDirectory, FString(), OutError);
 }
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
@@ -277,6 +356,20 @@ void FConfigSystem::Reset()
 const FConfigFile* FConfigSystem::FindCategoryFile(const FString& Category) const
 {
     return CategoryFiles.Find(NormalizeCategory(Category));
+}
+
+bool FConfigSystem::HasValue(
+    const char* Category, const char* Section, const char* Key) const
+{
+    const FConfigFile* Source = FindCategoryFile(FString(Category ? Category : ""));
+    return Source && Source->HasValue(Section, Key);
+}
+
+FString FConfigSystem::GetString(
+    const char* Category, const char* Section, const char* Key, const FString& Default) const
+{
+    const FConfigFile* Source = FindCategoryFile(FString(Category ? Category : ""));
+    return Source ? Source->GetValue(Section, Key, Default) : Default;
 }
 
 bool FConfigSystem::ApplyObjectConfig(RObject& Object, FString* OutError) const

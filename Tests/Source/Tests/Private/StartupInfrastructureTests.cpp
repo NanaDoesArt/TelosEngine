@@ -15,6 +15,8 @@
 #include "TypeRegistration.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace StartupInfrastructureTest
@@ -282,6 +284,49 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         );
     }
 
+    // The process-wide GConfig facade owns category discovery and provides typed access
+    // without requiring callers to locate or open each .ini file themselves.
+    {
+        const std::filesystem::path Directory =
+            std::filesystem::temp_directory_path() / "TelosEngineConfigServiceTests";
+        std::error_code FileError;
+        std::filesystem::remove_all(Directory, FileError);
+        FileError.clear();
+        std::filesystem::create_directories(Directory, FileError);
+
+        bool bFilesWritten = !FileError;
+        if (bFilesWritten)
+        {
+            std::ofstream EngineFile(Directory / "Engine.ini", std::ios::binary);
+            std::ofstream GameFile(Directory / "Game.ini", std::ios::binary);
+            bFilesWritten = EngineFile.is_open() && GameFile.is_open();
+            if (bFilesWritten)
+            {
+                EngineFile << "[Engine]\nFrameRate=144\n";
+                GameFile << "[Game]\nDisplayName=Telos\n";
+            }
+        }
+
+        FString Error;
+        const bool bLoaded = bFilesWritten &&
+            GConfig.LoadFromDirectory(FString(Directory.string().c_str()), FString(), &Error);
+        Verify(
+            bLoaded && Error.IsEmpty() && GConfig.IsLoaded() &&
+            &GConfig == &FConfigSystem::Get(),
+            "GlobalConfigInitialized",
+            "GConfig is the process-wide configuration service and loads the selected directory."
+        );
+        Verify(
+            GConfig.GetValue<double>("Engine", "FrameRate", 60.0) == 144.0 &&
+            GConfig.GetString("Game", "Game", "DisplayName") == "Telos",
+            "GlobalConfigCategoryAccess",
+            "GConfig provides concise typed access to the primary and named category files."
+        );
+
+        GConfig.Reset();
+        std::filesystem::remove_all(Directory, FileError);
+    }
+
     // 1a. Reflected Config metadata applies values to Config-marked RObject properties.
     {
         FObjectRegistry& Objects = FObjectRegistry::Get();
@@ -313,7 +358,7 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             const bool bParsed = FConfigFile::Parse(
                 FString(ConfigText.c_str()), ObjectConfig, &Error);
             const bool bApplied = bParsed &&
-                FConfigSystem::Get().ApplyObjectConfig(
+                GConfig.ApplyObjectConfig(
                     *ConfiguredEngine, ObjectConfig, FString("Engine"), &Error);
 
             Verify(
