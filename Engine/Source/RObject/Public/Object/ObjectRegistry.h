@@ -311,7 +311,7 @@ public:
     // and return true. Never mutates anything. Checks the pins that ReleaseModuleObjects()
     // cannot clear: a subclass in another module, or a default subobject sitting inside another
     // module's default object. Ordinary instances are checked separately by ReleaseModuleObjects()
-    // before that method destroys the module's scope.
+    // before that method destroys the module's package hierarchy.
     bool CanUnregisterModuleClasses(const FString& ModuleName) const;
 
     // Removes every class this module owns, retrying across base/subclass pairs the same way
