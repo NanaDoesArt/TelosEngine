@@ -408,6 +408,93 @@ void FConfigSystem::SetString(
     bLoaded = true;
 }
 
+bool FConfigSystem::LoadFromLayeredDirectories(
+    const FString* Directories, std::size_t DirectoryCount, FString* OutError)
+{
+    Reset();
+    if (OutError)
+        OutError->Empty();
+    if (DirectoryCount > 0 && !Directories)
+    {
+        SetError(OutError, "Config directory list is null.");
+        return false;
+    }
+
+    for (std::size_t DirectoryIndex = 0; DirectoryIndex < DirectoryCount; ++DirectoryIndex)
+    {
+        if (Directories[DirectoryIndex].IsEmpty())
+            continue;
+
+        const std::filesystem::path DirectoryPath(Directories[DirectoryIndex].CStr());
+        std::error_code Error;
+        if (!std::filesystem::exists(DirectoryPath, Error) && !Error)
+            continue;
+        if (Error || !std::filesystem::is_directory(DirectoryPath, Error) || Error)
+        {
+            SetError(OutError, std::format(
+                "Config layer is not a readable directory: '{}'.",
+                Directories[DirectoryIndex].CStr()));
+            Reset();
+            return false;
+        }
+
+        std::vector<std::filesystem::path> Files;
+        std::filesystem::recursive_directory_iterator Iterator(DirectoryPath, Error);
+        const std::filesystem::recursive_directory_iterator End;
+        for (; !Error && Iterator != End; Iterator.increment(Error))
+        {
+            if (Iterator->is_regular_file(Error) && !Error)
+            {
+                std::string Extension = Iterator->path().extension().string();
+                for (char& Character : Extension)
+                    if (Character >= 'A' && Character <= 'Z')
+                        Character = static_cast<char>(Character - 'A' + 'a');
+                if (Extension == ".ini")
+                    Files.push_back(Iterator->path());
+            }
+            if (Error)
+                break;
+        }
+        if (Error)
+        {
+            SetError(OutError, std::format(
+                "Could not enumerate config layer '{}'.", Directories[DirectoryIndex].CStr()));
+            Reset();
+            return false;
+        }
+
+        std::sort(Files.begin(), Files.end());
+        for (const std::filesystem::path& FilePath : Files)
+        {
+            std::string Name = FilePath.stem().string();
+            // BaseEngine.ini, DefaultEngine.ini, WindowsEngine.ini and
+            // LinuxEngine.ini all contribute to the Engine category.
+            const char* Prefixes[] = { "Base", "Default", "Windows", "Linux", "Mac", "Android" };
+            for (const char* Prefix : Prefixes)
+            {
+                const std::size_t PrefixLength = std::strlen(Prefix);
+                if (Name.size() > PrefixLength &&
+                    Name.compare(0, PrefixLength, Prefix) == 0)
+                {
+                    Name.erase(0, PrefixLength);
+                    break;
+                }
+            }
+
+            if (Name.empty())
+                continue;
+            if (!LoadCategoryFromFile(
+                FString(Name.c_str()), FString(FilePath.string().c_str()), OutError))
+            {
+                Reset();
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 void FConfigSystem::Reset()
 {
     File = FConfigFile{};
