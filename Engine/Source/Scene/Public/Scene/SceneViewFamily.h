@@ -4,7 +4,7 @@
 #include "Containers/Array.h"
 #include "Scene/SceneView.h"
 
-class FRenderTargetResource;
+class FRenderTargetResource;\nclass FScene;
 
 // A group of views rendered as one scene submission.
 //
@@ -29,10 +29,10 @@ struct Scene_API FSceneViewFamily
 
     bool IsValid() const
     {
-        return RenderTarget != nullptr && !Views.IsEmpty();
+        return Scene != nullptr && RenderTarget != nullptr && !Views.IsEmpty();
     }
 
-    FRenderTargetResource* RenderTarget = nullptr; // Non-owning for this submission.
+    FScene* Scene = nullptr; // Non-owning; the world owns the scene.\n    FRenderTargetResource* RenderTarget = nullptr; // Non-owning for this submission.
     TArray<FSceneView> Views;
     float DeltaSeconds = 0.0f;
 };
