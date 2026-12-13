@@ -81,7 +81,7 @@ public:
     // Directories are applied from lowest to highest priority. Files sharing a
     // category are merged, with later directories overriding earlier values.
     bool LoadFromLayeredDirectories(
-        const FString* Directories, std::size_t DirectoryCount, FString* OutError = nullptr);
+        const FString* Directories, std::size_t DirectoryCount, FString* OutError = nullptr,\n        const FString& WritableDirectory = FString());
     bool LoadCategoryFromFile(const FString& Category, const FString& Path, FString* OutError = nullptr);
     bool SaveCategoryToFile(const FString& Category, const FString& Path, FString* OutError = nullptr) const;
     bool SaveCategory(const FString& Category, FString* OutError = nullptr) const;
