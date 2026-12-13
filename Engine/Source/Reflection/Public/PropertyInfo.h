@@ -22,7 +22,6 @@ struct FArrayPropertyInfo
     bool bElementsAreReferences = false;
     void* (*ResolveReference)(const void*) = nullptr;
     bool (*AssignReference)(void*, void*) = nullptr;
-    FString (*GetPersistentID)(const void*) = nullptr;
 
     bool IsArray() const { return ElementTypeName != nullptr; }
 
@@ -58,7 +57,6 @@ struct FMapPropertyInfo
     bool bValuesAreReferences = false;
     void* (*ResolveValueReference)(const void*) = nullptr;
     bool (*AssignValueReference)(void*, void*) = nullptr;
-    FString (*GetValuePersistentID)(const void*) = nullptr;
 
     bool IsMap() const { return KeyTypeName != nullptr || ValueTypeName != nullptr; }
 
@@ -168,10 +166,6 @@ namespace PropertyAccessorDetail
                     TEngineReferencePointer<V>::FromObject(*static_cast<V*>(Value), Object);
                     return true;
                 };
-                Info.GetValuePersistentID = [](const void* Value) -> FString
-                {
-                    return Value ? TEngineReferencePointer<V>::GetPersistentID(*static_cast<const V*>(Value)) : FString();
-                };
             }
             return Info;
         }
@@ -232,10 +226,6 @@ namespace PropertyAccessorDetail
                     if (!Element) return false;
                     TEngineReferencePointer<T>::FromObject(*static_cast<T*>(Element), Object);
                     return true;
-                };
-                Info.GetPersistentID = [](const void* Element) -> FString
-                {
-                    return Element ? TEngineReferencePointer<T>::GetPersistentID(*static_cast<const T*>(Element)) : FString();
                 };
             }
             if constexpr (std::is_default_constructible_v<T>)
@@ -343,7 +333,6 @@ struct FPropertyInfo
     // Object/ObjectVisitation.h is what gives EngineObject its RObject* meaning.
     void* (*ResolveReference)(const void* Instance) = nullptr;
     bool (*AssignReference)(void* Instance, void* Object) = nullptr;
-    FString (*GetReferencePersistentID)(const void* Instance) = nullptr;
 
     bool IsReadOnly() const
     {
@@ -457,11 +446,6 @@ struct TMemberProperty
     static void* ResolveReferenceValue(const void* Instance)
     {
         return PropertyAccessorDetail::TEngineReferencePointer<TMemberType>::ToObject(
-            *static_cast<TMemberType const*>(GetConst(Instance)));
-    }
-    static FString GetReferencePersistentIDValue(const void* Instance)
-    {
-        return PropertyAccessorDetail::TEngineReferencePointer<TMemberType>::GetPersistentID(
             *static_cast<TMemberType const*>(GetConst(Instance)));
     }
 };
