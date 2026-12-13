@@ -26,6 +26,9 @@ namespace
     struct FReflectionStorage
     {
         TMap<FString, FTypeInfo> Types;
+        // One default virtual package per module for the initial contribution model.
+        // This is a namespace mapping, not an ownership or lifetime relationship.
+        TMap<FString, FString> ModulePackages;
         // Path lookup stores the internal key rather than a descriptor pointer, avoiding
         // a second pointer-lifetime invariant.
         TMap<FString, FString> TypesByPath;
@@ -1046,6 +1049,50 @@ FReflectionRegistry& FReflectionRegistry::Get()
     return Instance;
 }
 
+bool FReflectionRegistry::RegisterModulePackage(
+    const FString& ModuleName,
+    const FString& PackagePath)
+{
+    if (ModuleName.IsEmpty() || PackagePath.IsEmpty() ||
+        PackagePath.CStr()[0] != '/' ||
+        PackagePath.CStr()[PackagePath.Len() - 1] == '/' ||
+        PackagePath.CStr()[PackagePath.Len() - 1] == '.')
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing invalid package contribution '{}' -> '{}'. Package paths must be absolute virtual paths without a trailing separator.",
+            ModuleName.CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    if (FString* Existing = Storage().ModulePackages.Find(ModuleName))
+    {
+        if (*Existing == PackagePath)
+        {
+            return true;
+        }
+
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Module '{}' already contributes package '{}'; it cannot also contribute '{}' as its default package.",
+            ModuleName.CStr(), Existing->CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    Storage().ModulePackages.Add(ModuleName, PackagePath);
+    return true;
+}
+
+bool FReflectionRegistry::UnregisterModulePackages(const FString& ModuleName)
+{
+    Storage().ModulePackages.Remove(ModuleName);
+    return true;
+}
+
+FString FReflectionRegistry::GetModulePackagePath(const FString& ModuleName) const
+{
+    const FString* PackagePath = Storage().ModulePackages.Find(ModuleName);
+    return PackagePath ? *PackagePath : FString();
+}
+
 ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 {
     EnsureBuiltinTypes(*this);
@@ -1078,6 +1125,11 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         // Template registration helpers set this explicitly from that module's
         // compile definitions; hand-built descriptors default to their owner ID.
         Info.CanonicalModuleName = Info.OwningModule;
+    }
+
+    if (Info.PackagePath.IsEmpty())
+    {
+        Info.PackagePath = GetModulePackagePath(Info.OwningModule);
     }
 
     const FString ExpectedPath = MakeReflectedTypePath(Info.PackagePath, Info.CanonicalModuleName, Info.Name);
@@ -1514,6 +1566,7 @@ bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
         );
     }
 
+    UnregisterModulePackages(ModuleName);
     return true;
 }
 
