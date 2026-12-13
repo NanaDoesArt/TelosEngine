@@ -11,17 +11,12 @@ class FSceneRenderer;
 class FSceneViewportManager;
 class FRenderPass;
 class FRenderTargetResource;
+class RWorld;
 
 // ==============================================================================
-// A scene viewport.
-//
-// It is both an Engine FViewport (a window-backed render target) and a Surface
-// ISurfaceViewport (the Surface layer's drawable/input region). It adds the
-// scene-side state a scene viewport manager needs: its own render pass, a scene
-// renderer, focus, and a link back to the manager that owns input policy.
-//
-// It is not a window and does not own platform input. FSceneViewportManager owns the
-// policy; Surface owns hit-testing and window lifetime.
+ // A scene viewport is an Engine render target and a Surface drawable/input region.
+// It selects a world; the world's active camera supplies immutable view parameters.
+// Surface remains responsible for window lifetime, composition, and hit testing.
 // ==============================================================================
 class Engine_API FSceneViewport final : public FViewport, public ISurfaceViewport
 {
@@ -31,6 +26,9 @@ public:
 
     bool Create(FRenderTargetResource& InResource, const FSurfaceViewportDefinition& InDefinition);
     void Destroy();
+
+    void SetWorld(RWorld* InWorld) { World = InWorld; }
+    RWorld* GetWorld() const { return World; }
 
     // IRenderLayer
     const char* GetLayerName() const override { return Definition.DebugName.CStr(); }
@@ -57,5 +55,6 @@ private:
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
     FSceneViewportManager* Manager = nullptr;
+    RWorld* World = nullptr; // Non-owning; Engine owns world lifetime.
     bool bFocused = false;
 };
