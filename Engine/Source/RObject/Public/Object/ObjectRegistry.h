@@ -262,8 +262,8 @@ public:
     RPackage* GetModulePackage(const FString& ModuleName) const;
 
     // Preflights every instance of the module's classes before mutation. If an instance is
-    // owned outside the module's scope, returns false and leaves the scope untouched. Otherwise
-    // destroys the scope and returns true. Foreign CDO subobjects are checked here as well.
+    // owned outside the module's package, returns false and leaves the package untouched. Otherwise
+    // destroys the package hierarchy and returns true. Foreign CDO subobjects are checked here as well.
     bool ReleaseModuleObjects(const FString& ModuleName);
 
     // Low-level runtime registration. TypeInfo must be the descriptor FReflectionRegistry
