@@ -301,14 +301,13 @@ struct TObjectRegistrar
 #if defined(__clang__)
     #define TELOS_REFLECTION_CLASS_ANNOTATION \
         __attribute__((annotate("Telos.Reflection.Class")))
-    #define TELOS_REFLECTION_CLASS_METADATA(...) \
-        __attribute__((annotate("Telos.Reflection.Class", #__VA_ARGS__)))
 #else
     #define TELOS_REFLECTION_CLASS_ANNOTATION
-    #define TELOS_REFLECTION_CLASS_METADATA(...)
 #endif
 
-#define RCLASS(...) TELOS_REFLECTION_CLASS_METADATA(__VA_ARGS__)
+// HeaderTool reads RCLASS metadata from the active macro expansion. Keep this
+// prefix marker compiler-neutral so it never changes declaration parsing or ABI.
+#define RCLASS(...)
 
 // Compatibility for translation-unit-local bootstrap/test classes. Reflected public
 // declarations use the prefix RCLASS() plus the generated GENERATED() body.

@@ -19,11 +19,9 @@
     #define RPROPERTY(...)
     #define RFUNCTION(...)
 #endif
-#if defined(__clang__)
-    #define RSTRUCT(...) __attribute__((annotate("Telos.Reflection.Struct", #__VA_ARGS__)))
-#else
-    #define RSTRUCT(...)
-#endif
+// Type-level metadata is read from the active macro invocation by HeaderTool.
+// These declaration-prefix markers must not inject attributes before class/struct.
+#define RSTRUCT(...)
 
 // The HeaderTool specializes this access shim in the owning module's generated source.
 // Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so

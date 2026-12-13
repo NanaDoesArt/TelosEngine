@@ -11,11 +11,8 @@ struct TGeneratedReflectionAccess;
     #define RFUNCTION(...)
 #endif
 
-#if defined(__clang__)
-    #define RCLASS(...) __attribute__((annotate("Telos.Reflection.Class", #__VA_ARGS__)))
-    #define RSTRUCT(...) __attribute__((annotate("Telos.Reflection.Struct", #__VA_ARGS__)))
-#else
-    #define RCLASS(...)
-    #define RSTRUCT(...)
-#endif
+// The fixture mirrors the production prefix markers: HeaderTool reads metadata
+// from macro arguments, and the compiler sees no declaration attribute.
+#define RCLASS(...)
+#define RSTRUCT(...)
 #define RINTERFACE()
