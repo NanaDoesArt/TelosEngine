@@ -136,36 +136,6 @@ inline void Destroy(RObject* Obj)
 }
 
 // ==============================================================================
-// Lifetime scope object
-//
-// One instance per loaded module. Created by FObjectRegistry::GetOrCreateModuleScope() when
-// the module is loaded and destroyed by FObjectRegistry::ReleaseModuleObjects() when it
-// unloads. Every object a module creates with NewObject<T>() outside a constructor hangs off
-// this scope, so a module's objects die with the module and never leak.
-// 
-// The registry owns the name -> scope map. The module manager never sees a scope, an RObject
-// or this class.
-//
-// Not RCLASS'd on purpose: this is an object-runtime bootstrap type, registered exactly
-// once by the object runtime on first use (see EnsureBootstrapClasses()), not by a module
-// contribution.
-// ==============================================================================
-class RObject_API FObjectScope : public RObject
-{
-public:
-    using Super = RObject;
-    using ThisClass = FObjectScope;
-
-    FObjectScope() = default;
-
-    // Set by FObjectRegistry::CreateScope(). Used only for diagnostics.
-    FString ScopeName;
-
-    static const char* StaticClassName() { return "FObjectScope"; }
-    const char* GetClassName() const override { return "FObjectScope"; }
-};
-
-// ==============================================================================
 // Safe Cross-DLL Cast<T>()
 //
 // Cast<To>() works for both kinds of target:
@@ -250,11 +220,6 @@ T* NewObject()
         // lifetime is still rooted beneath the module scope, so package identity
         // and module lifetime remain separate concerns.
         Owner = Registry.GetModulePackage(FString(TELOS_CURRENT_MODULE_NAME));
-        if (!Owner)
-        {
-            // Compatibility for modules that have not declared a package yet.
-            Owner = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
-        }
     }
     if (!Owner)
     {
