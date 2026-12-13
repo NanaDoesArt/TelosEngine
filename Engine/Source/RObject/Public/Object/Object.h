@@ -227,8 +227,8 @@ const To* Cast(const From* Src)
 // ==============================================================================
 // Object creation. This is the only creation function game code needs.
 //
-//   NewObject<T>()        owner = whatever is being constructed right now; if nothing is,
-//                                 the module whose code made the call.
+//   NewObject<T>()        outer = whatever is being constructed right now; if nothing is,
+//                                 the calling module's declared package.
 //   NewObject<T>(Outer)   owner = Outer.
 //
 // Inside a constructor the object being built is the only owner with a sane lifetime, so
