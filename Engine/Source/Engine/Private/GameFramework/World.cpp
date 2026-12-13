@@ -1,6 +1,6 @@
 #include "GameFramework/World.h"
 
-#include "GameFramework/WCamera.h"
+#include "GameFramework/Camera.h"
 #include "Scene/Scene.h"
 
 RWorld::RWorld()
