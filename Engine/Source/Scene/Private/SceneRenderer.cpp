@@ -8,7 +8,7 @@ void FSceneRenderer::RenderViewFamily(
     FRenderContext& Context,
     const FSceneViewFamily& ViewFamily)
 {
-    if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target)
+    if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
     {
         return;
     }
