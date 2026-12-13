@@ -252,6 +252,12 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
     for (auto It = Entries.begin(); It != Entries.end(); ++It)
     {
         const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
+        if (Value.find_first_of("\r\n") != std::string::npos)
+        {
+            if (OutError)
+                *OutError = FString("Config values containing line breaks cannot be serialized.");
+            return false;
+        }
     }
 
     std::ofstream Output(Path.CStr(), std::ios::binary | std::ios::trunc);
@@ -284,12 +290,6 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
 
         const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
         Output << Key << '=';
-        if (Value.find_first_of("\r\n") != std::string::npos)
-        {
-            if (OutError)
-                *OutError = FString("Config values containing line breaks cannot be serialized.");
-            return false;
-        }
         Output << Value << '\n';
     }
 
