@@ -1078,6 +1078,17 @@ bool FReflectionRegistry::RegisterModulePackage(
         return false;
     }
 
+    for (const auto& Pair : Storage().ModulePackages)
+    {
+        if (Pair.second == PackagePath)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Package path '{}' is already contributed by module '{}'; package paths must be unique in the initial one-package-per-module model.",
+                PackagePath.CStr(), Pair.first.CStr());
+            return false;
+        }
+    }
+
     Storage().ModulePackages.Add(ModuleName, PackagePath);
     return true;
 }
