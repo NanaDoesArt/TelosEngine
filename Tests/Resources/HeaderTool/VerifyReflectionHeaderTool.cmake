@@ -59,6 +59,21 @@ foreach(EXPECTED
     endif()
 endforeach()
 
+# Registration order must follow reflected inheritance, not lexical class-name
+# order. FChild sorts before FRoot, and FCommentDerived must follow FCommentBase.
+string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FRoot)" ROOT_POSITION)
+string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)" CHILD_POSITION)
+if(ROOT_POSITION GREATER_EQUAL CHILD_POSITION)
+    message(FATAL_ERROR
+        "Derived class Fixture::Nested::FChild was registered before its base Fixture::FRoot.\\n${GENERATED}")
+endif()
+string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FCommentBase)" COMMENT_BASE_POSITION)
+string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FCommentDerived)" COMMENT_DERIVED_POSITION)
+if(COMMENT_BASE_POSITION GREATER_EQUAL COMMENT_DERIVED_POSITION)
+    message(FATAL_ERROR
+        "Derived class Fixture::FCommentDerived was registered before its base Fixture::FCommentBase.\\n${GENERATED}")
+endif()
+
 foreach(EXPECTED
         "// Reflected interface: Fixture::ISensor"
         "// Reflected interface: Fixture::IAdvancedSensor"
