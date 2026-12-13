@@ -8,7 +8,7 @@
 // engine-facing namespace used to identify reflected types and contained objects.
 class RObject_API RPackage : public RObject
 {
-    DECLARE_CASTED_CLASS_INTRINSIC_NO_CTOR(RPackage, RObject)
+    DECLARE_INTRINSIC_CLASS(RPackage, RObject, "/Engine/RObject")
 
 public:
     RPackage() : RObject(nullptr) {}
