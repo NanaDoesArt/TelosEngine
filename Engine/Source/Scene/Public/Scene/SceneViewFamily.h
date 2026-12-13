@@ -4,17 +4,19 @@
 #include "Containers/Array.h"
 #include "Scene/SceneView.h"
 
-class FRenderTargetResource;\nclass FScene;
+class FRenderTargetResource;
+class FScene;
 
-// A group of views rendered as one scene submission.
-//
-// A family shares a render target and frame timing. Views may represent separate
-// cameras, editor panes, or stereo eyes. It deliberately contains no Surface
-// window or RHI/backend state.
+// A group of views rendered as one scene submission. The scene and target are
+// non-owning; the world and viewport own their respective lifetimes.
 struct Scene_API FSceneViewFamily
 {
-    explicit FSceneViewFamily(FRenderTargetResource& InRenderTarget, float InDeltaSeconds = 0.0f)
-        : RenderTarget(&InRenderTarget)
+    explicit FSceneViewFamily(
+        FScene& InScene,
+        FRenderTargetResource& InRenderTarget,
+        float InDeltaSeconds = 0.0f)
+        : Scene(&InScene)
+        , RenderTarget(&InRenderTarget)
         , DeltaSeconds(InDeltaSeconds)
     {
     }
@@ -32,7 +34,8 @@ struct Scene_API FSceneViewFamily
         return Scene != nullptr && RenderTarget != nullptr && !Views.IsEmpty();
     }
 
-    FScene* Scene = nullptr; // Non-owning; the world owns the scene.\n    FRenderTargetResource* RenderTarget = nullptr; // Non-owning for this submission.
+    FScene* Scene = nullptr;
+    FRenderTargetResource* RenderTarget = nullptr;
     TArray<FSceneView> Views;
     float DeltaSeconds = 0.0f;
 };
