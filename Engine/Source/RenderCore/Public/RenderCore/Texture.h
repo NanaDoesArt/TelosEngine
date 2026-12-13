@@ -11,10 +11,10 @@ class IRHITexture;
 // ==============================================================================
 // Renderer-facing texture description and resource.
 //
-// This is not an RHI texture: it is the renderer's description of a texture that
-// a backend will eventually realize. The current RHI slice has no texture creation
-// yet, so the resource tracks its description and validity and leaves the backend
-// hooks empty. Higher layers must not reach through to a backend texture handle.
+// This is not an RHI texture: it is the renderer-facing description and lifetime
+// wrapper. CreateExternal() exposes a target-owned RHI attachment without transferring
+// ownership; ordinary Create() remains a logical resource until renderer-managed
+// allocation is introduced. Higher layers never reach through to backend handles.
 // ==============================================================================
 struct FTextureDesc
 {
