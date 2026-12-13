@@ -108,6 +108,9 @@ else()
 endif()
 
 # The project template owns the generic BuildTools/<platform> output contract.
+set_target_properties(${PARENT_PROJECT_NAME} PROPERTIES
+    BUILD_RPATH "${LLVM_LIBRARY_DIRS};${CLANG_LIBRARY_DIRS}"
+)
 
 # Bundle Clang's builtin headers beside the executable so it remains usable
 # without depending on the original LLVM installation path.
