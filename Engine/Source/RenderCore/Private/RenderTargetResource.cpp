@@ -2,7 +2,7 @@
 
 #include "Core.h"
 #include "RHI/RHIDevice.h"
-#include "RenderCore/GPUResources.h"\n#include "RenderCore/GPUResources.h"
+#include "RenderCore/GPUResources.h"
 
 namespace
 {
