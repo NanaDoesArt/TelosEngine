@@ -341,14 +341,15 @@ private:
 #define REGISTER_INTRINSIC_OBJECT_CLASS(ClassName) \
     FObjectRegistry::Get().RegisterIntrinsicClass<ClassName>()
 
-// Intrinsic RObject classes are declared directly by the object runtime rather than
-// discovered by HeaderTool. This supplies the same cast/reflection identity surface
-// as GENERATED(), without declaring or synthesizing a constructor.
-#define DECLARE_CASTED_CLASS_INTRINSIC_NO_CTOR(ClassName, SuperClass) \
+// Intrinsic RObject classes are declared by the object runtime rather than discovered
+// by HeaderTool. Their package identity is explicit because intrinsic package roots
+// have no outer from which that identity could be derived.
+#define DECLARE_INTRINSIC_CLASS(ClassName, SuperClass, InPackagePath) \
 public: \
     using Super = SuperClass; \
     using ThisClass = ClassName; \
     static const char* StaticClassName() { return #ClassName; } \
+    static const char* StaticPackagePath() { return InPackagePath; } \
     const char* GetClassName() const override { return StaticClassName(); } \
     void* GetReflectionAddress() override { return static_cast<void*>(this); }
 
