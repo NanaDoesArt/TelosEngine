@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <cstdlib>
@@ -214,25 +215,70 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         return false;
     }
 
-    const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
-    const FString ConfigDirectory = FPaths::Combine(ExecutableDirectory, FString("Config"));
-
     std::error_code Error;
-    const bool bHasConfigDirectory =
-        std::filesystem::is_directory(std::filesystem::path(ConfigDirectory.CStr()), Error);
-    if (Error)
+    std::filesystem::path ProjectDirectory;
+    if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
+        ProjectDirectory = std::filesystem::path(Environment);
+    else
+        ProjectDirectory = std::filesystem::current_path(Error);
+    if (Error || ProjectDirectory.empty())
     {
-        SetError(OutError, std::format(
-            "Could not inspect packaged config directory '{}'.", ConfigDirectory.CStr()));
+        SetError(OutError, "Could not determine the project directory for configuration discovery.");
         return false;
     }
 
-    // Packaged config is optional. Running without a Config/ directory simply keeps
-    // built-in defaults; the service still owns this policy and callers stay simple.
-    if (!bHasConfigDirectory)
-        return true;
+    // The repository layout uses Game/ as its sample project root. A real project
+    // launched from its own root simply uses that directory directly.
+    if (std::filesystem::is_directory(ProjectDirectory / "Game" / "Config", Error) && !Error)
+        ProjectDirectory /= "Game";
+    Error.clear();
 
-    return LoadFromDirectory(ConfigDirectory, FString(), OutError);
+    std::filesystem::path EngineDirectory = ProjectDirectory / "Engine";
+    if (!std::filesystem::is_directory(EngineDirectory / "Config", Error) || Error)
+        EngineDirectory = ProjectDirectory.parent_path() / "Engine";
+    Error.clear();
+
+#if defined(_WIN32)
+    const char* PlatformName = "Windows";
+#elif defined(__APPLE__)
+    const char* PlatformName = "Mac";
+#elif defined(__ANDROID__)
+    const char* PlatformName = "Android";
+#else
+    const char* PlatformName = "Linux";
+#endif
+
+    const std::filesystem::path EngineConfig = EngineDirectory / "Config";
+    const std::filesystem::path ProjectConfig = ProjectDirectory / "Config";
+    const std::filesystem::path UserConfig = ProjectDirectory / "Saved" / "Config";
+    const std::filesystem::path EnginePlatformConfig = EngineConfig / PlatformName;
+    const std::filesystem::path ProjectPlatformConfig = ProjectConfig / PlatformName;
+
+    const FString Layers[] = {
+        FString(EngineConfig.string().c_str()),
+        FString(ProjectConfig.string().c_str()),
+        FString(EnginePlatformConfig.string().c_str()),
+        FString(ProjectPlatformConfig.string().c_str()),
+        FString(UserConfig.string().c_str())
+    };
+    UserConfigDirectory = FString(UserConfig.string().c_str());
+
+    // If no source directories exist, keep built-in defaults. Packaged Config/
+    // next to the executable remains a compatibility fallback for deployed builds.
+    bool bFoundLayer = false;
+    for (const FString& Layer : Layers)
+        if (std::filesystem::is_directory(std::filesystem::path(Layer.CStr()), Error) && !Error)
+            bFoundLayer = true;
+    if (!bFoundLayer)
+    {
+        const FString PackagedConfig = FPaths::Combine(
+            FPaths::GetDirectoryName(ExecutablePath), FString("Config"));
+        if (std::filesystem::is_directory(std::filesystem::path(PackagedConfig.CStr()), Error) && !Error)
+            return LoadFromDirectory(PackagedConfig, FString(), OutError);
+        return true;
+    }
+
+    return LoadFromLayeredDirectories(Layers, sizeof(Layers) / sizeof(Layers[0]), OutError);
 }
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
@@ -386,6 +432,19 @@ bool FConfigSystem::SaveCategoryToFile(
     return Source->SaveToFile(Path, OutError);
 }
 
+bool FConfigSystem::SaveCategory(const FString& Category, FString* OutError) const
+{
+    if (UserConfigDirectory.IsEmpty())
+    {
+        SetError(OutError, "User config directory has not been initialized.");
+        return false;
+    }
+
+    const FString FileName = FString((std::string(Category.CStr()) + ".ini").c_str());
+    const FString Path = FPaths::Combine(UserConfigDirectory, FileName);
+    return SaveCategoryToFile(Category, Path, OutError);
+}
+
 void FConfigSystem::SetString(
     const char* Category, const char* Section, const char* Key, const FString& Value)
 {
@@ -500,6 +559,7 @@ void FConfigSystem::Reset()
     File = FConfigFile{};
     CategoryFiles.Empty();
     LoadedPath.Empty();
+    UserConfigDirectory.Empty();
     bLoaded = false;
 }
 
