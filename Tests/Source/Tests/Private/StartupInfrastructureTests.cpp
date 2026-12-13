@@ -325,8 +325,8 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "GConfig provides concise typed access to the primary and named category files."
         );
 
-        char MissingConfigArgument[] = "--EngineConfig=/TelosEngineTests/Missing.ini";
-        char* MissingConfigArguments[] = { ProgramName, MissingConfigArgument };
+        std::string MissingConfigArgument = "--EngineConfig=" + (Directory / "Missing.ini").string();
+        char* MissingConfigArguments[] = { ProgramName, MissingConfigArgument.data() };
         Verify(
             !GConfig.Initialize(2, MissingConfigArguments, &Error) &&
             !Error.IsEmpty() && !GConfig.IsLoaded(),

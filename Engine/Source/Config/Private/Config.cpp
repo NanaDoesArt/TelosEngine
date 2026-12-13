@@ -15,6 +15,7 @@ public:
 
     void ShutdownModule() override
     {
+        GConfig.Reset();
         TELOS_LOG(LogCore, Info, "[Engine_Config] Module shutting down!");
     }
 };
