@@ -10,6 +10,21 @@ uint64_t FScene::AddPrimitive(const FScenePrimitive& InPrimitive)
     return Primitive.Id;
 }
 
+bool FScene::UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& InPrimitive)
+{
+    for (FScenePrimitive& Primitive : Primitives)
+    {
+        if (Primitive.Id == PrimitiveId)
+        {
+            const uint64_t StableId = Primitive.Id;
+            Primitive = InPrimitive;
+            Primitive.Id = StableId;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool FScene::RemovePrimitive(uint64_t PrimitiveId)
 {
     for (int32_t Index = 0; Index < Primitives.Num(); ++Index)
