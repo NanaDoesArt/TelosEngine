@@ -918,8 +918,7 @@ namespace
                 ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr)) &&
                 Registered.Array.bElementsAreReferences == Candidate.Array.bElementsAreReferences &&
                 ((Registered.Array.ResolveReference != nullptr) == (Candidate.Array.ResolveReference != nullptr)) &&
-                 ((Registered.Array.AssignReference != nullptr) == (Candidate.Array.AssignReference != nullptr)) &&
-                 ((Registered.Array.GetPersistentID != nullptr) == (Candidate.Array.GetPersistentID != nullptr));
+                 ((Registered.Array.AssignReference != nullptr) == (Candidate.Array.AssignReference != nullptr));
             const bool bSameMapTypes =
                 OptionalTextEquals(Registered.Map.KeyTypeName, Candidate.Map.KeyTypeName) &&
                 OptionalTextEquals(Registered.Map.ValueTypeName, Candidate.Map.ValueTypeName);
@@ -936,8 +935,7 @@ namespace
                 ((Registered.Map.ResolveKeyReference != nullptr) == (Candidate.Map.ResolveKeyReference != nullptr)) &&
                 Registered.Map.bValuesAreReferences == Candidate.Map.bValuesAreReferences &&
                 ((Registered.Map.ResolveValueReference != nullptr) == (Candidate.Map.ResolveValueReference != nullptr)) &&
-                 ((Registered.Map.AssignValueReference != nullptr) == (Candidate.Map.AssignValueReference != nullptr)) &&
-                 ((Registered.Map.GetValuePersistentID != nullptr) == (Candidate.Map.GetValuePersistentID != nullptr));
+                 ((Registered.Map.AssignValueReference != nullptr) == (Candidate.Map.AssignValueReference != nullptr));
             if (!bSameArrayShape || !bSameMapShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
             {
                 TELOS_LOG(
@@ -975,8 +973,7 @@ namespace
             // as a live object, so two modules that disagree about it describe the property
             // differently even though the member pointer is the same.
             if (Registered.Reference != Candidate.Reference ||
-                ((Registered.AssignReference != nullptr) != (Candidate.AssignReference != nullptr)) ||
-                ((Registered.GetReferencePersistentID != nullptr) != (Candidate.GetReferencePersistentID != nullptr)))
+                ((Registered.AssignReference != nullptr) != (Candidate.AssignReference != nullptr)))
             {
                 TELOS_LOG(
                     LogCore,
@@ -1388,7 +1385,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 Property.Type || Property.Reference != EPropertyReference::None || Property.ResolveReference ||
                 (Property.Array.bElementsAreReferences != (Property.Array.ResolveReference != nullptr)) ||
                  (Property.Array.bElementsAreReferences &&
-                  (!Property.Array.AssignReference || !Property.Array.GetPersistentID)))
+                  !Property.Array.AssignReference))
             {
                 TELOS_LOG(LogCore, Error,
                     "[ReflectionRegistry] Refusing to register '{}': array property '{}' has incomplete or conflicting metadata.",
@@ -1418,7 +1415,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 (Property.Map.bKeysAreReferences != (Property.Map.ResolveKeyReference != nullptr)) ||
                 (Property.Map.bValuesAreReferences != (Property.Map.ResolveValueReference != nullptr)) ||
                  (Property.Map.bValuesAreReferences &&
-                  (!Property.Map.AssignValueReference || !Property.Map.GetValuePersistentID))
+                  !Property.Map.AssignValueReference)
             {
                 TELOS_LOG(LogCore, Error,
                     "[ReflectionRegistry] Refusing to register '{}': map property '{}' has incomplete or conflicting metadata.",
@@ -1453,7 +1450,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         // the flag, so a mismatch would either hide a live reference from visitation or make
         // it call a null accessor. Accept neither half.
         if (Property.Reference != EPropertyReference::None &&
-            (!Property.ResolveReference || !Property.GetReferencePersistentID))
+            !Property.ResolveReference)
         {
             TELOS_LOG(
                 LogCore,
@@ -1479,7 +1476,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         }
 
         if (Property.Reference == EPropertyReference::None &&
-            (Property.ResolveReference || Property.AssignReference || Property.GetReferencePersistentID))
+            (Property.ResolveReference || Property.AssignReference))
         {
             TELOS_LOG(
                 LogCore,
