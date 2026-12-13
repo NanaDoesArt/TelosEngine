@@ -248,10 +248,10 @@ int32 FEngineLoop::Init()
         }
     }
 
-    RObject* EngineOuter = Registry.GetOrCreateModuleScope(FString(TELOS_CURRENT_MODULE_NAME));
+    RObject* EngineOuter = Registry.GetModulePackage(FString(TELOS_CURRENT_MODULE_NAME));
     if (!EngineOuter)
     {
-        TELOS_LOG(LogCore, Error, "[Launch] Fatal: could not create the Launch module scope for GEngine.");
+        TELOS_LOG(LogCore, Error, "[Launch] Fatal: the Launch module package was not registered for GEngine.");
         return 5;
     }
 
