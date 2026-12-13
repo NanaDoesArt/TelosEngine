@@ -217,8 +217,8 @@ T* NewObject()
     if (!Owner)
     {
         // The module's declared package is the default hierarchy owner. Its
-        // lifetime is still rooted beneath the module scope, so package identity
-        // and module lifetime remain separate concerns.
+        // the package is the object hierarchy root, while module lifetime is tracked
+        // independently by the object registry.
         Owner = Registry.GetModulePackage(FString(TELOS_CURRENT_MODULE_NAME));
     }
     if (!Owner)
