@@ -205,7 +205,14 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         }
 
         const FString Directory = FPaths::GetDirectoryName(AbsolutePath);
-        return LoadFromDirectory(Directory, AbsolutePath, OutError);
+        const bool bLoadedExplicit = LoadFromDirectory(Directory, AbsolutePath, OutError);
+        if (bLoadedExplicit)
+        {
+            const std::filesystem::path UserDirectory =
+                std::filesystem::path(Directory.CStr()).parent_path() / "Saved" / "Config";
+            UserConfigDirectory = FString(UserDirectory.string().c_str());
+        }
+        return bLoadedExplicit;
     }
 
     const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
@@ -217,7 +224,12 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
 
     std::error_code Error;
     std::filesystem::path ProjectDirectory;
-    if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
+    std::string ProjectArgument = FindArgument("--ProjectDir=");
+    if (ProjectArgument.empty())
+        ProjectArgument = FindArgument("-ProjectDir=");
+    if (!ProjectArgument.empty())
+        ProjectDirectory = std::filesystem::path(ProjectArgument);
+    else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
         ProjectDirectory = std::filesystem::path(Environment);
     else
         ProjectDirectory = std::filesystem::current_path(Error);
