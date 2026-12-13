@@ -66,5 +66,6 @@ private:
 class RenderCore_API FTexture2D final : public FTexture
 {
 public:
+    using FTexture::Create;
     bool Create(uint32_t Width, uint32_t Height, EPixelFormat Format, bool bRenderTarget = false);
 };
