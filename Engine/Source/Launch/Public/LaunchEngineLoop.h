@@ -48,7 +48,6 @@ private:
     };
 
     std::string ConfiguredEngineClass;
-    std::string EngineConfigPath;
 
     std::atomic<bool> bExitRequested{ false };
     EState State = EState::Uninitialized;
