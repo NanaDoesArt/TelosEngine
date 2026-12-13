@@ -264,28 +264,28 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
     for (auto It = Entries.begin(); It != Entries.end(); ++It)
     {
         const std::string Combined(It->first.CStr(), static_cast<std::size_t>(It->first.Len()));
-        const std::size_t Separator = Combined.find('\\x1f');
+        const std::size_t Separator = Combined.find('\x1f');
         const std::string Section = Separator == std::string::npos ? std::string() : Combined.substr(0, Separator);
         const std::string Key = Separator == std::string::npos ? Combined : Combined.substr(Separator + 1);
         if (!bHasSection || Section != CurrentSection)
         {
             if (bHasSection)
-                Output << '\\n';
+                Output << '\n';
             if (!Section.empty())
-                Output << '[' << Section << "]\\n";
+                Output << '[' << Section << "]\n";
             CurrentSection = Section;
             bHasSection = true;
         }
 
         const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
         Output << Key << '=';
-        if (Value.find_first_of("\\r\\n") != std::string::npos)
+        if (Value.find_first_of("\r\n") != std::string::npos)
         {
             if (OutError)
                 *OutError = FString("Config values containing line breaks cannot be serialized.");
             return false;
         }
-        Output << Value << '\\n';
+        Output << Value << '\n';
     }
 
     Output.flush();
