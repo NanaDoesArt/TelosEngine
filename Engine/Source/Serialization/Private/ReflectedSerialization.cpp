@@ -145,30 +145,11 @@ namespace
             Type.Name == QualifiedTypeName<double>();
     }
 
-    bool SerializeObjectReference(FArchive& Archive, FString& PersistentID, void*& Object, bool bHasObject)
+    bool SerializeReference(FArchive& Archive, void*& Reference)
     {
-        Archive << PersistentID;
-        if (Archive.IsError())
-            return false;
-
-        if (Archive.IsSaving())
-            return bHasObject ? !PersistentID.IsEmpty() : PersistentID.IsEmpty();
-
-        if (PersistentID.IsEmpty())
-        {
-            Object = nullptr;
-            return true;
-        }
-
-        Object = Archive.ResolveObjectReference(PersistentID);
-        if (!Object)
-        {
-            // Until a graph load context is active, a non-null reference must never
-            // silently degrade into null. The graph loader will provide deferred fixups.
-            Archive.SetError();
-            return false;
-        }
-        return true;
+        // Reflection only identifies a reference slot and exposes its type-erased
+        // accessors. The archive consumer owns its identity and wire-format policy.
+        return Archive.SerializeReference(Reference);
     }
 
     bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array)
@@ -231,9 +212,8 @@ namespace
                 }
                 if (Array.bElementsAreReferences)
                 {
-                    FString PersistentID;
                     void* Object = nullptr;
-                    if (!SerializeObjectReference(Archive, PersistentID, Object, false) ||
+                    if (!SerializeReference(Archive, Object) ||
                         !Array.AssignReference || !Array.AssignReference(Element, Object))
                     {
                         Archive.SetError();
