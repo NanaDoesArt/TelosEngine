@@ -145,9 +145,9 @@ void FSceneViewport::Render(FRenderContext& Context)
 
     // Left-handed perspective projection, forward +X, normalized depth [0, 1].
     View.ProjectionMatrix = rtm::matrix4x4f{
-        rtm::vector_set(0.0f, 0.0f, XScale, 0.0f),
+        rtm::vector_set(XScale, 0.0f, 0.0f, 0.0f),
         rtm::vector_set(0.0f, YScale, 0.0f, 0.0f),
-        rtm::vector_set(DepthScale, 0.0f, 0.0f, 1.0f),
+        rtm::vector_set(0.0f, 0.0f, DepthScale, 1.0f),
         rtm::vector_set(0.0f, 0.0f, DepthOffset, 0.0f)
     };
     View.ViewProjectionMatrix = rtm::matrix_mul(View.ViewMatrix, View.ProjectionMatrix);
