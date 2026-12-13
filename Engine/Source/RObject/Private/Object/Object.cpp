@@ -1104,6 +1104,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
 
     IntrinsicPackage->SetPackagePath(FString("/Engine/RObject"));
     ModulePackages.Add(FString(BootstrapModuleName), IntrinsicPackage);
+    PackagesByPath.Add(IntrinsicPackage->GetPackagePath(), IntrinsicPackage);
 }
 
 void FObjectRegistry::Shutdown()
@@ -1150,6 +1151,10 @@ void FObjectRegistry::Shutdown()
         ModulePackages.Remove(FString(BootstrapModuleName));
         if (Package)
         {
+            PackagesByPath.Remove(Package->GetPackagePath());
+        }
+        if (Package)
+        {
             DestroyObject(Package);
         }
     }
@@ -1178,6 +1183,7 @@ void FObjectRegistry::Shutdown()
         );
     }
     ModulePackages.Empty();
+    PackagesByPath.Empty();
 
     AuditLiveObjects("engine shutdown");
 
@@ -1255,6 +1261,7 @@ bool FObjectRegistry::RegisterModulePackage(
 
     Package->SetPackagePath(PackagePath);
     ModulePackages.Add(ModuleName, Package);
+    PackagesByPath.Add(PackagePath, Package);
     TELOS_LOG(LogCore, Info,
         "[ObjectRegistry] Registered package '{}' for module '{}'.",
         PackagePath.CStr(), ModuleName.CStr());
@@ -1279,6 +1286,13 @@ RPackage* FObjectRegistry::GetModulePackage(const FString& ModuleName) const
     }
 
     return nullptr;
+}
+
+RPackage* FObjectRegistry::FindPackageByPath(const FString& PackagePath) const
+{
+    CheckGameThread("FindPackageByPath");
+    RPackage* const* Package = PackagesByPath.Find(PackagePath);
+    return Package ? *Package : nullptr;
 }
 
 bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
@@ -1338,6 +1352,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
     ModulePackages.Remove(ModuleName);
     if (Package)
     {
+        PackagesByPath.Remove(Package->GetPackagePath());
         DestroyObject(Package);
     }
 
