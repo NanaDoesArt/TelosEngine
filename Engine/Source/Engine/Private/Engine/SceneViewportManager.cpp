@@ -70,6 +70,9 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             Window->SetInputHandler(nullptr);
         }
 
+        // External shared references may keep the viewport object alive. Release its
+        // render pass and target binding now, while the owning device/target are alive.
+        Viewport.Destroy();
         Entries.RemoveAt(Index);
 
         for (int32_t ViewportIndex = 0; ViewportIndex < Viewports.Num(); ++ViewportIndex)
@@ -99,6 +102,10 @@ void FSceneViewportManager::DestroyAllViewports()
         {
             Entry.Window->SetInputHandler(nullptr);
         }
+
+        // A shared viewport can outlive this manager; make it inert before its
+        // window target or RHI device is released.
+        Entry.Viewport->Destroy();
     }
 
     Entries.Empty();
