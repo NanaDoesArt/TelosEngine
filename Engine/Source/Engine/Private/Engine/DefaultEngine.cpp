@@ -4,8 +4,6 @@
 #include "Window/SurfaceWindow.h"
 #include "Config/ConfigSystem.h"
 
-REGISTER_OBJECT_CLASS(RDefaultEngine)
-
 void RDefaultEngine::Init()
 {
     Super::Init();

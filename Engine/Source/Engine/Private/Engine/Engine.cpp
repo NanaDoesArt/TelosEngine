@@ -4,9 +4,6 @@
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
 
-REGISTER_OBJECT_CLASS(REngine)
-REGISTER_OBJECT_CLASS(WObject)
-
 void REngine::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);

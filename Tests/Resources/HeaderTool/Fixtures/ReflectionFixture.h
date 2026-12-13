@@ -67,6 +67,18 @@ namespace Fixture
         virtual int ReadMode() const = 0;
     };
 
+    // The derived name sorts before its base name. Generated registration must
+    // still emit the base first, independent of lexical discovery order.
+    RCLASS() class FZOrderingBase : public RObject
+    {
+        GENERATED()
+    };
+
+    RCLASS() class FAOrderingDerived : public FZOrderingBase
+    {
+        GENERATED()
+    };
+
     class FMixin
     {
     public:
