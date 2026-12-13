@@ -240,6 +240,8 @@ enum class ERHIUniformType : uint8_t
 {
     Sampler,
     Vec4,
+    // Mat4 data follows the engine's row-major, row-vector convention. Backends
+    // convert it to their native shader matrix layout when submitting uniforms.
     Mat4
 };
 
