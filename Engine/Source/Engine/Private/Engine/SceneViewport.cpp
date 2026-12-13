@@ -4,6 +4,7 @@
 #include "Engine/SceneViewportManager.h"
 #include "RenderCore/RenderTargetResource.h"
 #include "Scene/SceneRenderer.h"
+#include "Scene/SceneViewFamily.h"
 
 FSceneViewport::~FSceneViewport()
 {
@@ -76,9 +77,14 @@ void FSceneViewport::Render(FRenderContext& Context)
         return;
     }
 
-    // The viewport owns its pass, so the clear is confined to this viewport's
-    // rectangle instead of erasing the Surface background or other viewports.
-    Pass->Begin(*Resource, GetRect());
+    // Translate the engine-facing viewport state into a renderer-facing view.
+    // SceneRenderer owns the pass scope for each view in the family.
+    FSceneView View;
+    View.ViewRect = GetRect();
+    View.BackgroundColor = Definition.ClearColor;
+
+    FSceneViewFamily ViewFamily(*Resource, Context.DeltaSeconds);
+    ViewFamily.AddView(View);
 
     FRenderContext ViewContext{
         *Resource,
@@ -89,15 +95,8 @@ void FSceneViewport::Render(FRenderContext& Context)
 
     if (SceneRenderer)
     {
-        SceneRenderer->RenderView(ViewContext, Definition.ClearColor);
+        SceneRenderer->RenderViewFamily(ViewContext, ViewFamily);
     }
-    else
-    {
-        Pass->SetClearColor(Definition.ClearColor);
-        Pass->Clear();
-    }
-
-    Pass->End();
 }
 
 bool FSceneViewport::IsViewportValid() const
