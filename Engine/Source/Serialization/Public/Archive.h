@@ -62,6 +62,6 @@ protected:
     bool bError = false;
     uint64_t MaxStringBytes = 64ull * 1024ull * 1024ull;
     uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
-    FObjectReferenceResolver ObjectReferenceResolver = nullptr;
-    void* ObjectReferenceContext = nullptr;
+    FReferenceSerializer ReferenceSerializer = nullptr;
+    void* ReferenceSerializerContext = nullptr;
 };
