@@ -37,16 +37,24 @@ file(WRITE "${PROJ_DIR}/Target.cmake"
         "set(ENTRY_POINT_MODULE \"Engine::Launch\") # Module providing EngineMain()\n"
 )
 
-# 2. Scaffold the project's default configuration.
-# This mirrors workspace CMake discovery and gives newly created projects a
-# source-controlled DefaultEngine.ini immediately, without waiting for configure.
-set(PROJECT_CONFIG_DIR "${PROJ_DIR}/Config")
-file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
-file(COPY_FILE
-    "${ROOT_DIR}/Templates/Config/DefaultEngine.ini"
-    "${PROJECT_CONFIG_DIR}/DefaultEngine.ini"
-    ONLY_IF_DIFFERENT
-)
+# 2. Scaffold the project's default configuration from the shared templates.
+# The script does not interpret template names or project identity; it simply
+# copies every available INI template and preserves any existing project file.
+file(GLOB CONFIG_TEMPLATES "${ROOT_DIR}/Templates/Config/*.ini")
+if(CONFIG_TEMPLATES)
+    set(PROJECT_CONFIG_DIR "${PROJ_DIR}/Config")
+    file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
+    foreach(CONFIG_TEMPLATE IN LISTS CONFIG_TEMPLATES)
+        get_filename_component(CONFIG_FILENAME "${CONFIG_TEMPLATE}" NAME)
+        if(NOT EXISTS "${PROJECT_CONFIG_DIR}/${CONFIG_FILENAME}")
+            file(COPY_FILE
+                "${CONFIG_TEMPLATE}"
+                "${PROJECT_CONFIG_DIR}/${CONFIG_FILENAME}"
+                ONLY_IF_DIFFERENT
+            )
+        endif()
+    endforeach()
+endif()
 
 # 3. Scaffold the mandatory default module (${PROJ_NAME}::${PROJ_NAME})
 set(MOD_DIR "${PROJ_DIR}/Source/${PROJ_NAME}")
@@ -68,5 +76,7 @@ file(WRITE "${MOD_DIR}/Build.cmake"
 )
 
 message(STATUS "[Telos] Created project '${PROJ_NAME}' (${TARGET_TYPE}) with default module '${PROJ_NAME}::${PROJ_NAME}'.")
-message(STATUS "[Telos] Created project configuration at '${PROJECT_CONFIG_DIR}/DefaultEngine.ini'.")
+if(PROJECT_CONFIG_DIR)
+    message(STATUS "[Telos] Created project configuration templates in '${PROJECT_CONFIG_DIR}'.")
+endif()
 message(STATUS "[Telos] Reload CMake to add it to your IDE.")
