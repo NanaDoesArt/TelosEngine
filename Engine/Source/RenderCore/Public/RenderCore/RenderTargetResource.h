@@ -18,6 +18,10 @@ class FVertexBuffer;
 class FIndexBuffer;
 class FShaderProgram;
 class FShaderUniform;
+class FVertexBuffer;
+class FIndexBuffer;
+class FShaderProgram;
+class FShaderUniform;
 
 // ==============================================================================
 // Renderer-facing render-target description.
