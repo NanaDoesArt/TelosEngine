@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 
+#include <cassert>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
@@ -17,6 +18,8 @@
 
 namespace
 {
+    FConfigSystem* GConfigSystem = nullptr;
+
     FString NormalizeCategory(const FString& Category)
     {
         std::string Value(Category.CStr(), static_cast<std::size_t>(Category.Len()));
@@ -133,10 +136,25 @@ namespace
     }
 }
 
+bool FConfigSystem::Create()
+{
+    if (GConfigSystem)
+        return false;
+
+    GConfigSystem = new FConfigSystem();
+    return GConfigSystem != nullptr;
+}
+
+void FConfigSystem::Destroy()
+{
+    delete GConfigSystem;
+    GConfigSystem = nullptr;
+}
+
 FConfigSystem& FConfigSystem::Get()
 {
-    static FConfigSystem Instance;
-    return Instance;
+    assert(GConfigSystem && "FConfigSystem::Get() called outside the Config module lifetime.");
+    return *GConfigSystem;
 }
 
 bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
