@@ -249,6 +249,11 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         return false;
     }
 
+    for (auto It = Entries.begin(); It != Entries.end(); ++It)
+    {
+        const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
+    }
+
     std::ofstream Output(Path.CStr(), std::ios::binary | std::ios::trunc);
     if (!Output)
     {
