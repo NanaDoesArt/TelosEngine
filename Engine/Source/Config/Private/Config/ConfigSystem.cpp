@@ -272,7 +272,16 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         const FString PackagedConfig = FPaths::Combine(
             FPaths::GetDirectoryName(ExecutablePath), FString("Config"));
         if (std::filesystem::is_directory(std::filesystem::path(PackagedConfig.CStr()), Error) && !Error)
-            return LoadFromDirectory(PackagedConfig, FString(), OutError);
+        {
+            const bool bLoadedPackaged = LoadFromDirectory(PackagedConfig, FString(), OutError);
+            if (bLoadedPackaged)
+            {
+                const std::filesystem::path PackagedUserConfig =
+                    std::filesystem::path(FPaths::GetDirectoryName(ExecutablePath).CStr()) / "Saved" / "Config";
+                UserConfigDirectory = FString(PackagedUserConfig.string().c_str());
+            }
+            return bLoadedPackaged;
+        }
         return true;
     }
 
