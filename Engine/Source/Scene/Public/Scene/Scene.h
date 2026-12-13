@@ -39,10 +39,26 @@ struct FScenePrimitive
 
     bool IsRenderable() const
     {
-        return bVisible && VertexBuffer && VertexBuffer->IsValid()
-            && Program && Program->IsValid()
-            && (IndexCount == 0 || (IndexBuffer && IndexBuffer->IsValid()))
-            && (IndexCount > 0 || VertexCount > 0);
+        if (!bVisible || !VertexBuffer || !VertexBuffer->IsValid() || !Program || !Program->IsValid())
+            return false;
+
+        const FRHIVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
+        if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
+            return false;
+
+        const uint64_t AvailableVertices = VertexDesc.Size / VertexDesc.Layout.Stride;
+        if (IndexCount > 0)
+        {
+            if (!IndexBuffer || !IndexBuffer->IsValid())
+                return false;
+            const uint64_t IndexStride = IndexBuffer->GetDesc().b32BitIndices
+                ? sizeof(uint32_t) : sizeof(uint16_t);
+            const uint64_t AvailableIndices = IndexBuffer->GetDesc().Size / IndexStride;
+            return static_cast<uint64_t>(FirstIndex) + IndexCount <= AvailableIndices;
+        }
+
+        return VertexCount > 0
+            && static_cast<uint64_t>(FirstVertex) + VertexCount <= AvailableVertices;
     }
 };
 
