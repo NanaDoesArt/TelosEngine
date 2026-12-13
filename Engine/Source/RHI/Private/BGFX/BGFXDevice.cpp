@@ -519,6 +519,9 @@ void FBGFXPass::Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport)
 
     bClearRequested = false;
     bTouched = false;
+    BoundProgram = BGFX_INVALID_HANDLE;
+    BoundVertexBuffer = BGFX_INVALID_HANDLE;
+    BoundIndexBuffer = BGFX_INVALID_HANDLE;
 }
 
 void FBGFXPass::SetClearColor(const FRHIColor& InColor)
@@ -834,14 +837,20 @@ TUniquePtr<IRHIVertexBuffer> FBGFXDevice::CreateVertexBuffer(
     const FRHIVertexBufferDesc& InDesc,
     const void* InitialData)
 {
-    if (!bInitialized || !InitialData || InDesc.Size == 0 || !InDesc.Layout.IsValid())
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static || !InDesc.Layout.IsValid() || InDesc.Layout.Stride > 255)
         return TUniquePtr<IRHIVertexBuffer>();
 
     bgfx::VertexLayout Layout;
     Layout.begin();
+    uint16_t CurrentOffset = 0;
     for (uint8_t Index = 0; Index < InDesc.Layout.AttributeCount; ++Index)
     {
         const FRHIVertexAttribute& Attribute = InDesc.Layout.Attributes[Index];
+        if (Attribute.Offset < CurrentOffset || Attribute.Offset > InDesc.Layout.Stride)
+            return TUniquePtr<IRHIVertexBuffer>();
+        if (Attribute.Offset > CurrentOffset)
+            Layout.skip(static_cast<uint8_t>(Attribute.Offset - CurrentOffset));
+
         bgfx::Attrib::Enum Semantic = bgfx::Attrib::Position;
         switch (Attribute.Element)
         {
@@ -857,6 +866,7 @@ TUniquePtr<IRHIVertexBuffer> FBGFXDevice::CreateVertexBuffer(
         }
 
         uint8_t Components = 3;
+        uint8_t ComponentBytes = 4;
         bgfx::AttribType::Enum Type = bgfx::AttribType::Float;
         bool bNormalized = false;
         switch (Attribute.Format)
@@ -865,16 +875,23 @@ TUniquePtr<IRHIVertexBuffer> FBGFXDevice::CreateVertexBuffer(
         case ERHIVertexFormat::Float2: Components = 2; break;
         case ERHIVertexFormat::Float3: Components = 3; break;
         case ERHIVertexFormat::Float4: Components = 4; break;
-        case ERHIVertexFormat::UInt8x4: Components = 4; Type = bgfx::AttribType::Uint8; break;
-        case ERHIVertexFormat::UNorm8x4: Components = 4; Type = bgfx::AttribType::Uint8; bNormalized = true; break;
-        case ERHIVertexFormat::Int16x2: Components = 2; Type = bgfx::AttribType::Int16; break;
-        case ERHIVertexFormat::Int16x4: Components = 4; Type = bgfx::AttribType::Int16; break;
-        case ERHIVertexFormat::SNorm16x2: Components = 2; Type = bgfx::AttribType::Int16; bNormalized = true; break;
-        case ERHIVertexFormat::SNorm16x4: Components = 4; Type = bgfx::AttribType::Int16; bNormalized = true; break;
+        case ERHIVertexFormat::UInt8x4: Components = 4; ComponentBytes = 1; Type = bgfx::AttribType::Uint8; break;
+        case ERHIVertexFormat::UNorm8x4: Components = 4; ComponentBytes = 1; Type = bgfx::AttribType::Uint8; bNormalized = true; break;
+        case ERHIVertexFormat::Int16x2: Components = 2; ComponentBytes = 2; Type = bgfx::AttribType::Int16; break;
+        case ERHIVertexFormat::Int16x4: Components = 4; ComponentBytes = 2; Type = bgfx::AttribType::Int16; break;
+        case ERHIVertexFormat::SNorm16x2: Components = 2; ComponentBytes = 2; Type = bgfx::AttribType::Int16; bNormalized = true; break;
+        case ERHIVertexFormat::SNorm16x4: Components = 4; ComponentBytes = 2; Type = bgfx::AttribType::Int16; bNormalized = true; break;
         }
         Layout.add(Semantic, Components, Type, bNormalized);
+        CurrentOffset = static_cast<uint16_t>(Attribute.Offset + Components * ComponentBytes);
     }
+    if (CurrentOffset > InDesc.Layout.Stride)
+        return TUniquePtr<IRHIVertexBuffer>();
+    if (CurrentOffset < InDesc.Layout.Stride)
+        Layout.skip(static_cast<uint8_t>(InDesc.Layout.Stride - CurrentOffset));
     Layout.end();
+    if (Layout.getStride() != InDesc.Layout.Stride)
+        return TUniquePtr<IRHIVertexBuffer>();
 
     const bgfx::Memory* Memory = bgfx::copy(InitialData, InDesc.Size);
     const bgfx::VertexBufferHandle Handle = bgfx::createVertexBuffer(Memory, Layout);
@@ -888,7 +905,7 @@ TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
     const FRHIIndexBufferDesc& InDesc,
     const void* InitialData)
 {
-    if (!bInitialized || !InitialData || InDesc.Size == 0)
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static)
         return TUniquePtr<IRHIIndexBuffer>();
 
     const uint16_t Flags = InDesc.b32BitIndices ? BGFX_BUFFER_INDEX32 : BGFX_BUFFER_NONE;
