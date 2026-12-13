@@ -8,4 +8,4 @@
 #include "Engine/SceneViewport.h"
 #include "Engine/SceneViewportManager.h"
 #include "GameFramework/World.h"
-#include "GameFramework/Camera.h"
+#include "GameFramework/WCamera.h"
