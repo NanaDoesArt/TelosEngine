@@ -55,6 +55,20 @@ workspace and expose their ordinary CMake targets. The HeaderTool is one such
 project. No special aggregate target or separate host-tools workspace is
 required. The regular engine projects remain part of the same configuration.
 
+For a one-command configuration switch, the repository also provides
+`*-developer-*` CMake presets. For example, on Linux/macOS:
+
+```sh
+cmake --preset unix-developer-debug
+cmake --build --preset unix-developer-debug --target HeaderTool
+```
+
+Use the matching ordinary preset (for example, `unix-debug`) to reconfigure
+with developer mode OFF. Presets use separate build directories, so switching
+between them does not silently reuse a cache configured for the other mode.
+The equivalent Windows presets are `win-developer-debug` and
+`win-developer-release`.
+
 Building HeaderTool from source requires LLVM 19.1.7 / Clang development
 files: LLVM and Clang CMake package files, Clang LibTooling libraries, a
 matching Clang executable, and its resource headers.
