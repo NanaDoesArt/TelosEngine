@@ -360,9 +360,9 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             bWritten = BaseFile.is_open() && ProjectFile.is_open() && UserFile.is_open();
             if (bWritten)
             {
-                BaseFile << "[Engine]\\nFrameRate=60\\nBaseOnly=Preserved\\n";
-                ProjectFile << "[Engine]\\nFrameRate=120\\nProjectOnly=Present\\n";
-                UserFile << "[Engine]\\nFrameRate=130\\nUserOnly=Existing\\n";
+                BaseFile << "[Engine]\nFrameRate=60\nBaseOnly=Preserved\n";
+                ProjectFile << "[Engine]\nFrameRate=120\nProjectOnly=Present\n";
+                UserFile << "[Engine]\nFrameRate=130\nUserOnly=Existing\n";
             }
         }
 
