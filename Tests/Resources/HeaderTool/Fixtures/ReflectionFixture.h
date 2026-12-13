@@ -69,12 +69,12 @@ namespace Fixture
 
     // The derived name sorts before its base name. Generated registration must
     // still emit the base first, independent of lexical discovery order.
-    class RCLASS() FZOrderingBase : public RObject
+    RCLASS() class FZOrderingBase : public RObject
     {
         GENERATED()
     };
 
-    class RCLASS() FAOrderingDerived : public FZOrderingBase
+    RCLASS() class FAOrderingDerived : public FZOrderingBase
     {
         GENERATED()
     };
@@ -94,7 +94,7 @@ namespace Fixture
         };
     }
 
-    class RCLASS(Config=Game, Transient) FRoot : public RObject
+    RCLASS(Config=Game, Transient) class FRoot : public RObject
     {
         GENERATED()
     private:
@@ -118,7 +118,7 @@ namespace Fixture
         float Scale(float Value) const { return Value; }
     };
 
-    class RCLASS() FDevice : public RObject, public FMixin, public ISensor
+    RCLASS() class FDevice : public RObject, public FMixin, public ISensor
     {
         GENERATED()
         float Read() const override { return 1.0f; }
@@ -140,23 +140,23 @@ namespace Fixture
         virtual int ReadComment() const = 0;
     };
 
-    class RCLASS() /* comment-separated base */
+    RCLASS() class /* comment-separated base */
     FCommentBase : public RObject
     {
         GENERATED()
     };
 
-    class RCLASS() FCommentDerived : public /* comment before base */ FCommentBase
+    RCLASS() class FCommentDerived : public /* comment before base */ FCommentBase
     {
         GENERATED()
     };
 
     // Put the outer marker after the nested declaration to verify that each GENERATED()
     // expansion is assigned to its innermost reflected record.
-    class RCLASS() FOuterWithNested : public RObject
+    RCLASS() class FOuterWithNested : public RObject
     {
     public:
-        class RCLASS() FNestedObject : public RObject
+        RCLASS() class FNestedObject : public RObject
         {
             GENERATED()
         };
@@ -166,7 +166,7 @@ namespace Fixture
 
     namespace Nested
     {
-        class RCLASS() FChild : public FRoot
+        RCLASS() class FChild : public FRoot
         {
             GENERATED()
         };
@@ -175,7 +175,7 @@ namespace Fixture
     class FContainer
     {
     public:
-        class RCLASS() FNested : public RObject
+        RCLASS() class FNested : public RObject
         {
             GENERATED()
         };

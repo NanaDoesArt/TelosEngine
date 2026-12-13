@@ -3,7 +3,8 @@
 #include "Object/Object.h"
 #include "WorldObject.generated.h"
 
-class RCLASS() Engine_API WObject : public RObject
+RCLASS()
+class Engine_API WObject : public RObject
 {
     GENERATED()
 

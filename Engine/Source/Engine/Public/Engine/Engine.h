@@ -9,7 +9,8 @@
 
 struct FApplicationEvent;
 
-class RCLASS() REngine: public RObject
+RCLASS()
+class REngine: public RObject
 {
     GENERATED()
 public:

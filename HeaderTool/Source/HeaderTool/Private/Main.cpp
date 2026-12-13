@@ -1496,7 +1496,7 @@ private:
             if (!NestedInfo)
                 continue;
 
-            if (IsPrimitiveReflectionMacro(Name) && NestedInfo->tokens().empty())
+            if (IsPrimitiveReflectionMacro(Name))
                 return Name;
             if (!Visited.insert(Name).second)
                 continue;
@@ -1517,7 +1517,7 @@ private:
         const clang::MacroDefinition& Definition) const
     {
         const clang::MacroInfo* Info = Definition.getMacroInfo();
-        if (IsPrimitiveReflectionMacro(Name) && Info && Info->tokens().empty())
+        if (IsPrimitiveReflectionMacro(Name) && Info)
             return Name;
 
         std::unordered_set<std::string> Visited;

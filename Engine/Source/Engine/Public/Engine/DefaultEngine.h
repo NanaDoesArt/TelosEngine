@@ -2,7 +2,8 @@
 #include "Engine.h"
 #include "DefaultEngine.generated.h"
 
-class RCLASS(Config=Engine) RDefaultEngine : public REngine
+RCLASS(Config=Engine)
+class RDefaultEngine : public REngine
 {
     GENERATED()
 public:
