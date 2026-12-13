@@ -10,8 +10,9 @@
 #include <initializer_list>
 #include <utility>
 
-// Clang-only declaration annotations consumed by TelosReflectionHeaderTool.
-// They do not alter the runtime ABI and expand to nothing for the runtime compiler.
+// Clang-only member annotations consumed by TelosReflectionHeaderTool.
+// Type-prefix macros (RCLASS/RSTRUCT) are read from active preprocessor expansions.
+// None of these markers alter the runtime ABI.
 #if defined(__clang__)
     #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property", #__VA_ARGS__)))
     #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function", #__VA_ARGS__)))
