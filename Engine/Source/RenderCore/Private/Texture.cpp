@@ -1,5 +1,7 @@
 #include "RenderCore/Texture.h"
 
+#include "RHI/RHIDevice.h"
+
 FTexture::~FTexture()
 {
     Destroy();
@@ -14,13 +16,33 @@ bool FTexture::Create(const FTextureDesc& InDesc)
 
     Destroy();
     Desc = InDesc;
+    ExternalTexture = nullptr;
     Initialize();
     return true;
+}
+
+bool FTexture::CreateExternal(const FTextureDesc& InDesc, IRHITexture* InTexture)
+{
+    if (!InDesc.IsValid() || !InTexture || !InTexture->IsValid())
+    {
+        return false;
+    }
+
+    Destroy();
+    Desc = InDesc;
+    ExternalTexture = InTexture;
+    return true;
+}
+
+bool FTexture::IsValid() const
+{
+    return Desc.IsValid() && (!ExternalTexture || ExternalTexture->IsValid());
 }
 
 void FTexture::Destroy()
 {
     Release();
+    ExternalTexture = nullptr;
     Desc = FTextureDesc();
 }
 
