@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/String.h"
+#include <initializer_list>
 
 // One author-supplied metadata entry. An empty Value represents a flag:
 //

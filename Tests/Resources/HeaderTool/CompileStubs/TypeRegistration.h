@@ -1,5 +1,7 @@
 #pragma once
 
+#include <initializer_list>
+
 struct FPropertyInfo {};
 struct FFunctionInfo {};
 

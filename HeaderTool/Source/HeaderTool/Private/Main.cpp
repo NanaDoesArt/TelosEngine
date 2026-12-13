@@ -538,9 +538,9 @@ std::vector<FMetadataDefinition> ParseMetadata(
     const std::string Text = Literal->getString().str();
     auto Trim = [](const std::string& Value)
     {
-        const size_t First = Value.find_first_not_of(" \\t\\r\\n");
+        const size_t First = Value.find_first_not_of(" \t\r\n");
         if (First == std::string::npos) return std::string();
-        const size_t Last = Value.find_last_not_of(" \\t\\r\\n");
+        const size_t Last = Value.find_last_not_of(" \t\r\n");
         return Value.substr(First, Last - First + 1);
     };
 
