@@ -45,7 +45,8 @@ public:
     void Destroy();
 
     bool IsValid() const;
-    const FTextureDesc& GetDesc() const { return Desc; }\n    IRHITexture* GetRHITexture() const { return ExternalTexture; }
+    const FTextureDesc& GetDesc() const { return Desc; }
+    IRHITexture* GetRHITexture() const { return ExternalTexture; }
 
 protected:
     void InitRHI() override {}
