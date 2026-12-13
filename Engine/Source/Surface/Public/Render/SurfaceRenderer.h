@@ -1,17 +1,16 @@
 #pragma once
 
 #include "SurfaceAPI.h"
-#include "Templates/SmartPointer.h"
 
 class IRHIDevice;
 class SurfaceWindow;
 
-// Owns the RHI device and drives one window's frame: bind its window render target,
-// clear it once, run the window's layer stack, and present at the end of the frame.
+// Surface's per-window compositor. The engine owns the RHI device and supplies it;
+// Surface owns window targets, ordered layers, and presentation scheduling.
 class Surface_API FSurfaceRenderer
 {
 public:
-    FSurfaceRenderer();
+    explicit FSurfaceRenderer(IRHIDevice* InDevice);
     ~FSurfaceRenderer();
 
     FSurfaceRenderer(const FSurfaceRenderer&) = delete;
@@ -21,7 +20,7 @@ public:
     void Shutdown();
 
     bool IsInitialized() const;
-    IRHIDevice* GetDevice() const { return Device.Get(); }
+    IRHIDevice* GetDevice() const { return Device; }
 
     bool InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height);
     void ShutdownWindow(SurfaceWindow& Window);
@@ -31,7 +30,5 @@ public:
     void EndFrame();
 
 private:
-    bool EnsureDevice();
-
-    TUniquePtr<IRHIDevice> Device;
+    IRHIDevice* Device = nullptr; // Non-owning; Engine controls its lifetime.
 };
