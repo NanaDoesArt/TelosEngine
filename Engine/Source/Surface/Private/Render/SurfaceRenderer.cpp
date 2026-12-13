@@ -19,10 +19,13 @@ FSurfaceRenderer::~FSurfaceRenderer()
 
 bool FSurfaceRenderer::Initialize()
 {
-    if (!Device || !Device->IsInitialized())
+    // BGFX performs its native initialization lazily when the first window target is
+    // created. At this point Engine has initialized/configured the RHI interface, but
+    // IsInitialized() may remain false until InitializeWindow() creates that target.
+    if (!Device)
     {
         TELOS_LOG(LogCore, Error,
-            "[Surface] Cannot initialize the compositor without an initialized engine RHI device.");
+            "[Surface] Cannot initialize the compositor without an engine RHI device.");
         return false;
     }
 
@@ -38,7 +41,9 @@ void FSurfaceRenderer::Shutdown()
 
 bool FSurfaceRenderer::IsInitialized() const
 {
-    return Device != nullptr && Device->IsInitialized();
+    // Device existence means the engine has supplied a configured RHI instance.
+    // Backend initialization may be deferred until the first window swap chain.
+    return Device != nullptr;
 }
 
 bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
