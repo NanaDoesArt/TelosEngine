@@ -27,16 +27,26 @@ public:
 
     void SetError() { bError = true; }
 
-    using FObjectReferenceResolver = void* (*)(const FString&, void*);
-    void SetObjectReferenceResolver(FObjectReferenceResolver Resolver, void* Context)
+    // Generic, type-erased reference serialization hook. The archive and Serialization
+    // modules do not assign meaning to a reference; a consumer such as RObject supplies
+    // the policy and wire representation.
+    using FReferenceSerializer = bool (*)(FArchive&, void*&, void*);
+    void SetReferenceSerializer(FReferenceSerializer Serializer, void* Context)
     {
-        ObjectReferenceResolver = Resolver;
-        ObjectReferenceContext = Context;
+        ReferenceSerializer = Serializer;
+        ReferenceSerializerContext = Context;
     }
-    void* ResolveObjectReference(const FString& PersistentID) const
+    bool SerializeReference(void*& Reference)
     {
-        return ObjectReferenceResolver ? ObjectReferenceResolver(PersistentID, ObjectReferenceContext) : nullptr;
+        if (!ReferenceSerializer)
+        {
+            SetError();
+            return false;
+        }
+        return ReferenceSerializer(*this, Reference, ReferenceSerializerContext) && !IsError();
     }
+    FReferenceSerializer GetReferenceSerializer() const { return ReferenceSerializer; }
+    void* GetReferenceSerializerContext() const { return ReferenceSerializerContext; }
 
     uint64_t GetMaxStringBytes() const { return MaxStringBytes; }
     void SetMaxStringBytes(uint64_t MaxBytes) { MaxStringBytes = MaxBytes; }
