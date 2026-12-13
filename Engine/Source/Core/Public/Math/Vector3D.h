@@ -1,15 +1,55 @@
 #pragma once
 
+#include <rtm/vector4d.h>
 #include <rtm/vector4f.h>
 #include <type_traits>
 
-// 3D vectors use compact scalar storage; RTM performs SIMD operations at the boundary.
+// 3D vectors keep compact scalar storage and use RTM for SIMD operations.
 namespace Math
 {
+    namespace Detail
+    {
+        template <typename T> struct RTMVector3Traits;
+
+        template <>
+        struct RTMVector3Traits<float>
+        {
+            using SimdType = rtm::vector4f;
+            static SimdType Load(float X, float Y, float Z) { return rtm::vector_set(X, Y, Z, 0.0f); }
+            static float GetX(SimdType V) { return rtm::vector_get_x(V); }
+            static float GetY(SimdType V) { return rtm::vector_get_y(V); }
+            static float GetZ(SimdType V) { return rtm::vector_get_z(V); }
+            static float Length(SimdType V) { return rtm::vector_length3(V); }
+            static float LengthSquared(SimdType V) { return rtm::vector_length_squared3(V); }
+            static float Dot(SimdType A, SimdType B) { return rtm::vector_dot3(A, B); }
+            static SimdType Normalize(SimdType V) { return rtm::vector_normalize3(V); }
+            static SimdType Cross(SimdType A, SimdType B) { return rtm::vector_cross3(A, B); }
+        };
+
+        template <>
+        struct RTMVector3Traits<double>
+        {
+            using SimdType = rtm::vector4d;
+            static SimdType Load(double X, double Y, double Z) { return rtm::vector_set(X, Y, Z, 0.0); }
+            static double GetX(SimdType V) { return rtm::vector_get_x(V); }
+            static double GetY(SimdType V) { return rtm::vector_get_y(V); }
+            static double GetZ(SimdType V) { return rtm::vector_get_z(V); }
+            static double Length(SimdType V) { return rtm::vector_length3(V); }
+            static double LengthSquared(SimdType V) { return rtm::vector_length_squared3(V); }
+            static double Dot(SimdType A, SimdType B) { return rtm::vector_dot3(A, B); }
+            static SimdType Normalize(SimdType V) { return rtm::vector_normalize3(V); }
+            static SimdType Cross(SimdType A, SimdType B) { return rtm::vector_cross3(A, B); }
+        };
+    }
+
     template <typename T>
     struct TVector3
     {
-        static_assert(std::is_floating_point_v<T>, "TVector3 only supports float or double.");
+        static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>,
+            "TVector3 only supports float or double.");
+
+        using Traits = Detail::RTMVector3Traits<T>;
+        using SimdType = typename Traits::SimdType;
 
         T X = T(0);
         T Y = T(0);
@@ -26,15 +66,10 @@ namespace Math
         static const TVector3<T> ZeroVector;
         static const TVector3<T> UnitVector;
 
-        rtm::vector4f ToRTM() const
+        SimdType ToRTM() const { return Traits::Load(X, Y, Z); }
+        static TVector3<T> FromRTM(SimdType Value)
         {
-            return rtm::vector_set(static_cast<float>(X), static_cast<float>(Y), static_cast<float>(Z), 0.0f);
-        }
-
-        static TVector3<T> FromRTM(rtm::vector4f Value)
-        {
-            return { static_cast<T>(rtm::vector_get_x(Value)), static_cast<T>(rtm::vector_get_y(Value)),
-                     static_cast<T>(rtm::vector_get_z(Value)) };
+            return { Traits::GetX(Value), Traits::GetY(Value), Traits::GetZ(Value) };
         }
 
         constexpr TVector3 operator+(const TVector3& V) const { return { X + V.X, Y + V.Y, Z + V.Z }; }
@@ -47,23 +82,23 @@ namespace Math
         TVector3& operator-=(const TVector3& V) { X -= V.X; Y -= V.Y; Z -= V.Z; return *this; }
         TVector3& operator*=(T S) { X *= S; Y *= S; Z *= S; return *this; }
 
-        T Length() const { return static_cast<T>(rtm::scalar_cast(rtm::vector_length3_as_scalar(ToRTM()))); }
-        T LengthSquared() const { return static_cast<T>(rtm::scalar_cast(rtm::vector_length_squared3_as_scalar(ToRTM()))); }
+        T Length() const { return Traits::Length(ToRTM()); }
+        T LengthSquared() const { return Traits::LengthSquared(ToRTM()); }
 
         TVector3 GetSafeNormal(T Tolerance = T(1e-4)) const
         {
             return LengthSquared() > Tolerance * Tolerance
-                ? FromRTM(rtm::vector_normalize3(ToRTM())) : ZeroVector;
+                ? FromRTM(Traits::Normalize(ToRTM())) : ZeroVector;
         }
 
         static T DotProduct(const TVector3& A, const TVector3& B)
         {
-            return static_cast<T>(rtm::scalar_cast(rtm::vector_dot3_as_scalar(A.ToRTM(), B.ToRTM())));
+            return Traits::Dot(A.ToRTM(), B.ToRTM());
         }
 
         static TVector3 CrossProduct(const TVector3& A, const TVector3& B)
         {
-            return FromRTM(rtm::vector_cross3(A.ToRTM(), B.ToRTM()));
+            return FromRTM(Traits::Cross(A.ToRTM(), B.ToRTM()));
         }
     };
 
