@@ -1,6 +1,14 @@
 #include "GameFramework/World.h"
 
-#include "GameFramework/Camera.h"\n#include "Scene/Scene.h"\n\nRWorld::RWorld()\n    : Scene(MakeUnique<FScene>())\n{\n}\n\nRWorld::~RWorld() = default;
+#include "GameFramework/Camera.h"
+#include "Scene/Scene.h"
+
+RWorld::RWorld()
+    : Scene(MakeUnique<FScene>())
+{
+}
+
+RWorld::~RWorld() = default;
 
 void RWorld::BeginPlay()
 {
@@ -37,4 +45,8 @@ RCamera* RWorld::GetActiveCamera() const
 
     return nullptr;
 }
-\nFScene& RWorld::GetScene() const\n{\n    return *Scene.Get();\n}\n
+
+FScene& RWorld::GetScene() const
+{
+    return *Scene.Get();
+}
