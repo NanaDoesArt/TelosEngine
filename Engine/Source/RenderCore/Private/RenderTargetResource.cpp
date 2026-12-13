@@ -172,6 +172,9 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
         return false;
     }
 
+    // Preserve the description, but discard the non-owning attachment view after
+    // resize: the backend may have destroyed and recreated the attachment object.
+    FTextureDesc ColorDesc = ColorTexture.GetDesc();
     if (!Target->Resize(InWidth, InHeight))
     {
         return false;
@@ -179,13 +182,21 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
 
     Width = InWidth;
     Height = InHeight;
+    ColorTexture.Destroy();
 
-    if (ColorTexture.IsValid())
+    IRHITexture* ColorAttachment = Target->GetColorTexture();
+    if (ColorAttachment)
     {
-        FTextureDesc ColorDesc = ColorTexture.GetDesc();
         ColorDesc.Width = InWidth;
         ColorDesc.Height = InHeight;
-        ColorTexture.Create(ColorDesc);
+        if (!ColorTexture.CreateExternal(ColorDesc, ColorAttachment))
+        {
+            return false;
+        }
+    }
+    else if (!bWindowTarget)
+    {
+        return false;
     }
 
     return true;
