@@ -456,8 +456,14 @@ function(telos_orchestrate_workspace)
         if(PROJECT_KIND STREQUAL "RUNTIME")
             set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
             file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
-            if(NOT EXISTS "${PROJECT_CONFIG_DIR}/Engine.ini")
-                configure_file("${TEMPLATE_DIR}/Config/Engine.ini" "${PROJECT_CONFIG_DIR}/Engine.ini" COPYONLY)
+            # Project defaults are source-controlled inputs. Seed them from the
+            # engine template once, but never overwrite project-owned edits.
+            if(NOT EXISTS "${PROJECT_CONFIG_DIR}/DefaultEngine.ini")
+                configure_file(
+                    "${TEMPLATE_DIR}/Config/DefaultEngine.ini"
+                    "${PROJECT_CONFIG_DIR}/DefaultEngine.ini"
+                    COPYONLY
+                )
             endif()
         endif()
     endforeach()
