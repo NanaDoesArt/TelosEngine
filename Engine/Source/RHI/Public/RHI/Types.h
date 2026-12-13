@@ -123,8 +123,7 @@ struct FRHITextureDesc
 // backend translates each element into its native vertex declaration.
 enum class ERHIBufferUsage : uint8_t
 {
-    Static,
-    Dynamic
+    Static
 };
 
 enum class ERHIVertexElement : uint8_t
