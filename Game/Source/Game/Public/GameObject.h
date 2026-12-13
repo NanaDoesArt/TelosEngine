@@ -6,8 +6,7 @@
 #include "Object/Object.h"
 #include "GameObject.generated.h"
 
-RCLASS()
-class Game_API WGameObject : public WObject
+class RCLASS() Game_API WGameObject : public WObject
 {
     GENERATED()
 
