@@ -1595,3 +1595,5 @@ void RObject::DestroyChildren()
         delete Child;   // ~RObject removes itself from OwnedChildren
     }
 }
+
+REGISTER_MODULE_PACKAGE("/Engine/RObject")
