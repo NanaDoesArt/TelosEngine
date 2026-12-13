@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "Engine/SceneViewport.h"
+#include "Engine/Engine.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "Scene/SceneRenderer.h"
@@ -34,7 +35,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     }
 
     Viewport->SetSceneViewportManager(this);
-    Viewport->SetWorld(InWorld);
+    Viewport->SetWorld(InWorld ? InWorld : (GEngine ? GEngine->GetWorld() : nullptr));
 
     Entries.Emplace(FViewportEntry{ Viewport, &Window });
     Viewports.Add(Viewport);
