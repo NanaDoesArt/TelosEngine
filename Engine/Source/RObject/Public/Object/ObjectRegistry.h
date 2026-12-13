@@ -461,7 +461,7 @@ public:
     const FClassInfo* FindClassByPath(const FString& Path) const;
 
     // Resolves a class identity: the canonical reflected path first
-    // (/Script/<Project>::<Module>.<Namespace>.<Type>), then the compiler-qualified C++ name. This is the lookup a configuration file or a save
+    // (<PackagePath>.<Namespace>.<Type>), then the compiler-qualified C++ name. This is the lookup a configuration file or a save
     // record goes through. It never loads a module: a class whose module is not loaded simply
     // does not resolve. Returns null for an empty or unknown identity.
     const FClassInfo* ResolveClass(const FString& PathOrName) const;
