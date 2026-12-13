@@ -112,6 +112,20 @@ public:
 
     const FRHITextureDesc& GetDesc() const override { return Desc; }
     bool IsValid() const override { return bgfx::isValid(Handle); }
+    bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height,
+        const void* Data, uint32_t DataSize) override
+    {
+        if (!bOwnsHandle || !IsValid() || !Data || Width == 0 || Height == 0 || Mip >= Desc.NumMips)
+            return false;
+        const uint32_t MipWidth = std::max(1u, Desc.Width >> Mip);
+        const uint32_t MipHeight = std::max(1u, Desc.Height >> Mip);
+        if (static_cast<uint32_t>(X) + Width > MipWidth
+            || static_cast<uint32_t>(Y) + Height > MipHeight
+            || DataSize != static_cast<uint32_t>(Width) * Height * 4u)
+            return false;
+        bgfx::updateTexture2D(Handle, 0, Mip, X, Y, Width, Height, bgfx::copy(Data, DataSize));
+        return true;
+    }
     bgfx::TextureHandle GetHandle() const { return Handle; }
 
 private:
