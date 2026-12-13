@@ -4,10 +4,30 @@
 
 FSceneRenderer::~FSceneRenderer() = default;
 
-void FSceneRenderer::RenderView(FRenderContext& Context, const FLinearColor& ClearColor)
+void FSceneRenderer::RenderViewFamily(
+    FRenderContext& Context,
+    const FSceneViewFamily& ViewFamily)
 {
-    // The scene viewport already bound the pass to its rectangle. Clear here so a
-    // future scene renderer owns the whole scene draw, including the background.
-    Context.Pass.SetClearColor(ClearColor);
-    Context.Pass.Clear();
+    if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target)
+    {
+        return;
+    }
+
+    // Each view owns a rectangle in the shared target. Begin/end per view keeps
+    // viewport/scissor state local and lets multiple views share one submission.
+    for (const FSceneView& View : ViewFamily.Views)
+    {
+        if (!View.IsValid())
+        {
+            continue;
+        }
+
+        Context.Pass.Begin(Context.Target, View.ViewRect);
+        Context.Pass.SetClearColor(View.BackgroundColor);
+        Context.Pass.Clear();
+
+        // Primitive gathering and draw submission will be added here. This is the
+        // stable view-family boundary for visibility and render-graph integration.
+        Context.Pass.End();
+    }
 }
