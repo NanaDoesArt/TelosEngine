@@ -6,6 +6,9 @@
 #include "Core.h"
 #include "RHI/RHIDevice.h"
 
+// Default active gameplay world, mirroring Unreal's GWorld convention.
+Engine_API RWorld* GWorld = nullptr;
+
 namespace
 {
     // The engine runtime owns the graphics device. Surface borrows it for window
@@ -49,6 +52,8 @@ void REngine::Init()
     {
         TELOS_LOG(LogCore, Error, "[Engine] Failed to create the initial world.");
     }
+
+    GWorld = World;
 }
 
 void REngine::Start()
@@ -63,6 +68,12 @@ void REngine::Shutdown()
 {
     // Surface destroys every window target and pass while the device is still alive.
     FSurfaceApplication::Destroy();
+
+    // Clear the global before destruction so teardown callbacks cannot observe a dying world.
+    if (GWorld == World)
+    {
+        GWorld = nullptr;
+    }
 
     if (World)
     {
