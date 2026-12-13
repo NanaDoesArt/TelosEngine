@@ -64,7 +64,15 @@ class RObject;
 class Config_API FConfigSystem
 {
 public:
+    // The Config module owns this service's lifetime.
+    static bool Create();
+    static void Destroy();
     static FConfigSystem& Get();
+
+    // Resolve command-line/environment overrides and the packaged Config/ directory,
+    // then load every .ini category found there. A missing packaged Config/ directory
+    // is a valid default-only configuration; an explicitly requested missing file is an error.
+    bool Initialize(int argc, char* argv[], FString* OutError = nullptr);
     bool LoadFromFile(const FString& Path, FString* OutError = nullptr);
     bool LoadFromDirectory(
         const FString& Directory,
@@ -86,10 +94,14 @@ public:
     bool IsLoaded() const { return bLoaded; }
     const FString& GetLoadedPath() const { return LoadedPath; }
     bool HasValue(const char* Section, const char* Key) const { return File.HasValue(Section, Key); }
+    bool HasValue(const char* Category, const char* Section, const char* Key) const;
     FString GetString(const char* Section, const char* Key, const FString& Default = FString()) const
     {
         return File.GetValue(Section, Key, Default);
     }
+    FString GetString(
+        const char* Category, const char* Section, const char* Key,
+        const FString& Default = FString()) const;
 
     template <typename T>
         requires requires(const FString& Text, T& Value)
@@ -111,6 +123,32 @@ public:
     {
         T Value = Default;
         TryGetValue(Section, Key, Value);
+        return Value;
+    }
+
+    template <typename T>
+        requires requires(const FString& Text, T& Value)
+        {
+            { TConfigValueParser<T>::Parse(Text, Value) } -> std::same_as<bool>;
+        }
+    bool TryGetValue(
+        const char* Category, const char* Section, const char* Key, T& Out) const
+    {
+        const FConfigFile* Source = FindCategoryFile(FString(Category ? Category : ""));
+        if (!Source || !Source->HasValue(Section, Key)) return false;
+        return TConfigValueParser<T>::Parse(Source->GetValue(Section, Key), Out);
+    }
+
+    template <typename T>
+        requires requires(const FString& Text, T& Value)
+        {
+            { TConfigValueParser<T>::Parse(Text, Value) } -> std::same_as<bool>;
+        }
+    T GetValue(
+        const char* Category, const char* Section, const char* Key, const T& Default) const
+    {
+        T Value = Default;
+        TryGetValue(Category, Section, Key, Value);
         return Value;
     }
 

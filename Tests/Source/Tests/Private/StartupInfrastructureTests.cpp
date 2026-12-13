@@ -15,6 +15,8 @@
 #include "TypeRegistration.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace StartupInfrastructureTest
@@ -280,6 +282,59 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "ConfigParseRecovery",
             "A successful parse replaces prior state and clears a stale diagnostic."
         );
+    }
+
+    // The Config service owns category discovery and provides typed access
+    // without requiring callers to locate or open each .ini file themselves.
+    {
+        const std::filesystem::path Directory =
+            std::filesystem::temp_directory_path() / "TelosEngineConfigServiceTests";
+        std::error_code FileError;
+        std::filesystem::remove_all(Directory, FileError);
+        FileError.clear();
+        std::filesystem::create_directories(Directory, FileError);
+
+        bool bFilesWritten = !FileError;
+        if (bFilesWritten)
+        {
+            std::ofstream EngineFile(Directory / "Engine.ini", std::ios::binary);
+            std::ofstream GameFile(Directory / "Game.ini", std::ios::binary);
+            bFilesWritten = EngineFile.is_open() && GameFile.is_open();
+            if (bFilesWritten)
+            {
+                EngineFile << "[Engine]\nFrameRate=144\n";
+                GameFile << "[Game]\nDisplayName=Telos\n";
+            }
+        }
+
+        FString Error;
+        std::string ExplicitArgument = "--EngineConfig=" + (Directory / "Engine.ini").string();
+        char ProgramName[] = "Tests";
+        char* Arguments[] = { ProgramName, ExplicitArgument.data() };
+        const bool bLoaded = bFilesWritten && FConfigSystem::Get().Initialize(2, Arguments, &Error);
+        Verify(
+            bLoaded && Error.IsEmpty() && FConfigSystem::Get().IsLoaded(),
+            "ConfigServiceInitialized",
+            "The module-owned configuration service loads the selected directory."
+        );
+        Verify(
+            FConfigSystem::Get().GetValue<double>("Engine", "FrameRate", 60.0) == 144.0 &&
+            FConfigSystem::Get().GetString("Game", "Game", "DisplayName") == "Telos",
+            "ConfigServiceCategoryAccess",
+            "FConfigSystem::Get() provides concise typed access to the primary and named category files."
+        );
+
+        std::string MissingConfigArgument = "--EngineConfig=" + (Directory / "Missing.ini").string();
+        char* MissingConfigArguments[] = { ProgramName, MissingConfigArgument.data() };
+        Verify(
+            !FConfigSystem::Get().Initialize(2, MissingConfigArguments, &Error) &&
+            !Error.IsEmpty() && !FConfigSystem::Get().IsLoaded(),
+            "ConfigServiceRejectsMissingExplicitFile",
+            "An explicitly requested missing config file is rejected centrally and leaves no stale loaded state."
+        );
+
+        FConfigSystem::Get().Reset();
+        std::filesystem::remove_all(Directory, FileError);
     }
 
     // 1a. Reflected Config metadata applies values to Config-marked RObject properties.
