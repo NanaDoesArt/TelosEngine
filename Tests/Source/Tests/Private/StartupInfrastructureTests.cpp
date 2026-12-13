@@ -308,8 +308,10 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         }
 
         FString Error;
-        const bool bLoaded = bFilesWritten &&
-            GConfig.LoadFromDirectory(FString(Directory.string().c_str()), FString(), &Error);
+        std::string ExplicitArgument = "--EngineConfig=" + (Directory / "Engine.ini").string();
+        char ProgramName[] = "Tests";
+        char* Arguments[] = { ProgramName, ExplicitArgument.data() };
+        const bool bLoaded = bFilesWritten && GConfig.Initialize(2, Arguments, &Error);
         Verify(
             bLoaded && Error.IsEmpty() && GConfig.IsLoaded() &&
             &GConfig == &FConfigSystem::Get(),
@@ -321,6 +323,15 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             GConfig.GetString("Game", "Game", "DisplayName") == "Telos",
             "GlobalConfigCategoryAccess",
             "GConfig provides concise typed access to the primary and named category files."
+        );
+
+        char MissingConfigArgument[] = "--EngineConfig=/TelosEngineTests/Missing.ini";
+        char* MissingConfigArguments[] = { ProgramName, MissingConfigArgument };
+        Verify(
+            !GConfig.Initialize(2, MissingConfigArguments, &Error) &&
+            !Error.IsEmpty() && !GConfig.IsLoaded(),
+            "GlobalConfigRejectsMissingExplicitFile",
+            "An explicitly requested missing config file is rejected centrally and leaves no stale loaded state."
         );
 
         GConfig.Reset();
