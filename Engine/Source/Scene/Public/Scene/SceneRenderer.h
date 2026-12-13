@@ -1,21 +1,12 @@
 #pragma once
 
 #include "SceneAPI.h"
-#include "Math/Color.h"
-#include "Math/IntRect.h"
+#include "Scene/SceneViewFamily.h"
 
 struct FRenderContext;
 
-// ==============================================================================
-// Scene renderer.
-//
-// One scene renderer is responsible for the scene content of one scene viewport.
-// It is a renderer-layer object: it receives an FRenderContext and submits work
-// through renderer/RDG abstractions, never through Engine or RHI types directly.
-//
-// The current slice has no scene content yet, so RenderView deliberately does
-// nothing beyond establishing the ownership boundary.
-// ==============================================================================
+// Scene renderer consumes a view family and submits scene work through RenderCore.
+// It does not own the target, the views, or any RHI device/backend objects.
 class Scene_API FSceneRenderer
 {
 public:
@@ -25,5 +16,5 @@ public:
     FSceneRenderer(const FSceneRenderer&) = delete;
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
-    void RenderView(FRenderContext& Context, const FLinearColor& ClearColor);
+    void RenderViewFamily(FRenderContext& Context, const FSceneViewFamily& ViewFamily);
 };
