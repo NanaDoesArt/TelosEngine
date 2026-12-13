@@ -296,11 +296,55 @@ bool FBGFXRenderTarget::CreateOffscreenResources()
     // createFrameBuffer(..., destroyTextures=true) now owns both textures.
     ColorTexture = BGFX_INVALID_HANDLE;
     DepthTexture = BGFX_INVALID_HANDLE;
+    RefreshTextureViews();
     return true;
+}
+
+void FBGFXRenderTarget::RefreshTextureViews()
+{
+    ColorTextureView.Reset();
+    DepthTextureView.Reset();
+
+    if (!bgfx::isValid(FrameBuffer) || Desc.Kind != ERHIRenderTargetKind::Offscreen)
+    {
+        return;
+    }
+
+    const bgfx::TextureHandle ColorHandle = bgfx::getTexture(FrameBuffer, 0);
+    const bgfx::TextureHandle DepthHandle = bgfx::getTexture(FrameBuffer, 1);
+
+    FRHITextureDesc ColorDesc;
+    ColorDesc.Width = Desc.Width;
+    ColorDesc.Height = Desc.Height;
+    ColorDesc.Format = Desc.ColorFormat;
+    ColorDesc.Usage = ERHITextureUsage::RenderTarget;
+    ColorDesc.DebugName = "RenderTargetColor";
+
+    FRHITextureDesc DepthDesc;
+    DepthDesc.Width = Desc.Width;
+    DepthDesc.Height = Desc.Height;
+    DepthDesc.Format = Desc.DepthFormat;
+    DepthDesc.Usage = ERHITextureUsage::DepthStencil;
+    DepthDesc.DebugName = "RenderTargetDepth";
+
+    if (bgfx::isValid(ColorHandle))
+    {
+        ColorTextureView = TUniquePtr<FBGFXTexture>(
+            new FBGFXTexture(ColorDesc, ColorHandle, false));
+    }
+
+    if (bgfx::isValid(DepthHandle))
+    {
+        DepthTextureView = TUniquePtr<FBGFXTexture>(
+            new FBGFXTexture(DepthDesc, DepthHandle, false));
+    }
 }
 
 void FBGFXRenderTarget::DestroyOffscreenResources()
 {
+    ColorTextureView.Reset();
+    DepthTextureView.Reset();
+
     if (bgfx::isValid(FrameBuffer))
     {
         bgfx::destroy(FrameBuffer);
