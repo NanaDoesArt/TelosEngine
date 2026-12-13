@@ -167,6 +167,8 @@ private:
     FConfigSystem() = default;
     FConfigFile File;
     TMap<FString, FConfigFile> CategoryFiles;
+    // Tracks only values explicitly changed by the user, never merged defaults.
+    TMap<FString, FConfigFile> UserCategoryFiles;
     FString LoadedPath;
     FString UserConfigDirectory;
     bool bLoaded = false;
