@@ -15,7 +15,7 @@ class FFramePacer;
 class FEngineLoop
 {
 public:
-    // Parse host arguments and resolve project configuration before loading runtime modules.
+    // Initialize process services and configuration before loading runtime modules.
     int PreInit(int argc, char* argv[]);
     int32 Init();
     void Run();
