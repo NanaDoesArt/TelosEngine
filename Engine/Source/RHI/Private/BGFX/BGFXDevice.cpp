@@ -258,6 +258,8 @@ private:
     FRHIPipelineState PipelineState;
     bgfx::VertexBufferHandle BoundVertexBuffer = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle BoundIndexBuffer = BGFX_INVALID_HANDLE;
+    uint32_t BoundVertexCount = 0;
+    uint32_t BoundIndexCount = 0;
 };
 
 class FBGFXDevice final : public IRHIDevice
@@ -537,6 +539,8 @@ void FBGFXPass::Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport)
     BoundProgram = BGFX_INVALID_HANDLE;
     BoundVertexBuffer = BGFX_INVALID_HANDLE;
     BoundIndexBuffer = BGFX_INVALID_HANDLE;
+    BoundVertexCount = 0;
+    BoundIndexCount = 0;
 }
 
 void FBGFXPass::SetClearColor(const FRHIColor& InColor)
@@ -577,9 +581,11 @@ void FBGFXPass::BindVertexBuffer(IRHIVertexBuffer& Buffer)
     if (!BGFXBuffer || !BGFXBuffer->IsValid())
     {
         BoundVertexBuffer = BGFX_INVALID_HANDLE;
+        BoundVertexCount = 0;
         return;
     }
     BoundVertexBuffer = BGFXBuffer->GetHandle();
+    BoundVertexCount = BGFXBuffer->GetDesc().Size / BGFXBuffer->GetDesc().Layout.Stride;
 }
 
 void FBGFXPass::BindIndexBuffer(IRHIIndexBuffer& Buffer)
@@ -587,9 +593,13 @@ void FBGFXPass::BindIndexBuffer(IRHIIndexBuffer& Buffer)
     auto* BGFXBuffer = static_cast<FBGFXIndexBuffer*>(&Buffer);
     if (!BGFXBuffer || !BGFXBuffer->IsValid())
     {
+        BoundIndexBuffer = BGFX_INVALID_HANDLE;
+        BoundIndexCount = 0;
         return;
     }
     BoundIndexBuffer = BGFXBuffer->GetHandle();
+    const uint32_t IndexStride = BGFXBuffer->GetDesc().b32BitIndices ? sizeof(uint32_t) : sizeof(uint16_t);
+    BoundIndexCount = BGFXBuffer->GetDesc().Size / IndexStride;
 }
 
 namespace
@@ -663,7 +673,8 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
 
 void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
-    if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundProgram) && VertexCount > 0)
+    if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundProgram) && VertexCount > 0
+        && static_cast<uint64_t>(FirstVertex) + VertexCount <= BoundVertexCount)
     {
         bgfx::setVertexBuffer(0, BoundVertexBuffer, FirstVertex, VertexCount);
         bgfx::setState(ToBGFXPipelineFlags(PipelineState));
@@ -675,7 +686,8 @@ void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 void FBGFXPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
     if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundIndexBuffer)
-        && bgfx::isValid(BoundProgram) && IndexCount > 0)
+        && bgfx::isValid(BoundProgram) && IndexCount > 0
+        && static_cast<uint64_t>(FirstIndex) + IndexCount <= BoundIndexCount)
     {
         bgfx::setVertexBuffer(0, BoundVertexBuffer);
         bgfx::setIndexBuffer(BoundIndexBuffer, FirstIndex, IndexCount);
