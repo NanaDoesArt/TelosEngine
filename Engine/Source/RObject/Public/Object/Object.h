@@ -202,9 +202,9 @@ const To* Cast(const From* Src)
 //   NewObject<T>(Outer)   outer = Outer.
 //
 // Inside a constructor the object being built owns its default subobjects. Outside a
-// constructor, the module's package is the default outer; that package is itself owned by
-// the module's lifetime scope. Package hierarchy and module-code lifetime are therefore
-// separate but coordinated. There is deliberately no way to create an unowned object.
+// constructor, the module's declared package is the default outer. Package hierarchy
+// and module-code lifetime are tracked independently. There is deliberately no way to
+// create an unowned object.
 // ==============================================================================
 // ModuleId is part of the specialization identity. Different baked modules must not
 // COMDAT-merge NewObject<T>() and inherit another module's package identity.
