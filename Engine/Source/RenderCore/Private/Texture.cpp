@@ -2,6 +2,22 @@
 
 #include "RHI/RHIDevice.h"
 
+namespace
+{
+    ERHIFormat ToRHITextureFormat(EPixelFormat Format)
+    {
+        switch (Format)
+        {
+        case EPixelFormat::BGRA8: return ERHIFormat::BGRA8Unorm;
+        case EPixelFormat::RGBA8: return ERHIFormat::RGBA8Unorm;
+        case EPixelFormat::RGBA8Srgb: return ERHIFormat::RGBA8Srgb;
+        case EPixelFormat::D24S8: return ERHIFormat::D24S8;
+        case EPixelFormat::D32Float: return ERHIFormat::D32Float;
+        case EPixelFormat::Unknown: default: return ERHIFormat::Unknown;
+        }
+    }
+}
+
 FTexture::~FTexture()
 {
     Destroy();
@@ -17,6 +33,34 @@ bool FTexture::Create(const FTextureDesc& InDesc)
     Destroy();
     Desc = InDesc;
     ExternalTexture = nullptr;
+    OwnedTexture.Reset();
+    Initialize();
+    return true;
+}
+
+bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
+{
+    if (!InDesc.IsValid())
+        return false;
+
+    FRHITextureDesc RHIDesc;
+    RHIDesc.Width = InDesc.Width;
+    RHIDesc.Height = InDesc.Height;
+    RHIDesc.Depth = InDesc.Depth;
+    RHIDesc.NumMips = InDesc.NumMips;
+    RHIDesc.Format = ToRHITextureFormat(InDesc.Format);
+    RHIDesc.Usage = InDesc.bRenderTarget
+        ? ERHITextureUsage::RenderTarget
+        : ERHITextureUsage::ShaderResource;
+    RHIDesc.DebugName = "RenderCoreTexture";
+
+    TUniquePtr<IRHITexture> NewTexture = Device.CreateTexture(RHIDesc);
+    if (!NewTexture.IsValid() || !NewTexture->IsValid())
+        return false;
+
+    Destroy();
+    Desc = InDesc;
+    OwnedTexture = TUniquePtr<IRHITexture>(NewTexture.Release());
     Initialize();
     return true;
 }
@@ -30,19 +74,23 @@ bool FTexture::CreateExternal(const FTextureDesc& InDesc, IRHITexture* InTexture
 
     Destroy();
     Desc = InDesc;
+    OwnedTexture.Reset();
     ExternalTexture = InTexture;
     return true;
 }
 
 bool FTexture::IsValid() const
 {
-    return Desc.IsValid() && (!ExternalTexture || ExternalTexture->IsValid());
+    return Desc.IsValid()
+        && (!ExternalTexture || ExternalTexture->IsValid())
+        && (!OwnedTexture.IsValid() || OwnedTexture->IsValid());
 }
 
 void FTexture::Destroy()
 {
     Release();
     ExternalTexture = nullptr;
+    OwnedTexture.Reset();
     Desc = FTextureDesc();
 }
 
