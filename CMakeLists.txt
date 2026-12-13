@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 
+# CMake 4 removed compatibility with policy versions older than 3.5. Some
+# pinned third-party projects (notably EA Base, pulled in by EASTL) still
+# declare older minimum versions. Apply a modern policy baseline to child
+# projects regardless of whether the workspace is configured via presets.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+
 project(TelosEngine LANGUAGES CXX)
 
 
