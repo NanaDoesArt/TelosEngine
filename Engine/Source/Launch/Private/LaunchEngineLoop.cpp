@@ -39,6 +39,8 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     FrameNumber = 0;
     LastTickTimeSeconds = 0.0;
     ConfiguredEngineClass.clear();
+    ArgumentCount = argc;
+    Arguments = argv;
     TargetFrameRate = 60.0;
     EngineExitHandle.Reset();
     Diagnostics.reset();
@@ -107,7 +109,7 @@ int32 FEngineLoop::Init()
     // has been loaded. Keep all config discovery and file validation inside that service.
     FConfigSystem& Config = FConfigSystem::Get();
     FString ConfigError;
-    if (!Config.Initialize(argc, argv, &ConfigError))
+    if (!Config.Initialize(ArgumentCount, Arguments, &ConfigError))
     {
         TELOS_LOG(LogCore, Error, "[Launch] Fatal: {}", ConfigError.CStr());
         return 3;
