@@ -96,7 +96,7 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_ENGINE_DEVELOPER=ON
-          -DTELOS_HOST_TOOLS_ONLY=ON
+          -DTELOS_BUILD_TOOLS_ONLY=ON
 
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target HeaderTool --parallel
@@ -133,7 +133,7 @@ jobs:
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HOST_TOOLS_ONLY=ON
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_BUILD_TOOLS_ONLY=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build/prebuilt-tool-tests -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
@@ -193,7 +193,7 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_ENGINE_DEVELOPER=ON
-          -DTELOS_HOST_TOOLS_ONLY=ON
+          -DTELOS_BUILD_TOOLS_ONLY=ON
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target HeaderTool --parallel
@@ -303,7 +303,7 @@ jobs:
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
           "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_HOST_TOOLS_ONLY=ON
+          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_BUILD_TOOLS_ONLY=ON
           ctest --test-dir build/prebuilt-tool-tests -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics

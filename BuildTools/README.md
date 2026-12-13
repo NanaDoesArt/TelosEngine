@@ -1,14 +1,14 @@
 # BuildTools
 
-This is the checked-in release-output directory for engine-maintained host
-build tools. The engine repository owns these binaries and their runtime
+This is the checked-in release-output directory for engine-maintained build
+tools. The engine repository owns these binaries and their runtime
 dependencies. Engine users receive the matching tool when they clone the
 repository; they do not download CI artifacts, build HeaderTool, or install
 LLVM/Clang.
 
 ## Reflection Header Tool
 
-Each supported host platform has one flat platform directory:
+Each supported target platform has one platform directory:
 
 ```
 BuildTools/
@@ -22,9 +22,9 @@ BuildTools/
     clang-resource/include/...
 ```
 
-The platform directory is selected from CMake's system name and processor.
+The platform directory is selected from CMake's host system name and processor.
 The Release executable and all files needed to run it are committed here. The
-engine invokes these executables only as build-time host processes; they are
+engine invokes these executables only as build-time processes; they are
 not runtime engine modules or application-loop participants.
 When HeaderTool source or packaging changes in a same-repository pull request,
 CI builds and tests both platform distributions, commits the resulting files
@@ -32,12 +32,13 @@ to that pull request's branch, and runs prebuilt engine validation against the
 newly committed tools. CI artifacts are only the handoff between platform
 build jobs and the commit job; they are not a runtime download step.
 
-CMake always reads each project's `Target.cmake` descriptor. The HeaderTool
-descriptor marks its source project `DEVELOPER_ONLY`; ordinary engine
-configurations do not generate or add that source project. They use the
-checked-in executable instead. If the expected platform binary is missing,
-configuration fails with a distribution error rather than silently trying to
-build LLVM/Clang-dependent tooling.
+CMake always discovers projects through their `Target.cmake` descriptors. A
+build-tool project declares `PROJECT_KIND BUILD_TOOL`, its `BUILD_STAGE`, and
+`DEVELOPER_ONLY ON`. In ordinary engine configurations, CMake does not add or
+configure that source project; it must resolve the checked-in executable from
+`BuildTools/<platform>/` (with a flat-directory fallback). A missing executable
+is a distribution error and configuration fails rather than silently trying
+to build LLVM/Clang-dependent source.
 
 ## Engine developer tooling
 
@@ -49,11 +50,14 @@ cmake -S . -B Build/CMake -DTELOS_ENGINE_DEVELOPER=ON
 cmake --build Build/CMake --target HeaderTool --config Release
 ```
 
-The option is OFF by default. When enabled, projects marked
-`DEVELOPER_ONLY ON` in their own `Target.cmake` are added to the normal
-workspace and expose their ordinary CMake targets. The HeaderTool is one such
-project. No special aggregate target or separate host-tools workspace is
-required. The regular engine projects remain part of the same configuration.
+The option is OFF by default. When enabled, developer-only build-tool projects
+are configured through the same project and module discovery path as runtime
+projects. Their executable targets are visible in the IDE and their source
+build outputs are placed in `BuildTools/<platform>/`. Runtime projects remain
+part of the same workspace configuration. A build tool's `BUILD_STAGE` assigns
+when its registered operations participate in the build; tools in the same
+stage are sequenced deterministically, while operations belonging to one tool
+can retain their own incremental parallelism.
 
 For a one-command configuration switch, the repository also provides
 `*-developer-*` CMake presets. For example, on Linux/macOS:
@@ -85,8 +89,10 @@ matching Clang executable, and its resource headers.
   If LLVM is installed outside the standard package paths, set
   `TELOS_LLVM_ROOT` to its installation prefix.
 
-The source build writes the Release executable and its runtime files into the
-corresponding platform directory. Validate and commit those outputs when
+The generic project template places each build-tool executable in the
+corresponding platform directory. Multi-configuration Debug builds use a
+`DEBUG/` subdirectory; the Release distribution remains at the platform root.
+Tool-specific packaging steps place any additional runtime files beside it. Validate and commit those outputs when
 building manually. The pull-request CI workflow updates the distributions
 automatically for source-built changes.
 

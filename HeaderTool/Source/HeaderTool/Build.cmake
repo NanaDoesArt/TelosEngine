@@ -1,5 +1,5 @@
-# This source folder contributes a host executable, not a runtime engine module.
-set(MODULE_KIND "HOST_TOOL")
+# This source folder contributes a build-tool executable, not a runtime engine module.
+set(MODULE_KIND "BUILD_TOOL")
 
 # The project template discovers this Build.cmake like every other module;
 # the workspace invokes this executable during build-time reflection generation.
@@ -107,32 +107,10 @@ else()
         "[Telos] LLVM/Clang package did not provide linkable components.")
 endif()
 
-# Build-tool executables are release outputs, not runtime engine binaries.
-# Keep them in the source tree's platform-specific BuildTools directory so
-# the workspace can reuse the exact executable on subsequent configurations.
-set(TELOS_BUILD_TOOLS_DIR
-    "${CMAKE_SOURCE_DIR}/BuildTools/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
-file(MAKE_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}")
+# The project template owns the generic BuildTools/<platform> output contract.
 set_target_properties(${PARENT_PROJECT_NAME} PROPERTIES
-    FOLDER "BuildTools"
-    RUNTIME_OUTPUT_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}"
-    LIBRARY_OUTPUT_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}"
     BUILD_RPATH "${LLVM_LIBRARY_DIRS};${CLANG_LIBRARY_DIRS}"
 )
-# Multi-config generators append the configuration name unless an explicit
-# per-configuration output directory is provided. Keep Release at the canonical
-# platform path and isolate non-Release builds beneath their configuration.
-foreach(CONFIGURATION DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-    if(CONFIGURATION STREQUAL "RELEASE")
-        set(CONFIGURATION_OUTPUT_DIR "${TELOS_BUILD_TOOLS_DIR}")
-    else()
-        set(CONFIGURATION_OUTPUT_DIR "${TELOS_BUILD_TOOLS_DIR}/${CONFIGURATION}")
-    endif()
-    set_target_properties(${PARENT_PROJECT_NAME} PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION} "${CONFIGURATION_OUTPUT_DIR}"
-        LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION} "${CONFIGURATION_OUTPUT_DIR}"
-    )
-endforeach()
 
 # Bundle Clang's builtin headers beside the executable so it remains usable
 # without depending on the original LLVM installation path.
@@ -156,4 +134,4 @@ if(WIN32)
 endif()
 
 # ProjectTemplate.cmake registers this executable with the workspace's
-# host-tool stage; no reflection-specific wiring belongs here.
+# assigned build stage; no reflection-specific wiring belongs here.

@@ -1,31 +1,119 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
-# Resolve a host tool by its declared executable target. Source builds use
-# the target directly; ordinary builds use the checked-in platform binary.
-function(telos_get_host_tool TOOL_TARGET OUT_COMMAND OUT_DEPENDENCIES)
-    if(TARGET "${TOOL_TARGET}")
-        get_target_property(TOOL_TYPE "${TOOL_TARGET}" TYPE)
+# Resolve a build tool from either its developer-built target or its
+# checked-in platform distribution.
+function(telos_get_build_tool BUILD_TOOL_NAME OUT_COMMAND OUT_DEPENDENCIES OUT_STAGE)
+    if(TARGET "${BUILD_TOOL_NAME}")
+        get_target_property(TOOL_TYPE "${BUILD_TOOL_NAME}" TYPE)
         if(NOT TOOL_TYPE STREQUAL "EXECUTABLE")
-            message(FATAL_ERROR "[Telos] Host tool '${TOOL_TARGET}' must be an executable.")
+            message(FATAL_ERROR "[Telos] Build tool '${BUILD_TOOL_NAME}' must be an executable.")
         endif()
-        set(${OUT_COMMAND} "$<TARGET_FILE:${TOOL_TARGET}>" PARENT_SCOPE)
-        set(${OUT_DEPENDENCIES} "${TOOL_TARGET}" PARENT_SCOPE)
+        set(${OUT_COMMAND} "$<TARGET_FILE:${BUILD_TOOL_NAME}>" PARENT_SCOPE)
+        set(${OUT_DEPENDENCIES} "${BUILD_TOOL_NAME}" PARENT_SCOPE)
+        get_property(TOOL_STAGE GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_STAGE")
+        set(${OUT_STAGE} "${TOOL_STAGE}" PARENT_SCOPE)
         return()
     endif()
-
-    get_property(TOOL_PATH GLOBAL PROPERTY "TELOS_HOST_TOOL_${TOOL_TARGET}_PREBUILT_PATH")
+    get_property(TOOL_PATH GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_PREBUILT_PATH")
     if(TOOL_PATH AND EXISTS "${TOOL_PATH}")
         set(${OUT_COMMAND} "${TOOL_PATH}" PARENT_SCOPE)
         set(${OUT_DEPENDENCIES} "${TOOL_PATH}" PARENT_SCOPE)
+        get_property(TOOL_STAGE GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_STAGE")
+        set(${OUT_STAGE} "${TOOL_STAGE}" PARENT_SCOPE)
         return()
     endif()
-
     message(FATAL_ERROR
-        "[Telos] Host tool '${TOOL_TARGET}' is unavailable. Enable "
-        "TELOS_ENGINE_DEVELOPER to build its source project, or restore its "
-        "checked-in platform distribution in BuildTools/.")
+        "[Telos] Build tool '${BUILD_TOOL_NAME}' is unavailable. Enable "
+        "TELOS_ENGINE_DEVELOPER to build its developer-only source project, or "
+        "restore its platform distribution in BuildTools/.")
 endfunction()
+
+function(telos_get_build_tool_for_capability CAPABILITY OUT_COMMAND OUT_DEPENDENCIES OUT_BUILD_TOOL_NAME OUT_STAGE)
+    get_property(BUILD_TOOL_NAME GLOBAL PROPERTY "TELOS_BUILD_TOOL_CAPABILITY_${CAPABILITY}_PROJECT")
+    if(NOT BUILD_TOOL_NAME)
+        message(FATAL_ERROR "[Telos] No build tool provides capability '${CAPABILITY}'.")
+    endif()
+    telos_get_build_tool("${BUILD_TOOL_NAME}" TOOL_COMMAND TOOL_DEPENDENCIES TOOL_STAGE)
+    set(${OUT_COMMAND} "${TOOL_COMMAND}" PARENT_SCOPE)
+    set(${OUT_DEPENDENCIES} "${TOOL_DEPENDENCIES}" PARENT_SCOPE)
+    set(${OUT_BUILD_TOOL_NAME} "${BUILD_TOOL_NAME}" PARENT_SCOPE)
+    set(${OUT_STAGE} "${TOOL_STAGE}" PARENT_SCOPE)
+endfunction()
+
+function(telos_register_build_stage_target STAGE BUILD_TOOL_NAME OPERATION_TARGET OWNER_TARGET)
+    if(NOT STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
+        message(FATAL_ERROR "[Telos] Invalid build stage '${STAGE}'.")
+    endif()
+    if(NOT TARGET "${OPERATION_TARGET}" OR NOT TARGET "${OWNER_TARGET}")
+        message(FATAL_ERROR
+            "[Telos] Build-stage operation '${OPERATION_TARGET}' and owner '${OWNER_TARGET}' "
+            "must both be existing CMake targets.")
+    endif()
+    get_property(DECLARED_STAGES GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES)
+    get_property(TOOL_STAGE GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_STAGE")
+    if(NOT STAGE IN_LIST DECLARED_STAGES OR NOT TOOL_STAGE)
+        message(FATAL_ERROR "[Telos] Build tool '${BUILD_TOOL_NAME}' has no declared build stage.")
+    endif()
+    if(NOT "${TOOL_STAGE}" STREQUAL "${STAGE}")
+        message(FATAL_ERROR
+            "[Telos] Build operation '${OPERATION_TARGET}' was assigned to '${STAGE}', "
+            "but build tool '${BUILD_TOOL_NAME}' declares '${TOOL_STAGE}'.")
+    endif()
+    set_property(GLOBAL APPEND PROPERTY "TELOS_BUILD_STAGE_${STAGE}_OWNERS" "${OWNER_TARGET}")
+    set_property(GLOBAL APPEND PROPERTY
+        "TELOS_BUILD_STAGE_${STAGE}_OWNER_${OWNER_TARGET}_TOOLS" "${BUILD_TOOL_NAME}")
+    set_property(GLOBAL APPEND PROPERTY
+        "TELOS_BUILD_STAGE_${STAGE}_OWNER_${OWNER_TARGET}_TOOL_${BUILD_TOOL_NAME}_OPERATIONS"
+        "${OPERATION_TARGET}")
+endfunction()
+
+function(telos_finalize_build_stages)
+    get_property(DECLARED_STAGES GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES)
+    foreach(STAGE IN LISTS DECLARED_STAGES)
+        get_property(STAGE_OWNERS GLOBAL PROPERTY "TELOS_BUILD_STAGE_${STAGE}_OWNERS")
+        if(NOT STAGE_OWNERS)
+            continue()
+        endif()
+        list(REMOVE_DUPLICATES STAGE_OWNERS)
+
+        set(STAGE_TARGET "TelosBuildStage_${STAGE}")
+        add_custom_target("${STAGE_TARGET}")
+        set_target_properties("${STAGE_TARGET}" PROPERTIES FOLDER "BuildTools")
+        foreach(OWNER_TARGET IN LISTS STAGE_OWNERS)
+            set(OWNER_STAGE_TARGET "TelosBuildStage_${STAGE}_${OWNER_TARGET}")
+            add_custom_target("${OWNER_STAGE_TARGET}")
+            set_target_properties("${OWNER_STAGE_TARGET}" PROPERTIES FOLDER "BuildTools")
+            get_property(STAGE_TOOLS GLOBAL PROPERTY
+                "TELOS_BUILD_STAGE_${STAGE}_OWNER_${OWNER_TARGET}_TOOLS")
+            list(REMOVE_DUPLICATES STAGE_TOOLS)
+            list(SORT STAGE_TOOLS)
+            set(PREVIOUS_TOOL_TARGET "")
+            foreach(BUILD_TOOL_NAME IN LISTS STAGE_TOOLS)
+                set(TOOL_STAGE_TARGET
+                    "TelosBuildStage_${STAGE}_${OWNER_TARGET}_${BUILD_TOOL_NAME}")
+                add_custom_target("${TOOL_STAGE_TARGET}")
+                set_target_properties("${TOOL_STAGE_TARGET}" PROPERTIES FOLDER "BuildTools")
+                get_property(OPERATIONS GLOBAL PROPERTY
+                    "TELOS_BUILD_STAGE_${STAGE}_OWNER_${OWNER_TARGET}_TOOL_${BUILD_TOOL_NAME}_OPERATIONS")
+                list(REMOVE_DUPLICATES OPERATIONS)
+                foreach(OPERATION IN LISTS OPERATIONS)
+                    add_dependencies("${TOOL_STAGE_TARGET}" "${OPERATION}")
+                endforeach()
+                if(PREVIOUS_TOOL_TARGET)
+                    add_dependencies("${TOOL_STAGE_TARGET}" "${PREVIOUS_TOOL_TARGET}")
+                endif()
+                set(PREVIOUS_TOOL_TARGET "${TOOL_STAGE_TARGET}")
+            endforeach()
+            if(PREVIOUS_TOOL_TARGET)
+                add_dependencies("${OWNER_STAGE_TARGET}" "${PREVIOUS_TOOL_TARGET}")
+            endif()
+            add_dependencies("${OWNER_TARGET}" "${OWNER_STAGE_TARGET}")
+            add_dependencies("${STAGE_TARGET}" "${OWNER_STAGE_TARGET}")
+        endforeach()
+    endforeach()
+endfunction()
+
 
 function(_telos_collect_reflection_interface TargetName Includes Definitions Visited
         OutIncludes OutDefinitions OutVisited)
@@ -80,10 +168,9 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
-    telos_get_host_tool(HeaderTool ReflectionToolCommand ReflectionToolDependencies)
+    telos_get_build_tool_for_capability(REFLECTION ReflectionToolCommand ReflectionToolDependencies ReflectionBuildTool ReflectionBuildStage)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
-    set(PrebuildCommands "")
     foreach(ModuleTarget IN LISTS Modules)
         get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
         get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
@@ -204,7 +291,7 @@ function(telos_generate_reflection_sources)
         endforeach()
         list(REMOVE_DUPLICATES SidecarByproducts)
 
-        # The pre-build executable and module-owned headers are real build
+        # The build-tool executable and module-owned headers are real build
         # dependencies. The depfile additionally records every transitively
         # included header Clang opened, so a change to a shared engine header
         # reruns reflection even when no explicit module header changed.
@@ -229,7 +316,7 @@ function(telos_generate_reflection_sources)
         set_target_properties("${ModuleTarget}_Reflection" PROPERTIES
             FOLDER "${ModuleFolder}"
             EXCLUDE_FROM_ALL TRUE)
-        add_dependencies("${ModuleTarget}" "${ModuleTarget}_Reflection")
+        telos_register_build_stage_target("${ReflectionBuildStage}" "${ReflectionBuildTool}" "${ModuleTarget}_Reflection" "${ModuleTarget}")
     endforeach()
 
     # Preserve an explicit workspace entry point for CI and developers.
@@ -271,15 +358,18 @@ function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
     set(BUILD_TOOLS_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
     option(TELOS_ENGINE_DEVELOPER
-        "Enable engine-developer tooling and build host tools from source (requires LLVM/Clang development files)" OFF)
-    option(TELOS_HOST_TOOLS_ONLY
-        "Configure only developer host tools; skip runtime projects and third-party engine dependencies" OFF)
-
+        "Enable engine-developer projects and build developer-only build tools from source" OFF)
+    option(TELOS_BUILD_TOOLS_ONLY
+        "Configure only developer build tools; skip runtime projects and third-party engine dependencies" OFF)
     file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
     set(DISCOVERED_PROJECTS "")
-    set(HOST_TOOL_PROJECTS "")
+    set(BUILD_TOOL_PROJECTS "")
+    set(DEVELOPER_PROJECTS "")
+    set(RUNTIME_PROJECTS "")
+    set_property(GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES "")
 
-    # Read project descriptors and resolve checked-in host-tool distributions.
+    # All projects use the same descriptor discovery. A build tool is a
+    # project role with an assigned stage, not a separate project-discovery path.
     foreach(ITEM IN LISTS ROOT_ITEMS)
         set(ITEM_DIR "${CMAKE_SOURCE_DIR}/${ITEM}")
         if(NOT IS_DIRECTORY "${ITEM_DIR}" OR NOT EXISTS "${ITEM_DIR}/Target.cmake")
@@ -292,34 +382,45 @@ function(telos_orchestrate_workspace)
         set(BAKED_IN_MODULES "")
         set(DEVELOPER_ONLY OFF)
         set(PROJECT_KIND "RUNTIME")
+        set(BUILD_STAGE "")
+        set(BUILD_TOOL_CAPABILITY "")
         include("${ITEM_DIR}/Target.cmake")
-        set(HOST_TOOL_TARGET "")
-        if(PROJECT_KIND STREQUAL "HOST_TOOL")
-            # The project folder is the host executable identity.
-            set(HOST_TOOL_TARGET "${ITEM}")
-        elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
-            message(FATAL_ERROR "[Telos] Project ${ITEM} has unsupported PROJECT_KIND ${PROJECT_KIND}.")
-        endif()
 
-        if(HOST_TOOL_TARGET)
-            if(NOT HOST_TOOL_TARGET MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
-                message(FATAL_ERROR "[Telos] Project '${ITEM}' declares invalid HOST_TOOL_TARGET '${HOST_TOOL_TARGET}'.")
-            endif()
+        if(PROJECT_KIND STREQUAL "BUILD_TOOL")
             if(NOT DEVELOPER_ONLY)
-                message(FATAL_ERROR "[Telos] Host-tool project '${ITEM}' must declare DEVELOPER_ONLY ON.")
+                message(FATAL_ERROR "[Telos] Build-tool project '${ITEM}' must declare DEVELOPER_ONLY ON.")
             endif()
-            get_property(DECLARING_PROJECT GLOBAL PROPERTY "TELOS_HOST_TOOL_${HOST_TOOL_TARGET}_PROJECT")
+            if(NOT BUILD_STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
+                message(FATAL_ERROR "[Telos] Build-tool project '${ITEM}' must declare a valid BUILD_STAGE (for example PRE_BUILD).")
+            endif()
+            get_property(DECLARING_PROJECT GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT")
             if(DECLARING_PROJECT)
-                message(FATAL_ERROR "[Telos] Host tool '${HOST_TOOL_TARGET}' is declared by both '${DECLARING_PROJECT}' and '${ITEM}'.")
+                message(FATAL_ERROR "[Telos] Build tool '${ITEM}' is declared more than once.")
             endif()
-            set_property(GLOBAL PROPERTY "TELOS_HOST_TOOL_${HOST_TOOL_TARGET}_PROJECT" "${ITEM}")
-            list(APPEND HOST_TOOL_PROJECTS "${ITEM}")
+            set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT" "${ITEM}")
+            set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_STAGE" "${BUILD_STAGE}")
+            if(BUILD_TOOL_CAPABILITY)
+                if(NOT BUILD_TOOL_CAPABILITY MATCHES "^[A-Z][A-Z0-9_]*$")
+                    message(FATAL_ERROR "[Telos] Build tool '${ITEM}' declares invalid BUILD_TOOL_CAPABILITY '${BUILD_TOOL_CAPABILITY}'.")
+                endif()
+                get_property(CAPABILITY_PROVIDER GLOBAL PROPERTY
+                    "TELOS_BUILD_TOOL_CAPABILITY_${BUILD_TOOL_CAPABILITY}_PROJECT")
+                if(CAPABILITY_PROVIDER)
+                    message(FATAL_ERROR
+                        "[Telos] Build-tool capability '${BUILD_TOOL_CAPABILITY}' is provided by both "
+                        "'${CAPABILITY_PROVIDER}' and '${ITEM}'.")
+                endif()
+                set_property(GLOBAL PROPERTY
+                    "TELOS_BUILD_TOOL_CAPABILITY_${BUILD_TOOL_CAPABILITY}_PROJECT" "${ITEM}")
+            endif()
+            set_property(GLOBAL APPEND PROPERTY TELOS_DECLARED_BUILD_STAGES "${BUILD_STAGE}")
+            list(APPEND BUILD_TOOL_PROJECTS "${ITEM}")
 
             if(NOT TELOS_ENGINE_DEVELOPER)
                 set(TOOL_DISTRIBUTION "")
                 foreach(CANDIDATE
-                        "${BUILD_TOOLS_DIR}/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}/${HOST_TOOL_TARGET}${CMAKE_EXECUTABLE_SUFFIX}"
-                        "${BUILD_TOOLS_DIR}/${HOST_TOOL_TARGET}${CMAKE_EXECUTABLE_SUFFIX}")
+                        "${BUILD_TOOLS_DIR}/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}"
+                        "${BUILD_TOOLS_DIR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}")
                     if(EXISTS "${CANDIDATE}")
                         set(TOOL_DISTRIBUTION "${CANDIDATE}")
                         break()
@@ -327,20 +428,22 @@ function(telos_orchestrate_workspace)
                 endforeach()
                 if(NOT TOOL_DISTRIBUTION)
                     message(FATAL_ERROR
-                        "[Telos] Checked-in host tool '${HOST_TOOL_TARGET}' is missing for "
-                        "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}. This is an engine "
-                        "distribution error. Enable TELOS_ENGINE_DEVELOPER only when building "
-                        "engine-internal source projects.")
+                        "[Telos] Required build tool '${ITEM}' is missing for ${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}. "
+                        "Expected ${BUILD_TOOLS_DIR}/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}. "
+                        "This is an incomplete engine distribution; normal users must not need LLVM/Clang development files.")
                 endif()
-                set_property(GLOBAL PROPERTY "TELOS_HOST_TOOL_${HOST_TOOL_TARGET}_PREBUILT_PATH" "${TOOL_DISTRIBUTION}")
-                message(STATUS "[Telos] Using checked-in host tool ${HOST_TOOL_TARGET}: ${TOOL_DISTRIBUTION}")
+                set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PREBUILT_PATH" "${TOOL_DISTRIBUTION}")
+                message(STATUS "[Telos] Using build tool '${ITEM}': ${TOOL_DISTRIBUTION}")
             else()
-                message(STATUS "[Telos] Building host tool '${HOST_TOOL_TARGET}' from its developer-only source project.")
+                message(STATUS "[Telos] Building developer-only build tool '${ITEM}' from source (stage ${BUILD_STAGE}).")
             endif()
+        elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
+            message(FATAL_ERROR "[Telos] Project '${ITEM}' has unsupported PROJECT_KIND '${PROJECT_KIND}'.")
         endif()
 
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_KIND" "${PROJECT_KIND}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BUILD_STAGE" "${BUILD_STAGE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_DEVELOPER_ONLY" "${DEVELOPER_ONLY}")
-        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_HOST_TOOL_TARGET" "${HOST_TOOL_TARGET}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "${BAKED_IN_MODULES}")
@@ -350,7 +453,7 @@ function(telos_orchestrate_workspace)
         endif()
 
         configure_file("${TEMPLATE_DIR}/ProjectTemplate.cmake" "${ITEM_DIR}/CMakeLists.txt" COPYONLY)
-        if(NOT HOST_TOOL_TARGET)
+        if(PROJECT_KIND STREQUAL "RUNTIME")
             set(PROJECT_CONFIG_DIR "${ITEM_DIR}/Config")
             file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
             if(NOT EXISTS "${PROJECT_CONFIG_DIR}/Engine.ini")
@@ -359,39 +462,35 @@ function(telos_orchestrate_workspace)
         endif()
     endforeach()
 
+    list(REMOVE_DUPLICATES BUILD_TOOL_PROJECTS)
+    get_property(DECLARED_BUILD_STAGES GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES)
+    list(REMOVE_DUPLICATES DECLARED_BUILD_STAGES)
+    set_property(GLOBAL PROPERTY TELOS_DECLARED_BUILD_STAGES "${DECLARED_BUILD_STAGES}")
+    set_property(GLOBAL PROPERTY TELOS_BUILD_TOOL_PROJECTS "${BUILD_TOOL_PROJECTS}")
     set_property(GLOBAL PROPERTY TELOS_DISCOVERED_PROJECTS "${DISCOVERED_PROJECTS}")
 
-    # A host-tools-only configure is used to build or test host tooling itself.
-    # It deliberately stops before any runtime project is added, so engine
-    # dependencies (SDL, RmlUi, bgfx, etc.) are neither fetched nor configured.
-    # Developer mode builds the tool from source; ordinary mode resolves the
-    # checked-in distribution for fixture tests.
-    if(TELOS_HOST_TOOLS_ONLY)
-        if(NOT HOST_TOOL_PROJECTS)
-            message(FATAL_ERROR "[Telos] No host-tool projects were discovered.")
+    if(TELOS_BUILD_TOOLS_ONLY)
+        if(NOT BUILD_TOOL_PROJECTS)
+            message(FATAL_ERROR "[Telos] No build-tool projects were discovered.")
         endif()
         if(TELOS_ENGINE_DEVELOPER)
-            foreach(PROJ IN LISTS HOST_TOOL_PROJECTS)
+            foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
                 add_subdirectory("${PROJ}")
             endforeach()
         endif()
         return()
     endif()
 
-    # Host tools are ordinary executable projects, configured before runtime
-    # projects so reflection generation can depend on their targets.
     if(TELOS_ENGINE_DEVELOPER)
-        foreach(PROJ IN LISTS HOST_TOOL_PROJECTS)
+        foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
             add_subdirectory("${PROJ}")
         endforeach()
     endif()
 
-    set(DEVELOPER_PROJECTS "")
-    set(RUNTIME_PROJECTS "")
     foreach(PROJ IN LISTS DISCOVERED_PROJECTS)
+        get_property(PROJECT_KIND GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_KIND")
         get_property(IS_DEVELOPER_ONLY GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_DEVELOPER_ONLY")
-        get_property(PROJECT_HOST_TOOL GLOBAL PROPERTY "TELOS_PROJECT_${PROJ}_HOST_TOOL_TARGET")
-        if(PROJECT_HOST_TOOL)
+        if(PROJECT_KIND STREQUAL "BUILD_TOOL")
             continue()
         elseif(IS_DEVELOPER_ONLY)
             if(TELOS_ENGINE_DEVELOPER)
@@ -408,11 +507,7 @@ function(telos_orchestrate_workspace)
         add_subdirectory("${PROJ}")
     endforeach()
 
-    # Runtime targets now expose their complete compile usage requirements.
-    # Reflection invokes host executables as build processes, never as runtime
-    # engine/application-loop participants.
     telos_generate_reflection_sources()
-
     foreach(PROJ IN LISTS RUNTIME_PROJECTS)
         telos_compute_project_baked_modules("${PROJ}")
     endforeach()
@@ -420,4 +515,5 @@ function(telos_orchestrate_workspace)
     foreach(PROJ IN LISTS RUNTIME_PROJECTS)
         telos_package_project("${PROJ}")
     endforeach()
+    telos_finalize_build_stages()
 endfunction()
