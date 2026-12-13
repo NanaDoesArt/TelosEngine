@@ -2,6 +2,10 @@
 
 #include "Core.h"
 #include "Engine/SceneViewportManager.h"
+#include "GameFramework/Camera.h"
+#include "GameFramework/World.h"
+
+#include <cmath>
 #include "RenderCore/RenderTargetResource.h"
 #include "Scene/SceneRenderer.h"
 #include "Scene/SceneViewFamily.h"
@@ -60,35 +64,100 @@ void FSceneViewport::Destroy()
     Pass.Reset();
     bFocused = false;
     Manager = nullptr;
+    World = nullptr;
     SetRenderTargetResource(nullptr);
     Definition.Rect = FIntRect();
 }
 
 void FSceneViewport::Render(FRenderContext& Context)
 {
-    if (!IsViewportValid())
+    if (!IsViewportValid() || !World)
     {
         return;
     }
 
     FRenderTargetResource* Resource = GetRenderTargetResource();
-    if (!Resource || !Pass.IsValid())
+    RCamera* Camera = World->GetActiveCamera();
+    if (!Resource || !Pass.IsValid() || !Camera)
     {
         return;
     }
 
-    // Translate the engine-facing viewport state into a renderer-facing view.
-    // SceneRenderer owns the pass scope for each view in the family.
+    const FIntRect& Rect = GetRect();
+    const float Width = static_cast<float>(Rect.Width());
+    const float Height = static_cast<float>(Rect.Height());
+    if (Width <= 0.0f || Height <= 0.0f)
+    {
+        return;
+    }
+
+    const float FieldOfView = Camera->GetFieldOfView();
+    const float NearClip = Camera->GetNearClipPlane();
+    const float FarClip = Camera->GetFarClipPlane();
+    if (!(FieldOfView > 0.0f && FieldOfView < 180.0f
+        && NearClip > 0.0f && FarClip > NearClip))
+    {
+        return;
+    }
+
+    // Canonical engine coordinates are left-handed: +X forward, +Y right,
+    // +Z up. RCamera rotation uses Unreal-style pitch/yaw/roll in degrees.
+    constexpr float DegreesToRadians = 0.01745329251994329577f;
+    const FVector3f& Euler = Camera->GetWorldRotation();
+    const rtm::quatf Rotation = rtm::quat_normalize(
+        rtm::quat_from_euler(
+            Euler.X * DegreesToRadians,
+            Euler.Y * DegreesToRadians,
+            Euler.Z * DegreesToRadians));
+
+    const FVector3f Forward = FVector3f::FromRTM(
+        rtm::quat_mul_vector3(rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f), Rotation)).GetSafeNormal();
+    const FVector3f Right = FVector3f::FromRTM(
+        rtm::quat_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f), Rotation)).GetSafeNormal();
+    const FVector3f Up = FVector3f::FromRTM(
+        rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f), Rotation)).GetSafeNormal();
+    const FVector3f& Origin = Camera->GetWorldLocation();
+
+    const auto Dot = [](const FVector3f& A, const FVector3f& B)
+    {
+        return FVector3f::DotProduct(A, B);
+    };
+
     FSceneView View;
-    View.ViewRect = GetRect();
+    View.ViewRect = Rect;
     View.BackgroundColor = Definition.ClearColor;
+
+    // RTM uses row-vector multiplication. Each matrix axis below is one row;
+    // translation therefore occupies the final row.
+    View.ViewMatrix = rtm::matrix4x4f{
+        rtm::vector_set(Right.X, Up.X, Forward.X, 0.0f),
+        rtm::vector_set(Right.Y, Up.Y, Forward.Y, 0.0f),
+        rtm::vector_set(Right.Z, Up.Z, Forward.Z, 0.0f),
+        rtm::vector_set(-Dot(Origin, Right), -Dot(Origin, Up), -Dot(Origin, Forward), 1.0f)
+    };
+
+    const float AspectRatio = Width / Height;
+    const float TanHalfFov = std::tan(FieldOfView * DegreesToRadians * 0.5f);
+    const float YScale = 1.0f / TanHalfFov;
+    const float XScale = YScale / AspectRatio;
+    const float DepthScale = FarClip / (FarClip - NearClip);
+    const float DepthOffset = -(NearClip * FarClip) / (FarClip - NearClip);
+
+    // Left-handed perspective projection, forward +X, normalized depth [0, 1].
+    View.ProjectionMatrix = rtm::matrix4x4f{
+        rtm::vector_set(0.0f, 0.0f, XScale, 0.0f),
+        rtm::vector_set(0.0f, YScale, 0.0f, 0.0f),
+        rtm::vector_set(DepthScale, 0.0f, 0.0f, 1.0f),
+        rtm::vector_set(0.0f, 0.0f, DepthOffset, 0.0f)
+    };
+    View.ViewProjectionMatrix = rtm::matrix_mul(View.ViewMatrix, View.ProjectionMatrix);
 
     FSceneViewFamily ViewFamily(*Resource, Context.DeltaSeconds);
     ViewFamily.AddView(View);
 
     FRenderContext ViewContext{
         *Resource,
-        GetRect(),
+        Rect,
         *Pass.Get(),
         Context.DeltaSeconds
     };
