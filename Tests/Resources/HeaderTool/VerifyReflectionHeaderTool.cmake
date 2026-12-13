@@ -47,6 +47,8 @@ endif()
 foreach(EXPECTED
         "REGISTER_OBJECT_CLASS(Fixture::FRoot)"
         "REGISTER_OBJECT_CLASS(Fixture::FDevice)"
+        "REGISTER_OBJECT_CLASS(Fixture::FZOrderingBase)"
+        "REGISTER_OBJECT_CLASS(Fixture::FAOrderingDerived)"
         "REGISTER_OBJECT_CLASS(Fixture::FCommentBase)"
         "REGISTER_OBJECT_CLASS(Fixture::FCommentDerived)"
         "REGISTER_OBJECT_CLASS(Fixture::FOuterWithNested)"
@@ -66,6 +68,12 @@ string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::Nested::FChild)" CHIL
 if(ROOT_POSITION GREATER_EQUAL CHILD_POSITION)
     message(FATAL_ERROR
         "Derived class Fixture::Nested::FChild was registered before its base Fixture::FRoot.\\n${GENERATED}")
+endif()
+string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FZOrderingBase)" ORDERING_BASE_POSITION)
+string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FAOrderingDerived)" ORDERING_DERIVED_POSITION)
+if(ORDERING_BASE_POSITION GREATER_EQUAL ORDERING_DERIVED_POSITION)
+    message(FATAL_ERROR
+        "Derived class Fixture::FAOrderingDerived was registered before its base Fixture::FZOrderingBase.\\n${GENERATED}")
 endif()
 string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FCommentBase)" COMMENT_BASE_POSITION)
 string(FIND "${GENERATED}" "REGISTER_OBJECT_CLASS(Fixture::FCommentDerived)" COMMENT_DERIVED_POSITION)
