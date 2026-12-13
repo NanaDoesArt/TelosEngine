@@ -232,7 +232,45 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
         ProjectDirectory = std::filesystem::path(Environment);
     else
-        ProjectDirectory = std::filesystem::current_path(Error);
+    {
+        const std::filesystem::path WorkingDirectory = std::filesystem::current_path(Error);
+        if (!Error)
+        {
+            auto FindProjectRoot = [](std::filesystem::path Candidate) -> std::filesystem::path
+            {
+                while (!Candidate.empty())
+                {
+                    std::error_code ProbeError;
+                    const bool bHasEngineConfig =
+                        std::filesystem::is_directory(Candidate / "Engine" / "Config", ProbeError) &&
+                        !ProbeError;
+                    ProbeError.clear();
+                    const bool bHasGameConfig =
+                        std::filesystem::is_directory(Candidate / "Game" / "Config", ProbeError) &&
+                        !ProbeError;
+                    ProbeError.clear();
+                    const bool bHasProjectConfig =
+                        std::filesystem::is_directory(Candidate / "Config", ProbeError) &&
+                        !ProbeError;
+                    if (bHasEngineConfig && (bHasGameConfig || bHasProjectConfig))
+                        return Candidate;
+
+                    const std::filesystem::path Parent = Candidate.parent_path();
+                    if (Parent == Candidate)
+                        break;
+                    Candidate = Parent;
+                }
+                return {};
+            };
+
+            ProjectDirectory = FindProjectRoot(WorkingDirectory);
+            if (ProjectDirectory.empty())
+                ProjectDirectory = FindProjectRoot(
+                    std::filesystem::path(FPaths::GetDirectoryName(ExecutablePath).CStr()));
+            if (ProjectDirectory.empty())
+                ProjectDirectory = WorkingDirectory;
+        }
+    }
     if (Error || ProjectDirectory.empty())
     {
         SetError(OutError, "Could not determine the project directory for configuration discovery.");
