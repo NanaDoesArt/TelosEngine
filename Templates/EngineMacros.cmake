@@ -3,7 +3,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 
 # Resolve a build tool from either its developer-built target or its
 # checked-in platform distribution.
-function(telos_get_build_tool BUILD_TOOL_NAME OUT_COMMAND OUT_DEPENDENCIES)
+function(telos_get_build_tool BUILD_TOOL_NAME OUT_COMMAND OUT_DEPENDENCIES OUT_STAGE)
     if(TARGET "${BUILD_TOOL_NAME}")
         get_target_property(TOOL_TYPE "${BUILD_TOOL_NAME}" TYPE)
         if(NOT TOOL_TYPE STREQUAL "EXECUTABLE")
@@ -11,12 +11,16 @@ function(telos_get_build_tool BUILD_TOOL_NAME OUT_COMMAND OUT_DEPENDENCIES)
         endif()
         set(${OUT_COMMAND} "$<TARGET_FILE:${BUILD_TOOL_NAME}>" PARENT_SCOPE)
         set(${OUT_DEPENDENCIES} "${BUILD_TOOL_NAME}" PARENT_SCOPE)
+        get_property(TOOL_STAGE GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_STAGE")
+        set(${OUT_STAGE} "${TOOL_STAGE}" PARENT_SCOPE)
         return()
     endif()
     get_property(TOOL_PATH GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_PREBUILT_PATH")
     if(TOOL_PATH AND EXISTS "${TOOL_PATH}")
         set(${OUT_COMMAND} "${TOOL_PATH}" PARENT_SCOPE)
         set(${OUT_DEPENDENCIES} "${TOOL_PATH}" PARENT_SCOPE)
+        get_property(TOOL_STAGE GLOBAL PROPERTY "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_STAGE")
+        set(${OUT_STAGE} "${TOOL_STAGE}" PARENT_SCOPE)
         return()
     endif()
     message(FATAL_ERROR
@@ -118,7 +122,7 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
 endfunction()
 
 function(telos_generate_reflection_sources)
-    telos_get_build_tool(HeaderTool ReflectionToolCommand ReflectionToolDependencies)
+    telos_get_build_tool(HeaderTool ReflectionToolCommand ReflectionToolDependencies ReflectionBuildStage)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
     set(PrebuildCommands "")
@@ -267,7 +271,7 @@ function(telos_generate_reflection_sources)
         set_target_properties("${ModuleTarget}_Reflection" PROPERTIES
             FOLDER "${ModuleFolder}"
             EXCLUDE_FROM_ALL TRUE)
-        telos_register_build_stage_target(PRE_BUILD "${ModuleTarget}_Reflection")
+        telos_register_build_stage_target("${ReflectionBuildStage}" "${ModuleTarget}_Reflection")
     endforeach()
 
     # Preserve an explicit workspace entry point for CI and developers.
