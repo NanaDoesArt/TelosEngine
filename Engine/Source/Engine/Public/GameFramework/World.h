@@ -3,9 +3,10 @@
 #include "EngineAPI.h"
 #include "Object/Object.h"
 #include "GameFramework/WorldObject.h"
+#include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
-class RCamera;
+class RCamera;\nclass FScene;
 
 // A runtime world owns its gameplay objects through the RObject outer hierarchy.
 // Configuration metadata describes the source of world defaults; individual world
@@ -22,8 +23,8 @@ public:
     bool HasBegunPlay() const { return bHasBegunPlay; }
 
     // Returns the first active camera directly owned by this world.
-    RCamera* GetActiveCamera() const;
+    RCamera* GetActiveCamera() const;\n    FScene& GetScene() const;
 
 private:
-    bool bHasBegunPlay = false;
+    TUniquePtr<FScene> Scene;\n    bool bHasBegunPlay = false;
 };
