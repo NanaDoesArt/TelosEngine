@@ -3,28 +3,37 @@
 #include "SceneAPI.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
+#include <rtm/matrix4x4f.h>
 
 // Immutable-at-submission description of one view into a scene.
-//
-// Camera transforms and projection matrices will be added with the engine's camera
-// and math systems. Keeping viewport and projection settings here avoids making
-// Surface or RHI understand scene-camera concepts.
+// Matrices use the engine's canonical convention: left-handed, +X forward,
+// +Y right, +Z up, row-vector transforms, and a 0..1 clip-space depth range.
 struct Scene_API FSceneView
 {
     FIntRect ViewRect;
     FLinearColor BackgroundColor{ 0.07f, 0.09f, 0.12f, 1.0f };
 
-    // Perspective projection parameters, in degrees and render-target units.
-    float FieldOfView = 90.0f;
-    float NearClipPlane = 0.1f;
-    float FarClipPlane = 10000.0f;
+    rtm::matrix4x4f ViewMatrix{
+        rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f),
+        rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f),
+        rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f),
+        rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f)
+    };
+    rtm::matrix4x4f ProjectionMatrix{
+        rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f),
+        rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f),
+        rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f),
+        rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f)
+    };
+    rtm::matrix4x4f ViewProjectionMatrix{
+        rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f),
+        rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f),
+        rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f),
+        rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f)
+    };
 
     bool IsValid() const
     {
-        return !ViewRect.IsEmpty()
-            && FieldOfView > 0.0f
-            && FieldOfView < 180.0f
-            && NearClipPlane > 0.0f
-            && FarClipPlane > NearClipPlane;
+        return !ViewRect.IsEmpty();
     }
 };
