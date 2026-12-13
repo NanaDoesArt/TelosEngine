@@ -117,3 +117,122 @@ struct FRHITextureDesc
             || Usage == ERHITextureUsage::DepthStencil;
     }
 };
+
+
+// GPU buffer descriptions. Vertex layout is explicit and backend-neutral; the
+// backend translates each element into its native vertex declaration.
+enum class ERHIBufferUsage : uint8_t
+{
+    Static,
+    Dynamic
+};
+
+enum class ERHIVertexElement : uint8_t
+{
+    Position,
+    Normal,
+    Tangent,
+    Bitangent,
+    TexCoord0,
+    TexCoord1,
+    Color0,
+    BlendIndices,
+    BlendWeights
+};
+
+enum class ERHIVertexFormat : uint8_t
+{
+    Float1,
+    Float2,
+    Float3,
+    Float4,
+    UInt8x4,
+    UNorm8x4,
+    Int16x2,
+    Int16x4,
+    SNorm16x2,
+    SNorm16x4
+};
+
+struct FRHIVertexAttribute
+{
+    ERHIVertexElement Element = ERHIVertexElement::Position;
+    ERHIVertexFormat Format = ERHIVertexFormat::Float3;
+    uint16_t Offset = 0;
+};
+
+struct FRHIVertexLayout
+{
+    static constexpr uint8_t MaxAttributes = 8;
+
+    FRHIVertexAttribute Attributes[MaxAttributes]{};
+    uint8_t AttributeCount = 0;
+    uint16_t Stride = 0;
+
+    bool IsValid() const
+    {
+        return Stride > 0 && AttributeCount > 0 && AttributeCount <= MaxAttributes;
+    }
+};
+
+struct FRHIBufferDesc
+{
+    uint32_t Size = 0;
+    ERHIBufferUsage Usage = ERHIBufferUsage::Static;
+    const char* DebugName = nullptr;
+};
+
+struct FRHIVertexBufferDesc : FRHIBufferDesc
+{
+    FRHIVertexLayout Layout;
+};
+
+struct FRHIIndexBufferDesc : FRHIBufferDesc
+{
+    bool b32BitIndices = false;
+};
+
+struct FRHIShaderProgramDesc
+{
+    // Compiled backend shader binaries. The bytecode format is selected by the
+    // active RHI backend; source compilation belongs to the asset/shader pipeline.
+    const void* VertexShaderData = nullptr;
+    uint32_t VertexShaderSize = 0;
+    const void* FragmentShaderData = nullptr;
+    uint32_t FragmentShaderSize = 0;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return VertexShaderData && VertexShaderSize > 0
+            && FragmentShaderData && FragmentShaderSize > 0;
+    }
+};
+
+enum class ERHICullMode : uint8_t
+{
+    None,
+    Clockwise,
+    CounterClockwise
+};
+
+enum class ERHIDepthCompare : uint8_t
+{
+    Always,
+    Less,
+    LessEqual,
+    Equal,
+    GreaterEqual,
+    Greater,
+    NotEqual,
+    Never
+};
+
+struct FRHIPipelineState
+{
+    ERHICullMode CullMode = ERHICullMode::CounterClockwise;
+    ERHIDepthCompare DepthCompare = ERHIDepthCompare::LessEqual;
+    bool bDepthTest = true;
+    bool bDepthWrite = true;
+    bool bBlendEnabled = false;
+};
