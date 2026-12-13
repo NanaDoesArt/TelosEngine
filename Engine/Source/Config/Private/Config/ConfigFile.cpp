@@ -5,6 +5,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <filesystem>
 #include <string>
 #include <utility>
 
@@ -210,4 +211,89 @@ FString FConfigFile::GetValue(const char* Section, const char* Key, const FStrin
 
     const FString* Found = Entries.Find(MakeKey(Section, Key));
     return Found ? *Found : Default;
+}
+
+
+void FConfigFile::SetValue(const char* Section, const char* Key, const FString& Value)
+{
+    if (!Key || !*Key)
+        return;
+    Entries[MakeKey(Section, Key)] = Value;
+}
+
+void FConfigFile::MergeFrom(const FConfigFile& HigherPriority)
+{
+    for (auto It = HigherPriority.Entries.begin(); It != HigherPriority.Entries.end(); ++It)
+        Entries[It->first] = It->second;
+}
+
+bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
+{
+    if (OutError)
+        OutError->Empty();
+    if (Path.IsEmpty())
+    {
+        if (OutError)
+            *OutError = FString("Config save path is empty.");
+        return false;
+    }
+
+    const std::filesystem::path FilePath(Path.CStr());
+    std::error_code Error;
+    if (!FilePath.parent_path().empty())
+        std::filesystem::create_directories(FilePath.parent_path(), Error);
+    if (Error)
+    {
+        if (OutError)
+            *OutError = FString((std::string("Could not create config directory: ") + Error.message()).c_str());
+        return false;
+    }
+
+    std::ofstream Output(Path.CStr(), std::ios::binary | std::ios::trunc);
+    if (!Output)
+    {
+        if (OutError)
+            *OutError = FString((std::string("Could not write config file: ") + Path.CStr()).c_str());
+        return false;
+    }
+
+    // Keys are stored as normalized "section<US>key" pairs. Emit sections in
+    // deterministic map order so saved files remain stable across runs.
+    std::string CurrentSection;
+    bool bHasSection = false;
+    for (auto It = Entries.begin(); It != Entries.end(); ++It)
+    {
+        const std::string Combined(It->first.CStr(), static_cast<std::size_t>(It->first.Len()));
+        const std::size_t Separator = Combined.find('\x1f');
+        const std::string Section = Separator == std::string::npos ? std::string() : Combined.substr(0, Separator);
+        const std::string Key = Separator == std::string::npos ? Combined : Combined.substr(Separator + 1);
+        if (!bHasSection || Section != CurrentSection)
+        {
+            if (bHasSection)
+                Output << '\n';
+            if (!Section.empty())
+                Output << '[' << Section << "]\n";
+            CurrentSection = Section;
+            bHasSection = true;
+        }
+
+        const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
+        Output << Key << '=';
+        if (Value.find_first_of("\r\n") != std::string::npos)
+        {
+            if (OutError)
+                *OutError = FString("Config values containing line breaks cannot be serialized.");
+            return false;
+        }
+        Output << Value << '\n';
+    }
+
+    Output.flush();
+    if (!Output)
+    {
+        if (OutError)
+            *OutError = FString((std::string("Failed while writing config file: ") + Path.CStr()).c_str());
+        return false;
+    }
+    return true;
 }

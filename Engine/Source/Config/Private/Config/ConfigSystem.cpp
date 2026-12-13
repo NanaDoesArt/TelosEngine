@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <cstdlib>
@@ -204,7 +205,14 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         }
 
         const FString Directory = FPaths::GetDirectoryName(AbsolutePath);
-        return LoadFromDirectory(Directory, AbsolutePath, OutError);
+        const bool bLoadedExplicit = LoadFromDirectory(Directory, AbsolutePath, OutError);
+        if (bLoadedExplicit)
+        {
+            const std::filesystem::path UserDirectory =
+                std::filesystem::path(Directory.CStr()).parent_path() / "Saved" / "Config";
+            UserConfigDirectory = FString(UserDirectory.string().c_str());
+        }
+        return bLoadedExplicit;
     }
 
     const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
@@ -214,25 +222,86 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         return false;
     }
 
-    const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
-    const FString ConfigDirectory = FPaths::Combine(ExecutableDirectory, FString("Config"));
-
     std::error_code Error;
-    const bool bHasConfigDirectory =
-        std::filesystem::is_directory(std::filesystem::path(ConfigDirectory.CStr()), Error);
-    if (Error)
+    std::filesystem::path ProjectDirectory;
+    std::string ProjectArgument = FindArgument("--ProjectDir=");
+    if (ProjectArgument.empty())
+        ProjectArgument = FindArgument("-ProjectDir=");
+    if (!ProjectArgument.empty())
+        ProjectDirectory = std::filesystem::path(ProjectArgument);
+    else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
+        ProjectDirectory = std::filesystem::path(Environment);
+    else
+        ProjectDirectory = std::filesystem::current_path(Error);
+    if (Error || ProjectDirectory.empty())
     {
-        SetError(OutError, std::format(
-            "Could not inspect packaged config directory '{}'.", ConfigDirectory.CStr()));
+        SetError(OutError, "Could not determine the project directory for configuration discovery.");
         return false;
     }
 
-    // Packaged config is optional. Running without a Config/ directory simply keeps
-    // built-in defaults; the service still owns this policy and callers stay simple.
-    if (!bHasConfigDirectory)
-        return true;
+    // The repository layout uses Game/ as its sample project root. A real project
+    // launched from its own root simply uses that directory directly.
+    if (std::filesystem::is_directory(ProjectDirectory / "Game" / "Config", Error) && !Error)
+        ProjectDirectory /= "Game";
+    Error.clear();
 
-    return LoadFromDirectory(ConfigDirectory, FString(), OutError);
+    std::filesystem::path EngineDirectory = ProjectDirectory / "Engine";
+    if (!std::filesystem::is_directory(EngineDirectory / "Config", Error) || Error)
+        EngineDirectory = ProjectDirectory.parent_path() / "Engine";
+    Error.clear();
+
+#if defined(_WIN32)
+    const char* PlatformName = "Windows";
+#elif defined(__APPLE__)
+    const char* PlatformName = "Mac";
+#elif defined(__ANDROID__)
+    const char* PlatformName = "Android";
+#else
+    const char* PlatformName = "Linux";
+#endif
+
+    const std::filesystem::path EngineConfig = EngineDirectory / "Config";
+    const std::filesystem::path ProjectConfig = ProjectDirectory / "Config";
+    const std::filesystem::path UserConfig = ProjectDirectory / "Saved" / "Config";
+    const std::filesystem::path EnginePlatformConfig = EngineConfig / PlatformName;
+    const std::filesystem::path ProjectPlatformConfig = ProjectConfig / PlatformName;
+
+    const FString Layers[] = {
+        FString(EngineConfig.string().c_str()),
+        FString(ProjectConfig.string().c_str()),
+        FString(EnginePlatformConfig.string().c_str()),
+        FString(ProjectPlatformConfig.string().c_str()),
+        FString(UserConfig.string().c_str())
+    };
+    // If no source directories exist, keep built-in defaults. Packaged Config/
+    // next to the executable remains a compatibility fallback for deployed builds.
+    bool bFoundLayer = false;
+    for (const FString& Layer : Layers)
+        if (std::filesystem::is_directory(std::filesystem::path(Layer.CStr()), Error) && !Error)
+            bFoundLayer = true;
+    if (!bFoundLayer)
+    {
+        const FString PackagedConfig = FPaths::Combine(
+            FPaths::GetDirectoryName(ExecutablePath), FString("Config"));
+        if (std::filesystem::is_directory(std::filesystem::path(PackagedConfig.CStr()), Error) && !Error)
+        {
+            const bool bLoadedPackaged = LoadFromDirectory(PackagedConfig, FString(), OutError);
+            if (bLoadedPackaged)
+            {
+                const std::filesystem::path PackagedUserConfig =
+                    std::filesystem::path(FPaths::GetDirectoryName(ExecutablePath).CStr()) / "Saved" / "Config";
+                UserConfigDirectory = FString(PackagedUserConfig.string().c_str());
+            }
+            return bLoadedPackaged;
+        }
+        return true;
+    }
+
+    const bool bLoadedLayers =
+        LoadFromLayeredDirectories(Layers, sizeof(Layers) / sizeof(Layers[0]), OutError);
+    if (bLoadedLayers)
+        UserConfigDirectory = FString(UserConfig.string().c_str());
+    return bLoadedLayers;
 }
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
@@ -269,14 +338,20 @@ bool FConfigSystem::LoadCategoryFromFile(
     if (!FConfigFile::LoadFromFile(Path, Loaded, OutError))
         return false;
 
+    FConfigFile* Existing = CategoryFiles.Find(Key);
+    if (Existing)
+        Existing->MergeFrom(Loaded);
+    else
+        CategoryFiles.Add(Key, std::move(Loaded));
+
     if (Key == "engine")
     {
-        File = Loaded;
+        const FConfigFile* Merged = CategoryFiles.Find(Key);
+        if (Merged)
+            File = *Merged;
         LoadedPath = Path;
-        bLoaded = true;
     }
 
-    CategoryFiles.Add(Key, std::move(Loaded));
     bLoaded = true;
     return true;
 }
@@ -365,11 +440,149 @@ bool FConfigSystem::LoadFromDirectory(
     return true;
 }
 
+bool FConfigSystem::SaveCategoryToFile(
+    const FString& Category, const FString& Path, FString* OutError) const
+{
+    if (OutError)
+        OutError->Empty();
+
+    const FConfigFile* Source = FindCategoryFile(Category);
+    if (!Source)
+    {
+        SetError(OutError, std::format("Config category '{}' has not been loaded.", Category.CStr()));
+        return false;
+    }
+    return Source->SaveToFile(Path, OutError);
+}
+
+bool FConfigSystem::SaveCategory(const FString& Category, FString* OutError) const
+{
+    if (UserConfigDirectory.IsEmpty())
+    {
+        SetError(OutError, "User config directory has not been initialized.");
+        return false;
+    }
+
+    const FString FileName = FString((std::string(Category.CStr()) + ".ini").c_str());
+    const FString Path = FPaths::Combine(UserConfigDirectory, FileName);
+    return SaveCategoryToFile(Category, Path, OutError);
+}
+
+void FConfigSystem::SetString(
+    const char* Category, const char* Section, const char* Key, const FString& Value)
+{
+    const FString Normalized = NormalizeCategory(FString(Category ? Category : ""));
+    if (Normalized.IsEmpty() || !Key || !*Key)
+        return;
+
+    FConfigFile* Source = CategoryFiles.Find(Normalized);
+    if (!Source)
+    {
+        CategoryFiles.Add(Normalized, FConfigFile{});
+        Source = CategoryFiles.Find(Normalized);
+    }
+    if (!Source)
+        return;
+
+    Source->SetValue(Section, Key, Value);
+    if (Normalized == "engine")
+        File = *Source;
+    bLoaded = true;
+}
+
+bool FConfigSystem::LoadFromLayeredDirectories(
+    const FString* Directories, std::size_t DirectoryCount, FString* OutError)
+{
+    Reset();
+    if (OutError)
+        OutError->Empty();
+    if (DirectoryCount > 0 && !Directories)
+    {
+        SetError(OutError, "Config directory list is null.");
+        return false;
+    }
+
+    for (std::size_t DirectoryIndex = 0; DirectoryIndex < DirectoryCount; ++DirectoryIndex)
+    {
+        if (Directories[DirectoryIndex].IsEmpty())
+            continue;
+
+        const std::filesystem::path DirectoryPath(Directories[DirectoryIndex].CStr());
+        std::error_code Error;
+        if (!std::filesystem::exists(DirectoryPath, Error) && !Error)
+            continue;
+        if (Error || !std::filesystem::is_directory(DirectoryPath, Error) || Error)
+        {
+            SetError(OutError, std::format(
+                "Config layer is not a readable directory: '{}'.",
+                Directories[DirectoryIndex].CStr()));
+            Reset();
+            return false;
+        }
+
+        std::vector<std::filesystem::path> Files;
+        std::filesystem::directory_iterator Iterator(DirectoryPath, Error);
+        const std::filesystem::directory_iterator End;
+        for (; !Error && Iterator != End; Iterator.increment(Error))
+        {
+            if (Iterator->is_regular_file(Error) && !Error)
+            {
+                std::string Extension = Iterator->path().extension().string();
+                for (char& Character : Extension)
+                    if (Character >= 'A' && Character <= 'Z')
+                        Character = static_cast<char>(Character - 'A' + 'a');
+                if (Extension == ".ini")
+                    Files.push_back(Iterator->path());
+            }
+            if (Error)
+                break;
+        }
+        if (Error)
+        {
+            SetError(OutError, std::format(
+                "Could not enumerate config layer '{}'.", Directories[DirectoryIndex].CStr()));
+            Reset();
+            return false;
+        }
+
+        std::sort(Files.begin(), Files.end());
+        for (const std::filesystem::path& FilePath : Files)
+        {
+            std::string Name = FilePath.stem().string();
+            // BaseEngine.ini, DefaultEngine.ini, WindowsEngine.ini and
+            // LinuxEngine.ini all contribute to the Engine category.
+            const char* Prefixes[] = { "Base", "Default", "Windows", "Linux", "Mac", "Android" };
+            for (const char* Prefix : Prefixes)
+            {
+                const std::size_t PrefixLength = std::strlen(Prefix);
+                if (Name.size() > PrefixLength &&
+                    Name.compare(0, PrefixLength, Prefix) == 0)
+                {
+                    Name.erase(0, PrefixLength);
+                    break;
+                }
+            }
+
+            if (Name.empty())
+                continue;
+            if (!LoadCategoryFromFile(
+                FString(Name.c_str()), FString(FilePath.string().c_str()), OutError))
+            {
+                Reset();
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 void FConfigSystem::Reset()
 {
     File = FConfigFile{};
     CategoryFiles.Empty();
     LoadedPath.Empty();
+    UserConfigDirectory.Empty();
     bLoaded = false;
 }
 
