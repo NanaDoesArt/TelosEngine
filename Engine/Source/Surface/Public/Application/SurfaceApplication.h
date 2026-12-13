@@ -22,7 +22,9 @@ public:
     FSurfaceApplication(FSurfaceApplication&&) = delete;
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-    void Initialize();
+    // The engine supplies its RHI device. Surface borrows it for window targets and
+    // composition; the device must outlive this application.
+    void Initialize(IRHIDevice* InDevice);
     void Shutdown();
 
     // Pumps platform events, updates render-target sizes, routes input, and draws one
