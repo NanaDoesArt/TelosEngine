@@ -61,7 +61,16 @@ public:
 
     void Begin(FRenderTargetResource& Target, const FIntRect& Viewport);
     void SetClearColor(const FLinearColor& Color);
-    void Clear();\n    void SetPipelineState(const FRHIPipelineState& State);\n    void BindProgram(FShaderProgram& Program);\n    void BindVertexBuffer(FVertexBuffer& Buffer);\n    void BindIndexBuffer(FIndexBuffer& Buffer);\n    void BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);\n    void SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);\n    void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);\n    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);\n    void End();
+    void Clear();
+    void SetPipelineState(const FRHIPipelineState& State);
+    void BindProgram(FShaderProgram& Program);
+    void BindVertexBuffer(FVertexBuffer& Buffer);
+    void BindIndexBuffer(FIndexBuffer& Buffer);
+    void BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
+    void SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
+    void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
+    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
+    void End();
 
 private:
     friend class FRenderTargetResource;
