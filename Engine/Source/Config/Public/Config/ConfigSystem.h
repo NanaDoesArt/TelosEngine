@@ -78,7 +78,15 @@ public:
         const FString& Directory,
         const FString& PrimaryConfigPath = FString(),
         FString* OutError = nullptr);
+    // Directories are applied from lowest to highest priority. Files sharing a
+    // category are merged, with later directories overriding earlier values.
+    bool LoadFromLayeredDirectories(
+        const FString* Directories, std::size_t DirectoryCount, FString* OutError = nullptr);
     bool LoadCategoryFromFile(const FString& Category, const FString& Path, FString* OutError = nullptr);
+    bool SaveCategoryToFile(const FString& Category, const FString& Path, FString* OutError = nullptr) const;
+    bool SaveCategory(const FString& Category, FString* OutError = nullptr) const;
+    const FString& GetUserConfigDirectory() const { return UserConfigDirectory; }
+    void SetString(const char* Category, const char* Section, const char* Key, const FString& Value);
     void Reset();
 
     // RCLASS(Config=Game) selects Config/Game.ini; each declaring type's canonical
@@ -159,5 +167,6 @@ private:
     FConfigFile File;
     TMap<FString, FConfigFile> CategoryFiles;
     FString LoadedPath;
+    FString UserConfigDirectory;
     bool bLoaded = false;
 };
