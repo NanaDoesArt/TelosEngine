@@ -1,8 +1,17 @@
-﻿#include "Engine/Engine.h"
+#include "Engine/Engine.h"
 #include "GameFramework/WorldObject.h"
 
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
+#include "Core.h"
+#include "RHI/RHIDevice.h"
+
+namespace
+{
+    // The engine runtime owns the graphics device. Surface borrows it for window
+    // targets and composition, and must be destroyed before the device is shut down.
+    TUniquePtr<IRHIDevice> GEngineRenderDevice;
+}
 
 void REngine::Serialize(FArchive& Ar)
 {
@@ -12,7 +21,28 @@ void REngine::Serialize(FArchive& Ar)
 void REngine::Init()
 {
     FSurfaceApplication::Create();
-    FSurfaceApplication::Get().Initialize();
+
+    GEngineRenderDevice = CreateRHIDevice();
+    if (GEngineRenderDevice.IsValid())
+    {
+        FRHIDeviceDesc DeviceDesc;
+#if !defined(NDEBUG)
+        DeviceDesc.bEnableDebug = true;
+#endif
+        DeviceDesc.bVSync = true;
+
+        if (!GEngineRenderDevice->Initialize(DeviceDesc))
+        {
+            TELOS_LOG(LogCore, Error, "[Engine] Failed to initialize the RHI device.");
+            GEngineRenderDevice.Reset();
+        }
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] No RHI backend is available.");
+    }
+
+    FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get());
 }
 
 void REngine::Start()
@@ -21,7 +51,15 @@ void REngine::Start()
 
 void REngine::Shutdown()
 {
+    // Surface destroys every window target and pass while the device is still alive.
     FSurfaceApplication::Destroy();
+
+    if (GEngineRenderDevice.IsValid())
+    {
+        GEngineRenderDevice->WaitIdle();
+        GEngineRenderDevice->Shutdown();
+        GEngineRenderDevice.Reset();
+    }
 }
 
 void REngine::Tick(const FFrameTime& FrameTime)
