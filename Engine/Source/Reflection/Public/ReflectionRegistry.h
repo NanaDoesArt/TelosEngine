@@ -102,9 +102,9 @@ class Reflection_API FReflectionRegistry
 public:
     static FReflectionRegistry& Get();
 
-    // A loaded module contributes one or more virtual package identities before
-    // reflected classes are registered. Package identity is independent of the
-    // module's loader/lifetime name.
+    // A loaded module contributes its default virtual package before reflected
+    // classes are registered. Package identity is independent of the module's
+    // loader/lifetime name; class-specific package contributions can be added later.
     bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
     bool UnregisterModulePackages(const FString& ModuleName);
     FString GetModulePackagePath(const FString& ModuleName) const;
