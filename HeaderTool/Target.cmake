@@ -1,4 +1,6 @@
-# Host-side build tool project. Its executable target and distribution name
-# are derived from this project folder: HeaderTool.
+# This project contributes an engine-internal executable that participates
+# in the workspace pre-build stage. Normal engine configurations consume the
+# checked-in platform distribution from BuildTools/ instead of configuring it.
+set(PROJECT_KIND "BUILD_TOOL")
+set(BUILD_STAGE "PRE_BUILD")
 set(DEVELOPER_ONLY ON)
-set(PROJECT_KIND "HOST_TOOL")
