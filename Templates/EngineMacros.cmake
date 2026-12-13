@@ -419,7 +419,7 @@ function(telos_orchestrate_workspace)
             if(NOT TELOS_ENGINE_DEVELOPER)
                 set(TOOL_DISTRIBUTION "")
                 foreach(CANDIDATE
-                        "${BUILD_TOOLS_DIR}/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}"
+                        "${BUILD_TOOLS_DIR}/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}"
                         "${BUILD_TOOLS_DIR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}")
                     if(EXISTS "${CANDIDATE}")
                         set(TOOL_DISTRIBUTION "${CANDIDATE}")
@@ -428,8 +428,8 @@ function(telos_orchestrate_workspace)
                 endforeach()
                 if(NOT TOOL_DISTRIBUTION)
                     message(FATAL_ERROR
-                        "[Telos] Required build tool '${ITEM}' is missing for ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}. "
-                        "Expected ${BUILD_TOOLS_DIR}/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}. "
+                        "[Telos] Required build tool '${ITEM}' is missing for ${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}. "
+                        "Expected ${BUILD_TOOLS_DIR}/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}. "
                         "This is an incomplete engine distribution; normal users must not need LLVM/Clang development files.")
                 endif()
                 set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PREBUILT_PATH" "${TOOL_DISTRIBUTION}")
