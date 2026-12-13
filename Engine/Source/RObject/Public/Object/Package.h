@@ -1,25 +1,29 @@
 #pragma once
-#include "Object.h"
 
+#include "Object/Object.h"
+
+// A package is an object-hierarchy root for a stable virtual namespace. It is
+// deliberately independent of the module that contributed its contents: module
+// identity remains lifetime metadata on FTypeInfo, while PackagePath is the
+// engine-facing namespace used to identify reflected types and contained objects.
 class RObject_API RPackage : public RObject
 {
 public:
-    DECLARE_CASTED_CLASS_INTRINSIC_NO_CTOR(RPackage, RObject, CLASS_Transient, "/Script/CoreUObject", CASTCLASS_RPackage)
+    using Super = RObject;
+    using ThisClass = RPackage;
+
+    RPackage() = default;
+
+    static const char* StaticClassName() { return "RPackage"; }
+    const char* GetClassName() const override { return StaticClassName(); }
+    void* GetReflectionAddress() override { return static_cast<void*>(this); }
+
+    const FString& GetPackagePath() const { return PackagePath; }
 
 private:
-    uint32 PackageFlagsPrivate;          // PKG_CompiledIn, PKG_Dirty, PKG_Cooked, etc.
-    FName FileName;                      // Disk filename if loaded from/saved to disk
-    FLinkerLoad* LinkerLoad;             // Active loader while deserializing from disk
-    TUniquePtr<FPackageId> PackageId;    // Zen / IoStore package identifier
-    FCustomVersionContainer CustomVersions;
-    bool bDirty;                         // Modified in editor since last save
-    // ... timestamp, world tile info, localization ID ...
+    friend class FObjectRegistry;
 
-    public:
-    RPackage(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
-    void SetPackageFlags(uint32 NewFlags);
-    void ClearPackageFlags(uint32 NewFlags);
-    bool HasAnyPackageFlags(uint32 FlagsToCheck) const;
-    bool IsDirty() const { return bDirty; }
-    // ...
+    void SetPackagePath(const FString& InPackagePath) { PackagePath = InPackagePath; }
+
+    FString PackagePath;
 };
