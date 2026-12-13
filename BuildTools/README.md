@@ -8,7 +8,7 @@ LLVM/Clang.
 
 ## Reflection Header Tool
 
-Each supported host platform has one flat platform directory:
+Each supported target platform has one platform directory:
 
 ```
 BuildTools/
@@ -24,7 +24,7 @@ BuildTools/
 
 The platform directory is selected from CMake's system name and processor.
 The Release executable and all files needed to run it are committed here. The
-engine invokes these executables only as build-time build-time processes; they are
+engine invokes these executables only as build-time processes; they are
 not runtime engine modules or application-loop participants.
 When HeaderTool source or packaging changes in a same-repository pull request,
 CI builds and tests both platform distributions, commits the resulting files
@@ -56,7 +56,10 @@ The option is OFF by default. When enabled, developer-only build-tool projects
 are configured through the same project and module discovery path as runtime
 projects. Their executable targets are visible in the IDE and their source
 build outputs are placed in `BuildTools/<platform>/`. Runtime projects remain
-part of the same workspace configuration.
+part of the same workspace configuration. A build tool's `BUILD_STAGE` assigns
+when its registered operations participate in the build; tools in the same
+stage are sequenced deterministically, while operations belonging to one tool
+can retain their own incremental parallelism.
 
 For a one-command configuration switch, the repository also provides
 `*-developer-*` CMake presets. For example, on Linux/macOS:
@@ -89,7 +92,8 @@ matching Clang executable, and its resource headers.
   `TELOS_LLVM_ROOT` to its installation prefix.
 
 The generic project template places each build-tool executable in the
-corresponding platform directory. Tool-specific packaging steps place any
+corresponding platform directory. Multi-configuration Debug builds use a
+`DEBUG/` subdirectory; the Release distribution remains at the platform root. Tool-specific packaging steps place any
 additional runtime files beside it. Validate and commit those outputs when
 building manually. The pull-request CI workflow updates the distributions
 automatically for source-built changes.
