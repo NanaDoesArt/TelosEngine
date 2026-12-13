@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderCoreAPI.h"
+#include "RHI/Types.h"
 #include "HAL/NativeWindowHandle.h"
 #include "HAL/PixelFormat.h"
 #include "Math/Color.h"
