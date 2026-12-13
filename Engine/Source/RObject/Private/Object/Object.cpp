@@ -1087,6 +1087,23 @@ void FObjectRegistry::EnsureBootstrapClasses()
         );
         return;
     }
+
+    // The intrinsic package is the namespace root for the object runtime's own
+    // built-in types. It is process-resident and is not tied to the RObject
+    // module's unloadable contribution table.
+    FClassInfo* PackageClass = Classes.Find(RPackage::StaticClassName());
+    RPackage* IntrinsicPackage = PackageClass
+        ? static_cast<RPackage*>(ConstructInternal(PackageClass, nullptr))
+        : nullptr;
+    if (!IntrinsicPackage)
+    {
+        TELOS_LOG(LogCore, Fatal,
+            "[ObjectRegistry] Failed to create the intrinsic RObject package.");
+        return;
+    }
+
+    IntrinsicPackage->SetPackagePath(FString("/Engine/RObject"));
+    ModulePackages.Add(FString(BootstrapModuleName), IntrinsicPackage);
 }
 
 void FObjectRegistry::Shutdown()
@@ -1122,6 +1139,18 @@ void FObjectRegistry::Shutdown()
                 "[ObjectRegistry] Could not release the package for resident module '{}'.",
                 ModuleName.CStr()
             );
+        }
+    }
+
+    // The bootstrap package is process-resident rather than a loaded module's
+    // package. Destroy it after all module-owned package roots have been released.
+    if (RPackage** BootstrapPackage = ModulePackages.Find(FString(BootstrapModuleName)))
+    {
+        RPackage* Package = *BootstrapPackage;
+        ModulePackages.Remove(FString(BootstrapModuleName));
+        if (Package)
+        {
+            DestroyObject(Package);
         }
     }
 
@@ -1236,7 +1265,20 @@ RPackage* FObjectRegistry::GetModulePackage(const FString& ModuleName) const
 {
     CheckGameThread("GetModulePackage");
     RPackage* const* Package = ModulePackages.Find(ModuleName);
-    return Package ? *Package : nullptr;
+    if (Package)
+    {
+        return *Package;
+    }
+
+    // The object runtime itself uses the intrinsic RObject package. Its
+    // implementation module has no separate package contribution.
+    if (ModuleName == TELOS_CURRENT_MODULE_NAME)
+    {
+        Package = ModulePackages.Find(FString(BootstrapModuleName));
+        return Package ? *Package : nullptr;
+    }
+
+    return nullptr;
 }
 
 bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
@@ -1481,4 +1523,3 @@ void RObject::DestroyChildren()
     }
 }
 
-REGISTER_MODULE_PACKAGE("/Engine/RObject")
