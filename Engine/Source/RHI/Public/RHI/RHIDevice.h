@@ -22,6 +22,7 @@ public:
 
     virtual const FRHITextureDesc& GetDesc() const = 0;
     virtual bool IsValid() const = 0;
+    virtual bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height, const void* Data, uint32_t DataSize) = 0;
 
 protected:
     IRHITexture() = default;
