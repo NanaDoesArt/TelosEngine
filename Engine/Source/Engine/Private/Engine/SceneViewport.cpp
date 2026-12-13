@@ -6,6 +6,7 @@
 #include "GameFramework/World.h"
 
 #include <cmath>
+#include <rtm/quatf.h>
 #include "RenderCore/RenderTargetResource.h"
 #include "Scene/SceneRenderer.h"
 #include "Scene/SceneViewFamily.h"
