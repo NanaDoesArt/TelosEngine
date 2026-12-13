@@ -49,7 +49,7 @@ namespace
                     return false;
                 }
                 Discovery.Objects.push_back(Object);
-                ObjectVisitation::VisitEngineReferences(
+                ObjectVisitation::VisitEngineReferencesWithContext(
                     *Class->GetTypeInfo(), Object->GetReflectionAddress(),
                     &CollectGraphReference, &Discovery);
             }

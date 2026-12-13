@@ -51,7 +51,7 @@ int32_t ObjectVisitation::VisitEngineReferences(
         &Context);
 }
 
-int32_t ObjectVisitation::VisitEngineReferences(
+int32_t ObjectVisitation::VisitEngineReferencesWithContext(
     const FTypeInfo& Type,
     void* Value,
     FEngineReferenceVisitorWithContext Visitor,
@@ -65,7 +65,7 @@ int32_t ObjectVisitation::VisitEngineReferences(
         &Context);
 }
 
-int32_t ObjectVisitation::VisitEngineReferences(
+int32_t ObjectVisitation::VisitEngineReferencesWithContext(
     const FTypeInfoHandle& OwnerType,
     void* Value,
     FEngineReferenceVisitorWithContext Visitor,

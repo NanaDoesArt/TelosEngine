@@ -45,13 +45,13 @@ namespace ObjectVisitation
 
     // Context-aware form for stateful/reentrant traversals. The context is forwarded
     // unchanged to every callback and is never retained after this call returns.
-    RObject_API int32_t VisitEngineReferences(
+    RObject_API int32_t VisitEngineReferencesWithContext(
         const FTypeInfo& Type,
         void* Value,
         FEngineReferenceVisitorWithContext Visitor,
         void* Context);
 
-    RObject_API int32_t VisitEngineReferences(
+    RObject_API int32_t VisitEngineReferencesWithContext(
         const FTypeInfoHandle& OwnerType,
         void* Value,
         FEngineReferenceVisitorWithContext Visitor,
