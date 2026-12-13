@@ -2,6 +2,7 @@
 # Loading Phases: PreDefault, Default, PostEngineInit
 set(LOADING_PHASE "PreDefault")
 set(MODULE_LIFETIME_POLICY "Resident")
+set(MODULE_PACKAGE_PATH "/Engine/Launch")
 
 set(PUBLIC_DEPENDENCY_MODULES
     # Modules exposed publicly via headers
