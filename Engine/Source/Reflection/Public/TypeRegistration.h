@@ -19,7 +19,11 @@
     #define RPROPERTY(...)
     #define RFUNCTION(...)
 #endif
-#define RSTRUCT()
+#if defined(__clang__)
+    #define RSTRUCT(...) __attribute__((annotate("Telos.Reflection.Struct", #__VA_ARGS__)))
+#else
+    #define RSTRUCT(...)
+#endif
 
 // The HeaderTool specializes this access shim in the owning module's generated source.
 // Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so

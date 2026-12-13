@@ -359,10 +359,11 @@ public:
         // Delegate the description to the existing generic path. No source token: the
         // declaration to re-emit is RCLASS, not RREFLECT_TYPE_WITH_KIND.
         const ETypeRegistrationResult TypeResult =
-            RegisterReflectedType<TClass>(
+            RegisterReflectedTypeWithMetadata<TClass>(
                 ModuleName,
                 ETypeKind::Class,
                 nullptr,
+                TClassReflection<TClass>::GetMetadata(),
                 // Generated member descriptors are held per module, then copied into the
                 // existing reflected type registration path when this class is registered.
                 TClassReflection<TClass>::GetProperties(),

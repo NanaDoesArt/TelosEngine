@@ -22,14 +22,14 @@ public:
 // RCLASS(FakeComment) must not be discovered.
 namespace Fixture
 {
-    RSTRUCT() struct FVector
+    RSTRUCT(Config=Game, Transient) struct FVector
     {
-        RPROPERTY()
+        RPROPERTY(Transient)
         float X = 0.0f;
         RPROPERTY()
         float Y = 0.0f;
 
-        RFUNCTION()
+        RFUNCTION(BlueprintCallable)
         float Length() const { return X + Y; }
     };
 
@@ -94,7 +94,7 @@ namespace Fixture
         };
     }
 
-    RCLASS() class FRoot : public RObject
+    RCLASS(Config=Game, Transient) class FRoot : public RObject
     {
         GENERATED()
     private:
@@ -105,10 +105,10 @@ namespace Fixture
         int GetPrivateValue() const { return PrivateValue; }
 
     public:
-        RPROPERTY()
+        RPROPERTY(Config)
         int Value = 0;
 
-        RFUNCTION()
+        RFUNCTION(CallInEditor)
         void Reset() { Value = 0; }
 
         RFUNCTION()

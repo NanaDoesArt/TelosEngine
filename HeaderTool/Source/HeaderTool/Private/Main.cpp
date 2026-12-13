@@ -9,6 +9,7 @@
 #include <clang/Lex/Lexer.h>
 #include <clang/AST/Attr.h>
 #include <clang/AST/DeclCXX.h>
+#include <clang/AST/Expr.h>
 #include <clang/AST/RecursiveASTVisitor.h>
 #include <clang/Basic/SourceManager.h>
 #include <clang/Tooling/Tooling.h>
@@ -519,11 +520,68 @@ void CollectReflectionMacroDefinitions(
 
 struct FGeneratedBodyExpansion { clang::SourceLocation Location; };
 struct FGeneratedBodyDefinition { unsigned Line = 0; std::string Declaration; };
+struct FMetadataDefinition { std::string Name, Value; };
+
+std::vector<FMetadataDefinition> ParseMetadata(
+    const clang::AnnotateAttr* Annotation,
+    const std::string& Declaration)
+{
+    std::vector<FMetadataDefinition> Result;
+    if (!Annotation || Annotation->args().empty())
+        return Result;
+
+    const auto* Literal = llvm::dyn_cast<clang::StringLiteral>(
+        Annotation->args().front()->IgnoreParenImpCasts());
+    if (!Literal)
+        throw std::runtime_error("Metadata on '" + Declaration + "' must use literal arguments.");
+
+    const std::string Text = Literal->getString().str();
+    auto Trim = [](const std::string& Value)
+    {
+        const size_t First = Value.find_first_not_of(" \\t\\r\\n");
+        if (First == std::string::npos) return std::string();
+        const size_t Last = Value.find_last_not_of(" \\t\\r\\n");
+        return Value.substr(First, Last - First + 1);
+    };
+
+    std::unordered_set<std::string> Keys;
+    size_t Start = 0;
+    while (Start <= Text.size())
+    {
+        const size_t End = Text.find(',', Start);
+        std::string Item = Trim(Text.substr(
+            Start, End == std::string::npos ? std::string::npos : End - Start));
+        if (!Item.empty())
+        {
+            const size_t Equals = Item.find('=');
+            std::string Key = Trim(Item.substr(0, Equals));
+            std::string Value = Equals == std::string::npos
+                ? std::string() : Trim(Item.substr(Equals + 1));
+            if (Key.empty() || !IsIdentifierStart(Key.front()) ||
+                !std::all_of(Key.begin() + 1, Key.end(), IsIdentifierContinue))
+                throw std::runtime_error("Invalid metadata key '" + Key + "' on '" + Declaration + "'.");
+            if (Equals != std::string::npos && Value.empty())
+                throw std::runtime_error("Metadata key '" + Key + "' on '" + Declaration + "' has no value.");
+            if (Value.size() >= 2 &&
+                ((Value.front() == '"' && Value.back() == '"') ||
+                 (Value.front() == '\\'' && Value.back() == '\\'')))
+                Value = Value.substr(1, Value.size() - 2);
+            if (!Keys.insert(Key).second)
+                throw std::runtime_error("Metadata key '" + Key + "' is repeated on '" + Declaration + "'.");
+            Result.push_back({std::move(Key), std::move(Value)});
+        }
+        if (End == std::string::npos) break;
+        Start = End + 1;
+    }
+    return Result;
+}
+
 struct FReflectedMemberDefinition
 {
     enum class EKind { Property, Function };
     EKind Kind = EKind::Property;
     std::string Owner, Name, DisplayName, Signature;
+    std::vector<FMetadataDefinition> Metadata;
     bool IsClass = false, IsOverloaded = false, UsesGeneratedAccess = false;
 };
 
@@ -542,6 +600,7 @@ struct FDiscoveredTypes
     std::vector<std::string> Interfaces;
     std::vector<FGeneratedBodyDefinition> BodyDefinitions;
     std::vector<FReflectedMemberDefinition> Members;
+    std::unordered_map<std::string, std::vector<FMetadataDefinition>> TypeMetadata;
 };
 
 struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
@@ -634,6 +693,21 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
         }
 
         const std::string RecordName = Record->getQualifiedNameAsString();
+        for (const clang::TagDecl* Redeclaration : Record->redecls())
+        {
+            const auto* CXXRedeclaration = llvm::dyn_cast<clang::CXXRecordDecl>(Redeclaration);
+            if (!CXXRedeclaration) continue;
+            for (const clang::AnnotateAttr* Annotation :
+                 CXXRedeclaration->specific_attrs<clang::AnnotateAttr>())
+            {
+                const llvm::StringRef Tag = Annotation->getAnnotation();
+                if (Tag != ClassAnnotation && Tag != "Telos.Reflection.Struct")
+                    continue;
+                const auto Metadata = ParseMetadata(Annotation, RecordName);
+                if (!Metadata.empty())
+                    HeaderTypes.TypeMetadata[RecordName] = Metadata;
+            }
+        }
         const bool IsClass = std::find(HeaderTypes.Classes.begin(), HeaderTypes.Classes.end(), RecordName) != HeaderTypes.Classes.end();
         const bool IsInterface = std::find(HeaderTypes.Interfaces.begin(), HeaderTypes.Interfaces.end(), RecordName) != HeaderTypes.Interfaces.end();
         const bool IsStruct = std::find(HeaderTypes.Structs.begin(), HeaderTypes.Structs.end(), RecordName) != HeaderTypes.Structs.end();
@@ -783,6 +857,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
         FReflectedMemberDefinition Member;
         Member.Kind = FReflectedMemberDefinition::EKind::Property;
+        Member.Metadata = ParseMetadata(Annotation, OwnerName + "::" + MemberName);
         Member.Owner = Owner->getQualifiedNameAsString();
         Member.Name = Member.DisplayName = Field->getNameAsString();
         Member.IsClass = IsClass;
@@ -858,6 +933,7 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
 
         FReflectedMemberDefinition Member;
         Member.Kind = FReflectedMemberDefinition::EKind::Function;
+        Member.Metadata = ParseMetadata(Annotation, OwnerName + "::" + Name);
         Member.Owner = Owner->getQualifiedNameAsString();
         Member.Name = Name;
         Member.DisplayName = Overloads > 1 ? Display.str() : Name;
@@ -2235,7 +2311,22 @@ void Generate(
         Generated << "#include \"" << EscapeCppString(IncludePath) << "\"\n";
     }
 
-    auto EmitMemberDescriptor = [](const FReflectedMemberDefinition& Member, bool bClass)
+    auto EmitMetadataExpression = [](const std::vector<FMetadataDefinition>& Metadata)
+    {
+        std::ostringstream Expression;
+        Expression << "MakeMetadata({";
+        for (size_t Index = 0; Index < Metadata.size(); ++Index)
+        {
+            if (Index) Expression << ", ";
+            Expression << "FMetadataEntry{FString(\"" << EscapeCppString(Metadata[Index].Name)
+                       << "\"), FString(\"" << EscapeCppString(Metadata[Index].Value)
+                       << "\")}";
+        }
+        Expression << "})";
+        return Expression.str();
+    };
+
+    auto EmitMemberDescriptor = [&](const FReflectedMemberDefinition& Member, bool bClass)
     {
         std::ostringstream Descriptor;
         const std::string& Owner = Member.Owner;
@@ -2261,7 +2352,10 @@ void Generate(
                        << EscapeCppString(Member.DisplayName) << "\", QualifiedTypeName<"
                        << Owner << ">(), \"" << Member.Name << "\")";
         }
-        return Descriptor.str();
+        const std::string Result = Descriptor.str();
+        return Member.Metadata.empty()
+            ? Result
+            : "WithMetadata(" + Result + ", " + EmitMetadataExpression(Member.Metadata) + ")";
     };
 
     std::unordered_map<const FReflectedMemberDefinition*, std::string> GeneratedAccessors;
@@ -2291,6 +2385,20 @@ void Generate(
                           << EmitMemberDescriptor(Member, Member.IsClass) << "; }\n";
             }
             Generated << "};\n";
+        }
+    }
+
+    size_t ClassMetadataIndex = 0;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        for (const std::string& ClassName : Entry.Types.Classes)
+        {
+            const auto Metadata = Entry.Types.TypeMetadata.find(ClassName);
+            if (Metadata == Entry.Types.TypeMetadata.end() || Metadata->second.empty())
+                continue;
+            Generated << "static const bool GReflectedClassMetadata_" << ClassMetadataIndex++
+                      << " = TClassReflection<" << ClassName << ">::SetMetadata("
+                      << EmitMetadataExpression(Metadata->second) << ");\\n";
         }
     }
 
@@ -2398,20 +2506,16 @@ void Generate(
                     Descriptors.push_back(EmitMemberDescriptor(Member, false));
             }
 
-            Generated << "static const auto GReflectedStructRegistration_" << StructIndex++ << " = ";
-            if (Descriptors.empty())
-            {
-                Generated << "RREFLECT_TYPE(" << StructName << ", \"" 
-                          << EscapeCppString(ModuleName) << "\");\n";
-            }
-            else
-            {
-                Generated << "RREFLECT_TYPE_WITH_MEMBERS(" << StructName << ", \""
-                          << EscapeCppString(ModuleName) << "\", ETypeKind::Struct";
-                for (const std::string& Descriptor : Descriptors)
-                    Generated << ", " << Descriptor;
-                Generated << ");\n";
-            }
+            Generated << "static const auto GReflectedStructRegistration_" << StructIndex++ << " = "
+                      << "RegisterReflectedTypeWithMetadata<" << StructName << ">(FString(\\\""
+                      << EscapeCppString(ModuleName) << "\\\"), ETypeKind::Struct, \\"" << StructName
+                      << "\\", ";
+            const auto TypeMetadata = Entry.Types.TypeMetadata.find(StructName);
+            Generated << (TypeMetadata == Entry.Types.TypeMetadata.end()
+                ? "FMetadata{}" : EmitMetadataExpression(TypeMetadata->second));
+            for (const std::string& Descriptor : Descriptors)
+                Generated << ", " << Descriptor;
+            Generated << ");\\n";
         }
     }
 

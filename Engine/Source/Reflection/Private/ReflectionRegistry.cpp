@@ -520,6 +520,20 @@ namespace
         return false;
     }
 
+    bool MetadataAgree(const FMetadata& Existing, const FMetadata& Incoming)
+    {
+        if (Existing.Num() != Incoming.Num())
+            return false;
+        for (int32_t Index = 0; Index < Existing.Num(); ++Index)
+        {
+            const FMetadataEntry& Left = Existing.Entries[Index];
+            const FMetadataEntry& Right = Incoming.Entries[Index];
+            if (Left.Name != Right.Name || Left.Value != Right.Value)
+                return false;
+        }
+        return true;
+    }
+
     // Function descriptors agree only when they describe the same signature. The invoke
     // pointer is not compared: every module instantiates its own copy of the same template.
     bool FunctionsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
@@ -561,6 +575,14 @@ namespace
                     Incoming.OwningModule.CStr(),
                     Candidate.Name.CStr()
                 );
+                return false;
+            }
+
+            if (!MetadataAgree(Registered.Metadata, Candidate.Metadata))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has different reflected metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
                 return false;
             }
 
@@ -713,6 +735,14 @@ namespace
             return false;
         }
 
+        if (!MetadataAgree(Existing.Metadata, Incoming.Metadata))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Type '{}' has different reflected metadata according to '{}' and '{}'. Rebuild every module against the same headers.",
+                Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+            return false;
+        }
+
         if (Existing.Kind != Incoming.Kind)
         {
             TELOS_LOG(
@@ -806,6 +836,14 @@ namespace
                     Incoming.OwningModule.CStr(),
                     Candidate.Name.CStr()
                 );
+                return false;
+            }
+
+            if (!MetadataAgree(Registered.Metadata, Candidate.Metadata))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' has different reflected metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
                 return false;
             }
 

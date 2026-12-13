@@ -61,3 +61,14 @@ struct FMetadata
         return Entries.Num() == 0;
     }
 };
+
+inline FMetadata MakeMetadata(std::initializer_list<FMetadataEntry> Entries)
+{
+    FMetadata Metadata;
+    for (const FMetadataEntry& Entry : Entries)
+    {
+        if (!Metadata.Add(Entry.Name.CStr(), Entry.Value.CStr()))
+            return FMetadata{};
+    }
+    return Metadata;
+}

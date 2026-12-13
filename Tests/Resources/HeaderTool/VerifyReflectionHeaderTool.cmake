@@ -96,7 +96,13 @@ endforeach()
 foreach(EXPECTED
         "RREFLECT_TYPE_WITH_MEMBERS(Fixture::FVector, \"HeaderTool_Tests\", ETypeKind::Struct"
         "MakeProperty<Fixture::FVector, &Fixture::FVector::X>"
-        "MakeFunction<Fixture::FVector, &Fixture::FVector::Length>"
+        "MakeFunction<Fixture::FVector, &Fixture::FVector::Length>",
+        "SetMetadata(MakeMetadata({FMetadataEntry{FString(\\"Config\\"), FString(\\"Game\\"))",
+        "WithMetadata(MakeProperty<Fixture::FVector, &Fixture::FVector::X>",
+        "FString(\\"Transient\\"), FString(\\"\\"))",
+        "FString(\\"BlueprintCallable\\"), FString(\\"\\"))",
+        "FString(\\"CallInEditor\\"), FString(\\"\\"))",
+        "FString(\\"Config\\"), FString(\\"\\"))"
         "RREFLECT_TYPE_WITH_MEMBERS(Fixture::Data::FPlayerData, \"HeaderTool_Tests\", ETypeKind::Struct"
         "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>"
         "RREFLECT_TYPE_WITH_MEMBERS(Fixture::FCommentStruct, \"HeaderTool_Tests\", ETypeKind::Struct"
