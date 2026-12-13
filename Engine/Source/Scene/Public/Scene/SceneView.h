@@ -5,6 +5,7 @@
 #include "Math/IntRect.h"
 #include <rtm/matrix4x4f.h>
 #include <cmath>
+#include <cstring>
 
 // Immutable-at-submission description of one view into a scene.
 // Matrices use the engine's canonical convention: left-handed, +X forward,
@@ -47,7 +48,9 @@ struct Scene_API FSceneView
         if (!Center || Radius < 0.0f)
             return false;
 
-        const float* M = reinterpret_cast<const float*>(&ViewProjectionMatrix);
+        float M[16];
+        static_assert(sizeof(ViewProjectionMatrix) == sizeof(M));
+        std::memcpy(M, &ViewProjectionMatrix, sizeof(M));
         const float Planes[6][4] = {
             { M[0] + M[3], M[4] + M[7], M[8] + M[11], M[12] + M[15] },
             { M[3] - M[0], M[7] - M[4], M[11] - M[8], M[15] - M[12] },
