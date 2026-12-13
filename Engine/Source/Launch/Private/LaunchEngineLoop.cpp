@@ -5,6 +5,7 @@
 #include "Config/ConfigSystem.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/Paths.h"
 #include "Async/ThreadPool.h"
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"

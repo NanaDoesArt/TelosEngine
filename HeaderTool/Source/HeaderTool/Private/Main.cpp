@@ -2531,15 +2531,15 @@ void Generate(
             }
 
             Generated << "static const auto GReflectedStructRegistration_" << StructIndex++ << " = "
-                      << "RegisterReflectedTypeWithMetadata<" << StructName << ">(FString(\\\""
-                      << EscapeCppString(ModuleName) << "\\\"), ETypeKind::Struct, \\"" << StructName
-                      << "\\", ";
+                      << "RegisterReflectedTypeWithMetadata<" << StructName << ">(FString(\""
+                      << EscapeCppString(ModuleName) << "\"), ETypeKind::Struct, \"" << StructName
+                      << "\", ";
             const auto TypeMetadata = Entry.Types.TypeMetadata.find(StructName);
             Generated << (TypeMetadata == Entry.Types.TypeMetadata.end()
                 ? "FMetadata{}" : EmitMetadataExpression(TypeMetadata->second));
             for (const std::string& Descriptor : Descriptors)
                 Generated << ", " << Descriptor;
-            Generated << ");\\n";
+            Generated << ");\n";
         }
     }
 
