@@ -16,8 +16,11 @@
 //     uint32_t Tag       ('TOBJ')
 //     uint32_t Version
 //     FString  ClassPath (/Script/<Module>.<Namespace>.<Type>)
-//     FString  PersistentID (stable identity of this object instance)
+//     FString  PersistentID (version 2+, stable identity of this object instance)
 //     payload            (the class's Serialize)
+//
+// Version 1 records omit PersistentID and remain readable; loading one assigns a new ID.
+// Version 2 is the current write format.
 //
 // The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
 // where a child belongs before it can create it, so LoadObject() takes the outer from the
@@ -42,6 +45,8 @@ inline constexpr uint32_t ObjectRecordVersion = 2u;
 RObject_API bool SaveObject(FArchive& Ar, RObject* Object);
 
 // Reads one record, resolves and constructs its class, and calls the virtual Serialize().
+// Reference identity encoding is installed by this Object-layer operation and scoped to
+// the call; generic Serialization only dispatches opaque reference slots to the archive.
 // OutObject is set to null on every failure. RequiredBaseClass is checked before
 // construction; RequiredExactClass, when non-null, must name the stored class exactly.
 RObject_API bool LoadObject(
