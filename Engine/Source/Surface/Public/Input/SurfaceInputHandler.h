@@ -2,6 +2,8 @@
 
 #include "SurfaceAPI.h"
 
+#include <cstdint>
+
 struct FApplicationEvent;
 class SurfaceWindow;
 
