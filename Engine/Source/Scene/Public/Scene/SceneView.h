@@ -11,6 +11,7 @@
 struct Scene_API FSceneView
 {
     FIntRect ViewRect;
+    uint32_t VisibilityMask = 0xffffffffu;
     FLinearColor BackgroundColor{ 0.07f, 0.09f, 0.12f, 1.0f };
 
     rtm::matrix4x4f ViewMatrix{
