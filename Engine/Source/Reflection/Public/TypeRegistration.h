@@ -13,13 +13,17 @@
 // Clang-only declaration annotations consumed by TelosReflectionHeaderTool.
 // They do not alter the runtime ABI and expand to nothing for the runtime compiler.
 #if defined(__clang__)
-    #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property")))
-    #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function")))
+    #define RPROPERTY(...) __attribute__((annotate("Telos.Reflection.Property", #__VA_ARGS__)))
+    #define RFUNCTION(...) __attribute__((annotate("Telos.Reflection.Function", #__VA_ARGS__)))
 #else
     #define RPROPERTY(...)
     #define RFUNCTION(...)
 #endif
-#define RSTRUCT()
+#if defined(__clang__)
+    #define RSTRUCT(...) __attribute__((annotate("Telos.Reflection.Struct", #__VA_ARGS__)))
+#else
+    #define RSTRUCT(...)
+#endif
 
 // The HeaderTool specializes this access shim in the owning module's generated source.
 // Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so
@@ -146,6 +150,18 @@ struct TClassReflection
         return true;
     }
 
+    static FMetadata& GetMetadata()
+    {
+        static FMetadata Metadata;
+        return Metadata;
+    }
+
+    static bool SetMetadata(FMetadata Metadata)
+    {
+        GetMetadata() = std::move(Metadata);
+        return true;
+    }
+
     static TArray<FFunctionInfo>& GetFunctions()
     {
         static TArray<FFunctionInfo> Functions;
@@ -264,6 +280,18 @@ struct TClassReflection
 // Turns a reflected owner type and a pointer to one of its members into a property
 // descriptor. The member pointer's declaring class may be a base of the owner; the
 // compiler computes the derived-to-base adjustment, so inherited members keep working.
+inline FPropertyInfo WithMetadata(FPropertyInfo Property, FMetadata Metadata)
+{
+    Property.Metadata = std::move(Metadata);
+    return Property;
+}
+
+inline FFunctionInfo WithMetadata(FFunctionInfo Function, FMetadata Metadata)
+{
+    Function.Metadata = std::move(Metadata);
+    return Function;
+}
+
 template <typename TOwner, auto MemberPointer>
 FPropertyInfo MakeProperty(const char* PropertyName)
 {
@@ -425,26 +453,41 @@ inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, TArray<FFu
 // An RCLASS registration passes null: the declaration the generator would have to re-emit
 // is RCLASS, not a generic type-registration macro, and inventing one is worse than refusing.
 template <typename T, typename... TMembers>
-ETypeRegistrationResult RegisterReflectedType(const FString& ModuleName, ETypeKind Kind, const char* SourceTypeName, TMembers... Members)
+ETypeRegistrationResult RegisterReflectedTypeWithMetadata(
+    const FString& ModuleName,
+    ETypeKind Kind,
+    const char* SourceTypeName,
+    FMetadata Metadata,
+    TMembers... Members)
 {
     FReflectedTypeMembers Reflected;
     (AccumulateReflectedMember(Reflected, std::move(Members)), ...);
-    
+
     FTypeInfo Info;
     Info.Name = QualifiedTypeName<T>();
     Info.SourceTypeName = SourceTypeName;
     Info.OwningModule = ModuleName;
     Info.CanonicalModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
     Info.Kind = Kind;
+    Info.Metadata = std::move(Metadata);
     ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);
     Info.Size = sizeof(T);
     Info.Alignment = alignof(T);
     if (Kind != ETypeKind::Class)
-    {
         Info.Operations = TTypeOperationsFor<T>::Make();
-    }
     Info.Properties = std::move(Reflected.Properties);
     Info.Functions = std::move(Reflected.Functions);
 
     return FReflectionRegistry::Get().RegisterType(std::move(Info));
+}
+
+template <typename T, typename... TMembers>
+ETypeRegistrationResult RegisterReflectedType(
+    const FString& ModuleName,
+    ETypeKind Kind,
+    const char* SourceTypeName,
+    TMembers... Members)
+{
+    return RegisterReflectedTypeWithMetadata<T>(
+        ModuleName, Kind, SourceTypeName, FMetadata{}, std::move(Members)...);
 }

@@ -10,10 +10,7 @@ set(PUBLIC_DEPENDENCY_MODULES
         Engine::Surface
 )
 
-set(PRIVATE_DEPENDENCY_MODULES
-    # Configuration is consumed by the default engine, not exposed through Engine's public API.
-        Engine::Config
-)
+set(PRIVATE_DEPENDENCY_MODULES)
 
 set(THIRD_PARTY_DEPENDENCIES
     # External libraries fetched in Project/Dependencies.cmake

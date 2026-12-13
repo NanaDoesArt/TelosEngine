@@ -20,7 +20,7 @@
 
 class RTestsShutdownEngine final : public REngine
 {
-    RCLASS(RTestsShutdownEngine)
+    RCLASS_LEGACY(RTestsShutdownEngine)
 public:
     void Init() override
     {
@@ -47,7 +47,7 @@ namespace
 
     class FTestLeafEntity : public RObject
     {
-        RCLASS(FTestLeafEntity)
+        RCLASS_LEGACY(FTestLeafEntity)
     public:
         FTestLeafEntity() = default;
 
@@ -62,7 +62,7 @@ namespace
     // the construction site, so the child is owned by it without any special syntax.
     class FNestedConstructorEntity : public RObject
     {
-        RCLASS(FNestedConstructorEntity)
+        RCLASS_LEGACY(FNestedConstructorEntity)
     public:
         FNestedConstructorEntity()
         {
@@ -107,7 +107,7 @@ namespace
 
     class FTestDevice : public RObject, public ITestSensor, public ITestNamed
     {
-        RCLASS(FTestDevice)
+        RCLASS_LEGACY(FTestDevice)
         RIMPLEMENTS(ITestSensor, ITestNamed)
     public:
         int32_t Reading() const override { return 77; }
@@ -117,7 +117,7 @@ namespace
     // No RIMPLEMENTS: the parent's list is inherited, and the cast still resolves.
     class FTestDeviceChild : public FTestDevice
     {
-        RCLASS(FTestDeviceChild)
+        RCLASS_LEGACY(FTestDeviceChild)
     public:
         int32_t Reading() const override { return 88; }
     };
@@ -135,7 +135,7 @@ namespace
 
     class FTestVehicle : public RObject, public ITestSensor
     {
-        RCLASS(FTestVehicle)
+        RCLASS_LEGACY(FTestVehicle)
         RIMPLEMENTS(ITestSensor)
     public:
         int32_t Reading() const override { return 1; }
@@ -144,14 +144,14 @@ namespace
 
     class FTestCar : public FTestVehicle
     {
-        RCLASS(FTestCar)
+        RCLASS_LEGACY(FTestCar)
     public:
         const char* Kind() const override { return "car"; }
     };
 
     class FTestSportsCar : public FTestCar, public ITestSolid
     {
-        RCLASS(FTestSportsCar)
+        RCLASS_LEGACY(FTestSportsCar)
         RIMPLEMENTS(ITestSolid)
     public:
         int32_t Reading() const override { return 3; }
@@ -190,7 +190,7 @@ namespace
         public Gameplay::IInteractable,
         public Editor::IInteractable
     {
-        RCLASS(FTestDualNamed)
+        RCLASS_LEGACY(FTestDualNamed)
         RIMPLEMENTS(Gameplay::IInteractable, Editor::IInteractable)
     public:
         const char* Touch() const override { return "gameplay"; }
@@ -202,14 +202,14 @@ namespace
     // pass is what retries the base after the subclass is gone.
     class FTestUnloadBase : public RObject
     {
-        RCLASS(FTestUnloadBase)
+        RCLASS_LEGACY(FTestUnloadBase)
     public:
         FTestUnloadBase() = default;
     };
 
     class FTestUnloadDerived : public FTestUnloadBase
     {
-        RCLASS(FTestUnloadDerived)
+        RCLASS_LEGACY(FTestUnloadDerived)
     public:
         FTestUnloadDerived() = default;
     };

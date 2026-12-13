@@ -217,8 +217,14 @@ namespace
         Info.Size = sizeof(ReflectionTest::FOuter);
         Info.Alignment = alignof(ReflectionTest::FOuter);
         Info.Operations = TTypeOperationsFor<ReflectionTest::FOuter>::Make();
+        Info.Metadata = MakeMetadata({
+            FMetadataEntry{FString("Config"), FString("Game")},
+            FMetadataEntry{FString("Transient"), FString()}
+        });
 
-        Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Count>("Count"));
+        Info.Properties.Add(WithMetadata(
+            MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Count>("Count"),
+            MakeMetadata({ FMetadataEntry{FString("Editable"), FString()} })));
         Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Inner>("Inner"));
         Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::Scale>("Scale"));
         Info.Properties.Add(MakeProperty<ReflectionTest::FOuter, &ReflectionTest::FOuter::ReadOnly>("ReadOnly"));
@@ -301,6 +307,11 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
     REFLECT_CHECK(Outer != nullptr);
     REFLECT_CHECK(Outer->Name == QualifiedTypeName<FOuter>());
     REFLECT_CHECK(Outer->OwningModule == "Tests_First");
+    REFLECT_CHECK(Outer->Metadata.Has("Transient"));
+    const FString* OuterConfig = Outer->Metadata.Find("Config");
+    REFLECT_CHECK(OuterConfig != nullptr && *OuterConfig == "Game");
+    const FPropertyInfo* CountProperty = Outer->FindProperty("Count");
+    REFLECT_CHECK(CountProperty != nullptr && CountProperty->Metadata.Has("Editable"));
     REFLECT_CHECK(Outer->Path == "/Script/Tests_First.ReflectionTest.FOuter");
     REFLECT_CHECK(Registry.FindTypeByPath(Outer->Path) == Outer);
     REFLECT_CHECK(Outer->Kind == ETypeKind::Struct);
@@ -969,6 +980,21 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Health, \"Health\")"));
         REFLECT_CHECK(Generated.Contains("RREFLECT_PROPERTY(ReflectionTest::FPlayerData, Name, \"Name\")"));
         REFLECT_CHECK(!Generated.Contains(",\n);"));
+
+        FTypeInfo MetadataType = *Registry.FindType<FPlayerData>();
+        MetadataType.Metadata = MakeMetadata({
+            FMetadataEntry{FString("Config"), FString("Game")}
+        });
+        MetadataType.Properties[0].Metadata = MakeMetadata({
+            FMetadataEntry{FString("Transient"), FString()}
+        });
+        const FString MetadataGenerated = ReflectionCodegen::EmitRegistration(MetadataType);
+        REFLECT_CHECK(MetadataGenerated.Contains(
+            "RegisterReflectedTypeWithMetadata<ReflectionTest::FPlayerData>"));
+        REFLECT_CHECK(MetadataGenerated.Contains("MakeMetadata"));
+        REFLECT_CHECK(MetadataGenerated.Contains("WithMetadata(RREFLECT_PROPERTY("));
+        REFLECT_CHECK(MetadataGenerated.Contains("Config"));
+        REFLECT_CHECK(MetadataGenerated.Contains("Transient"));
 
         // A descriptor built by hand carries no source tokens; the generator refuses
         // rather than inventing a C++ name.

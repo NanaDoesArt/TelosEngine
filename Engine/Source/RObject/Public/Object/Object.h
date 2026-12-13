@@ -301,11 +301,14 @@ struct TObjectRegistrar
 #if defined(__clang__)
     #define TELOS_REFLECTION_CLASS_ANNOTATION \
         __attribute__((annotate("Telos.Reflection.Class")))
+    #define TELOS_REFLECTION_CLASS_METADATA(...) \
+        __attribute__((annotate("Telos.Reflection.Class", #__VA_ARGS__)))
 #else
     #define TELOS_REFLECTION_CLASS_ANNOTATION
+    #define TELOS_REFLECTION_CLASS_METADATA(...)
 #endif
 
-#define RCLASS()
+#define RCLASS(...) TELOS_REFLECTION_CLASS_METADATA(__VA_ARGS__)
 
 // Compatibility for translation-unit-local bootstrap/test classes. Reflected public
 // declarations use the prefix RCLASS() plus the generated GENERATED() body.

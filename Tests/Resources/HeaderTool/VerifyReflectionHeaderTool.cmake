@@ -94,12 +94,18 @@ foreach(EXPECTED
 endforeach()
 
 foreach(EXPECTED
-        "RREFLECT_TYPE_WITH_MEMBERS(Fixture::FVector, \"HeaderTool_Tests\", ETypeKind::Struct"
+        "RegisterReflectedTypeWithMetadata<Fixture::FVector>(FString(\"HeaderTool_Tests\"), ETypeKind::Struct"
         "MakeProperty<Fixture::FVector, &Fixture::FVector::X>"
         "MakeFunction<Fixture::FVector, &Fixture::FVector::Length>"
-        "RREFLECT_TYPE_WITH_MEMBERS(Fixture::Data::FPlayerData, \"HeaderTool_Tests\", ETypeKind::Struct"
+        "SetMetadata(MakeMetadata"
+        "WithMetadata(MakeProperty<Fixture::FVector, &Fixture::FVector::X>"
+        "BlueprintCallable"
+        "CallInEditor"
+        "Transient"
+        "Config"
+        "RegisterReflectedTypeWithMetadata<Fixture::Data::FPlayerData>(FString(\"HeaderTool_Tests\"), ETypeKind::Struct"
         "MakeProperty<Fixture::Data::FPlayerData, &Fixture::Data::FPlayerData::Health>"
-        "RREFLECT_TYPE_WITH_MEMBERS(Fixture::FCommentStruct, \"HeaderTool_Tests\", ETypeKind::Struct"
+        "RegisterReflectedTypeWithMetadata<Fixture::FCommentStruct>(FString(\"HeaderTool_Tests\"), ETypeKind::Struct"
         "MakeProperty<Fixture::FCommentStruct, &Fixture::FCommentStruct::Value>"
         "TClassReflection<Fixture::FRoot>::AddProperty"
         "TClassReflection<Fixture::FRoot>::AddFunction"

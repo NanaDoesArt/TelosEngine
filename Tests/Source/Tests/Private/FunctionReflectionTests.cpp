@@ -167,7 +167,7 @@ namespace FunctionReflectionTest
 
     class FTestFunctionObject : public RObject
     {
-        RCLASS(FTestFunctionObject)
+        RCLASS_LEGACY(FTestFunctionObject)
     public:
         FTestFunctionObject() = default;
 
@@ -186,7 +186,7 @@ namespace FunctionReflectionTest
 
     class FTestFunctionChild : public FTestFunctionObject
     {
-        RCLASS(FTestFunctionChild)
+        RCLASS_LEGACY(FTestFunctionChild)
     public:
         FTestFunctionChild() = default;
 

@@ -2,6 +2,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "PropertyInfo.h"
+#include "Metadata.h"
 #include "TypeOperations.h"
 #include <cstddef>
 #include <cstdint>
@@ -104,6 +105,10 @@ struct FTypeInfo
     std::size_t Alignment = 0;
 
     FTypeOperations Operations;
+
+    // Declaration metadata supplied by the author. Reflection stores and exposes it;
+    // consumers such as Config and Serialization define what individual keys mean.
+    FMetadata Metadata;
 
     TArray<FPropertyInfo> Properties;
     TArray<FFunctionInfo> Functions;

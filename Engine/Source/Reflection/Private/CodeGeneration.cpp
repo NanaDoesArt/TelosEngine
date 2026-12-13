@@ -82,6 +82,24 @@ namespace
         Text.Append("\"");
     }
 
+    void AppendMetadataExpression(FString& Text, const FMetadata& Metadata)
+    {
+        Text.Append("MakeMetadata({");
+        for (int32_t Index = 0; Index < Metadata.Num(); ++Index)
+        {
+            if (Index > 0)
+                Text.Append(", ");
+
+            const FMetadataEntry& Entry = Metadata.Entries[Index];
+            Text.Append("FMetadataEntry{FString(");
+            AppendQuoted(Text, Entry.Name.CStr());
+            Text.Append("), FString(");
+            AppendQuoted(Text, Entry.Value.CStr());
+            Text.Append(")}");
+        }
+        Text.Append("})");
+    }
+
     bool IsIdentifierCharacter(char Character)
     {
         return (Character >= 'a' && Character <= 'z') ||
@@ -290,29 +308,42 @@ namespace ReflectionCodegen
 
         const bool bHasProperties = Type.Properties.Num() > 0;
         const bool bHasFunctions = Type.Functions.Num() > 0;
+        const bool bHasTypeMetadata = !Type.Metadata.IsEmpty();
 
-        // WITH_PROPERTIES is kept for property-only types so existing output does not change;
-        // WITH_MEMBERS accepts both lists.
-        const char* Opening = "RREFLECT_TYPE_WITH_KIND(\n    ";
-        if (bHasFunctions)
+        if (bHasTypeMetadata)
         {
-            Opening = "RREFLECT_TYPE_WITH_MEMBERS(\n    ";
+            Text.Append("RegisterReflectedTypeWithMetadata<");
+            Text.Append(Type.SourceTypeName.CStr());
+            Text.Append(">(FString(");
+            AppendQuoted(Text, Type.OwningModule.CStr());
+            Text.Append("),\n    ETypeKind::");
+            Text.Append(Kind);
+            Text.Append(", ");
+            AppendQuoted(Text, Type.SourceTypeName.CStr());
+            Text.Append(", ");
+            AppendMetadataExpression(Text, Type.Metadata);
         }
-        else if (bHasProperties)
+        else
         {
-            Opening = "RREFLECT_TYPE_WITH_PROPERTIES(\n    ";
-        }
+            // WITH_PROPERTIES is kept for property-only types so existing output does not change;
+            // WITH_MEMBERS accepts both lists.
+            const char* Opening = "RREFLECT_TYPE_WITH_KIND(\n    ";
+            if (bHasFunctions)
+                Opening = "RREFLECT_TYPE_WITH_MEMBERS(\n    ";
+            else if (bHasProperties)
+                Opening = "RREFLECT_TYPE_WITH_PROPERTIES(\n    ";
 
-        Text.Append(Opening);
-        Text.Append(Type.SourceTypeName.CStr());
-        Text.Append(",\n    ");
-        AppendQuoted(Text, Type.OwningModule.CStr());
-        Text.Append(",\n    ETypeKind::");
-        Text.Append(Kind);
+            Text.Append(Opening);
+            Text.Append(Type.SourceTypeName.CStr());
+            Text.Append(",\n    ");
+            AppendQuoted(Text, Type.OwningModule.CStr());
+            Text.Append(",\n    ETypeKind::");
+            Text.Append(Kind);
+        }
 
         if (!bHasProperties && !bHasFunctions)
         {
-            Text.Append("\n);\n");
+            Text.Append(bHasTypeMetadata ? ");\n" : "\n);\n");
             return Text;
         }
 
@@ -324,28 +355,48 @@ namespace ReflectionCodegen
         const auto EndEntry = [&Text, &Emitted, EntryCount]()
         {
             ++Emitted;
-            Text.Append(Emitted < EntryCount ? "),\n" : ")\n");
+            Text.Append(Emitted < EntryCount ? ",\n" : "\n");
         };
 
         for (const FPropertyInfo& Property : Type.Properties)
         {
             // A reference property must come back as a reference property: re-emitted as a plain
             // value it would register a different member.
+            const bool bHasMetadata = !Property.Metadata.IsEmpty();
+            if (bHasMetadata)
+                Text.Append("    WithMetadata(");
             Text.Append(
                 Property.Reference != EPropertyReference::None
-                    ? "    RREFLECT_PROPERTY_REF("
-                    : "    RREFLECT_PROPERTY(");
+                    ? "RREFLECT_PROPERTY_REF("
+                    : "RREFLECT_PROPERTY(");
             Text.Append(Property.SourceOwnerName.CStr());
             Text.Append(", ");
             Text.Append(Property.SourceMemberName.CStr());
             Text.Append(", ");
             AppendQuoted(Text, Property.Name.CStr());
+            Text.Append(")");
+            if (bHasMetadata)
+            {
+                Text.Append(", ");
+                AppendMetadataExpression(Text, Property.Metadata);
+                Text.Append(")");
+            }
             EndEntry();
         }
 
         for (const FFunctionInfo& Function : Type.Functions)
         {
+            const bool bHasMetadata = !Function.Metadata.IsEmpty();
+            if (bHasMetadata)
+                Text.Append("    WithMetadata(");
             AppendFunctionOpen(Text, Function);
+            Text.Append(")");
+            if (bHasMetadata)
+            {
+                Text.Append(", ");
+                AppendMetadataExpression(Text, Function.Metadata);
+                Text.Append(")");
+            }
             EndEntry();
         }
 

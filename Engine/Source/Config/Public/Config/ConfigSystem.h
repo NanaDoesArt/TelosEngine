@@ -59,12 +59,29 @@ struct TConfigValueParser<T, std::enable_if_t<std::is_floating_point_v<T>>>
     }
 };
 
+class RObject;
+
 class Config_API FConfigSystem
 {
 public:
     static FConfigSystem& Get();
     bool LoadFromFile(const FString& Path, FString* OutError = nullptr);
+    bool LoadFromDirectory(
+        const FString& Directory,
+        const FString& PrimaryConfigPath = FString(),
+        FString* OutError = nullptr);
+    bool LoadCategoryFromFile(const FString& Category, const FString& Path, FString* OutError = nullptr);
     void Reset();
+
+    // RCLASS(Config=Game) selects Config/Game.ini; each declaring type's canonical
+    // reflected path is its INI section, and property names are keys. Transient wins
+    // over Config. The explicit-file overload is provided for tools and tests.
+    bool ApplyObjectConfig(RObject& Object, FString* OutError = nullptr) const;
+    bool ApplyObjectConfig(
+        RObject& Object,
+        const FConfigFile& Source,
+        const FString& Category,
+        FString* OutError = nullptr) const;
 
     bool IsLoaded() const { return bLoaded; }
     const FString& GetLoadedPath() const { return LoadedPath; }
@@ -98,8 +115,11 @@ public:
     }
 
 private:
+    const FConfigFile* FindCategoryFile(const FString& Category) const;
+
     FConfigSystem() = default;
     FConfigFile File;
+    TMap<FString, FConfigFile> CategoryFiles;
     FString LoadedPath;
     bool bLoaded = false;
 };

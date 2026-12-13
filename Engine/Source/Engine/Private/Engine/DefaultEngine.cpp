@@ -2,7 +2,6 @@
 
 #include "Application/SurfaceApplication.h"
 #include "Window/SurfaceWindow.h"
-#include "Config/ConfigSystem.h"
 
 void RDefaultEngine::Init()
 {
@@ -36,57 +35,24 @@ void RDefaultEngine::Serialize(FArchive& Ar)
 void RDefaultEngine::CreateDefaultEngineWindow()
 {
     FSurfaceWindowDefinition WindowDefinition;
-    WindowDefinition.Title = "Telos Engine";
+    WindowDefinition.Title = WindowTitle.IsEmpty() ? FString("Telos Engine") : WindowTitle;
 
-    FConfigSystem& Config = FConfigSystem::Get();
-
-    if (Config.HasValue("Window", "Title"))
-    {
-        Config.TryGetValue("Window", "Title", WindowDefinition.Title);
-    }
-
-    const int32 DefaultWidth = static_cast<int32>(WindowDefinition.ClientSize.X);
-    const int32 DefaultHeight = static_cast<int32>(WindowDefinition.ClientSize.Y);
-    int32 WindowWidth = DefaultWidth;
-    int32 WindowHeight = DefaultHeight;
-
-    if (Config.HasValue("Window", "Width") &&
-        !Config.TryGetValue("Window", "Width", WindowWidth))
-    {
-        TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] Invalid [Window] Width value; using default {}.",
-            DefaultWidth);
-        WindowWidth = DefaultWidth;
-    }
-
-    if (Config.HasValue("Window", "Height") &&
-        !Config.TryGetValue("Window", "Height", WindowHeight))
-    {
-        TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] Invalid [Window] Height value; using default {}.",
-            DefaultHeight);
-        WindowHeight = DefaultHeight;
-    }
-
+    const int32_t WindowWidthValue = WindowWidth > 0 ? WindowWidth : 1280;
+    const int32_t WindowHeightValue = WindowHeight > 0 ? WindowHeight : 720;
     if (WindowWidth <= 0)
     {
         TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] [Window] Width must be positive; using default {}.",
-            DefaultWidth);
-        WindowWidth = DefaultWidth;
+            "[DefaultEngine] WindowWidth must be positive; using default 1280.");
     }
-
     if (WindowHeight <= 0)
     {
         TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] [Window] Height must be positive; using default {}.",
-            DefaultHeight);
-        WindowHeight = DefaultHeight;
+            "[DefaultEngine] WindowHeight must be positive; using default 720.");
     }
 
     WindowDefinition.ClientSize = FVector2D(
-        static_cast<float>(WindowWidth),
-        static_cast<float>(WindowHeight));
+        static_cast<float>(WindowWidthValue),
+        static_cast<float>(WindowHeightValue));
 
     TSharedRef<SurfaceWindow> MainWindow =
         MakeSharedRef<SurfaceWindow>(WindowDefinition);

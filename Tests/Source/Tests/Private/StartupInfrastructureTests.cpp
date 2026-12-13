@@ -1,6 +1,8 @@
 #include "StartupInfrastructureTests.h"
 
 #include "Config/ConfigFile.h"
+#include "Config/ConfigSystem.h"
+#include "Engine/DefaultEngine.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Object/Object.h"
@@ -13,6 +15,7 @@
 #include "TypeRegistration.h"
 
 #include <cstdint>
+#include <string>
 
 namespace StartupInfrastructureTest
 {
@@ -20,7 +23,7 @@ namespace StartupInfrastructureTest
     // class path reconstructs the concrete class, while the payload carries both levels.
     class FTestEngineBase : public RObject
     {
-        RCLASS(FTestEngineBase)
+        RCLASS_LEGACY(FTestEngineBase)
     public:
         FTestEngineBase() = default;
 
@@ -35,7 +38,7 @@ namespace StartupInfrastructureTest
 
     class FTestEngineSubclass : public FTestEngineBase
     {
-        RCLASS(FTestEngineSubclass)
+        RCLASS_LEGACY(FTestEngineSubclass)
     public:
         FTestEngineSubclass() = default;
 
@@ -54,7 +57,7 @@ namespace StartupInfrastructureTest
     // not merely direct children of the requested base.
     class FTestEngineSpecialization : public FTestEngineSubclass
     {
-        RCLASS(FTestEngineSpecialization)
+        RCLASS_LEGACY(FTestEngineSpecialization)
     public:
         FTestEngineSpecialization() = default;
     };
@@ -62,7 +65,7 @@ namespace StartupInfrastructureTest
     // Unrelated to FTestEngineBase on purpose: it exercises the required-base rejection.
     class FTestOtherEngine : public RObject
     {
-        RCLASS(FTestOtherEngine)
+        RCLASS_LEGACY(FTestOtherEngine)
     public:
         FTestOtherEngine() = default;
 
@@ -87,7 +90,7 @@ namespace StartupInfrastructureTest
 
     class FTestOffsetEngine : public FTestOffsetFirstBase, public RObject
     {
-        RCLASS(FTestOffsetEngine)
+        RCLASS_LEGACY(FTestOffsetEngine)
     public:
         FTestOffsetEngine() = default;
         int32_t OffsetTag() const override { return 2; }
@@ -277,6 +280,53 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "ConfigParseRecovery",
             "A successful parse replaces prior state and clears a stale diagnostic."
         );
+    }
+
+    // 1a. Reflected Config metadata applies values to Config-marked RObject properties.
+    {
+        FObjectRegistry& Objects = FObjectRegistry::Get();
+        const FClassInfo* DefaultEngineClass =
+            Objects.FindClass(RDefaultEngine::StaticClassName());
+        Verify(
+            DefaultEngineClass != nullptr &&
+            DefaultEngineClass->GetTypeInfo()->Metadata.Find("Config") != nullptr,
+            "DefaultEngineDeclaresConfigCategory",
+            "RDefaultEngine declares its Engine config category through reflected type metadata."
+        );
+
+        RDefaultEngine* ConfiguredEngine = NewObject<RDefaultEngine>();
+        Verify(
+            ConfiguredEngine != nullptr,
+            "ConfigObjectCreated",
+            "A reflected engine object can be constructed before its initialization callback."
+        );
+
+        if (ConfiguredEngine && DefaultEngineClass)
+        {
+            const std::string ConfigText =
+                "[" + std::string(DefaultEngineClass->GetPath().CStr()) + "]\n"
+                "WindowTitle=\"Configured Test Window\"\n"
+                "WindowWidth=1440\n"
+                "WindowHeight=900\n";
+            FConfigFile ObjectConfig;
+            FString Error;
+            const bool bParsed = FConfigFile::Parse(
+                FString(ConfigText.c_str()), ObjectConfig, &Error);
+            const bool bApplied = bParsed &&
+                FConfigSystem::Get().ApplyObjectConfig(
+                    *ConfiguredEngine, ObjectConfig, FString("Engine"), &Error);
+
+            Verify(
+                bApplied && Error.IsEmpty() &&
+                ConfiguredEngine->GetWindowTitle() == "Configured Test Window" &&
+                ConfiguredEngine->GetWindowWidth() == 1440 &&
+                ConfiguredEngine->GetWindowHeight() == 900,
+                "ReflectedObjectConfigApplied",
+                "Config metadata selects the category and applies parsed values through reflected property accessors."
+            );
+
+            Destroy(ConfiguredEngine);
+        }
     }
 
     // 2. Class identity resolution by canonical path and by qualified name.

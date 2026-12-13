@@ -2,6 +2,7 @@
 #include "Containers/String.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Metadata.h"
 #include "Templates/TypeName.h"
 #include <type_traits>
 
@@ -226,6 +227,9 @@ enum class EPropertyReference : uint8_t
 struct FPropertyInfo
 {
     FString Name;
+
+    // Generic declaration metadata. Its keys have no built-in meaning in Reflection.
+    FMetadata Metadata;
 
     // The exact tokens written in the registration macro, kept so a generator can re-emit
     // the declaration:

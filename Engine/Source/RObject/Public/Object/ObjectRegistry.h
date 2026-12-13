@@ -54,6 +54,12 @@ struct FClassInfo
 
     FString SuperClassName;
     const FClassInfo* SuperClass = nullptr;
+
+    // Complete-object address -> immediate reflected base subobject. The thunk is
+    // instantiated in the class's owning module so multiple-inheritance adjustment
+    // is performed by the compiler rather than guessed from layout.
+    void* (*CastToSuper)(void*) = nullptr;
+
     RObject* ClassDefaultObject = nullptr;
     TFunction<RObject*()> Factory;
     TFunction<void(RObject*)> CdoDeleter;
@@ -69,6 +75,11 @@ struct FClassInfo
     // Objects of this class created while some class's default object (CDO) was being constructed.
     // They are owned by that CDO and are destroyed with it. Until then they keep this class alive.
     int32_t DefaultSubobjectCount = 0;
+
+    void* GetSuperAddress(void* Address) const
+    {
+        return Address && CastToSuper ? CastToSuper(Address) : nullptr;
+    }
 
     const FTypeInfo* GetTypeInfo() const { return TypeInfo; }
     const FString& GetName() const { return TypeInfo->Name; }
@@ -295,7 +306,8 @@ public:
         const FString& ModuleName,
         TFunction<RObject*()> Factory,
         TFunction<void(RObject*)> CdoDeleter,
-        void (*AttachInterfaces)(FClassInfo&) = nullptr
+        void (*AttachInterfaces)(FClassInfo&) = nullptr,
+        void* (*CastToSuper)(void*) = nullptr
     );
 
     // Removes the class's metadata, but only if this module owns the class. A non-owner
@@ -359,10 +371,11 @@ public:
         // Delegate the description to the existing generic path. No source token: the
         // declaration to re-emit is RCLASS, not RREFLECT_TYPE_WITH_KIND.
         const ETypeRegistrationResult TypeResult =
-            RegisterReflectedType<TClass>(
+            RegisterReflectedTypeWithMetadata<TClass>(
                 ModuleName,
                 ETypeKind::Class,
                 nullptr,
+                TClassReflection<TClass>::GetMetadata(),
                 // Generated member descriptors are held per module, then copied into the
                 // existing reflected type registration path when this class is registered.
                 TClassReflection<TClass>::GetProperties(),
@@ -386,9 +399,15 @@ public:
         }
 
         FString SuperName = "";
+        void* (*CastToSuper)(void*) = nullptr;
         if constexpr (!std::is_same_v<TClass, RObject>)
         {
-            SuperName = TClass::Super::StaticClassName();
+            using TSuper = typename TClass::Super;
+            SuperName = TSuper::StaticClassName();
+            CastToSuper = [](void* Address) -> void*
+            {
+                return static_cast<TSuper*>(static_cast<TClass*>(Address));
+            };
         }
 
         void (*AttachInterfaces)(FClassInfo&) = nullptr;
@@ -406,7 +425,8 @@ public:
                 ModuleName,
                 []() -> RObject* { return new TClass(); },
                 [](RObject* Ptr) { delete static_cast<TClass*>(Ptr); },
-                AttachInterfaces
+                AttachInterfaces,
+                CastToSuper
             );
         }
         catch (...)

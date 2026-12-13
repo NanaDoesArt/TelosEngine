@@ -2,7 +2,7 @@
 #include "Engine.h"
 #include "DefaultEngine.generated.h"
 
-RCLASS()
+RCLASS(Config=Engine)
 class RDefaultEngine : public REngine
 {
     GENERATED()
@@ -12,7 +12,21 @@ public:
     Engine_API virtual void Start() override;
     Engine_API virtual void Tick(const FFrameTime& FrameTime) override;
     Engine_API virtual void Serialize(FArchive& Ar) override;
+
+    const FString& GetWindowTitle() const { return WindowTitle; }
+    int32_t GetWindowWidth() const { return WindowWidth; }
+    int32_t GetWindowHeight() const { return WindowHeight; }
     
-private:    
+private:
+    RPROPERTY(Config)
+    FString WindowTitle = FString("Telos Engine");
+
+    RPROPERTY(Config)
+    int32_t WindowWidth = 1280;
+
+    RPROPERTY(Config)
+    int32_t WindowHeight = 720;
+
+    
     Engine_API virtual void CreateDefaultEngineWindow();
 };

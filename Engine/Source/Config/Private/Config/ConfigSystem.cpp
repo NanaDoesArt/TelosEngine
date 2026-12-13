@@ -1,5 +1,135 @@
 #include "Config/ConfigSystem.h"
 
+#include "Object/Object.h"
+#include "Templates/TypeName.h"
+
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace
+{
+    FString NormalizeCategory(const FString& Category)
+    {
+        std::string Value(Category.CStr(), static_cast<std::size_t>(Category.Len()));
+        for (char& Character : Value)
+        {
+            if (Character >= 'A' && Character <= 'Z')
+                Character = static_cast<char>(Character - 'A' + 'a');
+        }
+        return FString(Value.c_str());
+    }
+
+    void SetError(FString* OutError, const std::string& Message)
+    {
+        if (OutError)
+            *OutError = FString(Message.c_str());
+    }
+
+    template <typename TValue>
+    bool MakeValueAssignment(
+        const FString& Text,
+        void* Destination,
+        std::function<void()>& OutAssignment)
+    {
+        if (!Destination)
+            return false;
+
+        TValue Parsed{};
+        if (!TConfigValueParser<TValue>::Parse(Text, Parsed))
+            return false;
+
+        TValue* Target = static_cast<TValue*>(Destination);
+        OutAssignment = [Target, Parsed = std::move(Parsed)]() mutable
+        {
+            *Target = std::move(Parsed);
+        };
+        return true;
+    }
+
+    template <typename TUnderlying>
+    bool MakeEnumAssignment(
+        const FString& Text,
+        void* Destination,
+        std::function<void()>& OutAssignment)
+    {
+        if (!Destination)
+            return false;
+
+        TUnderlying Parsed{};
+        if (!TConfigValueParser<TUnderlying>::Parse(Text, Parsed))
+            return false;
+
+        OutAssignment = [Destination, Parsed]()
+        {
+            std::memcpy(Destination, &Parsed, sizeof(TUnderlying));
+        };
+        return true;
+    }
+
+    bool MakeConfigAssignment(
+        const FString& Text,
+        const FTypeInfo& Type,
+        void* Destination,
+        std::function<void()>& OutAssignment)
+    {
+        if (Type.Name == QualifiedTypeName<FString>())
+            return MakeValueAssignment<FString>(Text, Destination, OutAssignment);
+
+        if (Type.Kind == ETypeKind::Enum)
+        {
+#define TELOS_CONFIG_ENUM_UNDERLYING(UnderlyingType) \
+            if (Type.EnumUnderlyingTypeName == QualifiedTypeName<UnderlyingType>()) \
+                return MakeEnumAssignment<UnderlyingType>(Text, Destination, OutAssignment);
+
+            TELOS_CONFIG_ENUM_UNDERLYING(char)
+            TELOS_CONFIG_ENUM_UNDERLYING(signed char)
+            TELOS_CONFIG_ENUM_UNDERLYING(unsigned char)
+            TELOS_CONFIG_ENUM_UNDERLYING(short)
+            TELOS_CONFIG_ENUM_UNDERLYING(unsigned short)
+            TELOS_CONFIG_ENUM_UNDERLYING(int)
+            TELOS_CONFIG_ENUM_UNDERLYING(unsigned int)
+            TELOS_CONFIG_ENUM_UNDERLYING(long)
+            TELOS_CONFIG_ENUM_UNDERLYING(unsigned long)
+            TELOS_CONFIG_ENUM_UNDERLYING(long long)
+            TELOS_CONFIG_ENUM_UNDERLYING(unsigned long long)
+
+#undef TELOS_CONFIG_ENUM_UNDERLYING
+            return false;
+        }
+
+        if (Type.Kind != ETypeKind::Primitive)
+            return false;
+
+#define TELOS_CONFIG_PRIMITIVE(ValueType) \
+        if (Type.Name == QualifiedTypeName<ValueType>()) \
+            return MakeValueAssignment<ValueType>(Text, Destination, OutAssignment);
+
+        TELOS_CONFIG_PRIMITIVE(bool)
+        TELOS_CONFIG_PRIMITIVE(char)
+        TELOS_CONFIG_PRIMITIVE(signed char)
+        TELOS_CONFIG_PRIMITIVE(unsigned char)
+        TELOS_CONFIG_PRIMITIVE(short)
+        TELOS_CONFIG_PRIMITIVE(unsigned short)
+        TELOS_CONFIG_PRIMITIVE(int)
+        TELOS_CONFIG_PRIMITIVE(unsigned int)
+        TELOS_CONFIG_PRIMITIVE(long)
+        TELOS_CONFIG_PRIMITIVE(unsigned long)
+        TELOS_CONFIG_PRIMITIVE(long long)
+        TELOS_CONFIG_PRIMITIVE(unsigned long long)
+        TELOS_CONFIG_PRIMITIVE(float)
+        TELOS_CONFIG_PRIMITIVE(double)
+
+#undef TELOS_CONFIG_PRIMITIVE
+        return false;
+    }
+}
+
 FConfigSystem& FConfigSystem::Get()
 {
     static FConfigSystem Instance;
@@ -8,22 +138,293 @@ FConfigSystem& FConfigSystem::Get()
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
 {
+    Reset();
+
     FConfigFile Loaded;
     if (!FConfigFile::LoadFromFile(Path, Loaded, OutError))
+        return false;
+
+    File = std::move(Loaded);
+    LoadedPath = Path;
+    CategoryFiles.Add(NormalizeCategory(FString("Engine")), File);
+    bLoaded = true;
+    return true;
+}
+
+bool FConfigSystem::LoadCategoryFromFile(
+    const FString& Category,
+    const FString& Path,
+    FString* OutError)
+{
+    if (OutError)
+        OutError->Empty();
+
+    const FString Key = NormalizeCategory(Category);
+    if (Key.IsEmpty())
     {
+        SetError(OutError, "Config category is empty.");
+        return false;
+    }
+
+    FConfigFile Loaded;
+    if (!FConfigFile::LoadFromFile(Path, Loaded, OutError))
+        return false;
+
+    if (Key == "engine")
+    {
+        File = Loaded;
+        LoadedPath = Path;
+        bLoaded = true;
+    }
+
+    CategoryFiles.Add(Key, std::move(Loaded));
+    bLoaded = true;
+    return true;
+}
+
+bool FConfigSystem::LoadFromDirectory(
+    const FString& Directory,
+    const FString& PrimaryConfigPath,
+    FString* OutError)
+{
+    Reset();
+    if (OutError)
+        OutError->Empty();
+
+    if (Directory.IsEmpty())
+    {
+        SetError(OutError, "Config directory is empty.");
+        return false;
+    }
+
+    const std::filesystem::path DirectoryPath(Directory.CStr());
+    std::error_code Error;
+    if (!std::filesystem::is_directory(DirectoryPath, Error) || Error)
+    {
+        SetError(OutError, std::format("Config directory does not exist: {}", Directory.CStr()));
+        return false;
+    }
+
+    if (!PrimaryConfigPath.IsEmpty())
+    {
+        if (!LoadFromFile(PrimaryConfigPath, OutError))
+        {
+            Reset();
+            return false;
+        }
+    }
+    else
+    {
+        const std::filesystem::path DefaultEnginePath = DirectoryPath / "Engine.ini";
+        if (std::filesystem::is_regular_file(DefaultEnginePath, Error) && !Error)
+        {
+            if (!LoadFromFile(FString(DefaultEnginePath.string().c_str()), OutError))
+            {
+                Reset();
+                return false;
+            }
+        }
+        Error.clear();
+    }
+
+    std::filesystem::directory_iterator Iterator(DirectoryPath, Error);
+    if (Error)
+    {
+        SetError(OutError, std::format("Could not enumerate config directory '{}'.", Directory.CStr()));
         Reset();
         return false;
     }
 
-    File = std::move(Loaded);
-    LoadedPath = Path;
-    bLoaded = true;
+    for (const std::filesystem::directory_entry& Entry : Iterator)
+    {
+        if (!Entry.is_regular_file(Error) || Error)
+        {
+            Error.clear();
+            continue;
+        }
+
+        std::string Extension = Entry.path().extension().string();
+        for (char& Character : Extension)
+        {
+            if (Character >= 'A' && Character <= 'Z')
+                Character = static_cast<char>(Character - 'A' + 'a');
+        }
+        if (Extension != ".ini")
+            continue;
+
+        const FString Category(Entry.path().stem().string().c_str());
+        if (NormalizeCategory(Category) == "engine")
+            continue;
+
+        if (!LoadCategoryFromFile(Category, FString(Entry.path().string().c_str()), OutError))
+        {
+            Reset();
+            return false;
+        }
+    }
+
     return true;
 }
 
 void FConfigSystem::Reset()
 {
     File = FConfigFile{};
+    CategoryFiles.Empty();
     LoadedPath.Empty();
     bLoaded = false;
+}
+
+const FConfigFile* FConfigSystem::FindCategoryFile(const FString& Category) const
+{
+    return CategoryFiles.Find(NormalizeCategory(Category));
+}
+
+bool FConfigSystem::ApplyObjectConfig(RObject& Object, FString* OutError) const
+{
+    if (OutError)
+        OutError->Empty();
+
+    const FClassInfo* RuntimeClass = Object.GetClass();
+    if (!RuntimeClass)
+    {
+        SetError(OutError, "Cannot apply config to an object without registered class metadata.");
+        return false;
+    }
+
+    const FString* Category = nullptr;
+    for (const FClassInfo* Current = RuntimeClass; Current; Current = Current->SuperClass)
+    {
+        if (const FString* Declared = Current->GetTypeInfo()->Metadata.Find("Config"))
+        {
+            if (Declared->IsEmpty())
+            {
+                SetError(OutError, std::format(
+                    "Class '{}' declares Config metadata without a category.",
+                    Current->GetPath().CStr()));
+                return false;
+            }
+            Category = Declared;
+            break;
+        }
+    }
+
+    if (!Category)
+        return true;
+
+    const FConfigFile* Source = FindCategoryFile(*Category);
+    if (!Source)
+        return true;
+
+    return ApplyObjectConfig(Object, *Source, *Category, OutError);
+}
+
+bool FConfigSystem::ApplyObjectConfig(
+    RObject& Object,
+    const FConfigFile& Source,
+    const FString& Category,
+    FString* OutError) const
+{
+    if (OutError)
+        OutError->Empty();
+
+    const FClassInfo* RuntimeClass = Object.GetClass();
+    if (!RuntimeClass)
+    {
+        SetError(OutError, "Cannot apply config to an object without registered class metadata.");
+        return false;
+    }
+
+    if (RuntimeClass->GetTypeInfo()->Metadata.Has("Transient"))
+        return true;
+
+    const FString* DeclaredCategory = nullptr;
+    for (const FClassInfo* Current = RuntimeClass; Current; Current = Current->SuperClass)
+    {
+        if (const FString* Found = Current->GetTypeInfo()->Metadata.Find("Config"))
+        {
+            DeclaredCategory = Found;
+            break;
+        }
+    }
+
+    if (!DeclaredCategory)
+        return true;
+    if (DeclaredCategory->IsEmpty())
+    {
+        SetError(OutError, std::format(
+            "Class '{}' declares Config metadata without a category.",
+            RuntimeClass->GetPath().CStr()));
+        return false;
+    }
+    if (NormalizeCategory(*DeclaredCategory) != NormalizeCategory(Category))
+        return true;
+
+    struct FPendingConfigWrite
+    {
+        std::function<void()> Apply;
+    };
+    std::vector<FPendingConfigWrite> PendingWrites;
+
+    void* CurrentAddress = Object.GetReflectionAddress();
+    for (const FClassInfo* Current = RuntimeClass; Current; Current = Current->SuperClass)
+    {
+        const FTypeInfo* Type = Current->GetTypeInfo();
+        if (!Type || !CurrentAddress)
+        {
+            SetError(OutError, "The reflected object inheritance chain has an invalid address.");
+            return false;
+        }
+
+        if (!Type->Metadata.Has("Transient"))
+        {
+            for (const FPropertyInfo& Property : Type->Properties)
+            {
+                if (!Property.Metadata.Has("Config") || Property.Metadata.Has("Transient"))
+                    continue;
+
+                if (!Source.HasValue(Type->Path.CStr(), Property.Name.CStr()))
+                    continue;
+
+                if (!Property.Type || !Property.GetMutable ||
+                    Property.Reference != EPropertyReference::None ||
+                    Property.Array.IsArray() || Property.Map.IsMap())
+                {
+                    SetError(OutError, std::format(
+                        "Config property '{}.{}' has an unsupported or read-only reflected type.",
+                        Type->Path.CStr(), Property.Name.CStr()));
+                    return false;
+                }
+
+                void* Destination = Property.GetMutable(CurrentAddress);
+                std::function<void()> Assignment;
+                const FString Value = Source.GetValue(Type->Path.CStr(), Property.Name.CStr());
+                if (!MakeConfigAssignment(Value, *Property.Type, Destination, Assignment))
+                {
+                    SetError(OutError, std::format(
+                        "Could not parse config value for '{}.{}' as '{}'.",
+                        Type->Path.CStr(), Property.Name.CStr(), Property.Type->Name.CStr()));
+                    return false;
+                }
+
+                PendingWrites.push_back({std::move(Assignment)});
+            }
+        }
+
+        if (Current->SuperClass)
+        {
+            CurrentAddress = Current->GetSuperAddress(CurrentAddress);
+            if (!CurrentAddress)
+            {
+                SetError(OutError, std::format(
+                    "Could not adjust '{}' to its reflected base class '{}'.",
+                    Type->Path.CStr(), Current->SuperClass->GetPath().CStr()));
+                return false;
+            }
+        }
+    }
+
+    for (FPendingConfigWrite& Write : PendingWrites)
+        Write.Apply();
+
+    return true;
 }
