@@ -32,6 +32,9 @@ public:
     const TArray<RObject*>& GetChildren() const { return OwnedChildren; }
     uint64_t GetUniqueID() const { return UniqueID; }
 
+    // Stable identity persisted by save data. Unlike UniqueID, this survives process restarts.
+    const FString& GetPersistentID() const { return PersistentID; }
+
     static const char* StaticClassName() { return "RObject"; }
     virtual const char* GetClassName() const { return "RObject"; }
 
@@ -102,6 +105,7 @@ private:
     TArray<RObject*> OwnedChildren;
 
     uint64_t UniqueID = 0;
+    FString PersistentID;
     FClassInfo* ClassInfo = nullptr;   // set by FObjectRegistry::RegisterInstance
 };
 
@@ -109,6 +113,13 @@ private:
 // after RObject is complete so std::is_base_of is well-formed.
 template <typename T>
 struct TIsRObjectType<T, std::enable_if_t<std::is_base_of_v<RObject, std::remove_cv_t<T>>>> : std::true_type {};
+
+namespace PropertyAccessorDetail
+{
+    template <typename T>
+    struct TIsEngineObjectReference<T*, std::enable_if_t<std::is_base_of_v<RObject, std::remove_cv_t<T>>>>
+        : std::true_type {};
+}
 
 namespace PropertyAccessorDetail
 {
@@ -122,6 +133,14 @@ namespace PropertyAccessorDetail
         static void* ToObject(T* Pointer)
         {
             return Pointer ? static_cast<void*>(static_cast<RObject*>(Pointer)) : nullptr;
+        }
+        static void FromObject(T*& Destination, void* Object)
+        {
+            Destination = Object ? static_cast<T*>(static_cast<RObject*>(Object)) : nullptr;
+        }
+        static FString GetPersistentID(T* Pointer)
+        {
+            return Pointer ? static_cast<RObject*>(Pointer)->GetPersistentID() : FString();
         }
     };
 }

@@ -145,11 +145,38 @@ namespace
             Type.Name == QualifiedTypeName<double>();
     }
 
+    bool SerializeObjectReference(FArchive& Archive, FString& PersistentID, void*& Object, bool bHasObject)
+    {
+        Archive << PersistentID;
+        if (Archive.IsError())
+            return false;
+
+        if (Archive.IsSaving())
+            return bHasObject ? !PersistentID.IsEmpty() : PersistentID.IsEmpty();
+
+        if (PersistentID.IsEmpty())
+        {
+            Object = nullptr;
+            return true;
+        }
+
+        Object = Archive.ResolveObjectReference(PersistentID);
+        if (!Object)
+        {
+            // Until a graph load context is active, a non-null reference must never
+            // silently degrade into null. The graph loader will provide deferred fixups.
+            Archive.SetError();
+            return false;
+        }
+        return true;
+    }
+
     bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array)
     {
-        if (!Value || !Array.IsArray() || !Array.ElementType ||
-            Array.ElementType->Kind == ETypeKind::Class ||
-            (Array.ElementType->Kind == ETypeKind::Primitive && !IsSupportedPrimitiveType(*Array.ElementType)))
+        if (!Value || !Array.IsArray() ||
+            (!Array.bElementsAreReferences && (!Array.ElementType ||
+             Array.ElementType->Kind == ETypeKind::Class ||
+             (Array.ElementType->Kind == ETypeKind::Primitive && !IsSupportedPrimitiveType(*Array.ElementType)))))
         {
             Archive.SetError();
             return false;
@@ -158,7 +185,7 @@ namespace
         // Registration records save and load capabilities separately. A save-only array
         // (for example, an element type that cannot be default-constructed) must not be
         // asked to decode into an empty destination.
-        if ((Archive.IsSaving() && !Array.CanSave()) ||
+        if ((Archive.IsSaving() && (!Array.Num || !Array.GetConst)) ||
             (Archive.IsLoading() && !Array.CanLoad()))
         {
             Archive.SetError();
@@ -197,7 +224,23 @@ namespace
             for (uint32_t Index = 0; Index < Count; ++Index)
             {
                 void* Element = Array.AddDefault(Value);
-                if (!Element || !SerializeValue(Archive, Element, *Array.ElementType))
+                if (!Element)
+                {
+                    Archive.SetError();
+                    return false;
+                }
+                if (Array.bElementsAreReferences)
+                {
+                    FString PersistentID;
+                    void* Object = nullptr;
+                    if (!SerializeObjectReference(Archive, PersistentID, Object, false) ||
+                        !Array.AssignReference || !Array.AssignReference(Element, Object))
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                }
+                else if (!SerializeValue(Archive, Element, *Array.ElementType))
                 {
                     Archive.SetError();
                     return false;
@@ -209,7 +252,25 @@ namespace
         for (uint32_t Index = 0; Index < Count; ++Index)
         {
             const void* Element = Array.GetConst(Value, static_cast<int32_t>(Index));
-            if (!Element || !SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType))
+            if (!Element)
+            {
+                Archive.SetError();
+                return false;
+            }
+            if (Array.bElementsAreReferences)
+            {
+                if (!Array.GetPersistentID)
+                {
+                    Archive.SetError();
+                    return false;
+                }
+                FString PersistentID = Array.GetPersistentID(Element);
+                void* Object = nullptr;
+                if (!SerializeObjectReference(Archive, PersistentID, Object,
+                    Array.ResolveReference ? Array.ResolveReference(Element) != nullptr : false))
+                    return false;
+            }
+            else if (!SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType))
             {
                 Archive.SetError();
                 return false;
@@ -234,6 +295,9 @@ namespace
         FArchive* Archive;
         const FTypeInfo* KeyType;
         const FTypeInfo* ValueType;
+        bool bValuesAreReferences = false;
+        FString (*GetValuePersistentID)(const void*) = nullptr;
+        void* (*MapResolveValueReference)(const void*) = nullptr;
         uint32_t SerializedCount = 0;
     };
 
@@ -243,8 +307,25 @@ namespace
         if (Context.Archive->IsError())
             return;
         if (!Key || !Value ||
-            !SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType) ||
-            !SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType))
+            !SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType))
+        {
+            Context.Archive->SetError();
+            return;
+        }
+        if (Context.bValuesAreReferences)
+        {
+            if (!Context.GetValuePersistentID)
+            {
+                Context.Archive->SetError();
+                return;
+            }
+            FString PersistentID = Context.GetValuePersistentID(Value);
+            void* Object = nullptr;
+            if (!SerializeObjectReference(*Context.Archive, PersistentID, Object,
+                Context.MapResolveValueReference ? Context.MapResolveValueReference(Value) != nullptr : false))
+                return;
+        }
+        else if (!SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType))
         {
             Context.Archive->SetError();
             return;
@@ -254,9 +335,9 @@ namespace
 
     bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map)
     {
-        if (!Value || !Map.IsMap() || !Map.KeyType || !Map.ValueType ||
-            !IsSupportedMapValueType(*Map.KeyType) ||
-            !IsSupportedMapValueType(*Map.ValueType))
+        if (!Value || !Map.IsMap() || !Map.KeyType ||
+            (!Map.bValuesAreReferences && (!Map.ValueType || !IsSupportedMapValueType(*Map.ValueType))) ||
+            !IsSupportedMapValueType(*Map.KeyType) || Map.bKeysAreReferences)
         {
             Archive.SetError();
             return false;
@@ -264,7 +345,8 @@ namespace
 
         // As with arrays, the metadata declares enumeration and mutation capabilities
         // separately; a map that can be written cannot necessarily be reconstructed.
-        if ((Archive.IsSaving() && !Map.CanSave()) ||
+        if ((Archive.IsSaving() && (!Map.Num || !Map.ForEach || !Map.KeyType ||
+                (!Map.bValuesAreReferences && !Map.ValueType))) ||
             (Archive.IsLoading() && !Map.CanLoad()))
         {
             Archive.SetError();
@@ -289,7 +371,7 @@ namespace
 
         if (Archive.IsSaving())
         {
-            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, 0 };
+            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, Map.bValuesAreReferences, Map.GetValuePersistentID, Map.ResolveValueReference, 0 };
             Map.ForEach(Value, &SerializeMapEntry, &Context);
             if (!Archive.IsError() && Context.SerializedCount != Count)
                 Archive.SetError();
@@ -332,7 +414,23 @@ namespace
 
             void* MappedValue = Map.FindOrAdd(Value, Key);
             Map.DestroyKey(Key);
-            if (!MappedValue || !SerializeValue(Archive, MappedValue, *Map.ValueType))
+            if (!MappedValue)
+            {
+                Archive.SetError();
+                return false;
+            }
+            if (Map.bValuesAreReferences)
+            {
+                FString PersistentID;
+                void* Object = nullptr;
+                if (!SerializeObjectReference(Archive, PersistentID, Object, false) ||
+                    !Map.AssignValueReference || !Map.AssignValueReference(MappedValue, Object))
+                {
+                    Archive.SetError();
+                    return false;
+                }
+            }
+            else if (!SerializeValue(Archive, MappedValue, *Map.ValueType))
             {
                 Archive.SetError();
                 return false;
@@ -362,10 +460,43 @@ namespace
             if (Archive.IsError())
                 return false;
 
-            if (Property.Reference != EPropertyReference::None || !Property.GetConst)
+            if (!Property.GetConst)
             {
                 Archive.SetError();
                 return false;
+            }
+            if (Property.Reference != EPropertyReference::None)
+            {
+                if (Archive.IsSaving())
+                {
+                    if (!Property.GetReferencePersistentID)
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                    FString PersistentID = Property.GetReferencePersistentID(Value);
+                    void* Object = nullptr;
+                    if (!SerializeObjectReference(Archive, PersistentID, Object,
+                        Property.ResolveReference(Value) != nullptr))
+                        return false;
+                }
+                else
+                {
+                    if (!Property.GetMutable || !Property.AssignReference)
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                    FString PersistentID;
+                    void* Object = nullptr;
+                    if (!SerializeObjectReference(Archive, PersistentID, Object, false) ||
+                        !Property.AssignReference(Value, Object))
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                }
+                continue;
             }
 
             void* MemberValue = nullptr;
@@ -431,6 +562,18 @@ namespace
     }
 }
 
+bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfoHandle& Type)
+{
+    if (!Type)
+    {
+        Archive.SetError();
+        return false;
+    }
+
+    // Keep the handle alive until all property callbacks and nested type operations finish.
+    return SerializeReflected(Archive, Value, *Type);
+}
+
 bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type)
 {
     if (Archive.IsError() || !Value)
@@ -445,5 +588,15 @@ bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type)
         return false;
     }
 
-    return SerializeValue(Archive, Value, Type);
+    // Container callbacks and reflected constructors may allocate or throw. Treat
+    // those failures like malformed input instead of unwinding through archive callers.
+    try
+    {
+        return SerializeValue(Archive, Value, Type);
+    }
+    catch (...)
+    {
+        Archive.SetError();
+        return false;
+    }
 }

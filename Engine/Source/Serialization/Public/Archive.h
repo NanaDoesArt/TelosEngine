@@ -27,6 +27,17 @@ public:
 
     void SetError() { bError = true; }
 
+    using FObjectReferenceResolver = void* (*)(const FString&, void*);
+    void SetObjectReferenceResolver(FObjectReferenceResolver Resolver, void* Context)
+    {
+        ObjectReferenceResolver = Resolver;
+        ObjectReferenceContext = Context;
+    }
+    void* ResolveObjectReference(const FString& PersistentID) const
+    {
+        return ObjectReferenceResolver ? ObjectReferenceResolver(PersistentID, ObjectReferenceContext) : nullptr;
+    }
+
     uint64_t GetMaxStringBytes() const { return MaxStringBytes; }
     void SetMaxStringBytes(uint64_t MaxBytes) { MaxStringBytes = MaxBytes; }
 
@@ -41,4 +52,6 @@ protected:
     bool bError = false;
     uint64_t MaxStringBytes = 64ull * 1024ull * 1024ull;
     uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
+    FObjectReferenceResolver ObjectReferenceResolver = nullptr;
+    void* ObjectReferenceContext = nullptr;
 };

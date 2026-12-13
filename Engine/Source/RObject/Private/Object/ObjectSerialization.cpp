@@ -2,6 +2,14 @@
 #include "Core.h"
 #include "Serialization.h"
 
+namespace
+{
+    void* ResolvePersistentObjectReference(const FString& PersistentID, void*)
+    {
+        return FObjectRegistry::Get().FindObjectByPersistentID(PersistentID);
+    }
+}
+
 bool SaveObject(FArchive& Ar, RObject* Object)
 {
     if (Ar.IsLoading())
@@ -29,10 +37,18 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     uint32_t Tag = ObjectRecordTag;
     uint32_t Version = ObjectRecordVersion;
     FString ClassPath = Class->GetPath();
+    FString PersistentID = Object->GetPersistentID();
+    if (PersistentID.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error, "[ObjectSerialization] Refusing to save '{}' without a persistent identity.", ClassPath.CStr());
+        Ar.SetError();
+        return false;
+    }
 
     Ar << Tag;
     Ar << Version;
     Ar << ClassPath;
+    Ar << PersistentID;
     if (Ar.IsError())
     {
         return false;
@@ -75,10 +91,12 @@ bool LoadObject(
     uint32_t Tag = 0;
     uint32_t Version = 0;
     FString ClassPath;
+    FString PersistentID;
 
     Ar << Tag;
     Ar << Version;
     Ar << ClassPath;
+    Ar << PersistentID;
     if (Ar.IsError())
     {
         return false;
@@ -110,9 +128,9 @@ bool LoadObject(
         return false;
     }
 
-    if (ClassPath.IsEmpty())
+    if (ClassPath.IsEmpty() || PersistentID.IsEmpty())
     {
-        TELOS_LOG(LogCore, Error, "[ObjectSerialization] Object record has an empty class path.");
+        TELOS_LOG(LogCore, Error, "[ObjectSerialization] Object record has an empty class path or persistent identity.");
         Ar.SetError();
         return false;
     }
@@ -210,6 +228,18 @@ bool LoadObject(
         Ar.SetError();
         return false;
     }
+
+    if (!Registry.RestorePersistentID(Object, PersistentID))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectSerialization] Could not restore persistent identity '{}' for '{}'; it may already be in use.",
+            PersistentID.CStr(), ClassPath.CStr());
+        Destroy(Object);
+        Ar.SetError();
+        return false;
+    }
+
+    Ar.SetObjectReferenceResolver(&ResolvePersistentObjectReference, nullptr);
 
     try
     {

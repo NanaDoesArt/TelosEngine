@@ -1,5 +1,7 @@
 #include "MemoryArchive.h"
 #include <limits>
+#include <new>
+#include <stdexcept>
 
 FMemoryWriter::FMemoryWriter(TArray<uint8_t>& InBytes, bool bAppend)
     : Bytes(InBytes)
@@ -26,11 +28,21 @@ void FMemoryWriter::SerializeBytes(void* Data, uint64_t Size)
     }
 
     const uint8_t* Source = static_cast<const uint8_t*>(Data);
-    for (uint64_t Index = 0; Index < Size; ++Index)
+    uint64_t Appended = 0;
+    try
     {
-        Bytes.Add(Source[Index]);
+        for (; Appended < Size; ++Appended)
+            Bytes.Add(Source[Appended]);
     }
-    Position += Size;
+    catch (const std::bad_alloc&)
+    {
+        SetError();
+    }
+    catch (const std::length_error&)
+    {
+        SetError();
+    }
+    Position += Appended;
 }
 
 FMemoryReader::FMemoryReader(const TArray<uint8_t>& InBytes)

@@ -3,6 +3,7 @@
 #include "RObjectAPI.h"
 #include "PropertyInfo.h"
 #include "TypeInfo.h"
+#include "ReflectionRegistry.h"
 
 class RObject;
 
@@ -31,6 +32,12 @@ namespace ObjectVisitation
     // visitor makes the walk a counting-only pass.
     RObject_API int32_t VisitEngineReferences(
         const FTypeInfo& Type,
+        void* Value,
+        FEngineReferenceVisitor Visitor);
+
+    // Pins the declaring module while property accessors are traversed and callbacks run.
+    RObject_API int32_t VisitEngineReferences(
+        const FTypeInfoHandle& OwnerType,
         void* Value,
         FEngineReferenceVisitor Visitor);
 }

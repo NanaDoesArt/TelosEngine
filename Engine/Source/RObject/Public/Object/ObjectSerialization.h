@@ -16,6 +16,7 @@
 //     uint32_t Tag       ('TOBJ')
 //     uint32_t Version
 //     FString  ClassPath (/Script/<Module>.<Namespace>.<Type>)
+//     FString  PersistentID (stable identity of this object instance)
 //     payload            (the class's Serialize)
 //
 // The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
@@ -34,7 +35,7 @@
 
 // "TOBJ" in little-endian byte order.
 inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
-inline constexpr uint32_t ObjectRecordVersion = 1u;
+inline constexpr uint32_t ObjectRecordVersion = 2u;
 
 // Writes one record for Object. Returns false and marks the archive on a defect. The caller
 // is responsible for choosing the archive's outer file header/version, if any.

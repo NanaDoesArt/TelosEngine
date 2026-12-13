@@ -6,6 +6,7 @@
 #include <initializer_list>
 
 struct FTypeInfo;
+class FTypeInfoHandle;
 
 // ==============================================================================
 // Reflected function metadata
@@ -185,6 +186,7 @@ struct FReturnValue
 // requires.) A consumer that needs the exception's identity must not route it through
 // reflection.
 using FInvokeFunction = bool (*)(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue);
+using FValidateFunctionInstance = bool (*)(const void* Instance);
 
 // One reflected function.
 //
@@ -228,6 +230,11 @@ struct FFunctionInfo
     // Null when the function is describable but its signature is not invokable yet.
     FInvokeFunction Invoke = nullptr;
 
+    // Optional owner-runtime validation. Generic reflected value types leave this null;
+    // engine object registration installs a validator that checks registry membership
+    // and the exact declaring-class subobject before the generated thunk casts Instance.
+    FValidateFunctionInstance ValidateInstance = nullptr;
+
     // Null when Invoke is set. When the invocation layer does not support the signature,
     // this names the first unsupported part, so a consumer can explain why without
     // re-deriving the signature traits. Hand-built descriptors may leave it null.
@@ -235,21 +242,35 @@ struct FFunctionInfo
 
     bool IsInvokable() const { return Invoke != nullptr; }
 
-    // Checked entry points. Prefer these to calling Invoke directly: a function that is
-    // described but not invokable (Invoke == null) simply reports failure instead of crashing.
+    // Compatibility entry point for locally owned descriptors. It validates invokability,
+    // but does not pin the module that contains Invoke. For registry-owned metadata use the
+    // overload taking FTypeInfoHandle; that overload verifies descriptor ownership and holds
+    // the declaring module loaded for the complete call.
     //
     // Instance is the address of the type the function was registered on (TOwner), never the
     // address of one of its bases.
     bool Call(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue) const
     {
-        return Invoke != nullptr && Invoke(Instance, Arguments, ReturnValue);
+        return Invoke != nullptr &&
+            (!ValidateInstance || ValidateInstance(Instance)) &&
+            Invoke(Instance, Arguments, ReturnValue);
     }
+
+    // Lifetime-safe call for registry-owned descriptors. The handle must be the type
+    // that declared this function (for inherited functions, use the declaring base type).
+    bool Call(const FTypeInfoHandle& OwnerType, void* Instance,
+        const FArgumentList& Arguments, FReturnValue& ReturnValue) const;
 
     // For an instance the caller only holds by const: only const-qualified functions may run.
     bool CallConst(const void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue) const
     {
-        return bIsConst && Call(const_cast<void*>(Instance), Arguments, ReturnValue);
+        return bIsConst && Invoke != nullptr &&
+            (!ValidateInstance || ValidateInstance(Instance)) &&
+            Invoke(const_cast<void*>(Instance), Arguments, ReturnValue);
     }
+
+    bool CallConst(const FTypeInfoHandle& OwnerType, const void* Instance,
+        const FArgumentList& Arguments, FReturnValue& ReturnValue) const;
 
     // Destroys a constructed value result through its reflected type operations. Returns
     // false without changing the slot if the return type is unresolved or has no destructor.

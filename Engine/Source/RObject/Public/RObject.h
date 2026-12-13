@@ -10,3 +10,4 @@
 #include "Object/Interface.h"
 #include "Object/ObjectRegistry.h"
 #include "Templates/WeakObjectPtr.h"
+#include "Templates/SharedObjectPtr.h"

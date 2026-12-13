@@ -9,6 +9,8 @@
 #include "Templates/TypeName.h"
 #include <initializer_list>
 #include <utility>
+#include <type_traits>
+#include <cstdint>
 
 // Clang-only member annotations consumed by TelosReflectionHeaderTool.
 // Type-prefix macros (RCLASS/RSTRUCT) are read from active preprocessor expansions.
@@ -23,6 +25,7 @@
 // Type-level metadata is read from the active macro invocation by HeaderTool.
 // These declaration-prefix markers must not inject attributes before class/struct.
 #define RSTRUCT(...)
+#define RENUM(...)
 
 // The HeaderTool specializes this access shim in the owning module's generated source.
 // Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so
@@ -69,6 +72,24 @@ struct TGeneratedReflectionAccess;
 // The macro also records the exact tokens the author wrote, so ReflectionCodegen can
 // re-emit this declaration. They are provenance, not identity: renaming the display name
 // does not change the member, and the registry never reads the tokens.
+// Build an enum entry without narrowing unsigned values. HeaderTool-generated
+// registration uses this helper for each enumerator, including aliases.
+template <typename TEnum>
+FEnumValueInfo MakeEnumValue(const char* Name, TEnum Value)
+{
+    static_assert(std::is_enum_v<TEnum>, "MakeEnumValue requires an enum type.");
+    using TUnderlying = std::underlying_type_t<TEnum>;
+    using TUnsigned = std::make_unsigned_t<TUnderlying>;
+    FEnumValueInfo Result;
+    Result.Name = Name ? Name : "";
+    const TUnderlying UnderlyingValue = static_cast<TUnderlying>(Value);
+    Result.ValueBits = static_cast<uint64_t>(static_cast<TUnsigned>(UnderlyingValue));
+    if constexpr (std::is_signed_v<TUnderlying>)
+        Result.SignedValue = static_cast<int64_t>(UnderlyingValue);
+    Result.bIsSigned = std::is_signed_v<TUnderlying>;
+    return Result;
+}
+
 #define RREFLECT_PROPERTY(TYPE, MemberName, PropertyName) \
     MakeProperty<TYPE, &TYPE::MemberName>(PropertyName, #TYPE, #MemberName)
 
@@ -369,19 +390,26 @@ FPropertyInfo MakeEngineReference(const char* PropertyName)
     using TProperty = TMemberProperty<TOwner, MemberPointer>;
     using TMemberType = std::remove_cv_t<typename TProperty::TMemberType>;
 
-    static_assert(std::is_pointer_v<TMemberType>,
-        "An engine reference property must be a pointer member; this one holds its value.");
-    static_assert(!std::is_const_v<std::remove_pointer_t<TMemberType>>,
-        "An engine reference must point at a mutable object: visitation hands out RObject*.");
+    static_assert(PropertyAccessorDetail::TIsEngineObjectReference<TMemberType>::value,
+        "An engine reference must be an RObject pointer, TStrongObjectPtr, or TWeakObjectPtr.");
 
     FPropertyInfo Property;
     Property.Name = PropertyName;
     Property.GetConst = &TProperty::GetConst;
     Property.Reference = EPropertyReference::EngineObject;
     Property.ResolveReference = &TProperty::ResolveReferenceValue;
+    Property.GetReferencePersistentID = &TProperty::GetReferencePersistentIDValue;
     if constexpr (!TProperty::bIsReadOnly)
     {
         Property.GetMutable = &TProperty::GetMutable;
+        Property.AssignReference = [](void* Instance, void* Object) -> bool
+        {
+            if (!Instance) return false;
+            auto* Member = static_cast<TMemberType*>(TProperty::GetMutable(Instance));
+            if (!Member) return false;
+            PropertyAccessorDetail::TEngineReferencePointer<TMemberType>::FromObject(*Member, Object);
+            return true;
+        };
     }
     return Property;
 }
@@ -410,7 +438,13 @@ struct FReflectedTypeMembers
 {
     TArray<FPropertyInfo> Properties;
     TArray<FFunctionInfo> Functions;
+    TArray<FEnumValueInfo> EnumValues;
 };
+
+inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FEnumValueInfo Value)
+{
+    Members.EnumValues.Add(std::move(Value));
+}
 
 inline void AccumulateReflectedMember(FReflectedTypeMembers& Members, FPropertyInfo Property)
 {
@@ -476,6 +510,7 @@ ETypeRegistrationResult RegisterReflectedTypeWithMetadata(
         Info.Operations = TTypeOperationsFor<T>::Make();
     Info.Properties = std::move(Reflected.Properties);
     Info.Functions = std::move(Reflected.Functions);
+    Info.EnumValues = std::move(Reflected.EnumValues);
 
     return FReflectionRegistry::Get().RegisterType(std::move(Info));
 }

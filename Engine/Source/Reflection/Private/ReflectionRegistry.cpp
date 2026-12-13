@@ -4,9 +4,35 @@
 #include "Modules/ModuleInterface.h"
 #include <cstring>
 #include <utility>
+#include <thread>
+#include <mutex>
+#include <cstdlib>
 
 namespace
 {
+    // The registry deliberately exposes stable raw descriptor pointers. A mutex around
+    // individual lookups would not protect those pointers after the lock was released.
+    // Until callers use scoped read handles, serialize the entire registry contract onto
+    // the startup/game thread and fail immediately on an accidental worker-thread call.
+    void CheckReflectionRegistryThread(const char* Operation)
+    {
+        static std::mutex BindingMutex;
+        static std::thread::id OwnerThread;
+        const std::thread::id CurrentThread = std::this_thread::get_id();
+        {
+            std::lock_guard<std::mutex> Lock(BindingMutex);
+            if (OwnerThread == std::thread::id{})
+                OwnerThread = CurrentThread;
+        }
+        if (OwnerThread != CurrentThread)
+        {
+            TELOS_LOG(LogCore, Fatal,
+                "[ReflectionRegistry] Thread violation: '{}' must run on the registry owner thread.",
+                Operation);
+            std::abort();
+        }
+    }
+
     // The built-in descriptors are instantiated in this module, so their operation pointers
     // belong to this module's library and this module must release them before it is freed.
     // The module name comes from the build definition rather than a literal so a renamed
@@ -800,6 +826,28 @@ namespace
         {
             return false;
         }
+        if (Existing.EnumValues.Num() != Incoming.EnumValues.Num())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Enumerator count mismatch for '{}': '{}' registered {}, '{}' registered {}.",
+                Name, Existing.OwningModule.CStr(), Existing.EnumValues.Num(),
+                Incoming.OwningModule.CStr(), Incoming.EnumValues.Num());
+            return false;
+        }
+        for (int32_t Index = 0; Index < Existing.EnumValues.Num(); ++Index)
+        {
+            const FEnumValueInfo& A = Existing.EnumValues[Index];
+            const FEnumValueInfo& B = Incoming.EnumValues[Index];
+            if (A.Name != B.Name || A.ValueBits != B.ValueBits ||
+                A.bIsSigned != B.bIsSigned || !MetadataAgree(A.Metadata, B.Metadata))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Enumerator mismatch for '{}' at index {} between '{}' and '{}'.",
+                    Name, Index, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+        }
+
 
         if (Existing.Properties.Num() != Incoming.Properties.Num())
         {
@@ -867,7 +915,11 @@ namespace
                 ((Registered.Array.GetConst != nullptr) == (Candidate.Array.GetConst != nullptr)) &&
                 ((Registered.Array.GetMutable != nullptr) == (Candidate.Array.GetMutable != nullptr)) &&
                 ((Registered.Array.Clear != nullptr) == (Candidate.Array.Clear != nullptr)) &&
-                ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr));
+                ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr)) &&
+                Registered.Array.bElementsAreReferences == Candidate.Array.bElementsAreReferences &&
+                ((Registered.Array.ResolveReference != nullptr) == (Candidate.Array.ResolveReference != nullptr)) &&
+                 ((Registered.Array.AssignReference != nullptr) == (Candidate.Array.AssignReference != nullptr)) &&
+                 ((Registered.Array.GetPersistentID != nullptr) == (Candidate.Array.GetPersistentID != nullptr));
             const bool bSameMapTypes =
                 OptionalTextEquals(Registered.Map.KeyTypeName, Candidate.Map.KeyTypeName) &&
                 OptionalTextEquals(Registered.Map.ValueTypeName, Candidate.Map.ValueTypeName);
@@ -879,7 +931,13 @@ namespace
                 ((Registered.Map.Contains != nullptr) == (Candidate.Map.Contains != nullptr)) &&
                 ((Registered.Map.FindOrAdd != nullptr) == (Candidate.Map.FindOrAdd != nullptr)) &&
                 ((Registered.Map.CreateKey != nullptr) == (Candidate.Map.CreateKey != nullptr)) &&
-                ((Registered.Map.DestroyKey != nullptr) == (Candidate.Map.DestroyKey != nullptr));
+                ((Registered.Map.DestroyKey != nullptr) == (Candidate.Map.DestroyKey != nullptr)) &&
+                Registered.Map.bKeysAreReferences == Candidate.Map.bKeysAreReferences &&
+                ((Registered.Map.ResolveKeyReference != nullptr) == (Candidate.Map.ResolveKeyReference != nullptr)) &&
+                Registered.Map.bValuesAreReferences == Candidate.Map.bValuesAreReferences &&
+                ((Registered.Map.ResolveValueReference != nullptr) == (Candidate.Map.ResolveValueReference != nullptr)) &&
+                 ((Registered.Map.AssignValueReference != nullptr) == (Candidate.Map.AssignValueReference != nullptr)) &&
+                 ((Registered.Map.GetValuePersistentID != nullptr) == (Candidate.Map.GetValuePersistentID != nullptr));
             if (!bSameArrayShape || !bSameMapShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
             {
                 TELOS_LOG(
@@ -916,7 +974,9 @@ namespace
             // Reference-ness changes what visitation follows and what a consumer may treat
             // as a live object, so two modules that disagree about it describe the property
             // differently even though the member pointer is the same.
-            if (Registered.Reference != Candidate.Reference)
+            if (Registered.Reference != Candidate.Reference ||
+                ((Registered.AssignReference != nullptr) != (Candidate.AssignReference != nullptr)) ||
+                ((Registered.GetReferencePersistentID != nullptr) != (Candidate.GetReferencePersistentID != nullptr)))
             {
                 TELOS_LOG(
                     LogCore,
@@ -1092,6 +1152,7 @@ bool FReflectionRegistry::RegisterModulePackage(
     const FString& ModuleName,
     const FString& PackagePath)
 {
+    CheckReflectionRegistryThread("RegisterModulePackage");
     if (ModuleName.IsEmpty() || PackagePath.IsEmpty() ||
         PackagePath.CStr()[0] != '/' ||
         PackagePath.CStr()[PackagePath.Len() - 1] == '/' ||
@@ -1133,18 +1194,21 @@ bool FReflectionRegistry::RegisterModulePackage(
 
 bool FReflectionRegistry::UnregisterModulePackages(const FString& ModuleName)
 {
+    CheckReflectionRegistryThread("UnregisterModulePackages");
     Storage().ModulePackages.Remove(ModuleName);
     return true;
 }
 
 FString FReflectionRegistry::GetModulePackagePath(const FString& ModuleName) const
 {
+    CheckReflectionRegistryThread("GetModulePackagePath");
     const FString* PackagePath = Storage().ModulePackages.Find(ModuleName);
     return PackagePath ? *PackagePath : FString();
 }
 
 ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 {
+    CheckReflectionRegistryThread("RegisterType");
     EnsureBuiltinTypes(*this);
 
     if (Info.Name.IsEmpty())
@@ -1227,6 +1291,38 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::Failed;
     }
 
+    if (Info.Kind == ETypeKind::Enum)
+    {
+        for (int32_t Index = 0; Index < Info.EnumValues.Num(); ++Index)
+        {
+            const FEnumValueInfo& Value = Info.EnumValues[Index];
+            if (Value.Name.IsEmpty() || Value.bIsSigned != Info.bEnumUnderlyingSigned)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing enum '{}': enumerator at index {} has an empty name or incompatible signedness.",
+                    Info.Name.CStr(), Index);
+                return ETypeRegistrationResult::Failed;
+            }
+            for (int32_t Previous = 0; Previous < Index; ++Previous)
+            {
+                if (Info.EnumValues[Previous].Name == Value.Name)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[ReflectionRegistry] Refusing enum '{}': enumerator name '{}' is duplicated.",
+                        Info.Name.CStr(), Value.Name.CStr());
+                    return ETypeRegistrationResult::Failed;
+                }
+            }
+        }
+    }
+    else if (Info.EnumValues.Num() != 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing non-enum '{}': enumerator metadata was supplied.",
+            Info.Name.CStr());
+        return ETypeRegistrationResult::Failed;
+    }
+
     if (Info.Size == 0 || Info.Alignment == 0)
     {
         // sizeof is never zero for a complete object type. A descriptor that says
@@ -1289,8 +1385,10 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         {
             if (!Property.Array.Num || !Property.Array.GetConst || !Property.Array.GetMutable ||
                 !Property.Array.Clear || !Property.Array.ElementTypeName || !*Property.Array.ElementTypeName ||
-                Property.Type || Property.Reference != EPropertyReference::None ||
-                Property.ResolveReference)
+                Property.Type || Property.Reference != EPropertyReference::None || Property.ResolveReference ||
+                (Property.Array.bElementsAreReferences != (Property.Array.ResolveReference != nullptr)) ||
+                 (Property.Array.bElementsAreReferences &&
+                  (!Property.Array.AssignReference || !Property.Array.GetPersistentID)))
             {
                 TELOS_LOG(LogCore, Error,
                     "[ReflectionRegistry] Refusing to register '{}': array property '{}' has incomplete or conflicting metadata.",
@@ -1299,7 +1397,8 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             }
         }
         else if (Property.Array.ElementType || Property.Array.Num || Property.Array.GetConst ||
-                 Property.Array.GetMutable || Property.Array.Clear || Property.Array.AddDefault)
+                 Property.Array.GetMutable || Property.Array.Clear || Property.Array.AddDefault ||
+                 Property.Array.bElementsAreReferences || Property.Array.ResolveReference)
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has array operations without an element type.",
@@ -1315,7 +1414,11 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 !Property.Map.Contains || !Property.Map.FindOrAdd ||
                 !Property.Map.CreateKey || !Property.Map.DestroyKey ||
                 Property.Array.IsArray() || Property.Type ||
-                Property.Reference != EPropertyReference::None || Property.ResolveReference)
+                Property.Reference != EPropertyReference::None || Property.ResolveReference ||
+                (Property.Map.bKeysAreReferences != (Property.Map.ResolveKeyReference != nullptr)) ||
+                (Property.Map.bValuesAreReferences != (Property.Map.ResolveValueReference != nullptr)) ||
+                 (Property.Map.bValuesAreReferences &&
+                  (!Property.Map.AssignValueReference || !Property.Map.GetValuePersistentID))
             {
                 TELOS_LOG(LogCore, Error,
                     "[ReflectionRegistry] Refusing to register '{}': map property '{}' has incomplete or conflicting metadata.",
@@ -1325,7 +1428,9 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         }
         else if (Property.Map.KeyType || Property.Map.ValueType || Property.Map.Num ||
                  Property.Map.ForEach || Property.Map.Clear || Property.Map.Contains ||
-                 Property.Map.FindOrAdd || Property.Map.CreateKey || Property.Map.DestroyKey)
+                 Property.Map.FindOrAdd || Property.Map.CreateKey || Property.Map.DestroyKey ||
+                 Property.Map.bKeysAreReferences || Property.Map.ResolveKeyReference ||
+                 Property.Map.bValuesAreReferences || Property.Map.ResolveValueReference)
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has map operations without key/value type identities.",
@@ -1347,7 +1452,8 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         // The reference flag and its accessor are one fact stored twice. A consumer trusts
         // the flag, so a mismatch would either hide a live reference from visitation or make
         // it call a null accessor. Accept neither half.
-        if (Property.Reference != EPropertyReference::None && !Property.ResolveReference)
+        if (Property.Reference != EPropertyReference::None &&
+            (!Property.ResolveReference || !Property.GetReferencePersistentID))
         {
             TELOS_LOG(
                 LogCore,
@@ -1359,7 +1465,21 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
             return ETypeRegistrationResult::Failed;
         }
 
-        if (Property.Reference == EPropertyReference::None && Property.ResolveReference)
+        if (Property.Reference != EPropertyReference::None &&
+            Property.AssignReference && Property.IsReadOnly())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': read-only reference property '{}' exposes an assignment callback.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Reference == EPropertyReference::None &&
+            (Property.ResolveReference || Property.AssignReference || Property.GetReferencePersistentID))
         {
             TELOS_LOG(
                 LogCore,
@@ -1489,11 +1609,13 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
 
 const FTypeInfo* FReflectionRegistry::FindType(const FString& Name) const
 {
+    CheckReflectionRegistryThread("FindType");
     return Storage().Types.Find(Name);
 }
 
 const FTypeInfo* FReflectionRegistry::FindType(const char* Name) const
 {
+    CheckReflectionRegistryThread("FindType");
     if (!Name || !*Name)
     {
         return nullptr;
@@ -1503,12 +1625,14 @@ const FTypeInfo* FReflectionRegistry::FindType(const char* Name) const
 
 const FTypeInfo* FReflectionRegistry::FindTypeByPath(const FString& Path) const
 {
+    CheckReflectionRegistryThread("FindTypeByPath");
     const FString* Name = Storage().TypesByPath.Find(Path);
     return Name ? Storage().Types.Find(*Name) : nullptr;
 }
 
 const FTypeInfo* FReflectionRegistry::FindTypeByPath(const char* Path) const
 {
+    CheckReflectionRegistryThread("FindTypeByPath");
     if (!Path || !*Path)
     {
         return nullptr;
@@ -1516,8 +1640,57 @@ const FTypeInfo* FReflectionRegistry::FindTypeByPath(const char* Path) const
     return FindTypeByPath(FString(Path));
 }
 
+FTypeInfoHandle FReflectionRegistry::FindTypeHandle(const FString& Name) const
+{
+    CheckReflectionRegistryThread("FindTypeHandle");
+    const FTypeInfo* Type = FindType(Name);
+    if (!Type)
+        return {};
+
+    FModuleLease Lease(Type->OwningModule);
+    if (!Lease.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Could not pin module '{}' while acquiring metadata for '{}'.",
+            Type->OwningModule.CStr(), Type->Name.CStr());
+        return {};
+    }
+    return FTypeInfoHandle(Type, std::move(Lease));
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeHandle(const char* Name) const
+{
+    CheckReflectionRegistryThread("FindTypeHandle");
+    return Name && *Name ? FindTypeHandle(FString(Name)) : FTypeInfoHandle{};
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeByPathHandle(const FString& Path) const
+{
+    CheckReflectionRegistryThread("FindTypeByPathHandle");
+    const FTypeInfo* Type = FindTypeByPath(Path);
+    if (!Type)
+        return {};
+
+    FModuleLease Lease(Type->OwningModule);
+    if (!Lease.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Could not pin module '{}' while acquiring metadata for '{}'.",
+            Type->OwningModule.CStr(), Type->Name.CStr());
+        return {};
+    }
+    return FTypeInfoHandle(Type, std::move(Lease));
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeByPathHandle(const char* Path) const
+{
+    CheckReflectionRegistryThread("FindTypeByPathHandle");
+    return Path && *Path ? FindTypeByPathHandle(FString(Path)) : FTypeInfoHandle{};
+}
+
 bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& ModuleName)
 {
+    CheckReflectionRegistryThread("UnregisterType");
     if (Name.IsEmpty())
     {
         return true;
@@ -1581,6 +1754,7 @@ bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& Mod
 
 bool FReflectionRegistry::UnregisterType(const char* Name, const FString& ModuleName)
 {
+    CheckReflectionRegistryThread("UnregisterType");
     if (!Name || !*Name)
     {
         return true;
@@ -1590,6 +1764,7 @@ bool FReflectionRegistry::UnregisterType(const char* Name, const FString& Module
 
 bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
 {
+    CheckReflectionRegistryThread("UnregisterModuleTypes");
     TArray<FString> Removable;
     if (!PlanModuleUnregistration(ModuleName, Removable))
     {
@@ -1622,6 +1797,7 @@ bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
 
 bool FReflectionRegistry::CanUnregisterModuleTypes(const FString& ModuleName) const
 {
+    CheckReflectionRegistryThread("CanUnregisterModuleTypes");
     TArray<FString> Removable;
     return PlanModuleUnregistration(ModuleName, Removable);
 }
@@ -1629,6 +1805,7 @@ bool FReflectionRegistry::CanUnregisterModuleTypes(const FString& ModuleName) co
 
 void FReflectionRegistry::ResolveTypeReferences()
 {
+    CheckReflectionRegistryThread("ResolveTypeReferences");
     for (auto& Pair : Storage().Types)
     {
         FTypeInfo& Type = Pair.second;
@@ -1636,15 +1813,15 @@ void FReflectionRegistry::ResolveTypeReferences()
         {
             if (Property.Array.IsArray())
             {
-                if (!Property.Array.ElementType && Property.Array.ElementTypeName)
+                if (!Property.Array.bElementsAreReferences && !Property.Array.ElementType && Property.Array.ElementTypeName)
                     Property.Array.ElementType = Storage().Types.Find(FString(Property.Array.ElementTypeName));
                 continue;
             }
             if (Property.Map.IsMap())
             {
-                if (!Property.Map.KeyType && Property.Map.KeyTypeName)
+                if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType && Property.Map.KeyTypeName)
                     Property.Map.KeyType = Storage().Types.Find(FString(Property.Map.KeyTypeName));
-                if (!Property.Map.ValueType && Property.Map.ValueTypeName)
+                if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType && Property.Map.ValueTypeName)
                     Property.Map.ValueType = Storage().Types.Find(FString(Property.Map.ValueTypeName));
                 continue;
             }
@@ -1674,6 +1851,7 @@ void FReflectionRegistry::ResolveTypeReferences()
 
 int32_t FReflectionRegistry::CountUnresolvedProperties() const
 {
+    CheckReflectionRegistryThread("CountUnresolvedProperties");
     int32_t Count = 0;
     for (const auto& Pair : Storage().Types)
     {
@@ -1683,12 +1861,12 @@ int32_t FReflectionRegistry::CountUnresolvedProperties() const
             // value, not a declared type. It is not unresolved, it is untyped by design.
             if (Property.Array.IsArray())
             {
-                if (!Property.Array.ElementType) ++Count;
+                if (!Property.Array.bElementsAreReferences && !Property.Array.ElementType) ++Count;
             }
             else if (Property.Map.IsMap())
             {
-                if (!Property.Map.KeyType) ++Count;
-                if (!Property.Map.ValueType) ++Count;
+                if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType) ++Count;
+                if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType) ++Count;
             }
             else if (!Property.Type && Property.Reference == EPropertyReference::None)
             {
@@ -1701,6 +1879,7 @@ int32_t FReflectionRegistry::CountUnresolvedProperties() const
 
 int32_t FReflectionRegistry::CountUnresolvedFunctionTypes() const
 {
+    CheckReflectionRegistryThread("CountUnresolvedFunctionTypes");
     int32_t Count = 0;
     for (const auto& Pair : Storage().Types)
     {
@@ -1727,5 +1906,6 @@ int32_t FReflectionRegistry::CountUnresolvedFunctionTypes() const
 
 int32_t FReflectionRegistry::GetRegisteredTypeCount() const
 {
+    CheckReflectionRegistryThread("GetRegisteredTypeCount");
     return Storage().Types.Num();
 }

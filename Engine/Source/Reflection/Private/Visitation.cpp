@@ -59,25 +59,33 @@ namespace ReflectionVisitation
             FReferenceVisitor Visitor,
             void* Context)
         {
-            if (!Property.Array.ElementType && Property.Array.ElementTypeName)
-            {
-                WarnUnresolvedTypeOnce(Property.Array.ElementTypeName, "array element type");
-            }
-
-            if (!Property.Array.CanSave() || !IsComposite(Property.Array.ElementType) ||
-                !Property.GetConst)
-            {
+            if (!Property.GetConst || !Property.Array.IsArray())
                 return 0;
-            }
 
             const void* ArrayAddress = Property.GetConst(Value);
             if (!ArrayAddress)
-            {
                 return 0;
+
+            const int32_t ElementCount = Property.Array.Num ? Property.Array.Num(ArrayAddress) : 0;
+            int32_t Visited = 0;
+            if (Property.Array.bElementsAreReferences && Property.Array.ResolveReference)
+            {
+                for (int32_t Index = 0; Index < ElementCount; ++Index)
+                {
+                    const void* Element = Property.Array.GetConst ? Property.Array.GetConst(ArrayAddress, Index) : nullptr;
+                    if (!Element) continue;
+                    void* Reference = Property.Array.ResolveReference(Element);
+                    if (Visitor) Visitor(Reference, Property, Context);
+                    ++Visited;
+                }
+                return Visited;
             }
 
-            const int32_t ElementCount = Property.Array.Num(ArrayAddress);
-            int32_t Visited = 0;
+            if (!Property.Array.ElementType && Property.Array.ElementTypeName)
+                WarnUnresolvedTypeOnce(Property.Array.ElementTypeName, "array element type");
+            if (!Property.Array.CanSave() || !IsComposite(Property.Array.ElementType))
+                return 0;
+
             for (int32_t Index = 0; Index < ElementCount; ++Index)
             {
                 const void* Element = Property.Array.GetConst(ArrayAddress, Index);
@@ -97,6 +105,11 @@ namespace ReflectionVisitation
         {
             const FTypeInfo* KeyType;
             const FTypeInfo* ValueType;
+            bool bKeysAreReferences;
+            void* (*ResolveKeyReference)(const void*);
+            bool bValuesAreReferences;
+            void* (*ResolveValueReference)(const void*);
+            const FPropertyInfo* Property;
             FReferenceVisitor Visitor;
             void* Context;
             int32_t Count;
@@ -110,22 +123,22 @@ namespace ReflectionVisitation
         {
             // ForEach is enough to enumerate; the write-side operations are not needed to
             // traverse. CanSave() checks the read capability without implying load support.
-            if (!Property.Map.KeyType && Property.Map.KeyTypeName)
+            if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType && Property.Map.KeyTypeName)
             {
                 WarnUnresolvedTypeOnce(Property.Map.KeyTypeName, "map key type");
             }
-            if (!Property.Map.ValueType && Property.Map.ValueTypeName)
+            if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType && Property.Map.ValueTypeName)
             {
                 WarnUnresolvedTypeOnce(Property.Map.ValueTypeName, "map value type");
             }
 
-            if (!Property.Map.CanSave() || !Property.GetConst)
+            if (!Property.Map.CanVisit() || !Property.GetConst)
             {
                 return 0;
             }
 
-            const bool bVisitKeys = IsComposite(Property.Map.KeyType);
-            const bool bVisitValues = IsComposite(Property.Map.ValueType);
+            const bool bVisitKeys = Property.Map.bKeysAreReferences || IsComposite(Property.Map.KeyType);
+            const bool bVisitValues = Property.Map.bValuesAreReferences || IsComposite(Property.Map.ValueType);
             if (!bVisitKeys && !bVisitValues)
             {
                 return 0;
@@ -140,6 +153,11 @@ namespace ReflectionVisitation
             FMapVisitContext MapContext{
                 Property.Map.KeyType,
                 Property.Map.ValueType,
+                Property.Map.bKeysAreReferences,
+                Property.Map.ResolveKeyReference,
+                Property.Map.bValuesAreReferences,
+                Property.Map.ResolveValueReference,
+                &Property,
                 Visitor,
                 Context,
                 0
@@ -150,21 +168,23 @@ namespace ReflectionVisitation
                 [](const void* Key, const void* MapValue, void* RawContext)
                 {
                     auto& Visit = *static_cast<FMapVisitContext*>(RawContext);
-                    if (Key && IsComposite(Visit.KeyType))
+                    if (Key && Visit.bKeysAreReferences && Visit.ResolveKeyReference)
                     {
-                        Visit.Count += VisitValue(
-                            *Visit.KeyType,
-                            const_cast<void*>(Key),
-                            Visit.Visitor,
-                            Visit.Context);
+                        if (Visit.Visitor) Visit.Visitor(Visit.ResolveKeyReference(Key), *Visit.Property, Visit.Context);
+                        ++Visit.Count;
                     }
-                    if (MapValue && IsComposite(Visit.ValueType))
+                    else if (Key && IsComposite(Visit.KeyType))
                     {
-                        Visit.Count += VisitValue(
-                            *Visit.ValueType,
-                            const_cast<void*>(MapValue),
-                            Visit.Visitor,
-                            Visit.Context);
+                        Visit.Count += VisitValue(*Visit.KeyType, const_cast<void*>(Key), Visit.Visitor, Visit.Context);
+                    }
+                    if (MapValue && Visit.bValuesAreReferences && Visit.ResolveValueReference)
+                    {
+                        if (Visit.Visitor) Visit.Visitor(Visit.ResolveValueReference(MapValue), *Visit.Property, Visit.Context);
+                        ++Visit.Count;
+                    }
+                    else if (MapValue && IsComposite(Visit.ValueType))
+                    {
+                        Visit.Count += VisitValue(*Visit.ValueType, const_cast<void*>(MapValue), Visit.Visitor, Visit.Context);
                     }
                 },
                 &MapContext);
@@ -260,5 +280,16 @@ namespace ReflectionVisitation
         void* Context)
     {
         return VisitValue(Type, Value, Visitor, Context);
+    }
+
+    Reflection_API int32_t VisitReferenceProperties(
+        const FTypeInfoHandle& OwnerType,
+        void* Value,
+        FReferenceVisitor Visitor,
+        void* Context)
+    {
+        return OwnerType
+            ? VisitValue(*OwnerType, Value, Visitor, Context)
+            : 0;
     }
 }

@@ -5,6 +5,7 @@
 #include "Templates/TypeName.h"
 #include "Modules/ModuleInterface.h"
 #include <cstdint>
+#include <cstdlib>
 #include <type_traits>
 #include <utility>
 
@@ -87,8 +88,11 @@ namespace ReflectionRegistryDetail
 // It does not create or destroy values, construct CDOs, or own objects. Those remain
 // the object runtime's responsibilities.
 //
-// Threading: registration and lookup happen on the game thread during module load,
-// module teardown, and engine startup. The registry is not internally synchronized.
+// Threading: every registry operation is bound to the thread that performs the first
+// registry operation (engine startup). All later registration, lookup, resolution and
+// teardown must run on that same thread. The implementation enforces this contract and
+// terminates on a violation; it does not pretend that a mutex makes returned raw metadata
+// pointers safe to use after a concurrent unregister.
 //
 // Lifetime: FindType() returns a pointer into registry-owned storage. The pointer is
 // valid until that type is unregistered. A type cannot be unregistered while another
@@ -96,6 +100,45 @@ namespace ReflectionRegistryDetail
 // dangle when its module unloads first. Consumers that cache a pointer across a module
 // unload must re-query it afterwards.
 // ==============================================================================
+
+// Scoped ownership of reflected metadata. The registry stores descriptors in its
+// own table, but their operations/accessors point into the declaring module. Holding
+// this handle pins that module, so every nested property/function pointer remains valid
+// until the handle is released. Do not cache raw FindType() results across a module boundary.
+class FTypeInfoHandle
+{
+public:
+    FTypeInfoHandle() = default;
+    FTypeInfoHandle(const FTypeInfoHandle&) = default;
+    FTypeInfoHandle& operator=(const FTypeInfoHandle&) = default;
+    FTypeInfoHandle(FTypeInfoHandle&&) noexcept = default;
+    FTypeInfoHandle& operator=(FTypeInfoHandle&&) noexcept = default;
+
+    const FTypeInfo* Get() const { return IsValid() ? Type : nullptr; }
+    const FTypeInfo* operator->() const
+    {
+        if (!IsValid())
+            std::abort();
+        return Type;
+    }
+    const FTypeInfo& operator*() const
+    {
+        if (!IsValid())
+            std::abort();
+        return *Type;
+    }
+    bool IsValid() const { return Type != nullptr && Lease.IsValid(); }
+    explicit operator bool() const { return IsValid(); }
+    void Reset() { Type = nullptr; Lease.Reset(); }
+
+private:
+    friend class FReflectionRegistry;
+    FTypeInfoHandle(const FTypeInfo* InType, FModuleLease&& InLease)
+        : Type(InType), Lease(std::move(InLease)) {}
+
+    const FTypeInfo* Type = nullptr;
+    FModuleLease Lease;
+};
 
 class Reflection_API FReflectionRegistry
 {
@@ -145,6 +188,19 @@ public:
         }
         return RegisterType(std::move(Info));
     }
+
+    // Lease-bearing variants for metadata that may be retained beyond the current
+    // synchronous operation. The handle pins the module that owns the descriptor and
+    // therefore all callback pointers nested in it.
+    FTypeInfoHandle FindTypeHandle(const char* Name) const;
+    template <typename T>
+    FTypeInfoHandle FindTypeHandle() const
+    {
+        return FindTypeHandle(QualifiedTypeName<std::remove_cvref_t<T>>());
+    }
+    FTypeInfoHandle FindTypeHandle(const FString& Name) const;
+    FTypeInfoHandle FindTypeByPathHandle(const char* Path) const;
+    FTypeInfoHandle FindTypeByPathHandle(const FString& Path) const;
 
     // Null when the name is not registered. Name is matched exactly; the registry keys
     // types by the compiler-qualified name interned in Core.

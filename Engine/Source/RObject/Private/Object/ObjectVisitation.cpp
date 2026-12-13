@@ -32,3 +32,19 @@ int32_t ObjectVisitation::VisitEngineReferences(
         &ForwardReference,
         &Context);
 }
+
+int32_t ObjectVisitation::VisitEngineReferences(
+    const FTypeInfoHandle& OwnerType,
+    void* Value,
+    FEngineReferenceVisitor Visitor)
+{
+    if (!OwnerType)
+        return 0;
+
+    FForwardContext Context{ Visitor };
+    return ReflectionVisitation::VisitReferenceProperties(
+        OwnerType,
+        Value,
+        &ForwardReference,
+        &Context);
+}

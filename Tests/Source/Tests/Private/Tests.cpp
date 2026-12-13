@@ -463,6 +463,47 @@ public:
             );
         }
 
+        // Persistent identity is independent of runtime handles and can be restored by a loader.
+        {
+            FTestLeafEntity* First = NewObject<FTestLeafEntity>();
+            FTestLeafEntity* Second = NewObject<FTestLeafEntity>();
+            const FString FirstID = First ? First->GetPersistentID() : FString();
+            const FString SecondID = Second ? Second->GetPersistentID() : FString();
+
+            VerifyCheck(
+                First && Second && !FirstID.IsEmpty() && !SecondID.IsEmpty() &&
+                FirstID != SecondID &&
+                Registry.FindObjectByPersistentID(FirstID) == First,
+                "PersistentObjectIdentity",
+                "New objects receive distinct persistent IDs that resolve independently of runtime IDs."
+            );
+
+            const FString RestoredID("00112233445566778899aabbccddeeff");
+            VerifyCheck(
+                First && Registry.RestorePersistentID(First, RestoredID) &&
+                Registry.FindObjectByPersistentID(RestoredID) == First &&
+                Registry.FindObjectByPersistentID(FirstID) == nullptr,
+                "PersistentObjectIdentityRestore",
+                "A loader can restore a saved identity and the old generated identity stops resolving."
+            );
+
+            VerifyCheck(
+                Second && !Registry.RestorePersistentID(Second, RestoredID) &&
+                Registry.FindObjectByPersistentID(RestoredID) == First,
+                "PersistentObjectIdentityCollision",
+                "Restoring an identity already owned by another live object is rejected without mutation."
+            );
+
+            Destroy(First);
+            Destroy(Second);
+            VerifyCheck(
+                Registry.FindObjectByPersistentID(RestoredID) == nullptr &&
+                Registry.FindObjectByPersistentID(SecondID) == nullptr,
+                "PersistentObjectIdentityUnregister",
+                "Destroying objects removes their persistent identities from the resolver."
+            );
+        }
+
         // 1. Startup Creation & Weak-Pointer Invalidation
         {
             FTestLeafEntity* Temp = NewObject<FTestLeafEntity>();
