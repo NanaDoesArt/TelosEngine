@@ -1,5 +1,5 @@
 #include "Engine/Engine.h"
-#include "GameFramework/WorldObject.h"
+#include "GameFramework/World.h"
 
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
@@ -43,16 +43,32 @@ void REngine::Init()
     }
 
     FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get());
+
+    World = NewObject<RWorld>(this);
+    if (!World)
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] Failed to create the initial world.");
+    }
 }
 
 void REngine::Start()
 {
+    if (World)
+    {
+        World->BeginPlay();
+    }
 }
 
 void REngine::Shutdown()
 {
     // Surface destroys every window target and pass while the device is still alive.
     FSurfaceApplication::Destroy();
+
+    if (World)
+    {
+        Destroy(World);
+        World = nullptr;
+    }
 
     if (GEngineRenderDevice.IsValid())
     {
@@ -74,6 +90,11 @@ void REngine::Tick(const FFrameTime& FrameTime)
     for (const FApplicationEvent& Event : Events)
     {
         OnApplicationEvent(Event);
+    }
+
+    if (World)
+    {
+        World->Tick(static_cast<float>(FrameTime.DeltaSeconds));
     }
 
     if (Application.IsExitRequested())
