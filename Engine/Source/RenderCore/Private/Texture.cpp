@@ -49,9 +49,11 @@ bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
     RHIDesc.Depth = InDesc.Depth;
     RHIDesc.NumMips = InDesc.NumMips;
     RHIDesc.Format = ToRHITextureFormat(InDesc.Format);
-    RHIDesc.Usage = InDesc.bRenderTarget
-        ? ERHITextureUsage::RenderTarget
-        : ERHITextureUsage::ShaderResource;
+    const bool bDepthFormat = InDesc.Format == EPixelFormat::D24S8
+        || InDesc.Format == EPixelFormat::D32Float;
+    RHIDesc.Usage = bDepthFormat
+        ? ERHITextureUsage::DepthStencil
+        : (InDesc.bRenderTarget ? ERHITextureUsage::RenderTarget : ERHITextureUsage::ShaderResource);
     RHIDesc.DebugName = "RenderCoreTexture";
 
     TUniquePtr<IRHITexture> NewTexture = Device.CreateTexture(RHIDesc);
