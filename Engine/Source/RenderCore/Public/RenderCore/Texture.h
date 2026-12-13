@@ -3,6 +3,7 @@
 #include "RenderCoreAPI.h"
 #include "HAL/PixelFormat.h"
 #include "RenderCore/RenderResource.h"
+#include "Templates/SmartPointer.h"
 
 class IRHITexture;
 class IRHIDevice;
@@ -13,9 +14,9 @@ class IRHIDevice;
 // Renderer-facing texture description and resource.
 //
 // This is not an RHI texture: it is the renderer-facing description and lifetime
-// wrapper. CreateExternal() exposes a target-owned RHI attachment without transferring
-// ownership; ordinary Create() remains a logical resource until renderer-managed
-// allocation is introduced. Higher layers never reach through to backend handles.
+// wrapper. Create(IRHIDevice&, ...) owns an allocated RHI texture, CreateExternal()
+// wraps a target-owned attachment, and Create(desc) remains a logical placeholder.
+// Higher layers never reach through to backend handles.
 // ==============================================================================
 struct FTextureDesc
 {
