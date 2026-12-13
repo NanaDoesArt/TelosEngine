@@ -1652,6 +1652,19 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
 
 // Only the registry may delete an RObject: operator delete is protected and Destroy() is the
 // public path. Class default objects are owned by the registry and cannot be destroyed here.
+void FObjectRegistry::DestroyObjectGraph(RObject* const* Objects, uint32_t Count)
+{
+    CheckGameThread("DestroyObjectGraph");
+    if (!Objects || Count == 0)
+        return;
+
+    const bool PreviousForceState = bForceDestroyingGraph;
+    bForceDestroyingGraph = true;
+    for (uint32_t Index = Count; Index > 0; --Index)
+        DestroyObject(Objects[Index - 1]);
+    bForceDestroyingGraph = PreviousForceState;
+}
+
 void FObjectRegistry::DestroyObject(RObject* Obj)
 {
     if (!Obj)
@@ -1672,7 +1685,7 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
     if (!Record || Record->Instance != Obj)
         return;
 
-    if (Record->SharedReferenceCount > 0)
+    if (Record->SharedReferenceCount > 0 && !bForceDestroyingGraph)
     {
         // Destruction is requested, not completed, while shared handles exist. Detaching
         // from Outer lets an owner's destructor finish without invalidating those handles.

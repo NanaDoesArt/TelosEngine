@@ -550,6 +550,9 @@ public:
     // Destroy(); the registry is the only thing allowed to call delete on an RObject.
     void DestroyObject(RObject* Obj);
 
+    // Force-destroys exactly the supplied graph instances during failed-load rollback.
+    void DestroyObjectGraph(RObject* const* Objects, uint32_t Count);
+
     // Class default objects are owned by their FClassInfo and must never be destroyed by user code
     bool IsClassDefaultObject(uint64_t UniqueID) const;
 
@@ -652,4 +655,5 @@ private:
     FCdoBuildContext* ActiveCdoContext = nullptr;
     bool bBootstrapClassesRegistered = false;
     bool bShutdownExecuted = false;
+    bool bForceDestroyingGraph = false;
 };
