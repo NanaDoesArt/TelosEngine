@@ -51,12 +51,11 @@ enum class ETypeKind : uint8_t
 // dangle. The pointers themselves still belong to the module that instantiated
 // TTypeOperationsFor; the registry removes the type before that library is freed.
 //
-// Name, Path, OwningModule and CanonicalModuleName are FString copies owned by the
-// registry. They must not point into module static storage. OwningModule is the internal
-// loader/lifetime identity; CanonicalModuleName is the stable project::module spelling used
-// in public reflected paths. Template registration fills it automatically; hand-built
-// descriptors may set it explicitly or leave it empty to use OwningModule. Path is assigned
-// from the effective module name and the C++ type name.
+// Name, Path, PackagePath, OwningModule and CanonicalModuleName are FString copies
+// owned by the registry. OwningModule is the internal loader/lifetime identity;
+// PackagePath is the virtual namespace contributed by the module. CanonicalModuleName
+// remains a compatibility fallback for modules without an explicit package contribution.
+// Path is assigned from PackagePath (or that fallback) and the C++ type name.
 //
 // Properties are in declaration order as the registration supplied them. They are
 // not sorted: an inspector or serializer that wants a stable order can sort names,
