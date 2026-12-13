@@ -3,4 +3,5 @@
 # checked-in platform distribution from BuildTools/ instead of configuring it.
 set(PROJECT_KIND "BUILD_TOOL")
 set(BUILD_STAGE "PRE_BUILD")
+set(BUILD_TOOL_CAPABILITY "REFLECTION")
 set(DEVELOPER_ONLY ON)
