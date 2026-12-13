@@ -550,8 +550,11 @@ public:
     // Destroy(); the registry is the only thing allowed to call delete on an RObject.
     void DestroyObject(RObject* Obj);
 
-    // Force-destroys exactly the supplied graph instances during failed-load rollback.
-    void DestroyObjectGraph(RObject* const* Objects, uint32_t Count);
+    // Construction transaction used by graph loading. Every instance registered while
+    // active is tracked independently of its Outer; commit keeps them, rollback destroys them.
+    bool BeginObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
+    void CommitObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
+    void RollbackObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
 
     // Class default objects are owned by their FClassInfo and must never be destroyed by user code
     bool IsClassDefaultObject(uint64_t UniqueID) const;
@@ -656,4 +659,5 @@ private:
     bool bBootstrapClassesRegistered = false;
     bool bShutdownExecuted = false;
     bool bForceDestroyingGraph = false;
+    TArray<uint64_t>* ActiveGraphLoadInstances = nullptr;
 };

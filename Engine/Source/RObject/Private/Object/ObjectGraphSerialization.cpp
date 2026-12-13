@@ -331,8 +331,15 @@ bool LoadObjectGraph(
         RequiredBaseClass ? RequiredBaseClass : Records.front().Class;
     RObject* Root = nullptr;
 
-    // Keep every graph member beneath Root while constructing and deserializing. This
-    // provides a rollback owner until payloads and outer identities have been validated.
+    TArray<uint64_t> CreatedInstanceIDs;
+    if (!Registry.BeginObjectGraphLoad(CreatedInstanceIDs))
+    {
+        Ar.SetError();
+        return false;
+    }
+
+    // The registry records every instance created during this scope, including constructor
+    // subobjects whose explicit Outer is not one of the serialized graph members.
     for (size_t Index = 0; Index < Records.size(); ++Index)
     {
         FGraphRecord& Record = Records[Index];
@@ -349,11 +356,7 @@ bool LoadObjectGraph(
         }
         if (Ar.IsError() || !Record.Object)
         {
-            std::vector<RObject*> Created;
-            for (const FGraphRecord& CreatedRecord : Records)
-                if (CreatedRecord.Object)
-                    Created.push_back(CreatedRecord.Object);
-            Registry.DestroyObjectGraph(Created.data(), static_cast<uint32_t>(Created.size()));
+            Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
             return false;
         }
         if (Index == 0)
@@ -362,11 +365,7 @@ bool LoadObjectGraph(
             !Registry.RestorePersistentID(Record.Object, Record.PersistentID))
         {
             Ar.SetError();
-            std::vector<RObject*> Created;
-            for (const FGraphRecord& CreatedRecord : Records)
-                if (CreatedRecord.Object)
-                    Created.push_back(CreatedRecord.Object);
-            Registry.DestroyObjectGraph(Created.data(), static_cast<uint32_t>(Created.size()));
+            Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
             return false;
         }
     }
@@ -384,11 +383,7 @@ bool LoadObjectGraph(
     }
     if (Ar.IsError())
     {
-        std::vector<RObject*> Created;
-        Created.reserve(Records.size());
-        for (const FGraphRecord& Record : Records)
-            Created.push_back(Record.Object);
-        Registry.DestroyObjectGraph(Created.data(), static_cast<uint32_t>(Created.size()));
+        Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
         return false;
     }
 
@@ -421,14 +416,11 @@ bool LoadObjectGraph(
 
     if (Ar.IsError())
     {
-        std::vector<RObject*> Created;
-        Created.reserve(Records.size());
-        for (const FGraphRecord& Record : Records)
-            Created.push_back(Record.Object);
-        Registry.DestroyObjectGraph(Created.data(), static_cast<uint32_t>(Created.size()));
+        Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
         return false;
     }
 
+    Registry.CommitObjectGraphLoad(CreatedInstanceIDs);
     OutRoot = Root;
     return true;
 }

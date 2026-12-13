@@ -983,6 +983,9 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
     // ConstructInternal()/RegisterClass() restore the previous site when construction ends.
     ActiveConstructionSite = Instance;
 
+    if (ActiveGraphLoadInstances)
+        ActiveGraphLoadInstances->Add(UniqueID);
+
     FLiveInstanceRecord Record;
     Record.Instance = Instance;
     Record.ClassInfo = TargetClass;
@@ -1652,17 +1655,39 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
 
 // Only the registry may delete an RObject: operator delete is protected and Destroy() is the
 // public path. Class default objects are owned by the registry and cannot be destroyed here.
-void FObjectRegistry::DestroyObjectGraph(RObject* const* Objects, uint32_t Count)
+bool FObjectRegistry::BeginObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs)
 {
-    CheckGameThread("DestroyObjectGraph");
-    if (!Objects || Count == 0)
-        return;
+    CheckGameThread("BeginObjectGraphLoad");
+    if (ActiveGraphLoadInstances)
+        return false;
+    CreatedInstanceIDs.Empty();
+    ActiveGraphLoadInstances = &CreatedInstanceIDs;
+    return true;
+}
+
+void FObjectRegistry::CommitObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs)
+{
+    CheckGameThread("CommitObjectGraphLoad");
+    if (ActiveGraphLoadInstances == &CreatedInstanceIDs)
+        ActiveGraphLoadInstances = nullptr;
+}
+
+void FObjectRegistry::RollbackObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs)
+{
+    CheckGameThread("RollbackObjectGraphLoad");
+    if (ActiveGraphLoadInstances == &CreatedInstanceIDs)
+        ActiveGraphLoadInstances = nullptr;
 
     const bool PreviousForceState = bForceDestroyingGraph;
     bForceDestroyingGraph = true;
-    for (uint32_t Index = Count; Index > 0; --Index)
-        DestroyObject(Objects[Index - 1]);
+    for (int32_t Index = CreatedInstanceIDs.Num() - 1; Index >= 0; --Index)
+    {
+        RObject* Instance = FindSharedInstance(CreatedInstanceIDs[Index]);
+        if (Instance)
+            DestroyObject(Instance);
+    }
     bForceDestroyingGraph = PreviousForceState;
+    CreatedInstanceIDs.Empty();
 }
 
 void FObjectRegistry::DestroyObject(RObject* Obj)
