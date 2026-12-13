@@ -31,7 +31,7 @@ namespace
             return Owner;
         }
 
-        bool OnModuleLoaded(const FString& ModuleName) override
+        bool OnModuleLoaded(const FString&) override
         {
             // Package roots are created by each module's explicit
             // REGISTER_MODULE_PACKAGE contribution during startup, after this
