@@ -537,6 +537,7 @@ void FBGFXPass::Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport)
     bClearRequested = false;
     bTouched = false;
     BoundProgram = BGFX_INVALID_HANDLE;
+    PipelineState = FRHIPipelineState();
     BoundVertexBuffer = BGFX_INVALID_HANDLE;
     BoundIndexBuffer = BGFX_INVALID_HANDLE;
     BoundVertexCount = 0;
@@ -996,7 +997,11 @@ TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
 
     const bgfx::ProgramHandle Program = bgfx::createProgram(VertexShader, FragmentShader, true);
     if (!bgfx::isValid(Program))
+    {
+        bgfx::destroy(VertexShader);
+        bgfx::destroy(FragmentShader);
         return TUniquePtr<IRHIShaderProgram>();
+    }
 
     return TUniquePtr<IRHIShaderProgram>(new FBGFXShaderProgram(Program));
 }
