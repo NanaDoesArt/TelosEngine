@@ -9,6 +9,7 @@
 #include "Diagnostics/EngineDiagnostics.h"
 #include "Engine/DefaultEngine.h"
 #include "Modules/ModuleManager.h"
+#include "Object/Object.h"
 #include "Object/ObjectRegistry.h"
 #include "FramePacer.h"
 
@@ -390,3 +391,5 @@ void FEngineLoop::Shutdown()
     FLog::Shutdown();
     State = EState::Shutdown;
 }
+
+REGISTER_MODULE_PACKAGE("/Engine/Launch")
