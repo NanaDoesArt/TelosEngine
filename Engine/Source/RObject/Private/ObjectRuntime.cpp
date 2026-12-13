@@ -33,20 +33,9 @@ namespace
 
         bool OnModuleLoaded(const FString& ModuleName) override
         {
-            // One root per module, created before the module's own contributions and
-            // StartupModule run. Static initialization before the runtime existed is covered
-            // by the same lazy path inside NewObject<T>().
-            if (!FObjectRegistry::Get().GetOrCreateModuleScope(ModuleName))
-            {
-                TELOS_LOG(
-                    LogCore,
-                    Error,
-                    "[ObjectRuntime] Failed to create the lifetime scope for '{}'.",
-                    ModuleName.CStr()
-                );
-                return false;
-            }
-
+            // Package roots are created by each module's explicit
+            // REGISTER_MODULE_PACKAGE contribution during startup, after this
+            // notification and before reflected class contributions.
             return true;
         }
 
@@ -90,7 +79,7 @@ namespace
             FReflectionRegistry& Reflection = FReflectionRegistry::Get();
 
             // Teardown is atomic: refuse before touching anything. Both preflights are
-            // non-mutating, and releasing the object scope destroys the module's own objects
+            // non-mutating, and releasing the package destroys objects owned by that module's package
             // and cannot be undone, so a module that either registry will refuse must keep its
             // objects as well. UnregisterModuleTypes() removes all of the module's types or
             // none, and CanUnregisterModuleClasses() mirrors what UnregisterModuleClasses()
@@ -183,12 +172,6 @@ bool RegisterObjectRuntime(const char* OwnerModule)
         return false;
     }
 
-    // The runtime's own module gets a scope too, so "one root per module" is literally true.
-    if (!FObjectRegistry::Get().GetOrCreateModuleScope(Owner))
-    {
-        return false;
-    }
-
     if (!FModuleManager::Get().RegisterRuntime(Owner, &Runtime))
     {
         TELOS_LOG(
@@ -197,7 +180,6 @@ bool RegisterObjectRuntime(const char* OwnerModule)
             "[ObjectRuntime] Failed to register the object runtime."
         );
 
-        FObjectRegistry::Get().ReleaseModuleObjects(Owner);
         return false;
     }
     return true;
