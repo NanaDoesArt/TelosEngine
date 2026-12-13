@@ -203,8 +203,8 @@ const To* Cast(const From* Src)
 //
 // Inside a constructor the object being built owns its default subobjects. Outside a
 // constructor, the module's declared package is the default outer. Package hierarchy
-// and module-code lifetime are tracked independently. There is deliberately no way to
-// create an unowned object.
+// and module-code lifetime are tracked independently. NewObject never creates an
+// unowned object; package roots are created internally by the registry.
 // ==============================================================================
 // ModuleId is part of the specialization identity. Different baked modules must not
 // COMDAT-merge NewObject<T>() and inherit another module's package identity.
@@ -216,9 +216,8 @@ T* NewObject()
     RObject* Owner = Registry.GetConstructionSite();
     if (!Owner)
     {
-        // The module's declared package is the default hierarchy owner. Its
-        // the package is the object hierarchy root, while module lifetime is tracked
-        // independently by the object registry.
+        // The module's declared package is the default hierarchy root; module
+        // lifetime is tracked independently by the object registry.
         Owner = Registry.GetModulePackage(FString(TELOS_CURRENT_MODULE_NAME));
     }
     if (!Owner)
