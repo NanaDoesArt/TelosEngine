@@ -4,6 +4,8 @@
 #include "HAL/PixelFormat.h"
 #include "RenderCore/RenderResource.h"
 
+class IRHITexture;
+
 #include <cstdint>
 
 // ==============================================================================
@@ -38,9 +40,11 @@ public:
     ~FTexture() override;
 
     bool Create(const FTextureDesc& InDesc);
+    // Wraps a target-owned RHI attachment without taking ownership of it.
+    bool CreateExternal(const FTextureDesc& InDesc, IRHITexture* InTexture);
     void Destroy();
 
-    bool IsValid() const { return Desc.IsValid(); }
+    bool IsValid() const;
     const FTextureDesc& GetDesc() const { return Desc; }
 
 protected:
@@ -49,6 +53,7 @@ protected:
 
 private:
     FTextureDesc Desc;
+    IRHITexture* ExternalTexture = nullptr;
 };
 
 // A 2D texture is the common case. It exists as a distinct type so APIs can ask for
