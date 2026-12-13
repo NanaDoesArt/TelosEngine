@@ -3,8 +3,7 @@
 #include <rtm/vector4f.h>
 #include <type_traits>
 
-// 3D vectors keep scalar storage so containers and object layouts remain compact.
-// RTM supplies the SIMD implementations at operation boundaries, matching Vector2D.
+// 3D vectors use compact scalar storage; RTM performs SIMD operations at the boundary.
 namespace Math
 {
     template <typename T>
@@ -34,35 +33,32 @@ namespace Math
 
         static TVector3<T> FromRTM(rtm::vector4f Value)
         {
-            return TVector3<T>(
-                static_cast<T>(rtm::vector_get_x(Value)),
-                static_cast<T>(rtm::vector_get_y(Value)),
-                static_cast<T>(rtm::vector_get_z(Value)));
+            return { static_cast<T>(rtm::vector_get_x(Value)), static_cast<T>(rtm::vector_get_y(Value)),
+                     static_cast<T>(rtm::vector_get_z(Value)) };
         }
 
-        constexpr TVector3 operator+(const TVector3& Other) const { return { X + Other.X, Y + Other.Y, Z + Other.Z }; }
-        constexpr TVector3 operator-(const TVector3& Other) const { return { X - Other.X, Y - Other.Y, Z - Other.Z }; }
-        constexpr TVector3 operator*(T Scale) const { return { X * Scale, Y * Scale, Z * Scale }; }
-        constexpr TVector3 operator/(T Scale) const { return *this * (T(1) / Scale); }
+        constexpr TVector3 operator+(const TVector3& V) const { return { X + V.X, Y + V.Y, Z + V.Z }; }
+        constexpr TVector3 operator-(const TVector3& V) const { return { X - V.X, Y - V.Y, Z - V.Z }; }
+        constexpr TVector3 operator*(T S) const { return { X * S, Y * S, Z * S }; }
+        constexpr TVector3 operator/(T S) const { return *this * (T(1) / S); }
         constexpr TVector3 operator-() const { return { -X, -Y, -Z }; }
 
-        TVector3& operator+=(const TVector3& Other) { X += Other.X; Y += Other.Y; Z += Other.Z; return *this; }
-        TVector3& operator-=(const TVector3& Other) { X -= Other.X; Y -= Other.Y; Z -= Other.Z; return *this; }
-        TVector3& operator*=(T Scale) { X *= Scale; Y *= Scale; Z *= Scale; return *this; }
+        TVector3& operator+=(const TVector3& V) { X += V.X; Y += V.Y; Z += V.Z; return *this; }
+        TVector3& operator-=(const TVector3& V) { X -= V.X; Y -= V.Y; Z -= V.Z; return *this; }
+        TVector3& operator*=(T S) { X *= S; Y *= S; Z *= S; return *this; }
 
-        T Length() const { return static_cast<T>(rtm::vector_length3(ToRTM())); }
-        T LengthSquared() const { return static_cast<T>(rtm::vector_length_squared3(ToRTM())); }
+        T Length() const { return static_cast<T>(rtm::scalar_cast(rtm::vector_length3_as_scalar(ToRTM()))); }
+        T LengthSquared() const { return static_cast<T>(rtm::scalar_cast(rtm::vector_length_squared3_as_scalar(ToRTM()))); }
 
         TVector3 GetSafeNormal(T Tolerance = T(1e-4)) const
         {
-            if (LengthSquared() <= Tolerance * Tolerance)
-                return ZeroVector;
-            return FromRTM(rtm::vector_normalize3(ToRTM()));
+            return LengthSquared() > Tolerance * Tolerance
+                ? FromRTM(rtm::vector_normalize3(ToRTM())) : ZeroVector;
         }
 
         static T DotProduct(const TVector3& A, const TVector3& B)
         {
-            return static_cast<T>(rtm::vector_get_x(rtm::vector_dot3(A.ToRTM(), B.ToRTM())));
+            return static_cast<T>(rtm::scalar_cast(rtm::vector_dot3_as_scalar(A.ToRTM(), B.ToRTM())));
         }
 
         static TVector3 CrossProduct(const TVector3& A, const TVector3& B)
