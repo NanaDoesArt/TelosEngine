@@ -42,10 +42,10 @@ file(WRITE "${PROJ_DIR}/Target.cmake"
 # source-controlled DefaultEngine.ini immediately, without waiting for configure.
 set(PROJECT_CONFIG_DIR "${PROJ_DIR}/Config")
 file(MAKE_DIRECTORY "${PROJECT_CONFIG_DIR}")
-configure_file(
+file(COPY_FILE
     "${ROOT_DIR}/Templates/Config/DefaultEngine.ini"
     "${PROJECT_CONFIG_DIR}/DefaultEngine.ini"
-    COPYONLY
+    ONLY_IF_DIFFERENT
 )
 
 # 3. Scaffold the mandatory default module (${PROJ_NAME}::${PROJ_NAME})
