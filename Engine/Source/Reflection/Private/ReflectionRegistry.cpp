@@ -42,31 +42,42 @@ namespace
     // Reserved path-segment characters in module names are percent-encoded so a module
     // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
     // Source-file location is deliberately not part of reflected type identity.
-    FString MakeReflectedTypePath(const FString& ModuleName, const FString& TypeName)
+    FString MakeReflectedTypePath(
+        const FString& PackagePath,
+        const FString& ModuleName,
+        const FString& TypeName)
     {
-        FString Path("/Script/");
-
-        const char* ModuleCursor = ModuleName.CStr();
-        while (*ModuleCursor)
+        FString Path;
+        if (!PackagePath.IsEmpty())
         {
-            switch (*ModuleCursor)
+            Path = PackagePath;
+        }
+        else
+        {
+            // Compatibility for modules that have not yet declared a package
+            // contribution. New engine modules should always provide PackagePath.
+            Path = FString("/Script/");
+            const char* ModuleCursor = ModuleName.CStr();
+            while (*ModuleCursor)
             {
-            case '%': Path.Append("%25"); break;
-            case '.': Path.Append("%2E"); break;
-            case '/': Path.Append("%2F"); break;
-            case '\\': Path.Append("%5C"); break;
-            default:
-            {
-                const char Character[2] = { *ModuleCursor, '\0' };
-                Path.Append(Character);
-                break;
+                switch (*ModuleCursor)
+                {
+                case '%': Path.Append("%25"); break;
+                case '.': Path.Append("%2E"); break;
+                case '/': Path.Append("%2F"); break;
+                case '\\': Path.Append("%5C"); break;
+                default:
+                {
+                    const char Character[2] = { *ModuleCursor, '\0' };
+                    Path.Append(Character);
+                    break;
+                }
+                }
+                ++ModuleCursor;
             }
-            }
-            ++ModuleCursor;
         }
 
         Path.Append(".");
-
         const char* Cursor = TypeName.CStr();
         while (*Cursor)
         {
@@ -81,7 +92,6 @@ namespace
             Path.Append(Character);
             ++Cursor;
         }
-
         return Path;
     }
 
@@ -1058,7 +1068,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         Info.CanonicalModuleName = Info.OwningModule;
     }
 
-    const FString ExpectedPath = MakeReflectedTypePath(Info.CanonicalModuleName, Info.Name);
+    const FString ExpectedPath = MakeReflectedTypePath(Info.PackagePath, Info.CanonicalModuleName, Info.Name);
     if (!Info.Path.IsEmpty() && Info.Path != ExpectedPath)
     {
         TELOS_LOG(
