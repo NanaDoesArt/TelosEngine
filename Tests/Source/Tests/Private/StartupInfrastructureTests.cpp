@@ -337,61 +337,67 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
         std::filesystem::remove_all(Directory, FileError);
     }
 
-    // Layered config merges in caller-supplied priority order and round-trips to disk.
+    // Layered config merges in caller-supplied priority order and persists only user overrides.
     {
         const std::filesystem::path Root =
             std::filesystem::temp_directory_path() / "TelosEngineLayeredConfigTests";
         const std::filesystem::path Base = Root / "Base";
         const std::filesystem::path Project = Root / "Project";
+        const std::filesystem::path User = Root / "Saved" / "Config";
         std::error_code Error;
         std::filesystem::remove_all(Root, Error);
         Error.clear();
         std::filesystem::create_directories(Base, Error);
         std::filesystem::create_directories(Project, Error);
+        std::filesystem::create_directories(User, Error);
 
         bool bWritten = !Error;
         if (bWritten)
         {
             std::ofstream BaseFile(Base / "BaseEngine.ini", std::ios::binary);
             std::ofstream ProjectFile(Project / "DefaultEngine.ini", std::ios::binary);
-            bWritten = BaseFile.is_open() && ProjectFile.is_open();
+            std::ofstream UserFile(User / "Engine.ini", std::ios::binary);
+            bWritten = BaseFile.is_open() && ProjectFile.is_open() && UserFile.is_open();
             if (bWritten)
             {
                 BaseFile << "[Engine]\\nFrameRate=60\\nBaseOnly=Preserved\\n";
                 ProjectFile << "[Engine]\\nFrameRate=120\\nProjectOnly=Present\\n";
+                UserFile << "[Engine]\\nFrameRate=130\\nUserOnly=Existing\\n";
             }
         }
 
         const FString Layers[] = {
             FString(Base.string().c_str()),
-            FString(Project.string().c_str())
+            FString(Project.string().c_str()),
+            FString(User.string().c_str())
         };
         FString ErrorText;
         const bool bLayered = bWritten &&
-            FConfigSystem::Get().LoadFromLayeredDirectories(Layers, 2, &ErrorText);
+            FConfigSystem::Get().LoadFromLayeredDirectories(
+                Layers, 3, &ErrorText, FString(User.string().c_str()));
         Verify(
             bLayered && ErrorText.IsEmpty() &&
-            FConfigSystem::Get().GetValue<int32_t>("Engine", "FrameRate", 0) == 120 &&
+            FConfigSystem::Get().GetValue<int32_t>("Engine", "FrameRate", 0) == 130 &&
             FConfigSystem::Get().GetString("Engine", "BaseOnly") == "Preserved" &&
-            FConfigSystem::Get().GetString("Engine", "ProjectOnly") == "Present",
+            FConfigSystem::Get().GetString("Engine", "ProjectOnly") == "Present" &&
+            FConfigSystem::Get().GetString("Engine", "UserOnly") == "Existing",
             "ConfigLayerPrecedence",
-            "Project defaults override engine defaults while unrelated engine values remain available."
+            "User settings override project defaults, which override engine defaults, while unrelated values remain available."
         );
 
         FConfigSystem::Get().SetString("Engine", "Engine", "FrameRate", FString("144"));
-        const std::filesystem::path SavedPath = Root / "Saved" / "Config" / "Engine.ini";
-        const bool bSaved = FConfigSystem::Get().SaveCategoryToFile(
-            FString("Engine"), FString(SavedPath.string().c_str()), &ErrorText);
+        const bool bSaved = FConfigSystem::Get().SaveCategory(&ErrorText);
         FConfigFile RoundTrip;
         const bool bReloaded = bSaved &&
-            FConfigFile::LoadFromFile(FString(SavedPath.string().c_str()), RoundTrip, &ErrorText);
+            FConfigFile::LoadFromFile(FString((User / "Engine.ini").string().c_str()), RoundTrip, &ErrorText);
         Verify(
             bReloaded && ErrorText.IsEmpty() &&
             RoundTrip.GetValue("Engine", "FrameRate") == "144" &&
-            RoundTrip.GetValue("Engine", "BaseOnly") == "Preserved" &&
-            RoundTrip.GetValue("Engine", "ProjectOnly") == "Present",
+            RoundTrip.GetValue("Engine", "UserOnly") == "Existing" &&
+            !RoundTrip.HasValue("Engine", "BaseOnly") &&
+            !RoundTrip.HasValue("Engine", "ProjectOnly"),
             "ConfigSerializationRoundTrip",
-            "Saving a merged category preserves inherited values and reloads the updated value."
+            "Saving writes user-owned overrides only, preserving existing user values without copying engine or project defaults."
         );
 
         std::filesystem::remove_all(Root, Error);
