@@ -1241,7 +1241,7 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
     // Preflight every live instance of a class owned by this module. Ordinary instances
     // beneath its package will be destroyed with it; instances in another package must
     // block unload. Foreign CDO subobjects are checked here too.
-    // This pass is read-only: a failed release leaves the scope and its children untouched.
+    // This pass is read-only: a failed release leaves the package hierarchy untouched.
     for (const auto& ClassPair : Classes)
     {
         const FClassInfo& ClassInfo = ClassPair.second;
