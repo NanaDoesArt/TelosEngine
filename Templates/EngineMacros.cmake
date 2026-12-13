@@ -55,7 +55,7 @@ function(telos_register_build_stage_target STAGE BUILD_TOOL_NAME OPERATION_TARGE
     if(NOT STAGE IN_LIST DECLARED_STAGES OR NOT TOOL_STAGE)
         message(FATAL_ERROR "[Telos] Build tool '${BUILD_TOOL_NAME}' has no declared build stage.")
     endif()
-    if(NOT TOOL_STAGE STREQUAL STAGE)
+    if(NOT "${TOOL_STAGE}" STREQUAL "${STAGE}")
         message(FATAL_ERROR
             "[Telos] Build operation '${OPERATION_TARGET}' was assigned to '${STAGE}', "
             "but build tool '${BUILD_TOOL_NAME}' declares '${TOOL_STAGE}'.")
@@ -171,7 +171,6 @@ function(telos_generate_reflection_sources)
     telos_get_build_tool_for_capability(REFLECTION ReflectionToolCommand ReflectionToolDependencies ReflectionBuildTool ReflectionBuildStage)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
-    set(PrebuildCommands "")
     foreach(ModuleTarget IN LISTS Modules)
         get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
         get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
@@ -292,7 +291,7 @@ function(telos_generate_reflection_sources)
         endforeach()
         list(REMOVE_DUPLICATES SidecarByproducts)
 
-        # The pre-build executable and module-owned headers are real build
+        # The build-tool executable and module-owned headers are real build
         # dependencies. The depfile additionally records every transitively
         # included header Clang opened, so a change to a shared engine header
         # reruns reflection even when no explicit module header changed.
