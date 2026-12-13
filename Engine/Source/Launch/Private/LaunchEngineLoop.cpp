@@ -392,4 +392,3 @@ void FEngineLoop::Shutdown()
     State = EState::Shutdown;
 }
 
-REGISTER_MODULE_PACKAGE("/Engine/Launch")
