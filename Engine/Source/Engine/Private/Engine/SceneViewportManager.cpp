@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "Engine/SceneViewport.h"
+#include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "Scene/SceneRenderer.h"
 #include "Viewport/SurfaceViewportManager.h"
@@ -14,7 +15,8 @@ FSceneViewportManager::~FSceneViewportManager()
 
 TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     SurfaceWindow& Window,
-    const FSurfaceViewportDefinition& Definition)
+    const FSurfaceViewportDefinition& Definition,
+    RWorld* InWorld)
 {
     FSurfaceRenderTarget* SurfaceTarget = Window.GetRenderTarget();
     FSurfaceViewportManager* SurfaceViewports = Window.GetViewportManager();
@@ -32,6 +34,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     }
 
     Viewport->SetSceneViewportManager(this);
+    Viewport->SetWorld(InWorld);
 
     Entries.Emplace(FViewportEntry{ Viewport, &Window });
     Viewports.Add(Viewport);
