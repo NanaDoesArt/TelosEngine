@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Containers/Array.h"
 #include "Containers/String.h"
+#include "Metadata.h"
 #include <cstdint>
 #include <initializer_list>
 
@@ -202,6 +203,9 @@ using FInvokeFunction = bool (*)(void* Instance, const FArgumentList& Arguments,
 struct FFunctionInfo
 {
     FString Name;
+
+    // Generic declaration metadata. Its keys have no built-in meaning in Reflection.
+    FMetadata Metadata;
 
     FString SourceOwnerName;
     FString SourceFunctionName;
