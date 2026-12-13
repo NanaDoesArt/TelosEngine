@@ -14,6 +14,10 @@ class IRHIDevice;
 class IRHIRenderTarget;
 class IRHIPass;
 class FRenderTargetResource;
+class FVertexBuffer;
+class FIndexBuffer;
+class FShaderProgram;
+class FShaderUniform;
 
 // ==============================================================================
 // Renderer-facing render-target description.
@@ -53,8 +57,7 @@ public:
 
     void Begin(FRenderTargetResource& Target, const FIntRect& Viewport);
     void SetClearColor(const FLinearColor& Color);
-    void Clear();
-    void End();
+    void Clear();\n    void SetPipelineState(const FRHIPipelineState& State);\n    void BindProgram(FShaderProgram& Program);\n    void BindVertexBuffer(FVertexBuffer& Buffer);\n    void BindIndexBuffer(FIndexBuffer& Buffer);\n    void BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);\n    void SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);\n    void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);\n    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);\n    void End();
 
 private:
     friend class FRenderTargetResource;
