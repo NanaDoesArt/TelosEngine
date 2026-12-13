@@ -1067,7 +1067,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
     // may re-enter the registry.
     bBootstrapClassesRegistered = true;
 
-    if (RegisterClass<RObject>(BootstrapModuleName) == EClassRegistrationResult::Failed)
+    if (REGISTER_INTRINSIC_OBJECT_CLASS(RObject) == EClassRegistrationResult::Failed)
     {
         TELOS_LOG(
             LogCore,
@@ -1077,7 +1077,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
         return;
     }
 
-    if (RegisterClass<FObjectScope>(BootstrapModuleName) == EClassRegistrationResult::Failed)
+    if (REGISTER_INTRINSIC_OBJECT_CLASS(FObjectScope) == EClassRegistrationResult::Failed)
     {
         TELOS_LOG(
             LogCore,
@@ -1088,7 +1088,7 @@ void FObjectRegistry::EnsureBootstrapClasses()
         return;
     }
 
-    if (RegisterClass<RPackage>(BootstrapModuleName) == EClassRegistrationResult::Failed)
+    if (REGISTER_INTRINSIC_OBJECT_CLASS(RPackage) == EClassRegistrationResult::Failed)
     {
         TELOS_LOG(
             LogCore,
