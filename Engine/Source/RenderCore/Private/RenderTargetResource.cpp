@@ -1,7 +1,7 @@
 #include "RenderCore/RenderTargetResource.h"
 
 #include "Core.h"
-#include "RHI/RHIDevice.h"
+#include "RHI/RHIDevice.h"\n#include "RenderCore/GPUResources.h"
 
 namespace
 {
@@ -63,6 +63,52 @@ void FRenderPass::Clear()
     {
         Pass->Clear();
     }
+}
+
+void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
+{
+    if (Pass.IsValid()) Pass->SetPipelineState(State);
+}
+
+void FRenderPass::BindProgram(FShaderProgram& Program)
+{
+    if (Pass.IsValid() && Program.Resource.IsValid())
+        Pass->BindProgram(*Program.Resource);
+}
+
+void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
+{
+    if (Pass.IsValid() && Buffer.Resource.IsValid())
+        Pass->BindVertexBuffer(*Buffer.Resource);
+}
+
+void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
+{
+    if (Pass.IsValid() && Buffer.Resource.IsValid())
+        Pass->BindIndexBuffer(*Buffer.Resource);
+}
+
+void FRenderPass::BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture)
+{
+    IRHITexture* RHITexture = Texture.GetRHITexture();
+    if (Pass.IsValid() && Sampler.Resource.IsValid() && RHITexture)
+        Pass->BindTexture(Stage, *Sampler.Resource, *RHITexture);
+}
+
+void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
+{
+    if (Pass.IsValid() && Uniform.Resource.IsValid())
+        Pass->SetUniform(*Uniform.Resource, Data, Count);
+}
+
+void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
+{
+    if (Pass.IsValid()) Pass->Draw(VertexCount, FirstVertex);
+}
+
+void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
+{
+    if (Pass.IsValid()) Pass->DrawIndexed(IndexCount, FirstIndex);
 }
 
 void FRenderPass::End()
