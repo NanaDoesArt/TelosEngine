@@ -544,34 +544,58 @@ std::vector<FMetadataDefinition> ParseMetadata(
         return Value.substr(First, Last - First + 1);
     };
 
-    std::unordered_set<std::string> Keys;
+    std::vector<std::string> Items;
     size_t Start = 0;
-    while (Start <= Text.size())
+    char Quote = 0;
+    bool Escaped = false;
+    for (size_t Index = 0; Index <= Text.size(); ++Index)
     {
-        const size_t End = Text.find(',', Start);
-        std::string Item = Trim(Text.substr(
-            Start, End == std::string::npos ? std::string::npos : End - Start));
-        if (!Item.empty())
+        const char Character = Index < Text.size() ? Text[Index] : ',';
+        if (Quote)
         {
-            const size_t Equals = Item.find('=');
-            std::string Key = Trim(Item.substr(0, Equals));
-            std::string Value = Equals == std::string::npos
-                ? std::string() : Trim(Item.substr(Equals + 1));
-            if (Key.empty() || !IsIdentifierStart(Key.front()) ||
-                !std::all_of(Key.begin() + 1, Key.end(), IsIdentifierContinue))
-                throw std::runtime_error("Invalid metadata key '" + Key + "' on '" + Declaration + "'.");
-            if (Equals != std::string::npos && Value.empty())
-                throw std::runtime_error("Metadata key '" + Key + "' on '" + Declaration + "' has no value.");
-            if (Value.size() >= 2 &&
-                ((Value.front() == '"' && Value.back() == '"') ||
-                 (Value.front() == '\\'' && Value.back() == '\\'')))
-                Value = Value.substr(1, Value.size() - 2);
-            if (!Keys.insert(Key).second)
-                throw std::runtime_error("Metadata key '" + Key + "' is repeated on '" + Declaration + "'.");
-            Result.push_back({std::move(Key), std::move(Value)});
+            if (Escaped)
+                Escaped = false;
+            else if (Character == '\\')
+                Escaped = true;
+            else if (Character == Quote)
+                Quote = 0;
         }
-        if (End == std::string::npos) break;
-        Start = End + 1;
+        else if (Character == '"' || Character == '\'')
+        {
+            Quote = Character;
+        }
+        else if (Character == ',')
+        {
+            Items.push_back(Text.substr(Start, Index - Start));
+            Start = Index + 1;
+        }
+    }
+    if (Quote)
+        throw std::runtime_error("Unterminated quoted metadata value on '" + Declaration + "'.");
+
+    std::unordered_set<std::string> Keys;
+    for (const std::string& RawItem : Items)
+    {
+        const std::string Item = Trim(RawItem);
+        if (Item.empty())
+            continue;
+
+        const size_t Equals = Item.find('=');
+        std::string Key = Trim(Item.substr(0, Equals));
+        std::string Value = Equals == std::string::npos
+            ? std::string() : Trim(Item.substr(Equals + 1));
+        if (Key.empty() || !IsIdentifierStart(Key.front()) ||
+            !std::all_of(Key.begin() + 1, Key.end(), IsIdentifierContinue))
+            throw std::runtime_error("Invalid metadata key '" + Key + "' on '" + Declaration + "'.");
+        if (Equals != std::string::npos && Value.empty())
+            throw std::runtime_error("Metadata key '" + Key + "' on '" + Declaration + "' has no value.");
+        if (Value.size() >= 2 &&
+            ((Value.front() == '"' && Value.back() == '"') ||
+             (Value.front() == '\'' && Value.back() == '\'')))
+            Value = Value.substr(1, Value.size() - 2);
+        if (!Keys.insert(Key).second)
+            throw std::runtime_error("Metadata key '" + Key + "' is repeated on '" + Declaration + "'.");
+        Result.push_back({std::move(Key), std::move(Value)});
     }
     return Result;
 }
