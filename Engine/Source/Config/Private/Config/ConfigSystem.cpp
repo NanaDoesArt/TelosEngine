@@ -298,7 +298,9 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     }
 
     const bool bLoadedLayers =
-        LoadFromLayeredDirectories(\n            Layers, sizeof(Layers) / sizeof(Layers[0]), OutError,\n            FString(UserConfig.string().c_str()));
+        LoadFromLayeredDirectories(
+            Layers, sizeof(Layers) / sizeof(Layers[0]), OutError,
+            FString(UserConfig.string().c_str()));
     if (bLoadedLayers)
         UserConfigDirectory = FString(UserConfig.string().c_str());
     return bLoadedLayers;
