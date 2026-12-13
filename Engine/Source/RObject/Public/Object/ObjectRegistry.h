@@ -260,6 +260,7 @@ public:
     // namespace contribution and is never inferred from ModuleName.
     bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
     RPackage* GetModulePackage(const FString& ModuleName) const;
+    RPackage* FindPackageByPath(const FString& PackagePath) const;
 
     // Preflights every instance of the module's classes before mutation. If an instance is
     // owned outside the module's package, returns false and leaves the package untouched. Otherwise
@@ -568,6 +569,7 @@ private:
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
     TMap<FString, RPackage*> ModulePackages;
+    TMap<FString, RPackage*> PackagesByPath;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
     FCdoBuildContext* ActiveCdoContext = nullptr;
