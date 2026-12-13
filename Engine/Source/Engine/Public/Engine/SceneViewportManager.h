@@ -9,6 +9,7 @@
 
 class FSceneViewport;
 class SurfaceWindow;
+class RWorld;
 
 // ==============================================================================
 // Scene-side viewport manager.
@@ -34,7 +35,8 @@ public:
     // viewport, and makes this manager the window's input handler when it has none.
     TSharedPtr<FSceneViewport> CreateViewport(
         SurfaceWindow& Window,
-        const FSurfaceViewportDefinition& Definition);
+        const FSurfaceViewportDefinition& Definition,
+        RWorld* InWorld = nullptr);
 
     bool DestroyViewport(FSceneViewport& Viewport);
     void DestroyAllViewports();
