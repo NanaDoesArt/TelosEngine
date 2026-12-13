@@ -15,6 +15,7 @@
 #include "Templates/Function.h"
 
 class RObject;
+class RPackage;
 
 // Result of a class registration.
 //
@@ -258,6 +259,11 @@ public:
     // initialization, or a load that happened before the runtime was registered).
     // ==========================================================================
     RObject* GetOrCreateModuleScope(const FString& ModuleName);
+
+    // Registers the module's default virtual package. Its path is an explicit
+    // namespace contribution and is never inferred from ModuleName.
+    bool RegisterModulePackage(const FString& ModuleName, const FString& PackagePath);
+    RPackage* GetModulePackage(const FString& ModuleName) const;
 
     // Preflights every instance of the module's classes before mutation. If an instance is
     // owned outside the module's scope, returns false and leaves the scope untouched. Otherwise
@@ -567,6 +573,7 @@ private:
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
     TMap<FString, RObject*> ModuleScopes;
+    TMap<FString, RPackage*> ModulePackages;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
     FCdoBuildContext* ActiveCdoContext = nullptr;
