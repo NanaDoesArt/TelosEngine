@@ -17,7 +17,7 @@ elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
 endif()
 
 # Dependencies belong to the project regardless of whether it produces runtime
-# modules or a host-side tool.
+# modules or an engine-internal build tool.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
     set(CMAKE_FOLDER "ThirdParty")
     include("${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
@@ -25,7 +25,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake")
 endif()
 
 # Every project uses the same Source/<Module>/Build.cmake discovery path.
-# Host-tool projects expose executables rather than runtime modules.
+# Build-tool projects expose executables rather than runtime modules.
 set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 file(GLOB CHILDFOLDERS RELATIVE "${SOURCE_DIR}" CONFIGURE_DEPENDS "${SOURCE_DIR}/*")
 
@@ -46,8 +46,8 @@ foreach(MODULE ${CURRENT_PROJECT_MODULES})
     add_subdirectory("Source/${MODULE}")
 endforeach()
 
-# Only runtime modules enter the module graph. Host-tool source folders
-# still use normal discovery, but their Build.cmake creates a host executable.
+# Only runtime modules enter the module graph. Build-tool source folders
+# use the same discovery path, but create an executable instead.
 set(CURRENT_PROJECT_RUNTIME_MODULES "")
 foreach(MODULE IN LISTS CURRENT_PROJECT_MODULES)
     set(MODULE_TARGET "Module_${PROJECT_NAME}_${MODULE}")
