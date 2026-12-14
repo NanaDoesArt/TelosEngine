@@ -22,6 +22,7 @@ on:
   push:
     branches:
       - master
+      - Render-RHI
     paths:
       - "HeaderTool/**"
       - "Templates/EngineMacros.cmake"
@@ -316,17 +317,18 @@ jobs:
       - windows-msvc-clang-tool
       - linux-clang-tool
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/Render-RHI')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Check out pull request branch
+      - name: Check out target branch
         uses: actions/checkout@v4
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
           token: ${{ github.token }}
 
       - name: Download Windows distribution
@@ -343,7 +345,7 @@ jobs:
 
       - name: Commit checked-in distributions
         env:
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          TARGET_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: |
           chmod +x BuildTools/Linux-x86_64/HeaderTool
           git rm -f --ignore-unmatch BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe BuildTools/Linux-x86_64/TelosReflectionHeaderTool
@@ -354,7 +356,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "Update checked-in BuildTools distributions"
-            git push origin "HEAD:${PR_HEAD_REF}"
+            git push origin "HEAD:${TARGET_REF}"
           fi
 
 
@@ -362,9 +364,10 @@ jobs:
     name: Validate engine against committed BuildTools
     needs: commit-buildtools-distributions
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/Render-RHI')
     uses: ./.github/workflows/reflection-prebuilt-validation.yml
     with:
-      repository: ${{ github.event.pull_request.head.repo.full_name }}
-      ref: ${{ github.event.pull_request.head.ref }}
+      repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
