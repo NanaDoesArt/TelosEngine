@@ -77,16 +77,16 @@ The engine owns the compiler integration and backend adapters. Slang remains the
 
 ## Engine-owned compilation
 
-The `Engine::Shaders` module exposes `FShaderCompiler::CompileToBGFXBinary`. A compile description identifies the Slang source, entry point, stage, compiler executables, BGFX target platform/profile, include directories, definitions, and output path.
+The `Engine::Shaders` module exposes `FShaderCompiler::CompileToBGFXBinary`. A compile description identifies the Slang source, entry point, stage, compiler executables, BGFX target platform/profile, optional BGFX varying-definition file, include directories, definitions, and output path.
 
 The implementation performs two steps:
 
 1. `slangc` compiles the selected Slang entry point to GLSL.
 2. BGFX `shaderc --raw` consumes that GLSL and emits the BGFX shader binary for the requested platform/profile.
 
-The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Shaders module invokes both tools through the Core child-process API without a shell.
+The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. The compiler removes Slang's emitted `#version` directive before packaging, and passes an optional generated BGFX varying-definition file when supplied. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Shaders module invokes both tools through the Core child-process API without a shell.
 
-Each entry point is compiled separately. `FShaderCompiler::CompileProgramToBGFXBinaries` compiles a vertex/fragment pair, and `LoadProgramBinary` loads and validates the stage signatures. `FShaderProgramBuilder::CompileAndCreate` then passes those bytes to `FShaderProgram`, creating the RenderCore resource on the caller's RHI device. The caller owns the resulting `FShaderProgram`. Tool discovery and distribution are owned by the Shaders module and the engine build-tool environment; this flow adds no project-facing CMake configuration.
+Each entry point is compiled separately. `FShaderCompiler::CompileProgramToBGFXBinaries` compiles a vertex/fragment pair, and `LoadProgramBinary` loads and validates the stage signatures. `FShaderProgramBuilder::CompileAndCreate` then passes those bytes to `FShaderProgram`, creating the RenderCore resource on the caller's RHI device. The caller owns the resulting `FShaderProgram`. When a shader's vertex interface requires BGFX varying mappings, the paired compile descriptions must supply the same generated varying-definition path. Tool discovery and distribution are owned by the Shaders module and the engine build-tool environment; this flow adds no project-facing CMake configuration.
 
 ## Current implementation status
 
