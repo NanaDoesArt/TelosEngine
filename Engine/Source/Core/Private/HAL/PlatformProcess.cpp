@@ -223,6 +223,10 @@ bool FPlatformProcess::ExecProcess(
 
     STARTUPINFOA StartupInfo{};
     StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     PROCESS_INFORMATION ProcessInfo{};
 
     const BOOL bCreated = CreateProcessA(
