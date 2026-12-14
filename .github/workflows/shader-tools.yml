@@ -50,6 +50,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/bgfx-build
           key: bgfx-shaderc-windows-2022-v1.168.9637-616-v1
+          save-always: true
       - name: Build BGFX shaderc
         shell: pwsh
         run: |
@@ -129,6 +130,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/bgfx-build
           key: bgfx-shaderc-linux-ubuntu-24.04-v1.168.9637-616-v1
+          save-always: true
       - name: Build BGFX shaderc
         shell: bash
         run: |
@@ -142,7 +144,7 @@ jobs:
       - name: Bundle and validate Linux runtime dependencies
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           package="BuildTools/Linux-x86_64"
           mkdir -p "$package/lib"
           is_host_runtime() {
