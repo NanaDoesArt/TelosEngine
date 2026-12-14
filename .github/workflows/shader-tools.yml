@@ -34,7 +34,8 @@ jobs:
           $destination = (Resolve-Path "BuildTools/Windows-AMD64").Path
           Copy-Item $slangc.FullName $destination
           Get-ChildItem "$env:RUNNER_TEMP/slang" -Recurse -File -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $destination }
-          & "$destination/slangc.exe" -h
+          $version = & "$destination/slangc.exe" -v
+          if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "2026.24") { throw "Packaged slangc.exe version check failed: $version" }
       - name: Download pinned BGFX CMake source
         shell: pwsh
         run: |
@@ -69,7 +70,176 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Slang vertex smoke test failed" }
           & "$destination/slangc.exe" $fixture -target glsl -profile glsl_450 -entry PSMain -stage fragment -o $fragmentGlsl
           if ($LASTEXITCODE -ne 0) { throw "Slang fragment smoke test failed" }
-          & "$destination/shaderc.exe" --raw -f $vertexGlsl --type vertex --platform windows -p spirv -o "$env:RUNNER_TEMP/Basic.vertex.bin"
+          foreach ($glsl in @($vertexGlsl, $fragmentGlsl)) {
+            $source = Get-Content $glsl -Raw
+            $source = [regex]::Replace($source, '(?m)^#version (\d+)\s*          if ($LASTEXITCODE -ne 0) { throw "BGFX vertex shaderc smoke test failed" }
+          & "$destination/shaderc.exe" --raw -f $fragmentGlsl --varyingdef $varyingDef --type fragment --platform windows -p spirv -o "$env:RUNNER_TEMP/Basic.fragment.bin"
+          if ($LASTEXITCODE -ne 0) { throw "BGFX fragment shaderc smoke test failed" }
+          if ((Get-Item "$env:RUNNER_TEMP/Basic.vertex.bin").Length -le 4 -or (Get-Item "$env:RUNNER_TEMP/Basic.fragment.bin").Length -le 4) { throw "BGFX smoke test produced empty shader binaries" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shader-tools-windows-amd64
+          path: BuildTools/Windows-AMD64/
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Build Linux shader tools
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes cmake ninja-build patchelf
+      - name: Download and verify Slang
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/slang.tar.gz"
+          curl -fL "https://github.com/shader-slang/slang/releases/download/v2026.24/slang-2026.24-linux-x86_64-glibc-2.27.tar.gz" -o "$archive"
+          echo "4aa3dffeaa894160ea59ef0372437474b6ee835ea533cced15258a95c59892ab  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/slang"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/slang"
+          slangc="$(find "$RUNNER_TEMP/slang" -type f -name slangc -print -quit)"
+          test -n "$slangc"
+          install -m 755 "$slangc" BuildTools/Linux-x86_64/slangc
+          find "$RUNNER_TEMP/slang" -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
+          version="$(BuildTools/Linux-x86_64/slangc -v)"
+          grep -Fq "2026.24" <<< "$version"
+      - name: Download pinned BGFX CMake source
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/bgfx-cmake.tar.gz"
+          curl -fL "https://github.com/bkaradzic/bgfx.cmake/releases/download/v1.168.9637-616/bgfx.cmake.v1.168.9637-616.tar.gz" -o "$archive"
+          echo "5e1b548ec5616e5898ad97614da33bb233ed6d9674d13834f4098e434301899a  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bgfx-src"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bgfx-src" --strip-components=1
+      - name: Restore BGFX build cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bgfx-build
+          key: bgfx-shaderc-linux-ubuntu-24.04-v1.168.9637-616-v1
+      - name: Build BGFX shaderc
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S "$RUNNER_TEMP/bgfx-src" -B "$RUNNER_TEMP/bgfx-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBGFX_BUILD_EXAMPLES=OFF -DBGFX_BUILD_TESTS=OFF -DBGFX_BUILD_TOOLS=ON -DBGFX_BUILD_TOOLS_SHADER=ON -DBGFX_BUILD_TOOLS_TEXTURE=OFF -DBGFX_BUILD_TOOLS_GEOMETRY=OFF -DBGFX_INSTALL=OFF -DBGFX_CUSTOM_TARGETS=OFF -DBGFX_LIBRARY_TYPE=STATIC
+          cmake --build "$RUNNER_TEMP/bgfx-build" --target shaderc --parallel 2
+          shaderc="$(find "$RUNNER_TEMP/bgfx-build" -type f -name shaderc -not -path '*/CMakeFiles/*' -print -quit)"
+          test -n "$shaderc"
+          install -m 755 "$shaderc" BuildTools/Linux-x86_64/shaderc
+          find "$(dirname "$shaderc")" -maxdepth 1 -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
+      - name: Bundle and validate Linux runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="BuildTools/Linux-x86_64"
+          mkdir -p "$package/lib"
+          is_host_runtime() {
+            case "$(basename "$1")" in
+              libc.so.*|libm.so.*|libpthread.so.*|librt.so.*|libdl.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*|linux-vdso.so.*) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          bundle_dependencies() {
+            local binary="$1"
+            local dependencies
+            dependencies="$(ldd "$binary")"
+            if grep -q "not found" <<< "$dependencies"; then
+              printf '%s\n' "$dependencies"
+              echo "Unresolved dependency: $binary" >&2
+              exit 1
+            fi
+            while IFS= read -r line; do
+            soname=""
+            resolved=""
+            if [[ "$line" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+\=\>[[:space:]]+(/[^[:space:]]+) ]]; then
+              soname="${BASH_REMATCH[1]}"
+              resolved="${BASH_REMATCH[2]}"
+            elif [[ "$line" =~ ^[[:space:]]*(/[^[:space:]]+) ]]; then
+              resolved="${BASH_REMATCH[1]}"
+              soname="${resolved##*/}"
+            fi
+            [[ -n "$soname" && -n "$resolved" ]] || continue
+            is_host_runtime "$soname" && continue
+            local destination="$package/lib/$soname"
+            if [[ ! -f "$destination" ]]; then
+              cp -L "$resolved" "$destination"
+              patchelf --set-rpath '$ORIGIN' "$destination"
+              bundle_dependencies "$destination"
+            fi
+          done <<< "$dependencies"
+          }
+          bundle_dependencies "$package/slangc"
+          bundle_dependencies "$package/shaderc"
+          patchelf --set-rpath '$ORIGIN/lib' "$package/slangc"
+          patchelf --set-rpath '$ORIGIN/lib' "$package/shaderc"
+          version="$(env -u LD_LIBRARY_PATH "$package/slangc" -v)"
+          grep -Fq "2026.24" <<< "$version"
+          env -u LD_LIBRARY_PATH "$package/shaderc" --help >/dev/null
+          fixture="Tests/Fixtures/Shaders/Basic.slang"
+          env -u LD_LIBRARY_PATH "$package/slangc" "$fixture" -target glsl -profile glsl_450 -entry VSMain -stage vertex -o "$RUNNER_TEMP/Basic.vertex.glsl"
+          env -u LD_LIBRARY_PATH "$package/slangc" "$fixture" -target glsl -profile glsl_450 -entry PSMain -stage fragment -o "$RUNNER_TEMP/Basic.fragment.glsl"
+          sed -i -E 's/^#version ([0-9]+)[[:space:]]*$/#version \1 core/' "$RUNNER_TEMP/Basic.vertex.glsl" "$RUNNER_TEMP/Basic.fragment.glsl"
+          : > "$RUNNER_TEMP/varying.def.sc"
+          env -u LD_LIBRARY_PATH "$package/shaderc" --raw -f "$RUNNER_TEMP/Basic.vertex.glsl" --varyingdef "$RUNNER_TEMP/varying.def.sc" --type vertex --platform linux -p spirv -o "$RUNNER_TEMP/Basic.vertex.bin"
+          env -u LD_LIBRARY_PATH "$package/shaderc" --raw -f "$RUNNER_TEMP/Basic.fragment.glsl" --varyingdef "$RUNNER_TEMP/varying.def.sc" --type fragment --platform linux -p spirv -o "$RUNNER_TEMP/Basic.fragment.bin"
+          test -s "$RUNNER_TEMP/Basic.vertex.bin"
+          test -s "$RUNNER_TEMP/Basic.fragment.bin"
+          find "$package" -type f -size +95M -print -quit | grep . && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shader-tools-linux-x86_64
+          path: BuildTools/Linux-x86_64/
+          if-no-files-found: error
+          retention-days: 14
+
+  commit-packages:
+    name: Commit shader tool distributions
+    needs: [windows, linux]
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.head_ref || github.ref_name }}
+          token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: shader-tools-windows-amd64
+          path: BuildTools/Windows-AMD64
+      - uses: actions/download-artifact@v4
+        with:
+          name: shader-tools-linux-x86_64
+          path: BuildTools/Linux-x86_64
+      - name: Commit checked-in shader tools
+        env:
+          TARGET_REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          chmod +x BuildTools/Linux-x86_64/slangc BuildTools/Linux-x86_64/shaderc
+          git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
+          if git diff --cached --quiet; then
+            echo "Shader tool distributions are already up to date."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Package Slang and BGFX shader tools"
+            git push origin "HEAD:$TARGET_REF"
+          fi
+, '#version $1 core')
+            Set-Content -Path $glsl -Value $source -NoNewline
+          }
+          $varyingDef = "$env:RUNNER_TEMP/varying.def.sc"
+          Set-Content -Path $varyingDef -Value "" -NoNewline
+          & "$destination/shaderc.exe" --raw -f $vertexGlsl --varyingdef $varyingDef --type vertex --platform windows -p spirv -o "$env:RUNNER_TEMP/Basic.vertex.bin"
           if ($LASTEXITCODE -ne 0) { throw "BGFX vertex shaderc smoke test failed" }
           & "$destination/shaderc.exe" --raw -f $fragmentGlsl --type fragment --platform windows -p spirv -o "$env:RUNNER_TEMP/Basic.fragment.bin"
           if ($LASTEXITCODE -ne 0) { throw "BGFX fragment shaderc smoke test failed" }
