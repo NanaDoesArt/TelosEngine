@@ -69,6 +69,7 @@ include(CTest)
 set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
+include("${CMAKE_SOURCE_DIR}/Templates/ShaderCompilation.cmake")
 telos_orchestrate_workspace()
 
 # Build-tool projects own their fixture tests. The workspace discovers
