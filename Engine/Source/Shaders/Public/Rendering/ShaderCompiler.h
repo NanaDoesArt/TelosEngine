@@ -32,6 +32,8 @@ struct FShaderCompileDesc
     FString SlangProfile = "glsl_450";
     FString BGFXPlatform;
     FString BGFXProfile;
+    // Optional BGFX varying definition generated from the shader interface/layout.
+    FString BGFXVaryingDefinitionPath;
 
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;
