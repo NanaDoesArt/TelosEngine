@@ -361,10 +361,10 @@ namespace PropertyAccessorDetail
     // The generic reflection layer cannot decide what an engine object is. RObject
     // specializes this trait for pointers to RObject-derived classes; keeping the
     // default false makes accidental references to arbitrary C++ pointers a compile error.
-    template <typename TPointer, typename = void>
+    template <typename TPointer, typename>
     struct TIsEngineObjectReference : std::false_type {};
 
-    template <typename TPointer, typename = void>
+    template <typename TPointer, typename>
     struct TEngineReferencePointer
     {
         static void* ToObject(TPointer Pointer)
