@@ -90,8 +90,20 @@ namespace
         const FString& WorkingDirectory,
         const char* CompilerName)
     {
+        std::error_code Error;
+        const std::filesystem::path AbsoluteExecutable =
+            std::filesystem::absolute(Executable.CStr(), Error);
+        if (Error)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ShaderCompiler] Could not resolve {} executable '{}'.",
+                CompilerName, Executable.CStr());
+            return false;
+        }
+
         int32_t ReturnCode = -1;
-        if (!FPlatformProcess::ExecProcess(Executable, Arguments, WorkingDirectory, ReturnCode))
+        if (!FPlatformProcess::ExecProcess(
+            FString(AbsoluteExecutable.string().c_str()), Arguments, WorkingDirectory, ReturnCode))
         {
             TELOS_LOG(LogCore, Error,
                 "[ShaderCompiler] Failed to start {} at '{}'.",
