@@ -75,6 +75,21 @@ RHI shader program
 
 The engine owns the compiler integration and backend adapters. Slang remains the stable authoring contract even if a backend requires an intermediate representation or a backend-specific packaging step.
 
+## CMake integration
+
+The workspace loads `Templates/ShaderCompilation.cmake` globally. Project CMake can call `telos_compile_slang_shader` for an entry point:
+
+```cmake
+telos_compile_slang_shader(
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Basic.slang"
+    ENTRY_POINT VSMain
+    STAGE vertex
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Shaders/Basic.vs.spv"
+)
+```
+
+The helper emits one SPIR-V intermediate per entry point and tracks both the source file and compiler executable as build dependencies. It supports vertex, fragment, and compute stages, plus include directories and preprocessor definitions. The host compiler is resolved from `BuildTools/<platform>/slangc[.exe]`; ordinary configuration does not download tools. The pinned compiler archive inputs and checksums are recorded in [`BuildTools/Slang.md`](../BuildTools/Slang.md).
+
 ## Current implementation status
 
 The RHI currently accepts compiled vertex and fragment shader bytecode. The BGFX implementation passes those byte arrays to `bgfx::createShader`, which means they must already be valid BGFX shader binaries. It does not accept arbitrary GLSL, SPIR-V, DXIL, or Slang output as-is.
