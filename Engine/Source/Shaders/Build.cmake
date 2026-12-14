@@ -1,6 +1,6 @@
 # Module Build Dependencies & Boot Stage
 # Loading Phases: PreDefault, Default, PostEngineInit
-set(LOADING_PHASE "PostEngineInit")
+set(LOADING_PHASE "PreDefault")
 
 # Shader compilation and program creation are built on RenderCore abstractions.
 set(PUBLIC_DEPENDENCY_MODULES
