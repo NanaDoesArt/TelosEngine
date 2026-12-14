@@ -12,7 +12,10 @@ invoked by the Engine-owned C++ shader compilation pipeline; it is not linked in
 
 The checked-in executable is expected at
 `BuildTools/<platform>/slangc[.exe]`. Its required runtime libraries must be
-placed beside it in the same platform directory.
+placed beside it in the same platform directory. BGFX `shaderc[.exe]` is
+packaged in that directory as well. `FShaderCompiler` discovers both tools
+relative to the running executable or working directory; explicit paths are
+only needed for overrides.
 
 The release archives are pinned here so distribution automation can verify
 the exact upstream inputs. They are not downloaded during ordinary project
@@ -22,5 +25,4 @@ that platform can compile Slang shaders.
 The Engine currently asks `slangc` to emit GLSL (`glsl_450`) for each selected
 entry point. BGFX `shaderc --raw` then compiles that GLSL for the selected BGFX
 platform/profile and emits the BGFX shader binary consumed by `bgfx::createShader`.
-The `shaderc` executable is built as part of the BGFX dependency, but its checked-in
-BuildTools distribution and automatic path discovery are still pending.
+The `shaderc` executable is built as part of the pinned BGFX dependency and is distributed beside Slang in the checked-in platform BuildTools package.
