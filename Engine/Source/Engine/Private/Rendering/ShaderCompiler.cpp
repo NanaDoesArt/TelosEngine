@@ -16,7 +16,13 @@ namespace
 #if defined(_WIN32)
         return "Windows-AMD64";
 #elif defined(__APPLE__)
+#if defined(__aarch64__)
         return "MacOS-ARM64";
+#elif defined(__x86_64__)
+        return "MacOS-x86_64";
+#else
+        return nullptr;
+#endif
 #elif defined(__linux__) && defined(__x86_64__)
         return "Linux-x86_64";
 #else
@@ -76,8 +82,8 @@ namespace
 
     bool ResolveCompilerPaths(
         const FShaderCompileDesc& Desc,
-        fs::path& OutSlangCompiler,
-        fs::path& OutBGFXCompiler)
+        std::filesystem::path& OutSlangCompiler,
+        std::filesystem::path& OutBGFXCompiler)
     {
         OutSlangCompiler = ResolveBuildTool(Desc.SlangCompilerPath,
 #if defined(_WIN32)
