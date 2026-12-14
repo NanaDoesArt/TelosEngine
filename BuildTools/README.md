@@ -6,6 +6,10 @@ dependencies. Engine users receive the matching tool when they clone the
 repository; they do not download CI artifacts, build HeaderTool, or install
 LLVM/Clang.
 
+## Slang Shader Compiler
+
+The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected beside the other platform build tools as `slangc` / `slangc.exe`. It is not downloaded during normal project configuration. The reusable CMake functions in `Templates/ShaderCompilation.cmake` compile individual Slang entry points to SPIR-V intermediates. The BGFX runtime adapter and its shader-package metadata are a separate, not-yet-completed step.
+
 ## Reflection Header Tool
 
 Each supported target platform has one platform directory:
