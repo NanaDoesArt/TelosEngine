@@ -8,7 +8,7 @@ LLVM/Clang.
 
 ## Slang Shader Compiler
 
-The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected beside the other platform build tools as `slangc` / `slangc.exe`. It is not downloaded during normal project configuration. The reusable CMake functions in `Templates/ShaderCompilation.cmake` compile individual Slang entry points to SPIR-V intermediates. The BGFX runtime adapter and its shader-package metadata are a separate, not-yet-completed step.
+The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected beside the other platform build tools as `slangc` / `slangc.exe`. The Engine's C++ `FShaderCompiler` invokes Slang to emit GLSL, then invokes BGFX `shaderc --raw` to produce BGFX shader binaries. The BGFX shaderc executable is built with the BGFX dependency but is not yet included in the checked-in BuildTools distributions; automatic tool discovery and distribution packaging remain outstanding.
 
 ## Reflection Header Tool
 
