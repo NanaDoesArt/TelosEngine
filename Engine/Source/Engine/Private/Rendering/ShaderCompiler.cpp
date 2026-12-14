@@ -11,6 +11,96 @@
 
 namespace
 {
+    const char* GetHostToolDirectory()
+    {
+#if defined(_WIN32)
+        return "Windows-AMD64";
+#elif defined(__APPLE__)
+        return "MacOS-ARM64";
+#elif defined(__linux__) && defined(__x86_64__)
+        return "Linux-x86_64";
+#else
+        return nullptr;
+#endif
+    }
+
+    std::filesystem::path ResolveBuildTool(
+        const FString& OverridePath,
+        const char* ToolFileName)
+    {
+        namespace fs = std::filesystem;
+        if (!OverridePath.IsEmpty())
+        {
+            return fs::path(OverridePath.CStr());
+        }
+
+        const char* PlatformDirectory = GetHostToolDirectory();
+        if (!PlatformDirectory)
+        {
+            return {};
+        }
+
+        // Search upward from both the running executable and the working
+        // directory. This supports source-tree launches and packaged builds
+        // without making the project developer provide tool paths.
+        std::vector<fs::path> SearchRoots;
+        const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
+        if (!ExecutablePath.IsEmpty())
+        {
+            SearchRoots.emplace_back(fs::path(ExecutablePath.CStr()).parent_path());
+        }
+        const FString WorkingDirectory = FPlatformProcess::GetWorkingDirectory();
+        if (!WorkingDirectory.IsEmpty())
+        {
+            SearchRoots.emplace_back(WorkingDirectory.CStr());
+        }
+
+        for (const fs::path& Root : SearchRoots)
+        {
+            fs::path CandidateRoot = Root;
+            for (int32_t Depth = 0; Depth < 8 && !CandidateRoot.empty(); ++Depth)
+            {
+                const fs::path Candidate =
+                    CandidateRoot / "BuildTools" / PlatformDirectory / ToolFileName;
+                std::error_code Error;
+                if (fs::is_regular_file(Candidate, Error) && !Error)
+                {
+                    return fs::absolute(Candidate, Error);
+                }
+                CandidateRoot = CandidateRoot.parent_path();
+            }
+        }
+
+        return {};
+    }
+
+    bool ResolveCompilerPaths(
+        const FShaderCompileDesc& Desc,
+        fs::path& OutSlangCompiler,
+        fs::path& OutBGFXCompiler)
+    {
+        OutSlangCompiler = ResolveBuildTool(Desc.SlangCompilerPath,
+#if defined(_WIN32)
+            "slangc.exe");
+#else
+            "slangc");
+#endif
+        OutBGFXCompiler = ResolveBuildTool(Desc.BGFXShaderCompilerPath,
+#if defined(_WIN32)
+            "shaderc.exe");
+#else
+            "shaderc");
+#endif
+        if (OutSlangCompiler.empty() || OutBGFXCompiler.empty())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ShaderCompiler] Could not locate the host Slang and BGFX shaderc tools. "
+                "Expected them in BuildTools/<platform>/ or provide explicit tool overrides.");
+            return false;
+        }
+        return true;
+    }
+
     const char* GetStageName(EShaderStage Stage)
     {
         switch (Stage)
@@ -130,8 +220,6 @@ bool FShaderCompileDesc::IsValid() const
         || SourcePath.IsEmpty()
         || EntryPoint.IsEmpty()
         || OutputPath.IsEmpty()
-        || SlangCompilerPath.IsEmpty()
-        || BGFXShaderCompilerPath.IsEmpty()
         || SlangProfile.IsEmpty()
         || BGFXPlatform.IsEmpty()
         || BGFXProfile.IsEmpty())
@@ -198,6 +286,13 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     fs::remove(IntermediatePath, Error);
     Error.clear();
 
+    fs::path SlangCompilerPath;
+    fs::path BGFXCompilerPath;
+    if (!ResolveCompilerPaths(Desc, SlangCompilerPath, BGFXCompilerPath))
+    {
+        return false;
+    }
+
     const char* StageName = GetStageName(Desc.Stage);
     TArray<FString> SlangArguments;
     SlangArguments.Add(FString(SourcePath.string().c_str()));
@@ -225,7 +320,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     }
 
     if (!RunCompiler(
-        Desc.SlangCompilerPath,
+        FString(SlangCompilerPath.string().c_str()),
         SlangArguments,
         Desc.WorkingDirectory,
         "Slang"))
@@ -265,7 +360,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     BGFXArguments.Add(FString(OutputPath.string().c_str()));
 
     const bool bPackaged = RunCompiler(
-        Desc.BGFXShaderCompilerPath,
+        FString(BGFXCompilerPath.string().c_str()),
         BGFXArguments,
         Desc.WorkingDirectory,
         "BGFX shaderc");
