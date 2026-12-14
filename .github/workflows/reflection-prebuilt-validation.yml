@@ -28,6 +28,7 @@ on:
   push:
     branches:
       - master
+      - Render-RHI
     paths:
       - "Engine/**"
       - "Templates/**"
@@ -92,6 +93,10 @@ jobs:
 
       - name: Generate reflection sources only
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
+
+      - name: Build Game integration target
+        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI'
+        run: cmake --build build/prebuilt-validation --target Project_Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
@@ -183,6 +188,10 @@ jobs:
 
       - name: Generate reflection sources only
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
+
+      - name: Build Game integration target
+        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI'
+        run: cmake --build build/prebuilt-validation --target Project_Game --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
