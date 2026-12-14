@@ -152,7 +152,7 @@ jobs:
           bundle_dependencies "$package/shaderc"
           patchelf --set-rpath '$ORIGIN/lib' "$package/slangc"
           patchelf --set-rpath '$ORIGIN/lib' "$package/shaderc"
-          env -u LD_LIBRARY_PATH "$package/slangc" --version
+          env -u LD_LIBRARY_PATH "$package/slangc" -h
           env -u LD_LIBRARY_PATH "$package/shaderc" --help >/dev/null
           find "$package" -type f -size +95M -print -quit | grep . && exit 1 || true
       - uses: actions/upload-artifact@v4
