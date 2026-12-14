@@ -96,7 +96,7 @@ The C++ orchestration path and platform child-process support are split across `
 
 The compiler and program-creation bridge are implemented, but a project-facing shader asset/metadata pipeline and reflected binding metadata remain future work. The bridge currently requires explicit vertex and fragment compile descriptions and intermediate output paths.
 
-`shaderc` is a packaging/compiler stage, not a runtime dependency of the RHI. The RHI continues to consume backend-ready bytes and does not know about Slang or compiler processes.
+`shaderc` is invoked by the BGFX backend only when a shader is being compiled; it is not linked into the RHI or used by the render loop. Normal rendering continues to consume backend-ready bytes and does not know about Slang or compiler processes.
 
 ## Compatibility rule
 
