@@ -16,6 +16,7 @@ on:
   pull_request:
     paths:
       - "Engine/**"
+      - "Game/**"
       - "Templates/**"
       - "BuildTools/**"
       - "CMakeLists.txt"
@@ -31,6 +32,7 @@ on:
       - Render-RHI
     paths:
       - "Engine/**"
+      - "Game/**"
       - "Templates/**"
       - "BuildTools/**"
       - "CMakeLists.txt"
