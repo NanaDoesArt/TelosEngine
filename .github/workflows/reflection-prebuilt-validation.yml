@@ -91,7 +91,11 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
+      # On Render-RHI, Project_Game is the integration build under test. It
+      # already runs reflection generation as part of the normal dependency
+      # graph, so do not run the isolated reflection-only target first.
       - name: Generate reflection sources only
+        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Build Game integration target
@@ -147,9 +151,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.repository || github.repository }}
-          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
 
       - name: Install engine build dependencies
         run: |
@@ -187,6 +188,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Generate reflection sources only
+        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Build Game integration target
