@@ -573,7 +573,7 @@ void FBGFXPass::BindProgram(IRHIShaderProgram& Program)
     auto* BGFXProgram = static_cast<FBGFXShaderProgram*>(&Program);
     BoundProgram = BGFXProgram && BGFXProgram->IsValid()
         ? BGFXProgram->GetHandle()
-        : BGFX_INVALID_HANDLE;
+        : bgfx::ProgramHandle{ bgfx::kInvalidHandle };
 }
 
 void FBGFXPass::BindVertexBuffer(IRHIVertexBuffer& Buffer)
