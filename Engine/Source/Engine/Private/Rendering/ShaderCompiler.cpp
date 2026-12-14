@@ -250,7 +250,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     BGFXArguments.Add("-p");
     BGFXArguments.Add(Desc.BGFXProfile);
     BGFXArguments.Add("-o");
-    BGFXArguments.Add(Desc.OutputPath);
+    BGFXArguments.Add(FString(OutputPath.string().c_str()));
 
     const bool bPackaged = RunCompiler(
         Desc.BGFXShaderCompilerPath,
@@ -310,7 +310,11 @@ bool FShaderCompiler::CompileProgramToBGFXBinaries(
     if (!CompileToBGFXBinary(FragmentDesc))
     {
         std::error_code Error;
-        std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
+        const std::filesystem::path VertexOutput = std::filesystem::absolute(VertexDesc.OutputPath.CStr(), Error);
+        if (!Error)
+        {
+            std::filesystem::remove(VertexOutput, Error);
+        }
         return false;
     }
 
