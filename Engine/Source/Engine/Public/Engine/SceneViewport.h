@@ -21,7 +21,7 @@ class RWorld;
 class Engine_API FSceneViewport final : public FViewport, public ISurfaceViewport
 {
 public:
-    FSceneViewport() = default;
+    FSceneViewport();
     ~FSceneViewport() override;
 
     bool Create(FRenderTargetResource& InResource, const FSurfaceViewportDefinition& InDefinition);
