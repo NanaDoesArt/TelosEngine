@@ -1,0 +1,48 @@
+#pragma once
+
+#include "EngineAPI.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
+
+enum class EShaderStage : uint8_t
+{
+    Vertex,
+    Fragment,
+    Compute
+};
+
+// Describes one entry point compiled from engine-authored Slang source into a
+// BGFX shader binary. Tool paths are supplied by the engine's build/tool
+// environment; callers do not construct command lines or know compiler flags.
+struct FShaderCompileDesc
+{
+    FString SourcePath;
+    FString EntryPoint;
+    EShaderStage Stage = EShaderStage::Vertex;
+    FString OutputPath;
+
+    FString SlangCompilerPath;
+    FString BGFXShaderCompilerPath;
+    FString WorkingDirectory;
+
+    // Slang emits GLSL as the interchange language. BGFX shaderc then packages
+    // that GLSL into its backend-specific shader binary.
+    FString SlangProfile = "glsl_450";
+    FString BGFXPlatform;
+    FString BGFXProfile;
+
+    TArray<FString> IncludeDirectories;
+    TArray<FString> Definitions;
+
+    bool bKeepIntermediate = false;
+
+    bool IsValid() const;
+};
+
+class Engine_API FShaderCompiler
+{
+public:
+    // Compiles a single entry point to a BGFX shader binary. The intermediate
+    // GLSL file is an implementation detail and is removed unless requested.
+    static bool CompileToBGFXBinary(const FShaderCompileDesc& Desc);
+};
