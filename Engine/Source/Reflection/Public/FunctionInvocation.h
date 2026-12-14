@@ -5,6 +5,8 @@
 #include "Templates/TypeName.h"
 #include <cstddef>
 #include <cstring>
+#include <exception>
+#include <typeinfo>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -17,8 +19,8 @@ inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value) const
 
     // Resolve by the stable name first. Never dereference a caller-supplied ReturnType
     // pointer until the registry has independently established the matching descriptor.
-    const FTypeInfo* ResolvedType = FReflectionRegistry::Get().FindType(ReturnTypeName);
-    if (!ResolvedType || (ReturnType && ReturnType != ResolvedType))
+    FTypeInfoHandle ResolvedType = FReflectionRegistry::Get().FindTypeHandle(ReturnTypeName);
+    if (!ResolvedType || (ReturnType && ReturnType != ResolvedType.Get()))
     {
         return false;
     }
@@ -29,18 +31,295 @@ inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value, const FTypeIn
 {
     if (!Value.bConstructed) return true;
     if (bReturnsVoid || bReturnsPointer || bReturnsReference || !Value.Data ||
-        (ReturnType && ReturnType != &ValueType) ||
-        (ReturnTypeName && std::strcmp(ReturnTypeName, ValueType.Name.CStr()) != 0) ||
-        !ValueType.Operations.Destruct)
+        !ReturnTypeName || !ValueType.Operations.Destruct ||
+        std::strcmp(ReturnTypeName, ValueType.Name.CStr()) != 0)
     {
         return false;
     }
-    ValueType.Operations.Destruct(Value.Data);
+
+    // Re-resolve by stable name and pin the declaring module before executing the
+    // destructor callback; the caller's raw descriptor pointer alone is not a lease.
+    FTypeInfoHandle TypeHandle = FReflectionRegistry::Get().FindTypeHandle(ReturnTypeName);
+    if (!TypeHandle || TypeHandle.Get() != &ValueType ||
+        (ReturnType && ReturnType != TypeHandle.Get()))
+    {
+        return false;
+    }
+
+    TypeHandle->Operations.Destruct(Value.Data);
     Value.bConstructed = false;
     return true;
 }
 
 // ==============================================================================
+// Safe invocation path: the owner handle pins the module containing the
+// generated thunk for the entire call. For inherited functions, pass the declaring
+// base type that owns the FFunctionInfo entry.
+inline bool IsReflectedFunctionOwnedBy(
+    const FTypeInfoHandle& OwnerType,
+    const FFunctionInfo& Function)
+{
+    if (!OwnerType)
+        return false;
+
+    // Compare addresses only. Function may be a stale descriptor reference; do not
+    // inspect its fields until the owner table proves that the exact entry is live.
+    for (const FFunctionInfo& Candidate : OwnerType->Functions)
+    {
+        if (&Candidate == &Function)
+            return true;
+    }
+    return false;
+}
+
+inline bool InvokeReflectedFunction(
+    const FTypeInfoHandle& OwnerType,
+    const FFunctionInfo& Function,
+    void* Instance,
+    const FArgumentList& Arguments,
+    FReturnValue& ReturnValue)
+{
+    if (!IsReflectedFunctionOwnedBy(OwnerType, Function) || !Function.Invoke)
+        return false;
+
+    // RObject registration supplies a validator; ordinary reflected structs remain
+    // independent of the object runtime and keep the generic non-null contract.
+    if (Function.ValidateInstance && !Function.ValidateInstance(Instance))
+        return false;
+
+    return Function.Invoke(Instance, Arguments, ReturnValue);
+}
+
+// Owns reflected function-result storage and pins the return type's module until the
+// value is destroyed. Use this for results that may outlive the invocation itself; the
+// lower-level FReturnValue remains available for caller-managed storage.
+class FReflectedReturnValue
+{
+public:
+    FReflectedReturnValue() = default;
+    FReflectedReturnValue(const FReflectedReturnValue&) = delete;
+    FReflectedReturnValue& operator=(const FReflectedReturnValue&) = delete;
+
+    FReflectedReturnValue(FReflectedReturnValue&& Other) noexcept
+        : ReturnType(std::move(Other.ReturnType)),
+          Storage(std::exchange(Other.Storage, nullptr)),
+          StorageAlignment(std::exchange(Other.StorageAlignment, 0)),
+          Value(std::exchange(Other.Value, FReturnValue{})),
+          bReturnsPointer(Other.bReturnsPointer),
+          bReturnsReference(Other.bReturnsReference),
+          bReturnsConst(Other.bReturnsConst),
+          bReturnsVoid(Other.bReturnsVoid),
+          bHasResult(std::exchange(Other.bHasResult, false))
+    {
+        Value.Data = Storage;
+    }
+
+    FReflectedReturnValue& operator=(FReflectedReturnValue&& Other) noexcept
+    {
+        if (this != &Other)
+        {
+            Reset();
+            ReturnType = std::move(Other.ReturnType);
+            Storage = std::exchange(Other.Storage, nullptr);
+            StorageAlignment = std::exchange(Other.StorageAlignment, 0);
+            Value = std::exchange(Other.Value, FReturnValue{});
+            Value.Data = Storage;
+            bReturnsPointer = Other.bReturnsPointer;
+            bReturnsReference = Other.bReturnsReference;
+            bReturnsConst = Other.bReturnsConst;
+            bReturnsVoid = Other.bReturnsVoid;
+            bHasResult = std::exchange(Other.bHasResult, false);
+        }
+        return *this;
+    }
+
+    ~FReflectedReturnValue() { Reset(); }
+
+    bool Invoke(
+        const FTypeInfoHandle& OwnerType,
+        const FFunctionInfo& Function,
+        void* Instance,
+        const FArgumentList& Arguments)
+    {
+        if (Value.bConstructed)
+            return false;
+        if (!IsReflectedFunctionOwnedBy(OwnerType, Function))
+        {
+            Reset();
+            return false;
+        }
+        if (!Prepare(Function))
+        {
+            Reset();
+            return false;
+        }
+
+        if (!InvokeReflectedFunction(OwnerType, Function, Instance, Arguments, Value))
+        {
+            Reset();
+            return false;
+        }
+        bHasResult = true;
+        return true;
+    }
+
+    void* GetData() { return Storage; }
+    const void* GetData() const { return Storage; }
+    const FReturnValue& GetRawValue() const { return Value; }
+    bool IsConstructed() const { return Value.bConstructed; }
+    bool IsVoid() const { return bReturnsVoid; }
+    bool IsPointer() const { return bReturnsPointer; }
+    bool IsReference() const { return bReturnsReference; }
+
+    template <typename T>
+    T& Get()
+    {
+        using TValue = std::remove_cv_t<T>;
+        if constexpr (std::is_void_v<TValue> || std::is_pointer_v<T> || std::is_reference_v<T> || std::is_array_v<T> || std::is_function_v<T>)
+        {
+            throw std::bad_cast();
+        }
+        else
+        {
+            if (!Storage || !Value.bConstructed || bReturnsVoid || bReturnsPointer ||
+                bReturnsReference || !ReturnType ||
+                std::strcmp(ReturnType->Name.CStr(), QualifiedTypeName<TValue>()) != 0)
+            {
+                throw std::bad_cast();
+            }
+            return *static_cast<T*>(Storage);
+        }
+    }
+
+    template <typename T>
+    T* GetPointer() const
+    {
+        using TValue = std::remove_cv_t<T>;
+        static_assert(!std::is_pointer_v<T> && !std::is_reference_v<T> &&
+                      !std::is_array_v<T> && !std::is_function_v<T>,
+            "GetPointer<T>() expects the pointee/referent type, not another pointer, reference, array, or function type.");
+        if (!bHasResult || !Storage || (!bReturnsPointer && !bReturnsReference))
+            throw std::bad_cast();
+
+        if constexpr (std::is_void_v<TValue>)
+        {
+            if (ReturnType)
+                throw std::bad_cast();
+        }
+        else if (!ReturnType ||
+                 std::strcmp(ReturnType->Name.CStr(), QualifiedTypeName<TValue>()) != 0)
+        {
+            throw std::bad_cast();
+        }
+
+        // The accessor's cv-qualification must not grant write access to a const
+        // pointer/reference result or discard constness from the reflected contract.
+        if (bReturnsConst != std::is_const_v<T>)
+            throw std::bad_cast();
+
+        return *static_cast<T* const*>(Storage);
+    }
+
+    void Reset()
+    {
+        if (Value.bConstructed && Storage && ReturnType && ReturnType->Operations.Destruct)
+        {
+            try
+            {
+                ReturnType->Operations.Destruct(Storage);
+            }
+            catch (...)
+            {
+                std::terminate();
+            }
+        }
+        Value.Reset();
+        if (Storage)
+            ::operator delete(Storage, std::align_val_t(StorageAlignment));
+        Storage = nullptr;
+        StorageAlignment = 0;
+        ReturnType.Reset();
+        bReturnsPointer = false;
+        bReturnsReference = false;
+        bReturnsConst = false;
+        bReturnsVoid = false;
+        bHasResult = false;
+        Value.Data = nullptr;
+    }
+
+private:
+    bool Prepare(const FFunctionInfo& Function)
+    {
+        Reset();
+        bReturnsPointer = Function.bReturnsPointer;
+        bReturnsReference = Function.bReturnsReference;
+        bReturnsConst = Function.bReturnsConst;
+        bReturnsVoid = Function.bReturnsVoid;
+        if (bReturnsVoid)
+            return true;
+
+        const bool bIndirect = bReturnsPointer || bReturnsReference;
+        if (!Function.ReturnTypeName && !bIndirect)
+            return false;
+
+        if (Function.ReturnTypeName)
+        {
+            ReturnType = FReflectionRegistry::Get().FindTypeHandle(Function.ReturnTypeName);
+            if (!ReturnType)
+                return false;
+        }
+
+        const std::size_t Size = bIndirect ? sizeof(void*) : ReturnType->Size;
+        StorageAlignment = bIndirect ? alignof(void*) : ReturnType->Alignment;
+        if (!Size || !StorageAlignment || (!bIndirect && (!ReturnType || !ReturnType->Operations.Destruct)))
+        {
+            Reset();
+            return false;
+        }
+
+        try
+        {
+            Storage = ::operator new(Size, std::align_val_t(StorageAlignment));
+        }
+        catch (...)
+        {
+            Reset();
+            return false;
+        }
+        Value.Data = Storage;
+        return true;
+    }
+
+    FTypeInfoHandle ReturnType;
+    void* Storage = nullptr;
+    std::size_t StorageAlignment = 0;
+    FReturnValue Value;
+    bool bReturnsPointer = false;
+    bool bReturnsReference = false;
+    bool bReturnsConst = false;
+    bool bReturnsVoid = false;
+    bool bHasResult = false;
+};
+
+inline bool FFunctionInfo::Call(
+    const FTypeInfoHandle& OwnerType,
+    void* Instance,
+    const FArgumentList& Arguments,
+    FReturnValue& ReturnValue) const
+{
+    return InvokeReflectedFunction(OwnerType, *this, Instance, Arguments, ReturnValue);
+}
+
+inline bool FFunctionInfo::CallConst(
+    const FTypeInfoHandle& OwnerType,
+    const void* Instance,
+    const FArgumentList& Arguments,
+    FReturnValue& ReturnValue) const
+{
+    return bIsConst && InvokeReflectedFunction(
+        OwnerType, *this, const_cast<void*>(Instance), Arguments, ReturnValue);
+}
+
 // Building and invoking reflected member functions
 //
 // MakeFunction<TOwner, &TOwner::Function> inspects the real C++ signature and fills
@@ -424,8 +703,12 @@ namespace FunctionReflectionDetail
             // The type is mandatory: an untyped argument would be reinterpreted as TValue
             // without any check (a double read as a float, for example). Build arguments with
             // MakeArgument() so the type always comes from the registry.
-            if (!Argument.Type ||
-                std::strcmp(Argument.Type->Name.CStr(), QualifiedTypeName<TValue>()) != 0)
+            // Argument.Type is caller-supplied and may be stale after its module
+            // was unloaded. Resolve the expected type through a lease-bearing handle and
+            // compare addresses; never dereference the untrusted descriptor pointer.
+            const FTypeInfoHandle ExpectedType =
+                FReflectionRegistry::Get().FindTypeHandle(QualifiedTypeName<TValue>());
+            if (!ExpectedType || !Argument.Type || Argument.Type != ExpectedType.Get())
             {
                 return false;
             }

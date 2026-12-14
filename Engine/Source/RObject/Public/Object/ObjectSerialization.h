@@ -16,7 +16,11 @@
 //     uint32_t Tag       ('TOBJ')
 //     uint32_t Version
 //     FString  ClassPath (/Script/<Module>.<Namespace>.<Type>)
+//     FString  PersistentID (version 2+, stable identity of this object instance)
 //     payload            (the class's Serialize)
+//
+// Version 1 records omit PersistentID and remain readable; loading one assigns a new ID.
+// Version 2 is the current write format.
 //
 // The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
 // where a child belongs before it can create it, so LoadObject() takes the outer from the
@@ -34,13 +38,15 @@
 
 // "TOBJ" in little-endian byte order.
 inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
-inline constexpr uint32_t ObjectRecordVersion = 1u;
+inline constexpr uint32_t ObjectRecordVersion = 2u;
 
 // Writes one record for Object. Returns false and marks the archive on a defect. The caller
 // is responsible for choosing the archive's outer file header/version, if any.
 RObject_API bool SaveObject(FArchive& Ar, RObject* Object);
 
 // Reads one record, resolves and constructs its class, and calls the virtual Serialize().
+// Reference identity encoding is installed by this Object-layer operation and scoped to
+// the call; generic Serialization only dispatches opaque reference slots to the archive.
 // OutObject is set to null on every failure. RequiredBaseClass is checked before
 // construction; RequiredExactClass, when non-null, must name the stored class exactly.
 RObject_API bool LoadObject(
@@ -82,5 +88,44 @@ bool LoadObject(
     }
 
     OutObject = static_cast<T*>(Loaded);
+    return true;
+}
+
+
+// Object graph operations discover references through RObject reflection. Loading
+// registers every member before deserializing any payload, enabling forward and
+// cyclic references without retaining pointers into growable containers.
+RObject_API bool SaveObjectGraph(FArchive& Ar, RObject* Root);
+RObject_API bool LoadObjectGraph(
+    FArchive& Ar,
+    RObject*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredBaseClass = nullptr,
+    const FClassInfo* RequiredExactClass = nullptr);
+
+template <typename T>
+bool LoadObjectGraph(
+    FArchive& Ar,
+    T*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredExactClass = nullptr)
+{
+    static_assert(std::is_base_of_v<RObject, T>,
+        "LoadObjectGraph<T>() requires T to derive from RObject.");
+    const FClassInfo* RequiredBaseClass =
+        FObjectRegistry::Get().FindClass(T::StaticClassName());
+    if (!RequiredBaseClass)
+    {
+        OutRoot = nullptr;
+        Ar.SetError();
+        return false;
+    }
+    RObject* Loaded = nullptr;
+    if (!LoadObjectGraph(Ar, Loaded, Outer, RequiredBaseClass, RequiredExactClass))
+    {
+        OutRoot = nullptr;
+        return false;
+    }
+    OutRoot = static_cast<T*>(Loaded);
     return true;
 }

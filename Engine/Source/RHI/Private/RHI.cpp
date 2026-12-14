@@ -8,12 +8,25 @@
 #include "RHI.h"
 #include "Core.h"
 #include "Modules/ModuleInterface.h"
+#include "Modules/ModuleManager.h"
+#include "BGFX/BGFXBackend.h"
+
+namespace
+{
+    FBGFXBackend GBGFXBackend;
+}
 
 class FRHIModule : public IModuleInterface
 {
 public:
     bool StartupModule() override
     {
+        if (!FModuleManager::Get().RegisterModularFeature(&GBGFXBackend))
+        {
+            TELOS_LOG(LogCore, Error, "[Engine_RHI] Failed to register the BGFX RHI backend.");
+            return false;
+        }
+
         TELOS_LOG(LogCore, Info, "[Engine_RHI] Module started!");
         return true;
     }
@@ -25,3 +38,28 @@ public:
 };
 
 IMPLEMENT_MODULE(FRHIModule)
+
+TUniquePtr<IRHIDevice> CreateRHIDevice()
+{
+    TArray<IRHIBackend*> Backends = FModuleManager::Get().GetModularFeatures<IRHIBackend>();
+    if (Backends.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI] No backend is registered. Load the RHI module before creating a device.");
+        return TUniquePtr<IRHIDevice>();
+    }
+
+    IRHIBackend* Backend = Backends[0];
+    if (!Backend)
+    {
+        return TUniquePtr<IRHIDevice>();
+    }
+
+    TUniquePtr<IRHIDevice> Device = Backend->CreateDevice();
+    if (!Device.IsValid())
+    {
+        TELOS_LOG(LogCore, Error, "[RHI] Backend '{}' failed to create a device.", Backend->GetName());
+    }
+
+    return Device;
+}

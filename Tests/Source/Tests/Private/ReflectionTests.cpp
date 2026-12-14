@@ -7,6 +7,8 @@
 #include "TypeRegistration.h"
 #include "Serialization.h"
 #include "Object/ObjectVisitation.h"
+#include "Templates/SharedObjectPtr.h"
+#include "Templates/WeakObjectPtr.h"
 
 #include <cstdint>
 
@@ -164,6 +166,13 @@ namespace ReflectionTest
     struct FVisitableKeyedTree
     {
         TMap<FVisitableKey, FVisitable> Entries;
+    };
+
+    struct FSharedReferenceContainers
+    {
+        TSharedObjectPtr<RObject> Single;
+        TArray<TSharedObjectPtr<RObject>> Array;
+        TMap<int32_t, TSharedObjectPtr<RObject>> Map;
     };
 
     // ==========================================================================
@@ -940,6 +949,17 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         REFLECT_CHECK(GVisitorCalls == 1);
         GVisitorCalls = 0;
 
+        // The handle overload keeps the module containing the generated property accessor
+        // loaded for the whole traversal, rather than relying on a raw metadata pointer.
+        FTypeInfoHandle VisitableHandle = Registry.FindTypeHandle<FVisitable>();
+        REFLECT_CHECK(VisitableHandle);
+        Visited = ObjectVisitation::VisitEngineReferences(
+            VisitableHandle, &Visitable, &CountEngineReference);
+        REFLECT_CHECK(Visited == 1);
+        REFLECT_CHECK(GVisitorCalls == 1);
+        GVisitorCalls = 0;
+        VisitableHandle.Reset();
+
         FVisitableTree Tree;
         Tree.Child = FVisitable{};
         Tree.Children.Emplace();
@@ -964,6 +984,62 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         // A null visitor still counts references; it just cannot observe them.
         Visited = ObjectVisitation::VisitEngineReferences(*Registry.FindType<FVisitable>(), &Visitable, nullptr);
         REFLECT_CHECK(Visited == 1);
+
+        // Shared handles are explicit lifetime pins, independent of the Outer tree.
+        // Direct members, arrays and map values all participate in reference visitation.
+        FTypeInfo SharedReferenceContainersInfo;
+        SharedReferenceContainersInfo.Name = QualifiedTypeName<FSharedReferenceContainers>();
+        SharedReferenceContainersInfo.OwningModule = "Tests_Tests";
+        SharedReferenceContainersInfo.Kind = ETypeKind::Struct;
+        SharedReferenceContainersInfo.Size = sizeof(FSharedReferenceContainers);
+        SharedReferenceContainersInfo.Alignment = alignof(FSharedReferenceContainers);
+        SharedReferenceContainersInfo.Operations = TTypeOperationsFor<FSharedReferenceContainers>::Make();
+        SharedReferenceContainersInfo.Properties.Add(
+            RREFLECT_PROPERTY_REF(FSharedReferenceContainers, Single, "Single"));
+        SharedReferenceContainersInfo.Properties.Add(
+            MakeProperty<FSharedReferenceContainers, &FSharedReferenceContainers::Array>("Array"));
+        SharedReferenceContainersInfo.Properties.Add(
+            MakeProperty<FSharedReferenceContainers, &FSharedReferenceContainers::Map>("Map"));
+        REFLECT_CHECK(Registry.RegisterType(SharedReferenceContainersInfo) == ETypeRegistrationResult::Registered);
+        REFLECT_CHECK(Registry.CountUnresolvedProperties() == UnresolvedBefore);
+
+        RObject* Owner = NewObject<RObject>();
+        RObject* Target = NewObject<RObject>(Owner);
+        REFLECT_CHECK(Owner != nullptr && Target != nullptr);
+        const uint64_t TargetID = Target->GetUniqueID();
+        REFLECT_CHECK(FObjectRegistry::Get().FindUniqueID(Target) == TargetID);
+        TWeakObjectPtr<RObject> WeakTarget(Target);
+        FSharedReferenceContainers SharedReferences;
+        SharedReferences.Single = Target;
+        SharedReferences.Array.Add(TSharedObjectPtr<RObject>(Target));
+        SharedReferences.Map.Add(7, TSharedObjectPtr<RObject>(Target));
+        GVisitorCalls = 0;
+        Visited = ObjectVisitation::VisitEngineReferences(
+            *Registry.FindType<FSharedReferenceContainers>(), &SharedReferences, &CountEngineReference);
+        REFLECT_CHECK(Visited == 3);
+        REFLECT_CHECK(GVisitorCalls == 3);
+
+        // Destroying the Outer destroys its unpinned children, but this child is detached
+        // and kept alive until every shared handle in the reflected values is released.
+        Destroy(Owner);
+        REFLECT_CHECK(SharedReferences.Single.IsValid());
+        REFLECT_CHECK(FObjectRegistry::Get().FindUniqueID(Target) == TargetID);
+
+        // A weak handle may observe a pending-destroy address but is already invalid;
+        // a new shared handle cannot extend lifetime after destruction was requested.
+        TWeakObjectPtr<RObject> WeakPending(Target);
+        TSharedObjectPtr<RObject> RefusedShared(Target);
+        REFLECT_CHECK(WeakPending.GetUniqueID() == TargetID && !WeakPending.IsValid());
+        REFLECT_CHECK(RefusedShared.IsNull());
+        REFLECT_CHECK(!WeakTarget.IsValid());
+        REFLECT_CHECK(FObjectRegistry::Get().FindInstance(TargetID) == nullptr);
+        REFLECT_CHECK(FObjectRegistry::Get().FindSharedInstance(TargetID) == Target);
+        SharedReferences.Single.Reset();
+        SharedReferences.Array.Empty();
+        SharedReferences.Map.Empty();
+        REFLECT_CHECK(FObjectRegistry::Get().FindInstance(TargetID) == nullptr);
+        REFLECT_CHECK(FObjectRegistry::Get().FindSharedInstance(TargetID) == nullptr);
+        REFLECT_CHECK(Registry.UnregisterType<FSharedReferenceContainers>("Tests_Tests"));
     }
 
     // ---- Code generation -------------------------------------------------------

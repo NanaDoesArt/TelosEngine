@@ -63,6 +63,20 @@ enum class ETypeKind : uint8_t
 // while a human-authored list stays readable in the order it was written.
 // ==============================================================================
 
+// One named enumerator. ValueBits preserves the exact underlying bit pattern,
+// including unsigned 64-bit values. Aliases remain separate named entries.
+struct FEnumValueInfo
+{
+    FString Name;
+    uint64_t ValueBits = 0;
+    int64_t SignedValue = 0;
+    bool bIsSigned = false;
+    FMetadata Metadata;
+
+    int64_t GetSignedValue() const { return SignedValue; }
+    uint64_t GetUnsignedValue() const { return ValueBits; }
+};
+
 struct FTypeInfo
 {
     // Compiler-qualified C++ type name. This remains the registry's internal key.
@@ -110,8 +124,19 @@ struct FTypeInfo
     // consumers such as Config and Serialization define what individual keys mean.
     FMetadata Metadata;
 
+    // Declaration-order enumerators; duplicate values are valid aliases.
+    TArray<FEnumValueInfo> EnumValues;
+
     TArray<FPropertyInfo> Properties;
     TArray<FFunctionInfo> Functions;
+
+    const FEnumValueInfo* FindEnumValue(const char* EnumeratorName) const
+    {
+        if (!EnumeratorName || Kind != ETypeKind::Enum) return nullptr;
+        for (const FEnumValueInfo& Value : EnumValues)
+            if (Value.Name == EnumeratorName) return &Value;
+        return nullptr;
+    }
 
     // Returns null when the property does not exist. The pointer is valid until the
     // type's metadata is removed or replaced by a new registration; registered

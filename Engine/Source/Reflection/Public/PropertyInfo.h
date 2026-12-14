@@ -19,6 +19,9 @@ struct FArrayPropertyInfo
     void* (*GetMutable)(void*, int32_t) = nullptr;
     void (*Clear)(void*) = nullptr;
     void* (*AddDefault)(void*) = nullptr;
+    bool bElementsAreReferences = false;
+    void* (*ResolveReference)(const void*) = nullptr;
+    bool (*AssignReference)(void*, void*) = nullptr;
 
     bool IsArray() const { return ElementTypeName != nullptr; }
 
@@ -27,7 +30,7 @@ struct FArrayPropertyInfo
     // Keeping the two capabilities separate lets the serializer reject a save-only array
     // during a load instead of discovering the missing operation at run time.
     bool CanSave() const { return IsArray() && Num && GetConst; }
-    bool CanLoad() const { return IsArray() && ElementType && Clear && AddDefault; }
+    bool CanLoad() const { return IsArray() && (ElementType || bElementsAreReferences) && Clear && AddDefault; }
 };
 
 
@@ -49,22 +52,37 @@ struct FMapPropertyInfo
     void (*DestroyKey)(void*) = nullptr;
     bool bCanCreateKey = false;
     bool bCanDefaultConstructValue = false;
+    bool bKeysAreReferences = false;
+    void* (*ResolveKeyReference)(const void*) = nullptr;
+    bool bValuesAreReferences = false;
+    void* (*ResolveValueReference)(const void*) = nullptr;
+    bool (*AssignValueReference)(void*, void*) = nullptr;
 
     bool IsMap() const { return KeyTypeName != nullptr || ValueTypeName != nullptr; }
 
     // Same split as arrays: a map can always be enumerated for saving, but loading also
     // needs to clear, create keys, and insert them.
-    bool CanSave() const { return IsMap() && KeyType && ValueType && Num && ForEach; }
+    bool CanSave() const { return IsMap() && KeyType && (ValueType || bValuesAreReferences) && !bKeysAreReferences && Num && ForEach; }
+    bool CanVisit() const
+    {
+        return IsMap() && (KeyType || bKeysAreReferences) &&
+               (ValueType || bValuesAreReferences) && Num && ForEach;
+    }
     bool CanLoad() const
     {
-        return IsMap() && KeyType && ValueType && Clear && Contains &&
+        return IsMap() && KeyType && Clear && Contains &&
                FindOrAdd && CreateKey && DestroyKey &&
-               bCanCreateKey && bCanDefaultConstructValue;
+               bCanCreateKey && bCanDefaultConstructValue && (ValueType || bValuesAreReferences) && !bKeysAreReferences;
     }
 };
 
 namespace PropertyAccessorDetail
 {
+    template <typename TPointer, typename = void>
+    struct TIsEngineObjectReference;
+    template <typename TPointer, typename = void>
+    struct TEngineReferencePointer;
+
     template <typename T> struct TMapTraits { static constexpr bool bIsMap = false; };
     template <typename K, typename V> struct TMapTraits<TMap<K, V>>
     {
@@ -127,6 +145,28 @@ namespace PropertyAccessorDetail
             Info.DestroyKey = &DestroyKey;
             Info.bCanCreateKey = std::is_default_constructible_v<K>;
             Info.bCanDefaultConstructValue = std::is_default_constructible_v<V>;
+            if constexpr (TIsEngineObjectReference<K>::value)
+            {
+                Info.bKeysAreReferences = true;
+                Info.ResolveKeyReference = [](const void* Key) -> void*
+                {
+                    return Key ? TEngineReferencePointer<K>::ToObject(*static_cast<const K*>(Key)) : nullptr;
+                };
+            }
+            if constexpr (TIsEngineObjectReference<V>::value)
+            {
+                Info.bValuesAreReferences = true;
+                Info.ResolveValueReference = [](const void* Value) -> void*
+                {
+                    return Value ? TEngineReferencePointer<V>::ToObject(*static_cast<const V*>(Value)) : nullptr;
+                };
+                Info.AssignValueReference = [](void* Value, void* Object) -> bool
+                {
+                    if (!Value) return false;
+                    TEngineReferencePointer<V>::FromObject(*static_cast<V*>(Value), Object);
+                    return true;
+                };
+            }
             return Info;
         }
     };
@@ -174,6 +214,20 @@ namespace PropertyAccessorDetail
             Info.GetConst = &GetConst;
             Info.GetMutable = &GetMutable;
             Info.Clear = &Clear;
+            if constexpr (TIsEngineObjectReference<T>::value)
+            {
+                Info.bElementsAreReferences = true;
+                Info.ResolveReference = [](const void* Element) -> void*
+                {
+                    return Element ? TEngineReferencePointer<T>::ToObject(*static_cast<const T*>(Element)) : nullptr;
+                };
+                Info.AssignReference = [](void* Element, void* Object) -> bool
+                {
+                    if (!Element) return false;
+                    TEngineReferencePointer<T>::FromObject(*static_cast<T*>(Element), Object);
+                    return true;
+                };
+            }
             if constexpr (std::is_default_constructible_v<T>)
                 Info.AddDefault = &AddDefault;
             return Info;
@@ -278,6 +332,7 @@ struct FPropertyInfo
     // ReflectionVisitation reports it as void*; the object runtime's typed wrapper in
     // Object/ObjectVisitation.h is what gives EngineObject its RObject* meaning.
     void* (*ResolveReference)(const void* Instance) = nullptr;
+    bool (*AssignReference)(void* Instance, void* Object) = nullptr;
 
     bool IsReadOnly() const
     {
@@ -300,11 +355,15 @@ namespace PropertyAccessorDetail
         using TMemberType = TMember;
     };
 
-    // Turns the pointer stored in an engine-reference member into the object runtime's
-    // canonical handle. The generic reflection layer cannot name RObject, so the primary
-    // template keeps the stored pointer unchanged. RObject's public header specializes it
-    // for pointers to RObject descendants, where the implicit upcast performs the
-    // multiple-inheritance adjustment at compile time.
+    // Turns a value stored in an engine-reference member into the object runtime's canonical
+    // handle. The generic reflection layer cannot name RObject; RObject's public headers
+    // specialize this hook for raw pointers and strong/weak object handles.
+    // The generic reflection layer cannot decide what an engine object is. RObject
+    // specializes this trait for pointers to RObject-derived classes; keeping the
+    // default false makes accidental references to arbitrary C++ pointers a compile error.
+    template <typename TPointer, typename = void>
+    struct TIsEngineObjectReference : std::false_type {};
+
     template <typename TPointer, typename = void>
     struct TEngineReferencePointer
     {

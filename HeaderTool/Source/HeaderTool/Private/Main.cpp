@@ -389,6 +389,7 @@ std::unordered_map<std::string, bool> ResolveReflectionAliases(
         {"RCLASS", true},
         {"RSTRUCT", true},
         {"RINTERFACE", true},
+        {"RENUM", true},
         {"RCLASS_LEGACY", true},
         {"RINTERFACE_LEGACY", true},
         {"TELOS_REFLECTION_CLASS_ANNOTATION", false}};
@@ -399,7 +400,8 @@ std::unordered_map<std::string, bool> ResolveReflectionAliases(
     Kinds = {
         {"RCLASS", "RCLASS"},
         {"RSTRUCT", "RSTRUCT"},
-        {"RINTERFACE", "RINTERFACE"}};
+        {"RINTERFACE", "RINTERFACE"},
+        {"RENUM", "RENUM"}};
 
     std::unordered_set<std::string> AliasNames;
     for (const auto& Alias : Aliases)
@@ -629,6 +631,7 @@ struct FDiscoveredTypes
     std::vector<std::string> Classes;
     std::unordered_map<std::string, std::string> ClassSuperNames;
     std::vector<std::string> Structs;
+    std::unordered_map<std::string, std::vector<std::string>> EnumValues;
     std::vector<std::string> Interfaces;
     std::vector<FGeneratedBodyDefinition> BodyDefinitions;
     std::vector<FReflectedMemberDefinition> Members;
@@ -860,6 +863,72 @@ struct FClassVisitor final : clang::RecursiveASTVisitor<FClassVisitor>
                         "' requires exactly one GENERATED() marker inside its body.");
             }
         }
+        return true;
+    }
+
+
+    // Nested enums declared by reflected classes/structs are first-class reflected
+    // types too. The owning record is checked against the active module's discovered
+    // declarations, so dependency headers never leak enum registrations into this module.
+    bool VisitEnumDecl(const clang::EnumDecl* Enum)
+    {
+        if (!Enum->isThisDeclarationADefinition() || Enum->getName().empty())
+            return true;
+
+        const clang::SourceLocation Location = Sources.getExpansionLoc(Enum->getBeginLoc());
+        const size_t HeaderIndex = FindHeaderIndex(Location);
+        if (HeaderIndex == Results.size())
+            return true;
+
+        FDiscoveredTypes& HeaderTypes = Results[HeaderIndex];
+        const auto* Owner = llvm::dyn_cast<clang::CXXRecordDecl>(Enum->getDeclContext());
+        bool bReflected = Owner && IsReflectedOwner(Owner, HeaderTypes);
+
+        // Namespace-scope enums opt in with RENUM(), using the same active-macro and
+        // declaration-adjacency rules as RCLASS/RSTRUCT. Nested enums need no second marker.
+        if (!bReflected)
+        {
+            const unsigned EnumOffset = Sources.getFileOffset(Location);
+            bool Invalid = false;
+            const llvm::StringRef Buffer =
+                Sources.getBufferData(Sources.getFileID(Location), &Invalid);
+            if (!Invalid)
+            {
+                for (const FTypeMacroExpansion& Expansion : TypeMacros)
+                {
+                    if (Expansion.Name != "RENUM")
+                        continue;
+                    const clang::SourceLocation Begin = Sources.getExpansionLoc(Expansion.Begin);
+                    const clang::SourceLocation End = clang::Lexer::getLocForEndOfToken(
+                        Sources.getExpansionLoc(Expansion.End), 0, Sources, clang::LangOptions());
+                    if (Begin.isInvalid() || End.isInvalid() ||
+                        !Sources.isWrittenInSameFile(Begin, Location))
+                        continue;
+                    const unsigned BeginOffset = Sources.getFileOffset(Begin);
+                    const unsigned EndOffset = Sources.getFileOffset(End);
+                    if (BeginOffset < EnumOffset && EndOffset <= EnumOffset &&
+                        IsTriviaOnly(Buffer, EndOffset, EnumOffset))
+                    {
+                        bReflected = true;
+                        if (!Expansion.Metadata.empty())
+                        {
+                            const std::string EnumName = Enum->getQualifiedNameAsString();
+                            const auto Metadata = ParseMetadataText(Expansion.Metadata, EnumName);
+                            if (!Metadata.empty())
+                                HeaderTypes.TypeMetadata[EnumName] = Metadata;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if (!bReflected)
+            return true;
+
+        const std::string EnumName = Enum->getQualifiedNameAsString();
+        std::vector<std::string>& Values = HeaderTypes.EnumValues[EnumName];
+        for (const clang::EnumConstantDecl* Constant : Enum->enumerators())
+            Values.push_back(Constant->getQualifiedNameAsString());
         return true;
     }
 
@@ -1458,7 +1527,7 @@ public:
             // include-graph scan is only a candidate filter; it must not let an
             // inactive or superseded #define decide the reflected declaration.
             std::string Metadata;
-            if ((Kind == "RCLASS" || Kind == "RSTRUCT") &&
+            if ((Kind == "RCLASS" || Kind == "RSTRUCT" || Kind == "RENUM") &&
                 Arguments && Arguments->getNumMacroArguments() > 0)
             {
                 // RCLASS/RSTRUCT are declaration-prefix markers and intentionally
@@ -1513,7 +1582,7 @@ public:
 private:
     static bool IsPrimitiveReflectionMacro(const std::string& Name)
     {
-        return Name == "RCLASS" || Name == "RSTRUCT" || Name == "RINTERFACE";
+        return Name == "RCLASS" || Name == "RSTRUCT" || Name == "RINTERFACE" || Name == "RENUM";
     }
 
     std::string ResolveMacroInfoKind(
@@ -2178,6 +2247,7 @@ void Generate(
     std::vector<FReflectedHeader> ReflectedHeaders;
     std::unordered_set<std::string> SeenClasses;
     std::unordered_set<std::string> SeenStructs;
+    std::unordered_set<std::string> SeenEnums;
     std::unordered_set<std::string> SidecarNames;
     std::vector<std::filesystem::path> Sidecars;
     std::filesystem::create_directories(GeneratedDirectory);
@@ -2311,8 +2381,16 @@ void Generate(
                     "' discovered in module '" + ModuleName + "'.");
         }
 
+        for (const auto& Enum : Types.EnumValues)
+        {
+            if (!SeenEnums.insert(Enum.first).second)
+                throw std::runtime_error(
+                    "Duplicate reflected enum '" + Enum.first +
+                    "' discovered in module '" + ModuleName + "'.");
+        }
+
         if (!Types.Classes.empty() || !Types.Structs.empty() ||
-            !Types.Interfaces.empty())
+            !Types.Interfaces.empty() || !Types.EnumValues.empty())
             ReflectedHeaders.push_back({Header, std::move(Types)});
     }
 
@@ -2357,14 +2435,16 @@ void Generate(
 
     bool HasClasses = false;
     bool HasStructs = false;
+    bool HasEnums = false;
     for (const FReflectedHeader& Entry : ReflectedHeaders)
     {
         HasClasses = HasClasses || !Entry.Types.Classes.empty();
         HasStructs = HasStructs || !Entry.Types.Structs.empty();
+        HasEnums = HasEnums || !Entry.Types.EnumValues.empty();
     }
     if (HasClasses)
         Generated << "#include \"Object/Object.h\"\n";
-    if (HasClasses || HasStructs)
+    if (HasClasses || HasStructs || HasEnums)
         Generated << "#include \"TypeRegistration.h\"\n";
 
     for (const auto& Entry : ReflectedHeaders)
@@ -2549,6 +2629,41 @@ void Generate(
     {
         for (const std::string& InterfaceName : Entry.Types.Interfaces)
             Generated << "// Reflected interface: " << InterfaceName << "\n";
+    }
+
+
+    // Emit nested enum registrations alongside struct registrations. The enumerator
+    // expression is qualified by Clang, preserving scoped and unscoped enum spelling.
+    size_t EnumIndex = 0;
+    for (const FReflectedHeader& Entry : ReflectedHeaders)
+    {
+        std::vector<std::string> EnumNames;
+        EnumNames.reserve(Entry.Types.EnumValues.size());
+        for (const auto& Enum : Entry.Types.EnumValues)
+            EnumNames.push_back(Enum.first);
+        std::sort(EnumNames.begin(), EnumNames.end());
+
+        for (const std::string& EnumName : EnumNames)
+        {
+            const auto& Enum = Entry.Types.EnumValues.at(EnumName);
+            Generated << "static const auto GReflectedEnumRegistration_" << EnumIndex++ << " = "
+                      << "RegisterReflectedTypeWithMetadata<" << EnumName << ">(FString(\""
+                      << EscapeCppString(ModuleName) << "\"), ETypeKind::Enum, \""
+                      << EnumName << "\", ";
+            const auto EnumMetadata = Entry.Types.TypeMetadata.find(EnumName);
+            Generated << (EnumMetadata == Entry.Types.TypeMetadata.end()
+                ? "FMetadata{}" : EmitMetadataExpression(EnumMetadata->second));
+            for (const std::string& Enumerator : Enum.second)
+            {
+                const size_t Split = Enumerator.rfind("::");
+                const std::string EnumeratorName = Split == std::string::npos
+                    ? Enumerator : Enumerator.substr(Split + 2);
+                Generated << ", MakeEnumValue<" << EnumName << ">(\""
+                          << EscapeCppString(EnumeratorName) << "\", static_cast<"
+                          << EnumName << ">(" << Enumerator << "))";
+            }
+            Generated << ");\n";
+        }
     }
 
     size_t StructIndex = 0;
@@ -2737,6 +2852,10 @@ int main(int Argc, char** Argv)
         // Define the standardized minimum explicitly because LibTooling does
         // not invoke the host compiler driver to reproduce its feature setup.
         CompilerArguments.emplace_back("-D_POSIX_SEM_VALUE_MAX=32767");
+        // The checked-in Linux HeaderTool targets x86-64. LibTooling does not
+        // inherit the host driver's target feature defaults, so explicitly
+        // enable MMX before parsing Clang's x86 intrinsic headers used by RTM.
+        CompilerArguments.emplace_back("-mmmx");
 #endif
 
         for (int Index = 1; Index < Argc; ++Index)

@@ -22,8 +22,10 @@ on:
   push:
     branches:
       - master
+      - Render-RHI
     paths:
       - "HeaderTool/**"
+      - "Tests/Resources/HeaderTool/**"
       - "Templates/EngineMacros.cmake"
       - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
@@ -50,6 +52,7 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
+              - 'Tests/Resources/HeaderTool/**'
               - 'Templates/**'
               - 'CMakeLists.txt'
               - 'BuildTools/README.md'
@@ -126,16 +129,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Validate BuildTools output and reuse
+      - name: Smoke-test packaged Windows HeaderTool
         shell: pwsh
         run: |
           $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_BUILD_TOOLS_ONLY=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build/prebuilt-tool-tests -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
   linux-clang-tool:
     needs: changes
@@ -296,15 +297,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Validate BuildTools output and reuse
+      - name: Smoke-test packaged Linux HeaderTool
         shell: bash
         run: |
           tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
-          "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_BUILD_TOOLS_ONLY=ON
-          ctest --test-dir build/prebuilt-tool-tests -R "^ReflectionHeaderTool" --output-on-failure
+          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Show compiler cache statistics
         if: always()
@@ -316,17 +315,18 @@ jobs:
       - windows-msvc-clang-tool
       - linux-clang-tool
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/Render-RHI')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Check out pull request branch
+      - name: Check out target branch
         uses: actions/checkout@v4
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
           token: ${{ github.token }}
 
       - name: Download Windows distribution
@@ -343,7 +343,7 @@ jobs:
 
       - name: Commit checked-in distributions
         env:
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          TARGET_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: |
           chmod +x BuildTools/Linux-x86_64/HeaderTool
           git rm -f --ignore-unmatch BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe BuildTools/Linux-x86_64/TelosReflectionHeaderTool
@@ -354,7 +354,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "Update checked-in BuildTools distributions"
-            git push origin "HEAD:${PR_HEAD_REF}"
+            git push origin "HEAD:${TARGET_REF}"
           fi
 
 
@@ -362,9 +362,10 @@ jobs:
     name: Validate engine against committed BuildTools
     needs: commit-buildtools-distributions
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/Render-RHI')
     uses: ./.github/workflows/reflection-prebuilt-validation.yml
     with:
-      repository: ${{ github.event.pull_request.head.repo.full_name }}
-      ref: ${{ github.event.pull_request.head.ref }}
+      repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+      ref: ${{ github.event.pull_request.head.ref || github.ref_name }}

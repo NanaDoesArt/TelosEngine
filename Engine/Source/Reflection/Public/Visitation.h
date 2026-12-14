@@ -3,6 +3,7 @@
 #include "Containers/String.h"
 #include "PropertyInfo.h"
 #include "TypeInfo.h"
+#include "ReflectionRegistry.h"
 
 // ==============================================================================
 // Generic reference visitation
@@ -44,6 +45,14 @@ namespace ReflectionVisitation
     // reflection layer. A null visitor makes the walk a counting-only pass.
     Reflection_API int32_t VisitReferenceProperties(
         const FTypeInfo& Type,
+        void* Value,
+        FReferenceVisitor Visitor,
+        void* Context = nullptr);
+
+    // Lifetime-safe entry point: OwnerType pins the module containing the metadata
+    // and its property accessors for the complete traversal.
+    Reflection_API int32_t VisitReferenceProperties(
+        const FTypeInfoHandle& OwnerType,
         void* Value,
         FReferenceVisitor Visitor,
         void* Context = nullptr);

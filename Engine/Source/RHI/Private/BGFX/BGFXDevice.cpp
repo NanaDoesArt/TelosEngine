@@ -1,0 +1,1110 @@
+#include "BGFX/BGFXDevice.h"
+
+#include "Core.h"
+
+#include <bgfx/bgfx.h>
+
+#include <algorithm>
+#include <cstdint>
+
+namespace
+{
+    constexpr uint16_t MaxBGFXViewCount = 256;
+    constexpr uint32_t MaxBGFXDimension = 16384;
+
+    uint32_t ToBGFXClearColor(const FRHIColor& Color)
+    {
+        auto Channel = [](float Value)
+        {
+            const float Clamped = std::min(std::max(Value, 0.0f), 1.0f);
+            return static_cast<uint32_t>(Clamped * 255.0f + 0.5f);
+        };
+
+        // BGFX packs clear colors as 0xRRGGBBAA.
+        return (Channel(Color.R) << 24)
+            | (Channel(Color.G) << 16)
+            | (Channel(Color.B) << 8)
+            | Channel(Color.A);
+    }
+
+    bgfx::TextureFormat::Enum ToBGFXFormat(ERHIFormat Format, bool bDepth)
+    {
+        switch (Format)
+        {
+        case ERHIFormat::BGRA8Unorm: return bgfx::TextureFormat::BGRA8;
+        case ERHIFormat::RGBA8Unorm: return bgfx::TextureFormat::RGBA8;
+        case ERHIFormat::RGBA8Srgb: return bgfx::TextureFormat::RGBA8; // sRGB swap-chain flag is separate in BGFX.
+        case ERHIFormat::D24S8: return bgfx::TextureFormat::D24S8;
+        case ERHIFormat::D32Float: return bgfx::TextureFormat::D32F;
+        case ERHIFormat::Unknown:
+        default: return bDepth ? bgfx::TextureFormat::D24S8 : bgfx::TextureFormat::RGBA8;
+        }
+    }
+
+    void ConfigureSwapChain(bgfx::SwapChain& SwapChain, const FRHIRenderTargetDesc& Desc)
+    {
+        SwapChain.nwh = reinterpret_cast<void*>(Desc.Window.Window);
+        SwapChain.ndt = reinterpret_cast<void*>(Desc.Window.Display);
+        SwapChain.width = Desc.Width;
+        SwapChain.height = Desc.Height;
+        SwapChain.formatColor = ToBGFXFormat(Desc.ColorFormat, false);
+        SwapChain.formatDepthStencil = ToBGFXFormat(Desc.DepthFormat, true);
+        SwapChain.flags = Desc.ColorFormat == ERHIFormat::RGBA8Srgb
+            ? BGFX_SWAP_CHAIN_SRGB_BACKBUFFER
+            : BGFX_SWAP_CHAIN_NONE;
+    }
+
+    bgfx::NativeWindowHandleType::Enum ToBGFXWindowHandleType(ENativeWindowKind Kind)
+    {
+        return Kind == ENativeWindowKind::Wayland
+            ? bgfx::NativeWindowHandleType::Wayland
+            : bgfx::NativeWindowHandleType::Default;
+    }
+
+    uint64_t ToBGFXTextureFlags(const FRHITextureDesc& Desc)
+    {
+        uint64_t Flags = BGFX_TEXTURE_NONE | BGFX_SAMPLER_NONE;
+
+        if (Desc.IsRenderTarget())
+        {
+            Flags |= BGFX_TEXTURE_RT;
+        }
+
+        if (Desc.Usage == ERHITextureUsage::DepthStencil)
+        {
+            Flags |= BGFX_TEXTURE_RT;
+        }
+
+        if (Desc.Format == ERHIFormat::RGBA8Srgb)
+        {
+            Flags |= BGFX_TEXTURE_SRGB;
+        }
+
+        return Flags;
+    }
+}
+
+// ==============================================================================
+// BGFX texture.
+//
+// Device-created textures own their handle. Render-target attachments wrap the
+// framebuffer-owned handle and are non-owning; their lifetime is bounded by the
+// target that created them.
+// ==============================================================================
+class FBGFXTexture final : public IRHITexture
+{
+public:
+    FBGFXTexture(const FRHITextureDesc& InDesc, bgfx::TextureHandle InHandle, bool bInOwnsHandle)
+        : Desc(InDesc)
+        , Handle(InHandle)
+        , bOwnsHandle(bInOwnsHandle)
+    {
+    }
+
+    ~FBGFXTexture() override
+    {
+        if (bOwnsHandle && bgfx::isValid(Handle))
+        {
+            bgfx::destroy(Handle);
+            Handle = BGFX_INVALID_HANDLE;
+        }
+    }
+
+    const FRHITextureDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height,
+        const void* Data, uint32_t DataSize) override
+    {
+        if (!bOwnsHandle || !IsValid() || !Data || Width == 0 || Height == 0
+            || Mip >= Desc.NumMips || Mip >= 32)
+            return false;
+        const uint32_t MipWidth = std::max(1u, Desc.Width >> Mip);
+        const uint32_t MipHeight = std::max(1u, Desc.Height >> Mip);
+        if (static_cast<uint32_t>(X) + Width > MipWidth
+            || static_cast<uint32_t>(Y) + Height > MipHeight
+            || DataSize != static_cast<uint32_t>(Width) * Height * 4u)
+            return false;
+        bgfx::updateTexture2D(Handle, 0, Mip, X, Y, Width, Height, bgfx::copy(Data, DataSize));
+        return true;
+    }
+    bgfx::TextureHandle GetHandle() const { return Handle; }
+
+private:
+    FRHITextureDesc Desc;
+    bgfx::TextureHandle Handle = BGFX_INVALID_HANDLE;
+    bool bOwnsHandle = false;
+};
+
+
+
+class FBGFXUniform final : public IRHIUniform
+{
+public:
+    FBGFXUniform(const FRHIUniformDesc& InDesc, bgfx::UniformHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXUniform() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    const FRHIUniformDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::UniformHandle GetHandle() const { return Handle; }
+private:
+    FRHIUniformDesc Desc;
+    bgfx::UniformHandle Handle = BGFX_INVALID_HANDLE;
+};
+
+class FBGFXVertexBuffer final : public IRHIVertexBuffer
+{
+public:
+    FBGFXVertexBuffer(const FRHIVertexBufferDesc& InDesc, bgfx::VertexBufferHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXVertexBuffer() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    const FRHIVertexBufferDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::VertexBufferHandle GetHandle() const { return Handle; }
+private:
+    FRHIVertexBufferDesc Desc;
+    bgfx::VertexBufferHandle Handle = BGFX_INVALID_HANDLE;
+};
+
+class FBGFXIndexBuffer final : public IRHIIndexBuffer
+{
+public:
+    FBGFXIndexBuffer(const FRHIIndexBufferDesc& InDesc, bgfx::IndexBufferHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXIndexBuffer() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    const FRHIIndexBufferDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::IndexBufferHandle GetHandle() const { return Handle; }
+private:
+    FRHIIndexBufferDesc Desc;
+    bgfx::IndexBufferHandle Handle = BGFX_INVALID_HANDLE;
+};
+
+class FBGFXShaderProgram final : public IRHIShaderProgram
+{
+public:
+    explicit FBGFXShaderProgram(bgfx::ProgramHandle InHandle) : Handle(InHandle) {}
+    ~FBGFXShaderProgram() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::ProgramHandle GetHandle() const { return Handle; }
+private:
+    bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
+};
+
+class FBGFXDevice;
+
+class FBGFXRenderTarget final : public IRHIRenderTarget
+{
+public:
+    FBGFXRenderTarget(FBGFXDevice& InOwner, const FRHIRenderTargetDesc& InDesc, bool bInMainSwapChain);
+    ~FBGFXRenderTarget() override;
+
+    const FRHIRenderTargetDesc& GetDesc() const override { return Desc; }
+    bool IsWindowTarget() const override { return Desc.Kind == ERHIRenderTargetKind::Window; }
+    bool IsValid() const override;
+    bool Resize(uint32_t Width, uint32_t Height) override;
+
+    IRHITexture* GetColorTexture() override { return ColorTextureView.Get(); }
+    IRHITexture* GetDepthTexture() override { return DepthTextureView.Get(); }
+
+    bgfx::FrameBufferHandle GetFrameBuffer() const { return FrameBuffer; }
+    bool IsMainSwapChain() const { return bMainSwapChain; }
+
+private:
+    friend class FBGFXDevice;
+
+    bool CreateOffscreenResources();
+    void DestroyOffscreenResources();
+    void RefreshTextureViews();
+
+    FBGFXDevice& Owner;
+    FRHIRenderTargetDesc Desc;
+    bool bMainSwapChain = false;
+    bgfx::FrameBufferHandle FrameBuffer = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle ColorTexture = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle DepthTexture = BGFX_INVALID_HANDLE;
+    TUniquePtr<FBGFXTexture> ColorTextureView;
+    TUniquePtr<FBGFXTexture> DepthTextureView;
+};
+
+class FBGFXPass final : public IRHIPass
+{
+public:
+    FBGFXPass(FBGFXDevice& InOwner, bgfx::ViewId InViewId, const char* DebugName);
+    ~FBGFXPass() override;
+
+    void Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport) override;
+    void SetClearColor(const FRHIColor& Color) override;
+    void Clear() override;
+    void SetPipelineState(const FRHIPipelineState& State) override;
+    void BindProgram(IRHIShaderProgram& Program) override;
+    void BindVertexBuffer(IRHIVertexBuffer& Buffer) override;
+    void BindIndexBuffer(IRHIIndexBuffer& Buffer) override;
+    void BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture) override;
+    void SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count) override;
+    void Draw(uint32_t VertexCount, uint32_t FirstVertex) override;
+    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex) override;
+    void End() override;
+
+    bgfx::ViewId GetViewId() const { return ViewId; }
+
+private:
+    FBGFXDevice& Owner;
+    bgfx::ViewId ViewId;
+    IRHIRenderTarget* BoundTarget = nullptr;
+    FRHIColor ClearColor;
+    bool bClearRequested = false;
+    bool bTouched = false;
+    bgfx::ProgramHandle BoundProgram = BGFX_INVALID_HANDLE;
+    FRHIPipelineState PipelineState;
+    bgfx::VertexBufferHandle BoundVertexBuffer = BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle BoundIndexBuffer = BGFX_INVALID_HANDLE;
+    uint32_t BoundVertexCount = 0;
+    uint32_t BoundIndexCount = 0;
+};
+
+class FBGFXDevice final : public IRHIDevice
+{
+public:
+    ~FBGFXDevice() override;
+
+    bool Initialize(const FRHIDeviceDesc& InDesc) override;
+    void Shutdown() override;
+    bool IsInitialized() const override { return bInitialized; }
+    const char* GetBackendName() const override { return "BGFX"; }
+
+    TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) override;
+    TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
+    TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
+    TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
+    TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
+    TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
+
+    void BeginFrame() override;
+    void EndFrame() override;
+    void WaitIdle() override;
+
+    void ReleaseRenderTarget(FBGFXRenderTarget& Target);
+    void ReleasePass(FBGFXPass& Pass);
+
+    bgfx::ViewId AllocateViewId();
+    void ReleaseViewId(bgfx::ViewId ViewId);
+
+    bool IsMainSwapChainAvailable() const { return !bHasMainSwapChain; }
+
+private:
+    bool EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget);
+
+    FRHIDeviceDesc Desc;
+    bool bInitialized = false;
+    bool bHasMainSwapChain = false;
+    bool bInitializedWithMainSwapChain = false;
+    bool bInFrame = false;
+    uint16_t NextViewId = 0;
+    TArray<uint16_t> FreeViewIds;
+};
+
+FBGFXRenderTarget::FBGFXRenderTarget(
+    FBGFXDevice& InOwner,
+    const FRHIRenderTargetDesc& InDesc,
+    bool bInMainSwapChain)
+    : Owner(InOwner)
+    , Desc(InDesc)
+    , bMainSwapChain(bInMainSwapChain)
+{
+}
+
+FBGFXRenderTarget::~FBGFXRenderTarget()
+{
+    if (bMainSwapChain)
+    {
+        // A non-main window's swap chain is explicitly destroyed. The main swap chain
+        // belongs to bgfx's device and is torn down by Shutdown().
+    }
+    else if (bgfx::isValid(FrameBuffer))
+    {
+        bgfx::destroy(FrameBuffer);
+        FrameBuffer = BGFX_INVALID_HANDLE;
+    }
+
+    DestroyOffscreenResources();
+    Owner.ReleaseRenderTarget(*this);
+}
+
+bool FBGFXRenderTarget::IsValid() const
+{
+    if (Desc.Kind == ERHIRenderTargetKind::Window)
+    {
+        return bMainSwapChain ? Desc.Window.IsValid() : bgfx::isValid(FrameBuffer);
+    }
+
+    return bgfx::isValid(FrameBuffer);
+}
+
+bool FBGFXRenderTarget::CreateOffscreenResources()
+{
+    DestroyOffscreenResources();
+
+    if (Desc.Width == 0 || Desc.Height == 0)
+    {
+        return false;
+    }
+
+    uint64_t TextureFlags = BGFX_TEXTURE_RT
+        | BGFX_SAMPLER_U_CLAMP
+        | BGFX_SAMPLER_V_CLAMP;
+    if (Desc.ColorFormat == ERHIFormat::RGBA8Srgb)
+    {
+        TextureFlags |= BGFX_TEXTURE_SRGB;
+    }
+
+    ColorTexture = bgfx::createTexture2D(
+        static_cast<uint16_t>(std::min(Desc.Width, MaxBGFXDimension)),
+        static_cast<uint16_t>(std::min(Desc.Height, MaxBGFXDimension)),
+        false,
+        1,
+        ToBGFXFormat(Desc.ColorFormat, false),
+        TextureFlags);
+
+    DepthTexture = bgfx::createTexture2D(
+        static_cast<uint16_t>(std::min(Desc.Width, MaxBGFXDimension)),
+        static_cast<uint16_t>(std::min(Desc.Height, MaxBGFXDimension)),
+        false,
+        1,
+        ToBGFXFormat(Desc.DepthFormat, true),
+        BGFX_TEXTURE_RT);
+
+    if (!bgfx::isValid(ColorTexture) || !bgfx::isValid(DepthTexture))
+    {
+        DestroyOffscreenResources();
+        return false;
+    }
+
+    bgfx::Attachment Attachments[2];
+    Attachments[0].init(ColorTexture);
+    Attachments[1].init(DepthTexture);
+    FrameBuffer = bgfx::createFrameBuffer(2, Attachments, true);
+
+    if (!bgfx::isValid(FrameBuffer))
+    {
+        DestroyOffscreenResources();
+        return false;
+    }
+
+    // createFrameBuffer(..., destroyTextures=true) now owns both textures.
+    ColorTexture = BGFX_INVALID_HANDLE;
+    DepthTexture = BGFX_INVALID_HANDLE;
+    RefreshTextureViews();
+    return true;
+}
+
+void FBGFXRenderTarget::RefreshTextureViews()
+{
+    ColorTextureView.Reset();
+    DepthTextureView.Reset();
+
+    if (!bgfx::isValid(FrameBuffer) || Desc.Kind != ERHIRenderTargetKind::Offscreen)
+    {
+        return;
+    }
+
+    const bgfx::TextureHandle ColorHandle = bgfx::getTexture(FrameBuffer, 0);
+    const bgfx::TextureHandle DepthHandle = bgfx::getTexture(FrameBuffer, 1);
+
+    FRHITextureDesc ColorDesc;
+    ColorDesc.Width = Desc.Width;
+    ColorDesc.Height = Desc.Height;
+    ColorDesc.Format = Desc.ColorFormat;
+    ColorDesc.Usage = ERHITextureUsage::RenderTarget;
+    ColorDesc.DebugName = "RenderTargetColor";
+
+    FRHITextureDesc DepthDesc;
+    DepthDesc.Width = Desc.Width;
+    DepthDesc.Height = Desc.Height;
+    DepthDesc.Format = Desc.DepthFormat;
+    DepthDesc.Usage = ERHITextureUsage::DepthStencil;
+    DepthDesc.DebugName = "RenderTargetDepth";
+
+    if (bgfx::isValid(ColorHandle))
+    {
+        ColorTextureView = TUniquePtr<FBGFXTexture>(
+            new FBGFXTexture(ColorDesc, ColorHandle, false));
+    }
+
+    if (bgfx::isValid(DepthHandle))
+    {
+        DepthTextureView = TUniquePtr<FBGFXTexture>(
+            new FBGFXTexture(DepthDesc, DepthHandle, false));
+    }
+}
+
+void FBGFXRenderTarget::DestroyOffscreenResources()
+{
+    ColorTextureView.Reset();
+    DepthTextureView.Reset();
+
+    if (bgfx::isValid(FrameBuffer))
+    {
+        bgfx::destroy(FrameBuffer);
+        FrameBuffer = BGFX_INVALID_HANDLE;
+        ColorTexture = BGFX_INVALID_HANDLE;
+        DepthTexture = BGFX_INVALID_HANDLE;
+        return;
+    }
+
+    if (bgfx::isValid(ColorTexture))
+    {
+        bgfx::destroy(ColorTexture);
+        ColorTexture = BGFX_INVALID_HANDLE;
+    }
+    if (bgfx::isValid(DepthTexture))
+    {
+        bgfx::destroy(DepthTexture);
+        DepthTexture = BGFX_INVALID_HANDLE;
+    }
+}
+
+bool FBGFXRenderTarget::Resize(uint32_t Width, uint32_t Height)
+{
+    if (Width == 0 || Height == 0)
+    {
+        return false;
+    }
+
+    if (Desc.Width == Width && Desc.Height == Height && IsValid())
+    {
+        return true;
+    }
+
+    Desc.Width = Width;
+    Desc.Height = Height;
+
+    if (Desc.Kind == ERHIRenderTargetKind::Window)
+    {
+        bgfx::SwapChain SwapChain;
+        ConfigureSwapChain(SwapChain, Desc);
+
+        if (bMainSwapChain)
+        {
+            bgfx::reset(Desc.bVSync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE, &SwapChain);
+            return true;
+        }
+
+        if (bgfx::isValid(FrameBuffer))
+        {
+            bgfx::updateSwapChain(FrameBuffer, SwapChain);
+            return true;
+        }
+
+        return false;
+    }
+
+    return CreateOffscreenResources();
+}
+
+FBGFXPass::FBGFXPass(FBGFXDevice& InOwner, bgfx::ViewId InViewId, const char* DebugName)
+    : Owner(InOwner)
+    , ViewId(InViewId)
+{
+    if (DebugName && DebugName[0] != '\0')
+    {
+        bgfx::setViewName(ViewId, DebugName);
+    }
+}
+
+FBGFXPass::~FBGFXPass()
+{
+    Owner.ReleasePass(*this);
+}
+
+void FBGFXPass::Begin(IRHIRenderTarget& Target, const FRHIRect& Viewport)
+{
+    BoundTarget = &Target;
+
+    auto* BGFXTarget = static_cast<FBGFXRenderTarget*>(&Target);
+    bgfx::setViewFrameBuffer(ViewId, BGFXTarget->GetFrameBuffer());
+
+    const uint32_t Width = Viewport.Width != 0 ? Viewport.Width : Target.GetWidth();
+    const uint32_t Height = Viewport.Height != 0 ? Viewport.Height : Target.GetHeight();
+
+    bgfx::setViewRect(
+        ViewId,
+        static_cast<int16_t>(Viewport.X),
+        static_cast<int16_t>(Viewport.Y),
+        static_cast<uint16_t>(std::min(Width, MaxBGFXDimension)),
+        static_cast<uint16_t>(std::min(Height, MaxBGFXDimension)));
+
+    bClearRequested = false;
+    bTouched = false;
+    BoundProgram = BGFX_INVALID_HANDLE;
+    PipelineState = FRHIPipelineState();
+    BoundVertexBuffer = BGFX_INVALID_HANDLE;
+    BoundIndexBuffer = BGFX_INVALID_HANDLE;
+    BoundVertexCount = 0;
+    BoundIndexCount = 0;
+}
+
+void FBGFXPass::SetClearColor(const FRHIColor& InColor)
+{
+    ClearColor = InColor;
+}
+
+void FBGFXPass::Clear()
+{
+    bClearRequested = true;
+    bgfx::setViewClear(
+        ViewId,
+        BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH | BGFX_CLEAR_STENCIL,
+        ToBGFXClearColor(ClearColor),
+        1.0f,
+        0);
+    bgfx::touch(ViewId);
+    bTouched = true;
+}
+
+
+void FBGFXPass::SetPipelineState(const FRHIPipelineState& State)
+{
+    PipelineState = State;
+}
+
+void FBGFXPass::BindProgram(IRHIShaderProgram& Program)
+{
+    auto* BGFXProgram = static_cast<FBGFXShaderProgram*>(&Program);
+    BoundProgram = BGFXProgram && BGFXProgram->IsValid()
+        ? BGFXProgram->GetHandle()
+        : bgfx::ProgramHandle{ bgfx::kInvalidHandle };
+}
+
+void FBGFXPass::BindVertexBuffer(IRHIVertexBuffer& Buffer)
+{
+    auto* BGFXBuffer = static_cast<FBGFXVertexBuffer*>(&Buffer);
+    if (!BGFXBuffer || !BGFXBuffer->IsValid())
+    {
+        BoundVertexBuffer = BGFX_INVALID_HANDLE;
+        BoundVertexCount = 0;
+        return;
+    }
+    BoundVertexBuffer = BGFXBuffer->GetHandle();
+    BoundVertexCount = BGFXBuffer->GetDesc().Size / BGFXBuffer->GetDesc().Layout.Stride;
+}
+
+void FBGFXPass::BindIndexBuffer(IRHIIndexBuffer& Buffer)
+{
+    auto* BGFXBuffer = static_cast<FBGFXIndexBuffer*>(&Buffer);
+    if (!BGFXBuffer || !BGFXBuffer->IsValid())
+    {
+        BoundIndexBuffer = BGFX_INVALID_HANDLE;
+        BoundIndexCount = 0;
+        return;
+    }
+    BoundIndexBuffer = BGFXBuffer->GetHandle();
+    const uint32_t IndexStride = BGFXBuffer->GetDesc().b32BitIndices ? sizeof(uint32_t) : sizeof(uint16_t);
+    BoundIndexCount = BGFXBuffer->GetDesc().Size / IndexStride;
+}
+
+namespace
+{
+    uint64_t ToBGFXPipelineFlags(const FRHIPipelineState& State)
+    {
+        uint64_t Flags = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+        if (State.bDepthTest)
+        {
+            switch (State.DepthCompare)
+            {
+            case ERHIDepthCompare::Always: Flags |= BGFX_STATE_DEPTH_TEST_ALWAYS; break;
+            case ERHIDepthCompare::Less: Flags |= BGFX_STATE_DEPTH_TEST_LESS; break;
+            case ERHIDepthCompare::LessEqual: Flags |= BGFX_STATE_DEPTH_TEST_LEQUAL; break;
+            case ERHIDepthCompare::Equal: Flags |= BGFX_STATE_DEPTH_TEST_EQUAL; break;
+            case ERHIDepthCompare::GreaterEqual: Flags |= BGFX_STATE_DEPTH_TEST_GEQUAL; break;
+            case ERHIDepthCompare::Greater: Flags |= BGFX_STATE_DEPTH_TEST_GREATER; break;
+            case ERHIDepthCompare::NotEqual: Flags |= BGFX_STATE_DEPTH_TEST_NOTEQUAL; break;
+            case ERHIDepthCompare::Never: Flags |= BGFX_STATE_DEPTH_TEST_NEVER; break;
+            }
+        }
+        if (State.bDepthWrite) Flags |= BGFX_STATE_WRITE_Z;
+        if (State.bBlendEnabled) Flags |= BGFX_STATE_BLEND_ALPHA;
+        if (State.CullMode == ERHICullMode::Clockwise) Flags |= BGFX_STATE_CULL_CW;
+        if (State.CullMode == ERHICullMode::CounterClockwise) Flags |= BGFX_STATE_CULL_CCW;
+        return Flags;
+    }
+}
+
+
+void FBGFXPass::BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture)
+{
+    auto* BGFXSampler = static_cast<FBGFXUniform*>(&Sampler);
+    auto* BGFXTexture = static_cast<FBGFXTexture*>(&Texture);
+    if (BGFXSampler->IsValid() && BGFXTexture->IsValid()
+        && BGFXSampler->GetDesc().Type == ERHIUniformType::Sampler)
+    {
+        bgfx::setTexture(Stage, BGFXSampler->GetHandle(), BGFXTexture->GetHandle());
+    }
+}
+
+void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count)
+{
+    auto* BGFXUniform = static_cast<FBGFXUniform*>(&Uniform);
+    if (!BGFXUniform->IsValid() || !Data || Count == 0
+        || BGFXUniform->GetDesc().Type == ERHIUniformType::Sampler
+        || Count > BGFXUniform->GetDesc().Count)
+        return;
+
+    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
+    {
+        const float* Source = static_cast<const float*>(Data);
+        TArray<float> Transposed;
+        Transposed.Reserve(static_cast<int32_t>(Count) * 16);
+        for (uint16_t MatrixIndex = 0; MatrixIndex < Count; ++MatrixIndex)
+        {
+            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * 16;
+            for (uint32_t Column = 0; Column < 4; ++Column)
+            {
+                for (uint32_t Row = 0; Row < 4; ++Row)
+                    Transposed.Add(Matrix[Row * 4 + Column]);
+            }
+        }
+        // bgfx shader uniforms use the native column-major matrix representation.
+        bgfx::setUniform(BGFXUniform->GetHandle(), Transposed.GetData(), Count);
+        return;
+    }
+
+    bgfx::setUniform(BGFXUniform->GetHandle(), Data, Count);
+}
+
+void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
+{
+    if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundProgram) && VertexCount > 0
+        && static_cast<uint64_t>(FirstVertex) + VertexCount <= BoundVertexCount)
+    {
+        bgfx::setVertexBuffer(0, BoundVertexBuffer, FirstVertex, VertexCount);
+        bgfx::setState(ToBGFXPipelineFlags(PipelineState));
+        bgfx::submit(ViewId, BoundProgram);
+        bTouched = true;
+    }
+}
+
+void FBGFXPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
+{
+    if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundIndexBuffer)
+        && bgfx::isValid(BoundProgram) && IndexCount > 0
+        && static_cast<uint64_t>(FirstIndex) + IndexCount <= BoundIndexCount)
+    {
+        bgfx::setVertexBuffer(0, BoundVertexBuffer);
+        bgfx::setIndexBuffer(BoundIndexBuffer, FirstIndex, IndexCount);
+        bgfx::setState(ToBGFXPipelineFlags(PipelineState));
+        bgfx::submit(ViewId, BoundProgram);
+        bTouched = true;
+    }
+}
+
+void FBGFXPass::End()
+{
+    if (!bTouched)
+    {
+        bgfx::touch(ViewId);
+        bTouched = true;
+    }
+
+    BoundTarget = nullptr;
+    bClearRequested = false;
+}
+
+TUniquePtr<IRHIDevice> CreateBGFXDevice()
+{
+    return TUniquePtr<IRHIDevice>(new FBGFXDevice());
+}
+
+FBGFXDevice::~FBGFXDevice()
+{
+    Shutdown();
+}
+
+bool FBGFXDevice::Initialize(const FRHIDeviceDesc& InDesc)
+{
+    Desc = InDesc;
+    return true;
+}
+
+bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
+{
+    if (bInitialized)
+    {
+        return true;
+    }
+
+    if (InitialTarget.Kind == ERHIRenderTargetKind::Window && !InitialTarget.Window.IsValid())
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Cannot initialize without a valid native window handle.");
+        return false;
+    }
+
+    bgfx::Init Init;
+    Init.type = bgfx::RendererType::Count;
+    Init.fallback = true;
+    Init.debug = Desc.bEnableDebug;
+    Init.platformData.type = ToBGFXWindowHandleType(InitialTarget.Window.Kind);
+    Init.reset = Desc.bVSync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
+
+    if (InitialTarget.Kind == ERHIRenderTargetKind::Window)
+    {
+        ConfigureSwapChain(Init.swapChain, InitialTarget);
+    }
+
+    if (!bgfx::init(Init))
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] bgfx::init failed.");
+        return false;
+    }
+
+    bInitialized = true;
+    bInitializedWithMainSwapChain = InitialTarget.Kind == ERHIRenderTargetKind::Window;
+    TELOS_LOG(
+        LogCore,
+        Info,
+        "[RHI/BGFX] Device initialized with renderer '{}'.",
+        bgfx::getRendererName(bgfx::getCaps()->rendererType));
+    return true;
+}
+
+void FBGFXDevice::Shutdown()
+{
+    if (!bInitialized)
+    {
+        return;
+    }
+
+    bgfx::shutdown();
+    bInitialized = false;
+    bHasMainSwapChain = false;
+    bInitializedWithMainSwapChain = false;
+    bInFrame = false;
+    NextViewId = 0;
+    FreeViewIds.Empty();
+}
+
+TUniquePtr<IRHIRenderTarget> FBGFXDevice::CreateRenderTarget(const FRHIRenderTargetDesc& InDesc)
+{
+    if (InDesc.Width == 0 || InDesc.Height == 0)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Refusing to create a zero-sized render target.");
+        return TUniquePtr<IRHIRenderTarget>();
+    }
+
+    if (!EnsureInitialized(InDesc))
+    {
+        return TUniquePtr<IRHIRenderTarget>();
+    }
+
+    if (InDesc.Kind == ERHIRenderTargetKind::Window)
+    {
+        if (!bHasMainSwapChain)
+        {
+            if (!bInitializedWithMainSwapChain)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/BGFX] The device was initialized without a window and cannot "
+                    "acquire a main swap chain afterwards.");
+                return TUniquePtr<IRHIRenderTarget>();
+            }
+
+            bHasMainSwapChain = true;
+            return TUniquePtr<IRHIRenderTarget>(new FBGFXRenderTarget(*this, InDesc, true));
+        }
+
+        if (!(bgfx::getCaps()->supported & BGFX_CAPS_SWAP_CHAIN))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/BGFX] This renderer does not support multiple window swap chains.");
+            return TUniquePtr<IRHIRenderTarget>();
+        }
+
+        bgfx::SwapChain SwapChain;
+        ConfigureSwapChain(SwapChain, InDesc);
+        const bgfx::FrameBufferHandle FrameBuffer = bgfx::createFrameBuffer(SwapChain);
+
+        if (!bgfx::isValid(FrameBuffer))
+        {
+            TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to create a window swap chain.");
+            return TUniquePtr<IRHIRenderTarget>();
+        }
+
+        auto* Target = new FBGFXRenderTarget(*this, InDesc, false);
+        Target->FrameBuffer = FrameBuffer;
+        return TUniquePtr<IRHIRenderTarget>(Target);
+    }
+
+    auto* Target = new FBGFXRenderTarget(*this, InDesc, false);
+    if (!Target->CreateOffscreenResources())
+    {
+        delete Target;
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to create an offscreen render target.");
+        return TUniquePtr<IRHIRenderTarget>();
+    }
+
+    return TUniquePtr<IRHIRenderTarget>(Target);
+}
+
+TUniquePtr<IRHITexture> FBGFXDevice::CreateTexture(const FRHITextureDesc& InDesc)
+{
+    uint32_t FullMipCount = 1;
+    for (uint32_t MipWidth = InDesc.Width, MipHeight = InDesc.Height;
+        MipWidth > 1 || MipHeight > 1; ++FullMipCount)
+    {
+        MipWidth = std::max(1u, MipWidth / 2);
+        MipHeight = std::max(1u, MipHeight / 2);
+    }
+
+    if (!bInitialized || !InDesc.IsValid() || InDesc.Depth != 1
+        || InDesc.Width > MaxBGFXDimension || InDesc.Height > MaxBGFXDimension
+        || (InDesc.NumMips != 1 && InDesc.NumMips != FullMipCount))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] Cannot create texture '{}': invalid device state or description.",
+            InDesc.DebugName ? InDesc.DebugName : "Unnamed");
+        return TUniquePtr<IRHITexture>();
+    }
+
+    const bgfx::TextureFormat::Enum Format = ToBGFXFormat(
+        InDesc.Format,
+        InDesc.Usage == ERHITextureUsage::DepthStencil);
+    const uint64_t Flags = ToBGFXTextureFlags(InDesc);
+    const bgfx::TextureHandle Handle = bgfx::createTexture2D(
+        static_cast<uint16_t>(InDesc.Width),
+        static_cast<uint16_t>(InDesc.Height),
+        InDesc.NumMips > 1,
+        1,
+        Format,
+        Flags);
+
+    if (!bgfx::isValid(Handle))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] Failed to create texture '{}'.",
+            InDesc.DebugName ? InDesc.DebugName : "Unnamed");
+        return TUniquePtr<IRHITexture>();
+    }
+
+    return TUniquePtr<IRHITexture>(new FBGFXTexture(InDesc, Handle, true));
+}
+
+
+TUniquePtr<IRHIVertexBuffer> FBGFXDevice::CreateVertexBuffer(
+    const FRHIVertexBufferDesc& InDesc,
+    const void* InitialData)
+{
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static
+        || !InDesc.Layout.IsValid() || InDesc.Layout.Stride > 255
+        || InDesc.Size % InDesc.Layout.Stride != 0)
+        return TUniquePtr<IRHIVertexBuffer>();
+
+    bgfx::VertexLayout Layout;
+    Layout.begin();
+    uint16_t CurrentOffset = 0;
+    for (uint8_t Index = 0; Index < InDesc.Layout.AttributeCount; ++Index)
+    {
+        const FRHIVertexAttribute& Attribute = InDesc.Layout.Attributes[Index];
+        if (Attribute.Offset < CurrentOffset || Attribute.Offset > InDesc.Layout.Stride)
+            return TUniquePtr<IRHIVertexBuffer>();
+        if (Attribute.Offset > CurrentOffset)
+            Layout.skip(static_cast<uint8_t>(Attribute.Offset - CurrentOffset));
+
+        bgfx::Attrib::Enum Semantic = bgfx::Attrib::Position;
+        switch (Attribute.Element)
+        {
+        case ERHIVertexElement::Position: Semantic = bgfx::Attrib::Position; break;
+        case ERHIVertexElement::Normal: Semantic = bgfx::Attrib::Normal; break;
+        case ERHIVertexElement::Tangent: Semantic = bgfx::Attrib::Tangent; break;
+        case ERHIVertexElement::Bitangent: Semantic = bgfx::Attrib::Bitangent; break;
+        case ERHIVertexElement::TexCoord0: Semantic = bgfx::Attrib::TexCoord0; break;
+        case ERHIVertexElement::TexCoord1: Semantic = bgfx::Attrib::TexCoord1; break;
+        case ERHIVertexElement::Color0: Semantic = bgfx::Attrib::Color0; break;
+        case ERHIVertexElement::BlendIndices: Semantic = bgfx::Attrib::Indices; break;
+        case ERHIVertexElement::BlendWeights: Semantic = bgfx::Attrib::Weight; break;
+        }
+
+        uint8_t Components = 3;
+        uint8_t ComponentBytes = 4;
+        bgfx::AttribType::Enum Type = bgfx::AttribType::Float;
+        bool bNormalized = false;
+        switch (Attribute.Format)
+        {
+        case ERHIVertexFormat::Float1: Components = 1; break;
+        case ERHIVertexFormat::Float2: Components = 2; break;
+        case ERHIVertexFormat::Float3: Components = 3; break;
+        case ERHIVertexFormat::Float4: Components = 4; break;
+        case ERHIVertexFormat::UInt8x4: Components = 4; ComponentBytes = 1; Type = bgfx::AttribType::Uint8; break;
+        case ERHIVertexFormat::UNorm8x4: Components = 4; ComponentBytes = 1; Type = bgfx::AttribType::Uint8; bNormalized = true; break;
+        case ERHIVertexFormat::Int16x2: Components = 2; ComponentBytes = 2; Type = bgfx::AttribType::Int16; break;
+        case ERHIVertexFormat::Int16x4: Components = 4; ComponentBytes = 2; Type = bgfx::AttribType::Int16; break;
+        case ERHIVertexFormat::SNorm16x2: Components = 2; ComponentBytes = 2; Type = bgfx::AttribType::Int16; bNormalized = true; break;
+        case ERHIVertexFormat::SNorm16x4: Components = 4; ComponentBytes = 2; Type = bgfx::AttribType::Int16; bNormalized = true; break;
+        }
+        Layout.add(Semantic, Components, Type, bNormalized);
+        CurrentOffset = static_cast<uint16_t>(Attribute.Offset + Components * ComponentBytes);
+    }
+    if (CurrentOffset > InDesc.Layout.Stride)
+        return TUniquePtr<IRHIVertexBuffer>();
+    if (CurrentOffset < InDesc.Layout.Stride)
+        Layout.skip(static_cast<uint8_t>(InDesc.Layout.Stride - CurrentOffset));
+    Layout.end();
+    if (Layout.getStride() != InDesc.Layout.Stride)
+        return TUniquePtr<IRHIVertexBuffer>();
+
+    const bgfx::Memory* Memory = bgfx::copy(InitialData, InDesc.Size);
+    const bgfx::VertexBufferHandle Handle = bgfx::createVertexBuffer(Memory, Layout);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIVertexBuffer>();
+
+    return TUniquePtr<IRHIVertexBuffer>(new FBGFXVertexBuffer(InDesc, Handle));
+}
+
+TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
+    const FRHIIndexBufferDesc& InDesc,
+    const void* InitialData)
+{
+    if (!bInitialized || !InitialData || InDesc.Size == 0 || InDesc.Usage != ERHIBufferUsage::Static
+        || InDesc.Size % (InDesc.b32BitIndices ? sizeof(uint32_t) : sizeof(uint16_t)) != 0)
+        return TUniquePtr<IRHIIndexBuffer>();
+
+    const uint16_t Flags = InDesc.b32BitIndices ? BGFX_BUFFER_INDEX32 : BGFX_BUFFER_NONE;
+    const bgfx::IndexBufferHandle Handle = bgfx::createIndexBuffer(
+        bgfx::copy(InitialData, InDesc.Size), Flags);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIIndexBuffer>();
+
+    return TUniquePtr<IRHIIndexBuffer>(new FBGFXIndexBuffer(InDesc, Handle));
+}
+
+TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
+    const FRHIShaderProgramDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIShaderProgram>();
+
+    const bgfx::ShaderHandle VertexShader = bgfx::createShader(
+        bgfx::copy(InDesc.VertexShaderData, InDesc.VertexShaderSize));
+    if (!bgfx::isValid(VertexShader))
+        return TUniquePtr<IRHIShaderProgram>();
+
+    const bgfx::ShaderHandle FragmentShader = bgfx::createShader(
+        bgfx::copy(InDesc.FragmentShaderData, InDesc.FragmentShaderSize));
+    if (!bgfx::isValid(FragmentShader))
+    {
+        bgfx::destroy(VertexShader);
+        return TUniquePtr<IRHIShaderProgram>();
+    }
+
+    const bgfx::ProgramHandle Program = bgfx::createProgram(VertexShader, FragmentShader, true);
+    if (!bgfx::isValid(Program))
+    {
+        bgfx::destroy(VertexShader);
+        bgfx::destroy(FragmentShader);
+        return TUniquePtr<IRHIShaderProgram>();
+    }
+
+    return TUniquePtr<IRHIShaderProgram>(new FBGFXShaderProgram(Program));
+}
+
+
+TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIUniform>();
+
+    bgfx::UniformType::Enum Type = bgfx::UniformType::Sampler;
+    switch (InDesc.Type)
+    {
+    case ERHIUniformType::Sampler: Type = bgfx::UniformType::Sampler; break;
+    case ERHIUniformType::Vec4: Type = bgfx::UniformType::Vec4; break;
+    case ERHIUniformType::Mat4: Type = bgfx::UniformType::Mat4; break;
+    }
+
+    const bgfx::UniformHandle Handle = bgfx::createUniform(InDesc.Name, Type, InDesc.Count);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIUniform>();
+
+    return TUniquePtr<IRHIUniform>(new FBGFXUniform(InDesc, Handle));
+}
+
+TUniquePtr<IRHIPass> FBGFXDevice::CreatePass(const char* DebugName)
+{
+    if (!bInitialized)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Cannot create a pass before device initialization.");
+        return TUniquePtr<IRHIPass>();
+    }
+
+    const bgfx::ViewId ViewId = AllocateViewId();
+    if (ViewId == bgfx::kInvalidHandle)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] No render-pass view ids remain.");
+        return TUniquePtr<IRHIPass>();
+    }
+
+    return TUniquePtr<IRHIPass>(new FBGFXPass(*this, ViewId, DebugName));
+}
+
+void FBGFXDevice::BeginFrame()
+{
+    bInFrame = true;
+}
+
+void FBGFXDevice::EndFrame()
+{
+    if (!bInitialized)
+    {
+        return;
+    }
+
+    bgfx::frame();
+    bInFrame = false;
+}
+
+void FBGFXDevice::WaitIdle()
+{
+    if (!bInitialized)
+    {
+        return;
+    }
+
+    bgfx::frame();
+}
+
+void FBGFXDevice::ReleaseRenderTarget(FBGFXRenderTarget& Target)
+{
+    if (Target.IsMainSwapChain())
+    {
+        bHasMainSwapChain = false;
+    }
+}
+
+void FBGFXDevice::ReleasePass(FBGFXPass& Pass)
+{
+    ReleaseViewId(Pass.GetViewId());
+}
+
+bgfx::ViewId FBGFXDevice::AllocateViewId()
+{
+    if (!FreeViewIds.IsEmpty())
+    {
+        const uint16_t ViewId = FreeViewIds[FreeViewIds.Num() - 1];
+        FreeViewIds.RemoveAt(FreeViewIds.Num() - 1);
+        return ViewId;
+    }
+
+    if (NextViewId >= MaxBGFXViewCount)
+    {
+        return bgfx::kInvalidHandle;
+    }
+
+    return NextViewId++;
+}
+
+void FBGFXDevice::ReleaseViewId(bgfx::ViewId ViewId)
+{
+    if (ViewId < MaxBGFXViewCount)
+    {
+        FreeViewIds.Add(ViewId);
+    }
+}

@@ -6,6 +6,10 @@
 #include "Templates/SmartPointer.h"
 #include "Window/SurfaceWindow.h"
 
+class FSurfaceRenderer;
+class FSurfaceWindowManager;
+class IRHIDevice;
+
 class Surface_API FSurfaceApplication
 {
 public:
@@ -18,9 +22,14 @@ public:
     FSurfaceApplication(FSurfaceApplication&&) = delete;
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-    void Initialize();
+    // The engine supplies its RHI device. Surface borrows it for window targets and
+    // composition; the device must outlive this application.
+    void Initialize(IRHIDevice* InDevice);
     void Shutdown();
-    void Tick();
+
+    // Pumps platform events, updates render-target sizes, routes input, and draws one
+    // composition frame. DeltaSeconds is used by layers that animate.
+    void Tick(float DeltaSeconds = 0.0f);
 
     bool AddWindow(const TSharedRef<SurfaceWindow>& Window, bool bShowImmediately = true);
     bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);
@@ -28,6 +37,10 @@ public:
     SurfaceWindow* FindWindow(FWindowId Id) const;
     const TArray<TSharedRef<SurfaceWindow>>& GetWindows() const { return Windows; }
     void DrainEvents(TArray<FApplicationEvent>& OutEvents);
+
+    FSurfaceRenderer* GetSurfaceRenderer() const;
+    FSurfaceWindowManager* GetWindowManager() const;
+    IRHIDevice* GetRenderDevice() const;
 
     bool IsInitialized() const { return bInitialized; }
     bool IsExitRequested() const;
@@ -38,6 +51,8 @@ private:
 
     TArray<TSharedRef<SurfaceWindow>> Windows;
     TArray<FApplicationEvent> PendingEvents;
+    TUniquePtr<FSurfaceRenderer> SurfaceRenderer;
+    TUniquePtr<FSurfaceWindowManager> WindowManager;
     bool bInitialized = false;
     bool bPreviousAutoExitOnWindowClose = true;
 };

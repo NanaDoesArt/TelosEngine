@@ -8,6 +8,7 @@
 
 
 struct FApplicationEvent;
+class RWorld;
 
 RCLASS()
 class REngine: public RObject
@@ -23,6 +24,8 @@ public:
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
 
+    RWorld* GetWorld() const { return World; }
+
     // Receives platform-agnostic input/window events after the platform queue is pumped.
     // Override in a project engine to route them to input, UI, and gameplay systems.
     Engine_API virtual void OnApplicationEvent(const FApplicationEvent& Event);
@@ -31,5 +34,8 @@ public:
     DECLARE_EVENT(REngine, FOnExitRequested);
     FOnExitRequested OnExitRequested;
     void RequestExit() { OnExitRequested.Broadcast(); }
+
+private:
+    RWorld* World = nullptr; // Owned through the RObject outer hierarchy.
 };
 extern Engine_API class REngine* GEngine;

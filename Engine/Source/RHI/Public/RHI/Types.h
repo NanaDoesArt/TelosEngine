@@ -1,0 +1,255 @@
+#pragma once
+
+#include "RHIAPI.h"
+#include "HAL/NativeWindowHandle.h"
+
+#include <cstdint>
+
+// ==============================================================================
+// Backend-neutral RHI descriptions.
+//
+// These types are plain data. A backend translates them into its own vocabulary;
+// no public header outside the RHI module may include a backend header.
+// ==============================================================================
+
+enum class ERHIFormat : uint8_t
+{
+    Unknown,
+    BGRA8Unorm,
+    RGBA8Unorm,
+    RGBA8Srgb,
+    D24S8,
+    D32Float
+};
+
+// Linear color used for clear operations. Kept as floats so callers do not have to
+// know a backend's packed-channel convention.
+struct FRHIColor
+{
+    float R = 0.0f;
+    float G = 0.0f;
+    float B = 0.0f;
+    float A = 1.0f;
+
+    constexpr FRHIColor() = default;
+    constexpr FRHIColor(float InR, float InG, float InB, float InA = 1.0f)
+        : R(InR), G(InG), B(InB), A(InA)
+    {
+    }
+};
+
+// Pixel-space rectangle. The RHI does not use window coordinates.
+struct FRHIRect
+{
+    int32_t X = 0;
+    int32_t Y = 0;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+
+    constexpr FRHIRect() = default;
+    constexpr FRHIRect(int32_t InX, int32_t InY, uint32_t InWidth, uint32_t InHeight)
+        : X(InX), Y(InY), Width(InWidth), Height(InHeight)
+    {
+    }
+
+    bool IsEmpty() const { return Width == 0 || Height == 0; }
+};
+
+enum class ERHIRenderTargetKind : uint8_t
+{
+    Offscreen,
+    Window
+};
+
+struct FRHIRenderTargetDesc
+{
+    ERHIRenderTargetKind Kind = ERHIRenderTargetKind::Offscreen;
+
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+
+    ERHIFormat ColorFormat = ERHIFormat::RGBA8Unorm;
+    ERHIFormat DepthFormat = ERHIFormat::D24S8;
+
+    // Only read when Kind == Window.
+    FNativeWindowHandle Window;
+
+    bool bVSync = true;
+};
+
+struct FRHIDeviceDesc
+{
+    bool bEnableDebug = false;
+    bool bVSync = true;
+};
+
+enum class ERHITextureUsage : uint8_t
+{
+    ShaderResource,
+    RenderTarget,
+    DepthStencil
+};
+
+// Backend-neutral texture description. A backend owns the real allocation; the RHI
+// interface only exposes this description and validity.
+struct FRHITextureDesc
+{
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    uint32_t Depth = 1;
+    uint32_t NumMips = 1;
+
+    ERHIFormat Format = ERHIFormat::RGBA8Unorm;
+    ERHITextureUsage Usage = ERHITextureUsage::ShaderResource;
+
+    // Only used for backend debug labels; not retained by the RHI interface.
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Width > 0 && Height > 0 && Depth > 0 && NumMips > 0
+            && Format != ERHIFormat::Unknown;
+    }
+
+    bool IsRenderTarget() const
+    {
+        return Usage == ERHITextureUsage::RenderTarget
+            || Usage == ERHITextureUsage::DepthStencil;
+    }
+};
+
+
+// GPU buffer descriptions. Vertex layout is explicit and backend-neutral; the
+// backend translates each element into its native vertex declaration.
+enum class ERHIBufferUsage : uint8_t
+{
+    Static
+};
+
+enum class ERHIVertexElement : uint8_t
+{
+    Position,
+    Normal,
+    Tangent,
+    Bitangent,
+    TexCoord0,
+    TexCoord1,
+    Color0,
+    BlendIndices,
+    BlendWeights
+};
+
+enum class ERHIVertexFormat : uint8_t
+{
+    Float1,
+    Float2,
+    Float3,
+    Float4,
+    UInt8x4,
+    UNorm8x4,
+    Int16x2,
+    Int16x4,
+    SNorm16x2,
+    SNorm16x4
+};
+
+struct FRHIVertexAttribute
+{
+    ERHIVertexElement Element = ERHIVertexElement::Position;
+    ERHIVertexFormat Format = ERHIVertexFormat::Float3;
+    uint16_t Offset = 0;
+};
+
+struct FRHIVertexLayout
+{
+    static constexpr uint8_t MaxAttributes = 8;
+
+    FRHIVertexAttribute Attributes[MaxAttributes]{};
+    uint8_t AttributeCount = 0;
+    uint16_t Stride = 0;
+
+    bool IsValid() const
+    {
+        return Stride > 0 && AttributeCount > 0 && AttributeCount <= MaxAttributes;
+    }
+};
+
+struct FRHIBufferDesc
+{
+    uint32_t Size = 0;
+    ERHIBufferUsage Usage = ERHIBufferUsage::Static;
+    const char* DebugName = nullptr;
+};
+
+struct FRHIVertexBufferDesc : FRHIBufferDesc
+{
+    FRHIVertexLayout Layout;
+};
+
+struct FRHIIndexBufferDesc : FRHIBufferDesc
+{
+    bool b32BitIndices = false;
+};
+
+struct FRHIShaderProgramDesc
+{
+    // Compiled backend shader binaries. The bytecode format is selected by the
+    // active RHI backend; source compilation belongs to the asset/shader pipeline.
+    const void* VertexShaderData = nullptr;
+    uint32_t VertexShaderSize = 0;
+    const void* FragmentShaderData = nullptr;
+    uint32_t FragmentShaderSize = 0;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return VertexShaderData && VertexShaderSize > 0
+            && FragmentShaderData && FragmentShaderSize > 0;
+    }
+};
+
+enum class ERHICullMode : uint8_t
+{
+    None,
+    Clockwise,
+    CounterClockwise
+};
+
+enum class ERHIDepthCompare : uint8_t
+{
+    Always,
+    Less,
+    LessEqual,
+    Equal,
+    GreaterEqual,
+    Greater,
+    NotEqual,
+    Never
+};
+
+struct FRHIPipelineState
+{
+    ERHICullMode CullMode = ERHICullMode::CounterClockwise;
+    ERHIDepthCompare DepthCompare = ERHIDepthCompare::LessEqual;
+    bool bDepthTest = true;
+    bool bDepthWrite = true;
+    bool bBlendEnabled = false;
+};
+
+enum class ERHIUniformType : uint8_t
+{
+    Sampler,
+    Vec4,
+    // Mat4 data follows the engine's row-major, row-vector convention. Backends
+    // convert it to their native shader matrix layout when submitting uniforms.
+    Mat4
+};
+
+struct FRHIUniformDesc
+{
+    const char* Name = nullptr;
+    ERHIUniformType Type = ERHIUniformType::Sampler;
+    uint16_t Count = 1;
+
+    bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
+};

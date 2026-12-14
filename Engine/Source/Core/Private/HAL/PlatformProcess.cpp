@@ -11,6 +11,9 @@
     #include <mach-o/dyld.h>
 #elif !defined(_WIN32)
     #include <unistd.h>
+    #include <sys/types.h>
+    #include <sys/wait.h>
+    #include <cerrno>
 #endif
 
 #if defined(_WIN32)
@@ -18,6 +21,47 @@
 #else
     #include <dlfcn.h>
 #endif
+
+namespace
+{
+#if defined(_WIN32)
+    std::string QuoteWindowsArgument(const char* Argument)
+    {
+        const std::string Value = Argument ? Argument : "";
+        if (!Value.empty() && Value.find_first_of(" \t\n\v\"") == std::string::npos)
+        {
+            return Value;
+        }
+
+        std::string Quoted = "\"";
+        size_t Backslashes = 0;
+        for (char Character : Value)
+        {
+            if (Character == '\\')
+            {
+                ++Backslashes;
+                continue;
+            }
+
+            if (Character == '"')
+            {
+                Quoted.append(Backslashes * 2 + 1, '\\');
+                Quoted += '"';
+                Backslashes = 0;
+                continue;
+            }
+
+            Quoted.append(Backslashes, '\\');
+            Backslashes = 0;
+            Quoted += Character;
+        }
+
+        Quoted.append(Backslashes * 2, '\\');
+        Quoted += '"';
+        return Quoted;
+    }
+#endif
+}
 
 void* FPlatformProcess::GetDllHandle(const FString& ModuleName)
 {
@@ -95,7 +139,6 @@ void* FPlatformProcess::GetMainExecutableExport(const char* ProcName)
 #endif
 }
 
-
 FString FPlatformProcess::GetExecutablePath()
 {
 #if defined(_WIN32)
@@ -153,6 +196,129 @@ FString FPlatformProcess::GetWorkingDirectory()
     std::error_code Error;
     const std::filesystem::path Directory = std::filesystem::current_path(Error);
     return Error ? FString() : FString(Directory.string().c_str());
+}
+
+bool FPlatformProcess::ExecProcess(
+    const FString& Executable,
+    const TArray<FString>& Arguments,
+    const FString& WorkingDirectory,
+    int32_t& OutReturnCode)
+{
+    OutReturnCode = -1;
+    if (Executable.IsEmpty())
+    {
+        return false;
+    }
+
+#if defined(_WIN32)
+    std::string CommandLine = QuoteWindowsArgument(Executable.CStr());
+    for (const FString& Argument : Arguments)
+    {
+        CommandLine += ' ';
+        CommandLine += QuoteWindowsArgument(Argument.CStr());
+    }
+
+    std::vector<char> MutableCommandLine(CommandLine.begin(), CommandLine.end());
+    MutableCommandLine.push_back('\0');
+
+    STARTUPINFOA StartupInfo{};
+    StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION ProcessInfo{};
+
+    const BOOL bCreated = CreateProcessA(
+        Executable.CStr(),
+        MutableCommandLine.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        0,
+        nullptr,
+        WorkingDirectory.IsEmpty() ? nullptr : WorkingDirectory.CStr(),
+        &StartupInfo,
+        &ProcessInfo);
+    if (!bCreated)
+    {
+        return false;
+    }
+
+    const DWORD WaitResult = WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+    DWORD ExitCode = static_cast<DWORD>(-1);
+    const BOOL bReadExitCode = WaitResult == WAIT_OBJECT_0
+        && GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+
+    if (!bReadExitCode)
+    {
+        return false;
+    }
+
+    OutReturnCode = static_cast<int32_t>(ExitCode);
+    return true;
+#else
+    std::vector<char*> Argv;
+    Argv.reserve(static_cast<size_t>(Arguments.Num()) + 2);
+    Argv.push_back(const_cast<char*>(Executable.CStr()));
+    for (const FString& Argument : Arguments)
+    {
+        Argv.push_back(const_cast<char*>(Argument.CStr()));
+    }
+    Argv.push_back(nullptr);
+
+    const pid_t Child = fork();
+    if (Child < 0)
+    {
+        return false;
+    }
+
+    if (Child == 0)
+    {
+        if (!WorkingDirectory.IsEmpty() && chdir(WorkingDirectory.CStr()) != 0)
+        {
+            _exit(126);
+        }
+
+        if (Executable.Contains("/"))
+        {
+            execv(Executable.CStr(), Argv.data());
+        }
+        else
+        {
+            execvp(Executable.CStr(), Argv.data());
+        }
+        _exit(127);
+    }
+
+    int Status = 0;
+    pid_t WaitResult = 0;
+    do
+    {
+        WaitResult = waitpid(Child, &Status, 0);
+    } while (WaitResult < 0 && errno == EINTR);
+
+    if (WaitResult < 0)
+    {
+        return false;
+    }
+
+    if (WIFEXITED(Status))
+    {
+        OutReturnCode = WEXITSTATUS(Status);
+    }
+    else if (WIFSIGNALED(Status))
+    {
+        OutReturnCode = 128 + WTERMSIG(Status);
+    }
+    else
+    {
+        OutReturnCode = -1;
+    }
+    return true;
+#endif
 }
 
 void FPlatformProcess::SleepSeconds(double Seconds)
