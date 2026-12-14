@@ -4,7 +4,10 @@
 #include "HAL/PlatformProcess.h"
 
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <system_error>
+#include <vector>
 
 namespace
 {
@@ -17,6 +20,68 @@ namespace
         case EShaderStage::Compute: return "compute";
         default: return nullptr;
         }
+    }
+
+
+    char GetBGFXStagePrefix(EShaderStage Stage)
+    {
+        switch (Stage)
+        {
+        case EShaderStage::Vertex: return 'V';
+        case EShaderStage::Fragment: return 'F';
+        case EShaderStage::Compute: return 'C';
+        default: return '\\0';
+        }
+    }
+
+    bool HasBGFXShaderSignature(const std::filesystem::path& Path, EShaderStage Stage)
+    {
+        std::ifstream Stream(Path, std::ios::binary);
+        char Signature[3]{};
+        Stream.read(Signature, sizeof(Signature));
+        return Stream.gcount() == sizeof(Signature)
+            && Signature[0] == GetBGFXStagePrefix(Stage)
+            && Signature[1] == 'S'
+            && Signature[2] == 'H';
+    }
+
+    bool ReadBGFXShaderBinary(
+        const FString& Path,
+        EShaderStage Stage,
+        TArray<uint8_t>& OutBytes)
+    {
+        std::ifstream Stream(Path.CStr(), std::ios::binary | std::ios::ate);
+        if (!Stream)
+        {
+            return false;
+        }
+
+        const std::streamoff Size = Stream.tellg();
+        if (Size <= 4 || static_cast<uint64_t>(Size) > std::numeric_limits<uint32_t>::max())
+        {
+            return false;
+        }
+
+        Stream.seekg(0, std::ios::beg);
+        std::vector<uint8_t> Bytes(static_cast<size_t>(Size));
+        if (!Stream.read(reinterpret_cast<char*>(Bytes.data()), Size))
+        {
+            return false;
+        }
+
+        if (Bytes[0] != static_cast<uint8_t>(GetBGFXStagePrefix(Stage))
+            || Bytes[1] != static_cast<uint8_t>('S')
+            || Bytes[2] != static_cast<uint8_t>('H'))
+        {
+            return false;
+        }
+
+        OutBytes.Empty(static_cast<int32_t>(Bytes.size()));
+        for (uint8_t Byte : Bytes)
+        {
+            OutBytes.Add(Byte);
+        }
+        return true;
     }
 
     bool RunCompiler(
@@ -192,14 +257,63 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
 
     Error.clear();
     if (!fs::is_regular_file(OutputPath, Error) || Error
-        || fs::file_size(OutputPath, Error) == 0 || Error)
+        || fs::file_size(OutputPath, Error) <= 4 || Error
+        || !HasBGFXShaderSignature(OutputPath, Desc.Stage))
     {
         TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] BGFX shaderc did not produce a shader binary for '{}'.",
-            Desc.SourcePath.CStr());
+            "[ShaderCompiler] BGFX shaderc did not produce a valid {} shader binary for '{}'.",
+            StageName, Desc.SourcePath.CStr());
         fs::remove(OutputPath, Error);
         return false;
     }
 
+    return true;
+}
+
+bool FShaderCompiler::CompileProgramToBGFXBinaries(
+    const FShaderCompileDesc& VertexDesc,
+    const FShaderCompileDesc& FragmentDesc)
+{
+    if (VertexDesc.Stage != EShaderStage::Vertex
+        || FragmentDesc.Stage != EShaderStage::Fragment
+        || VertexDesc.BGFXPlatform != FragmentDesc.BGFXPlatform
+        || VertexDesc.BGFXProfile != FragmentDesc.BGFXProfile
+        || VertexDesc.OutputPath == FragmentDesc.OutputPath)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Vertex and fragment descriptions must use distinct outputs and the same BGFX target.");
+        return false;
+    }
+
+    if (!CompileToBGFXBinary(VertexDesc))
+    {
+        return false;
+    }
+
+    if (!CompileToBGFXBinary(FragmentDesc))
+    {
+        std::error_code Error;
+        std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
+        return false;
+    }
+
+    return true;
+}
+
+bool FShaderCompiler::LoadProgramBinary(
+    const FString& VertexPath,
+    const FString& FragmentPath,
+    FShaderProgramBinary& OutBinary)
+{
+    FShaderProgramBinary Loaded;
+    if (!ReadBGFXShaderBinary(VertexPath, EShaderStage::Vertex, Loaded.VertexShader)
+        || !ReadBGFXShaderBinary(FragmentPath, EShaderStage::Fragment, Loaded.FragmentShader))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Could not load a valid BGFX vertex/fragment shader binary pair.");
+        return false;
+    }
+
+    OutBinary = eastl::move(Loaded);
     return true;
 }
