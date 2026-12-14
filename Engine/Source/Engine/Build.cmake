@@ -14,6 +14,7 @@ set(PUBLIC_DEPENDENCY_MODULES
 set(PRIVATE_DEPENDENCY_MODULES
         Engine::Scene
         Engine::RHI
+        Engine::Shaders
 )
 
 set(THIRD_PARTY_DEPENDENCIES
