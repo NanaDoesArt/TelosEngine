@@ -10,7 +10,7 @@
 class Shaders_API FShaderProgramBuilder
 {
 public:
-    // Compiles both stages, loads and validates their BGFX binaries, then creates
+    // Compiles both stages, asks the active RHI backend to generate its shader binaries, then creates
     // the RenderCore resource on the supplied device. OutProgram is replaced only
     // after a complete program has been created successfully.
     static bool CompileAndCreate(

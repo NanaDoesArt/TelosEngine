@@ -1,6 +1,7 @@
 #include "BGFX/BGFXDevice.h"
 
 #include "Core.h"
+#include "BGFX/BGFXShaderCompiler.h"
 
 #include <bgfx/bgfx.h>
 
@@ -974,6 +975,18 @@ TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
         return TUniquePtr<IRHIIndexBuffer>();
 
     return TUniquePtr<IRHIIndexBuffer>(new FBGFXIndexBuffer(InDesc, Handle));
+}
+
+bool FBGFXDevice::CompileShader(
+    const FRHIShaderCompileDesc& Desc,
+    TArray<uint8_t>& OutBinary)
+{
+    if (!bInitialized)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Cannot compile a shader before device initialization.");
+        return false;
+    }
+    return CompileBGFXShader(Desc, bgfx::getRendererType(), OutBinary);
 }
 
 TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(

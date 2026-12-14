@@ -2,6 +2,8 @@
 
 #include "RHIAPI.h"
 #include "HAL/NativeWindowHandle.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
 
 #include <cstdint>
 
@@ -252,4 +254,27 @@ struct FRHIUniformDesc
     uint16_t Count = 1;
 
     bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
+};
+
+
+// Intermediate shader representation passed from the engine shader-language
+// compiler to the active RHI backend. Backend output remains opaque to callers.
+enum class ERHIShaderStage : uint8_t
+{
+    Vertex,
+    Fragment,
+    Compute
+};
+
+enum class ERHIShaderSourceLanguage : uint8_t
+{
+    GLSL
+};
+
+struct FRHIShaderCompileDesc
+{
+    FString SourcePath;
+    FString WorkingDirectory;
+    ERHIShaderStage Stage = ERHIShaderStage::Vertex;
+    ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
 };

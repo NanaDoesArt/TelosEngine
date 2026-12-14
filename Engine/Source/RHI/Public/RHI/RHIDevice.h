@@ -143,6 +143,9 @@ public:
     virtual TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) = 0;
     virtual TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) = 0;
     virtual TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) = 0;
+    // Compiles an intermediate shader representation using the active backend's
+    // toolchain and target. The returned bytes are opaque to RHI clients.
+    virtual bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) = 0;
     virtual TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) = 0;
     virtual TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) = 0;
     virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;

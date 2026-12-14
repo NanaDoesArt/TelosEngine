@@ -8,7 +8,7 @@ This is a user-facing engine contract, not a statement about which compiler or g
 
 - Shader source is stored as `.slang` files.
 - Shader entry points use Slang/HLSL-style declarations and semantics.
-- The engine owns compilation, target selection, shader reflection, and runtime packaging.
+- The engine owns Slang compilation, shader reflection, and runtime packaging; the active RHI backend owns final target selection and binary generation.
 - Runtime rendering code consumes compiled shader programs through RHI. It does not compile source or depend on Slang compiler types.
 - Backend-specific binaries and metadata are derived build outputs. They are not the source assets users author or edit.
 - A project should be able to build its shaders through the same engine-managed asset/build pipeline as engine shaders.
@@ -60,14 +60,16 @@ The intended flow is:
 Project / Engine .slang source
           |
           v
-Engine shader build pipeline
-          |
-          +--> Slang entry-point compilation to GLSL
-          |
-          +--> BGFX shaderc raw-GLSL compilation and packaging
+Engine::Shaders (Slang compilation)
           |
           v
-Backend-ready shader package
+Intermediate shader source
+          |
+          v
+Active IRHI device
+          |
+          +--> Backend-owned compiler / translator
+          +--> Backend-specific binary and metadata
           |
           v
 RHI shader program
@@ -77,22 +79,22 @@ The engine owns the compiler integration and backend adapters. Slang remains the
 
 ## Engine-owned compilation
 
-The `Engine::Shaders` module exposes `FShaderCompiler::CompileToBGFXBinary`. A compile description identifies the Slang source, entry point, stage, compiler executables, BGFX target platform/profile, optional BGFX varying-definition file, include directories, definitions, and output path.
+The `Engine::Shaders` module exposes Slang-to-intermediate compilation. A compile description identifies the Slang source, entry point, stage, optional Slang compiler override, include directories, definitions, and intermediate output path. It contains no BGFX target or compiler settings.
 
 The implementation performs two steps:
 
-1. `slangc` compiles the selected Slang entry point to GLSL.
-2. BGFX `shaderc --raw` consumes that GLSL and emits the BGFX shader binary for the requested platform/profile.
+1. `slangc` compiles the selected Slang entry point to the engine's intermediate GLSL source.
+2. The active RHI device compiles that intermediate representation using the backend's own compiler or translator.
 
-The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. The compiler removes Slang's emitted `#version` directive before packaging, and passes an optional generated BGFX varying-definition file when supplied. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Shaders module invokes both tools through the Core child-process API without a shell.
+For BGFX, the RHI adapter invokes `shaderc --raw`, strips Slang's emitted `#version` directive, and selects a shaderc profile from the active BGFX renderer. This keeps BGFX platform/profile settings and compiler invocation out of the Shaders module's public API.
 
-Each entry point is compiled separately. `FShaderCompiler::CompileProgramToBGFXBinaries` compiles a vertex/fragment pair, and `LoadProgramBinary` loads and validates the stage signatures. `FShaderProgramBuilder::CompileAndCreate` then passes those bytes to `FShaderProgram`, creating the RenderCore resource on the caller's RHI device. The caller owns the resulting `FShaderProgram`. When a shader's vertex interface requires BGFX varying mappings, the paired compile descriptions must supply the same generated varying-definition path. Tool discovery and distribution are owned by the Shaders module and the engine build-tool environment; this flow adds no project-facing CMake configuration.
+Each entry point is compiled separately. `FShaderCompiler::CompileProgramToIntermediate` compiles the vertex/fragment pair without selecting a graphics backend. `FShaderProgramBuilder::CompileAndCreate` then asks the supplied RHI device to compile each intermediate stage and passes the opaque resulting bytes to `FShaderProgram`. The caller owns the resulting `FShaderProgram`. The BGFX adapter resolves the active renderer's shaderc target internally; BGFX compiler details are not part of the shader module's public API.
 
 ## Current implementation status
 
-The C++ orchestration path and platform child-process support are in place in `Engine::Shaders`. The BGFX adapter uses Slang-generated GLSL as input to shaderc's raw mode. The end-to-end path has **not yet been smoke-tested** against the pinned Slang and BGFX tool distributions. In particular, verify that shaderc's raw path preserves the expected vertex-input and resource reflection for the engine's shader conventions before treating this as a supported runtime pipeline.
+The C++ orchestration path and platform child-process support are split across `Engine::Shaders` and the RHI backend. Slang compilation is backend-independent; the BGFX adapter consumes the intermediate GLSL using shaderc raw mode. The end-to-end path has **not yet been smoke-tested** against the pinned Slang and BGFX tool distributions. In particular, verify that shaderc's raw path preserves the expected vertex-input and resource reflection for the engine's shader conventions before treating this as a supported runtime pipeline.
 
-The compiler and program-creation bridge are implemented, but a project-facing shader asset/metadata pipeline and reflected binding metadata remain future work. The bridge currently requires explicit vertex and fragment compile descriptions, including their BGFX target settings and output paths.
+The compiler and program-creation bridge are implemented, but a project-facing shader asset/metadata pipeline and reflected binding metadata remain future work. The bridge currently requires explicit vertex and fragment compile descriptions and intermediate output paths.
 
 `shaderc` is a packaging/compiler stage, not a runtime dependency of the RHI. The RHI continues to consume backend-ready bytes and does not know about Slang or compiler processes.
 

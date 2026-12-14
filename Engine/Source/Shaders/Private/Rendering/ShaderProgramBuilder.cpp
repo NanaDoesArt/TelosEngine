@@ -1,6 +1,8 @@
 #include "Rendering/ShaderProgramBuilder.h"
 
 #include <limits>
+#include <filesystem>
+#include <system_error>
 
 bool FShaderProgramBuilder::CompileAndCreate(
     IRHIDevice& Device,
