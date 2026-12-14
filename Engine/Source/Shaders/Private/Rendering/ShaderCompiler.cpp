@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <sstream>
 #include <system_error>
 #include <vector>
 
@@ -180,6 +181,45 @@ namespace
         return true;
     }
 
+    bool NormalizeGLSLForBGFX(const std::filesystem::path& Path)
+    {
+        std::ifstream Input(Path, std::ios::binary);
+        if (!Input)
+        {
+            return false;
+        }
+
+        std::ostringstream Source;
+        Source << Input.rdbuf();
+        if (Input.bad())
+        {
+            return false;
+        }
+
+        std::istringstream Lines(Source.str());
+        std::ostringstream Normalized;
+        std::string Line;
+        while (std::getline(Lines, Line))
+        {
+            const size_t First = Line.find_first_not_of(" \\t");
+            if (First != std::string::npos
+                && Line.compare(First, 8, "#version") == 0)
+            {
+                continue;
+            }
+            Normalized << Line << '\\n';
+        }
+
+        std::ofstream Output(Path, std::ios::binary | std::ios::trunc);
+        if (!Output)
+        {
+            return false;
+        }
+        const std::string Text = Normalized.str();
+        Output.write(Text.data(), static_cast<std::streamsize>(Text.size()));
+        return Output.good();
+    }
+
     bool RunCompiler(
         const FString& Executable,
         const TArray<FString>& Arguments,
@@ -352,6 +392,17 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
         return false;
     }
 
+    if (!NormalizeGLSLForBGFX(IntermediatePath))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Could not normalize Slang GLSL output for BGFX shaderc.");
+        if (!Desc.bKeepIntermediate)
+        {
+            fs::remove(IntermediatePath, Error);
+        }
+        return false;
+    }
+
     TArray<FString> BGFXArguments;
     BGFXArguments.Add("--raw");
     BGFXArguments.Add("-f");
@@ -362,6 +413,11 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     BGFXArguments.Add(Desc.BGFXPlatform);
     BGFXArguments.Add("-p");
     BGFXArguments.Add(Desc.BGFXProfile);
+    if (!Desc.BGFXVaryingDefinitionPath.IsEmpty())
+    {
+        BGFXArguments.Add("--varyingdef");
+        BGFXArguments.Add(Desc.BGFXVaryingDefinitionPath);
+    }
     BGFXArguments.Add("-o");
     BGFXArguments.Add(FString(OutputPath.string().c_str()));
 
@@ -408,6 +464,7 @@ bool FShaderCompiler::CompileProgramToBGFXBinaries(
         || VertexDesc.SlangProfile != FragmentDesc.SlangProfile
         || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
         || VertexDesc.BGFXShaderCompilerPath != FragmentDesc.BGFXShaderCompilerPath
+        || VertexDesc.BGFXVaryingDefinitionPath != FragmentDesc.BGFXVaryingDefinitionPath
         || VertexDesc.OutputPath == FragmentDesc.OutputPath)
     {
         TELOS_LOG(LogCore, Error,
