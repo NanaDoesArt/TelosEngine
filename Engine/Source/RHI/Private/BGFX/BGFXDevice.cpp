@@ -277,6 +277,7 @@ public:
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
     TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
     TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
+    bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) override;
     TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
     TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
