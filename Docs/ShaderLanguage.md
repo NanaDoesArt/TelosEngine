@@ -50,7 +50,7 @@ The example illustrates the authoring language and entry-point style. It is not 
 
 ## Compiler and RHI boundary
 
-The shader pipeline is responsible for turning Slang source into a backend-ready shader package. That package includes whatever code and reflection/binding metadata the selected backend requires.
+The shader pipeline is responsible for turning Slang source into a backend-ready shader package. Slang owns source-language compilation; the selected RHI adapter owns the final backend format and its binding metadata.
 
 The RHI receives backend-ready shader data and creates a shader program. It must not expose Slang compiler objects, BGFX shader handles, or BGFX's source dialect in its public API.
 
@@ -62,9 +62,9 @@ Project / Engine .slang source
           v
 Engine shader build pipeline
           |
-          +--> Slang compilation and reflection
+          +--> Slang entry-point compilation to GLSL
           |
-          +--> RHI backend adapter and packaging
+          +--> BGFX shaderc raw-GLSL compilation and packaging
           |
           v
 Backend-ready shader package
@@ -75,28 +75,26 @@ RHI shader program
 
 The engine owns the compiler integration and backend adapters. Slang remains the stable authoring contract even if a backend requires an intermediate representation or a backend-specific packaging step.
 
-## CMake integration
+## Engine-owned compilation
 
-The workspace loads `Templates/ShaderCompilation.cmake` globally. Project CMake can call `telos_compile_slang_shader` for an entry point:
+The Engine module exposes `FShaderCompiler::CompileToBGFXBinary`. A compile description identifies the Slang source, entry point, stage, compiler executables, BGFX target platform/profile, include directories, definitions, and output path.
 
-```cmake
-telos_compile_slang_shader(
-    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Basic.slang"
-    ENTRY_POINT VSMain
-    STAGE vertex
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Shaders/Basic.vs.spv"
-)
-```
+The implementation performs two steps:
 
-The helper emits one SPIR-V intermediate per entry point and tracks both the source file and compiler executable as build dependencies. It supports vertex, fragment, and compute stages, plus include directories and preprocessor definitions. The host compiler is resolved from `BuildTools/<platform>/slangc[.exe]`; ordinary configuration does not download tools. The pinned compiler archive inputs and checksums are recorded in [`BuildTools/Slang.md`](../BuildTools/Slang.md).
+1. `slangc` compiles the selected Slang entry point to GLSL.
+2. BGFX `shaderc --raw` consumes that GLSL and emits the BGFX shader binary for the requested platform/profile.
+
+The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Engine invokes both tools through the Core child-process API without a shell.
+
+Each entry point is compiled separately. A vertex and fragment entry point produce two BGFX binaries, which are then supplied to the existing RHI shader-program creation interface. Tool discovery and distribution are owned by the Engine/build-tool environment; this flow adds no project-facing CMake configuration.
 
 ## Current implementation status
 
-The RHI currently accepts compiled vertex and fragment shader bytecode. The BGFX implementation passes those byte arrays to `bgfx::createShader`, which means they must already be valid BGFX shader binaries. It does not accept arbitrary GLSL, SPIR-V, DXIL, or Slang output as-is.
+The C++ orchestration path and platform child-process support are in place. The BGFX adapter uses Slang-generated GLSL as input to shaderc's raw mode. The end-to-end path has **not yet been smoke-tested** against the pinned Slang and BGFX tool distributions. In particular, verify that shaderc's raw path preserves the expected vertex-input and resource reflection for the engine's shader conventions before treating this as a supported runtime pipeline.
 
-BGFX's `shaderc` consumes BGFX's shader dialect and emits BGFX-specific shader binaries with metadata. Its HLSL profiles describe output targets; they do not make `shaderc` a general HLSL source compiler. Its raw mode skips normal shader processing and is not, by itself, a demonstrated way to package Slang output for BGFX.
+`FShaderCompiler` currently compiles one entry point at a time and writes a BGFX binary. A higher-level program asset loader, paired vertex/fragment compilation, reflected binding metadata, and automatic tool-path discovery remain to be implemented.
 
-Therefore the Slang-to-BGFX adapter is an explicit remaining integration task. It must be proven with real vertex and fragment shaders, including reflection and resource bindings, before the engine claims end-to-end custom Slang shader support. Do not route Slang-generated output directly into the current RHI shader-program API until that adapter exists and has been validated.
+`shaderc` is a packaging/compiler stage, not a runtime dependency of the RHI. The RHI continues to consume backend-ready bytes and does not know about Slang or compiler processes.
 
 ## Compatibility rule
 
