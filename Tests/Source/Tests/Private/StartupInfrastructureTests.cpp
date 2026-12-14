@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <stdexcept>
 
 namespace StartupInfrastructureTest
 {
@@ -127,10 +128,42 @@ namespace StartupInfrastructureTest
     {
         TMap<int32_t, FTestSaveOnlyElement> Items;
     };
+
+    // Graph fixture with direct reflected object references. The references deliberately
+    // form a cycle, and Root's Second member points past First to exercise forward lookup.
+    class FTestGraphNode : public RObject
+    {
+        RCLASS_LEGACY(FTestGraphNode)
+    public:
+        RObject* First = nullptr;
+        RObject* Second = nullptr;
+        int32_t Value = 0;
+        inline static bool bThrowOnLoad = false;
+
+        void Serialize(FArchive& Ar) override
+        {
+            Super::Serialize(Ar);
+            SerializeReflected(Ar, *this);
+            if (Ar.IsLoading() && bThrowOnLoad)
+                throw std::runtime_error("Simulated graph payload failure");
+        }
+    };
+
+    const bool bGraphNodeFirstProperty =
+        TClassReflection<FTestGraphNode>::AddProperty(
+            RREFLECT_PROPERTY_REF(FTestGraphNode, First, "First"));
+    const bool bGraphNodeSecondProperty =
+        TClassReflection<FTestGraphNode>::AddProperty(
+            RREFLECT_PROPERTY_REF(FTestGraphNode, Second, "Second"));
+    const bool bGraphNodeValueProperty =
+        TClassReflection<FTestGraphNode>::AddProperty(
+            RREFLECT_PROPERTY(FTestGraphNode, Value, "Value"));
 }
 
 static_assert(TELOS_MODULE_ABI_VERSION == 1u,
     "The engine tests must compile against the expected versioned module ABI.");
+
+REGISTER_OBJECT_CLASS(StartupInfrastructureTest::FTestGraphNode)
 
 void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
 {
@@ -939,6 +972,161 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
             "ExternalLifetimeScopeReleased",
             "The temporary foreign owner scope can be released after its child is destroyed."
         );
+    }
+
+    // 13. Object graph serialization constructs the complete identity table before
+    //     reading payloads, preserving forward/cyclic references and nested Outer ownership.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        RObject* SourceOwner = NewObject<FTestEngineBase>();
+        FTestGraphNode* Root = NewObject<FTestGraphNode>(SourceOwner);
+        FTestGraphNode* First = NewObject<FTestGraphNode>(Root);
+        FTestGraphNode* Second = NewObject<FTestGraphNode>(First);
+        Root->First = First;
+        Root->Second = Second; // forward reference: Second is discovered through First too.
+        First->First = Second;
+        Second->First = Root;   // cycle back to the root.
+        Root->Value = 10;
+        First->Value = 20;
+        Second->Value = 30;
+
+        const FString RootID = Root->GetPersistentID();
+        const FString FirstID = First->GetPersistentID();
+        const FString SecondID = Second->GetPersistentID();
+        TArray<uint8_t> Bytes;
+        bool bSaved = false;
+        {
+            FMemoryWriter Writer(Bytes);
+            bSaved = SaveObjectGraph(Writer, Root) &&
+                !Writer.IsError() && Writer.GetPosition() == Bytes.Num();
+        }
+        Verify(
+            bSaved,
+            "ObjectGraphSave",
+            "The graph writer discovers and writes each reachable object exactly once."
+        );
+
+        Destroy(Root);
+        Verify(
+            Registry.FindObjectByPersistentID(RootID) == nullptr &&
+            Registry.FindObjectByPersistentID(FirstID) == nullptr &&
+            Registry.FindObjectByPersistentID(SecondID) == nullptr,
+            "ObjectGraphSourceReleased",
+            "The source graph is fully destroyed before its persistent identities are restored."
+        );
+
+        RObject* DestinationOwner = NewObject<FTestEngineBase>();
+        FTestGraphNode* LoadedRoot = nullptr;
+        bool bLoaded = false;
+        {
+            FMemoryReader Reader(Bytes);
+            bLoaded = LoadObjectGraph<FTestGraphNode>(Reader, LoadedRoot, DestinationOwner) &&
+                !Reader.IsError() && Reader.IsAtEnd();
+        }
+        auto* LoadedFirst = LoadedRoot
+            ? static_cast<FTestGraphNode*>(LoadedRoot->First) : nullptr;
+        auto* LoadedSecond = LoadedRoot
+            ? static_cast<FTestGraphNode*>(LoadedRoot->Second) : nullptr;
+        Verify(
+            bLoaded && LoadedRoot && LoadedFirst && LoadedSecond &&
+            LoadedRoot->Value == 10 && LoadedFirst->Value == 20 &&
+            LoadedSecond->Value == 30,
+            "ObjectGraphRoundTrip",
+            "All graph members are reconstructed with their payload values."
+        );
+        Verify(
+            LoadedFirst && LoadedSecond &&
+            LoadedFirst->First == LoadedSecond &&
+            LoadedSecond->First == LoadedRoot &&
+            LoadedRoot->Second == LoadedSecond,
+            "ObjectGraphForwardAndCyclicReferences",
+            "Forward references and a cycle back to the root resolve to the reconstructed instances."
+        );
+        Verify(
+            LoadedRoot && LoadedFirst && LoadedSecond &&
+            LoadedRoot->GetOuter() == DestinationOwner &&
+            LoadedFirst->GetOuter() == LoadedRoot &&
+            LoadedSecond->GetOuter() == LoadedFirst,
+            "ObjectGraphOuterRestoration",
+            "The caller supplies the root Outer while nested Outer relationships are restored from graph identity."
+        );
+
+        Destroy(LoadedRoot);
+        Destroy(DestinationOwner);
+    }
+
+    // 14. A payload failure rolls back every graph member and its persistent-ID registration.
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        RObject* SourceOwner = NewObject<FTestEngineBase>();
+        FTestGraphNode* Root = NewObject<FTestGraphNode>(SourceOwner);
+        FTestGraphNode* Child = NewObject<FTestGraphNode>(Root);
+        Root->First = Child;
+        Child->First = Root;
+        const FString RootID = Root->GetPersistentID();
+        const FString ChildID = Child->GetPersistentID();
+
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            Verify(
+                SaveObjectGraph(Writer, Root) && !Writer.IsError(),
+                "ObjectGraphFailureFixtureSaved",
+                "A cyclic graph is available for the failed-load cleanup test."
+            );
+        }
+        Destroy(Root);
+
+        RObject* DestinationOwner = NewObject<FTestEngineBase>();
+        FTestGraphNode* LoadedRoot = nullptr;
+        FTestGraphNode::bThrowOnLoad = true;
+        bool bLoaded = false;
+        {
+            FMemoryReader Reader(Bytes);
+            bLoaded = LoadObjectGraph<FTestGraphNode>(Reader, LoadedRoot, DestinationOwner);
+        }
+        FTestGraphNode::bThrowOnLoad = false;
+
+        Verify(
+            !bLoaded && LoadedRoot == nullptr,
+            "ObjectGraphPayloadFailureRejected",
+            "An exception during payload deserialization fails the graph load."
+        );
+        Verify(
+            Registry.FindObjectByPersistentID(RootID) == nullptr &&
+            Registry.FindObjectByPersistentID(ChildID) == nullptr &&
+            DestinationOwner->GetChildren().IsEmpty(),
+            "ObjectGraphPayloadFailureRollback",
+            "Failed loading destroys all graph-created objects and removes their restored identities."
+        );
+
+        Destroy(DestinationOwner);
+    }
+
+    // 15. Unsupported graph versions are rejected before any object construction.
+    {
+        RObject* Outer = NewObject<FTestEngineBase>();
+        TArray<uint8_t> Bytes;
+        {
+            FMemoryWriter Writer(Bytes);
+            uint32_t Tag = 0x46524754u; // TGRF
+            uint32_t Version = 3;
+            uint32_t Count = 1;
+            Writer << Tag;
+            Writer << Version;
+            Writer << Count;
+        }
+
+        RObject* Loaded = nullptr;
+        FMemoryReader Reader(Bytes);
+        const bool bLoaded = LoadObjectGraph(Reader, Loaded, Outer);
+        Verify(
+            !bLoaded && Loaded == nullptr && Reader.IsError() &&
+            Outer->GetChildren().IsEmpty(),
+            "ObjectGraphUnsupportedVersionRejected",
+            "An unsupported graph envelope is rejected before constructing graph objects."
+        );
+        Destroy(Outer);
     }
 
     // 12. The container's advertised limit is part of its contract, not an aspiration.
