@@ -141,8 +141,22 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     namespace fs = std::filesystem;
     std::error_code Error;
 
-    const fs::path SourcePath(Desc.SourcePath.CStr());
-    const fs::path OutputPath(Desc.OutputPath.CStr());
+    fs::path SourcePath = fs::absolute(fs::path(Desc.SourcePath.CStr()), Error);
+    if (Error)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Could not resolve Slang source path '{}'.", Desc.SourcePath.CStr());
+        return false;
+    }
+
+    fs::path OutputPath = fs::absolute(fs::path(Desc.OutputPath.CStr()), Error);
+    if (Error)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Could not resolve shader output path '{}'.", Desc.OutputPath.CStr());
+        return false;
+    }
+
     const fs::path IntermediatePath = OutputPath.string() + ".slang.glsl";
 
     if (!fs::is_regular_file(SourcePath, Error) || Error)
@@ -174,7 +188,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
 
     const char* StageName = GetStageName(Desc.Stage);
     TArray<FString> SlangArguments;
-    SlangArguments.Add(Desc.SourcePath);
+    SlangArguments.Add(FString(SourcePath.string().c_str()));
     SlangArguments.Add("-target");
     SlangArguments.Add("glsl");
     SlangArguments.Add("-profile");
@@ -278,6 +292,9 @@ bool FShaderCompiler::CompileProgramToBGFXBinaries(
         || FragmentDesc.Stage != EShaderStage::Fragment
         || VertexDesc.BGFXPlatform != FragmentDesc.BGFXPlatform
         || VertexDesc.BGFXProfile != FragmentDesc.BGFXProfile
+        || VertexDesc.SlangProfile != FragmentDesc.SlangProfile
+        || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
+        || VertexDesc.BGFXShaderCompilerPath != FragmentDesc.BGFXShaderCompilerPath
         || VertexDesc.OutputPath == FragmentDesc.OutputPath)
     {
         TELOS_LOG(LogCore, Error,
