@@ -77,20 +77,20 @@ The engine owns the compiler integration and backend adapters. Slang remains the
 
 ## Engine-owned compilation
 
-The Engine module exposes `FShaderCompiler::CompileToBGFXBinary`. A compile description identifies the Slang source, entry point, stage, compiler executables, BGFX target platform/profile, include directories, definitions, and output path.
+The `Engine::Shaders` module exposes `FShaderCompiler::CompileToBGFXBinary`. A compile description identifies the Slang source, entry point, stage, compiler executables, BGFX target platform/profile, include directories, definitions, and output path.
 
 The implementation performs two steps:
 
 1. `slangc` compiles the selected Slang entry point to GLSL.
 2. BGFX `shaderc --raw` consumes that GLSL and emits the BGFX shader binary for the requested platform/profile.
 
-The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Engine invokes both tools through the Core child-process API without a shell.
+The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Shaders module invokes both tools through the Core child-process API without a shell.
 
-Each entry point is compiled separately. A vertex and fragment entry point produce two BGFX binaries, which are then supplied to the existing RHI shader-program creation interface. Tool discovery and distribution are owned by the Engine/build-tool environment; this flow adds no project-facing CMake configuration.
+Each entry point is compiled separately. A vertex and fragment entry point produce two BGFX binaries, which are then supplied to the existing RHI shader-program creation interface. Tool discovery and distribution are owned by the Shaders module and the engine build-tool environment; this flow adds no project-facing CMake configuration.
 
 ## Current implementation status
 
-The C++ orchestration path and platform child-process support are in place. The BGFX adapter uses Slang-generated GLSL as input to shaderc's raw mode. The end-to-end path has **not yet been smoke-tested** against the pinned Slang and BGFX tool distributions. In particular, verify that shaderc's raw path preserves the expected vertex-input and resource reflection for the engine's shader conventions before treating this as a supported runtime pipeline.
+The C++ orchestration path and platform child-process support are in place in `Engine::Shaders`. The BGFX adapter uses Slang-generated GLSL as input to shaderc's raw mode. The end-to-end path has **not yet been smoke-tested** against the pinned Slang and BGFX tool distributions. In particular, verify that shaderc's raw path preserves the expected vertex-input and resource reflection for the engine's shader conventions before treating this as a supported runtime pipeline.
 
 `FShaderCompiler` currently compiles one entry point at a time and writes a BGFX binary. A higher-level program asset loader, paired vertex/fragment compilation, reflected binding metadata, and automatic tool-path discovery remain to be implemented.
 
