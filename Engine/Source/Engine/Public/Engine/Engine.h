@@ -8,6 +8,8 @@
 
 
 struct FApplicationEvent;
+struct FShaderProgramCompileDesc;
+class FShaderProgram;
 class RWorld;
 
 RCLASS()
@@ -23,6 +25,12 @@ public:
     Engine_API virtual void Start();
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
+
+    // Compiles a Slang vertex/fragment pair and creates the corresponding
+    // RenderCore program on the Engine-owned RHI device.
+    Engine_API bool CreateShaderProgram(
+        const FShaderProgramCompileDesc& Desc,
+        FShaderProgram& OutProgram);
 
     RWorld* GetWorld() const { return World; }
 
