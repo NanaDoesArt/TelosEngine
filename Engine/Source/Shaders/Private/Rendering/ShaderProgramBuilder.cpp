@@ -4,6 +4,40 @@
 #include <filesystem>
 #include <system_error>
 
+namespace
+{
+    ERHIShaderStage ToRHIStage(EShaderStage Stage)
+    {
+        switch (Stage)
+        {
+        case EShaderStage::Vertex: return ERHIShaderStage::Vertex;
+        case EShaderStage::Fragment: return ERHIShaderStage::Fragment;
+        case EShaderStage::Compute: return ERHIShaderStage::Compute;
+        default: return ERHIShaderStage::Vertex;
+        }
+    }
+
+    struct FIntermediateShaderCleanup
+    {
+        const FShaderCompileDesc& Vertex;
+        const FShaderCompileDesc& Fragment;
+
+        ~FIntermediateShaderCleanup()
+        {
+            std::error_code Error;
+            if (!Vertex.bKeepIntermediate && !Vertex.OutputPath.IsEmpty())
+            {
+                std::filesystem::remove(Vertex.OutputPath.CStr(), Error);
+            }
+            Error.clear();
+            if (!Fragment.bKeepIntermediate && !Fragment.OutputPath.IsEmpty())
+            {
+                std::filesystem::remove(Fragment.OutputPath.CStr(), Error);
+            }
+        }
+    };
+}
+
 bool FShaderProgramBuilder::CompileAndCreate(
     IRHIDevice& Device,
     const FShaderProgramCompileDesc& Desc,
@@ -18,36 +52,48 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    if (!FShaderCompiler::CompileProgramToBGFXBinaries(
+    FIntermediateShaderCleanup Cleanup{Desc.VertexShader, Desc.FragmentShader};
+    if (!FShaderCompiler::CompileProgramToIntermediate(
         Desc.VertexShader, Desc.FragmentShader))
     {
         return false;
     }
 
-    FShaderProgramBinary Binary;
-    if (!FShaderCompiler::LoadProgramBinary(
-        Desc.VertexShader.OutputPath,
-        Desc.FragmentShader.OutputPath,
-        Binary))
+    FRHIShaderCompileDesc VertexCompileDesc;
+    VertexCompileDesc.SourcePath = Desc.VertexShader.OutputPath;
+    VertexCompileDesc.WorkingDirectory = Desc.VertexShader.WorkingDirectory;
+    VertexCompileDesc.Stage = ToRHIStage(Desc.VertexShader.Stage);
+    VertexCompileDesc.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+
+    FRHIShaderCompileDesc FragmentCompileDesc;
+    FragmentCompileDesc.SourcePath = Desc.FragmentShader.OutputPath;
+    FragmentCompileDesc.WorkingDirectory = Desc.FragmentShader.WorkingDirectory;
+    FragmentCompileDesc.Stage = ToRHIStage(Desc.FragmentShader.Stage);
+    FragmentCompileDesc.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+
+    TArray<uint8_t> VertexBinary;
+    TArray<uint8_t> FragmentBinary;
+    if (!Device.CompileShader(VertexCompileDesc, VertexBinary)
+        || !Device.CompileShader(FragmentCompileDesc, FragmentBinary))
     {
         return false;
     }
 
-    if (Binary.VertexShader.IsEmpty()
-        || Binary.FragmentShader.IsEmpty()
-        || static_cast<uint64_t>(Binary.VertexShader.Num())
+    if (VertexBinary.IsEmpty()
+        || FragmentBinary.IsEmpty()
+        || static_cast<uint64_t>(VertexBinary.Num())
             > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())
-        || static_cast<uint64_t>(Binary.FragmentShader.Num())
+        || static_cast<uint64_t>(FragmentBinary.Num())
             > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
     {
         return false;
     }
 
     FRHIShaderProgramDesc RHIDesc;
-    RHIDesc.VertexShaderData = Binary.VertexShader.GetData();
-    RHIDesc.VertexShaderSize = static_cast<uint32_t>(Binary.VertexShader.Num());
-    RHIDesc.FragmentShaderData = Binary.FragmentShader.GetData();
-    RHIDesc.FragmentShaderSize = static_cast<uint32_t>(Binary.FragmentShader.Num());
+    RHIDesc.VertexShaderData = VertexBinary.GetData();
+    RHIDesc.VertexShaderSize = static_cast<uint32_t>(VertexBinary.Num());
+    RHIDesc.FragmentShaderData = FragmentBinary.GetData();
+    RHIDesc.FragmentShaderSize = static_cast<uint32_t>(FragmentBinary.Num());
     RHIDesc.DebugName = Desc.DebugName.IsEmpty() ? nullptr : Desc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
