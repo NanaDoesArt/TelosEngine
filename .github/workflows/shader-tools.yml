@@ -35,7 +35,7 @@ jobs:
           if (-not $slangc) { throw "slangc.exe missing from archive" }
           $destination = (Resolve-Path "BuildTools/Windows-AMD64").Path
           Copy-Item $slangc.FullName $destination
-          Get-ChildItem $slangc.DirectoryName -File | Where-Object { $_.Extension -eq ".dll" } | Copy-Item -Destination $destination
+          Get-ChildItem "$env:RUNNER_TEMP/slang" -Recurse -File -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $destination }
           & "$destination/slangc.exe" --version
       - name: Download pinned BGFX CMake source
         shell: pwsh
