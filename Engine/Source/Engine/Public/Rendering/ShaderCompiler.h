@@ -39,10 +39,34 @@ struct FShaderCompileDesc
     bool IsValid() const;
 };
 
+struct FShaderProgramBinary
+{
+    TArray<uint8_t> VertexShader;
+    TArray<uint8_t> FragmentShader;
+
+    bool IsValid() const
+    {
+        return !VertexShader.IsEmpty() && !FragmentShader.IsEmpty();
+    }
+};
+
 class Engine_API FShaderCompiler
 {
 public:
     // Compiles a single entry point to a BGFX shader binary. The intermediate
     // GLSL file is an implementation detail and is removed unless requested.
     static bool CompileToBGFXBinary(const FShaderCompileDesc& Desc);
+
+    // Compiles a linked vertex/fragment program as two BGFX shader binaries.
+    // Both descriptions must target the same BGFX platform and profile.
+    static bool CompileProgramToBGFXBinaries(
+        const FShaderCompileDesc& VertexDesc,
+        const FShaderCompileDesc& FragmentDesc);
+
+    // Loads a previously compiled pair and validates the BGFX stage signatures.
+    // The resulting byte arrays can be passed to FRHIShaderProgramDesc.
+    static bool LoadProgramBinary(
+        const FString& VertexPath,
+        const FString& FragmentPath,
+        FShaderProgramBinary& OutBinary);
 };
