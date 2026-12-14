@@ -34,7 +34,7 @@ jobs:
           $destination = (Resolve-Path "BuildTools/Windows-AMD64").Path
           Copy-Item $slangc.FullName $destination
           Get-ChildItem "$env:RUNNER_TEMP/slang" -Recurse -File -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $destination }
-          $version = & "$destination/slangc.exe" -v
+          $version = (& "$destination/slangc.exe" -v 2>&1 | Out-String)
           if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "2026.24") { throw "Packaged slangc.exe version check failed: $version" }
       - name: Download pinned BGFX CMake source
         shell: pwsh
@@ -109,7 +109,7 @@ jobs:
           test -n "$slangc"
           install -m 755 "$slangc" BuildTools/Linux-x86_64/slangc
           find "$RUNNER_TEMP/slang" -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
-          version="$(BuildTools/Linux-x86_64/slangc -v)"
+          version="$(BuildTools/Linux-x86_64/slangc -v 2>&1)"
           grep -Fq "2026.24" <<< "$version"
       - name: Download pinned BGFX CMake source
         shell: bash
@@ -180,7 +180,7 @@ jobs:
           bundle_dependencies "$package/shaderc"
           patchelf --set-rpath '$ORIGIN/lib' "$package/slangc"
           patchelf --set-rpath '$ORIGIN/lib' "$package/shaderc"
-          version="$(env -u LD_LIBRARY_PATH "$package/slangc" -v)"
+          version="$(env -u LD_LIBRARY_PATH "$package/slangc" -v 2>&1)"
           grep -Fq "2026.24" <<< "$version"
           env -u LD_LIBRARY_PATH "$package/shaderc" --help >/dev/null
           fixture="Tests/Fixtures/Shaders/Basic.slang"
