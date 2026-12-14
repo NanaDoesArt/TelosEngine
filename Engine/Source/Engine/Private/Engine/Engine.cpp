@@ -5,6 +5,8 @@
 #include "Application/ApplicationEvent.h"
 #include "Core.h"
 #include "RHI/RHIDevice.h"
+#include "Rendering/ShaderCompiler.h"
+#include "RenderCore/GPUResources.h"
 
 // Default active gameplay world, mirroring Unreal's GWorld convention.
 Engine_API RWorld* GWorld = nullptr;
@@ -54,6 +56,61 @@ void REngine::Init()
     }
 
     GWorld = World;
+}
+
+
+bool REngine::CreateShaderProgram(
+    const FShaderProgramCompileDesc& Desc,
+    FShaderProgram& OutProgram)
+{
+    if (!GEngineRenderDevice.IsValid() || !GEngineRenderDevice->IsInitialized())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Cannot create shader program before the RHI device is initialized.");
+        return false;
+    }
+
+    if (!FShaderCompiler::CompileProgramToBGFXBinaries(
+        Desc.VertexShader,
+        Desc.FragmentShader))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Failed to compile shader program '{}'.",
+            Desc.DebugName.IsEmpty() ? "Unnamed" : Desc.DebugName.CStr());
+        return false;
+    }
+
+    // The binary buffers are deliberately local. IRHIDevice::CreateShaderProgram
+    // consumes the bytes synchronously and the RenderCore wrapper owns the
+    // resulting runtime resource, not the compiler output storage.
+    FShaderProgramBinary Binary;
+    if (!FShaderCompiler::LoadProgramBinary(
+        Desc.VertexShader.OutputPath,
+        Desc.FragmentShader.OutputPath,
+        Binary))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Failed to load compiled shader program '{}'.",
+            Desc.DebugName.IsEmpty() ? "Unnamed" : Desc.DebugName.CStr());
+        return false;
+    }
+
+    FRHIShaderProgramDesc RHIDesc;
+    RHIDesc.VertexShaderData = Binary.VertexShader.GetData();
+    RHIDesc.VertexShaderSize = static_cast<uint32_t>(Binary.VertexShader.Num());
+    RHIDesc.FragmentShaderData = Binary.FragmentShader.GetData();
+    RHIDesc.FragmentShaderSize = static_cast<uint32_t>(Binary.FragmentShader.Num());
+    RHIDesc.DebugName = Desc.DebugName.IsEmpty() ? nullptr : Desc.DebugName.CStr();
+
+    if (!OutProgram.Create(*GEngineRenderDevice, RHIDesc))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] RHI failed to create shader program '{}'.",
+            Desc.DebugName.IsEmpty() ? "Unnamed" : Desc.DebugName.CStr());
+        return false;
+    }
+
+    return true;
 }
 
 void REngine::Start()
