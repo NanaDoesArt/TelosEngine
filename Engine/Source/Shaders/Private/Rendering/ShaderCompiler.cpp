@@ -201,13 +201,13 @@ namespace
         std::string Line;
         while (std::getline(Lines, Line))
         {
-            const size_t First = Line.find_first_not_of(" \\t");
+            const size_t First = Line.find_first_not_of(" \t");
             if (First != std::string::npos
                 && Line.compare(First, 8, "#version") == 0)
             {
                 continue;
             }
-            Normalized << Line << '\\n';
+            Normalized << Line << '\n';
         }
 
         std::ofstream Output(Path, std::ios::binary | std::ios::trunc);
