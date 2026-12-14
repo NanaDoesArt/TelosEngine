@@ -238,7 +238,11 @@ bool CompileBGFXShader(
     if (bSuccess)
     {
         std::ifstream Stream(BinaryPath, std::ios::binary | std::ios::ate);
-        const std::streamoff Size = Stream ? Stream.tellg() : 0;
+        std::streamoff Size = 0;
+        if (Stream)
+        {
+            Size = static_cast<std::streamoff>(Stream.tellg());
+        }
         if (!Stream || Size <= 4 || static_cast<uint64_t>(Size) > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
         {
             bSuccess = false;

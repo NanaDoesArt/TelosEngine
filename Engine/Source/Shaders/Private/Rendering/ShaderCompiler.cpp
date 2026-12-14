@@ -34,7 +34,9 @@ namespace
         namespace fs = std::filesystem;
         if (!OverridePath.IsEmpty())
         {
-            return fs::path(OverridePath.CStr());
+            std::error_code Error;
+            const fs::path AbsolutePath = fs::absolute(fs::path(OverridePath.CStr()), Error);
+            return Error ? fs::path{} : AbsolutePath;
         }
 
         const char* PlatformDirectory = GetHostToolDirectory();
