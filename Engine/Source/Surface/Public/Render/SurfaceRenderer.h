@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "SurfaceAPI.h"
 
 class IRHIDevice;
