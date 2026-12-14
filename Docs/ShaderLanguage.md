@@ -86,13 +86,13 @@ The implementation performs two steps:
 
 The raw mode is specifically for GLSL input; it bypasses BGFX's normal `.sc` preprocessing. This keeps BGFX's shader dialect out of authored source while still using BGFX's supported binary packaging path. The Shaders module invokes both tools through the Core child-process API without a shell.
 
-Each entry point is compiled separately. A vertex and fragment entry point produce two BGFX binaries, which are then supplied to the existing RHI shader-program creation interface. Tool discovery and distribution are owned by the Shaders module and the engine build-tool environment; this flow adds no project-facing CMake configuration.
+Each entry point is compiled separately. `FShaderCompiler::CompileProgramToBGFXBinaries` compiles a vertex/fragment pair, and `LoadProgramBinary` loads and validates the stage signatures. `FShaderProgramBuilder::CompileAndCreate` then passes those bytes to `FShaderProgram`, creating the RenderCore resource on the caller's RHI device. The caller owns the resulting `FShaderProgram`. Tool discovery and distribution are owned by the Shaders module and the engine build-tool environment; this flow adds no project-facing CMake configuration.
 
 ## Current implementation status
 
 The C++ orchestration path and platform child-process support are in place in `Engine::Shaders`. The BGFX adapter uses Slang-generated GLSL as input to shaderc's raw mode. The end-to-end path has **not yet been smoke-tested** against the pinned Slang and BGFX tool distributions. In particular, verify that shaderc's raw path preserves the expected vertex-input and resource reflection for the engine's shader conventions before treating this as a supported runtime pipeline.
 
-`FShaderCompiler` currently compiles one entry point at a time and writes a BGFX binary. A higher-level program asset loader, paired vertex/fragment compilation, reflected binding metadata, and automatic tool-path discovery remain to be implemented.
+The compiler and program-creation bridge are implemented, but a project-facing shader asset/metadata pipeline and reflected binding metadata remain future work. The bridge currently requires explicit vertex and fragment compile descriptions, including their BGFX target settings and output paths.
 
 `shaderc` is a packaging/compiler stage, not a runtime dependency of the RHI. The RHI continues to consume backend-ready bytes and does not know about Slang or compiler processes.
 
