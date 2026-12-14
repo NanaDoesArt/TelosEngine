@@ -30,7 +30,7 @@ namespace
         case EShaderStage::Vertex: return 'V';
         case EShaderStage::Fragment: return 'F';
         case EShaderStage::Compute: return 'C';
-        default: return '\\0';
+        default: return '\0';
         }
     }
 
@@ -57,14 +57,14 @@ namespace
         }
 
         const std::streamoff Size = Stream.tellg();
-        if (Size <= 4 || static_cast<uint64_t>(Size) > std::numeric_limits<uint32_t>::max())
+        if (Size <= 4 || static_cast<uint64_t>(Size) > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
         {
             return false;
         }
 
         Stream.seekg(0, std::ios::beg);
         std::vector<uint8_t> Bytes(static_cast<size_t>(Size));
-        if (!Stream.read(reinterpret_cast<char*>(Bytes.data()), Size))
+        if (!Stream.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Size)))
         {
             return false;
         }
