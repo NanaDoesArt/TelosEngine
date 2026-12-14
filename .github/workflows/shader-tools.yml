@@ -45,7 +45,7 @@ jobs:
           $destination = (Resolve-Path "BuildTools/Windows-AMD64").Path
           Copy-Item $slangc.FullName $destination
           Get-ChildItem "$env:RUNNER_TEMP/slang" -Recurse -File -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $destination }
-          & "$destination/slangc.exe" --version
+          & "$destination/slangc.exe" -h
       - name: Download pinned BGFX CMake source
         shell: pwsh
         run: |
@@ -96,7 +96,7 @@ jobs:
           test -n "$slangc"
           install -m 755 "$slangc" BuildTools/Linux-x86_64/slangc
           find "$(dirname "$slangc")" -maxdepth 1 -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
-          BuildTools/Linux-x86_64/slangc --version
+          BuildTools/Linux-x86_64/slangc -h
       - name: Download pinned BGFX CMake source
         shell: bash
         run: |
