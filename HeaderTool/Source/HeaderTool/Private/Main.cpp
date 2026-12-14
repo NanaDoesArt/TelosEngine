@@ -2653,7 +2653,7 @@ void Generate(
             const auto EnumMetadata = Entry.Types.TypeMetadata.find(EnumName);
             Generated << (EnumMetadata == Entry.Types.TypeMetadata.end()
                 ? "FMetadata{}" : EmitMetadataExpression(EnumMetadata->second));
-            for (const std::string& Enumerator : Enum.second)
+            for (const std::string& Enumerator : Enum)
             {
                 const size_t Split = Enumerator.rfind("::");
                 const std::string EnumeratorName = Split == std::string::npos
