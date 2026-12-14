@@ -41,6 +41,16 @@ struct FShaderCompileDesc
     bool IsValid() const;
 };
 
+// Describes the two Slang entry points that make up one graphics program.
+// The Engine owns compilation, binary loading, and creation of the RenderCore
+// resource; callers provide shader source/entry-point descriptions only.
+struct FShaderProgramCompileDesc
+{
+    FShaderCompileDesc VertexShader;
+    FShaderCompileDesc FragmentShader;
+    FString DebugName;
+};
+
 struct FShaderProgramBinary
 {
     TArray<uint8_t> VertexShader;
