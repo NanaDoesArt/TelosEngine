@@ -21,6 +21,8 @@ struct FShaderCompileDesc
     EShaderStage Stage = EShaderStage::Vertex;
     FString OutputPath;
 
+    // Optional overrides. When empty, FShaderCompiler resolves the checked-in
+    // BuildTools distribution for the current host platform.
     FString SlangCompilerPath;
     FString BGFXShaderCompilerPath;
     FString WorkingDirectory;
