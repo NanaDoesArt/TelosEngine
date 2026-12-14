@@ -1,8 +1,7 @@
 # Slang Shader Compiler
 
 TelosEngine pins the Slang compiler as a host build tool. The compiler is
-required when a project invokes the engine's Slang shader compilation
-functions; it is not linked into runtime modules.
+invoked by the Engine-owned C++ shader compilation pipeline; it is not linked into runtime modules.
 
 - Version: `2026.24`
 - Upstream: https://github.com/shader-slang/slang
@@ -20,7 +19,8 @@ the exact upstream inputs. They are not downloaded during ordinary project
 configuration. A platform distribution must be committed to BuildTools before
 that platform can compile Slang shaders.
 
-The first compilation target is SPIR-V. This is a backend-neutral compiler
-intermediate, not a runtime shader package. In particular, raw SPIR-V must not
-be passed to BGFX's `bgfx::createShader`; the BGFX adapter still needs to
-produce BGFX's binary container and reflection metadata.
+The Engine currently asks `slangc` to emit GLSL (`glsl_450`) for each selected
+entry point. BGFX `shaderc --raw` then compiles that GLSL for the selected BGFX
+platform/profile and emits the BGFX shader binary consumed by `bgfx::createShader`.
+The `shaderc` executable is built as part of the BGFX dependency, but its checked-in
+BuildTools distribution and automatic path discovery are still pending.
