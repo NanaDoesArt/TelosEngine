@@ -3,8 +3,11 @@
 #include "ReflectionRegistry.h"
 #include "Logging/Log.h"
 #include <algorithm>
+#include <cstdio>
+#include <random>
 #include <atomic>
 #include <mutex>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -63,6 +66,29 @@ uint64_t RObject::AllocateUniqueID()
     return GNextObjectID.fetch_add(1, std::memory_order_relaxed);
 }
 
+namespace
+{
+    FString GeneratePersistentObjectID(const TMap<FString, RObject*>& Existing)
+    {
+        // Generate a 128-bit random identifier. A collision is checked against the live
+        // registry before publication; the ID is not derived from address, load order,
+        // class, package, or runtime UniqueID.
+        static std::random_device Random;
+        char Buffer[33]{};
+        for (;;)
+        {
+            const uint32_t A = Random();
+            const uint32_t B = Random();
+            const uint32_t C = Random();
+            const uint32_t D = Random();
+            std::snprintf(Buffer, sizeof(Buffer), "%08x%08x%08x%08x", A, B, C, D);
+            FString Candidate(Buffer);
+            if (!Existing.Find(Candidate))
+                return Candidate;
+        }
+    }
+}
+
 void RObject::Serialize(FArchive& Ar)
 {
 }
@@ -77,8 +103,13 @@ struct FObjectRegistry::FCdoBuildContext
 
 FObjectRegistry& FObjectRegistry::Get()
 {
-    static FObjectRegistry Instance;
-    return Instance;
+    // The object registry is a process-lifetime service. Shared object handles may
+    // be static/global and release during C++ static destruction, which can happen
+    // after ordinary function-local statics have already been destroyed. Keep the
+    // registry alive until process termination so late handle releases cannot call
+    // into a destroyed singleton.
+    static FObjectRegistry* Instance = new FObjectRegistry();
+    return *Instance;
 }
 
 void FObjectRegistry::BindGameThread()
@@ -275,6 +306,8 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
         }
 
         ClassInfo->ClassDefaultObject = ClassInfo->Factory();
+        if (ClassInfo->ClassDefaultObject)
+            RegisterFunctionInstanceAddresses(ClassInfo->ClassDefaultObject);
     }
     catch (...)
     {
@@ -675,6 +708,9 @@ RObject* FObjectRegistry::ConstructInternal(FClassInfo* Info, RObject* InOuter)
         Instance->SetOuter(InOuter);
     }
 
+    if (Instance)
+        RegisterFunctionInstanceAddresses(Instance);
+
     return Instance;
 }
 
@@ -720,6 +756,12 @@ RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObjec
             "[ObjectRegistry] Refusing to construct '{}' without an outer. NewObject<T>() picks an owner from context; nothing may be created without one.",
             Info ? Info->GetName().CStr() : "<invalid class handle>"
         );
+        return nullptr;
+    }
+    if (!IsRegisteredInstance(InOuter) || IsPendingDestroy(InOuter))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Refusing to construct an object with an unregistered or pending-destroy outer.");
         return nullptr;
     }
 
@@ -930,6 +972,9 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
         return;
     }
 
+    Instance->PersistentID = GeneratePersistentObjectID(PersistentInstances);
+    PersistentInstances.Add(Instance->PersistentID, Instance);
+
     // The object carries its exact class for its whole lifetime, so ~RObject never needs a virtual
     // call or a name lookup, and the class can never be released while the vtable is still reachable.
     Instance->ClassInfo = TargetClass;
@@ -937,6 +982,9 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
     // Everything created inside this object's constructor body from now on is owned by it.
     // ConstructInternal()/RegisterClass() restore the previous site when construction ends.
     ActiveConstructionSite = Instance;
+
+    if (ActiveGraphLoadInstances)
+        ActiveGraphLoadInstances->Add(UniqueID);
 
     FLiveInstanceRecord Record;
     Record.Instance = Instance;
@@ -965,6 +1013,34 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
     Record.Kind = EInstanceKind::Ordinary;
     LiveInstances.Add(UniqueID, Record);
     ++TargetClass->LiveInstanceCount;
+}
+
+void FObjectRegistry::RegisterFunctionInstanceAddresses(RObject* Instance)
+{
+    CheckGameThread("RegisterFunctionInstanceAddresses");
+    if (!Instance)
+        return;
+
+    FLiveInstanceRecord* Record = LiveInstances.Find(Instance->GetUniqueID());
+    if (!Record || Record->Instance != Instance || !Record->ClassInfo)
+        return;
+
+    // The factory has returned, so virtual dispatch now yields the complete-object
+    // address. Walk the registered superclass chain using compiler-generated casts
+    // and index each subobject address for safe inherited-function invocation.
+    void* Address = Instance->GetReflectionAddress();
+    FClassInfo* Current = Record->ClassInfo;
+    while (Address && Current)
+    {
+        FunctionInstances.Add(Address, Instance->GetUniqueID());
+        Record->FunctionInstanceAddresses.Add(Address);
+
+        if (!Current->SuperClass)
+            break;
+
+        Address = Current->GetSuperAddress(Address);
+        Current = const_cast<FClassInfo*>(Current->SuperClass);
+    }
 }
 
 void FObjectRegistry::UnregisterInstance(uint64_t UniqueID)
@@ -1021,6 +1097,12 @@ void FObjectRegistry::UnregisterInstance(uint64_t UniqueID)
             --(*Counter);
         }
     }
+    for (const void* Address : Record->FunctionInstanceAddresses)
+        FunctionInstances.Remove(Address);
+
+    if (Record->Instance && !Record->Instance->PersistentID.IsEmpty())
+        PersistentInstances.Remove(Record->Instance->PersistentID);
+
     LiveInstances.Remove(UniqueID);
 }
 
@@ -1028,7 +1110,145 @@ RObject* FObjectRegistry::FindInstance(uint64_t UniqueID) const
 {
     CheckGameThread("FindInstance");
     const FLiveInstanceRecord* Found = LiveInstances.Find(UniqueID);
+    return Found && !Found->bPendingDestroy ? Found->Instance : nullptr;
+}
+
+bool FObjectRegistry::IsRegisteredInstance(const RObject* Instance) const
+{
+    CheckGameThread("IsRegisteredInstance");
+    if (!Instance)
+        return false;
+    for (const auto& Pair : LiveInstances)
+    {
+        if (Pair.second.Instance == Instance)
+            return true;
+    }
+    return false;
+}
+
+bool FObjectRegistry::IsPendingDestroy(const RObject* Instance) const
+{
+    CheckGameThread("IsPendingDestroy");
+    if (!Instance)
+        return false;
+    for (const auto& Pair : LiveInstances)
+    {
+        if (Pair.second.Instance == Instance)
+            return Pair.second.bPendingDestroy;
+    }
+    return false;
+}
+
+uint64_t FObjectRegistry::FindUniqueID(const RObject* Instance) const
+{
+    CheckGameThread("FindUniqueID");
+    if (!Instance)
+        return 0;
+
+    for (const auto& Pair : LiveInstances)
+    {
+        if (Pair.second.Instance == Instance)
+            return Pair.first;
+    }
+    return 0;
+}
+
+RObject* FObjectRegistry::FindObjectByPersistentID(const FString& PersistentID) const
+{
+    CheckGameThread("FindObjectByPersistentID");
+    if (PersistentID.IsEmpty())
+        return nullptr;
+
+    RObject* const* Found = PersistentInstances.Find(PersistentID);
+    if (!Found || !*Found)
+        return nullptr;
+
+    const FLiveInstanceRecord* Record = LiveInstances.Find((*Found)->GetUniqueID());
+    return Record && !Record->bPendingDestroy ? *Found : nullptr;
+}
+
+bool FObjectRegistry::RestorePersistentID(RObject* Instance, const FString& PersistentID)
+{
+    CheckGameThread("RestorePersistentID");
+    if (PersistentID.IsEmpty() || !Instance)
+        return false;
+
+    const uint64_t RuntimeID = FindUniqueID(Instance);
+    FLiveInstanceRecord* Record = LiveInstances.Find(RuntimeID);
+    if (!Record || Record->Instance != Instance || Record->bPendingDestroy)
+        return false;
+
+    if (Instance->PersistentID == PersistentID)
+        return true;
+
+    if (PersistentInstances.Find(PersistentID))
+        return false;
+
+    if (!Instance->PersistentID.IsEmpty())
+        PersistentInstances.Remove(Instance->PersistentID);
+
+    Instance->PersistentID = PersistentID;
+    PersistentInstances.Add(Instance->PersistentID, Instance);
+    return true;
+}
+
+RObject* FObjectRegistry::FindSharedInstance(uint64_t UniqueID) const
+{
+    CheckGameThread("FindSharedInstance");
+    const FLiveInstanceRecord* Found = LiveInstances.Find(UniqueID);
     return Found ? Found->Instance : nullptr;
+}
+
+bool FObjectRegistry::AddSharedReference(uint64_t UniqueID, bool bAllowPendingDestroy)
+{
+    CheckGameThread("AddSharedReference");
+    if (bShutdownExecuted)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Refused to acquire a shared object reference after object-runtime shutdown.");
+        return false;
+    }
+
+    FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
+    if (!Record || !Record->Instance || (Record->bPendingDestroy && !bAllowPendingDestroy) ||
+        Record->Kind == EInstanceKind::ClassDefaultObject || Record->Instance->IsA<RPackage>())
+    {
+        return false;
+    }
+    if (Record->SharedReferenceCount == std::numeric_limits<int32_t>::max())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Refused to add a shared reference to object ID {}: reference count overflow.",
+            UniqueID);
+        return false;
+    }
+    ++Record->SharedReferenceCount;
+    return true;
+}
+
+void FObjectRegistry::ReleaseSharedReference(uint64_t UniqueID)
+{
+    CheckGameThread("ReleaseSharedReference");
+    if (UniqueID == 0)
+        return;
+
+    FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
+    if (!Record)
+        return;
+
+    if (Record->SharedReferenceCount <= 0)
+    {
+        TELOS_LOG(LogCore, Fatal,
+            "[ObjectRegistry] Shared-reference accounting underflow for object ID {}.", UniqueID);
+        return;
+    }
+
+    --Record->SharedReferenceCount;
+    if (Record->SharedReferenceCount == 0 && Record->bPendingDestroy)
+    {
+        RObject* Instance = Record->Instance;
+        delete Instance;
+    }
 }
 
 RObject* FObjectRegistry::GetConstructionSite() const
@@ -1324,6 +1544,20 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
                 continue;
             }
 
+            if (Record.SharedReferenceCount > 0)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ObjectRegistry] Cannot release module '{}': object '{}' (ID: {}) still has {} shared reference(s).",
+                    ModuleName.CStr(),
+                    ClassInfo.GetName().CStr(),
+                    Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first,
+                    Record.SharedReferenceCount
+                );
+                return false;
+            }
+
             if (Record.Kind == EInstanceKind::DefaultSubobject)
             {
                 if (Record.OwnerClass && Record.OwnerClass->GetOwningModule() == ModuleName)
@@ -1421,18 +1655,67 @@ int32_t FObjectRegistry::AuditLiveObjects(const char* Phase) const
 
 // Only the registry may delete an RObject: operator delete is protected and Destroy() is the
 // public path. Class default objects are owned by the registry and cannot be destroyed here.
+bool FObjectRegistry::BeginObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs)
+{
+    CheckGameThread("BeginObjectGraphLoad");
+    if (ActiveGraphLoadInstances)
+        return false;
+    CreatedInstanceIDs.Empty();
+    ActiveGraphLoadInstances = &CreatedInstanceIDs;
+    return true;
+}
+
+void FObjectRegistry::CommitObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs)
+{
+    CheckGameThread("CommitObjectGraphLoad");
+    if (ActiveGraphLoadInstances == &CreatedInstanceIDs)
+        ActiveGraphLoadInstances = nullptr;
+}
+
+void FObjectRegistry::RollbackObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs)
+{
+    CheckGameThread("RollbackObjectGraphLoad");
+    if (ActiveGraphLoadInstances == &CreatedInstanceIDs)
+        ActiveGraphLoadInstances = nullptr;
+
+    const bool PreviousForceState = bForceDestroyingGraph;
+    bForceDestroyingGraph = true;
+    for (int32_t Index = CreatedInstanceIDs.Num() - 1; Index >= 0; --Index)
+    {
+        RObject* Instance = FindSharedInstance(CreatedInstanceIDs[Index]);
+        if (Instance)
+            DestroyObject(Instance);
+    }
+    bForceDestroyingGraph = PreviousForceState;
+    CreatedInstanceIDs.Empty();
+}
+
 void FObjectRegistry::DestroyObject(RObject* Obj)
 {
     if (!Obj)
+        return;
+
+    CheckGameThread("Destroy");
+    const uint64_t UniqueID = FindUniqueID(Obj);
+    if (UniqueID == 0)
+        return;
+
+    if (IsClassDefaultObject(UniqueID))
     {
+        TELOS_LOG(LogCore, Error, "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.", Obj->GetClassName());
         return;
     }
 
-    CheckGameThread("Destroy");
+    FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
+    if (!Record || Record->Instance != Obj)
+        return;
 
-    if (IsClassDefaultObject(Obj->GetUniqueID()))
+    if (Record->SharedReferenceCount > 0 && !bForceDestroyingGraph)
     {
-        TELOS_LOG(LogCore, Error, "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.", Obj->GetClassName());
+        // Destruction is requested, not completed, while shared handles exist. Detaching
+        // from Outer lets an owner's destructor finish without invalidating those handles.
+        Record->bPendingDestroy = true;
+        Obj->SetOuter(nullptr);
         return;
     }
 
@@ -1474,7 +1757,23 @@ RObject::~RObject()
 
 void RObject::SetOuter(RObject* InOuter)
 {
-    FObjectRegistry::Get().CheckGameThread("SetOuter");
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("SetOuter");
+
+    // Validate by address against the registry before dereferencing the proposed outer.
+    // A pending-destroy object is no longer eligible to participate in the ownership tree.
+    if (!Registry.IsRegisteredInstance(this) || Registry.IsPendingDestroy(this))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Rejected SetOuter() for an object that is unregistered or pending destruction.");
+        return;
+    }
+    if (InOuter && (!Registry.IsRegisteredInstance(InOuter) || Registry.IsPendingDestroy(InOuter)))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Rejected SetOuter() to an outer that is unregistered or pending destruction.");
+        return;
+    }
 
     // Packages are permanent hierarchy roots. They may own objects, but can never
     // themselves be attached beneath another object.
@@ -1546,7 +1845,9 @@ void RObject::DestroyChildren()
     while (!OwnedChildren.IsEmpty())
     {
         RObject* Child = OwnedChildren[OwnedChildren.Num() - 1];
-        delete Child;   // ~RObject removes itself from OwnedChildren
+        // Route through the registry so a shared reference can defer child destruction
+        // and detach it from this owner without leaving a dangling hierarchy entry.
+        FObjectRegistry::Get().DestroyObject(Child);
     }
 }
 

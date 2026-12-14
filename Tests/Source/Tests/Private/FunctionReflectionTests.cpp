@@ -623,7 +623,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FArgumentList Arguments;
         Arguments.Add(MakeArgument(Amount));
         FFnPlayer Target;
-        FUNCTION_CHECK(PlayerType->FindFunction("ApplyDamage")->Call(&Target, Arguments, NoReturn));
+        FUNCTION_CHECK(PlayerType->FindFunction("ApplyDamage")->Call(Registry.FindTypeHandle<FFnPlayer>(), &Target, Arguments, NoReturn));
         FUNCTION_CHECK(Target.Health == 95.0f);
     }
 
@@ -657,7 +657,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         Arguments.Add(MakeArgument(Payload));
         FFnPlayer Target;
         FUNCTION_CHECK(MakeArgument(Payload).Type == Registry.FindType<FPayload>());
-        FUNCTION_CHECK(RegisteredSetPayload->Call(&Target, Arguments, NoReturn));
+        FUNCTION_CHECK(RegisteredSetPayload->Call(Registry.FindTypeHandle<FFnPlayer>(), &Target, Arguments, NoReturn));
         FUNCTION_CHECK(Target.Last == 7);
     }
 
@@ -1039,6 +1039,21 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FTestFunctionChild* Child = NewObject<FTestFunctionChild>();
         FUNCTION_CHECK(Child != nullptr);
 
+        // The module-pinned invocation path validates the actual registered object and
+        // rejects an unrelated RObject before the generated thunk performs its cast.
+        RObject* WrongInstance = NewObject<RObject>();
+        FUNCTION_CHECK(WrongInstance != nullptr);
+        int32_t WrongScaleInput = 3;
+        FArgumentList WrongScaleArguments;
+        WrongScaleArguments.Add(MakeArgument(WrongScaleInput));
+        FReturnValue WrongScaleReturn;
+        FUNCTION_CHECK(!ChildClass->FindFunction("ScaleInt")->Call(
+            Registry.FindTypeHandle<FTestFunctionObject>(),
+            WrongInstance,
+            WrongScaleArguments,
+            WrongScaleReturn));
+        Destroy(WrongInstance);
+
         // The inherited function was registered on the base type, so the instance is the
         // address of that base.
         FTestFunctionObject* AsBase = Child;
@@ -1046,7 +1061,7 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         float Amount = 25.0f;
         FArgumentList DamageArguments;
         DamageArguments.Add(MakeArgument(Amount));
-        FUNCTION_CHECK(ChildClass->FindFunction("ApplyDamage")->Call(AsBase, DamageArguments, NoReturn));
+        FUNCTION_CHECK(ChildClass->FindFunction("ApplyDamage")->Call(Registry.FindTypeHandle<FTestFunctionObject>(), AsBase, DamageArguments, NoReturn));
         FUNCTION_CHECK(Child->Health == 75.0f);
 
         int32_t IntValue = 4;
@@ -1055,11 +1070,32 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         IntArguments.Add(MakeArgument(IntValue));
         FReturnValue IntReturn;
         IntReturn.Data = &IntResult;
-        FUNCTION_CHECK(ChildClass->FindFunction("ScaleInt")->Call(AsBase, IntArguments, IntReturn));
+        FUNCTION_CHECK(ChildClass->FindFunction("ScaleInt")->Call(Registry.FindTypeHandle<FTestFunctionObject>(), AsBase, IntArguments, IntReturn));
         FUNCTION_CHECK(IntResult == 8);
 
         // Release the constructed int result through its reflected return type before reuse.
         FUNCTION_CHECK(ChildClass->FindFunction("ScaleInt")->DestroyReturnValue(IntReturn));
+
+        // The RAII result owns its storage and pins the reflected return type's module
+        // until the returned value is destroyed.
+        FReflectedReturnValue SafeIntReturn;
+        FUNCTION_CHECK(!SafeIntReturn.Invoke(
+            Registry.FindTypeHandle<FTestFunctionChild>(),
+            *ChildClass->FindFunction("ScaleInt"), AsBase, IntArguments));
+        FUNCTION_CHECK(SafeIntReturn.Invoke(
+            Registry.FindTypeHandle<FTestFunctionObject>(),
+            *ChildClass->FindFunction("ScaleInt"), AsBase, IntArguments));
+        FUNCTION_CHECK(SafeIntReturn.Get<int32_t>() == 8);
+        bool bRejectedWrongReturnType = false;
+        try { (void)SafeIntReturn.Get<float>(); }
+        catch (const std::bad_cast&) { bRejectedWrongReturnType = true; }
+        FUNCTION_CHECK(bRejectedWrongReturnType);
+
+        bool bRejectedPointerAccessToValue = false;
+        try { (void)SafeIntReturn.GetPointer<int32_t>(); }
+        catch (const std::bad_cast&) { bRejectedPointerAccessToValue = true; }
+        FUNCTION_CHECK(bRejectedPointerAccessToValue);
+        SafeIntReturn.Reset();
 
         float FloatValue = 2.0f;
         float FloatResult = 0.0f;
@@ -1067,19 +1103,19 @@ void RunFunctionReflectionTests(FReflectionVerifyCheck Verify)
         FloatArguments.Add(MakeArgument(FloatValue));
         FReturnValue FloatReturn;
         FloatReturn.Data = &FloatResult;
-        FUNCTION_CHECK(ChildClass->FindFunction("ScaleFloat")->Call(AsBase, FloatArguments, FloatReturn));
+        FUNCTION_CHECK(ChildClass->FindFunction("ScaleFloat")->Call(Registry.FindTypeHandle<FTestFunctionObject>(), AsBase, FloatArguments, FloatReturn));
         FUNCTION_CHECK(FloatResult == 6.0f);
         FUNCTION_CHECK(ChildClass->FindFunction("ScaleFloat")->DestroyReturnValue(FloatReturn));
 
         int32_t Armor = 0;
         FReturnValue ArmorReturn;
         ArmorReturn.Data = &Armor;
-        FUNCTION_CHECK(ChildClass->FindFunction("GetArmor")->Call(Child, NoArguments, ArmorReturn));
+        FUNCTION_CHECK(ChildClass->FindFunction("GetArmor")->Call(Registry.FindTypeHandle<FTestFunctionChild>(), Child, NoArguments, ArmorReturn));
         FUNCTION_CHECK(Armor == 5);
         FUNCTION_CHECK(ChildClass->FindFunction("GetArmor")->DestroyReturnValue(ArmorReturn));
 
         // A scale call with the other overload's argument type is refused.
-        FUNCTION_CHECK(!ChildClass->FindFunction("ScaleInt")->Call(AsBase, FloatArguments, IntReturn));
+        FUNCTION_CHECK(!ChildClass->FindFunction("ScaleInt")->Call(Registry.FindTypeHandle<FTestFunctionObject>(), AsBase, FloatArguments, IntReturn));
 
         Destroy(Child);
     }

@@ -113,16 +113,21 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
 // containers during loading. ETypeKind::Class (engine-managed objects), engine-object
 // references, unresolved properties, and unsupported primitive types fail. Failed
 // container loads may leave a decoded prefix.
+// Handle overload pins the declaring module for the complete serialization operation.
+// Prefer this form whenever metadata comes from the live reflection registry.
+Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfoHandle& Type);
+
+// Raw descriptor overload is retained for locally owned, synchronous descriptors only.
 Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type);
 
 template <typename T>
 bool SerializeReflected(FArchive& Archive, T& Value)
 {
-    const FTypeInfo* Type = FReflectionRegistry::Get().FindType<T>();
+    FTypeInfoHandle Type = FReflectionRegistry::Get().FindTypeHandle<T>();
     if (!Type)
     {
         Archive.SetError();
         return false;
     }
-    return SerializeReflected(Archive, &Value, *Type);
+    return SerializeReflected(Archive, &Value, Type);
 }

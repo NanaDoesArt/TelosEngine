@@ -2,6 +2,73 @@
 #include "Core.h"
 #include "Serialization.h"
 
+namespace
+{
+    // RObject owns the identity policy and wire representation. Generic Serialization
+    // only asks the archive consumer to serialize an opaque reference slot.
+    bool SerializePersistentObjectReference(FArchive& Ar, void*& Reference, void*)
+    {
+        FString PersistentID;
+        if (Ar.IsSaving())
+        {
+            RObject* Object = static_cast<RObject*>(Reference);
+            if (Object)
+            {
+                PersistentID = Object->GetPersistentID();
+                if (PersistentID.IsEmpty())
+                {
+                    Ar.SetError();
+                    return false;
+                }
+            }
+        }
+
+        Ar << PersistentID;
+        if (Ar.IsError())
+            return false;
+
+        if (Ar.IsLoading())
+        {
+            Reference = PersistentID.IsEmpty()
+                ? nullptr
+                : static_cast<void*>(FObjectRegistry::Get().FindObjectByPersistentID(PersistentID));
+            if (!PersistentID.IsEmpty() && !Reference)
+            {
+                // Individual records still require an already-registered target.
+                // The graph operation will replace this policy with its load context.
+                Ar.SetError();
+                return false;
+            }
+        }
+        return !Ar.IsError();
+    }
+
+    class FScopedObjectReferenceSerializer
+    {
+    public:
+        explicit FScopedObjectReferenceSerializer(FArchive& InArchive)
+            : Archive(InArchive),
+              PreviousSerializer(InArchive.GetReferenceSerializer()),
+              PreviousContext(InArchive.GetReferenceSerializerContext())
+        {
+            Archive.SetReferenceSerializer(&SerializePersistentObjectReference, nullptr);
+        }
+
+        ~FScopedObjectReferenceSerializer()
+        {
+            Archive.SetReferenceSerializer(PreviousSerializer, PreviousContext);
+        }
+
+        FScopedObjectReferenceSerializer(const FScopedObjectReferenceSerializer&) = delete;
+        FScopedObjectReferenceSerializer& operator=(const FScopedObjectReferenceSerializer&) = delete;
+
+    private:
+        FArchive& Archive;
+        FArchive::FReferenceSerializer PreviousSerializer;
+        void* PreviousContext;
+    };
+}
+
 bool SaveObject(FArchive& Ar, RObject* Object)
 {
     if (Ar.IsLoading())
@@ -29,15 +96,25 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     uint32_t Tag = ObjectRecordTag;
     uint32_t Version = ObjectRecordVersion;
     FString ClassPath = Class->GetPath();
+    FString PersistentID = Object->GetPersistentID();
+    if (PersistentID.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error, "[ObjectSerialization] Refusing to save '{}' without a persistent identity.", ClassPath.CStr());
+        Ar.SetError();
+        return false;
+    }
 
     Ar << Tag;
     Ar << Version;
     Ar << ClassPath;
+    if (Version >= 2u)
+        Ar << PersistentID;
     if (Ar.IsError())
     {
         return false;
     }
 
+    FScopedObjectReferenceSerializer ReferenceSerializer(Ar);
     try
     {
         Object->Serialize(Ar);
@@ -75,14 +152,12 @@ bool LoadObject(
     uint32_t Tag = 0;
     uint32_t Version = 0;
     FString ClassPath;
+    FString PersistentID;
 
     Ar << Tag;
     Ar << Version;
-    Ar << ClassPath;
     if (Ar.IsError())
-    {
         return false;
-    }
 
     if (Tag != ObjectRecordTag)
     {
@@ -97,12 +172,14 @@ bool LoadObject(
         return false;
     }
 
-    if (Version != ObjectRecordVersion)
+    // Version 1 predates persistent identities and remains readable for migration.
+    // The object constructor assigns it a fresh identity. Version 2 stores stable IDs.
+    if (Version == 0u || Version > ObjectRecordVersion)
     {
         TELOS_LOG(
             LogCore,
             Error,
-            "[ObjectSerialization] Unsupported object record version {} (expected {}).",
+            "[ObjectSerialization] Unsupported object record version {} (supported: 1-{}).",
             Version,
             ObjectRecordVersion
         );
@@ -110,9 +187,15 @@ bool LoadObject(
         return false;
     }
 
-    if (ClassPath.IsEmpty())
+    Ar << ClassPath;
+    if (!Ar.IsError() && Version >= 2u)
+        Ar << PersistentID;
+    if (Ar.IsError())
+        return false;
+
+    if (ClassPath.IsEmpty() || (Version >= 2u && PersistentID.IsEmpty()))
     {
-        TELOS_LOG(LogCore, Error, "[ObjectSerialization] Object record has an empty class path.");
+        TELOS_LOG(LogCore, Error, "[ObjectSerialization] Object record has an empty class path or persistent identity.");
         Ar.SetError();
         return false;
     }
@@ -211,6 +294,17 @@ bool LoadObject(
         return false;
     }
 
+    if (Version >= 2u && !Registry.RestorePersistentID(Object, PersistentID))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectSerialization] Could not restore persistent identity '{}' for '{}'; it may already be in use.",
+            PersistentID.CStr(), ClassPath.CStr());
+        Destroy(Object);
+        Ar.SetError();
+        return false;
+    }
+
+    FScopedObjectReferenceSerializer ReferenceSerializer(Ar);
     try
     {
         Object->Serialize(Ar);

@@ -3,6 +3,7 @@
 #include "RObjectAPI.h"
 #include "PropertyInfo.h"
 #include "TypeInfo.h"
+#include "ReflectionRegistry.h"
 
 class RObject;
 
@@ -20,6 +21,8 @@ class RObject;
 // most-derived address.
 // ==============================================================================
 using FEngineReferenceVisitor = void (*)(RObject* Object, const FPropertyInfo& Property);
+using FEngineReferenceVisitorWithContext = void (*)(
+    RObject* Object, const FPropertyInfo& Property, void* Context);
 
 namespace ObjectVisitation
 {
@@ -33,4 +36,24 @@ namespace ObjectVisitation
         const FTypeInfo& Type,
         void* Value,
         FEngineReferenceVisitor Visitor);
+
+    // Pins the declaring module while property accessors are traversed and callbacks run.
+    RObject_API int32_t VisitEngineReferences(
+        const FTypeInfoHandle& OwnerType,
+        void* Value,
+        FEngineReferenceVisitor Visitor);
+
+    // Context-aware form for stateful/reentrant traversals. The context is forwarded
+    // unchanged to every callback and is never retained after this call returns.
+    RObject_API int32_t VisitEngineReferencesWithContext(
+        const FTypeInfo& Type,
+        void* Value,
+        FEngineReferenceVisitorWithContext Visitor,
+        void* Context);
+
+    RObject_API int32_t VisitEngineReferencesWithContext(
+        const FTypeInfoHandle& OwnerType,
+        void* Value,
+        FEngineReferenceVisitorWithContext Visitor,
+        void* Context);
 }

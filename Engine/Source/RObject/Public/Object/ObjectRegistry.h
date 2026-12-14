@@ -379,7 +379,7 @@ public:
                 // Generated member descriptors are held per module, then copied into the
                 // existing reflected type registration path when this class is registered.
                 TClassReflection<TClass>::GetProperties(),
-                TClassReflection<TClass>::GetFunctions());
+                MakeValidatedFunctions<TClass>());
 
         if (TypeResult == ETypeRegistrationResult::Failed)
         {
@@ -503,6 +503,23 @@ public:
     void RegisterInstance(uint64_t UniqueID, RObject* Instance);
     void UnregisterInstance(uint64_t UniqueID);
     RObject* FindInstance(uint64_t UniqueID) const;
+    bool IsRegisteredInstance(const RObject* Instance) const;
+    bool IsPendingDestroy(const RObject* Instance) const;
+    // Resolves an object address without dereferencing it. Returns zero for null,
+    // stale, or unregistered addresses; intended for raw-to-handle conversion.
+    uint64_t FindUniqueID(const RObject* Instance) const;
+    // Strong handles can still resolve an object after Destroy() has been requested.
+    RObject* FindSharedInstance(uint64_t UniqueID) const;
+
+    // Persistent IDs are serialized identities, not runtime handles. Restoring an ID is
+    // permitted only for a registered live object and rejects collisions without mutation.
+    RObject* FindObjectByPersistentID(const FString& PersistentID) const;
+    bool RestorePersistentID(RObject* Instance, const FString& PersistentID);
+
+    // Shared object handles pin an instance independently of its Outer. Destroy() marks
+    // a pinned object for destruction and detaches it; the final release performs deletion.
+    bool AddSharedReference(uint64_t UniqueID, bool bAllowPendingDestroy = false);
+    void ReleaseSharedReference(uint64_t UniqueID);
 
     // Non-null while an object's constructor is running: the object currently being built.
     // NewObject<T>() uses it to decide ownership, which is what makes default subobjects work
@@ -533,6 +550,12 @@ public:
     // Destroy(); the registry is the only thing allowed to call delete on an RObject.
     void DestroyObject(RObject* Obj);
 
+    // Construction transaction used by graph loading. Every instance registered while
+    // active is tracked independently of its Outer; commit keeps them, rollback destroys them.
+    bool BeginObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
+    void CommitObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
+    void RollbackObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
+
     // Class default objects are owned by their FClassInfo and must never be destroyed by user code
     bool IsClassDefaultObject(uint64_t UniqueID) const;
 
@@ -548,6 +571,40 @@ public:
 
 private:
 
+    template <typename TClass>
+    static bool ValidateFunctionInstance(const void* Candidate)
+    {
+        return Get().IsRegisteredFunctionInstance<TClass>(Candidate);
+    }
+
+    template <typename TClass>
+    static TArray<FFunctionInfo> MakeValidatedFunctions()
+    {
+        TArray<FFunctionInfo> Functions = TClassReflection<TClass>::GetFunctions();
+        for (FFunctionInfo& Function : Functions)
+            Function.ValidateInstance = &ValidateFunctionInstance<TClass>;
+        return Functions;
+    }
+
+    template <typename TClass>
+    bool IsRegisteredFunctionInstance(const void* Candidate) const
+    {
+        CheckGameThread("ValidateFunctionInstance");
+        if (!Candidate)
+            return false;
+
+        // Resolve the candidate by address against the index built from live object
+        // subobjects. Never cast or dereference the caller-supplied pointer.
+        const uint64_t* UniqueID = FunctionInstances.Find(Candidate);
+        if (!UniqueID)
+            return false;
+
+        const FLiveInstanceRecord* Record = LiveInstances.Find(*UniqueID);
+        const FClassInfo* ExpectedClass = Classes.Find(TClass::StaticClassName());
+        return Record && Record->Instance && !Record->bPendingDestroy &&
+            ExpectedClass && Record->ClassInfo && Record->ClassInfo->IsChildOf(ExpectedClass);
+    }
+
     enum class EInstanceKind : uint8_t
     {
         Ordinary,           // created outside a constructor, counted in FClassInfo::LiveInstanceCount
@@ -561,12 +618,16 @@ private:
         FClassInfo* ClassInfo = nullptr;    // exact class of the object, always set
         FClassInfo* OwnerClass = nullptr;   // DefaultSubobject only: class whose CDO owns this object
         EInstanceKind Kind = EInstanceKind::Ordinary;
+        int32_t SharedReferenceCount = 0;
+        bool bPendingDestroy = false;
+        TArray<const void*> FunctionInstanceAddresses;
     };
 
     // Bookkeeping for one class default object construction (defined in Object.cpp)
     struct FCdoBuildContext;
 
     void ResolveSuperClasses();
+    void RegisterFunctionInstanceAddresses(RObject* Instance);
     RObject* ConstructInternal(FClassInfo* Info, RObject* InOuter);
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
@@ -588,6 +649,8 @@ private:
     // every one of those pointers, so update the caches above in the same change if you ever do.
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
+    TMap<FString, RObject*> PersistentInstances;
+    TMap<const void*, uint64_t> FunctionInstances;
     TMap<FString, RPackage*> ModulePackages;
     TMap<FString, RPackage*> PackagesByPath;
     FClassInfo* ActiveConstructingClass = nullptr;
@@ -595,4 +658,6 @@ private:
     FCdoBuildContext* ActiveCdoContext = nullptr;
     bool bBootstrapClassesRegistered = false;
     bool bShutdownExecuted = false;
+    bool bForceDestroyingGraph = false;
+    TArray<uint64_t>* ActiveGraphLoadInstances = nullptr;
 };

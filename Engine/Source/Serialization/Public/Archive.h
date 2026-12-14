@@ -27,6 +27,27 @@ public:
 
     void SetError() { bError = true; }
 
+    // Generic, type-erased reference serialization hook. The archive and Serialization
+    // modules do not assign meaning to a reference; a consumer such as RObject supplies
+    // the policy and wire representation.
+    using FReferenceSerializer = bool (*)(FArchive&, void*&, void*);
+    void SetReferenceSerializer(FReferenceSerializer Serializer, void* Context)
+    {
+        ReferenceSerializer = Serializer;
+        ReferenceSerializerContext = Context;
+    }
+    bool SerializeReference(void*& Reference)
+    {
+        if (!ReferenceSerializer)
+        {
+            SetError();
+            return false;
+        }
+        return ReferenceSerializer(*this, Reference, ReferenceSerializerContext) && !IsError();
+    }
+    FReferenceSerializer GetReferenceSerializer() const { return ReferenceSerializer; }
+    void* GetReferenceSerializerContext() const { return ReferenceSerializerContext; }
+
     uint64_t GetMaxStringBytes() const { return MaxStringBytes; }
     void SetMaxStringBytes(uint64_t MaxBytes) { MaxStringBytes = MaxBytes; }
 
@@ -41,4 +62,6 @@ protected:
     bool bError = false;
     uint64_t MaxStringBytes = 64ull * 1024ull * 1024ull;
     uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
+    FReferenceSerializer ReferenceSerializer = nullptr;
+    void* ReferenceSerializerContext = nullptr;
 };
