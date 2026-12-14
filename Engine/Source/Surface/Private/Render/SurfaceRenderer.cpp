@@ -1,10 +1,12 @@
 #include "Render/SurfaceRenderer.h"
 
 #include "Core.h"
+#include "Modules/ModuleManager.h"
 #include "RHI/RHIDevice.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "RenderCore/Renderer.h"
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderCore/ShaderProgramFactory.h"
 #include "Window/SurfaceWindow.h"
 
 FSurfaceRenderer::FSurfaceRenderer(IRHIDevice* InDevice)
@@ -93,11 +95,17 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     BackgroundPass->Clear();
     BackgroundPass->End();
 
+    const TArray<IShaderProgramFactory*> ShaderFactories =
+        FModuleManager::Get().GetModularFeatures<IShaderProgramFactory>();
+    IShaderProgramFactory* ShaderPrograms =
+        ShaderFactories.Num() > 0 ? ShaderFactories[0] : nullptr;
+
     FRenderContext Context{
         Resource,
         Resource.GetRect(),
         *BackgroundPass,
-        DeltaSeconds
+        DeltaSeconds,
+        ShaderPrograms
     };
     Renderer->Render(Context);
 }

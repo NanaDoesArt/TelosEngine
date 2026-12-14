@@ -7,6 +7,7 @@
 
 class FRenderTargetResource;
 class FRenderPass;
+class IShaderProgramFactory;
 
 // ==============================================================================
 // Renderer composition.
@@ -37,6 +38,10 @@ struct FRenderContext
     FIntRect ViewportRect;
     FRenderPass& Pass;
     float DeltaSeconds = 0.0f;
+
+    // Borrowed from the modular-feature registry for the duration of this render
+    // call. Layers can request programs without depending on a compiler module.
+    IShaderProgramFactory* ShaderPrograms = nullptr;
 };
 
 class RenderCore_API FRenderer
