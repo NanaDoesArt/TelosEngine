@@ -95,7 +95,7 @@ jobs:
           slangc="$(find "$RUNNER_TEMP/slang" -type f -name slangc -print -quit)"
           test -n "$slangc"
           install -m 755 "$slangc" BuildTools/Linux-x86_64/slangc
-          find "$(dirname "$slangc")" -maxdepth 1 -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
+          find "$RUNNER_TEMP/slang" -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
           BuildTools/Linux-x86_64/slangc -h
       - name: Download pinned BGFX CMake source
         shell: bash
