@@ -28,7 +28,7 @@ namespace
     std::string QuoteWindowsArgument(const char* Argument)
     {
         const std::string Value = Argument ? Argument : "";
-        if (Value.find_first_of(" \t\n\v\"") == std::string::npos)
+        if (!Value.empty() && Value.find_first_of(" \t\n\v\"") == std::string::npos)
         {
             return Value;
         }
