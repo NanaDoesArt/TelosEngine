@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreAPI.h"
 #include "Containers/String.h"
+#include "Containers/Array.h"
 
 struct Core_API FPlatformProcess
 {
@@ -17,6 +18,15 @@ struct Core_API FPlatformProcess
 
     // Returns the process current working directory, or an empty string on failure.
     static FString GetWorkingDirectory();
+
+    // Starts a child process without invoking a shell, waits for it to finish, and returns
+    // its exit code. Arguments are passed as individual argv entries. Returns false only
+    // when the process could not be created or waited on.
+    static bool ExecProcess(
+        const FString& Executable,
+        const TArray<FString>& Arguments,
+        const FString& WorkingDirectory,
+        int32_t& OutReturnCode);
 
     // Sleeps the calling thread. Negative values return immediately.
     static void SleepSeconds(double Seconds);

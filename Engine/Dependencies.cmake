@@ -132,6 +132,17 @@ FetchContent_Declare(
 #
 # BGFX_BUILD_TOOLS stays ON so shaderc is built for compiling shaders; it makes the first build noticeably
 # longer, so turn it off if you compile shaders another way. Examples, tests and install rules are off.
+#
+# Wayland support is only enabled when its development library can be linked. Runtime packages often
+# install libwayland-egl.so.1 without the unversioned linker name, which would make bgfx's static archive
+# fail at final link. On such machines bgfx falls back to its X11 context (XWayland when needed).
+if(UNIX AND NOT APPLE)
+    find_library(TELOS_WAYLAND_EGL_LIBRARY wayland-egl)
+    if(NOT TELOS_WAYLAND_EGL_LIBRARY)
+        set(BGFX_WITH_WAYLAND OFF CACHE BOOL "" FORCE)
+    endif()
+endif()
+
 set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)

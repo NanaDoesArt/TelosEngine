@@ -2737,6 +2737,10 @@ int main(int Argc, char** Argv)
         // Define the standardized minimum explicitly because LibTooling does
         // not invoke the host compiler driver to reproduce its feature setup.
         CompilerArguments.emplace_back("-D_POSIX_SEM_VALUE_MAX=32767");
+        // The checked-in Linux HeaderTool targets x86-64. LibTooling does not
+        // inherit the host driver's target feature defaults, so explicitly
+        // enable MMX before parsing Clang's x86 intrinsic headers used by RTM.
+        CompilerArguments.emplace_back("-mmmx");
 #endif
 
         for (int Index = 1; Index < Argc; ++Index)
