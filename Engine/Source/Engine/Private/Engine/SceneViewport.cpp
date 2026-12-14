@@ -11,6 +11,8 @@
 #include "Scene/SceneRenderer.h"
 #include "Scene/SceneViewFamily.h"
 
+FSceneViewport::FSceneViewport() = default;
+
 FSceneViewport::~FSceneViewport()
 {
     Destroy();
