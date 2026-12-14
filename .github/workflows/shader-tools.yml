@@ -137,16 +137,25 @@ jobs:
               echo "Unresolved dependency: $binary" >&2
               exit 1
             fi
-            while read -r soname resolved; do
-              [[ -n "$soname" && -n "$resolved" ]] || continue
-              is_host_runtime "$soname" && continue
-              local destination="$package/lib/$soname"
-              if [[ ! -f "$destination" ]]; then
-                cp -L "$resolved" "$destination"
-                patchelf --set-rpath '$ORIGIN' "$destination"
-                bundle_dependencies "$destination"
-              fi
-            done < <(ldd "$binary" | awk '/=> \\/[^ ]+/ { print $1, $3; next } /^\\// { path=$1; name=path; sub(/^.*\\//, "", name); print name, path }')
+            while IFS= read -r line; do
+            soname=""
+            resolved=""
+            if [[ "$line" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+=>[[:space:]]+(/[^[:space:]]+) ]]; then
+              soname="${BASH_REMATCH[1]}"
+              resolved="${BASH_REMATCH[2]}"
+            elif [[ "$line" =~ ^[[:space:]]*(/[^[:space:]]+) ]]; then
+              resolved="${BASH_REMATCH[1]}"
+              soname="${resolved##*/}"
+            fi
+            [[ -n "$soname" && -n "$resolved" ]] || continue
+            is_host_runtime "$soname" && continue
+            local destination="$package/lib/$soname"
+            if [[ ! -f "$destination" ]]; then
+              cp -L "$resolved" "$destination"
+              patchelf --set-rpath '$ORIGIN' "$destination"
+              bundle_dependencies "$destination"
+            fi
+          done <<< "$dependencies"
           }
           bundle_dependencies "$package/slangc"
           bundle_dependencies "$package/shaderc"
