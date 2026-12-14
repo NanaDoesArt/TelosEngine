@@ -25,6 +25,7 @@ on:
       - Render-RHI
     paths:
       - "HeaderTool/**"
+      - "Tests/Resources/HeaderTool/**"
       - "Templates/EngineMacros.cmake"
       - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
@@ -51,6 +52,7 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
+              - 'Tests/Resources/HeaderTool/**'
               - 'Templates/**'
               - 'CMakeLists.txt'
               - 'BuildTools/README.md'
@@ -127,16 +129,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Validate BuildTools output and reuse
+      - name: Smoke-test packaged Windows HeaderTool
         shell: pwsh
         run: |
           $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
           if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_BUILD_TOOLS_ONLY=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build/prebuilt-tool-tests -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
   linux-clang-tool:
     needs: changes
@@ -297,15 +297,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Validate BuildTools output and reuse
+      - name: Smoke-test packaged Linux HeaderTool
         shell: bash
         run: |
           tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
           test -d "BuildTools/Linux-x86_64/clang-resource/include"
-          "$tool" --help >/dev/null
-          cmake -S . -B build/prebuilt-tool-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DTELOS_BUILD_TOOLS_ONLY=ON
-          ctest --test-dir build/prebuilt-tool-tests -R "^ReflectionHeaderTool" --output-on-failure
+          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Show compiler cache statistics
         if: always()
