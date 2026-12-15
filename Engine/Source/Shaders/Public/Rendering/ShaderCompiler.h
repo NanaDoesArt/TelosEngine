@@ -20,6 +20,8 @@ struct FShaderCompileDesc
     FString EntryPoint;
     EShaderStage Stage = EShaderStage::Vertex;
     FString OutputPath;
+    // Slang reflection sidecar. When empty, the compiler writes <OutputPath>.reflection.json.
+    FString ReflectionOutputPath;
 
     // Optional overrides. When empty, FShaderCompiler resolves the checked-in
     // BuildTools distribution for the current host platform.
