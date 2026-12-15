@@ -12,12 +12,13 @@
 #include "Window/SurfaceWindow.h"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace
 {
     struct FDefaultTriangleVertex
     {
-        float Color[4];
+        uint8_t Color[4];
     };
 
     const char* DefaultTriangleShader = R"(
@@ -61,9 +62,9 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ 1.0f, 0.0f, 0.0f, 1.0f }},
-        {{ 0.0f, 1.0f, 0.0f, 1.0f }},
-        {{ 0.0f, 0.0f, 1.0f, 1.0f }}
+        {{ 255, 0, 0, 255 }},
+        {{ 0, 255, 0, 255 }},
+        {{ 0, 0, 255, 255 }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
@@ -72,7 +73,7 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
     BufferDesc.Layout.AttributeCount = 1;
     BufferDesc.Layout.Attributes[0] = {
-        ERHIVertexElement::Color0, ERHIVertexFormat::Float4,
+        ERHIVertexElement::Color0, ERHIVertexFormat::UNorm8x4,
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
     };
 
