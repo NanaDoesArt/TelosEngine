@@ -45,7 +45,7 @@ public:
     void SetFocused(bool bInFocused) { bFocused = bInFocused; }
     bool IsFocused() const { return bFocused; }
 
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnInput, const FApplicationEvent&, const FIntPoint&);
+    DECLARE_EVENT_TwoParams(FSceneViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
     FOnInput OnInput;
 
 private:
