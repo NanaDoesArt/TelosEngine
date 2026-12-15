@@ -444,6 +444,7 @@ public:
         Capabilities.bIsKnown = true;
         Capabilities.bComputeShaders =
             (BGFXCapabilities->supported & BGFX_CAPS_COMPUTE) != 0;
+        Capabilities.MaxComputeBindings = BGFXCapabilities->limits.maxComputeBindings;
         return Capabilities;
     }
 
