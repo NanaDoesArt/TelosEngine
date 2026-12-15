@@ -1,5 +1,7 @@
 #include "Renderer/SceneRenderer.h"
 
+#include "Logging/Log.h"
+
 #include "RenderCore/Renderer.h"
 #include "Renderer/Scene.h"
 
@@ -137,7 +139,7 @@ void FSceneRenderer::RenderViewFamily(
                     Primitive->VertexCount,
                     Primitive->IndexCount,
                     Primitive->ViewProjectionUniform
-                        ? Primitive->ViewProjectionUniform->GetDesc().Name.CStr()
+                        ? Primitive->ViewProjectionUniform->GetDesc().Name
                         : "<none>");
             }
 
