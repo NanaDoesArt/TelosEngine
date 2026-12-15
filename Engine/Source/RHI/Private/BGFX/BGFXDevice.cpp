@@ -421,7 +421,8 @@ private:
     bool bHasMainSwapChain = false;
     bool bInitializedWithMainSwapChain = false;
     bool bInFrame = false;
-    bool bLoggedFrameStats = false;
+    uint32_t FrameStatsFrameCounter = 0;
+    uint8_t FrameStatsSampleCount = 0;
     uint16_t NextViewId = 0;
     TArray<uint16_t> FreeViewIds;
 };
@@ -957,7 +958,8 @@ void FBGFXDevice::Shutdown()
     bHasMainSwapChain = false;
     bInitializedWithMainSwapChain = false;
     bInFrame = false;
-    bLoggedFrameStats = false;
+    FrameStatsFrameCounter = 0;
+    FrameStatsSampleCount = 0;
     NextViewId = 0;
     FreeViewIds.Empty();
 }
@@ -1250,22 +1252,25 @@ void FBGFXDevice::EndFrame()
 
     bgfx::frame();
 
-    // Report what the backend actually processed, rather than treating API-side
-    // submission as proof that the GPU executed the draw.
-    if (!bLoggedFrameStats)
+    // BGFX reports completed-frame statistics. Sample several frames so the
+    // initial clear-only frame cannot be mistaken for the steady-state result.
+    ++FrameStatsFrameCounter;
+    if (FrameStatsSampleCount < 5 && FrameStatsFrameCounter % 60 == 0)
     {
         const bgfx::Stats* Stats = bgfx::getStats();
         if (Stats)
         {
+            ++FrameStatsSampleCount;
             TELOS_LOG(LogCore, Info,
-                "[RHI/BGFX] First frame stats: draws={}, triangle-primitives={}, programs={}, vertex-buffers={}, backbuffer={}x{}.",
+                "[RHI/BGFX] Frame stats sample {} (frame {}): draws={}, triangle-primitives={}, programs={}, vertex-buffers={}, backbuffer={}x{}.",
+                static_cast<uint32_t>(FrameStatsSampleCount),
+                FrameStatsFrameCounter,
                 Stats->numDraw,
                 Stats->numPrims[bgfx::Topology::TriList],
                 Stats->numPrograms,
                 Stats->numVertexBuffers,
                 Stats->width,
                 Stats->height);
-            bLoggedFrameStats = true;
         }
     }
 
