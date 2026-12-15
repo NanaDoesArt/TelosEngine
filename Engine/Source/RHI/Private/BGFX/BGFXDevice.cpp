@@ -291,6 +291,28 @@ public:
         return true;
     }
 
+    bool Readback(uint32_t Offset, void* Data, uint32_t Size) override
+    {
+        if (!IsValid() || !Data || Size == 0
+            || (Offset % sizeof(uint32_t)) != 0 || (Size % sizeof(uint32_t)) != 0
+            || static_cast<uint64_t>(Offset) + Size > Desc.Size
+            || !bgfx::getCaps())
+            return false;
+
+        bgfx::BufferRegion Region;
+        Region.init(bgfx::BufferHandle(Handle), Offset, Size);
+        const uint32_t ReadyFrame = bgfx::read(Region, Data);
+
+        // bgfx::read() writes into caller-owned memory when ReadyFrame is reached.
+        // Advancing frames here deliberately makes this operation blocking; the
+        // public contract warns callers not to use it in the render loop.
+        while (static_cast<int32_t>(bgfx::frame() - ReadyFrame) < 0)
+        {
+        }
+
+        return true;
+    }
+
 private:
     FRHIStorageBufferDesc Desc;
     bgfx::DynamicVertexBufferHandle Handle = BGFX_INVALID_HANDLE;
