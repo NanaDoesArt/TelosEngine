@@ -238,10 +238,6 @@ namespace
                     return false;
                 }
                 const uint32_t BGFXLocation = static_cast<uint32_t>(Attribute);
-                ShaderText.replace(
-                    static_cast<size_t>(Match.position(1)),
-                    static_cast<size_t>(Match.length(1)),
-                    Match.str(1));
                 const size_t NumberStart = static_cast<size_t>(Match.position(1) + Match.length(1));
                 const size_t NumberLength = Match.length(0) - Match.length(1) - Match.length(2);
                 ShaderText.replace(NumberStart, NumberLength, std::to_string(BGFXLocation));
