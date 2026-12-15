@@ -240,6 +240,7 @@ namespace
     bool ReadShaderInterface(
         const std::filesystem::path& ReflectionPath,
         EShaderStage Stage,
+        const FString& EntryPoint,
         FShaderStageInterface& OutInterface)
     {
         std::ifstream Input(ReflectionPath, std::ios::binary);
@@ -261,7 +262,13 @@ namespace
         for (const FJsonValue& Entry : EntryPoints->Elements)
         {
             const std::string* EntryStage = GetString(Entry.Find("stage"));
-            if (EntryStage && *EntryStage == ExpectedStage) { Selected = &Entry; break; }
+            const std::string* EntryName = GetString(Entry.Find("name"));
+            if (EntryStage && EntryName && *EntryStage == ExpectedStage
+                && *EntryName == EntryPoint.CStr())
+            {
+                Selected = &Entry;
+                break;
+            }
         }
         if (!Selected) return false;
 
@@ -487,7 +494,7 @@ bool FShaderCompiler::CompileToIntermediate(
     }
     if (OutInterface)
     {
-        if (!ReadShaderInterface(ReflectionPath, Desc.Stage, *OutInterface))
+        if (!ReadShaderInterface(ReflectionPath, Desc.Stage, Desc.EntryPoint, *OutInterface))
         {
             fs::remove(OutputPath, Error);
             fs::remove(ReflectionPath, Error);
