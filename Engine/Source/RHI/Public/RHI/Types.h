@@ -312,6 +312,7 @@ struct FRHIShaderVarying
     uint32_t Location = 0;
     ERHIShaderScalarType ScalarType = ERHIShaderScalarType::Unknown;
     uint8_t ComponentCount = 0;
+    bool bSystemValue = false;
 };
 
 struct FRHIShaderStageInterface
