@@ -24,36 +24,33 @@ namespace
     const char* DefaultTriangleShader = R"(
 struct VertexInput
 {
-    float3 Position : POSITION;
-    float4 Color : COLOR0;
+    uint VertexID : SV_VertexID;
 };
 
 struct VertexOutput
 {
     float4 Position : SV_Position;
-    float4 Color : COLOR0;
-};
-
-struct FragmentInput
-{
-    float4 Color : COLOR0;
 };
 
 [shader("vertex")]
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // This diagnostic triangle is already in clip space. Keep it on the
-    // conventional XY plane so no camera/projection transform is required.
-    output.Position = float4(input.Position.xy, 0.0, 1.0);
-    output.Color = input.Color;
+    // Generate the diagnostic triangle from the system vertex index. This
+    // deliberately bypasses vertex-buffer attributes and camera transforms.
+    const float2 Positions[3] = {
+        float2(-0.8, -0.8),
+        float2( 0.8, -0.8),
+        float2( 0.0,  0.8)
+    };
+    output.Position = float4(Positions[input.VertexID], 0.0, 1.0);
     return output;
 }
 
 [shader("fragment")]
-float4 PSMain(FragmentInput input) : SV_Target0
+float4 PSMain() : SV_Target0
 {
-    return input.Color;
+    return float4(1.0, 0.0, 1.0, 1.0);
 }
 )";
 }
