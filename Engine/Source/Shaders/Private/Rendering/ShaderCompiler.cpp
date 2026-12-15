@@ -213,6 +213,9 @@ namespace
         const bool bHasVaryingBinding = BindingKind
             && (*BindingKind == "varyingInput" || *BindingKind == "varyingOutput");
 
+        const FJsonValue* Fields = Type ? Type->Find("fields") : nullptr;
+        const bool bHasStructFields = Fields && Fields->Kind == FJsonValue::EKind::Array;
+
         if (bHasVaryingBinding || Semantic)
         {
             FShaderInterfaceVariable Variable;
@@ -223,7 +226,8 @@ namespace
             Variable.ScalarType = GetScalarType(Type);
             Variable.ComponentCount = GetComponentCount(Type);
             Variable.bSystemValue = Semantic && Semantic->compare(0, 3, "SV_") == 0;
-            if (bHasVaryingBinding || Variable.bSystemValue)
+            if ((bHasVaryingBinding || Variable.bSystemValue)
+                && (!bHasStructFields || Semantic))
             {
                 const bool bIsOutput = bOutput
                     || (BindingKind && *BindingKind == "varyingOutput");
@@ -231,9 +235,7 @@ namespace
             }
         }
 
-        if (!Type) return;
-        const FJsonValue* Fields = Type->Find("fields");
-        if (!Fields || Fields->Kind != FJsonValue::EKind::Array) return;
+        if (!bHasStructFields) return;
         for (const FJsonValue& Field : Fields->Elements)
             ReflectParameter(Field, Interface, bOutput);
     }
