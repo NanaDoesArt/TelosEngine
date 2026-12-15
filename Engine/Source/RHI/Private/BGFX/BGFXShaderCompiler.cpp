@@ -265,16 +265,17 @@ namespace
             }
         }
 
-        if (Inputs.empty() && Outputs.empty())
-        {
-            TELOS_LOG(LogCore, Error, "[RHI/BGFX] Shader has no supported reflected stage interface.");
-            return false;
-        }
-
         std::ofstream VaryingFile(VaryingDefinition, std::ios::binary | std::ios::trunc);
         if (!VaryingFile) return false;
         const std::string VaryingContents = VaryingText.str();
-        VaryingFile.write(VaryingContents.data(), static_cast<std::streamsize>(VaryingContents.size()));
+        if (VaryingContents.empty())
+        {
+            VaryingFile.put('\n');
+        }
+        else
+        {
+            VaryingFile.write(VaryingContents.data(), static_cast<std::streamsize>(VaryingContents.size()));
+        }
         if (!VaryingFile.good()) return false;
 
         std::ostringstream Directives;
