@@ -90,7 +90,8 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     }
 
     FRHIUniformDesc ViewProjectionDesc;
-    ViewProjectionDesc.Name = "u_viewProjection";
+    // Slang lowers cbuffer members to suffixed BGFX uniform names.
+    ViewProjectionDesc.Name = "u_viewProjection_0";
     ViewProjectionDesc.Type = ERHIUniformType::Mat4;
     if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
     {
