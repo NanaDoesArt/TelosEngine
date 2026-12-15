@@ -96,6 +96,16 @@ protected:
 };
 
 
+class RHI_API IRHIComputeShaderProgram
+{
+public:
+    virtual ~IRHIComputeShaderProgram() = default;
+    virtual bool IsValid() const = 0;
+protected:
+    IRHIComputeShaderProgram() = default;
+};
+
+
 class RHI_API IRHIUniform
 {
 public:
@@ -161,6 +171,7 @@ public:
     // toolchain and target. The returned bytes are opaque to RHI clients.
     virtual bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) = 0;
     virtual TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIComputeShaderProgram> CreateComputeShaderProgram(const FRHIComputeShaderProgramDesc& Desc) = 0;
     virtual TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) = 0;
     virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;
 
