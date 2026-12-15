@@ -22,41 +22,31 @@ namespace
     };
 
     const char* DefaultTriangleShader = R"(
-struct FViewProjectionParameters
-{
-    float4x4 u_viewProjection;
-};
-
-ConstantBuffer<FViewProjectionParameters> ViewProjectionBuffer;
-
-struct VertexInput
-{
-    float3 Position : POSITION;
-    float4 Color : COLOR0;
-};
-
 struct VertexOutput
 {
     float4 Position : SV_Position;
-    float4 Color : COLOR0;
 };
 
 [shader("vertex")]
-VertexOutput VSMain(VertexInput input)
+VertexOutput VSMain(uint vertexId : SV_VertexID)
 {
+    const float2 Positions[3] =
+    {
+        float2(-0.8, -0.8),
+        float2( 0.8, -0.8),
+        float2( 0.0,  0.8)
+    };
     VertexOutput output;
-    // Diagnostic: bypass camera and uniform data to isolate vertex inputs and rasterization.
-    output.Position = float4(input.Position.y, input.Position.z, 0.0, 1.0);
-    output.Color = input.Color;
+    output.Position = float4(Positions[vertexId], 0.0, 1.0);
     return output;
 }
 
 [shader("fragment")]
-float4 PSMain(VertexOutput input) : SV_Target0
+float4 PSMain() : SV_Target0
 {
-    return input.Color;
+    return float4(1.0, 0.0, 1.0, 1.0);
 }
-)";
+)"
 }
 
 bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
@@ -99,17 +89,6 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     Primitive.ShaderSource.FragmentEntryPoint = "PSMain";
     Primitive.ShaderSource.DebugName = "DefaultSceneTriangle";
 
-    FRHIUniformDesc ViewProjectionDesc;
-    ViewProjectionDesc.Name = "u_viewProjection_0";
-    ViewProjectionDesc.Type = ERHIUniformType::Mat4;
-    ViewProjectionDesc.Count = 1;
-    if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
-    {
-        VertexBuffer.Destroy();
-        return false;
-    }
-
-    Primitive.ViewProjectionUniform = &ViewProjectionUniform;
     PrimitiveId = Scene.AddPrimitive(Primitive);
     return PrimitiveId != 0;
 }
@@ -123,7 +102,6 @@ void FDefaultSceneContent::Shutdown(FScene& Scene)
     }
 
     VertexBuffer.Destroy();
-    ViewProjectionUniform.Destroy();
 }
 
 RDefaultEngine::~RDefaultEngine()
