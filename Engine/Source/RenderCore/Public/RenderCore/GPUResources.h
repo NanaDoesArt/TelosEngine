@@ -71,6 +71,11 @@ public:
     const FShaderProgramParameter* FindParameter(const char* Name) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
 
+    // Resolve the runtime RHI binding created from reflected metadata. Texture
+    // lookup accepts either the texture declaration or its paired sampler name.
+    FShaderUniform* FindUniformBinding(const char* Name);
+    FShaderUniform* FindTextureBinding(const char* Name);
+
 private:
     friend class FRenderPass;
     struct FBinding
@@ -79,8 +84,6 @@ private:
         FShaderUniform Uniform;
     };
 
-    FShaderUniform* FindUniformBinding(const char* Name);
-    FShaderUniform* FindTextureBinding(const char* Name);
     TArray<FBinding> Bindings;
     TArray<FShaderProgramParameter> Parameters;
     TUniquePtr<IRHIShaderProgram> Resource;
