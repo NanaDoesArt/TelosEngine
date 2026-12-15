@@ -3,7 +3,94 @@
 #include "RenderCore/Renderer.h"
 #include "Scene/Scene.h"
 
+namespace
+{
+    bool AreStringArraysEqual(const TArray<FString>& A, const TArray<FString>& B)
+    {
+        if (A.Num() != B.Num())
+            return false;
+
+        for (int32_t Index = 0; Index < A.Num(); ++Index)
+        {
+            if (A[Index] != B[Index])
+                return false;
+        }
+        return true;
+    }
+
+    bool AreShaderSourcesEqual(
+        const FShaderProgramSourceDesc& A,
+        const FShaderProgramSourceDesc& B)
+    {
+        return A.VertexSourcePath == B.VertexSourcePath
+            && A.FragmentSourcePath == B.FragmentSourcePath
+            && A.VertexEntryPoint == B.VertexEntryPoint
+            && A.FragmentEntryPoint == B.FragmentEntryPoint
+            && A.WorkingDirectory == B.WorkingDirectory
+            && A.DebugName == B.DebugName
+            && A.bKeepIntermediate == B.bKeepIntermediate
+            && AreStringArraysEqual(A.IncludeDirectories, B.IncludeDirectories)
+            && AreStringArraysEqual(A.Definitions, B.Definitions);
+    }
+}
+
 FSceneRenderer::~FSceneRenderer() = default;
+
+FShaderProgram* FSceneRenderer::FindOrCreateProgram(
+    FRenderContext& Context,
+    const FScenePrimitive& Primitive)
+{
+    if (Primitive.Program && Primitive.Program->IsValid())
+    {
+        return Primitive.Program;
+    }
+
+    if (!Context.ShaderPrograms)
+    {
+        return nullptr;
+    }
+
+    IRHIDevice* Device = Context.Target.GetDevice();
+    if (!Device)
+    {
+        return nullptr;
+    }
+
+    for (int32_t Index = 0; Index < CachedPrograms.Num(); ++Index)
+    {
+        FCachedProgram& Cached = CachedPrograms[Index];
+        if (Cached.PrimitiveId != Primitive.Id)
+            continue;
+
+        if (AreShaderSourcesEqual(Cached.SourceDesc, Primitive.ShaderSource))
+        {
+            return Cached.Program.IsValid() && Cached.Program->IsValid()
+                ? Cached.Program.Get()
+                : nullptr;
+        }
+
+        // Updating a primitive's source invalidates its previous GPU program.
+        CachedPrograms.RemoveAt(Index);
+        break;
+    }
+
+    CachedPrograms.Emplace();
+    FCachedProgram& Cached = CachedPrograms[CachedPrograms.Num() - 1];
+    Cached.PrimitiveId = Primitive.Id;
+    Cached.SourceDesc = Primitive.ShaderSource;
+    Cached.Program = MakeUnique<FShaderProgram>();
+
+    if (!Context.ShaderPrograms->CreateProgram(
+        *Device,
+        Primitive.ShaderSource,
+        *Cached.Program))
+    {
+        CachedPrograms.RemoveAt(CachedPrograms.Num() - 1);
+        return nullptr;
+    }
+
+    return Cached.Program.Get();
+}
 
 void FSceneRenderer::RenderViewFamily(
     FRenderContext& Context,
@@ -31,8 +118,14 @@ void FSceneRenderer::RenderViewFamily(
                 || (Primitive->bHasBounds && !View.IntersectsSphere(Primitive->BoundsCenter, Primitive->BoundsRadius)))
                 continue;
 
+            FShaderProgram* Program = FindOrCreateProgram(Context, *Primitive);
+            if (!Program || !Program->IsValid())
+            {
+                continue;
+            }
+
             Context.Pass.SetPipelineState(Primitive->PipelineState);
-            Context.Pass.BindProgram(*Primitive->Program);
+            Context.Pass.BindProgram(*Program);
             Context.Pass.BindVertexBuffer(*Primitive->VertexBuffer);
 
             if (Primitive->ViewProjectionUniform)

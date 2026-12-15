@@ -162,7 +162,8 @@ void FSceneViewport::Render(FRenderContext& Context)
         *Resource,
         Rect,
         *Pass.Get(),
-        Context.DeltaSeconds
+        Context.DeltaSeconds,
+        Context.ShaderPrograms
     };
 
     if (SceneRenderer)
