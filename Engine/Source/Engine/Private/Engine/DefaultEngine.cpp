@@ -22,22 +22,22 @@ namespace
     };
 
     const char* DefaultTriangleShader = R"(
+struct VertexInput
+{
+    float3 Position : POSITION;
+    float4 Color : COLOR0;
+};
+
 struct VertexOutput
 {
     float4 Position : SV_Position;
 };
 
 [shader("vertex")]
-VertexOutput VSMain(uint vertexId : SV_VertexID)
+VertexOutput VSMain(VertexInput input)
 {
-    const float2 Positions[3] =
-    {
-        float2(-0.8, -0.8),
-        float2( 0.8, -0.8),
-        float2( 0.0,  0.8)
-    };
     VertexOutput output;
-    output.Position = float4(Positions[vertexId], 0.0, 1.0);
+    output.Position = float4(input.Position.y, input.Position.z, 0.0, 1.0);
     return output;
 }
 
@@ -46,7 +46,7 @@ float4 PSMain() : SV_Target0
 {
     return float4(1.0, 0.0, 1.0, 1.0);
 }
-)"
+)";
 }
 
 bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
