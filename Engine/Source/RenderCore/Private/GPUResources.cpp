@@ -232,7 +232,7 @@ bool FShaderProgram::BindTexture(
     if (!Parameter || !Parameter->bUsed
         || (Parameter->Kind != ERHIShaderParameterKind::Texture
             && Parameter->Kind != ERHIShaderParameterKind::Sampler)
-        || Parameter->BindingIndex > UINT8_MAX)
+        || Parameter->BindingIndex > 0xFFu)
     {
         return false;
     }
