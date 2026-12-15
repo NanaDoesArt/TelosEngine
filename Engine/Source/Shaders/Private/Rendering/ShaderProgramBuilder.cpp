@@ -36,10 +36,12 @@ namespace
     {
         for (const FShaderInterfaceVariable& FragmentInput : Fragment.Inputs)
         {
+            if (FragmentInput.bSystemValue) continue;
             bool bMatched = false;
             for (const FShaderInterfaceVariable& VertexOutput : Vertex.Outputs)
             {
-                if (VertexOutput.Semantic == FragmentInput.Semantic
+                if (!VertexOutput.bSystemValue
+                    && VertexOutput.Semantic == FragmentInput.Semantic
                     && VertexOutput.SemanticIndex == FragmentInput.SemanticIndex)
                 {
                     if (VertexOutput.Location != FragmentInput.Location
@@ -70,6 +72,7 @@ namespace
             Varying.Location = Variable.Location;
             Varying.ScalarType = ToRHIScalarType(Variable.ScalarType);
             Varying.ComponentCount = Variable.ComponentCount;
+            Varying.bSystemValue = Variable.bSystemValue;
         }
         for (const FShaderInterfaceVariable& Variable : Source.Outputs)
         {
