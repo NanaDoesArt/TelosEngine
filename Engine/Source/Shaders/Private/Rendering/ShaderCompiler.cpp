@@ -450,6 +450,8 @@ bool FShaderCompiler::CompileToIntermediate(
     Arguments.Add(Desc.IntermediateTarget);
     Arguments.Add("-profile");
     Arguments.Add(Desc.IntermediateProfile);
+    Arguments.Add(Desc.bColumnMajorMatrices
+        ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
     Arguments.Add("-entry");
     Arguments.Add(Desc.EntryPoint);
     Arguments.Add("-stage");
