@@ -51,68 +51,60 @@ float4 PSMain(VertexOutput input) : SV_Target0
 )";
 }
 
-class FDefaultSceneContent
+bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
-public:
-    bool Initialize(FScene& Scene, IRHIDevice& Device)
+    const FDefaultTriangleVertex Vertices[] =
     {
-        const FDefaultTriangleVertex Vertices[] =
-        {
-            {{ 5.0f, -1.1f, -0.8f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
-            {{ 5.0f,  1.1f, -0.8f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
-            {{ 5.0f,  0.0f,  1.1f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
-        };
+        {{ 5.0f, -1.1f, -0.8f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
+        {{ 5.0f,  1.1f, -0.8f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
+        {{ 5.0f,  0.0f,  1.1f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
+    };
 
-        FRHIVertexBufferDesc BufferDesc;
-        BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
-        BufferDesc.DebugName = "DefaultSceneTriangle";
-        BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
-        BufferDesc.Layout.AttributeCount = 2;
-        BufferDesc.Layout.Attributes[0] = {
-            ERHIVertexElement::Position, ERHIVertexFormat::Float3,
-            static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
-        };
-        BufferDesc.Layout.Attributes[1] = {
-            ERHIVertexElement::Color0, ERHIVertexFormat::Float4,
-            static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
-        };
+    FRHIVertexBufferDesc BufferDesc;
+    BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
+    BufferDesc.DebugName = "DefaultSceneTriangle";
+    BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
+    BufferDesc.Layout.AttributeCount = 2;
+    BufferDesc.Layout.Attributes[0] = {
+        ERHIVertexElement::Position, ERHIVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
+    };
+    BufferDesc.Layout.Attributes[1] = {
+        ERHIVertexElement::Color0, ERHIVertexFormat::Float4,
+        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
+    };
 
-        if (!VertexBuffer.Create(Device, BufferDesc, Vertices))
-        {
-            return false;
-        }
-
-        FScenePrimitive Primitive;
-        Primitive.VertexBuffer = &VertexBuffer;
-        Primitive.VertexCount = 3;
-        Primitive.PipelineState.CullMode = ERHICullMode::None;
-        Primitive.PipelineState.bDepthTest = false;
-        Primitive.PipelineState.bDepthWrite = false;
-        Primitive.ShaderSource.VertexSource = DefaultTriangleShader;
-        Primitive.ShaderSource.FragmentSource = DefaultTriangleShader;
-        Primitive.ShaderSource.VertexEntryPoint = "VSMain";
-        Primitive.ShaderSource.FragmentEntryPoint = "PSMain";
-        Primitive.ShaderSource.DebugName = "DefaultSceneTriangle";
-
-        PrimitiveId = Scene.AddPrimitive(Primitive);
-        return PrimitiveId != 0;
+    if (!VertexBuffer.Create(Device, BufferDesc, Vertices))
+    {
+        return false;
     }
 
-    void Shutdown(FScene& Scene)
-    {
-        if (PrimitiveId != 0)
-        {
-            Scene.RemovePrimitive(PrimitiveId);
-            PrimitiveId = 0;
-        }
+    FScenePrimitive Primitive;
+    Primitive.VertexBuffer = &VertexBuffer;
+    Primitive.VertexCount = 3;
+    Primitive.PipelineState.CullMode = ERHICullMode::None;
+    Primitive.PipelineState.bDepthTest = false;
+    Primitive.PipelineState.bDepthWrite = false;
+    Primitive.ShaderSource.VertexSource = DefaultTriangleShader;
+    Primitive.ShaderSource.FragmentSource = DefaultTriangleShader;
+    Primitive.ShaderSource.VertexEntryPoint = "VSMain";
+    Primitive.ShaderSource.FragmentEntryPoint = "PSMain";
+    Primitive.ShaderSource.DebugName = "DefaultSceneTriangle";
 
-        VertexBuffer.Destroy();
+    PrimitiveId = Scene.AddPrimitive(Primitive);
+    return PrimitiveId != 0;
+}
+
+void FDefaultSceneContent::Shutdown(FScene& Scene)
+{
+    if (PrimitiveId != 0)
+    {
+        Scene.RemovePrimitive(PrimitiveId);
+        PrimitiveId = 0;
     }
 
-private:
-    FVertexBuffer VertexBuffer;
-    uint64_t PrimitiveId = 0;
-};
+    VertexBuffer.Destroy();
+}
 
 RDefaultEngine::~RDefaultEngine()
 {
