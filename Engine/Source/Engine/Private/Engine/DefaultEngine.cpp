@@ -24,7 +24,7 @@ namespace
     const char* DefaultTriangleShader = R"(
 struct VertexInput
 {
-    uint VertexID : SV_VertexID;
+    float3 Position : POSITION;
 };
 
 struct VertexOutput
@@ -36,14 +36,9 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // Generate the diagnostic triangle from the system vertex index. This
-    // deliberately bypasses vertex-buffer attributes and camera transforms.
-    const float2 Positions[3] = {
-        float2(-0.8, -0.8),
-        float2( 0.8, -0.8),
-        float2( 0.0,  0.8)
-    };
-    output.Position = float4(Positions[input.VertexID], 0.0, 1.0);
+    // Read the position from the real vertex buffer, but keep fragment output
+    // constant so this pass isolates position attribute binding.
+    output.Position = float4(input.Position, 1.0);
     return output;
 }
 
