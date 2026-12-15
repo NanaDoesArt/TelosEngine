@@ -217,6 +217,7 @@ bool FShaderCompiler::CompileProgramToIntermediate(
 {
     if (VertexDesc.Stage != EShaderStage::Vertex
         || FragmentDesc.Stage != EShaderStage::Fragment
+        || VertexDesc.IntermediateTarget != FragmentDesc.IntermediateTarget
         || VertexDesc.IntermediateProfile != FragmentDesc.IntermediateProfile
         || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
         || VertexDesc.OutputPath == FragmentDesc.OutputPath)
