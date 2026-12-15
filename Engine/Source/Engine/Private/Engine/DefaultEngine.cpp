@@ -22,7 +22,10 @@ namespace
     };
 
     const char* DefaultTriangleShader = R"(
-uniform float4x4 u_viewProjection;
+cbuffer ViewProjectionBuffer
+{
+    float4x4 u_viewProjection;
+};
 
 struct VertexInput
 {
