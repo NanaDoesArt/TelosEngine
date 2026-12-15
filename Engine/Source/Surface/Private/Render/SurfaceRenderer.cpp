@@ -68,14 +68,6 @@ void FSurfaceRenderer::ShutdownWindow(SurfaceWindow& Window)
     Window.DestroyRenderObjects();
 }
 
-void FSurfaceRenderer::BeginFrame()
-{
-    if (IsInitialized())
-    {
-        Device->BeginFrame();
-    }
-}
-
 void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
 {
     FSurfaceRenderTarget* Target = Window.GetRenderTarget();
@@ -108,12 +100,4 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         ShaderPrograms
     };
     Renderer->Render(Context);
-}
-
-void FSurfaceRenderer::EndFrame()
-{
-    if (IsInitialized())
-    {
-        Device->EndFrame();
-    }
 }
