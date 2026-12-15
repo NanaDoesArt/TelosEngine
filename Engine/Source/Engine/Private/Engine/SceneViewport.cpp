@@ -78,8 +78,9 @@ void FSceneViewport::Render(FRenderContext& Context)
     }
 
     FRenderTargetResource* Resource = GetRenderTargetResource();
-    WCameraComponent* Camera = World->GetActiveCamera();
-    if (!Resource || !Pass.IsValid() || !Camera)
+    WCamera* Camera = World->GetActiveCamera();
+    WCameraComponent* CameraComponent = Camera ? nullptr : World->GetActiveCameraComponent();
+    if (!Resource || !Pass.IsValid() || (!Camera && !CameraComponent))
     {
         return;
     }
@@ -92,9 +93,9 @@ void FSceneViewport::Render(FRenderContext& Context)
         return;
     }
 
-    const float FieldOfView = Camera->GetFieldOfView();
-    const float NearClip = Camera->GetNearClipPlane();
-    const float FarClip = Camera->GetFarClipPlane();
+    const float FieldOfView = Camera ? Camera->GetFieldOfView() : CameraComponent->GetFieldOfView();
+    const float NearClip = Camera ? Camera->GetNearClipPlane() : CameraComponent->GetNearClipPlane();
+    const float FarClip = Camera ? Camera->GetFarClipPlane() : CameraComponent->GetFarClipPlane();
     if (!(FieldOfView > 0.0f && FieldOfView < 180.0f
         && NearClip > 0.0f && FarClip > NearClip))
     {
@@ -104,7 +105,7 @@ void FSceneViewport::Render(FRenderContext& Context)
     // Canonical engine coordinates are left-handed: +X forward, +Y right,
     // +Z up. WCameraComponent rotation uses Unreal-style pitch/yaw/roll in degrees.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
-    const FVector3f Euler = Camera->GetWorldRotation();
+    const FVector3f Euler = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
     const rtm::quatf Rotation = rtm::quat_normalize(
         rtm::quat_from_euler(
             Euler.X * DegreesToRadians,
@@ -117,7 +118,7 @@ void FSceneViewport::Render(FRenderContext& Context)
         rtm::quat_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f), Rotation)).GetSafeNormal();
     const FVector3f Up = FVector3f::FromRTM(
         rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f), Rotation)).GetSafeNormal();
-    const FVector3f Origin = Camera->GetWorldLocation();
+    const FVector3f Origin = Camera ? Camera->GetWorldLocation() : CameraComponent->GetWorldLocation();
 
     const auto Dot = [](const FVector3f& A, const FVector3f& B)
     {
