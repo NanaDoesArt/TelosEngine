@@ -1,9 +1,10 @@
 #pragma once
 #include "Engine.h"
-#include "DefaultEngine.generated.h"
 #include "RenderCore/GPUResources.h"
 
 #include <cstdint>
+
+#include "DefaultEngine.generated.h"
 
 class FScene;
 class IRHIDevice;
