@@ -83,6 +83,7 @@ namespace
             Varying.Location = Variable.Location;
             Varying.ScalarType = ToRHIScalarType(Variable.ScalarType);
             Varying.ComponentCount = Variable.ComponentCount;
+            Varying.bSystemValue = Variable.bSystemValue;
         }
     }
 
