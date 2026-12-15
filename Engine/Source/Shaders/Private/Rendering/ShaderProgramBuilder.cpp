@@ -36,7 +36,7 @@ namespace
     {
         for (const FShaderInterfaceVariable& Variable : Source.Inputs)
         {
-            FRHIShaderVarying& Varying = Destination.Inputs.AddDefaulted_GetRef();
+            FRHIShaderVarying& Varying = Destination.Inputs.Emplace();
             Varying.Name = Variable.Name;
             Varying.Semantic = Variable.Semantic;
             Varying.SemanticIndex = Variable.SemanticIndex;
@@ -46,7 +46,7 @@ namespace
         }
         for (const FShaderInterfaceVariable& Variable : Source.Outputs)
         {
-            FRHIShaderVarying& Varying = Destination.Outputs.AddDefaulted_GetRef();
+            FRHIShaderVarying& Varying = Destination.Outputs.Emplace();
             Varying.Name = Variable.Name;
             Varying.Semantic = Variable.Semantic;
             Varying.SemanticIndex = Variable.SemanticIndex;
