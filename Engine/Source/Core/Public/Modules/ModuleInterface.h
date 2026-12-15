@@ -143,14 +143,13 @@ public:
 // Module implementation contract
 //
 // Every runtime module is represented by an implementation of IModuleInterface.
-// For the ordinary case, the CMake module template generates a default
-// implementation and its IMPLEMENT_MODULE entry point, so module authors do not
-// need to write lifecycle boilerplate.
+// For ordinary modules, the CMake module template generates a default
+// implementation and entry point. A module with custom lifecycle behavior
+// provides its implementation in Private/<Module>.cpp and registers it with
+// IMPLEMENT_MODULE(F<Module>Module).
 //
-// A module that needs custom startup or shutdown behavior can define its own
-// IModuleInterface implementation and register it with IMPLEMENT_MODULE(...).
-// The macro supplies the same versioned C ABI entry point in either case; the
-// module manager owns loading and lifecycle orchestration.
+// The macro supplies the versioned C ABI entry point; the module manager owns
+// loading and lifecycle orchestration.
 // ==============================================================================
 class IModuleInterface
 {
