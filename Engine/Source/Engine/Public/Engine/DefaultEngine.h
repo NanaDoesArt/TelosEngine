@@ -1,9 +1,24 @@
 #pragma once
 #include "Engine.h"
 #include "DefaultEngine.generated.h"
+#include "RenderCore/GPUResources.h"
 
-class FDefaultSceneContent;
+#include <cstdint>
+
+class FScene;
+class IRHIDevice;
 class FSceneViewportManager;
+
+class FDefaultSceneContent
+{
+public:
+    bool Initialize(FScene& Scene, IRHIDevice& Device);
+    void Shutdown(FScene& Scene);
+
+private:
+    FVertexBuffer VertexBuffer;
+    uint64_t PrimitiveId = 0;
+};
 
 RCLASS(Config=Engine)
 class RDefaultEngine : public REngine
