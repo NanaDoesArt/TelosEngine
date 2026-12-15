@@ -349,9 +349,34 @@ public:
     FRHIShaderCompilerOptions GetShaderCompilerOptions() const override
     {
         FRHIShaderCompilerOptions Options;
-        Options.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
         Options.MatrixLayout = ERHIShaderMatrixLayout::ColumnMajor;
-        Options.Profile = "glsl_450";
+
+        // BGFX shaderc's raw path accepts GLSL only for its OpenGL profile.
+        // Its D3D, Vulkan and Metal profiles consume HLSL and translate it
+        // into the renderer's native shader representation.
+        switch (bgfx::getRendererType())
+        {
+        case bgfx::RendererType::OpenGL:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+            Options.Profile = "glsl_450";
+            break;
+        case bgfx::RendererType::Direct3D11:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
+            Options.Profile = "sm_5_0";
+            break;
+        case bgfx::RendererType::Direct3D12:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
+            Options.Profile = "sm_6_0";
+            break;
+        case bgfx::RendererType::Vulkan:
+        case bgfx::RendererType::Metal:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
+            Options.Profile = "sm_5_0";
+            break;
+        default:
+            Options.Profile.Empty();
+            break;
+        }
         return Options;
     }
 
