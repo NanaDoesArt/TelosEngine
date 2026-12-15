@@ -62,18 +62,15 @@ bool FShaderProgram::Create(
     Parameters = InParameters;
     for (const FShaderProgramParameter& Parameter : Parameters)
     {
-        if (Parameter.Name.IsEmpty())
+        if (Parameter.Name.IsEmpty() || !Parameter.bUsed)
             continue;
 
-        bool bNeedsBinding = false;
         FRHIUniformDesc UniformDesc;
         UniformDesc.Name = Parameter.Name.CStr();
-        UniformDesc.Count = 1;
+        UniformDesc.Count = Parameter.ArrayCount == 0 ? 1 : Parameter.ArrayCount;
 
         if (Parameter.Kind == ERHIShaderParameterKind::Uniform)
         {
-            bNeedsBinding = true;
-            UniformDesc.Count = Parameter.ArrayCount == 0 ? 1 : Parameter.ArrayCount;
             if (Parameter.ValueType == ERHIShaderParameterValueType::Matrix)
             {
                 if (Parameter.RowCount == 3 && Parameter.ColumnCount == 3)
@@ -81,35 +78,41 @@ bool FShaderProgram::Create(
                 else if (Parameter.RowCount == 4 && Parameter.ColumnCount == 4)
                     UniformDesc.Type = ERHIUniformType::Mat4;
                 else
-                    bNeedsBinding = false;
+                {
+                    Destroy();
+                    return false;
+                }
+            }
+            else if (Parameter.ValueType == ERHIShaderParameterValueType::Scalar
+                || Parameter.ValueType == ERHIShaderParameterValueType::Vector)
+            {
+                // BGFX represents scalar/vector values in a vec4 uniform slot.
+                // Upload packing is handled by the renderer-facing uniform API.
+                UniformDesc.Type = ERHIUniformType::Vec4;
             }
             else
             {
-                // BGFX/GL expose scalar and vector constants through a padded vec4
-                // uniform slot; FShaderProgram packs canonical data on upload.
-                UniformDesc.Type = ERHIUniformType::Vec4;
+                Destroy();
+                return false;
             }
         }
         else if (Parameter.Kind == ERHIShaderParameterKind::Texture)
         {
-            if (!Parameter.bUsed)
-                continue;
-            bNeedsBinding = true;
             UniformDesc.Type = ERHIUniformType::Sampler;
         }
         else
         {
+            // Buffer and storage resources need dedicated RHI binding objects;
+            // do not pretend that a uniform handle represents those resources.
             continue;
         }
-
-        if (!bNeedsBinding)
-            continue;
 
         FBinding& Binding = Bindings.Emplace();
         Binding.Name = Parameter.Name;
         if (!Binding.Uniform.Create(Device, UniformDesc))
         {
-            Bindings.RemoveAt(Bindings.Num() - 1);
+            Destroy();
+            return false;
         }
     }
 
