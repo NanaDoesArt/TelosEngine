@@ -113,11 +113,30 @@ namespace
         TUnderlying Parsed{};
         if (TConfigValueParser<TUnderlying>::Parse(Text, Parsed))
         {
-            OutAssignment = [Destination, Parsed]()
+            bool bKnownValue = Type.EnumValues.IsEmpty();
+            if constexpr (std::is_integral_v<TUnderlying>)
             {
-                std::memcpy(Destination, &Parsed, sizeof(TUnderlying));
-            };
-            return true;
+                using TUnsigned = std::make_unsigned_t<TUnderlying>;
+                const uint64_t ParsedBits =
+                    static_cast<uint64_t>(static_cast<TUnsigned>(Parsed));
+                for (const FEnumValueInfo& EnumValue : Type.EnumValues)
+                {
+                    if (EnumValue.ValueBits == ParsedBits)
+                    {
+                        bKnownValue = true;
+                        break;
+                    }
+                }
+            }
+
+            if (bKnownValue)
+            {
+                OutAssignment = [Destination, Parsed]()
+                {
+                    std::memcpy(Destination, &Parsed, sizeof(TUnderlying));
+                };
+                return true;
+            }
         }
 
         bInvalidValue = true;
