@@ -253,6 +253,8 @@ namespace
         std::string Line;
         while (std::getline(Lines, Line))
         {
+            const size_t First = Line.find_first_not_of(" \\t");
+
             // Keep Slang's GLSL version, but make the desktop profile explicit.
             // glslang (used by BGFX shaderc) rejects a bare #version 450 and asks
             // for an explicit core / compatibility profile.
