@@ -194,9 +194,6 @@ namespace
 
             if (!AreParametersCompatible(*Existing, Candidate))
             {
-                TELOS_LOG(LogCore, Error,
-                    "[Shaders] Shader parameter '{}' has incompatible declarations across stages.",
-                    Candidate.Name.CStr());
                 return false;
             }
 
