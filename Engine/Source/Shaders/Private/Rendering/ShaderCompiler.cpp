@@ -223,9 +223,10 @@ namespace
             Variable.ScalarType = GetScalarType(Type);
             Variable.ComponentCount = GetComponentCount(Type);
             Variable.bSystemValue = Semantic && Semantic->compare(0, 3, "SV_") == 0;
-            if (bHasVaryingBinding && !Variable.bSystemValue)
+            if (bHasVaryingBinding || Variable.bSystemValue)
             {
-                const bool bIsOutput = *BindingKind == "varyingOutput" || bOutput;
+                const bool bIsOutput = bOutput
+                    || (BindingKind && *BindingKind == "varyingOutput");
                 (bIsOutput ? Interface.Outputs : Interface.Inputs).Add(Variable);
             }
         }
