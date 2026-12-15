@@ -34,4 +34,5 @@ private:
         const struct FScenePrimitive& Primitive);
 
     TArray<FCachedProgram> CachedPrograms;
+    bool bLoggedInitialSceneState = false;
 };
