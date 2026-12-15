@@ -107,8 +107,9 @@ struct FRHIDeviceDesc
 // initialization. A false feature bit is meaningful only when bIsKnown is true.
 struct FRHIDeviceCapabilities
 {
-   bool bIsKnown = false;
-   bool bComputeShaders = false;
+    bool bIsKnown = false;
+    bool bComputeShaders = false;
+    uint32_t MaxComputeBindings = 0;
 };
 
 enum class ERHITextureUsage : uint8_t
