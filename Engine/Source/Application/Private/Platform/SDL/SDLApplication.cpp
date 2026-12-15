@@ -462,7 +462,10 @@ namespace
             return true;
         }
 
-        bool IsRelativeMouseMode() const override { return bRelativeMouseMode; }
+        bool IsRelativeMouseMode() const override
+        {
+            return Window && SDL_GetWindowRelativeMouseMode(Window);
+        }
 
         void SetTextInputActive(bool bActive) override
         {
@@ -552,7 +555,6 @@ namespace
         bool bVisible = false;
         bool bShouldClose = false;
         bool bTextInputActive = false;
-        bool bRelativeMouseMode = false;
     };
 
     class FSDLApplication final : public FPlatformApplication
