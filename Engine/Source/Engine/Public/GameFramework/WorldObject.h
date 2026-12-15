@@ -18,11 +18,3 @@ public:
 
 };
 
-RCLASS()
-class Engine_API WComponent : public WObject
-{
-    GENERATED()
-
-public:
-    WObject* GetOwner() const { return GetTypedOuter<WObject>(); }
-};
