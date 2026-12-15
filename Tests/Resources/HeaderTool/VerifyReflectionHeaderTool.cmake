@@ -684,8 +684,10 @@ foreach(EXPECTED "FActiveStructAlias" "FRedefinedStructAlias")
     endif()
 endforeach()
 foreach(EXPECTED_KIND
-        "RREFLECT_TYPE(FActiveStructAlias, \"HeaderTool_ActiveAliasTests\")"
-        "RREFLECT_TYPE(FRedefinedStructAlias, \"HeaderTool_ActiveAliasTests\")")
+        "RegisterReflectedTypeWithMetadata<FActiveStructAlias>"
+        "ETypeKind::Struct, \"FActiveStructAlias\""
+        "RegisterReflectedTypeWithMetadata<FRedefinedStructAlias>"
+        "ETypeKind::Struct, \"FRedefinedStructAlias\"")
     string(FIND "${ACTIVE_ALIAS_GENERATED}" "${EXPECTED_KIND}" ACTIVE_ALIAS_KIND_POSITION)
     if(ACTIVE_ALIAS_KIND_POSITION EQUAL -1)
         message(FATAL_ERROR
