@@ -250,6 +250,19 @@ enum class ERHIAccess : uint8_t
     ReadWrite
 };
 
+// Storage buffers are byte-addressable resources exposed to compute shaders.
+// Access describes the shader-side permissions requested at allocation time.
+struct FRHIStorageBufferDesc : FRHIBufferDesc
+{
+    ERHIAccess Access = ERHIAccess::ReadWrite;
+
+    bool IsValid() const
+    {
+        return Usage == ERHIBufferUsage::Storage && Size >= sizeof(uint32_t)
+            && (Size % sizeof(uint32_t)) == 0;
+    }
+};
+
 enum class ERHICullMode : uint8_t
 {
     None,

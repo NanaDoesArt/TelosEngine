@@ -75,6 +75,17 @@ protected:
     IRHIIndexBuffer() = default;
 };
 
+class RHI_API IRHIStorageBuffer
+{
+public:
+    virtual ~IRHIStorageBuffer() = default;
+    virtual const FRHIStorageBufferDesc& GetDesc() const = 0;
+    virtual bool IsValid() const = 0;
+    virtual bool Update(uint32_t Offset, const void* Data, uint32_t Size) = 0;
+protected:
+    IRHIStorageBuffer() = default;
+};
+
 class RHI_API IRHIShaderProgram
 {
 public:
@@ -144,6 +155,7 @@ public:
     virtual TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) = 0;
     virtual TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) = 0;
     virtual TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) = 0;
+    virtual TUniquePtr<IRHIStorageBuffer> CreateStorageBuffer(const FRHIStorageBufferDesc& Desc, const void* InitialData) = 0;
     // Compiles an intermediate shader representation using the active backend's
     // toolchain and target. The returned bytes are opaque to RHI clients.
     virtual bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) = 0;

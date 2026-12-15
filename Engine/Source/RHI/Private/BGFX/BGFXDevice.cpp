@@ -264,6 +264,38 @@ private:
     bgfx::IndexBufferHandle Handle = BGFX_INVALID_HANDLE;
 };
 
+class FBGFXStorageBuffer final : public IRHIStorageBuffer
+{
+public:
+    FBGFXStorageBuffer(const FRHIStorageBufferDesc& InDesc, bgfx::DynamicVertexBufferHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXStorageBuffer() override
+    {
+        if (bgfx::isValid(Handle))
+            bgfx::destroy(Handle);
+    }
+    const FRHIStorageBufferDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::DynamicVertexBufferHandle GetHandle() const { return Handle; }
+
+    bool Update(uint32_t Offset, const void* Data, uint32_t Size) override
+    {
+        // BGFX forbids CPU updates for buffers carrying COMPUTE_WRITE. A read-only
+        // compute buffer can still be populated/refreshed by the CPU.
+        if (!IsValid() || Desc.Access != ERHIAccess::Read || !Data || Size == 0
+            || (Offset % sizeof(uint32_t)) != 0 || (Size % sizeof(uint32_t)) != 0
+            || static_cast<uint64_t>(Offset) + Size > Desc.Size)
+            return false;
+
+        bgfx::update(Handle, Offset / sizeof(uint32_t), bgfx::copy(Data, Size));
+        return true;
+    }
+
+private:
+    FRHIStorageBufferDesc Desc;
+    bgfx::DynamicVertexBufferHandle Handle = BGFX_INVALID_HANDLE;
+};
+
 class FBGFXShaderProgram final : public IRHIShaderProgram
 {
 public:
@@ -396,6 +428,7 @@ public:
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
     TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
     TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
+    TUniquePtr<IRHIStorageBuffer> CreateStorageBuffer(const FRHIStorageBufferDesc& Desc, const void* InitialData) override;
     bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) override;
     TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
     TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
@@ -1158,6 +1191,50 @@ TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
         return TUniquePtr<IRHIIndexBuffer>();
 
     return TUniquePtr<IRHIIndexBuffer>(new FBGFXIndexBuffer(InDesc, Handle));
+}
+
+TUniquePtr<IRHIStorageBuffer> FBGFXDevice::CreateStorageBuffer(
+    const FRHIStorageBufferDesc& InDesc,
+    const void* InitialData)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIStorageBuffer>();
+
+    // This BGFX revision exposes compute buffers through vertex/index buffer
+    // handles. A four-byte scalar vertex layout gives the RHI a byte-addressable
+    // backing allocation without leaking BGFX types into public interfaces.
+    bgfx::VertexLayout Layout;
+    Layout.begin();
+    Layout.add(bgfx::Attrib::Position, 1, bgfx::AttribType::Float);
+    Layout.end();
+
+    uint16_t Flags = 0;
+    switch (InDesc.Access)
+    {
+    case ERHIAccess::Read:
+        Flags = BGFX_BUFFER_COMPUTE_READ;
+        break;
+    case ERHIAccess::Write:
+        Flags = BGFX_BUFFER_COMPUTE_WRITE;
+        break;
+    case ERHIAccess::ReadWrite:
+        Flags = BGFX_BUFFER_COMPUTE_READ_WRITE;
+        break;
+    default:
+        return TUniquePtr<IRHIStorageBuffer>();
+    }
+
+    const uint32_t ElementCount = InDesc.Size / sizeof(uint32_t);
+    const bgfx::DynamicVertexBufferHandle Handle = InitialData
+        ? bgfx::createDynamicVertexBuffer(bgfx::copy(InitialData, InDesc.Size), Layout, Flags)
+        : bgfx::createDynamicVertexBuffer(ElementCount, Layout, Flags);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIStorageBuffer>();
+
+    if (InDesc.DebugName && InDesc.DebugName[0] != '\0')
+        bgfx::setName(Handle, InDesc.DebugName);
+
+    return TUniquePtr<IRHIStorageBuffer>(new FBGFXStorageBuffer(InDesc, Handle));
 }
 
 bool FBGFXDevice::CompileShader(
