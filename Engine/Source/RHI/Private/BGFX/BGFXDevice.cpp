@@ -350,6 +350,7 @@ public:
     {
         FRHIShaderCompilerOptions Options;
         Options.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+        Options.MatrixLayout = ERHIShaderMatrixLayout::ColumnMajor;
         Options.Profile = "glsl_450";
         return Options;
     }
