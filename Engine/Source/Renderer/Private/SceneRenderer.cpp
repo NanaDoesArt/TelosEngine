@@ -111,6 +111,39 @@ void FSceneRenderer::RenderViewFamily(
         VisiblePrimitives.Empty();
         ViewFamily.Scene->GatherVisiblePrimitives(View.VisibilityMask, VisiblePrimitives);
 
+        if (!bLoggedInitialSceneState)
+        {
+            TELOS_LOG(LogCore, Info,
+                "[Renderer] First scene view: primitives={}, visible={}, rect=({}, {}, {}x{}), target={}x{}.",
+                ViewFamily.Scene->GetPrimitiveCount(),
+                VisiblePrimitives.Num(),
+                View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height,
+                Context.Target.GetWidth(), Context.Target.GetHeight());
+
+            for (const FScenePrimitive* Primitive : VisiblePrimitives)
+            {
+                if (!Primitive)
+                    continue;
+
+                const FRHIVertexBufferDesc* VertexDesc =
+                    Primitive->VertexBuffer ? &Primitive->VertexBuffer->GetDesc() : nullptr;
+                TELOS_LOG(LogCore, Info,
+                    "[Renderer] Primitive {}: renderable={}, vertexBuffer={}, size={}, stride={}, vertices={}, indices={}, viewProjectionUniform='{}'.",
+                    Primitive->Id,
+                    Primitive->IsRenderable(),
+                    Primitive->VertexBuffer && Primitive->VertexBuffer->IsValid(),
+                    VertexDesc ? VertexDesc->Size : 0,
+                    VertexDesc ? VertexDesc->Layout.Stride : 0,
+                    Primitive->VertexCount,
+                    Primitive->IndexCount,
+                    Primitive->ViewProjectionUniform
+                        ? Primitive->ViewProjectionUniform->GetDesc().Name.CStr()
+                        : "<none>");
+            }
+
+            bLoggedInitialSceneState = true;
+        }
+
         // Build programs before opening the pass. The first-use compiler may invoke
         // external tools and must not hold an active backend pass while doing so.
         for (const FScenePrimitive* Primitive : VisiblePrimitives)
@@ -137,6 +170,9 @@ void FSceneRenderer::RenderViewFamily(
             FShaderProgram* Program = FindOrCreateProgram(Context, *Primitive);
             if (!Program || !Program->IsValid())
             {
+                TELOS_LOG(LogCore, Warning,
+                    "[Renderer] Primitive {} has no valid shader program; draw skipped.",
+                    Primitive->Id);
                 continue;
             }
 
