@@ -313,9 +313,40 @@ public:
     explicit FBGFXComputeShaderProgram(bgfx::ProgramHandle InHandle) : Handle(InHandle) {}
     ~FBGFXComputeShaderProgram() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
     bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::ProgramHandle GetHandle() const { return Handle; }
 private:
     bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
 };
+
+class FBGFXComputePass final : public IRHIComputePass
+{
+public:
+    FBGFXComputePass(FBGFXDevice& InOwner, bgfx::ViewId InViewId, const char* DebugName);
+    ~FBGFXComputePass() override;
+
+    bool Begin() override;
+    bool BindProgram(IRHIComputeShaderProgram& Program) override;
+    bool BindStorageBuffer(uint8_t Binding, IRHIStorageBuffer& Buffer, ERHIAccess Access) override;
+    bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ) override;
+    void End() override;
+
+    bgfx::ViewId GetViewId() const { return ViewId; }
+
+private:
+    struct FStorageBinding
+    {
+        uint8_t Stage = 0;
+        bgfx::DynamicVertexBufferHandle Handle = BGFX_INVALID_HANDLE;
+        ERHIAccess Access = ERHIAccess::Read;
+    };
+
+    FBGFXDevice& Owner;
+    bgfx::ViewId ViewId = bgfx::kInvalidHandle;
+    bgfx::ProgramHandle BoundProgram = BGFX_INVALID_HANDLE;
+    TArray<FStorageBinding> StorageBindings;
+    bool bActive = false;
+};
+
 
 class FBGFXDevice;
 
@@ -458,6 +489,7 @@ public:
     bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) override;
     TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
     TUniquePtr<IRHIComputeShaderProgram> CreateComputeShaderProgram(const FRHIComputeShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIComputePass> CreateComputePass(const char* DebugName) override;
     TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
@@ -467,6 +499,7 @@ public:
 
     void ReleaseRenderTarget(FBGFXRenderTarget& Target);
     void ReleasePass(FBGFXPass& Pass);
+    void ReleaseComputePass(FBGFXComputePass& Pass);
 
     bgfx::ViewId AllocateViewId();
     void ReleaseViewId(bgfx::ViewId ViewId);
@@ -1335,6 +1368,130 @@ TUniquePtr<IRHIComputeShaderProgram> FBGFXDevice::CreateComputeShaderProgram(
     return TUniquePtr<IRHIComputeShaderProgram>(new FBGFXComputeShaderProgram(Program));
 }
 
+FBGFXComputePass::FBGFXComputePass(
+    FBGFXDevice& InOwner,
+    bgfx::ViewId InViewId,
+    const char* DebugName)
+    : Owner(InOwner)
+    , ViewId(InViewId)
+{
+    if (DebugName && DebugName[0] != '\0')
+        bgfx::setViewName(ViewId, DebugName);
+}
+
+FBGFXComputePass::~FBGFXComputePass()
+{
+    Owner.ReleaseComputePass(*this);
+}
+
+bool FBGFXComputePass::Begin()
+{
+    if (!Owner.IsInitialized() || !Owner.GetCapabilities().bComputeShaders)
+        return false;
+
+    BoundProgram = BGFX_INVALID_HANDLE;
+    StorageBindings.Empty();
+    bActive = true;
+    return true;
+}
+
+bool FBGFXComputePass::BindProgram(IRHIComputeShaderProgram& Program)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXProgram = static_cast<FBGFXComputeShaderProgram*>(&Program);
+    if (!BGFXProgram || !BGFXProgram->IsValid())
+    {
+        BoundProgram = BGFX_INVALID_HANDLE;
+        return false;
+    }
+
+    // Program handles are intentionally exposed only to this backend pass.
+    // The wrapper owns the handle and remains the caller's lifetime responsibility.
+    // FBGFXComputeShaderProgram provides the private handle accessor below.
+    BoundProgram = BGFXProgram->GetHandle();
+    return true;
+}
+
+bool FBGFXComputePass::BindStorageBuffer(
+    uint8_t Binding,
+    IRHIStorageBuffer& Buffer,
+    ERHIAccess Access)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXBuffer = static_cast<FBGFXStorageBuffer*>(&Buffer);
+    if (!BGFXBuffer || !BGFXBuffer->IsValid())
+        return false;
+
+    const ERHIAccess AllocatedAccess = BGFXBuffer->GetDesc().Access;
+    const bool bAccessAllowed = AllocatedAccess == ERHIAccess::ReadWrite
+        || AllocatedAccess == Access
+        || (AllocatedAccess == ERHIAccess::ReadWrite && Access == ERHIAccess::ReadWrite);
+    if (!bAccessAllowed)
+        return false;
+
+    const bgfx::Caps* Capabilities = bgfx::getCaps();
+    if (!Capabilities || Binding >= Capabilities->limits.maxComputeBindings)
+        return false;
+
+    for (uint32_t Index = 0; Index < StorageBindings.Num(); ++Index)
+    {
+        if (StorageBindings[Index].Stage == Binding)
+        {
+            StorageBindings[Index].Handle = BGFXBuffer->GetHandle();
+            StorageBindings[Index].Access = Access;
+            return true;
+        }
+    }
+
+    FStorageBinding NewBinding;
+    NewBinding.Stage = Binding;
+    NewBinding.Handle = BGFXBuffer->GetHandle();
+    NewBinding.Access = Access;
+    StorageBindings.Add(NewBinding);
+    return true;
+}
+
+bool FBGFXComputePass::Dispatch(
+    uint32_t GroupCountX,
+    uint32_t GroupCountY,
+    uint32_t GroupCountZ)
+{
+    if (!bActive || !bgfx::isValid(BoundProgram)
+        || GroupCountX == 0 || GroupCountY == 0 || GroupCountZ == 0)
+        return false;
+
+    for (uint32_t Index = 0; Index < StorageBindings.Num(); ++Index)
+    {
+        const FStorageBinding& Binding = StorageBindings[Index];
+        if (!bgfx::isValid(Binding.Handle))
+            return false;
+
+        bgfx::Access::Enum BGFXAccess = bgfx::Access::Read;
+        switch (Binding.Access)
+        {
+        case ERHIAccess::Read: BGFXAccess = bgfx::Access::Read; break;
+        case ERHIAccess::Write: BGFXAccess = bgfx::Access::Write; break;
+        case ERHIAccess::ReadWrite: BGFXAccess = bgfx::Access::ReadWrite; break;
+        default: return false;
+        }
+        bgfx::setBuffer(Binding.Stage, Binding.Handle, BGFXAccess);
+    }
+
+    bgfx::dispatch(ViewId, BoundProgram, GroupCountX, GroupCountY, GroupCountZ);
+    return true;
+}
+
+void FBGFXComputePass::End()
+{
+    bActive = false;
+    BoundProgram = BGFX_INVALID_HANDLE;
+    StorageBindings.Empty();
+}
+
 TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc)
 {
     if (!bInitialized || !InDesc.IsValid())
@@ -1372,6 +1529,21 @@ TUniquePtr<IRHIPass> FBGFXDevice::CreatePass(const char* DebugName)
     }
 
     return TUniquePtr<IRHIPass>(new FBGFXPass(*this, ViewId, DebugName));
+}
+
+TUniquePtr<IRHIComputePass> FBGFXDevice::CreateComputePass(const char* DebugName)
+{
+    if (!bInitialized || !GetCapabilities().bComputeShaders)
+        return TUniquePtr<IRHIComputePass>();
+
+    const bgfx::ViewId ViewId = AllocateViewId();
+    if (ViewId == bgfx::kInvalidHandle)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] No compute-pass view ids remain.");
+        return TUniquePtr<IRHIComputePass>();
+    }
+
+    return TUniquePtr<IRHIComputePass>(new FBGFXComputePass(*this, ViewId, DebugName));
 }
 
 void FBGFXDevice::BeginFrame()
@@ -1432,6 +1604,11 @@ void FBGFXDevice::ReleaseRenderTarget(FBGFXRenderTarget& Target)
 }
 
 void FBGFXDevice::ReleasePass(FBGFXPass& Pass)
+{
+    ReleaseViewId(Pass.GetViewId());
+}
+
+void FBGFXDevice::ReleaseComputePass(FBGFXComputePass& Pass)
 {
     ReleaseViewId(Pass.GetViewId());
 }
