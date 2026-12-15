@@ -359,6 +359,36 @@ namespace
         return Out.good();
     }
 
+    bool FlattenSlangParameterGroupBuffers(std::string& ShaderText)
+    {
+        // Slang lowers parameter-group globals into a wrapper struct nested
+        // inside a cbuffer. BGFX's glslang HLSL frontend rejects references to
+        // members of that implicit global parameter group. Flatten only the
+        // single-struct cbuffer form Slang emits, retaining its register binding.
+        static const std::regex ParameterGroupPattern(
+            R"(struct\s+(SLANG_ParameterGroup_[A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)\}\s*;\s*(?:\s*#line[^\r\n]*\s*)*cbuffer\s+([A-Za-z_][A-Za-z0-9_]*)\s*(:\s*register\s*\(\s*[bBtTsuU]\s*[0-9]+\s*\))\s*\{\s*\1\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*\})");
+        std::smatch Match;
+        while (std::regex_search(ShaderText, Match, ParameterGroupPattern))
+        {
+            const std::string Members = Match.str(2);
+            const std::string BufferName = Match.str(3);
+            const std::string Register = Match.str(4);
+            const std::string InstanceName = Match.str(5);
+
+            const std::string Replacement = "cbuffer " + BufferName + Register
+                + "\n{\n" + Members + "\n};";
+            ShaderText.replace(
+                static_cast<size_t>(Match.position(0)),
+                static_cast<size_t>(Match.length(0)),
+                Replacement);
+
+            const std::regex MemberAccess(
+                "\\b" + InstanceName + R"(\s*\.\s*)([A-Za-z_][A-Za-z0-9_]*)");
+            ShaderText = std::regex_replace(ShaderText, MemberAccess, "$1");
+        }
+        return true;
+    }
+
     bool NormalizeHLSL(
         const std::filesystem::path& Source,
         const std::filesystem::path& Output,
@@ -380,6 +410,7 @@ namespace
         const std::regex EntryPointPattern(
             "\\b" + EntryPoint + "\\b");
         std::string ShaderText = std::regex_replace(Contents.str(), EntryPointPattern, "main");
+        if (!FlattenSlangParameterGroupBuffers(ShaderText)) return false;
 
         std::ostringstream VaryingText;
         std::set<std::string> Inputs;
