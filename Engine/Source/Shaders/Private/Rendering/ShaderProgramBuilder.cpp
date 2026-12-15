@@ -137,6 +137,10 @@ bool FShaderProgramBuilder::CompileAndCreate(
     EffectiveDesc.FragmentShader.IntermediateTarget = SlangTarget;
     EffectiveDesc.VertexShader.IntermediateProfile = CompilerOptions.Profile;
     EffectiveDesc.FragmentShader.IntermediateProfile = CompilerOptions.Profile;
+    const bool bColumnMajorMatrices =
+        CompilerOptions.MatrixLayout == ERHIShaderMatrixLayout::ColumnMajor;
+    EffectiveDesc.VertexShader.bColumnMajorMatrices = bColumnMajorMatrices;
+    EffectiveDesc.FragmentShader.bColumnMajorMatrices = bColumnMajorMatrices;
 
     FShaderStageInterface VertexInterface;
     FShaderStageInterface FragmentInterface;
