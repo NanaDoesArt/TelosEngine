@@ -458,7 +458,6 @@ namespace
                 TELOS_LOG(LogCore, Warning, "[SDL] Failed to {} relative mouse mode: {}", bEnabled ? "enable" : "disable", SDL_GetError());
                 return false;
             }
-            bRelativeMouseMode = bEnabled;
             return true;
         }
 
