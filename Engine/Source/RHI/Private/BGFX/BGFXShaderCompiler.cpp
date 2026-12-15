@@ -425,16 +425,22 @@ namespace
             // BGFX's SPIR-V frontend only accepts application uniforms in
             // its stage-specific block named "UniformBlock". Any other HLSL
             // cbuffer is reflected as an unsupported implicit $Global uniform.
-            const size_t CBufferKeywordEnd = Header.find("cbuffer ") + std::strlen("cbuffer ");
-            const size_t CBufferNameEnd = Header.find_first_of(" \\t\\r\\n:", CBufferKeywordEnd);
-            if (CBufferKeywordEnd == std::string::npos || CBufferNameEnd == std::string::npos)
+            const size_t CBufferKeywordStart = Header.find("cbuffer ");
+            if (CBufferKeywordStart == std::string::npos)
+            {
+                SearchPosition = CBufferClose + 1;
+                continue;
+            }
+            const size_t CBufferKeywordEnd = CBufferKeywordStart + std::strlen("cbuffer ");
+            const size_t CBufferNameEnd = Header.find_first_of(" \t\r\n:", CBufferKeywordEnd);
+            if (CBufferNameEnd == std::string::npos)
             {
                 SearchPosition = CBufferClose + 1;
                 continue;
             }
             const std::string Flattened = Header.substr(0, CBufferKeywordEnd)
                 + "UniformBlock" + Header.substr(CBufferNameEnd)
-                + "{\\n" + Members + "\\n}";
+                + "{\n" + Members + "\n}";
             ShaderText.replace(CBufferStart, CBufferClose + 1 - CBufferStart, Flattened);
             ShaderText.erase(SearchPosition, StructClose + 2 - SearchPosition);
 
