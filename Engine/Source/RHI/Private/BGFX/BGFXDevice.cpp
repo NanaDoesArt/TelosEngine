@@ -765,7 +765,7 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
             TELOS_LOG(LogCore, Warning,
                 "[RHI/BGFX] Uniform update rejected: valid={}, data={}, count={}, capacity={}, name='{}'.",
                 BGFXUniform->IsValid(), Data != nullptr, Count, BGFXUniform->GetDesc().Count,
-                BGFXUniform->GetDesc().Name.CStr());
+                BGFXUniform->GetDesc().Name);
             bLoggedUniformBinding = true;
         }
         return;
@@ -775,7 +775,7 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
     {
         TELOS_LOG(LogCore, Info,
             "[RHI/BGFX] First uniform update: name='{}', type={}, count={}.",
-            BGFXUniform->GetDesc().Name.CStr(),
+            BGFXUniform->GetDesc().Name,
             static_cast<uint32_t>(BGFXUniform->GetDesc().Type),
             Count);
         bLoggedUniformBinding = true;
