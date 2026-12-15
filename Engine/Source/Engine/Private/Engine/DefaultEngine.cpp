@@ -24,7 +24,7 @@ namespace
     const char* DefaultTriangleShader = R"(
 struct FViewProjectionParameters
 {
-    float4x4 ViewProjection;
+    float4x4 u_viewProjection;
 };
 
 ConstantBuffer<FViewProjectionParameters> ViewProjectionBuffer;
@@ -45,7 +45,7 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    output.Position = mul(float4(input.Position, 1.0), ViewProjectionBuffer.ViewProjection);
+    output.Position = mul(float4(input.Position, 1.0), ViewProjectionBuffer.u_viewProjection);
     output.Color = input.Color;
     return output;
 }
@@ -99,7 +99,7 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     Primitive.ShaderSource.DebugName = "DefaultSceneTriangle";
 
     FRHIUniformDesc ViewProjectionDesc;
-    ViewProjectionDesc.Name = "u_viewProjection";
+    ViewProjectionDesc.Name = "u_viewProjection_0";
     ViewProjectionDesc.Type = ERHIUniformType::Mat4;
     ViewProjectionDesc.Count = 1;
     if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
