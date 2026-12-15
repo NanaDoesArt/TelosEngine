@@ -7,6 +7,7 @@
 #include "Templates/SmartPointer.h"
 
 class FRenderPass;
+class FTexture;
 
 // Renderer-facing reflected shader parameter metadata. This mirrors the
 // backend-neutral reflection data in RHI while keeping backend handles hidden.
