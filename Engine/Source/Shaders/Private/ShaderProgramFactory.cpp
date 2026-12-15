@@ -1,6 +1,6 @@
-#include "RenderCore/ShaderProgramFactory.h"
+#include "Shaders.h"
 
-#include "Modules/ModuleManager.h"
+#include "RenderCore/ShaderProgramFactory.h"
 #include "Rendering/ShaderProgramBuilder.h"
 
 #include <atomic>
@@ -134,11 +134,9 @@ namespace
     };
 
     FSlangShaderProgramFactory GShaderProgramFactory;
-
-    IShaderProgramFactory& GetShaderProgramFactory()
-    {
-        return GShaderProgramFactory;
-    }
-
 }
 
+IShaderProgramFactory& GetShaderProgramFactory()
+{
+    return GShaderProgramFactory;
+}

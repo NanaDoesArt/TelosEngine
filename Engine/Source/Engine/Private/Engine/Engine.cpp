@@ -5,6 +5,7 @@
 #include "Application/ApplicationEvent.h"
 #include "Core.h"
 #include "RHI/RHIDevice.h"
+#include "Shaders.h"
 
 // Default active gameplay world, mirroring Unreal's GWorld convention.
 Engine_API RWorld* GWorld = nullptr;
@@ -45,7 +46,11 @@ void REngine::Init()
         TELOS_LOG(LogCore, Error, "[Engine] No RHI backend is available.");
     }
 
-    FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get());
+    // Shaders is a required Engine dependency. Resolve its public provider API here
+    // and inject that service into Surface; Surface never performs module discovery.
+    FSurfaceApplication::Get().Initialize(
+        GEngineRenderDevice.Get(),
+        &GetShaderProgramFactory());
 
     World = NewObject<RWorld>(this);
     if (!World)
@@ -66,10 +71,9 @@ void REngine::Start()
 
 void REngine::Shutdown()
 {
-    // Surface destroys every window target and pass while the device is still alive.
+    // Surface releases every window target while both engine-owned services are alive.
     FSurfaceApplication::Destroy();
 
-    // Clear the global before destruction so teardown callbacks cannot observe a dying world.
     if (GWorld == World)
     {
         GWorld = nullptr;
@@ -94,8 +98,6 @@ void REngine::Tick(const FFrameTime& FrameTime)
     FSurfaceApplication& Application = FSurfaceApplication::Get();
     Application.Tick(static_cast<float>(FrameTime.DeltaSeconds));
 
-    // Surface owns the pending queue. Drain it every frame and forward each event
-    // through the engine extension point so an unhandled event cannot accumulate.
     TArray<FApplicationEvent> Events;
     Application.DrainEvents(Events);
     for (const FApplicationEvent& Event : Events)
