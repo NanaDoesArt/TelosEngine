@@ -45,31 +45,51 @@ bool FShaderProgramBuilder::CompileAndCreate(
 {
     if (!Desc.VertexShader.IsValid()
         || !Desc.FragmentShader.IsValid()
-        || Desc.VertexShader.Stage != EShaderStage::Vertex
-        || Desc.FragmentShader.Stage != EShaderStage::Fragment
-        || Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath)
+        || EffectiveDesc.VertexShader.Stage != EShaderStage::Vertex
+        || EffectiveDesc.FragmentShader.Stage != EShaderStage::Fragment
+        || EffectiveDesc.VertexShader.OutputPath == EffectiveDesc.FragmentShader.OutputPath)
     {
         return false;
     }
 
-    FIntermediateShaderCleanup Cleanup{Desc.VertexShader, Desc.FragmentShader};
+    const FRHIShaderCompilerOptions CompilerOptions = Device.GetShaderCompilerOptions();
+    if (!CompilerOptions.IsValid())
+    {
+        return false;
+    }
+
+    const char* SlangTarget = nullptr;
+    switch (CompilerOptions.SourceLanguage)
+    {
+    case ERHIShaderSourceLanguage::GLSL: SlangTarget = "glsl"; break;
+    case ERHIShaderSourceLanguage::SPIRV: SlangTarget = "spirv"; break;
+    default: return false;
+    }
+
+    FShaderProgramCompileDesc EffectiveDesc = Desc;
+    EffectiveDesc.VertexShader.IntermediateTarget = SlangTarget;
+    EffectiveDesc.FragmentShader.IntermediateTarget = SlangTarget;
+    EffectiveDesc.VertexShader.IntermediateProfile = CompilerOptions.Profile;
+    EffectiveDesc.FragmentShader.IntermediateProfile = CompilerOptions.Profile;
+
+    FIntermediateShaderCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
     if (!FShaderCompiler::CompileProgramToIntermediate(
-        Desc.VertexShader, Desc.FragmentShader))
+        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader))
     {
         return false;
     }
 
     FRHIShaderCompileDesc VertexCompileDesc;
     VertexCompileDesc.SourcePath = Desc.VertexShader.OutputPath;
-    VertexCompileDesc.WorkingDirectory = Desc.VertexShader.WorkingDirectory;
+    VertexCompileDesc.WorkingDirectory = EffectiveDesc.VertexShader.WorkingDirectory;
     VertexCompileDesc.Stage = ToRHIStage(Desc.VertexShader.Stage);
-    VertexCompileDesc.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    VertexCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
 
     FRHIShaderCompileDesc FragmentCompileDesc;
     FragmentCompileDesc.SourcePath = Desc.FragmentShader.OutputPath;
-    FragmentCompileDesc.WorkingDirectory = Desc.FragmentShader.WorkingDirectory;
+    FragmentCompileDesc.WorkingDirectory = EffectiveDesc.FragmentShader.WorkingDirectory;
     FragmentCompileDesc.Stage = ToRHIStage(Desc.FragmentShader.Stage);
-    FragmentCompileDesc.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    FragmentCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
 
     TArray<uint8_t> VertexBinary;
     TArray<uint8_t> FragmentBinary;
@@ -94,7 +114,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     RHIDesc.VertexShaderSize = static_cast<uint32_t>(VertexBinary.Num());
     RHIDesc.FragmentShaderData = FragmentBinary.GetData();
     RHIDesc.FragmentShaderSize = static_cast<uint32_t>(FragmentBinary.Num());
-    RHIDesc.DebugName = Desc.DebugName.IsEmpty() ? nullptr : Desc.DebugName.CStr();
+    RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
     if (!CreatedProgram.Create(Device, RHIDesc))

@@ -27,6 +27,7 @@ struct FShaderCompileDesc
     FString WorkingDirectory;
 
     // Slang emits a portable intermediate source representation for the RHI.
+    FString IntermediateTarget = "glsl";
     FString IntermediateProfile = "glsl_450";
 
     TArray<FString> IncludeDirectories;

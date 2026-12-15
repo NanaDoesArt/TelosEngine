@@ -119,6 +119,7 @@ bool FShaderCompileDesc::IsValid() const
         && !SourcePath.IsEmpty()
         && !EntryPoint.IsEmpty()
         && !OutputPath.IsEmpty()
+        && !IntermediateTarget.IsEmpty()
         && !IntermediateProfile.IsEmpty()
         && std::filesystem::path(SourcePath.CStr()).extension() == ".slang";
 }
@@ -169,7 +170,7 @@ bool FShaderCompiler::CompileToIntermediate(const FShaderCompileDesc& Desc)
     TArray<FString> Arguments;
     Arguments.Add(FString(SourcePath.string().c_str()));
     Arguments.Add("-target");
-    Arguments.Add("glsl");
+    Arguments.Add(Desc.IntermediateTarget);
     Arguments.Add("-profile");
     Arguments.Add(Desc.IntermediateProfile);
     Arguments.Add("-entry");

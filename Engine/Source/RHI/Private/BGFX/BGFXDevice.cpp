@@ -346,6 +346,13 @@ public:
     void Shutdown() override;
     bool IsInitialized() const override { return bInitialized; }
     const char* GetBackendName() const override { return "BGFX"; }
+    FRHIShaderCompilerOptions GetShaderCompilerOptions() const override
+    {
+        FRHIShaderCompilerOptions Options;
+        Options.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+        Options.Profile = "glsl_450";
+        return Options;
+    }
 
     TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) override;
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;

@@ -138,6 +138,7 @@ public:
     virtual void Shutdown() = 0;
     virtual bool IsInitialized() const = 0;
     virtual const char* GetBackendName() const = 0;
+    virtual FRHIShaderCompilerOptions GetShaderCompilerOptions() const = 0;
 
     virtual TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) = 0;
     virtual TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) = 0;

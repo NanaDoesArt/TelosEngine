@@ -284,7 +284,22 @@ enum class ERHIShaderStage : uint8_t
 
 enum class ERHIShaderSourceLanguage : uint8_t
 {
-    GLSL
+    GLSL,
+    SPIRV
+};
+
+// The active RHI backend selects a generic shader representation that its
+// compilation pipeline accepts. The shader-language module translates this
+// request into the corresponding Slang target; no backend types are exposed.
+struct FRHIShaderCompilerOptions
+{
+    ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    FString Profile = "glsl_450";
+
+    bool IsValid() const
+    {
+        return !Profile.IsEmpty();
+    }
 };
 
 struct FRHIShaderCompileDesc
