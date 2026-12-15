@@ -1,0 +1,20 @@
+#include "GameFramework/Camera.h"
+#include "GameFramework/WorldObject.h"
+
+FVector3f WCameraComponent::GetWorldLocation() const
+{
+    const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
+    if (!Unit)
+        return RelativeLocation;
+
+    return Unit->GetWorldLocation() + RelativeLocation;
+}
+
+FVector3f WCameraComponent::GetWorldRotation() const
+{
+    const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
+    if (!Unit)
+        return RelativeRotation;
+
+    return Unit->GetWorldRotation() + RelativeRotation;
+}
