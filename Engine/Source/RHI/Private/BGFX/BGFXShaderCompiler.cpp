@@ -223,6 +223,17 @@ namespace
             const size_t First = Line.find_first_not_of(" \t");
             if (First != std::string::npos && Line.compare(First, 8, "#version") == 0)
                 continue;
+
+            // Slang emits these GLSL default-layout declarations for matrix packing.
+            // BGFX shaderc's GLSL frontend does not accept the standalone uniform /
+            // buffer layout statements, even in raw mode. BGFX owns the backend's
+            // uniform packing convention, so keep the shader declarations themselves
+            // and omit only these frontend-incompatible defaults.
+            static const std::regex MatrixLayoutPattern(
+                R"(^\\s*layout\\s*\\(\\s*(row_major|column_major)\\s*\\)\\s*(uniform|buffer)\\s*;\\s*$)");
+            if (std::regex_match(Line, MatrixLayoutPattern))
+                continue;
+
             Normalized << Line << '\n';
         }
         std::string ShaderText = Normalized.str();
