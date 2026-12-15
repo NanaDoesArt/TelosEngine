@@ -2,6 +2,8 @@
 #include "GameFramework/World.h"
 #include "Application/ApplicationEvent.h"
 
+#include <cmath>
+
 RWorld* WObject::GetWorld() const
 {
     return GetTypedOuter<RWorld>();
@@ -55,7 +57,7 @@ void WPlayerController::ProcessInputEvent(const FApplicationEvent& Event)
     {
         FVector3f Rotation = ControlledUnit->GetWorldRotation();
         Rotation.Y -= Event.DeltaX * LookSensitivity;
-        Rotation.X = Rotation.X - Event.DeltaY * LookSensitivity;
+        Rotation.X -= Event.DeltaY * LookSensitivity;
         if (Rotation.X > 89.0f) Rotation.X = 89.0f;
         if (Rotation.X < -89.0f) Rotation.X = -89.0f;
         ControlledUnit->SetWorldRotation(Rotation);
@@ -68,11 +70,11 @@ void WPlayerController::Tick(float DeltaTime)
     if (!ControlledUnit || MoveSpeed <= 0.0f || DeltaTime <= 0.0f)
         return;
 
-    float Forward = (IsKeyDown(EKey::W) ? 1.0f : 0.0f)
+    const float Forward = (IsKeyDown(EKey::W) ? 1.0f : 0.0f)
         - (IsKeyDown(EKey::S) ? 1.0f : 0.0f);
-    float Right = (IsKeyDown(EKey::D) ? 1.0f : 0.0f)
+    const float Right = (IsKeyDown(EKey::D) ? 1.0f : 0.0f)
         - (IsKeyDown(EKey::A) ? 1.0f : 0.0f);
-    float Up = (IsKeyDown(EKey::E) ? 1.0f : 0.0f)
+    const float Up = (IsKeyDown(EKey::E) ? 1.0f : 0.0f)
         - (IsKeyDown(EKey::Q) ? 1.0f : 0.0f);
 
     const FVector3f& Rotation = ControlledUnit->GetWorldRotation();
