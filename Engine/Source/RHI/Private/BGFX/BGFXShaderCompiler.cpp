@@ -5,9 +5,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <regex>
+#include <set>
 #include <system_error>
 #include <vector>
 
@@ -106,19 +109,90 @@ namespace
         return {};
     }
 
-    bool NormalizeGLSL(const std::filesystem::path& Source, const std::filesystem::path& Output)
+    bool GetBGFXAttribute(
+        const FRHIShaderVarying& Varying,
+        bgfx::Attrib::Enum& OutAttribute,
+        std::string& OutName)
+    {
+        const std::string Semantic(Varying.Semantic.CStr());
+        if (Semantic == "POSITION" && Varying.SemanticIndex == 0)
+        {
+            OutAttribute = bgfx::Attrib::Position; OutName = "a_position"; return true;
+        }
+        if (Semantic == "NORMAL" && Varying.SemanticIndex == 0)
+        {
+            OutAttribute = bgfx::Attrib::Normal; OutName = "a_normal"; return true;
+        }
+        if (Semantic == "TANGENT" && Varying.SemanticIndex == 0)
+        {
+            OutAttribute = bgfx::Attrib::Tangent; OutName = "a_tangent"; return true;
+        }
+        if (Semantic == "BITANGENT" && Varying.SemanticIndex == 0)
+        {
+            OutAttribute = bgfx::Attrib::Bitangent; OutName = "a_bitangent"; return true;
+        }
+        if (Semantic == "COLOR" && Varying.SemanticIndex < 4)
+        {
+            OutAttribute = static_cast<bgfx::Attrib::Enum>(bgfx::Attrib::Color0 + Varying.SemanticIndex);
+            OutName = "a_color" + std::to_string(Varying.SemanticIndex); return true;
+        }
+        if (Semantic == "TEXCOORD" && Varying.SemanticIndex < 8)
+        {
+            OutAttribute = static_cast<bgfx::Attrib::Enum>(bgfx::Attrib::TexCoord0 + Varying.SemanticIndex);
+            OutName = "a_texcoord" + std::to_string(Varying.SemanticIndex); return true;
+        }
+        if (Semantic == "BLENDINDICES" && Varying.SemanticIndex == 0)
+        {
+            OutAttribute = bgfx::Attrib::Indices; OutName = "a_indices"; return true;
+        }
+        if (Semantic == "BLENDWEIGHT" && Varying.SemanticIndex == 0)
+        {
+            OutAttribute = bgfx::Attrib::Weight; OutName = "a_weight"; return true;
+        }
+        return false;
+    }
+
+    bool GetBGFXType(const FRHIShaderVarying& Varying, std::string& OutType)
+    {
+        if (Varying.ComponentCount < 1 || Varying.ComponentCount > 4)
+            return false;
+        const char* Prefix = nullptr;
+        switch (Varying.ScalarType)
+        {
+        case ERHIShaderScalarType::Float: Prefix = "vec"; break;
+        case ERHIShaderScalarType::Int: Prefix = "ivec"; break;
+        case ERHIShaderScalarType::UInt: Prefix = "uvec"; break;
+        case ERHIShaderScalarType::Bool: Prefix = "bvec"; break;
+        default: return false;
+        }
+        OutType = Prefix + std::to_string(Varying.ComponentCount);
+        return true;
+    }
+
+    std::string GetBGFXVaryingName(const FRHIShaderVarying& Varying)
+    {
+        std::string Name = "v_";
+        for (const char* Ch = Varying.Semantic.CStr(); *Ch; ++Ch)
+        {
+            const unsigned char Value = static_cast<unsigned char>(*Ch);
+            Name.push_back(std::isalnum(Value) ? static_cast<char>(std::tolower(Value)) : '_');
+        }
+        Name += std::to_string(Varying.SemanticIndex);
+        return Name;
+    }
+
+    bool NormalizeGLSL(
+        const std::filesystem::path& Source,
+        const std::filesystem::path& Output,
+        const std::filesystem::path& VaryingDefinition,
+        const FRHIShaderCompileDesc& Desc)
     {
         std::ifstream Input(Source, std::ios::binary);
-        if (!Input)
-        {
-            return false;
-        }
+        if (!Input) return false;
         std::ostringstream Contents;
         Contents << Input.rdbuf();
-        if (Input.bad())
-        {
-            return false;
-        }
+        if (Input.bad()) return false;
+
         std::istringstream Lines(Contents.str());
         std::ostringstream Normalized;
         std::string Line;
@@ -126,18 +200,245 @@ namespace
         {
             const size_t First = Line.find_first_not_of(" \t");
             if (First != std::string::npos && Line.compare(First, 8, "#version") == 0)
-            {
                 continue;
-            }
             Normalized << Line << '\n';
         }
-        std::ofstream Out(Output, std::ios::binary | std::ios::trunc);
-        if (!Out)
+        std::string ShaderText = Normalized.str();
+
+        std::ostringstream VaryingText;
+        std::set<std::string> Inputs;
+        std::set<std::string> Outputs;
+        auto AddVarying = [&](const FRHIShaderVarying& Varying, const std::string& Name)
         {
+            std::string Type;
+            if (!GetBGFXType(Varying, Type)) return false;
+            VaryingText << Type << ' ' << Name << " : "
+                << Varying.Semantic.CStr() << Varying.SemanticIndex << ";\n";
+            return true;
+        };
+
+        if (Desc.Stage == ERHIShaderStage::Vertex)
+        {
+            for (const FRHIShaderVarying& Varying : Desc.Interface.Inputs)
+            {
+                bgfx::Attrib::Enum Attribute;
+                std::string Name;
+                if (!GetBGFXAttribute(Varying, Attribute, Name) || !AddVarying(Varying, Name))
+                    return false;
+
+                const std::regex LocationPattern(
+                    "(layout\\s*\\(\\s*location\\s*=\\s*)" + std::to_string(Varying.Location)
+                    + "(\\s*\\)\\s*in\\s+)");
+                std::smatch Match;
+                if (!std::regex_search(ShaderText, Match, LocationPattern))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RHI/BGFX] Could not match reflected vertex input location {} in GLSL.",
+                        Varying.Location);
+                    return false;
+                }
+                const uint32_t BGFXLocation = static_cast<uint32_t>(Attribute);
+                ShaderText.replace(
+                    static_cast<size_t>(Match.position(1)),
+                    static_cast<size_t>(Match.length(1)),
+                    Match.str(1));
+                const size_t NumberStart = static_cast<size_t>(Match.position(1) + Match.length(1));
+                const size_t NumberLength = Match.length(0) - Match.length(1) - Match.length(2);
+                ShaderText.replace(NumberStart, NumberLength, std::to_string(BGFXLocation));
+                Inputs.insert(Name);
+            }
+
+            for (const FRHIShaderVarying& Varying : Desc.Interface.Outputs)
+            {
+                const std::string Name = GetBGFXVaryingName(Varying);
+                if (!AddVarying(Varying, Name)) return false;
+                Outputs.insert(Name);
+            }
+        }
+        else if (Desc.Stage == ERHIShaderStage::Fragment)
+        {
+            for (const FRHIShaderVarying& Varying : Desc.Interface.Inputs)
+            {
+                const std::string Name = GetBGFXVaryingName(Varying);
+                if (!AddVarying(Varying, Name)) return false;
+                Inputs.insert(Name);
+            }
+        }
+
+        if (Inputs.empty() && Outputs.empty())
+        {
+            TELOS_LOG(LogCore, Error, "[RHI/BGFX] Shader has no supported reflected stage interface.");
             return false;
         }
-        const std::string Text = Normalized.str();
-        Out.write(Text.data(), static_cast<std::streamsize>(Text.size()));
+
+        std::ofstream VaryingFile(VaryingDefinition, std::ios::binary | std::ios::trunc);
+        if (!VaryingFile) return false;
+        const std::string VaryingContents = VaryingText.str();
+        VaryingFile.write(VaryingContents.data(), static_cast<std::streamsize>(VaryingContents.size()));
+        if (!VaryingFile.good()) return false;
+
+        std::ostringstream Directives;
+        auto WriteDirective = [&](const char* Token, const std::set<std::string>& Names)
+        {
+            if (Names.empty()) return;
+            Directives << '
+
+    const char* GetStageName(ERHIShaderStage Stage)
+    {
+        switch (Stage)
+        {
+        case ERHIShaderStage::Vertex: return "vertex";
+        case ERHIShaderStage::Fragment: return "fragment";
+        case ERHIShaderStage::Compute: return "compute";
+        default: return nullptr;
+        }
+    }
+
+    char GetStagePrefix(ERHIShaderStage Stage)
+    {
+        switch (Stage)
+        {
+        case ERHIShaderStage::Vertex: return 'V';
+        case ERHIShaderStage::Fragment: return 'F';
+        case ERHIShaderStage::Compute: return 'C';
+        default: return '\0';
+        }
+    }
+
+    std::atomic<uint64_t> NextTemporaryId{0};
+}
+
+bool CompileBGFXShader(
+    const FRHIShaderCompileDesc& Desc,
+    bgfx::RendererType::Enum Renderer,
+    TArray<uint8_t>& OutBinary)
+{
+    namespace fs = std::filesystem;
+    const char* Stage = GetStageName(Desc.Stage);
+    const char* Platform = GetBGFXPlatform();
+    const char* Profile = nullptr;
+    if (Desc.SourceLanguage != ERHIShaderSourceLanguage::GLSL
+        || !Stage || !Platform || !GetBGFXProfile(Renderer, Profile))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] The active renderer or shader source format has no supported shaderc target.");
+        return false;
+    }
+
+    std::error_code Error;
+    const fs::path SourcePath = fs::absolute(Desc.SourcePath.CStr(), Error);
+    if (Error || !fs::is_regular_file(SourcePath, Error) || Error)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Intermediate shader source does not exist.");
+        return false;
+    }
+
+    const fs::path Compiler = ResolveShaderCompiler();
+    if (Compiler.empty())
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Could not locate BuildTools/<platform>/shaderc.");
+        return false;
+    }
+
+    const uint64_t Id = NextTemporaryId.fetch_add(1, std::memory_order_relaxed);
+    const auto Stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path TempDirectory = fs::temp_directory_path()
+        / ("TelosEngine-BGFX-" + std::to_string(Stamp) + "-" + std::to_string(Id));
+    fs::create_directories(TempDirectory, Error);
+    if (Error)
+    {
+        return false;
+    }
+
+    const fs::path GLSLPath = TempDirectory / "shader.glsl";
+    const fs::path VaryingDefinitionPath = TempDirectory / "varying.def.sc";
+    const fs::path BinaryPath = TempDirectory / "shader.bin";
+    if (!NormalizeGLSL(SourcePath, GLSLPath, VaryingDefinitionPath, Desc))
+    {
+        fs::remove_all(TempDirectory, Error);
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to prepare GLSL input for shaderc.");
+        return false;
+    }
+
+    TArray<FString> Arguments;
+    Arguments.Add("--raw");
+    Arguments.Add("--varyingdef");
+    Arguments.Add(FString(VaryingDefinitionPath.string().c_str()));
+    Arguments.Add("-f");
+    Arguments.Add(FString(GLSLPath.string().c_str()));
+    Arguments.Add("--type");
+    Arguments.Add(Stage);
+    Arguments.Add("--platform");
+    Arguments.Add(Platform);
+    Arguments.Add("-p");
+    Arguments.Add(Profile);
+    Arguments.Add("-o");
+    Arguments.Add(FString(BinaryPath.string().c_str()));
+
+    int32_t ReturnCode = -1;
+    const bool bStarted = FPlatformProcess::ExecProcess(
+        FString(Compiler.string().c_str()), Arguments, Desc.WorkingDirectory, ReturnCode);
+    bool bSuccess = bStarted && ReturnCode == 0;
+
+    if (bSuccess)
+    {
+        std::ifstream Stream(BinaryPath, std::ios::binary | std::ios::ate);
+        std::streamoff Size = 0;
+        if (Stream)
+        {
+            Size = static_cast<std::streamoff>(Stream.tellg());
+        }
+        if (!Stream || Size <= 4 || static_cast<uint64_t>(Size) > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
+        {
+            bSuccess = false;
+        }
+        else
+        {
+            Stream.seekg(0, std::ios::beg);
+            std::vector<uint8_t> Bytes(static_cast<size_t>(Size));
+            if (!Stream.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Size))
+                || Bytes[0] != static_cast<uint8_t>(GetStagePrefix(Desc.Stage))
+                || Bytes[1] != 'S' || Bytes[2] != 'H')
+            {
+                bSuccess = false;
+            }
+            else
+            {
+                OutBinary.Empty(static_cast<int32_t>(Bytes.size()));
+                for (uint8_t Byte : Bytes)
+                {
+                    OutBinary.Add(Byte);
+                }
+            }
+        }
+    }
+
+    fs::remove_all(TempDirectory, Error);
+    if (!bSuccess)
+    {
+        OutBinary.Empty();
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] shaderc failed to produce a valid shader binary.");
+    }
+    return bSuccess;
+}
+ << Token << ' ';
+            bool bFirst = true;
+            for (const std::string& Name : Names)
+            {
+                if (!bFirst) Directives << ", ";
+                Directives << Name;
+                bFirst = false;
+            }
+            Directives << '\n';
+        };
+        WriteDirective("input", Inputs);
+        WriteDirective("output", Outputs);
+
+        std::ofstream Out(Output, std::ios::binary | std::ios::trunc);
+        if (!Out) return false;
+        const std::string DirectivesText = Directives.str();
+        Out.write(DirectivesText.data(), static_cast<std::streamsize>(DirectivesText.size()));
+        Out.write(ShaderText.data(), static_cast<std::streamsize>(ShaderText.size()));
         return Out.good();
     }
 
