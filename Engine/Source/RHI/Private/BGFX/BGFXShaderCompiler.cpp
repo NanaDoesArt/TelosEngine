@@ -371,7 +371,15 @@ namespace
         if (!Input) return false;
         std::ostringstream Contents;
         Contents << Input.rdbuf();
-        if (Input.bad()) return false;
+        if (Input.bad() || Desc.EntryPoint.IsEmpty()) return false;
+
+        // BGFX's Vulkan SPIR-V frontend fixes the HLSL entry point to "main".
+        // Slang preserves the entry-point name supplied by the shader asset,
+        // so rename that symbol in the emitted HLSL before handing it to BGFX.
+        const std::string EntryPoint = Desc.EntryPoint.CStr();
+        const std::regex EntryPointPattern(
+            "\\b" + EntryPoint + "\\b");
+        std::string ShaderText = std::regex_replace(Contents.str(), EntryPointPattern, "main");
 
         std::ostringstream VaryingText;
         std::set<std::string> Inputs;
@@ -444,7 +452,6 @@ namespace
         std::ofstream Out(Output, std::ios::binary | std::ios::trunc);
         if (!Out) return false;
         const std::string DirectivesText = Directives.str();
-        const std::string ShaderText = Contents.str();
         Out.write(DirectivesText.data(), static_cast<std::streamsize>(DirectivesText.size()));
         Out.write(ShaderText.data(), static_cast<std::streamsize>(ShaderText.size()));
         return Out.good();
