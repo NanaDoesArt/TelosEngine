@@ -219,6 +219,40 @@ bool FShaderProgram::SetUniform(
     if (!Binding || !Binding->IsValid())
         return false;
 
+    if (Parameter->ValueType == ERHIShaderParameterValueType::Scalar
+        || Parameter->ValueType == ERHIShaderParameterValueType::Vector)
+    {
+        // BGFX exposes scalar and vector uniforms through vec4 slots. Reflected
+        // shader values are tightly packed, so expand each element to four floats
+        // before submitting it (otherwise scalar/vec2/vec3 uploads can read past
+        // the caller's data).
+        if (Parameter->ScalarType != ERHIShaderScalarType::Float
+            || Parameter->ComponentCount == 0
+            || Parameter->ComponentCount > 4)
+        {
+            return false;
+        }
+
+        const uint32_t Components = Parameter->ComponentCount;
+        const float* Source = static_cast<const float*>(Data);
+        TArray<float> PackedData;
+        PackedData.Reserve(static_cast<int32_t>(Count) * 4);
+        for (uint16_t Element = 0; Element < Count; ++Element)
+        {
+            const float* Value = Source + static_cast<uint32_t>(Element) * Components;
+            for (uint32_t Component = 0; Component < 4; ++Component)
+                PackedData.Add(Component < Components ? Value[Component] : 0.0f);
+        }
+        Pass.SetUniform(*Binding, PackedData.GetData(), Count);
+        return true;
+    }
+
+    if (Parameter->ValueType == ERHIShaderParameterValueType::Matrix
+        && Parameter->ScalarType != ERHIShaderScalarType::Float)
+    {
+        return false;
+    }
+
     Pass.SetUniform(*Binding, Data, Count);
     return true;
 }
