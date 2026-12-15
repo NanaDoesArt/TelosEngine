@@ -18,7 +18,6 @@ public:
 
 private:
     FVertexBuffer VertexBuffer;
-    FShaderUniform ViewProjectionUniform;
     uint64_t PrimitiveId = 0;
 };
 
