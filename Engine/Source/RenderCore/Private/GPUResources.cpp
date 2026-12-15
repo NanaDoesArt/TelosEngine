@@ -189,7 +189,7 @@ FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
         for (const FShaderProgramParameter& Candidate : Parameters)
         {
             if (Candidate.Kind == ERHIShaderParameterKind::Texture
-                && Candidate.BindingIndex == Parameter->BindingIndex)
+                && Candidate.BindingSlot == Parameter->BindingSlot)
             {
                 return FindUniformBinding(Candidate.Name.CStr());
             }
@@ -232,7 +232,7 @@ bool FShaderProgram::BindTexture(
     if (!Parameter || !Parameter->bUsed
         || (Parameter->Kind != ERHIShaderParameterKind::Texture
             && Parameter->Kind != ERHIShaderParameterKind::Sampler)
-        || Parameter->BindingIndex > 0xFFu)
+        || Parameter->BindingSlot > 0xFFu)
     {
         return false;
     }
@@ -241,7 +241,7 @@ bool FShaderProgram::BindTexture(
     if (!Binding || !Binding->IsValid())
         return false;
 
-    Pass.BindTexture(static_cast<uint8_t>(Parameter->BindingIndex), *Binding, Texture);
+    Pass.BindTexture(static_cast<uint8_t>(Parameter->BindingSlot), *Binding, Texture);
     return true;
 }
 
