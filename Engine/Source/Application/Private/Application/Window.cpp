@@ -116,6 +116,16 @@ void FWindow::RequestClose()
     }
 }
 
+bool FWindow::SetRelativeMouseMode(bool bEnabled)
+{
+    return PlatformWindow && PlatformWindow->SetRelativeMouseMode(bEnabled);
+}
+
+bool FWindow::IsRelativeMouseMode() const
+{
+    return PlatformWindow && PlatformWindow->IsRelativeMouseMode();
+}
+
 void FWindow::SetTextInputActive(bool bActive)
 {
     if (PlatformWindow)
