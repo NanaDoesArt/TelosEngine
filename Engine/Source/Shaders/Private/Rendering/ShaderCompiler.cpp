@@ -10,6 +10,269 @@
 
 namespace
 {
+
+    struct FJsonValue
+    {
+        enum class EKind { Null, Boolean, Number, String, Object, Array } Kind = EKind::Null;
+        std::string Text;
+        std::vector<std::pair<std::string, FJsonValue>> Members;
+        std::vector<FJsonValue> Elements;
+
+        const FJsonValue* Find(const char* Key) const
+        {
+            for (const auto& Member : Members)
+                if (Member.first == Key) return &Member.second;
+            return nullptr;
+        }
+
+        const FJsonValue* At(size_t Index) const
+        {
+            return Index < Elements.size() ? &Elements[Index] : nullptr;
+        }
+    };
+
+    class FJsonParser
+    {
+    public:
+        explicit FJsonParser(const std::string& InText) : Text(InText) {}
+
+        bool Parse(FJsonValue& OutValue)
+        {
+            Position = 0;
+            return ParseValue(OutValue) && SkipWhitespace() && Position == Text.size();
+        }
+
+    private:
+        bool SkipWhitespace()
+        {
+            while (Position < Text.size()
+                && (Text[Position] == ' ' || Text[Position] == '\t'
+                    || Text[Position] == '\r' || Text[Position] == '\n'))
+                ++Position;
+            return true;
+        }
+
+        bool ParseString(std::string& Out)
+        {
+            if (Position >= Text.size() || Text[Position++] != '"') return false;
+            Out.clear();
+            while (Position < Text.size())
+            {
+                char Ch = Text[Position++];
+                if (Ch == '"') return true;
+                if (Ch != '\\')
+                {
+                    Out.push_back(Ch);
+                    continue;
+                }
+                if (Position >= Text.size()) return false;
+                Ch = Text[Position++];
+                switch (Ch)
+                {
+                case '"': case '\\': case '/': Out.push_back(Ch); break;
+                case 'b': Out.push_back('\b'); break;
+                case 'f': Out.push_back('\f'); break;
+                case 'n': Out.push_back('\n'); break;
+                case 'r': Out.push_back('\r'); break;
+                case 't': Out.push_back('\t'); break;
+                case 'u':
+                    if (Position + 4 > Text.size()) return false;
+                    Position += 4;
+                    Out.push_back('?');
+                    break;
+                default: return false;
+                }
+            }
+            return false;
+        }
+
+        bool ParseValue(FJsonValue& Out)
+        {
+            SkipWhitespace();
+            if (Position >= Text.size()) return false;
+            const char Ch = Text[Position];
+            if (Ch == '{')
+            {
+                ++Position;
+                Out.Kind = FJsonValue::EKind::Object;
+                SkipWhitespace();
+                if (Position < Text.size() && Text[Position] == '}') { ++Position; return true; }
+                for (;;)
+                {
+                    SkipWhitespace();
+                    std::string Key;
+                    if (!ParseString(Key)) return false;
+                    SkipWhitespace();
+                    if (Position >= Text.size() || Text[Position++] != ':') return false;
+                    FJsonValue Value;
+                    if (!ParseValue(Value)) return false;
+                    Out.Members.emplace_back(std::move(Key), std::move(Value));
+                    SkipWhitespace();
+                    if (Position >= Text.size()) return false;
+                    if (Text[Position] == '}') { ++Position; return true; }
+                    if (Text[Position++] != ',') return false;
+                }
+            }
+            if (Ch == '[')
+            {
+                ++Position;
+                Out.Kind = FJsonValue::EKind::Array;
+                SkipWhitespace();
+                if (Position < Text.size() && Text[Position] == ']') { ++Position; return true; }
+                for (;;)
+                {
+                    FJsonValue Value;
+                    if (!ParseValue(Value)) return false;
+                    Out.Elements.emplace_back(std::move(Value));
+                    SkipWhitespace();
+                    if (Position >= Text.size()) return false;
+                    if (Text[Position] == ']') { ++Position; return true; }
+                    if (Text[Position++] != ',') return false;
+                }
+            }
+            if (Ch == '"')
+            {
+                Out.Kind = FJsonValue::EKind::String;
+                return ParseString(Out.Text);
+            }
+            const size_t Start = Position;
+            while (Position < Text.size() && Text[Position] != ','
+                && Text[Position] != ']' && Text[Position] != '}'
+                && Text[Position] != ' ' && Text[Position] != '\r'
+                && Text[Position] != '\n' && Text[Position] != '\t')
+                ++Position;
+            if (Start == Position) return false;
+            Out.Text = Text.substr(Start, Position - Start);
+            if (Out.Text == "null") Out.Kind = FJsonValue::EKind::Null;
+            else if (Out.Text == "true" || Out.Text == "false") Out.Kind = FJsonValue::EKind::Boolean;
+            else Out.Kind = FJsonValue::EKind::Number;
+            return true;
+        }
+
+        const std::string& Text;
+        size_t Position = 0;
+    };
+
+    const std::string* GetString(const FJsonValue* Value)
+    {
+        return Value && Value->Kind == FJsonValue::EKind::String ? &Value->Text : nullptr;
+    }
+
+    uint32_t GetUnsigned(const FJsonValue* Value, uint32_t Default = 0)
+    {
+        if (!Value || Value->Kind != FJsonValue::EKind::Number) return Default;
+        try { return static_cast<uint32_t>(std::stoul(Value->Text)); }
+        catch (...) { return Default; }
+    }
+
+    EShaderScalarType GetScalarType(const FJsonValue* Type)
+    {
+        if (!Type) return EShaderScalarType::Unknown;
+        const FJsonValue* Kind = Type->Find("kind");
+        const std::string* KindText = GetString(Kind);
+        if (KindText && *KindText == "vector")
+            return GetScalarType(Type->Find("elementType"));
+        const std::string* Scalar = GetString(Type->Find("scalarType"));
+        if (!Scalar) return EShaderScalarType::Unknown;
+        if (Scalar->find("float") == 0 || Scalar->find("bfloat") == 0) return EShaderScalarType::Float;
+        if (*Scalar == "double" || *Scalar == "float64") return EShaderScalarType::Double;
+        if (*Scalar == "bool") return EShaderScalarType::Bool;
+        if (Scalar->find("uint") == 0) return EShaderScalarType::UInt;
+        if (Scalar->find("int") == 0) return EShaderScalarType::Int;
+        return EShaderScalarType::Unknown;
+    }
+
+    uint8_t GetComponentCount(const FJsonValue* Type)
+    {
+        if (!Type) return 0;
+        const std::string* Kind = GetString(Type->Find("kind"));
+        if (!Kind) return 0;
+        if (*Kind == "vector") return static_cast<uint8_t>(GetUnsigned(Type->Find("elementCount")));
+        if (*Kind == "scalar") return 1;
+        return 0;
+    }
+
+    void ReflectParameter(
+        const FJsonValue& Parameter,
+        FShaderStageInterface& Interface,
+        bool bOutput)
+    {
+        const FJsonValue* Type = Parameter.Find("type");
+        const FJsonValue* Binding = Parameter.Find("binding");
+        if (!Binding)
+        {
+            const FJsonValue* Bindings = Parameter.Find("bindings");
+            Binding = Bindings ? Bindings->At(0) : nullptr;
+        }
+
+        const std::string* BindingKind = Binding ? GetString(Binding->Find("kind")) : nullptr;
+        const std::string* Semantic = GetString(Parameter.Find("semanticName"));
+        const std::string* Name = GetString(Parameter.Find("name"));
+        const bool bHasVaryingBinding = BindingKind
+            && (*BindingKind == "varyingInput" || *BindingKind == "varyingOutput");
+
+        if (bHasVaryingBinding || Semantic)
+        {
+            FShaderInterfaceVariable Variable;
+            if (Name) Variable.Name = FString(Name->c_str());
+            if (Semantic) Variable.Semantic = FString(Semantic->c_str());
+            Variable.SemanticIndex = GetUnsigned(Parameter.Find("semanticIndex"));
+            Variable.Location = Binding ? GetUnsigned(Binding->Find("index")) : 0;
+            Variable.ScalarType = GetScalarType(Type);
+            Variable.ComponentCount = GetComponentCount(Type);
+            Variable.bSystemValue = !Semantic || Semantic->compare(0, 3, "SV_") == 0;
+            if (bHasVaryingBinding && !Variable.bSystemValue)
+            {
+                const bool bIsOutput = *BindingKind == "varyingOutput" || bOutput;
+                (bIsOutput ? Interface.Outputs : Interface.Inputs).Add(Variable);
+            }
+        }
+
+        if (!Type) return;
+        const FJsonValue* Fields = Type->Find("fields");
+        if (!Fields || Fields->Kind != FJsonValue::EKind::Array) return;
+        for (const FJsonValue& Field : Fields->Elements)
+            ReflectParameter(Field, Interface, bOutput);
+    }
+
+    bool ReadShaderInterface(
+        const std::filesystem::path& ReflectionPath,
+        EShaderStage Stage,
+        FShaderStageInterface& OutInterface)
+    {
+        std::ifstream Input(ReflectionPath, std::ios::binary);
+        if (!Input) return false;
+        std::ostringstream Contents;
+        Contents << Input.rdbuf();
+        if (Input.bad()) return false;
+
+        FJsonValue Root;
+        FJsonParser Parser(Contents.str());
+        if (!Parser.Parse(Root)) return false;
+
+        const FJsonValue* EntryPoints = Root.Find("entryPoints");
+        if (!EntryPoints || EntryPoints->Kind != FJsonValue::EKind::Array) return false;
+        const char* ExpectedStage = Stage == EShaderStage::Vertex ? "vertex"
+            : Stage == EShaderStage::Fragment ? "fragment" : "compute";
+        const FJsonValue* Selected = nullptr;
+        for (const FJsonValue& Entry : EntryPoints->Elements)
+        {
+            const std::string* EntryStage = GetString(Entry.Find("stage"));
+            if (EntryStage && *EntryStage == ExpectedStage) { Selected = &Entry; break; }
+        }
+        if (!Selected) return false;
+
+        const FJsonValue* Scope = Selected->Find("scope");
+        const FJsonValue* Parameters = Scope ? Scope->Find("parameters") : nullptr;
+        if (Parameters && Parameters->Kind == FJsonValue::EKind::Array)
+            for (const FJsonValue& Parameter : Parameters->Elements)
+                ReflectParameter(Parameter, OutInterface, false);
+
+        const FJsonValue* Result = Selected->Find("result");
+        if (Result) ReflectParameter(*Result, OutInterface, true);
+        return true;
+    }
+
     const char* GetHostToolDirectory()
     {
 #if defined(_WIN32)
@@ -124,7 +387,9 @@ bool FShaderCompileDesc::IsValid() const
         && std::filesystem::path(SourcePath.CStr()).extension() == ".slang";
 }
 
-bool FShaderCompiler::CompileToIntermediate(const FShaderCompileDesc& Desc)
+bool FShaderCompiler::CompileToIntermediate(
+    const FShaderCompileDesc& Desc,
+    FShaderStageInterface* OutInterface)
 {
     namespace fs = std::filesystem;
     if (!Desc.IsValid())
@@ -159,6 +424,8 @@ bool FShaderCompiler::CompileToIntermediate(const FShaderCompileDesc& Desc)
     }
 
     fs::remove(OutputPath, Error);
+    const fs::path ReflectionPath(OutputPath.string() + ".reflection.json");
+    fs::remove(ReflectionPath, Error);
     const fs::path CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
     if (CompilerPath.empty())
     {
@@ -179,6 +446,11 @@ bool FShaderCompiler::CompileToIntermediate(const FShaderCompileDesc& Desc)
     Arguments.Add(GetStageName(Desc.Stage));
     Arguments.Add("-o");
     Arguments.Add(FString(OutputPath.string().c_str()));
+    if (OutInterface)
+    {
+        Arguments.Add("-reflection-json");
+        Arguments.Add(FString(ReflectionPath.string().c_str()));
+    }
 
     for (const FString& IncludeDirectory : Desc.IncludeDirectories)
     {
@@ -208,12 +480,25 @@ bool FShaderCompiler::CompileToIntermediate(const FShaderCompileDesc& Desc)
         fs::remove(OutputPath, Error);
         return false;
     }
+    if (OutInterface)
+    {
+        if (!ReadShaderInterface(ReflectionPath, Desc.Stage, *OutInterface))
+        {
+            fs::remove(OutputPath, Error);
+            fs::remove(ReflectionPath, Error);
+            TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang stage-interface reflection.");
+            return false;
+        }
+        fs::remove(ReflectionPath, Error);
+    }
     return true;
 }
 
 bool FShaderCompiler::CompileProgramToIntermediate(
     const FShaderCompileDesc& VertexDesc,
-    const FShaderCompileDesc& FragmentDesc)
+    const FShaderCompileDesc& FragmentDesc,
+    FShaderStageInterface* OutVertexInterface,
+    FShaderStageInterface* OutFragmentInterface)
 {
     if (VertexDesc.Stage != EShaderStage::Vertex
         || FragmentDesc.Stage != EShaderStage::Fragment
@@ -227,11 +512,11 @@ bool FShaderCompiler::CompileProgramToIntermediate(
         return false;
     }
 
-    if (!CompileToIntermediate(VertexDesc))
+    if (!CompileToIntermediate(VertexDesc, OutVertexInterface))
     {
         return false;
     }
-    if (!CompileToIntermediate(FragmentDesc))
+    if (!CompileToIntermediate(FragmentDesc, OutFragmentInterface))
     {
         std::error_code Error;
         std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
