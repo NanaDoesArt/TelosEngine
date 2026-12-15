@@ -39,8 +39,8 @@ struct FRenderContext
     FRenderPass& Pass;
     float DeltaSeconds = 0.0f;
 
-    // Borrowed from the modular-feature registry for the duration of this render
-    // call. Layers can request programs without depending on a compiler module.
+    // Borrowed from Engine for the duration of this render call. Render layers
+    // request programs through the RenderCore contract without owning the provider.
     IShaderProgramFactory* ShaderPrograms = nullptr;
 };
 

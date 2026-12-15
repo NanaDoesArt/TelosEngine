@@ -8,7 +8,7 @@
 #include "Math/IntRect.h"
 #include "RHI/RHIDevice.h"
 #include "RenderCore/ShaderProgramFactory.h"
-#include "Scene/Scene.h"
+#include "Renderer/Scene.h"
 #include "Window/SurfaceWindow.h"
 
 #include <cstddef>

@@ -1,15 +1,14 @@
 #include "Engine/SceneViewport.h"
 
 #include "Core.h"
-#include "Engine/SceneViewportManager.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/World.h"
 
 #include <cmath>
 #include <rtm/quatf.h>
 #include "RenderCore/RenderTargetResource.h"
-#include "Scene/SceneRenderer.h"
-#include "Scene/SceneViewFamily.h"
+#include "Renderer/SceneRenderer.h"
+#include "Renderer/SceneViewFamily.h"
 
 FSceneViewport::FSceneViewport() = default;
 
@@ -66,7 +65,7 @@ void FSceneViewport::Destroy()
     SceneRenderer.Reset();
     Pass.Reset();
     bFocused = false;
-    Manager = nullptr;
+    InputHandler.Unbind();
     World = nullptr;
     SetRenderTargetResource(nullptr);
     Definition.Rect = FIntRect();
@@ -207,7 +206,7 @@ bool FSceneViewport::OnSurfaceInput(
     const FApplicationEvent& Event,
     const FIntPoint& LocalPoint)
 {
-    return Manager ? Manager->HandleViewportInput(*this, Event, LocalPoint) : false;
+    return InputHandler.ExecuteIfBound(Event, LocalPoint);
 }
 
 void FSceneViewport::ClampRectToTarget()

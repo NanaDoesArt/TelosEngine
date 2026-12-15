@@ -1,7 +1,7 @@
-#include "Scene/SceneRenderer.h"
+#include "Renderer/SceneRenderer.h"
 
 #include "RenderCore/Renderer.h"
-#include "Scene/Scene.h"
+#include "Renderer/Scene.h"
 
 namespace
 {

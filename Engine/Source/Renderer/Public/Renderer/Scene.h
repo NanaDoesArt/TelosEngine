@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SceneAPI.h"
+#include "RendererAPI.h"
 #include "Containers/Array.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
@@ -80,7 +80,7 @@ struct FScenePrimitive
 
 // Renderer-facing representation of a world's renderable state. It is owned by
 // RWorld and deliberately has no RObject or gameplay-module dependencies.
-class Scene_API FScene
+class Renderer_API FScene
 {
 public:
     FScene() = default;

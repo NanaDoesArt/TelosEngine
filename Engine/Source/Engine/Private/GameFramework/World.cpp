@@ -1,7 +1,7 @@
 #include "GameFramework/World.h"
 
 #include "GameFramework/Camera.h"
-#include "Scene/Scene.h"
+#include "Renderer/Scene.h"
 
 RWorld::RWorld()
     : Scene(MakeUnique<FScene>())

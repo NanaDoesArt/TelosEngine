@@ -1,15 +1,15 @@
 #pragma once
 
-#include "SceneAPI.h"
+#include "RendererAPI.h"
 #include "Containers/Array.h"
-#include "Scene/SceneView.h"
+#include "Renderer/SceneView.h"
 
 class FRenderTargetResource;
 class FScene;
 
 // A group of views rendered as one scene submission. The scene and target are
 // non-owning; the world and viewport own their respective lifetimes.
-struct Scene_API FSceneViewFamily
+struct Renderer_API FSceneViewFamily
 {
     explicit FSceneViewFamily(
         FScene& InScene,

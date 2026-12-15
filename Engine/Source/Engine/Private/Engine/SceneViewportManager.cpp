@@ -5,7 +5,6 @@
 #include "Engine/Engine.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
-#include "Scene/SceneRenderer.h"
 #include "Viewport/SurfaceViewportManager.h"
 #include "Window/SurfaceWindow.h"
 
@@ -34,7 +33,13 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         return TSharedPtr<FSceneViewport>();
     }
 
-    Viewport->SetSceneViewportManager(this);
+    FSceneViewport::FInputHandler InputHandler;
+    FSceneViewport* ViewportPtr = Viewport.Get();
+    InputHandler.BindLambda([this, ViewportPtr](const FApplicationEvent& Event, const FIntPoint& LocalPoint)
+    {
+        return HandleViewportInput(*ViewportPtr, Event, LocalPoint);
+    });
+    Viewport->SetInputHandler(eastl::move(InputHandler));
     Viewport->SetWorld(InWorld ? InWorld : (GEngine ? GEngine->GetWorld() : nullptr));
 
     Entries.Emplace(FViewportEntry{ Viewport, &Window });
