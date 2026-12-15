@@ -19,9 +19,9 @@ VertexOutput VSMain(VertexInput input)
     return output;
 }
 
-[shader("fragment")]
 float4 u_testTint;
 
+[shader("fragment")]
 float4 PSMain(VertexOutput input) : SV_Target0
 {
     return input.Color * u_testTint;
