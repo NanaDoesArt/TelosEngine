@@ -6,6 +6,7 @@
 #include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
+class WCamera;
 class WCameraComponent;
 class FApplicationEvent;
 class FScene;
@@ -26,7 +27,8 @@ public:
     void DispatchInputEvent(const FApplicationEvent& Event);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
-    WCameraComponent* GetActiveCamera() const;
+    WCamera* GetActiveCamera() const;
+    WCameraComponent* GetActiveCameraComponent() const;
 
 private:
     friend class FSceneViewport;
