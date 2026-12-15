@@ -361,30 +361,56 @@ namespace
 
     bool FlattenSlangParameterGroupBuffers(std::string& ShaderText)
     {
-        // Slang lowers parameter-group globals into a wrapper struct nested
-        // inside a cbuffer. BGFX's glslang HLSL frontend rejects references to
-        // members of that implicit global parameter group. Flatten only the
-        // single-struct cbuffer form Slang emits, retaining its register binding.
-        static const std::regex ParameterGroupPattern(
-            R"(struct\s+(SLANG_ParameterGroup_[A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)\}\s*;\s*(?:\s*#line[^\r\n]*\s*)*cbuffer\s+([A-Za-z_][A-Za-z0-9_]*)\s*(:\s*register\s*\(\s*[bBtTsuU]\s*[0-9]+\s*\))\s*\{\s*\1\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*\})");
-        std::smatch Match;
-        while (std::regex_search(ShaderText, Match, ParameterGroupPattern))
-        {
-            const std::string Members = Match.str(2);
-            const std::string BufferName = Match.str(3);
-            const std::string Register = Match.str(4);
-            const std::string InstanceName = Match.str(5);
+        // Slang emits a parameter-group struct followed by a cbuffer containing
+        // one instance of that struct. Flatten this exact form for BGFX's
+        // glslang HLSL frontend while preserving the cbuffer register binding.
+        static const std::regex StructPattern(
+            R"(struct[ \t]+(SLANG_ParameterGroup_[A-Za-z_][A-Za-z0-9_]*)[ \t]*\{([\s\S]*?)\}[ \t]*;)");
+        static const std::regex BufferPattern(
+            R"(cbuffer[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*(:[ \t]*register[ \t]*\([ \t]*[bBtTsuU][ \t]*[0-9]+[ \t]*\))[ \t]*\{[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;[ \t\r\n]*\})");
 
-            const std::string Replacement = "cbuffer " + BufferName + Register
-                + "\n{\n" + Members + "\n};";
-            ShaderText.replace(
-                static_cast<size_t>(Match.position(0)),
-                static_cast<size_t>(Match.length(0)),
-                Replacement);
+        std::smatch StructMatch;
+        std::string::const_iterator Search = ShaderText.cbegin();
+        while (std::regex_search(Search, ShaderText.cend(), StructMatch, StructPattern))
+        {
+            const size_t StructStart = static_cast<size_t>(StructMatch.position(0)
+                + std::distance(ShaderText.cbegin(), Search));
+            const size_t StructEnd = StructStart + static_cast<size_t>(StructMatch.length(0));
+            const std::string StructName = StructMatch.str(1);
+            const std::string Members = StructMatch.str(2);
+
+            std::smatch BufferMatch;
+            const std::string::const_iterator BufferSearch = ShaderText.cbegin()
+                + static_cast<std::string::difference_type>(StructEnd);
+            if (!std::regex_search(BufferSearch, ShaderText.cend(), BufferMatch, BufferPattern))
+            {
+                Search = ShaderText.cbegin() + static_cast<std::string::difference_type>(StructEnd);
+                continue;
+            }
+
+            // The cbuffer must contain exactly the struct declared above.
+            if (BufferMatch.str(3) != StructName)
+            {
+                Search = ShaderText.cbegin() + static_cast<std::string::difference_type>(StructEnd);
+                continue;
+            }
+
+            const size_t BufferStart = static_cast<size_t>(BufferMatch.position(0)
+                + std::distance(ShaderText.cbegin(), BufferSearch));
+            const size_t BufferEnd = BufferStart + static_cast<size_t>(BufferMatch.length(0));
+            const std::string BufferName = BufferMatch.str(1);
+            const std::string Register = BufferMatch.str(2);
+            const std::string InstanceName = BufferMatch.str(4);
+
+            const std::string FlattenedBuffer = "cbuffer " + BufferName + Register
+                + "\n{\n" + Members + "\n}";
+            ShaderText.replace(BufferStart, BufferEnd - BufferStart, FlattenedBuffer);
+            ShaderText.erase(StructStart, StructEnd - StructStart);
 
             const std::regex MemberAccess(
-                "\\b" + InstanceName + R"(\s*\.\s*)([A-Za-z_][A-Za-z0-9_]*)");
+                "\\b" + InstanceName + "[ \\t]*\\.[ \\t]*([A-Za-z_][A-Za-z0-9_]*)");
             ShaderText = std::regex_replace(ShaderText, MemberAccess, "$1");
+            Search = ShaderText.cbegin() + static_cast<std::string::difference_type>(StructStart);
         }
         return true;
     }
