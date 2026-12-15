@@ -253,16 +253,9 @@ namespace
         std::string Line;
         while (std::getline(Lines, Line))
         {
-            const size_t First = Line.find_first_not_of(" \\t");
-
-            // BGFX shaderc owns the target GLSL version and injects its own
-            // #version directive after processing the $input / $output directives.
-            // Keeping Slang's #version here would place it after BGFX-generated
-            // preprocessor directives, where GLSL requires it to be the first directive.
-            if (First != std::string::npos && Line.compare(First, 8, "#version") == 0)
-            {
-                continue;
-            }
+            // BGFX consumes the leading $input / $output directives before passing
+            // the remaining source to the OpenGL driver. Preserve Slang's #version
+            // as the first GLSL directive; raw mode does not inject one itself.
 
             // Slang emits these GLSL default-layout declarations for matrix packing.
             // BGFX shaderc's GLSL frontend does not accept the standalone uniform /
