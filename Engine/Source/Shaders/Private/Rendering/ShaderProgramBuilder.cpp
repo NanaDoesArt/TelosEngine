@@ -167,6 +167,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FRHIShaderCompileDesc VertexCompileDesc;
     VertexCompileDesc.SourcePath = EffectiveDesc.VertexShader.OutputPath;
     VertexCompileDesc.WorkingDirectory = EffectiveDesc.VertexShader.WorkingDirectory;
+    VertexCompileDesc.EntryPoint = EffectiveDesc.VertexShader.EntryPoint;
     VertexCompileDesc.Stage = ToRHIStage(EffectiveDesc.VertexShader.Stage);
     VertexCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
     CopyInterface(VertexInterface, VertexCompileDesc.Interface);
@@ -174,6 +175,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FRHIShaderCompileDesc FragmentCompileDesc;
     FragmentCompileDesc.SourcePath = EffectiveDesc.FragmentShader.OutputPath;
     FragmentCompileDesc.WorkingDirectory = EffectiveDesc.FragmentShader.WorkingDirectory;
+    FragmentCompileDesc.EntryPoint = EffectiveDesc.FragmentShader.EntryPoint;
     FragmentCompileDesc.Stage = ToRHIStage(EffectiveDesc.FragmentShader.Stage);
     FragmentCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
     CopyInterface(FragmentInterface, FragmentCompileDesc.Interface);
