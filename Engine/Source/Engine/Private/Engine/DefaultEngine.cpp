@@ -260,14 +260,23 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         return;
     }
 
-    // The default world needs a camera and one small primitive so the normal
-    // Surface -> scene viewport -> SceneRenderer path exercises shader creation.
-    if (!NewObject<WCamera>(World))
+    // Spawn a controllable unit with an attached camera and a player controller.
+    // WASD moves, Q/E moves vertically, and mouse movement controls the view.
+    WPlayerUnit* PlayerUnit = NewObject<WPlayerUnit>(World);
+    if (!PlayerUnit)
     {
-        TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] Failed to create the default scene camera.");
+        TELOS_LOG(LogCore, Warning, "[DefaultEngine] Failed to create the default player unit.");
         return;
     }
+
+    WCameraComponent* Camera = PlayerUnit->AddComponent<WCameraComponent>();
+    WPlayerController* PlayerController = NewObject<WPlayerController>(World);
+    if (!Camera || !PlayerController)
+    {
+        TELOS_LOG(LogCore, Warning, "[DefaultEngine] Failed to create the default player camera or controller.");
+        return;
+    }
+    PlayerController->Possess(PlayerUnit);
 
     IRHIDevice* Device = MainWindow->GetRenderDevice();
     if (!Device)
