@@ -27,13 +27,13 @@ public:
     // both for window targets and composition; they must outlive this application.
     void Initialize(IRHIDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
     void Shutdown();
-    void Render(float DeltaSeconds);
 
     // Pumps platform events, updates render-target sizes, and routes input.
     void Tick();
 
     // Renders all registered windows inside the frame opened by Engine.
     // DeltaSeconds is used by animated layers.
+    void Render(float DeltaSeconds);
 
     bool AddWindow(const TSharedRef<SurfaceWindow>& Window, bool bShowImmediately = true);
     bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);
