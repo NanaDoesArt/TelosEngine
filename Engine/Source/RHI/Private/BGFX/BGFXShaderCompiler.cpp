@@ -534,9 +534,9 @@ bool CompileBGFXShader(
         : NormalizeHLSL(SourcePath, ShaderPath, VaryingDefinitionPath, Desc);
     if (!bPrepared)
     {
-        fs::remove_all(TempDirectory, Error);
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to prepare {} input for shaderc.",
-            bGLSL ? "GLSL" : "HLSL");
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] Failed to prepare {} input for shaderc. Diagnostic files retained at '{}'.",
+            bGLSL ? "GLSL" : "HLSL", TempDirectory.string().c_str());
         return false;
     }
 
@@ -593,11 +593,16 @@ bool CompileBGFXShader(
         }
     }
 
-    fs::remove_all(TempDirectory, Error);
-    if (!bSuccess)
+    if (bSuccess)
+    {
+        fs::remove_all(TempDirectory, Error);
+    }
+    else
     {
         OutBinary.Empty();
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] shaderc failed to produce a valid shader binary.");
+        TELOS_LOG(LogCore, Error,
+            "[RHI/BGFX] shaderc failed to produce a valid shader binary. Diagnostic files retained at '{}'.",
+            TempDirectory.string().c_str());
     }
     return bSuccess;
 }
