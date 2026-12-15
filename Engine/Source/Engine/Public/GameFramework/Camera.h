@@ -1,6 +1,7 @@
 #pragma once
 #include "EngineAPI.h"
 #include "GameFramework/WorldObject.h"
+#include "GameFramework/Component.h"
 #include "Math/Math.h"
 #include "Camera.generated.h"
 
