@@ -212,7 +212,7 @@ namespace
     {
         const std::regex DeclarationPattern(
             "(layout\\s*\\(\\s*location\\s*=\\s*)" + std::to_string(Varying.Location)
-            + "(\\s*\\)\\s*" + Qualifier + "\\s+)[A-Za-z_][A-Za-z0-9_]*(\\s*;)");
+            + "(\\s*\\)\\s*" + Qualifier + "\\s+)([A-Za-z_][A-Za-z0-9_]*)(\\s*;)");
         std::smatch Match;
         if (!std::regex_search(ShaderText, Match, DeclarationPattern))
         {
@@ -221,10 +221,17 @@ namespace
                 Qualifier, Varying.Location);
             return false;
         }
+        const std::string OriginalName = Match.str(3);
         const size_t Start = static_cast<size_t>(Match.position(0));
         const std::string Replacement = Match.str(1) + std::to_string(TargetLocation)
-            + Match.str(2) + TargetName + Match.str(3);
+            + Match.str(2) + TargetName + Match.str(4);
         ShaderText.replace(Start, Match.length(0), Replacement);
+
+        if (OriginalName != TargetName)
+        {
+            const std::regex IdentifierPattern("\\b" + OriginalName + "\\b");
+            ShaderText = std::regex_replace(ShaderText, IdentifierPattern, TargetName);
+        }
         return true;
     }
 
