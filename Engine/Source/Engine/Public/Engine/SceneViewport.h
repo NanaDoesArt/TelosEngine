@@ -6,6 +6,7 @@
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
+#include "Delegates/Delegate.h"
 #include "Viewport/SurfaceViewport.h"
 
 class FSceneRenderer;
@@ -45,8 +46,8 @@ public:
     void SetFocused(bool bInFocused) { bFocused = bInFocused; }
     bool IsFocused() const { return bFocused; }
 
-    using FInputHandler = TDelegate<bool(const FApplicationEvent&, const FIntPoint&)>;
-    void SetInputHandler(FInputHandler&& InHandler) { InputHandler = eastl::move(InHandler); }
+    DECLARE_EVENT_TwoParams(FSceneViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
+    FOnInput OnInput;
 
 private:
     void ClampRectToTarget();
@@ -54,7 +55,6 @@ private:
     FSurfaceViewportDefinition Definition;
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
-    FInputHandler InputHandler;
     RWorld* World = nullptr; // Non-owning; Engine owns world lifetime.
     bool bFocused = false;
 };

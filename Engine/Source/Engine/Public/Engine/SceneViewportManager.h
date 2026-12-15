@@ -5,6 +5,7 @@
 #include "Input/SurfaceInputHandler.h"
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
+#include "Delegates/Delegate.h"
 #include "Viewport/SurfaceViewport.h"
 
 class FSceneViewport;
@@ -46,7 +47,7 @@ public:
     void OnSurfaceWindowDestroyed(SurfaceWindow& Window) override;
 
     // Called by a scene viewport after Surface routed an event to it.
-    bool HandleViewportInput(
+    void HandleViewportInput(
         FSceneViewport& Viewport,
         const FApplicationEvent& Event,
         const FIntPoint& LocalPoint);
@@ -64,6 +65,7 @@ private:
     {
         TSharedRef<FSceneViewport> Viewport;
         SurfaceWindow* Window = nullptr;
+        FDelegateHandle InputHandle;
     };
 
     void ClearFocus();

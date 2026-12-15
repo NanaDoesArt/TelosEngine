@@ -65,7 +65,6 @@ void FSceneViewport::Destroy()
     SceneRenderer.Reset();
     Pass.Reset();
     bFocused = false;
-    InputHandler.Unbind();
     World = nullptr;
     SetRenderTargetResource(nullptr);
     Definition.Rect = FIntRect();
@@ -206,7 +205,8 @@ bool FSceneViewport::OnSurfaceInput(
     const FApplicationEvent& Event,
     const FIntPoint& LocalPoint)
 {
-    return InputHandler.ExecuteIfBound(Event, LocalPoint);
+    OnInput.Broadcast(Event, LocalPoint);
+    return OnInput.IsBound() && (Event.IsMouse() || Event.IsKeyboard());
 }
 
 void FSceneViewport::ClampRectToTarget()
