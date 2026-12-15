@@ -168,8 +168,14 @@ namespace
         case ERHIShaderScalarType::Bool: Prefix = "bvec"; ScalarName = "bool"; break;
         default: return false;
         }
-        OutType = Varying.ComponentCount == 1
-            ? ScalarName : Prefix + std::to_string(Varying.ComponentCount);
+        if (Varying.ComponentCount == 1)
+        {
+            OutType = ScalarName;
+        }
+        else
+        {
+            OutType = std::string(Prefix) + std::to_string(Varying.ComponentCount);
+        }
         return true;
     }
 
