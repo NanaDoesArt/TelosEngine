@@ -285,7 +285,10 @@ enum class ERHIShaderStage : uint8_t
 enum class ERHIShaderSourceLanguage : uint8_t
 {
     GLSL,
-    SPIRV
+    SPIRV,
+    HLSL,
+    MSL,
+    WGSL
 };
 
 enum class ERHIShaderMatrixLayout : uint8_t
