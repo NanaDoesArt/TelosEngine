@@ -288,6 +288,12 @@ enum class ERHIShaderSourceLanguage : uint8_t
     SPIRV
 };
 
+enum class ERHIShaderMatrixLayout : uint8_t
+{
+    RowMajor,
+    ColumnMajor
+};
+
 enum class ERHIShaderScalarType : uint8_t
 {
     Unknown,
@@ -320,6 +326,7 @@ struct FRHIShaderStageInterface
 struct FRHIShaderCompilerOptions
 {
     ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    ERHIShaderMatrixLayout MatrixLayout = ERHIShaderMatrixLayout::ColumnMajor;
     FString Profile = "glsl_450";
 
     bool IsValid() const
