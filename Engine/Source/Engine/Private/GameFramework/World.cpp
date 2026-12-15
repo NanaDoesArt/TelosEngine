@@ -1,5 +1,6 @@
 #include "GameFramework/World.h"
 
+#include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
 #include "Renderer/Scene.h"
 
@@ -16,9 +17,6 @@ void RWorld::BeginPlay()
         return;
 
     bHasBegunPlay = true;
-
-    // Resolve each child by its stable object ID immediately before calling it.
-    // BeginPlay may destroy siblings or create additional world objects.
     TArray<uint64_t> BegunObjects;
     for (;;)
     {
@@ -37,8 +35,6 @@ void RWorld::BeginPlay()
 
         if (!NextObject)
         {
-            // A removed child may have been the last unprocessed entry. Re-scan
-            // once; the loop exits when every currently-owned child was visited.
             bool bHasPendingChild = false;
             for (RObject* Child : GetChildren())
                 if (!BegunObjects.Contains(Child->GetUniqueID()))
@@ -67,20 +63,36 @@ void RWorld::Tick(float DeltaSeconds)
 
     for (uint64_t ObjectID : ObjectIDs)
     {
-        // A previous Tick may have destroyed this child or one of its siblings.
         RObject* Object = FObjectRegistry::Get().FindInstance(ObjectID);
         if (WObject* WorldObject = Cast<WObject>(Object))
             WorldObject->Tick(DeltaSeconds);
     }
 }
 
-WCamera* RWorld::GetActiveCamera() const
+void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
+{
+    TArray<uint64_t> ObjectIDs;
+    for (RObject* Child : GetChildren())
+        ObjectIDs.Add(Child->GetUniqueID());
+
+    for (uint64_t ObjectID : ObjectIDs)
+        if (WPlayerController* Controller =
+                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectID)))
+            Controller->ProcessInputEvent(Event);
+}
+
+WCameraComponent* RWorld::GetActiveCamera() const
 {
     for (RObject* Object : GetChildren())
-        if (WCamera* Camera = Cast<WCamera>(Object))
+    {
+        WObject* WorldObject = Cast<WObject>(Object);
+        if (!WorldObject)
+            continue;
+
+        if (WCameraComponent* Camera = WorldObject->GetComponent<WCameraComponent>())
             if (Camera->IsActive())
                 return Camera;
-
+    }
     return nullptr;
 }
 
