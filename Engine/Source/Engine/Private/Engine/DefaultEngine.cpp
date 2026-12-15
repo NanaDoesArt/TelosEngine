@@ -22,10 +22,12 @@ namespace
     };
 
     const char* DefaultTriangleShader = R"(
-cbuffer ViewProjectionBuffer
+struct FViewProjectionParameters
 {
-    float4x4 u_viewProjection;
+    float4x4 ViewProjection;
 };
+
+ConstantBuffer<FViewProjectionParameters> ViewProjectionBuffer;
 
 struct VertexInput
 {
@@ -43,7 +45,7 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    output.Position = mul(float4(input.Position, 1.0), u_viewProjection);
+    output.Position = mul(float4(input.Position, 1.0), ViewProjectionBuffer.ViewProjection);
     output.Color = input.Color;
     return output;
 }
