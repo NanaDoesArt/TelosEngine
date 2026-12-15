@@ -95,6 +95,9 @@ public:
     // Text input. A text field turns this on while it has focus: it brings up the on-screen
     // keyboard where there is one, and routes IME composition to the application. While it is off,
     // typing produces KeyDown/KeyUp only, never TextInput.
+    bool SetRelativeMouseMode(bool bEnabled);
+    bool IsRelativeMouseMode() const;
+
     void SetTextInputActive(bool bActive);
     bool IsTextInputActive() const;
 
