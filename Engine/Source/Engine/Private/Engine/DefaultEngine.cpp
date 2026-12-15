@@ -45,7 +45,8 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    output.Position = mul(float4(input.Position, 1.0), ViewProjectionBuffer.u_viewProjection);
+    // Diagnostic: bypass camera and uniform data to isolate vertex inputs and rasterization.
+    output.Position = float4(input.Position.y, input.Position.z, 0.0, 1.0);
     output.Color = input.Color;
     return output;
 }
