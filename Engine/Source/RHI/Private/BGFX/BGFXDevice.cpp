@@ -793,18 +793,21 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
         bLoggedUniformBinding = true;
     }
 
-    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
+    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat3
+        || BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
     {
+        const uint32_t Dimension = BGFXUniform->GetDesc().Type == ERHIUniformType::Mat3 ? 3u : 4u;
+        const uint32_t MatrixElementCount = Dimension * Dimension;
         const float* Source = static_cast<const float*>(Data);
         TArray<float> Transposed;
-        Transposed.Reserve(static_cast<int32_t>(Count) * 16);
+        Transposed.Reserve(static_cast<int32_t>(Count) * static_cast<int32_t>(MatrixElementCount));
         for (uint16_t MatrixIndex = 0; MatrixIndex < Count; ++MatrixIndex)
         {
-            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * 16;
-            for (uint32_t Column = 0; Column < 4; ++Column)
+            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * MatrixElementCount;
+            for (uint32_t Column = 0; Column < Dimension; ++Column)
             {
-                for (uint32_t Row = 0; Row < 4; ++Row)
-                    Transposed.Add(Matrix[Row * 4 + Column]);
+                for (uint32_t Row = 0; Row < Dimension; ++Row)
+                    Transposed.Add(Matrix[Row * Dimension + Column]);
             }
         }
         // bgfx shader uniforms use the native column-major matrix representation.
@@ -1210,6 +1213,7 @@ TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc
     {
     case ERHIUniformType::Sampler: Type = bgfx::UniformType::Sampler; break;
     case ERHIUniformType::Vec4: Type = bgfx::UniformType::Vec4; break;
+    case ERHIUniformType::Mat3: Type = bgfx::UniformType::Mat3; break;
     case ERHIUniformType::Mat4: Type = bgfx::UniformType::Mat4; break;
     }
 
