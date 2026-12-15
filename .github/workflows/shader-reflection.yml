@@ -1,0 +1,70 @@
+name: Shader Reflection Validation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/shader-reflection.yml"
+      - "Engine/Source/Shaders/**"
+      - "Tests/Fixtures/Shaders/**"
+      - "BuildTools/Linux-x86_64/**"
+  push:
+    branches:
+      - Render-RHI
+    paths:
+      - ".github/workflows/shader-reflection.yml"
+      - "Engine/Source/Shaders/**"
+      - "Tests/Fixtures/Shaders/**"
+      - "BuildTools/Linux-x86_64/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slang-reflection:
+    name: Validate Slang reflection output
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile both graphics stages with reflection
+        shell: bash
+        run: |
+          set -euo pipefail
+          slangc="BuildTools/Linux-x86_64/slangc"
+          fixture="Tests/Fixtures/Shaders/Basic.slang"
+          test -x "$slangc"
+          output="$RUNNER_TEMP/shader-reflection"
+          mkdir -p "$output"
+
+          "$slangc" "$fixture" \
+            -target glsl -profile glsl_450 \
+            -entry VSMain -stage vertex \
+            -o "$output/Basic.vertex.glsl" \
+            -reflection-json "$output/Basic.vertex.reflection.json"
+
+          "$slangc" "$fixture" \
+            -target glsl -profile glsl_450 \
+            -entry PSMain -stage fragment \
+            -o "$output/Basic.fragment.glsl" \
+            -reflection-json "$output/Basic.fragment.reflection.json"
+
+          test -s "$output/Basic.vertex.glsl"
+          test -s "$output/Basic.fragment.glsl"
+          test -s "$output/Basic.vertex.reflection.json"
+          test -s "$output/Basic.fragment.reflection.json"
+
+      - name: Validate reflection JSON structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/shader-reflection"
+          for stage in vertex fragment; do
+            reflection="$output/Basic.$stage.reflection.json"
+            jq -e '
+              type == "object"
+              and (.entryPoints | type == "array")
+              and (.parameters | type == "array")
+            ' "$reflection" >/dev/null
+            echo "Validated $stage reflection metadata"
+          done
