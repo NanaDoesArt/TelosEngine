@@ -5,10 +5,10 @@
 #include "Math/Math.h"
 #include "Camera.generated.h"
 
-// Camera state is gameplay/world state. The renderer receives only the matrices
-// copied into FSceneView; it never retains this object.
+// Camera state belongs to an owning world object. The renderer only consumes
+// the resolved world transform and projection settings.
 RCLASS()
-class Engine_API WCamera final : public WObject
+class Engine_API WCameraComponent final : public WComponent
 {
     GENERATED()
 
@@ -16,16 +16,17 @@ public:
     void SetActive(bool bInActive) { bActive = bInActive; }
     bool IsActive() const { return bActive; }
 
-    void SetWorldLocation(const FVector3f& InLocation) { Location = InLocation; }
-    const FVector3f& GetWorldLocation() const { return Location; }
+    void SetRelativeLocation(const FVector3f& InLocation) { RelativeLocation = InLocation; }
+    const FVector3f& GetRelativeLocation() const { return RelativeLocation; }
+    FVector3f GetWorldLocation() const;
 
-    // Unreal-style degrees: pitch about +Y, yaw about +Z, roll about +X.
-    void SetWorldRotation(const FVector3f& InPitchYawRoll) { Rotation = InPitchYawRoll; }
-    const FVector3f& GetWorldRotation() const { return Rotation; }
+    // Pitch, yaw, roll in degrees.
+    void SetRelativeRotation(const FVector3f& InRotation) { RelativeRotation = InRotation; }
+    const FVector3f& GetRelativeRotation() const { return RelativeRotation; }
+    FVector3f GetWorldRotation() const;
 
     void SetFieldOfView(float InFieldOfView) { FieldOfView = InFieldOfView; }
     float GetFieldOfView() const { return FieldOfView; }
-
     void SetClipPlanes(float InNear, float InFar)
     {
         NearClipPlane = InNear;
@@ -35,8 +36,8 @@ public:
     float GetFarClipPlane() const { return FarClipPlane; }
 
 private:
-    FVector3f Location = FVector3f::ZeroVector;
-    FVector3f Rotation = FVector3f::ZeroVector;
+    FVector3f RelativeLocation = FVector3f(0.0f, 0.0f, 1.6f);
+    FVector3f RelativeRotation = FVector3f::ZeroVector;
     float FieldOfView = 90.0f;
     float NearClipPlane = 0.1f;
     float FarClipPlane = 10000.0f;
