@@ -17,34 +17,42 @@ namespace
 {
     struct FDefaultTriangleVertex
     {
-        float Position[3];
+        float Color[4];
     };
 
     const char* DefaultTriangleShader = R"(
 struct VertexInput
 {
-    float3 Position : POSITION;
+    uint VertexID : SV_VertexID;
+    float4 Color : COLOR0;
 };
 
 struct VertexOutput
 {
     float4 Position : SV_Position;
+    float4 Color : COLOR0;
 };
 
 [shader("vertex")]
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // Read the position from the real vertex buffer, but keep fragment output
-    // constant so this pass isolates position attribute binding.
-    output.Position = float4(input.Position, 1.0);
+    // Keep geometry on the known-good system vertex index path while testing
+    // real COLOR0 vertex-buffer input independently.
+    const float2 Positions[3] = {
+        float2(-0.8, -0.8),
+        float2( 0.8, -0.8),
+        float2( 0.0,  0.8)
+    };
+    output.Position = float4(Positions[input.VertexID], 0.0, 1.0);
+    output.Color = input.Color;
     return output;
 }
 
 [shader("fragment")]
-float4 PSMain() : SV_Target0
+float4 PSMain(VertexOutput input) : SV_Target0
 {
-    return float4(1.0, 0.0, 1.0, 1.0);
+    return input.Color;
 }
 )";
 }
@@ -53,9 +61,9 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ -0.8f, -0.8f, 0.0f }},
-        {{  0.8f, -0.8f, 0.0f }},
-        {{  0.0f,  0.8f, 0.0f }}
+        {{ 1.0f, 0.0f, 0.0f, 1.0f }},
+        {{ 0.0f, 1.0f, 0.0f, 1.0f }},
+        {{ 0.0f, 0.0f, 1.0f, 1.0f }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
@@ -64,8 +72,8 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
     BufferDesc.Layout.AttributeCount = 1;
     BufferDesc.Layout.Attributes[0] = {
-        ERHIVertexElement::Position, ERHIVertexFormat::Float3,
-        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
+        ERHIVertexElement::Color0, ERHIVertexFormat::Float4,
+        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
     };
 
     if (!VertexBuffer.Create(Device, BufferDesc, Vertices))
