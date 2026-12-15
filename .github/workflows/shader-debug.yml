@@ -37,7 +37,7 @@ jobs:
       - name: Install runtime and build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build xvfb libvulkan1 mesa-vulkan-drivers vulkan-tools \
+          sudo apt-get install --yes cmake ninja-build xvfb x11-apps python3-pil libvulkan1 mesa-vulkan-drivers vulkan-tools \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
             libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             libwayland-egl-backend-dev libdecor-0-dev libasound2-dev
@@ -81,29 +81,71 @@ jobs:
         run: |
           cmake --build build/shader-debug --target Game --parallel 2
 
-      - name: Run Game under a virtual display and retain shader intermediates
+      - name: Run Game, capture the X11 framebuffer, and retain shader intermediates
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p build/shader-intermediates build/shader-debug-logs
           chmod +x BuildTools/Linux-x86_64/slangc BuildTools/Linux-x86_64/shaderc
-          # The staged runtime executable may lose its executable bit during packaging/copying.
           chmod +x Build/Binaries/Release/Game/Game
-          set +e
-          timeout --signal=INT --kill-after=5s 25s xvfb-run -a env \
-            TMPDIR="$GITHUB_WORKSPACE/build/shader-intermediates" \
-            TELOS_KEEP_SHADER_INTERMEDIATES=1 \
-            VK_LOADER_DEBUG=error,warn \
-            SDL_VIDEODRIVER=x11 \
-            ./Build/Binaries/Release/Game/Game 2>&1 | tee build/shader-debug-logs/game.log
-          status=${PIPESTATUS[0]}
-          set -e
-          # A timeout is expected: Game is an interactive application. Preserve
-          # its output and shader files, but fail on startup/crash errors.
-          if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
-            echo "Game exited unexpectedly with status $status"
-            exit "$status"
-          fi
+          timeout --signal=INT --kill-after=5s 30s xvfb-run -a bash -euo pipefail -c '
+            export TMPDIR="$GITHUB_WORKSPACE/build/shader-intermediates"
+            export TELOS_KEEP_SHADER_INTERMEDIATES=1
+            export VK_LOADER_DEBUG=error,warn
+            export SDL_VIDEODRIVER=x11
+
+            ./Build/Binaries/Release/Game/Game > build/shader-debug-logs/game.log 2>&1 &
+            game_pid=$!
+            cleanup() {
+              kill -INT "$game_pid" 2>/dev/null || true
+              wait "$game_pid" 2>/dev/null || true
+            }
+            trap cleanup EXIT
+
+            ready=0
+            for attempt in $(seq 1 25); do
+              if grep -q "Draw submitted:" build/shader-debug-logs/game.log; then
+                ready=1
+                break
+              fi
+              if ! kill -0 "$game_pid" 2>/dev/null; then
+                break
+              fi
+              sleep 1
+            done
+            if [[ "$ready" -ne 1 ]]; then
+              cat build/shader-debug-logs/game.log
+              echo "Game did not submit a draw before framebuffer capture."
+              exit 1
+            fi
+
+            # Capture the root window after the renderer has submitted a frame.
+            xwd -root -silent -out build/shader-debug-logs/framebuffer.xwd
+            wait "$game_pid" || game_status=$?
+            if [[ "${game_status:-0}" -ne 0 ]]; then
+              echo "Game exited unexpectedly with status ${game_status}"
+              exit "$game_status"
+            fi
+          '
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+
+          image_path = Path("build/shader-debug-logs/framebuffer.xwd")
+          if not image_path.is_file() or image_path.stat().st_size == 0:
+              raise SystemExit("X11 framebuffer capture is missing or empty.")
+
+          image = Image.open(image_path).convert("RGB")
+          magenta_pixels = sum(1 for r, g, b in image.getdata()
+                               if r >= 240 and g <= 15 and b >= 240)
+          print(f"Captured framebuffer: {image.width}x{image.height}; "
+                f"{magenta_pixels} magenta pixels.")
+          if magenta_pixels < 100:
+              raise SystemExit(
+                  "Expected the test fragment shader's magenta output in the "
+                  "captured framebuffer, but found fewer than 100 matching pixels."
+              )
+          PY
           grep -E "Normalized HLSL|Generated varying definition|Shader intermediates retained|shaderc failed|Device initialized|Draw submitted" \
             build/shader-debug-logs/game.log || true
           if ! grep -q "Device initialized with renderer" build/shader-debug-logs/game.log; then
