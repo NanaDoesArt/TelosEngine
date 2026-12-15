@@ -903,10 +903,8 @@ bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
 
     if (InitialTarget.Kind == ERHIRenderTargetKind::Window)
     {
-        // BGFX needs the native display/window pair before renderer initialization.
-        // The swap-chain handles alone are too late: bgfx::init creates the platform context.
-        Init.platformData.nwh = reinterpret_cast<void*>(InitialTarget.Window.Window);
-        Init.platformData.ndt = reinterpret_cast<void*>(InitialTarget.Window.Display);
+        // BGFX keeps the native window/display pair on the initial swap-chain
+        // description; PlatformData only carries the native handle type/context.
         ConfigureSwapChain(Init.swapChain, InitialTarget);
     }
 
