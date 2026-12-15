@@ -11,6 +11,33 @@ enum class EShaderStage : uint8_t
     Compute
 };
 
+enum class EShaderScalarType : uint8_t
+{
+    Unknown,
+    Bool,
+    Int,
+    UInt,
+    Float,
+    Double
+};
+
+struct FShaderInterfaceVariable
+{
+    FString Name;
+    FString Semantic;
+    uint32_t SemanticIndex = 0;
+    uint32_t Location = 0;
+    EShaderScalarType ScalarType = EShaderScalarType::Unknown;
+    uint8_t ComponentCount = 0;
+    bool bSystemValue = false;
+};
+
+struct FShaderStageInterface
+{
+    TArray<FShaderInterfaceVariable> Inputs;
+    TArray<FShaderInterfaceVariable> Outputs;
+};
+
 // Describes one engine-authored Slang entry point. The output is an intermediate
 // representation consumed by the active RHI backend; no backend target is selected
 // or exposed by this description.
@@ -61,8 +88,12 @@ class Shaders_API FShaderCompiler
 public:
     // Compiles Slang entry points to the engine's intermediate shader source.
     // Backend-specific compilation is delegated to IRHIDevice.
-    static bool CompileToIntermediate(const FShaderCompileDesc& Desc);
+    static bool CompileToIntermediate(
+        const FShaderCompileDesc& Desc,
+        FShaderStageInterface* OutInterface = nullptr);
     static bool CompileProgramToIntermediate(
         const FShaderCompileDesc& VertexDesc,
-        const FShaderCompileDesc& FragmentDesc);
+        const FShaderCompileDesc& FragmentDesc,
+        FShaderStageInterface* OutVertexInterface = nullptr,
+        FShaderStageInterface* OutFragmentInterface = nullptr);
 };
