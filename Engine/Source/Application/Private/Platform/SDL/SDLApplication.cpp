@@ -450,6 +450,20 @@ namespace
             bShouldClose = true;
         }
 
+        bool SetRelativeMouseMode(bool bEnabled) override
+        {
+            if (!Window || bHeadless) return false;
+            if (!SDL_SetWindowRelativeMouseMode(Window, bEnabled))
+            {
+                TELOS_LOG(LogCore, Warning, "[SDL] Failed to {} relative mouse mode: {}", bEnabled ? "enable" : "disable", SDL_GetError());
+                return false;
+            }
+            bRelativeMouseMode = bEnabled;
+            return true;
+        }
+
+        bool IsRelativeMouseMode() const override { return bRelativeMouseMode; }
+
         void SetTextInputActive(bool bActive) override
         {
             if (!Window)
@@ -538,6 +552,7 @@ namespace
         bool bVisible = false;
         bool bShouldClose = false;
         bool bTextInputActive = false;
+        bool bRelativeMouseMode = false;
     };
 
     class FSDLApplication final : public FPlatformApplication
