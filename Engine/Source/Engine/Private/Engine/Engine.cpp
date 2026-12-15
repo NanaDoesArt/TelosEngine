@@ -136,6 +136,8 @@ void REngine::Tick(const FFrameTime& FrameTime)
     }
 }
 
-void REngine::OnApplicationEvent(const FApplicationEvent&)
+void REngine::OnApplicationEvent(const FApplicationEvent& Event)
 {
+    if (World)
+        World->DispatchInputEvent(Event);
 }
