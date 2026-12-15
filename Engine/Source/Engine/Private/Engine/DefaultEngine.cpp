@@ -18,6 +18,7 @@ namespace
 {
     struct FDefaultTriangleVertex
     {
+        float Position[3];
         uint8_t Color[4];
     };
 
@@ -25,6 +26,7 @@ namespace
 struct VertexInput
 {
     uint VertexID : SV_VertexID;
+    float3 Position : POSITION;
     float4 Color : COLOR0;
 };
 
@@ -38,14 +40,8 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // Keep geometry on the known-good system vertex index path while testing
-    // real COLOR0 vertex-buffer input independently.
-    const float3 Positions[3] = {
-        float3(-0.8, -0.8, 0.0),
-        float3( 0.8, -0.8, 0.0),
-        float3( 0.0,  0.8, 0.0)
-    };
-    output.Position = float4(Positions[input.VertexID], 1.0);
+    // Consume real three-dimensional POSITION and COLOR0 vertex attributes.
+    output.Position = float4(input.Position, 1.0);
     output.Color = input.Color;
     return output;
 }
@@ -62,17 +58,21 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ 255, 0, 0, 255 }},
-        {{ 0, 255, 0, 255 }},
-        {{ 0, 0, 255, 255 }}
+        {{ -0.8f, -0.8f, 0.0f }, { 255, 0, 0, 255 }},
+        {{  0.8f, -0.8f, 0.0f }, { 0, 255, 0, 255 }},
+        {{  0.0f,  0.8f, 0.0f }, { 0, 0, 255, 255 }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
     BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
     BufferDesc.DebugName = "DefaultSceneTriangle";
     BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
-    BufferDesc.Layout.AttributeCount = 1;
+    BufferDesc.Layout.AttributeCount = 2;
     BufferDesc.Layout.Attributes[0] = {
+        ERHIVertexElement::Position, ERHIVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
+    };
+    BufferDesc.Layout.Attributes[1] = {
         ERHIVertexElement::Color0, ERHIVertexFormat::UNorm8x4,
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
     };
