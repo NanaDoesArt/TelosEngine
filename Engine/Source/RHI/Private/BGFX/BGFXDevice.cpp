@@ -421,6 +421,7 @@ private:
     bool bHasMainSwapChain = false;
     bool bInitializedWithMainSwapChain = false;
     bool bInFrame = false;
+    bool bLoggedFrameStats = false;
     uint16_t NextViewId = 0;
     TArray<uint16_t> FreeViewIds;
 };
@@ -956,6 +957,7 @@ void FBGFXDevice::Shutdown()
     bHasMainSwapChain = false;
     bInitializedWithMainSwapChain = false;
     bInFrame = false;
+    bLoggedFrameStats = false;
     NextViewId = 0;
     FreeViewIds.Empty();
 }
@@ -1247,6 +1249,26 @@ void FBGFXDevice::EndFrame()
     }
 
     bgfx::frame();
+
+    // Report what the backend actually processed, rather than treating API-side
+    // submission as proof that the GPU executed the draw.
+    if (!bLoggedFrameStats)
+    {
+        const bgfx::Stats* Stats = bgfx::getStats();
+        if (Stats)
+        {
+            TELOS_LOG(LogCore, Info,
+                "[RHI/BGFX] First frame stats: draws={}, triangle-primitives={}, programs={}, vertex-buffers={}, backbuffer={}x{}.",
+                Stats->numDraw,
+                Stats->numPrims[bgfx::Topology::TriList],
+                Stats->numPrograms,
+                Stats->numVertexBuffers,
+                Stats->width,
+                Stats->height);
+            bLoggedFrameStats = true;
+        }
+    }
+
     bInFrame = false;
 }
 
