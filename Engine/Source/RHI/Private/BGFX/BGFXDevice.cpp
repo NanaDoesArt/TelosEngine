@@ -335,6 +335,8 @@ private:
     bgfx::IndexBufferHandle BoundIndexBuffer = BGFX_INVALID_HANDLE;
     uint32_t BoundVertexCount = 0;
     uint32_t BoundIndexCount = 0;
+    bool bLoggedUniformBinding = false;
+    bool bLoggedDrawSubmission = false;
 };
 
 class FBGFXDevice final : public IRHIDevice
@@ -757,7 +759,27 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
     if (!BGFXUniform->IsValid() || !Data || Count == 0
         || BGFXUniform->GetDesc().Type == ERHIUniformType::Sampler
         || Count > BGFXUniform->GetDesc().Count)
+    {
+        if (!bLoggedUniformBinding)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI/BGFX] Uniform update rejected: valid={}, data={}, count={}, capacity={}, name='{}'.",
+                BGFXUniform->IsValid(), Data != nullptr, Count, BGFXUniform->GetDesc().Count,
+                BGFXUniform->GetDesc().Name.CStr());
+            bLoggedUniformBinding = true;
+        }
         return;
+    }
+
+    if (!bLoggedUniformBinding)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] First uniform update: name='{}', type={}, count={}.",
+            BGFXUniform->GetDesc().Name.CStr(),
+            static_cast<uint32_t>(BGFXUniform->GetDesc().Type),
+            Count);
+        bLoggedUniformBinding = true;
+    }
 
     if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
     {
@@ -783,13 +805,33 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
 
 void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
-    if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundProgram) && VertexCount > 0
-        && static_cast<uint64_t>(FirstVertex) + VertexCount <= BoundVertexCount)
+    const bool bCanSubmit = bgfx::isValid(BoundVertexBuffer)
+        && bgfx::isValid(BoundProgram) && VertexCount > 0
+        && static_cast<uint64_t>(FirstVertex) + VertexCount <= BoundVertexCount;
+    if (!bCanSubmit)
     {
-        bgfx::setVertexBuffer(0, BoundVertexBuffer, FirstVertex, VertexCount);
-        bgfx::setState(ToBGFXPipelineFlags(PipelineState));
-        bgfx::submit(ViewId, BoundProgram);
-        bTouched = true;
+        if (!bLoggedDrawSubmission)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI/BGFX] Draw rejected: vertexBuffer={}, program={}, requestedVertices={}, firstVertex={}, availableVertices={}, view={}.",
+                bgfx::isValid(BoundVertexBuffer), bgfx::isValid(BoundProgram),
+                VertexCount, FirstVertex, BoundVertexCount, ViewId);
+            bLoggedDrawSubmission = true;
+        }
+        return;
+    }
+
+    bgfx::setVertexBuffer(0, BoundVertexBuffer, FirstVertex, VertexCount);
+    bgfx::setState(ToBGFXPipelineFlags(PipelineState));
+    bgfx::submit(ViewId, BoundProgram);
+    bTouched = true;
+
+    if (!bLoggedDrawSubmission)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] Draw submitted: vertices={}, firstVertex={}, view={}.",
+            VertexCount, FirstVertex, ViewId);
+        bLoggedDrawSubmission = true;
     }
 }
 
