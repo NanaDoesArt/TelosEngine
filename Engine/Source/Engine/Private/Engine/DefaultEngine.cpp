@@ -4,6 +4,9 @@
 #include "Engine/SceneViewportManager.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/World.h"
+#include "GameFramework/PlayerUnit.h"
+#include "GameFramework/PlayerController.h"
+#include "Application/Application.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
 #include "RHI/RHIDevice.h"
@@ -269,7 +272,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         return;
     }
 
-    WCameraComponent* Camera = PlayerUnit->AddComponent<WCameraComponent>();
+    WCameraComponent* Camera = NewObject<WCameraComponent>(PlayerUnit);
     WPlayerController* PlayerController = NewObject<WPlayerController>(World);
     if (!Camera || !PlayerController)
     {
@@ -277,6 +280,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         return;
     }
     PlayerController->Possess(PlayerUnit);
+    PlayerController->SetInputWindowId(MainWindow->GetWindowId());
 
     IRHIDevice* Device = MainWindow->GetRenderDevice();
     if (!Device)
