@@ -1,30 +1,32 @@
 #include "RObject.h"
 
 #include "Core.h"
-#include "Modules/ModuleManager.h"
-#include "Modules/ModuleStartup.h"
 #include "ObjectRuntime.h"
 #include "ReflectionRegistry.h"
 
-namespace
+class FRObjectModule : public IModuleInterface
 {
-    // The object runtime is engine infrastructure, not a module lifecycle
-    // implementation. Register this narrow initialization task with the
-    // generated module wrapper; the module manager still owns its lifetime.
-    bool InitializeRObjectModule(const FString& ModuleName)
+public:
+    bool PrepareModule() override
     {
-        TELOS_LOG(
-            LogCore,
-            Info,
-            "[Engine_RObject] Initializing object runtime..."
-        );
-
         // Install built-in value types before automatic class contributions
         // are registered by the generated wrapper.
         FReflectionRegistry::Get();
 
-        return RegisterObjectRuntime(ModuleName.CStr());
+        TELOS_LOG(LogCore, Info, "[Engine_RObject] Initializing object runtime...");
+        return RegisterObjectRuntime(TELOS_CURRENT_MODULE_NAME);
     }
 
-    REGISTER_MODULE_STARTUP(InitializeRObjectModule)
-}
+    bool StartupModule() override
+    {
+        TELOS_LOG(LogCore, Info, "[Engine_RObject] Module started!");
+        return true;
+    }
+
+    void ShutdownModule() override
+    {
+        TELOS_LOG(LogCore, Info, "[Engine_RObject] Module shutting down!");
+    }
+};
+
+IMPLEMENT_MODULE(FRObjectModule)

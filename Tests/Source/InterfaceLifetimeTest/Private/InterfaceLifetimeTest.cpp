@@ -154,6 +154,12 @@ public:
         return true;
     }
 
+    void ShutdownModule() override
+    {
+        // The test feature is owned by this module and is removed by ModuleManager
+        // before this module's image is released.
+    }
+
     bool FinalizeModule() override
     {
         ++FinalizeAttempts;

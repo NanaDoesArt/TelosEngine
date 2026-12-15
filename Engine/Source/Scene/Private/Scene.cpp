@@ -49,3 +49,22 @@ void FScene::GatherVisiblePrimitives(
             OutPrimitives.Add(&Primitive);
     }
 }
+
+#include "Core.h"
+
+class FSceneModule : public IModuleInterface
+{
+public:
+    bool StartupModule() override
+    {
+        TELOS_LOG(LogCore, Info, "[Engine_Scene] Module started!");
+        return true;
+    }
+
+    void ShutdownModule() override
+    {
+        TELOS_LOG(LogCore, Info, "[Engine_Scene] Module shutting down!");
+    }
+};
+
+IMPLEMENT_MODULE(FSceneModule)

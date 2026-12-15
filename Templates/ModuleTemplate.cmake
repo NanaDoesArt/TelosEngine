@@ -164,48 +164,46 @@ if(MODULE_PACKAGE_PATH)
     list(APPEND SOURCE_FILES "${MODULE_PACKAGE_CPP}")
 endif()
 
-# A normal module has no author-defined lifecycle class. Generate its entry point
-# into the build tree so the module still exports the same validated C ABI and
-# performs automatic reflected-class registration. When a module needs custom
-# lifecycle behavior, its implementation belongs in the module-named source file
-# (Private/<Module>.cpp), matching the F<Module>Module naming convention.
+# Every runtime module owns an explicit lifecycle implementation in its
+# module-named private source file. Do not synthesize a fallback: missing module
+# implementations are configuration errors, not an invitation to silently replace
+# the module's responsibilities with a generic class.
 set(MODULE_ENTRY_POINT_SOURCE "${PRIVATE_DIR}/${MODULE_NAME}.cpp")
-set(MODULE_HAS_EXPLICIT_ENTRY_POINT FALSE)
-if(EXISTS "${MODULE_ENTRY_POINT_SOURCE}")
-    file(READ "${MODULE_ENTRY_POINT_SOURCE}" MODULE_ENTRY_POINT_CONTENT)
-    string(FIND "${MODULE_ENTRY_POINT_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
-    if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
-        set(MODULE_HAS_EXPLICIT_ENTRY_POINT TRUE)
-    endif()
+if(NOT EXISTS "${MODULE_ENTRY_POINT_SOURCE}")
+    message(FATAL_ERROR
+        "[Telos] Runtime module '${QUALIFIED_MODULE_NAME}' is missing its explicit "
+        "module implementation source '${MODULE_ENTRY_POINT_SOURCE}'.")
 endif()
 
-# Do not silently accept a lifecycle implementation hidden in an unrelated
-# source file. Keeping the entry point in <Module>.cpp makes module ownership
-# obvious and gives the generated default a single, predictable override point.
-foreach(SOURCE_FILE IN LISTS SOURCE_FILES)
-    if(SOURCE_FILE STREQUAL MODULE_ENTRY_POINT_SOURCE)
-        continue()
-    endif()
-    file(READ "${SOURCE_FILE}" MODULE_SOURCE_CONTENT)
-    string(FIND "${MODULE_SOURCE_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
-    if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
+file(READ "${MODULE_ENTRY_POINT_SOURCE}" MODULE_ENTRY_POINT_CONTENT)
+foreach(REQUIRED_MODULE_TOKEN
+        "class "
+        ": public IModuleInterface"
+        "StartupModule() override"
+        "ShutdownModule() override"
+        "IMPLEMENT_MODULE(")
+    string(FIND "${MODULE_ENTRY_POINT_CONTENT}" "${REQUIRED_MODULE_TOKEN}" REQUIRED_TOKEN_POSITION)
+    if(REQUIRED_TOKEN_POSITION EQUAL -1)
         message(FATAL_ERROR
-            "[Telos] Module '${QUALIFIED_MODULE_NAME}' declares IMPLEMENT_MODULE(...) in '${SOURCE_FILE}'. "
-            "The module implementation must be in '${MODULE_NAME}.cpp' under Private/.")
+            "[Telos] '${MODULE_ENTRY_POINT_SOURCE}' must define an explicit "
+            "IModuleInterface implementation with StartupModule(), ShutdownModule(), "
+            "and IMPLEMENT_MODULE(...).")
     endif()
 endforeach()
 
-if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
-    set(MODULE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated")
-    file(MAKE_DIRECTORY "${MODULE_GENERATED_DIR}")
-    set(MODULE_ENTRY_POINT_CPP "${MODULE_GENERATED_DIR}/ModuleEntryPoint.cpp")
-    file(WRITE "${MODULE_ENTRY_POINT_CPP}"
-        "#include \"Modules/ModuleInterface.h\"\n"
-        "class FDefaultModuleImpl : public IModuleInterface {};\n"
-        "IMPLEMENT_MODULE(FDefaultModuleImpl)\n"
-    )
-    list(APPEND SOURCE_FILES "${MODULE_ENTRY_POINT_CPP}")
-endif()
+# IMPLEMENT_MODULE must live in the module-named entry source, never in an
+# unrelated translation unit. This keeps the module's exported ABI unambiguous.
+foreach(SOURCE_FILE IN LISTS SOURCE_FILES)
+    if(NOT "${SOURCE_FILE}" STREQUAL "${MODULE_ENTRY_POINT_SOURCE}")
+        file(READ "${SOURCE_FILE}" MODULE_SOURCE_CONTENT)
+        string(FIND "${MODULE_SOURCE_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
+        if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
+            message(FATAL_ERROR
+                "[Telos] '${SOURCE_FILE}' contains IMPLEMENT_MODULE(...), but the "
+                "entry point must be defined only in '${MODULE_ENTRY_POINT_SOURCE}'.")
+        endif()
+    endif()
+endforeach()
 
 # Generated registrations are appended after custom entry-point source scanning.
 list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
