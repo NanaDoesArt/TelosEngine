@@ -304,6 +304,15 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     }
 
     const fs::path IntermediatePath = OutputPath.string() + ".slang.glsl";
+    fs::path ReflectionPath = Desc.ReflectionOutputPath.IsEmpty()
+        ? fs::path(OutputPath.string() + ".reflection.json")
+        : fs::absolute(fs::path(Desc.ReflectionOutputPath.CStr()), Error);
+    if (Error || ReflectionPath == OutputPath || ReflectionPath == IntermediatePath)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Invalid reflection output path for '{}'.", Desc.SourcePath.CStr());
+        return false;
+    }
 
     if (!fs::is_regular_file(SourcePath, Error) || Error)
     {
@@ -331,6 +340,8 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     Error.clear();
     fs::remove(IntermediatePath, Error);
     Error.clear();
+    fs::remove(ReflectionPath, Error);
+    Error.clear();
 
     fs::path SlangCompilerPath;
     fs::path BGFXCompilerPath;
@@ -352,6 +363,8 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     SlangArguments.Add(StageName);
     SlangArguments.Add("-o");
     SlangArguments.Add(FString(IntermediatePath.string().c_str()));
+    SlangArguments.Add("-reflection-json");
+    SlangArguments.Add(FString(ReflectionPath.string().c_str()));
 
     for (const FString& IncludeDirectory : Desc.IncludeDirectories)
     {
@@ -375,6 +388,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
         {
             fs::remove(IntermediatePath, Error);
         }
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
@@ -389,6 +403,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
         {
             fs::remove(IntermediatePath, Error);
         }
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
@@ -400,6 +415,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
         {
             fs::remove(IntermediatePath, Error);
         }
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
@@ -435,6 +451,7 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     if (!bPackaged)
     {
         fs::remove(OutputPath, Error);
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
@@ -447,6 +464,19 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
             "[ShaderCompiler] BGFX shaderc did not produce a valid {} shader binary for '{}'.",
             StageName, Desc.SourcePath.CStr());
         fs::remove(OutputPath, Error);
+        fs::remove(ReflectionPath, Error);
+        return false;
+    }
+
+    Error.clear();
+    if (!fs::is_regular_file(ReflectionPath, Error) || Error
+        || fs::file_size(ReflectionPath, Error) == 0 || Error)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ShaderCompiler] Slang did not produce reflection metadata for '{}'.",
+            Desc.SourcePath.CStr());
+        fs::remove(OutputPath, Error);
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
@@ -465,7 +495,9 @@ bool FShaderCompiler::CompileProgramToBGFXBinaries(
         || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
         || VertexDesc.BGFXShaderCompilerPath != FragmentDesc.BGFXShaderCompilerPath
         || VertexDesc.BGFXVaryingDefinitionPath != FragmentDesc.BGFXVaryingDefinitionPath
-        || VertexDesc.OutputPath == FragmentDesc.OutputPath)
+        || VertexDesc.OutputPath == FragmentDesc.OutputPath
+        || (!VertexDesc.ReflectionOutputPath.IsEmpty()
+            && VertexDesc.ReflectionOutputPath == FragmentDesc.ReflectionOutputPath))
     {
         TELOS_LOG(LogCore, Error,
             "[ShaderCompiler] Vertex and fragment descriptions must use distinct outputs and the same BGFX target.");
@@ -485,6 +517,10 @@ bool FShaderCompiler::CompileProgramToBGFXBinaries(
         {
             std::filesystem::remove(VertexOutput, Error);
         }
+        const std::filesystem::path VertexReflection = VertexDesc.ReflectionOutputPath.IsEmpty()
+            ? std::filesystem::path(VertexDesc.OutputPath.CStr() + std::string(".reflection.json"))
+            : std::filesystem::path(VertexDesc.ReflectionOutputPath.CStr());
+        std::filesystem::remove(VertexReflection, Error);
         return false;
     }
 
