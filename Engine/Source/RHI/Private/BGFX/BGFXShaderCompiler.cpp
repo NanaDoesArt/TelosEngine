@@ -253,9 +253,19 @@ namespace
         std::string Line;
         while (std::getline(Lines, Line))
         {
-            // Keep Slang's #version directive. BGFX's GLSL frontend uses its
-            // parser default (GLSL 110) when the source has no explicit version,
-            // which rejects modern constructs such as layout(location = ...).
+            // Keep Slang's GLSL version, but make the desktop profile explicit.
+            // glslang (used by BGFX shaderc) rejects a bare #version 450 and asks
+            // for an explicit core / compatibility profile.
+            if (First != std::string::npos && Line.compare(First, 8, "#version") == 0)
+            {
+                const std::string VersionLine = Line.substr(First);
+                if (VersionLine.find(" core") == std::string::npos
+                    && VersionLine.find(" compatibility") == std::string::npos
+                    && VersionLine.find(" es") == std::string::npos)
+                {
+                    Line += " core";
+                }
+            }
 
 
             // Slang emits these GLSL default-layout declarations for matrix packing.
