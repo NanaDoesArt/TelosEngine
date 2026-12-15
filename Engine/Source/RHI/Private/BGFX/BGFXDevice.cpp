@@ -390,6 +390,22 @@ public:
     void Shutdown() override;
     bool IsInitialized() const override { return bInitialized; }
     const char* GetBackendName() const override { return "BGFX"; }
+    FRHIDeviceCapabilities GetCapabilities() const override
+    {
+        FRHIDeviceCapabilities Capabilities;
+        if (!bInitialized)
+            return Capabilities;
+
+        const bgfx::Caps* BGFXCapabilities = bgfx::getCaps();
+        if (!BGFXCapabilities)
+            return Capabilities;
+
+        Capabilities.bIsKnown = true;
+        Capabilities.bComputeShaders =
+            (BGFXCapabilities->supported & BGFX_CAPS_COMPUTE) != 0;
+        return Capabilities;
+    }
+
     FRHIShaderCompilerOptions GetShaderCompilerOptions() const override
     {
         FRHIShaderCompilerOptions Options;
