@@ -3,6 +3,7 @@
 #include "Core.h"
 #include "HAL/PlatformProcess.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -12,6 +13,7 @@
 #include <regex>
 #include <set>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -157,15 +159,17 @@ namespace
         if (Varying.ComponentCount < 1 || Varying.ComponentCount > 4)
             return false;
         const char* Prefix = nullptr;
+        const char* ScalarName = nullptr;
         switch (Varying.ScalarType)
         {
-        case ERHIShaderScalarType::Float: Prefix = "vec"; break;
-        case ERHIShaderScalarType::Int: Prefix = "ivec"; break;
-        case ERHIShaderScalarType::UInt: Prefix = "uvec"; break;
-        case ERHIShaderScalarType::Bool: Prefix = "bvec"; break;
+        case ERHIShaderScalarType::Float: Prefix = "vec"; ScalarName = "float"; break;
+        case ERHIShaderScalarType::Int: Prefix = "ivec"; ScalarName = "int"; break;
+        case ERHIShaderScalarType::UInt: Prefix = "uvec"; ScalarName = "uint"; break;
+        case ERHIShaderScalarType::Bool: Prefix = "bvec"; ScalarName = "bool"; break;
         default: return false;
         }
-        OutType = Prefix + std::to_string(Varying.ComponentCount);
+        OutType = Varying.ComponentCount == 1
+            ? ScalarName : Prefix + std::to_string(Varying.ComponentCount);
         return true;
     }
 
@@ -219,6 +223,7 @@ namespace
 
         if (Desc.Stage == ERHIShaderStage::Vertex)
         {
+            std::vector<std::tuple<size_t, size_t, std::string>> LocationReplacements;
             for (const FRHIShaderVarying& Varying : Desc.Interface.Inputs)
             {
                 bgfx::Attrib::Enum Attribute;
@@ -240,8 +245,22 @@ namespace
                 const uint32_t BGFXLocation = static_cast<uint32_t>(Attribute);
                 const size_t NumberStart = static_cast<size_t>(Match.position(1) + Match.length(1));
                 const size_t NumberLength = Match.length(0) - Match.length(1) - Match.length(2);
-                ShaderText.replace(NumberStart, NumberLength, std::to_string(BGFXLocation));
+                LocationReplacements.emplace_back(
+                    NumberStart, NumberLength, std::to_string(BGFXLocation));
                 Inputs.insert(Name);
+            }
+
+            std::sort(LocationReplacements.begin(), LocationReplacements.end(),
+                [](const auto& Left, const auto& Right)
+                {
+                    return std::get<0>(Left) > std::get<0>(Right);
+                });
+            for (const auto& Replacement : LocationReplacements)
+            {
+                ShaderText.replace(
+                    std::get<0>(Replacement),
+                    std::get<1>(Replacement),
+                    std::get<2>(Replacement));
             }
 
             for (const FRHIShaderVarying& Varying : Desc.Interface.Outputs)
