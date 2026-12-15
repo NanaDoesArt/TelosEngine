@@ -9,11 +9,11 @@ set(PUBLIC_DEPENDENCY_MODULES
         Engine::RObject
         Engine::Surface
         Engine::RenderCore
+        Engine::RHI
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
         Engine::Renderer
-        Engine::RHI
         Engine::Shaders
 )
 
