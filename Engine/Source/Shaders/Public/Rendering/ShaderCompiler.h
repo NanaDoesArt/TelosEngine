@@ -56,6 +56,7 @@ struct FShaderCompileDesc
     // Slang emits a portable intermediate source representation for the RHI.
     FString IntermediateTarget = "glsl";
     FString IntermediateProfile = "glsl_450";
+    bool bColumnMajorMatrices = true;
 
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;
