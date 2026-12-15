@@ -343,6 +343,7 @@ struct FRHIShaderCompileDesc
 {
     FString SourcePath;
     FString WorkingDirectory;
+    FString EntryPoint;
     ERHIShaderStage Stage = ERHIShaderStage::Vertex;
     ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
     FRHIShaderStageInterface Interface;
