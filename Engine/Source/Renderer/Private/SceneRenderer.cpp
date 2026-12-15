@@ -117,7 +117,7 @@ void FSceneRenderer::RenderViewFamily(
                 "[Renderer] First scene view: primitives={}, visible={}, rect=({}, {}, {}x{}), target={}x{}.",
                 ViewFamily.Scene->GetPrimitiveCount(),
                 VisiblePrimitives.Num(),
-                View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height,
+                View.ViewRect.Min.X, View.ViewRect.Min.Y, View.ViewRect.Width(), View.ViewRect.Height(),
                 Context.Target.GetWidth(), Context.Target.GetHeight());
 
             for (const FScenePrimitive* Primitive : VisiblePrimitives)
