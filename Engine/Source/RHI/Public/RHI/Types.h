@@ -4,8 +4,23 @@
 #include "HAL/NativeWindowHandle.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
+#include "TypeRegistration.h"
 
 #include <cstdint>
+
+// Graphics API requested by the engine. Default lets the active RHI implementation
+// resolve the best supported API for the current platform.
+RENUM()
+enum class ERHIGraphicsAPI : uint8_t
+{
+    Default,
+    Vulkan,
+    Direct3D11,
+    Direct3D12,
+    Metal,
+    OpenGL,
+    OpenGLES
+};
 
 // ==============================================================================
 // Backend-neutral RHI descriptions.
@@ -81,6 +96,7 @@ struct FRHIRenderTargetDesc
 
 struct FRHIDeviceDesc
 {
+    ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
     bool bEnableDebug = false;
     bool bVSync = true;
 };
