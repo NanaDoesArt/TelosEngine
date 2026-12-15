@@ -121,6 +121,7 @@ jobs:
 
             # Capture the root window after the renderer has submitted a frame.
             xwd -root -silent -out build/shader-debug-logs/framebuffer.xwd
+            kill -INT "$game_pid" 2>/dev/null || true
             wait "$game_pid" || game_status=$?
             if [[ "${game_status:-0}" -ne 0 ]]; then
               echo "Game exited unexpectedly with status ${game_status}"
