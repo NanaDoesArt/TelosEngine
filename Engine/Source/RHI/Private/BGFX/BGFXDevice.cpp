@@ -358,7 +358,7 @@ public:
         {
         case bgfx::RendererType::OpenGL:
             Options.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
-            Options.Profile = "glsl_450";
+            Options.Profile = "glsl_430";
             break;
         case bgfx::RendererType::Direct3D11:
             Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
