@@ -55,6 +55,9 @@ public:
     virtual bool ShouldClose() const = 0;
     virtual void RequestClose() = 0;
 
+    virtual bool SetRelativeMouseMode(bool bEnabled) = 0;
+    virtual bool IsRelativeMouseMode() const = 0;
+
     virtual void SetTextInputActive(bool bActive) = 0;
     virtual bool IsTextInputActive() const = 0;
     virtual void SetTextInputArea(int32 X, int32 Y, int32 Width, int32 Height, int32 CursorOffset) = 0;
