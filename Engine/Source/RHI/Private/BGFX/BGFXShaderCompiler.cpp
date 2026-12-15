@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cctype>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -705,15 +706,23 @@ bool CompileBGFXShader(
         }
     }
 
-    if (bSuccess)
+    const char* KeepIntermediates = std::getenv("TELOS_KEEP_SHADER_INTERMEDIATES");
+    const bool bKeepIntermediates = KeepIntermediates && std::strcmp(KeepIntermediates, "1") == 0;
+    if (bSuccess && !bKeepIntermediates)
     {
         fs::remove_all(TempDirectory, Error);
     }
-    else
+    else if (!bSuccess)
     {
         OutBinary.Empty();
         TELOS_LOG(LogCore, Error,
             "[RHI/BGFX] shaderc failed to produce a valid shader binary. Diagnostic files retained at '{}'.",
+            TempDirectory.string().c_str());
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] Shader intermediates retained at '{}'.",
             TempDirectory.string().c_str());
     }
     return bSuccess;
