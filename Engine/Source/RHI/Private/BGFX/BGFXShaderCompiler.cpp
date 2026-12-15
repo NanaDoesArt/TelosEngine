@@ -203,6 +203,31 @@ namespace
         return Name;
     }
 
+    bool RewriteGLSLInterfaceVariable(
+        std::string& ShaderText,
+        const FRHIShaderVarying& Varying,
+        const char* Qualifier,
+        const std::string& TargetName,
+        uint32_t TargetLocation)
+    {
+        const std::regex DeclarationPattern(
+            "(layout\\s*\\(\\s*location\\s*=\\s*)" + std::to_string(Varying.Location)
+            + "(\\s*\\)\\s*" + Qualifier + "\\s+)[A-Za-z_][A-Za-z0-9_]*(\\s*;)");
+        std::smatch Match;
+        if (!std::regex_search(ShaderText, Match, DeclarationPattern))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/BGFX] Could not match reflected {} location {} in GLSL.",
+                Qualifier, Varying.Location);
+            return false;
+        }
+        const size_t Start = static_cast<size_t>(Match.position(0));
+        const std::string Replacement = Match.str(1) + std::to_string(TargetLocation)
+            + Match.str(2) + TargetName + Match.str(3);
+        ShaderText.replace(Start, Match.length(0), Replacement);
+        return true;
+    }
+
     bool NormalizeGLSL(
         const std::filesystem::path& Source,
         const std::filesystem::path& Output,
@@ -254,52 +279,25 @@ namespace
 
         if (Desc.Stage == ERHIShaderStage::Vertex)
         {
-            std::vector<std::tuple<size_t, size_t, std::string>> LocationReplacements;
             for (const FRHIShaderVarying& Varying : Desc.Interface.Inputs)
             {
                 if (Varying.bSystemValue) continue;
                 bgfx::Attrib::Enum Attribute;
                 std::string Name;
-                if (!GetBGFXAttribute(Varying, Attribute, Name) || !AddVarying(Varying, Name))
+                if (!GetBGFXAttribute(Varying, Attribute, Name) || !AddVarying(Varying, Name)
+                    || !RewriteGLSLInterfaceVariable(
+                        ShaderText, Varying, "in", Name, static_cast<uint32_t>(Attribute)))
                     return false;
-
-                const std::regex LocationPattern(
-                    "(layout\\s*\\(\\s*location\\s*=\\s*)" + std::to_string(Varying.Location)
-                    + "(\\s*\\)\\s*in\\s+)");
-                std::smatch Match;
-                if (!std::regex_search(ShaderText, Match, LocationPattern))
-                {
-                    TELOS_LOG(LogCore, Error,
-                        "[RHI/BGFX] Could not match reflected vertex input location {} in GLSL.",
-                        Varying.Location);
-                    return false;
-                }
-                const uint32_t BGFXLocation = static_cast<uint32_t>(Attribute);
-                const size_t NumberStart = static_cast<size_t>(Match.position(1) + Match.length(1));
-                const size_t NumberLength = Match.length(0) - Match.length(1) - Match.length(2);
-                LocationReplacements.emplace_back(
-                    NumberStart, NumberLength, std::to_string(BGFXLocation));
                 Inputs.insert(Name);
-            }
-
-            std::sort(LocationReplacements.begin(), LocationReplacements.end(),
-                [](const auto& Left, const auto& Right)
-                {
-                    return std::get<0>(Left) > std::get<0>(Right);
-                });
-            for (const auto& Replacement : LocationReplacements)
-            {
-                ShaderText.replace(
-                    std::get<0>(Replacement),
-                    std::get<1>(Replacement),
-                    std::get<2>(Replacement));
             }
 
             for (const FRHIShaderVarying& Varying : Desc.Interface.Outputs)
             {
                 if (Varying.bSystemValue) continue;
                 const std::string Name = GetBGFXVaryingName(Varying);
-                if (!AddVarying(Varying, Name)) return false;
+                if (!AddVarying(Varying, Name)
+                    || !RewriteGLSLInterfaceVariable(ShaderText, Varying, "out", Name, Varying.Location))
+                    return false;
                 Outputs.insert(Name);
             }
         }
@@ -309,7 +307,9 @@ namespace
             {
                 if (Varying.bSystemValue) continue;
                 const std::string Name = GetBGFXVaryingName(Varying);
-                if (!AddVarying(Varying, Name)) return false;
+                if (!AddVarying(Varying, Name)
+                    || !RewriteGLSLInterfaceVariable(ShaderText, Varying, "in", Name, Varying.Location))
+                    return false;
                 Inputs.insert(Name);
             }
         }
