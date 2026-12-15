@@ -82,6 +82,9 @@ public:
     virtual const FRHIStorageBufferDesc& GetDesc() const = 0;
     virtual bool IsValid() const = 0;
     virtual bool Update(uint32_t Offset, const void* Data, uint32_t Size) = 0;
+    // Explicit blocking readback for diagnostics and validation. This may stall the GPU
+    // and should not be used in a per-frame rendering path.
+    virtual bool Readback(uint32_t Offset, void* Data, uint32_t Size) = 0;
 protected:
     IRHIStorageBuffer() = default;
 };
