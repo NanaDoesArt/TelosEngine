@@ -135,15 +135,11 @@ namespace
 
     FSlangShaderProgramFactory GShaderProgramFactory;
 
-    class FShadersModule final : public IModuleInterface
+    IShaderProgramFactory& GetShaderProgramFactory()
     {
-    public:
-        bool StartupModule() override
-        {
-            return FModuleManager::Get().RegisterModularFeature<IShaderProgramFactory>(
-                &GShaderProgramFactory);
-        }
-    };
+        return GShaderProgramFactory;
+    }
+
 }
 
 IMPLEMENT_MODULE(FShadersModule)
