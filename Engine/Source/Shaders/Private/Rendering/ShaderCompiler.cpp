@@ -222,7 +222,7 @@ namespace
             Variable.Location = Binding ? GetUnsigned(Binding->Find("index")) : 0;
             Variable.ScalarType = GetScalarType(Type);
             Variable.ComponentCount = GetComponentCount(Type);
-            Variable.bSystemValue = !Semantic || Semantic->compare(0, 3, "SV_") == 0;
+            Variable.bSystemValue = Semantic && Semantic->compare(0, 3, "SV_") == 0;
             if (bHasVaryingBinding && !Variable.bSystemValue)
             {
                 const bool bIsOutput = *BindingKind == "varyingOutput" || bOutput;
@@ -496,6 +496,8 @@ bool FShaderCompiler::CompileToIntermediate(
     }
     if (OutInterface)
     {
+        OutInterface->Inputs.Empty();
+        OutInterface->Outputs.Empty();
         if (!ReadShaderInterface(ReflectionPath, Desc.Stage, Desc.EntryPoint, *OutInterface))
         {
             fs::remove(OutputPath, Error);
