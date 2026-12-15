@@ -50,7 +50,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/shader-debug
-          key: ${{ runner.os }}-game-shader-debug-${{ hashFiles('CMakeLists.txt', 'Engine/Dependencies.cmake', 'Templates/**', '**/Build.cmake', '**/Target.cmake', '**/*.cmake') }}
+          # Include the prebuilt reflection tool: its update must invalidate cached generated reflection outputs.
+          key: ${{ runner.os }}-game-shader-debug-${{ hashFiles('CMakeLists.txt', 'Engine/Dependencies.cmake', 'Templates/**', 'BuildTools/Linux-x86_64/**', '**/Build.cmake', '**/Target.cmake', '**/*.cmake') }}
           restore-keys: |
             ${{ runner.os }}-game-shader-debug-
 
