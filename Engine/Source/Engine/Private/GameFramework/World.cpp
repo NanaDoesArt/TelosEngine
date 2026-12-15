@@ -93,12 +93,28 @@ WCamera* RWorld::GetActiveCamera() const
 
 WCameraComponent* RWorld::GetActiveCameraComponent() const
 {
+    TArray<uint64_t> PendingObjects;
     for (RObject* Object : GetChildren())
-        if (WObject* Owner = Cast<WObject>(Object))
-            for (RObject* Child : Owner->GetChildren())
-                if (WCameraComponent* Camera = Cast<WCameraComponent>(Child))
-                    if (Camera->IsActive())
-                        return Camera;
+        if (Cast<WObject>(Object))
+            PendingObjects.Add(Object->GetUniqueID());
+
+    while (!PendingObjects.IsEmpty())
+    {
+        const uint64_t ObjectID = PendingObjects[PendingObjects.Num() - 1];
+        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
+        WObject* Owner = Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectID));
+        if (!Owner)
+            continue;
+
+        for (RObject* Child : Owner->GetChildren())
+        {
+            if (WCameraComponent* Camera = Cast<WCameraComponent>(Child))
+                if (Camera->IsActive())
+                    return Camera;
+            if (Cast<WObject>(Child))
+                PendingObjects.Add(Child->GetUniqueID());
+        }
+    }
     return nullptr;
 }
 
