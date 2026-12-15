@@ -30,6 +30,33 @@ namespace
         }
     }
 
+    bool AreStageInterfacesCompatible(
+        const FShaderStageInterface& Vertex,
+        const FShaderStageInterface& Fragment)
+    {
+        for (const FShaderInterfaceVariable& FragmentInput : Fragment.Inputs)
+        {
+            bool bMatched = false;
+            for (const FShaderInterfaceVariable& VertexOutput : Vertex.Outputs)
+            {
+                if (VertexOutput.Semantic == FragmentInput.Semantic
+                    && VertexOutput.SemanticIndex == FragmentInput.SemanticIndex)
+                {
+                    if (VertexOutput.Location != FragmentInput.Location
+                        || VertexOutput.ScalarType != FragmentInput.ScalarType
+                        || VertexOutput.ComponentCount != FragmentInput.ComponentCount)
+                    {
+                        return false;
+                    }
+                    bMatched = true;
+                    break;
+                }
+            }
+            if (!bMatched) return false;
+        }
+        return true;
+    }
+
     void CopyInterface(
         const FShaderStageInterface& Source,
         FRHIShaderStageInterface& Destination)
@@ -117,6 +144,11 @@ bool FShaderProgramBuilder::CompileAndCreate(
     if (!FShaderCompiler::CompileProgramToIntermediate(
         EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
         &VertexInterface, &FragmentInterface))
+    {
+        return false;
+    }
+
+    if (!AreStageInterfacesCompatible(VertexInterface, FragmentInterface))
     {
         return false;
     }
