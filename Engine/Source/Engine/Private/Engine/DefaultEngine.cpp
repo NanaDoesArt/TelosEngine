@@ -25,7 +25,7 @@ namespace
     const char* DefaultTriangleShader = R"(
 struct VertexInput
 {
-    float3 Position : POSITION;
+    float3 Position : TEXCOORD0;
     float4 Color : COLOR0;
 };
 
@@ -39,7 +39,7 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // Consume real three-dimensional POSITION and COLOR0 vertex attributes.
+    // Diagnostic: consume the same three-dimensional data through TEXCOORD0.
     output.Position = float4(input.Position, 1.0);
     output.Color = input.Color;
     return output;
@@ -68,7 +68,7 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
     BufferDesc.Layout.AttributeCount = 2;
     BufferDesc.Layout.Attributes[0] = {
-        ERHIVertexElement::Position, ERHIVertexFormat::Float3,
+        ERHIVertexElement::TexCoord0, ERHIVertexFormat::Float3,
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
     };
     BufferDesc.Layout.Attributes[1] = {
