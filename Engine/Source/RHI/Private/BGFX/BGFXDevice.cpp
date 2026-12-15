@@ -42,6 +42,80 @@ namespace
         }
     }
 
+    bool ResolveBGFXRenderer(ERHIGraphicsAPI RequestedAPI, bgfx::RendererType::Enum& OutRenderer)
+    {
+        bgfx::RendererType::Enum Supported[16]{};
+        const uint8_t SupportedCount = bgfx::getSupportedRenderers(
+            static_cast<uint8_t>(sizeof(Supported) / sizeof(Supported[0])), Supported);
+
+        auto ToRenderer = [](ERHIGraphicsAPI API) -> bgfx::RendererType::Enum
+        {
+            switch (API)
+            {
+            case ERHIGraphicsAPI::Vulkan: return bgfx::RendererType::Vulkan;
+            case ERHIGraphicsAPI::Direct3D11: return bgfx::RendererType::Direct3D11;
+            case ERHIGraphicsAPI::Direct3D12: return bgfx::RendererType::Direct3D12;
+            case ERHIGraphicsAPI::Metal: return bgfx::RendererType::Metal;
+            case ERHIGraphicsAPI::OpenGL: return bgfx::RendererType::OpenGL;
+            case ERHIGraphicsAPI::OpenGLES: return bgfx::RendererType::OpenGLES;
+            case ERHIGraphicsAPI::Default: break;
+            }
+            return bgfx::RendererType::Count;
+        };
+
+        if (RequestedAPI != ERHIGraphicsAPI::Default)
+        {
+            const bgfx::RendererType::Enum RequestedRenderer = ToRenderer(RequestedAPI);
+            for (uint8_t Index = 0; Index < SupportedCount; ++Index)
+            {
+                if (Supported[Index] == RequestedRenderer)
+                {
+                    OutRenderer = RequestedRenderer;
+                    return true;
+                }
+            }
+
+            TELOS_LOG(LogCore, Error,
+                "[RHI] Requested graphics API is not supported by this platform or BGFX build.");
+            return false;
+        }
+
+#if defined(_WIN32)
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Direct3D12, ERHIGraphicsAPI::Direct3D11,
+            ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGL
+        };
+#elif defined(__APPLE__)
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Metal, ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGL
+        };
+#elif defined(__ANDROID__)
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGLES, ERHIGraphicsAPI::OpenGL
+        };
+#else
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGL, ERHIGraphicsAPI::OpenGLES
+        };
+#endif
+
+        for (ERHIGraphicsAPI API : PreferredAPIs)
+        {
+            const bgfx::RendererType::Enum Candidate = ToRenderer(API);
+            for (uint8_t Index = 0; Index < SupportedCount; ++Index)
+            {
+                if (Supported[Index] == Candidate)
+                {
+                    OutRenderer = Candidate;
+                    return true;
+                }
+            }
+        }
+
+        TELOS_LOG(LogCore, Error, "[RHI] No supported graphics API was found for this platform.");
+        return false;
+    }
+
     void ConfigureSwapChain(bgfx::SwapChain& SwapChain, const FRHIRenderTargetDesc& Desc)
     {
         SwapChain.nwh = reinterpret_cast<void*>(Desc.Window.Window);
@@ -741,9 +815,13 @@ bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
         return false;
     }
 
+    bgfx::RendererType::Enum Renderer = bgfx::RendererType::Count;
+    if (!ResolveBGFXRenderer(Desc.GraphicsAPI, Renderer))
+        return false;
+
     bgfx::Init Init;
-    Init.type = bgfx::RendererType::Count;
-    Init.fallback = true;
+    Init.type = Renderer;
+    Init.fallback = false;
     Init.debug = Desc.bEnableDebug;
     Init.platformData.type = ToBGFXWindowHandleType(InitialTarget.Window.Kind);
     Init.reset = Desc.bVSync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
