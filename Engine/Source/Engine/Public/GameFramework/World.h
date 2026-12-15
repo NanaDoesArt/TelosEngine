@@ -9,6 +9,7 @@
 class WCamera;
 class FScene;
 class FSceneViewport;
+class RDefaultEngine;
 
 // A runtime world owns gameplay objects and its renderer-facing scene.
 // Config metadata supplies defaults; each world instance remains runtime state.
@@ -26,8 +27,10 @@ public:
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
     WCamera* GetActiveCamera() const;
+
 private:
     friend class FSceneViewport;
+    friend class RDefaultEngine;
     FScene& GetScene() const;
 
     TUniquePtr<FScene> Scene;

@@ -24,6 +24,8 @@ namespace
     {
         return A.VertexSourcePath == B.VertexSourcePath
             && A.FragmentSourcePath == B.FragmentSourcePath
+            && A.VertexSource == B.VertexSource
+            && A.FragmentSource == B.FragmentSource
             && A.VertexEntryPoint == B.VertexEntryPoint
             && A.FragmentEntryPoint == B.FragmentEntryPoint
             && A.WorkingDirectory == B.WorkingDirectory

@@ -47,8 +47,8 @@ struct FScenePrimitive
     {
         const bool bHasProgram = Program && Program->IsValid();
         const bool bHasShaderSource =
-            !ShaderSource.VertexSourcePath.IsEmpty()
-            && !ShaderSource.FragmentSourcePath.IsEmpty()
+            (!ShaderSource.VertexSourcePath.IsEmpty() || !ShaderSource.VertexSource.IsEmpty())
+            && (!ShaderSource.FragmentSourcePath.IsEmpty() || !ShaderSource.FragmentSource.IsEmpty())
             && !ShaderSource.VertexEntryPoint.IsEmpty()
             && !ShaderSource.FragmentEntryPoint.IsEmpty();
 

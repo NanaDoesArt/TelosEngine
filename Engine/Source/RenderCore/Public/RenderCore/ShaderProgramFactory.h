@@ -13,6 +13,12 @@ struct FShaderProgramSourceDesc
 {
     FString VertexSourcePath;
     FString FragmentSourcePath;
+
+    // Optional generated/in-memory source. A provider materializes it only when
+    // the corresponding source path is not supplied.
+    FString VertexSource;
+    FString FragmentSource;
+
     FString VertexEntryPoint;
     FString FragmentEntryPoint;
     FString WorkingDirectory;

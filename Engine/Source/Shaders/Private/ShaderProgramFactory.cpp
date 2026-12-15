@@ -4,12 +4,48 @@
 #include "Rendering/ShaderProgramBuilder.h"
 
 #include <atomic>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
 
 namespace
 {
+    bool MaterializeShaderSource(
+        const FString& SourcePath,
+        const FString& SourceText,
+        const std::filesystem::path& GeneratedPath,
+        FString& OutPath)
+    {
+        if (!SourcePath.IsEmpty())
+        {
+            OutPath = SourcePath;
+            return true;
+        }
+
+        if (SourceText.IsEmpty())
+        {
+            return false;
+        }
+
+        std::ofstream File(GeneratedPath, std::ios::binary | std::ios::trunc);
+        if (!File)
+        {
+            return false;
+        }
+
+        const char* Text = SourceText.CStr();
+        File.write(Text, static_cast<std::streamsize>(std::strlen(Text)));
+        if (!File.good())
+        {
+            return false;
+        }
+
+        OutPath = FString(GeneratedPath.string().c_str());
+        return true;
+    }
+
     class FSlangShaderProgramFactory final : public IShaderProgramFactory
     {
     public:
@@ -18,8 +54,8 @@ namespace
             const FShaderProgramSourceDesc& Desc,
             FShaderProgram& OutProgram) override
         {
-            if (Desc.VertexSourcePath.IsEmpty()
-                || Desc.FragmentSourcePath.IsEmpty()
+            if ((Desc.VertexSourcePath.IsEmpty() && Desc.VertexSource.IsEmpty())
+                || (Desc.FragmentSourcePath.IsEmpty() && Desc.FragmentSource.IsEmpty())
                 || Desc.VertexEntryPoint.IsEmpty()
                 || Desc.FragmentEntryPoint.IsEmpty())
             {
@@ -50,7 +86,21 @@ namespace
 
             FShaderProgramCompileDesc CompileDesc;
 
-            CompileDesc.VertexShader.SourcePath = Desc.VertexSourcePath;
+            if (!MaterializeShaderSource(
+                    Desc.VertexSourcePath,
+                    Desc.VertexSource,
+                    OutputDirectory / "Vertex.slang",
+                    CompileDesc.VertexShader.SourcePath)
+                || !MaterializeShaderSource(
+                    Desc.FragmentSourcePath,
+                    Desc.FragmentSource,
+                    OutputDirectory / "Fragment.slang",
+                    CompileDesc.FragmentShader.SourcePath))
+            {
+                std::filesystem::remove_all(OutputDirectory, Error);
+                return false;
+            }
+
             CompileDesc.VertexShader.EntryPoint = Desc.VertexEntryPoint;
             CompileDesc.VertexShader.Stage = EShaderStage::Vertex;
             CompileDesc.VertexShader.OutputPath =
@@ -60,7 +110,6 @@ namespace
             CompileDesc.VertexShader.Definitions = Desc.Definitions;
             CompileDesc.VertexShader.bKeepIntermediate = Desc.bKeepIntermediate;
 
-            CompileDesc.FragmentShader.SourcePath = Desc.FragmentSourcePath;
             CompileDesc.FragmentShader.EntryPoint = Desc.FragmentEntryPoint;
             CompileDesc.FragmentShader.Stage = EShaderStage::Fragment;
             CompileDesc.FragmentShader.OutputPath =
@@ -77,7 +126,7 @@ namespace
             if (!Desc.bKeepIntermediate)
             {
                 Error.clear();
-                std::filesystem::remove(OutputDirectory, Error);
+                std::filesystem::remove_all(OutputDirectory, Error);
             }
 
             return bCreated;

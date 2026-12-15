@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 #include "Engine.h"
 #include "DefaultEngine.generated.h"
 
+class FDefaultSceneContent;
 class FSceneViewportManager;
 
 RCLASS(Config=Engine)
@@ -20,7 +21,7 @@ public:
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
     int32_t GetWindowHeight() const { return WindowHeight; }
-    
+
 private:
     RPROPERTY(Config)
     FString WindowTitle = FString("Telos Engine");
@@ -31,8 +32,8 @@ private:
     RPROPERTY(Config)
     int32_t WindowHeight = 720;
 
-    
     Engine_API virtual void CreateDefaultEngineWindow();
 
     TSharedPtr<FSceneViewportManager> SceneViewportManager;
+    TUniquePtr<FDefaultSceneContent> DefaultSceneContent;
 };
