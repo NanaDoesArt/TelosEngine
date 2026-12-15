@@ -64,6 +64,8 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
 
         if (AreShaderSourcesEqual(Cached.SourceDesc, Primitive.ShaderSource))
         {
+            // A failed compile is retained too, so a broken shader does not spawn
+            // another compiler process every frame. Changing the source retries it.
             return Cached.Program.IsValid() && Cached.Program->IsValid()
                 ? Cached.Program.Get()
                 : nullptr;
@@ -85,7 +87,6 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
         Primitive.ShaderSource,
         *Cached.Program))
     {
-        CachedPrograms.RemoveAt(CachedPrograms.Num() - 1);
         return nullptr;
     }
 
@@ -105,12 +106,25 @@ void FSceneRenderer::RenderViewFamily(
         if (!View.IsValid())
             continue;
 
+        VisiblePrimitives.Empty();
+        ViewFamily.Scene->GatherVisiblePrimitives(View.VisibilityMask, VisiblePrimitives);
+
+        // Build programs before opening the pass. The first-use compiler may invoke
+        // external tools and must not hold an active backend pass while doing so.
+        for (const FScenePrimitive* Primitive : VisiblePrimitives)
+        {
+            if (!Primitive
+                || (Primitive->bHasBounds && !View.IntersectsSphere(Primitive->BoundsCenter, Primitive->BoundsRadius)))
+            {
+                continue;
+            }
+
+            FindOrCreateProgram(Context, *Primitive);
+        }
+
         Context.Pass.Begin(Context.Target, View.ViewRect);
         Context.Pass.SetClearColor(View.BackgroundColor);
         Context.Pass.Clear();
-
-        VisiblePrimitives.Empty();
-        ViewFamily.Scene->GatherVisiblePrimitives(View.VisibilityMask, VisiblePrimitives);
 
         for (const FScenePrimitive* Primitive : VisiblePrimitives)
         {
