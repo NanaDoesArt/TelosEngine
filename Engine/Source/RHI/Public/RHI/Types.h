@@ -288,6 +288,32 @@ enum class ERHIShaderSourceLanguage : uint8_t
     SPIRV
 };
 
+enum class ERHIShaderScalarType : uint8_t
+{
+    Unknown,
+    Bool,
+    Int,
+    UInt,
+    Float,
+    Double
+};
+
+struct FRHIShaderVarying
+{
+    FString Name;
+    FString Semantic;
+    uint32_t SemanticIndex = 0;
+    uint32_t Location = 0;
+    ERHIShaderScalarType ScalarType = ERHIShaderScalarType::Unknown;
+    uint8_t ComponentCount = 0;
+};
+
+struct FRHIShaderStageInterface
+{
+    TArray<FRHIShaderVarying> Inputs;
+    TArray<FRHIShaderVarying> Outputs;
+};
+
 // The active RHI backend selects a generic shader representation that its
 // compilation pipeline accepts. The shader-language module translates this
 // request into the corresponding Slang target; no backend types are exposed.
@@ -308,4 +334,5 @@ struct FRHIShaderCompileDesc
     FString WorkingDirectory;
     ERHIShaderStage Stage = ERHIShaderStage::Vertex;
     ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    FRHIShaderStageInterface Interface;
 };
