@@ -1231,9 +1231,6 @@ TUniquePtr<IRHIStorageBuffer> FBGFXDevice::CreateStorageBuffer(
     if (!bgfx::isValid(Handle))
         return TUniquePtr<IRHIStorageBuffer>();
 
-    if (InDesc.DebugName && InDesc.DebugName[0] != '\0')
-        bgfx::setName(Handle, InDesc.DebugName);
-
     return TUniquePtr<IRHIStorageBuffer>(new FBGFXStorageBuffer(InDesc, Handle));
 }
 
