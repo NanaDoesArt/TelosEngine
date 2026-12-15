@@ -518,6 +518,7 @@ bool FShaderCompiler::CompileProgramToIntermediate(
         || FragmentDesc.Stage != EShaderStage::Fragment
         || VertexDesc.IntermediateTarget != FragmentDesc.IntermediateTarget
         || VertexDesc.IntermediateProfile != FragmentDesc.IntermediateProfile
+        || VertexDesc.bColumnMajorMatrices != FragmentDesc.bColumnMajorMatrices
         || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
         || VertexDesc.OutputPath == FragmentDesc.OutputPath)
     {
