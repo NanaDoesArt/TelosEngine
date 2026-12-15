@@ -261,7 +261,7 @@ IRHIDevice* FSurfaceApplication::GetRenderDevice() const
     return SurfaceRenderer ? SurfaceRenderer->GetDevice() : nullptr;
 }
 
-void FSurfaceApplication::Tick(float DeltaSeconds)
+void FSurfaceApplication::Tick()
 {
     if (!bInitialized)
     {
@@ -316,16 +316,18 @@ void FSurfaceApplication::Tick(float DeltaSeconds)
         }
     }
 
-    if (SurfaceRenderer && SurfaceRenderer->IsInitialized())
+}
+
+void FSurfaceApplication::Render(float DeltaSeconds)
+{
+    if (!bInitialized || !SurfaceRenderer || !SurfaceRenderer->IsInitialized())
     {
-        SurfaceRenderer->BeginFrame();
+        return;
+    }
 
-        for (const TSharedRef<SurfaceWindow>& Window : Windows)
-        {
-            SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
-        }
-
-        SurfaceRenderer->EndFrame();
+    for (const TSharedRef<SurfaceWindow>& Window : Windows)
+    {
+        SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
     }
 }
 
