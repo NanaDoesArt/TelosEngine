@@ -1,6 +1,6 @@
 #include "Core.h"
 
-class FRendererModule final : public IModuleInterface
+class FRendererModule : public IModuleInterface
 {
 public:
     bool StartupModule() override
