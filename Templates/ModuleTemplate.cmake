@@ -164,32 +164,46 @@ if(MODULE_PACKAGE_PATH)
     list(APPEND SOURCE_FILES "${MODULE_PACKAGE_CPP}")
 endif()
 
-# A normal module has no author-defined lifecycle class. Generate its entry point
-# into the build tree so the module still exports the same validated C ABI and
-# performs automatic reflected-class registration. Specialized engine modules
-# can opt into a custom implementation by defining IMPLEMENT_MODULE(...) in one
-# of their own source files; this preserves the existing advanced extension path.
-set(MODULE_HAS_EXPLICIT_ENTRY_POINT FALSE)
-foreach(SOURCE_FILE IN LISTS SOURCE_FILES)
-    file(READ "${SOURCE_FILE}" MODULE_SOURCE_CONTENT)
-    string(FIND "${MODULE_SOURCE_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
-    if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
-        set(MODULE_HAS_EXPLICIT_ENTRY_POINT TRUE)
-        break()
+# Every runtime module owns an explicit lifecycle implementation in its
+# module-named private source file. Do not synthesize a fallback: missing module
+# implementations are configuration errors, not an invitation to silently replace
+# the module's responsibilities with a generic class.
+set(MODULE_ENTRY_POINT_SOURCE "${PRIVATE_DIR}/${MODULE_NAME}.cpp")
+if(NOT EXISTS "${MODULE_ENTRY_POINT_SOURCE}")
+    message(FATAL_ERROR
+        "[Telos] Runtime module '${QUALIFIED_MODULE_NAME}' is missing its explicit "
+        "module implementation source '${MODULE_ENTRY_POINT_SOURCE}'.")
+endif()
+
+file(READ "${MODULE_ENTRY_POINT_SOURCE}" MODULE_ENTRY_POINT_CONTENT)
+foreach(REQUIRED_MODULE_TOKEN
+        "class "
+        ": public IModuleInterface"
+        "StartupModule() override"
+        "ShutdownModule() override"
+        "IMPLEMENT_MODULE(")
+    string(FIND "${MODULE_ENTRY_POINT_CONTENT}" "${REQUIRED_MODULE_TOKEN}" REQUIRED_TOKEN_POSITION)
+    if(REQUIRED_TOKEN_POSITION EQUAL -1)
+        message(FATAL_ERROR
+            "[Telos] '${MODULE_ENTRY_POINT_SOURCE}' must define an explicit "
+            "IModuleInterface implementation with StartupModule(), ShutdownModule(), "
+            "and IMPLEMENT_MODULE(...).")
     endif()
 endforeach()
 
-if(NOT MODULE_HAS_EXPLICIT_ENTRY_POINT)
-    set(MODULE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated")
-    file(MAKE_DIRECTORY "${MODULE_GENERATED_DIR}")
-    set(MODULE_ENTRY_POINT_CPP "${MODULE_GENERATED_DIR}/ModuleEntryPoint.cpp")
-    file(WRITE "${MODULE_ENTRY_POINT_CPP}"
-        "#include \"Modules/ModuleInterface.h\"\n"
-        "class FDefaultModuleImpl : public IModuleInterface {};\n"
-        "IMPLEMENT_MODULE(FDefaultModuleImpl)\n"
-    )
-    list(APPEND SOURCE_FILES "${MODULE_ENTRY_POINT_CPP}")
-endif()
+# IMPLEMENT_MODULE must live in the module-named entry source, never in an
+# unrelated translation unit. This keeps the module's exported ABI unambiguous.
+foreach(SOURCE_FILE IN LISTS SOURCE_FILES)
+    if(NOT "${SOURCE_FILE}" STREQUAL "${MODULE_ENTRY_POINT_SOURCE}")
+        file(READ "${SOURCE_FILE}" MODULE_SOURCE_CONTENT)
+        string(FIND "${MODULE_SOURCE_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
+        if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
+            message(FATAL_ERROR
+                "[Telos] '${SOURCE_FILE}' contains IMPLEMENT_MODULE(...), but the "
+                "entry point must be defined only in '${MODULE_ENTRY_POINT_SOURCE}'.")
+        endif()
+    endif()
+endforeach()
 
 # Generated registrations are appended after custom entry-point source scanning.
 list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
