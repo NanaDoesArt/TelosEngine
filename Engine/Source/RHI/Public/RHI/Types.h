@@ -35,6 +35,8 @@ enum class ERHIFormat : uint8_t
     BGRA8Unorm,
     RGBA8Unorm,
     RGBA8Srgb,
+    RGBA16Float,
+    RGBA32Float,
     D24S8,
     D32Float
 };
@@ -105,7 +107,8 @@ enum class ERHITextureUsage : uint8_t
 {
     ShaderResource,
     RenderTarget,
-    DepthStencil
+    DepthStencil,
+    Storage
 };
 
 // Backend-neutral texture description. A backend owns the real allocation; the RHI
@@ -141,7 +144,8 @@ struct FRHITextureDesc
 // backend translates each element into its native vertex declaration.
 enum class ERHIBufferUsage : uint8_t
 {
-    Static
+    Static,
+    Storage
 };
 
 enum class ERHIVertexElement : uint8_t
@@ -226,6 +230,26 @@ struct FRHIShaderProgramDesc
     }
 };
 
+struct FRHIComputeShaderProgramDesc
+{
+    const void* ComputeShaderData = nullptr;
+    uint32_t ComputeShaderSize = 0;
+    const char* DebugName = nullptr;
+    uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
+
+    bool IsValid() const
+    {
+        return ComputeShaderData && ComputeShaderSize > 0;
+    }
+};
+
+enum class ERHIAccess : uint8_t
+{
+    Read,
+    Write,
+    ReadWrite
+};
+
 enum class ERHICullMode : uint8_t
 {
     None,
@@ -258,8 +282,9 @@ enum class ERHIUniformType : uint8_t
 {
     Sampler,
     Vec4,
-    // Mat4 data follows the engine's row-major, row-vector convention. Backends
+    // Matrix data follows the engine's row-major, row-vector convention. Backends
     // convert it to their native shader matrix layout when submitting uniforms.
+    Mat3,
     Mat4
 };
 
@@ -324,6 +349,69 @@ struct FRHIShaderStageInterface
     TArray<FRHIShaderVarying> Outputs;
 };
 
+enum class ERHIShaderParameterKind : uint8_t
+{
+    Uniform,
+    UniformBuffer,
+    Texture,
+    Sampler,
+    StorageTexture,
+    StorageBuffer
+};
+
+enum class ERHIShaderParameterValueType : uint8_t
+{
+    Scalar,
+    Vector,
+    Matrix,
+    Texture,
+    Sampler,
+    Storage,
+    Unknown
+};
+
+enum class ERHIShaderParameterAccess : uint8_t
+{
+    None,
+    ReadOnly,
+    WriteOnly,
+    ReadWrite
+};
+
+// Backend-neutral reflected parameter metadata. Names are the user-visible
+// authoring names from Slang reflection; backends normalize their generated
+// source/bindings to these names.
+struct FRHIShaderParameter
+{
+    FString Name;
+    FString TypeName;
+    ERHIShaderParameterKind Kind = ERHIShaderParameterKind::Uniform;
+    ERHIShaderParameterValueType ValueType = ERHIShaderParameterValueType::Unknown;
+    ERHIShaderScalarType ScalarType = ERHIShaderScalarType::Unknown;
+    uint8_t ComponentCount = 1;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint16_t ArrayCount = 1;
+    uint32_t Offset = 0;
+    uint32_t Size = 0;
+    uint32_t BindingIndex = 0;
+    uint32_t BindingSlot = 0;
+    ERHIShaderParameterAccess Access = ERHIShaderParameterAccess::None;
+    uint8_t StageMask = 0;
+    bool bUsed = false;
+};
+
+inline uint8_t RHIShaderStageBit(ERHIShaderStage Stage)
+{
+    switch (Stage)
+    {
+    case ERHIShaderStage::Vertex: return 1u << 0;
+    case ERHIShaderStage::Fragment: return 1u << 1;
+    case ERHIShaderStage::Compute: return 1u << 2;
+    default: return 0;
+    }
+}
+
 // The active RHI backend selects a generic shader representation that its
 // compilation pipeline accepts. The shader-language module translates this
 // request into the corresponding Slang target; no backend types are exposed.
@@ -347,4 +435,5 @@ struct FRHIShaderCompileDesc
     ERHIShaderStage Stage = ERHIShaderStage::Vertex;
     ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
     FRHIShaderStageInterface Interface;
+    TArray<FRHIShaderParameter> Parameters;
 };

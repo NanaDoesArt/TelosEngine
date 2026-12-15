@@ -2,7 +2,15 @@
 
 #include "RenderCoreAPI.h"
 #include "RHI/RHIDevice.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
 #include "Templates/SmartPointer.h"
+
+class FRenderPass;
+
+// Renderer-facing reflected shader parameter metadata. This mirrors the
+// backend-neutral reflection data in RHI while keeping backend handles hidden.
+using FShaderProgramParameter = FRHIShaderParameter;
 
 // RenderCore-owned GPU resources. These wrappers deliberately expose no backend
 // handles; their RHI objects are consumed only by FRenderPass.
@@ -23,7 +31,7 @@ private:
 class RenderCore_API FIndexBuffer
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIIndexBufferDesc& Desc, const void* InitialData);
+    bool Create(IRHIDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
     const FRHIIndexBufferDesc& GetDesc() const { return Desc; }
@@ -32,18 +40,6 @@ private:
     friend class FRenderPass;
     FRHIIndexBufferDesc Desc;
     TUniquePtr<IRHIIndexBuffer> Resource;
-};
-
-class RenderCore_API FShaderProgram
-{
-public:
-    bool Create(IRHIDevice& Device, const FRHIShaderProgramDesc& Desc);
-    void Destroy();
-    bool IsValid() const;
-
-private:
-    friend class FRenderPass;
-    TUniquePtr<IRHIShaderProgram> Resource;
 };
 
 class RenderCore_API FShaderUniform
@@ -56,6 +52,36 @@ public:
 
 private:
     friend class FRenderPass;
+    friend class FShaderProgram;
     FRHIUniformDesc Desc;
     TUniquePtr<IRHIUniform> Resource;
+};
+
+class RenderCore_API FShaderProgram
+{
+public:
+    bool Create(
+        IRHIDevice& Device,
+        const FRHIShaderProgramDesc& Desc,
+        const TArray<FRHIShaderParameter>& Parameters = TArray<FRHIShaderParameter>());
+    void Destroy();
+    bool IsValid() const;
+
+    const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
+    const FShaderProgramParameter* FindParameter(const char* Name) const;
+    const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
+
+private:
+    friend class FRenderPass;
+    struct FBinding
+    {
+        FString Name;
+        FShaderUniform Uniform;
+    };
+
+    FShaderUniform* FindUniformBinding(const char* Name);
+    FShaderUniform* FindTextureBinding(const char* Name);
+    TArray<FBinding> Bindings;
+    TArray<FShaderProgramParameter> Parameters;
+    TUniquePtr<IRHIShaderProgram> Resource;
 };

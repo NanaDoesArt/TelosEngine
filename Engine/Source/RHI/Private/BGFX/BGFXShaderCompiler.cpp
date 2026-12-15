@@ -453,6 +453,186 @@ namespace
         return true;
     }
 
+    std::string TrimCopy(const std::string& Value)
+    {
+        const size_t First = Value.find_first_not_of(" \t\r\n");
+        if (First == std::string::npos) return {};
+        const size_t Last = Value.find_last_not_of(" \t\r\n");
+        return Value.substr(First, Last - First + 1);
+    }
+
+    const FRHIShaderVarying* FindReflectedInput(
+        const FRHIShaderStageInterface& Interface,
+        const std::string& SemanticToken)
+    {
+        for (const FRHIShaderVarying& Varying : Interface.Inputs)
+        {
+            std::string Semantic = Varying.Semantic.CStr();
+            std::transform(Semantic.begin(), Semantic.end(), Semantic.begin(),
+                [](unsigned char Ch) { return static_cast<char>(std::toupper(Ch)); });
+            if (SemanticToken == Semantic)
+                return &Varying;
+            if (SemanticToken == Semantic + std::to_string(Varying.SemanticIndex))
+                return &Varying;
+        }
+        return nullptr;
+    }
+
+    // Slang emits HLSL entry points with a single struct parameter (for example
+    // `VertexOutput main(VertexInput input)`). Glslang reflects those inputs as
+    // `input.Member`, which BGFX cannot match to its canonical `a_*` attribute
+    // names. Flatten the generated input struct into standalone parameters named
+    // by BGFX so shaderc records the correct attribute ids in the shader binary.
+    bool NormalizeHLSLVertexInputs(
+        std::string& ShaderText,
+        const FRHIShaderCompileDesc& Desc)
+    {
+        if (Desc.Stage != ERHIShaderStage::Vertex)
+            return true;
+
+        const std::regex MainPattern("\\bmain\\s*\\(");
+        std::smatch MainMatch;
+        if (!std::regex_search(ShaderText, MainMatch, MainPattern))
+            return false;
+
+        const size_t OpenParen = static_cast<size_t>(MainMatch.position(0) + MainMatch.length(0) - 1);
+        int32_t Depth = 0;
+        size_t CloseParen = std::string::npos;
+        for (size_t Index = OpenParen; Index < ShaderText.size(); ++Index)
+        {
+            if (ShaderText[Index] == '(') ++Depth;
+            else if (ShaderText[Index] == ')')
+            {
+                if (--Depth == 0)
+                {
+                    CloseParen = Index;
+                    break;
+                }
+            }
+        }
+        if (CloseParen == std::string::npos)
+            return false;
+
+        size_t NextToken = CloseParen + 1;
+        while (NextToken < ShaderText.size()
+            && std::isspace(static_cast<unsigned char>(ShaderText[NextToken])))
+            ++NextToken;
+        if (NextToken >= ShaderText.size() || ShaderText[NextToken] != '{')
+            return false;
+
+        const std::string ParameterList = TrimCopy(
+            ShaderText.substr(OpenParen + 1, CloseParen - OpenParen - 1));
+        if (ParameterList.empty())
+            return true;
+
+        std::smatch ParameterMatch;
+        static const std::regex StructParameterPattern(
+            "^([A-Za-z_][A-Za-z0-9_]*)\\s+([A-Za-z_][A-Za-z0-9_]*)$");
+        if (!std::regex_match(ParameterList, ParameterMatch, StructParameterPattern))
+            return true;
+
+        const std::string StructType = ParameterMatch.str(1);
+        const std::string ParameterName = ParameterMatch.str(2);
+
+        std::smatch StructMatch;
+        const std::regex StructPattern(
+            "\\bstruct\\s+" + StructType + "\\s*\\{");
+        if (!std::regex_search(ShaderText, StructMatch, StructPattern))
+            return false;
+        const size_t StructBodyStart = static_cast<size_t>(
+            StructMatch.position(0) + StructMatch.length(0));
+        const size_t StructBodyEnd = ShaderText.find('}', StructBodyStart);
+        if (StructBodyEnd == std::string::npos)
+            return false;
+
+        const std::string StructBody = ShaderText.substr(
+            StructBodyStart, StructBodyEnd - StructBodyStart);
+        std::vector<std::string> FlattenedParameters;
+        struct FMemberRename { std::string From; std::string To; };
+        std::vector<FMemberRename> Renames;
+
+        std::istringstream Stream(StructBody);
+        std::string Declaration;
+        while (std::getline(Stream, Declaration, ';'))
+        {
+            Declaration = TrimCopy(Declaration);
+            if (Declaration.empty())
+                continue;
+
+            const size_t Comment = Declaration.find("//");
+            if (Comment != std::string::npos)
+                Declaration = TrimCopy(Declaration.substr(0, Comment));
+            if (Declaration.empty())
+                continue;
+
+            const size_t Colon = Declaration.find(':');
+            if (Colon == std::string::npos)
+                return false;
+
+            const std::string Left = TrimCopy(Declaration.substr(0, Colon));
+            const std::string SemanticToken = TrimCopy(Declaration.substr(Colon + 1));
+            std::smatch MemberMatch;
+            static const std::regex MemberPattern(
+                "^(.+?)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(\\[[^\\]]*\\])?$");
+            if (!std::regex_match(Left, MemberMatch, MemberPattern) || SemanticToken.empty())
+                return false;
+
+            const std::string Type = TrimCopy(MemberMatch.str(1));
+            const std::string MemberName = MemberMatch.str(2);
+            const std::string ArraySuffix = MemberMatch.str(3);
+
+            std::string UpperSemantic = SemanticToken;
+            std::transform(UpperSemantic.begin(), UpperSemantic.end(), UpperSemantic.begin(),
+                [](unsigned char Ch) { return static_cast<char>(std::toupper(Ch)); });
+
+            const FRHIShaderVarying* Reflected = FindReflectedInput(
+                Desc.Interface, UpperSemantic);
+            if (!Reflected)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/BGFX] Vertex input semantic '{}' was not present in Slang reflection.",
+                    SemanticToken.c_str());
+                return false;
+            }
+
+            std::string TargetName = MemberName;
+            if (!Reflected->bSystemValue)
+            {
+                bgfx::Attrib::Enum Attribute;
+                if (!GetBGFXAttribute(*Reflected, Attribute, TargetName))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RHI/BGFX] Unsupported vertex input semantic '{}'.",
+                        SemanticToken.c_str());
+                    return false;
+                }
+            }
+
+            Renames.push_back({ MemberName, TargetName });
+            FlattenedParameters.push_back(
+                Type + " " + TargetName + ArraySuffix + " : " + SemanticToken);
+        }
+
+        if (FlattenedParameters.empty())
+            return false;
+
+        for (const FMemberRename& Rename : Renames)
+        {
+            const std::regex ReferencePattern(
+                "\\b" + ParameterName + "\\s*\\.\\s*" + Rename.From + "\\b");
+            ShaderText = std::regex_replace(ShaderText, ReferencePattern, Rename.To);
+        }
+
+        std::string Replacement;
+        for (size_t Index = 0; Index < FlattenedParameters.size(); ++Index)
+        {
+            if (Index != 0) Replacement += ", ";
+            Replacement += FlattenedParameters[Index];
+        }
+        ShaderText.replace(OpenParen + 1, CloseParen - OpenParen - 1, Replacement);
+        return true;
+    }
+
     bool NormalizeHLSL(
         const std::filesystem::path& Source,
         const std::filesystem::path& Output,
@@ -474,6 +654,7 @@ namespace
         const std::regex EntryPointPattern(
             "\\b" + EntryPoint + "\\b");
         std::string ShaderText = std::regex_replace(Contents.str(), EntryPointPattern, "main");
+        if (!NormalizeHLSLVertexInputs(ShaderText, Desc)) return false;
         if (!FlattenSlangParameterGroupBuffers(ShaderText)) return false;
 
         std::ostringstream VaryingText;

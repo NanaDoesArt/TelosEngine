@@ -46,23 +46,141 @@ bool FIndexBuffer::IsValid() const
     return Resource.IsValid() && Resource->IsValid();
 }
 
-bool FShaderProgram::Create(IRHIDevice& Device, const FRHIShaderProgramDesc& Desc)
+bool FShaderProgram::Create(
+    IRHIDevice& Device,
+    const FRHIShaderProgramDesc& Desc,
+    const TArray<FRHIShaderParameter>& InParameters)
 {
     Destroy();
     if (!Desc.IsValid())
         return false;
+
     Resource = Device.CreateShaderProgram(Desc);
-    return Resource.IsValid() && Resource->IsValid();
+    if (!Resource.IsValid() || !Resource->IsValid())
+        return false;
+
+    Parameters = InParameters;
+    for (const FShaderProgramParameter& Parameter : Parameters)
+    {
+        if (Parameter.Name.IsEmpty())
+            continue;
+
+        bool bNeedsBinding = false;
+        FRHIUniformDesc UniformDesc;
+        UniformDesc.Name = Parameter.Name.CStr();
+        UniformDesc.Count = 1;
+
+        if (Parameter.Kind == ERHIShaderParameterKind::Uniform)
+        {
+            bNeedsBinding = true;
+            UniformDesc.Count = Parameter.ArrayCount == 0 ? 1 : Parameter.ArrayCount;
+            if (Parameter.ValueType == ERHIShaderParameterValueType::Matrix)
+            {
+                if (Parameter.RowCount == 3 && Parameter.ColumnCount == 3)
+                    UniformDesc.Type = ERHIUniformType::Mat3;
+                else if (Parameter.RowCount == 4 && Parameter.ColumnCount == 4)
+                    UniformDesc.Type = ERHIUniformType::Mat4;
+                else
+                    bNeedsBinding = false;
+            }
+            else
+            {
+                // BGFX/GL expose scalar and vector constants through a padded vec4
+                // uniform slot; FShaderProgram packs canonical data on upload.
+                UniformDesc.Type = ERHIUniformType::Vec4;
+            }
+        }
+        else if (Parameter.Kind == ERHIShaderParameterKind::Texture)
+        {
+            if (!Parameter.bUsed)
+                continue;
+            bNeedsBinding = true;
+            UniformDesc.Type = ERHIUniformType::Sampler;
+        }
+        else
+        {
+            continue;
+        }
+
+        if (!bNeedsBinding)
+            continue;
+
+        FBinding& Binding = Bindings.Emplace();
+        Binding.Name = Parameter.Name;
+        if (!Binding.Uniform.Create(Device, UniformDesc))
+        {
+            Bindings.RemoveAt(Bindings.Num() - 1);
+        }
+    }
+
+    return true;
 }
 
 void FShaderProgram::Destroy()
 {
+    Bindings.Empty();
+    Parameters.Empty();
     Resource.Reset();
 }
 
 bool FShaderProgram::IsValid() const
 {
     return Resource.IsValid() && Resource->IsValid();
+}
+
+const FShaderProgramParameter* FShaderProgram::FindParameter(const char* Name) const
+{
+    if (!Name || !Name[0])
+        return nullptr;
+    for (const FShaderProgramParameter& Parameter : Parameters)
+    {
+        if (Parameter.Name == Name)
+            return &Parameter;
+    }
+    return nullptr;
+}
+
+const FShaderProgramParameter* FShaderProgram::FindParameter(ERHIShaderStage Stage, const char* Name) const
+{
+    (void)Stage;
+    return FindParameter(Name);
+}
+
+FShaderUniform* FShaderProgram::FindUniformBinding(const char* Name)
+{
+    if (!Name || !Name[0])
+        return nullptr;
+    for (FBinding& Binding : Bindings)
+    {
+        if (Binding.Name == Name)
+            return &Binding.Uniform;
+    }
+    return nullptr;
+}
+
+FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
+{
+    if (!Name || !Name[0])
+        return nullptr;
+    // Texture parameters own the backend sampler binding under the texture's
+    // canonical name. Also accept the reflected sampler name and resolve it to
+    // the paired texture sharing the same register slot.
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (Parameter && Parameter->Kind == ERHIShaderParameterKind::Texture)
+        return FindUniformBinding(Parameter->Name.CStr());
+
+    if (Parameter && Parameter->Kind == ERHIShaderParameterKind::Sampler)
+    {
+        for (const FShaderProgramParameter& Candidate : Parameters)
+        {
+            if (Candidate.Kind == ERHIShaderParameterKind::Texture
+                && Candidate.BindingIndex == Parameter->BindingIndex)
+            {
+                return FindUniformBinding(Candidate.Name.CStr());
+            }
+        }
+    }
+    return nullptr;
 }
 
 bool FShaderUniform::Create(IRHIDevice& Device, const FRHIUniformDesc& InDesc)

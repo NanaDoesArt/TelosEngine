@@ -167,31 +167,116 @@ namespace
         catch (...) { return Default; }
     }
 
-    EShaderScalarType GetScalarType(const FJsonValue* Type)
+    struct FReflectedType
     {
-        if (!Type) return EShaderScalarType::Unknown;
-        const FJsonValue* Kind = Type->Find("kind");
-        const std::string* KindText = GetString(Kind);
-        if (KindText && *KindText == "vector")
-            return GetScalarType(Type->Find("elementType"));
-        const std::string* Scalar = GetString(Type->Find("scalarType"));
-        if (!Scalar) return EShaderScalarType::Unknown;
-        if (*Scalar == "float64") return EShaderScalarType::Double;
-        if (Scalar->find("float") == 0 || Scalar->find("bfloat") == 0) return EShaderScalarType::Float;
-        if (*Scalar == "bool") return EShaderScalarType::Bool;
-        if (Scalar->find("uint") == 0) return EShaderScalarType::UInt;
-        if (Scalar->find("int") == 0) return EShaderScalarType::Int;
-        return EShaderScalarType::Unknown;
-    }
+        EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;
+        EShaderScalarType ScalarType = EShaderScalarType::Unknown;
+        uint8_t ComponentCount = 1;
+        uint8_t RowCount = 1;
+        uint8_t ColumnCount = 1;
+        uint16_t ArrayCount = 1;
+        std::string TypeName;
+        const FJsonValue* Fields = nullptr;
+    };
 
-    uint8_t GetComponentCount(const FJsonValue* Type)
+    FReflectedType ParseReflectedType(const FJsonValue* Type)
     {
-        if (!Type) return 0;
+        FReflectedType Result;
+        if (!Type || Type->Kind != FJsonValue::EKind::Object)
+            return Result;
+
         const std::string* Kind = GetString(Type->Find("kind"));
-        if (!Kind) return 0;
-        if (*Kind == "vector") return static_cast<uint8_t>(GetUnsigned(Type->Find("elementCount")));
-        if (*Kind == "scalar") return 1;
-        return 0;
+        if (!Kind)
+            return Result;
+
+        if (*Kind == "array")
+        {
+            FReflectedType Element = ParseReflectedType(Type->Find("elementType"));
+            const uint32_t Count = GetUnsigned(Type->Find("elementCount"), 1);
+            Element.ArrayCount = static_cast<uint16_t>(Count > 65535 ? 65535 : (Count ? Count : 1));
+            return Element;
+        }
+
+        if (*Kind == "constantBuffer")
+        {
+            const FJsonValue* ElementType = Type->Find("elementType");
+            Result.ValueType = EShaderParameterValueType::Unknown;
+            if (ElementType)
+            {
+                FReflectedType Inner = ParseReflectedType(ElementType);
+                Result.TypeName = Inner.TypeName;
+                Result.Fields = Inner.Fields;
+            }
+            return Result;
+        }
+
+        if (*Kind == "struct")
+        {
+            if (const std::string* Name = GetString(Type->Find("name")))
+                Result.TypeName = *Name;
+            Result.Fields = Type->Find("fields");
+            return Result;
+        }
+
+        if (*Kind == "resource")
+        {
+            const std::string* Shape = GetString(Type->Find("baseShape"));
+            Result.ValueType = (Shape && Shape->find("texture") == 0)
+                ? EShaderParameterValueType::Texture
+                : EShaderParameterValueType::Storage;
+            if (const std::string* Access = GetString(Type->Find("access")))
+                Result.TypeName = *Access;
+            return Result;
+        }
+
+        if (*Kind == "samplerState")
+        {
+            Result.ValueType = EShaderParameterValueType::Sampler;
+            return Result;
+        }
+
+        if (*Kind == "vector")
+        {
+            FReflectedType Element = ParseReflectedType(Type->Find("elementType"));
+            const uint32_t Count = GetUnsigned(Type->Find("elementCount"), 1);
+            Result.ScalarType = Element.ScalarType;
+            Result.ComponentCount = static_cast<uint8_t>(Count == 0 ? 1 : (Count > 4 ? 4 : Count));
+            Result.ValueType = Result.ComponentCount > 1
+                ? EShaderParameterValueType::Vector
+                : EShaderParameterValueType::Scalar;
+            return Result;
+        }
+
+        if (*Kind == "matrix")
+        {
+            FReflectedType Element = ParseReflectedType(Type->Find("elementType"));
+            const uint32_t Rows = GetUnsigned(Type->Find("rowCount"), 4);
+            const uint32_t Columns = GetUnsigned(Type->Find("columnCount"), 4);
+            Result.ScalarType = Element.ScalarType;
+            Result.RowCount = static_cast<uint8_t>(Rows == 0 ? 1 : Rows);
+            Result.ColumnCount = static_cast<uint8_t>(Columns == 0 ? 1 : Columns);
+            Result.ComponentCount = Result.ColumnCount;
+            Result.ValueType = EShaderParameterValueType::Matrix;
+            return Result;
+        }
+
+        if (*Kind == "scalar")
+        {
+            const std::string* Scalar = GetString(Type->Find("scalarType"));
+            if (Scalar)
+            {
+                if (*Scalar == "float64") Result.ScalarType = EShaderScalarType::Double;
+                else if (Scalar->find("float") == 0 || Scalar->find("bfloat") == 0) Result.ScalarType = EShaderScalarType::Float;
+                else if (*Scalar == "bool") Result.ScalarType = EShaderScalarType::Bool;
+                else if (Scalar->find("uint") == 0) Result.ScalarType = EShaderScalarType::UInt;
+                else if (Scalar->find("int") == 0) Result.ScalarType = EShaderScalarType::Int;
+            }
+            Result.ComponentCount = 1;
+            Result.ValueType = EShaderParameterValueType::Scalar;
+            return Result;
+        }
+
+        return Result;
     }
 
     void ReflectParameter(
@@ -218,13 +303,14 @@ namespace
 
         if (bHasVaryingBinding || Semantic)
         {
+            const FReflectedType ParsedType = ParseReflectedType(Type);
             FShaderInterfaceVariable Variable;
             if (Name) Variable.Name = FString(Name->c_str());
             if (Semantic) Variable.Semantic = FString(Semantic->c_str());
             Variable.SemanticIndex = GetUnsigned(Parameter.Find("semanticIndex"));
             Variable.Location = Binding ? GetUnsigned(Binding->Find("index")) : 0;
-            Variable.ScalarType = GetScalarType(Type);
-            Variable.ComponentCount = GetComponentCount(Type);
+            Variable.ScalarType = ParsedType.ScalarType;
+            Variable.ComponentCount = ParsedType.ComponentCount;
             Variable.bSystemValue = Semantic && Semantic->compare(0, 3, "SV_") == 0;
             if ((bHasVaryingBinding || Variable.bSystemValue)
                 && (!bHasStructFields || Semantic))
@@ -240,11 +326,57 @@ namespace
             ReflectParameter(Field, Interface, bOutput);
     }
 
-    bool ReadShaderInterface(
+    void ReflectUniformField(
+        const FJsonValue& Field,
+        uint32_t BindingIndex,
+        bool bContainerUsed,
+        FShaderStageReflection& Reflection)
+    {
+        const FJsonValue* Type = Field.Find("type");
+        const FReflectedType ParsedType = ParseReflectedType(Type);
+        const std::string* Name = GetString(Field.Find("name"));
+        if (!Name)
+            return;
+
+        if (ParsedType.ValueType == EShaderParameterValueType::Unknown
+            && ParsedType.Fields && ParsedType.Fields->Kind == FJsonValue::EKind::Array)
+        {
+            // Nested structs in a constant buffer are flattened into individual
+            // members; renderer-facing uniform names remain leaf names.
+            for (const FJsonValue& Nested : ParsedType.Fields->Elements)
+                ReflectUniformField(Nested, BindingIndex, bContainerUsed, Reflection);
+            return;
+        }
+
+        if (ParsedType.ValueType == EShaderParameterValueType::Unknown
+            || ParsedType.ValueType == EShaderParameterValueType::Texture
+            || ParsedType.ValueType == EShaderParameterValueType::Sampler
+            || ParsedType.ValueType == EShaderParameterValueType::Storage)
+            return;
+
+        const FJsonValue* Binding = Field.Find("binding");
+        FShaderStageParameter Parameter;
+        Parameter.Name = FString(Name->c_str());
+        Parameter.TypeName = FString(ParsedType.TypeName.c_str());
+        Parameter.Kind = EShaderParameterKind::Uniform;
+        Parameter.ValueType = ParsedType.ValueType;
+        Parameter.ScalarType = ParsedType.ScalarType;
+        Parameter.ComponentCount = ParsedType.ComponentCount;
+        Parameter.RowCount = ParsedType.RowCount;
+        Parameter.ColumnCount = ParsedType.ColumnCount;
+        Parameter.ArrayCount = ParsedType.ArrayCount;
+        Parameter.Offset = Binding ? GetUnsigned(Binding->Find("offset")) : 0;
+        Parameter.Size = Binding ? GetUnsigned(Binding->Find("size")) : 0;
+        Parameter.BindingIndex = BindingIndex;
+        Parameter.bUsed = bContainerUsed;
+        Reflection.Parameters.Add(Parameter);
+    }
+
+    bool ReadShaderReflection(
         const std::filesystem::path& ReflectionPath,
         EShaderStage Stage,
         const FString& EntryPoint,
-        FShaderStageInterface& OutInterface)
+        FShaderStageReflection& OutReflection)
     {
         std::ifstream Input(ReflectionPath, std::ios::binary);
         if (!Input) return false;
@@ -279,10 +411,115 @@ namespace
         const FJsonValue* Parameters = Scope ? Scope->Find("parameters") : nullptr;
         if (Parameters && Parameters->Kind == FJsonValue::EKind::Array)
             for (const FJsonValue& Parameter : Parameters->Elements)
-                ReflectParameter(Parameter, OutInterface, false);
+                ReflectParameter(Parameter, OutReflection.Interface, false);
 
         const FJsonValue* Result = Selected->Find("result");
-        if (Result) ReflectParameter(*Result, OutInterface, true);
+        if (Result) ReflectParameter(*Result, OutReflection.Interface, true);
+
+        if (const FJsonValue* ThreadGroup = Selected->Find("threadGroupSize"))
+        {
+            if (ThreadGroup->Kind == FJsonValue::EKind::Array)
+            {
+                for (size_t Index = 0; Index < 3; ++Index)
+                    OutReflection.ThreadGroupSize[Index] =
+                        GetUnsigned(ThreadGroup->At(Index), 1);
+            }
+        }
+
+        // The entry-point bindings list marks which globals are live in this
+        // stage. Fall back to all global parameters when the metadata is absent.
+        std::vector<std::pair<std::string, bool>> UsedBindings;
+        if (const FJsonValue* Bindings = Selected->Find("bindings"))
+        {
+            if (Bindings->Kind == FJsonValue::EKind::Array)
+            {
+                for (const FJsonValue& Binding : Bindings->Elements)
+                {
+                    const std::string* Name = GetString(Binding.Find("name"));
+                    if (!Name) continue;
+                    const FJsonValue* BindingInfo = Binding.Find("binding");
+                    const uint32_t Used = BindingInfo
+                        ? GetUnsigned(BindingInfo->Find("used"), 1)
+                        : 1;
+                    UsedBindings.emplace_back(*Name, Used != 0);
+                }
+            }
+        }
+
+        const FJsonValue* GlobalParameters = Root.Find("parameters");
+        if (!GlobalParameters || GlobalParameters->Kind != FJsonValue::EKind::Array)
+        {
+            const FJsonValue* GlobalScope = Root.Find("globalScope");
+            GlobalParameters = GlobalScope ? GlobalScope->Find("parameters") : nullptr;
+        }
+        if (!GlobalParameters || GlobalParameters->Kind != FJsonValue::EKind::Array)
+            return true;
+
+        for (const FJsonValue& Parameter : GlobalParameters->Elements)
+        {
+            const FJsonValue* Binding = Parameter.Find("binding");
+            const std::string* BindingKind = Binding ? GetString(Binding->Find("kind")) : nullptr;
+            const std::string* Name = GetString(Parameter.Find("name"));
+            if (!BindingKind || !Name)
+                continue;
+
+            bool bUsed = true;
+            for (const auto& UsedBinding : UsedBindings)
+            {
+                if (UsedBinding.first == *Name)
+                {
+                    bUsed = UsedBinding.second;
+                    break;
+                }
+            }
+
+            const FReflectedType ParsedType = ParseReflectedType(Parameter.Find("type"));
+            FShaderStageParameter Base;
+            Base.Name = FString(Name->c_str());
+            Base.TypeName = FString(ParsedType.TypeName.c_str());
+            Base.BindingIndex = GetUnsigned(Binding->Find("index"));
+            Base.ArrayCount = ParsedType.ArrayCount;
+            Base.bUsed = bUsed;
+
+            if (*BindingKind == "constantBuffer")
+            {
+                Base.Kind = EShaderParameterKind::UniformBuffer;
+                Base.ValueType = EShaderParameterValueType::Unknown;
+                OutReflection.Parameters.Add(Base);
+                if (bUsed && ParsedType.Fields && ParsedType.Fields->Kind == FJsonValue::EKind::Array)
+                {
+                    for (const FJsonValue& Field : ParsedType.Fields->Elements)
+                        ReflectUniformField(Field, Base.BindingIndex, bUsed, OutReflection);
+                }
+                continue;
+            }
+
+            if (*BindingKind == "shaderResource")
+            {
+                const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
+                Base.Kind = bTexture ? EShaderParameterKind::Texture : EShaderParameterKind::StorageBuffer;
+                Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
+                OutReflection.Parameters.Add(Base);
+                continue;
+            }
+
+            if (*BindingKind == "unorderedAccess")
+            {
+                const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
+                Base.Kind = bTexture ? EShaderParameterKind::StorageTexture : EShaderParameterKind::StorageBuffer;
+                Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
+                OutReflection.Parameters.Add(Base);
+                continue;
+            }
+
+            if (*BindingKind == "samplerState")
+            {
+                Base.Kind = EShaderParameterKind::Sampler;
+                Base.ValueType = EShaderParameterValueType::Sampler;
+                OutReflection.Parameters.Add(Base);
+                continue;
+            }
+        }
         return true;
     }
 
@@ -402,7 +639,8 @@ bool FShaderCompileDesc::IsValid() const
 
 bool FShaderCompiler::CompileToIntermediate(
     const FShaderCompileDesc& Desc,
-    FShaderStageInterface* OutInterface)
+    FShaderStageInterface* OutInterface,
+    FShaderStageReflection* OutReflection)
 {
     namespace fs = std::filesystem;
     if (!Desc.IsValid())
@@ -461,7 +699,7 @@ bool FShaderCompiler::CompileToIntermediate(
     Arguments.Add(GetStageName(Desc.Stage));
     Arguments.Add("-o");
     Arguments.Add(FString(OutputPath.string().c_str()));
-    if (OutInterface)
+    if (OutInterface || OutReflection)
     {
         Arguments.Add("-reflection-json");
         Arguments.Add(FString(ReflectionPath.string().c_str()));
@@ -497,17 +735,20 @@ bool FShaderCompiler::CompileToIntermediate(
         fs::remove(ReflectionPath, Error);
         return false;
     }
-    if (OutInterface)
+    if (OutInterface || OutReflection)
     {
-        OutInterface->Inputs.Empty();
-        OutInterface->Outputs.Empty();
-        if (!ReadShaderInterface(ReflectionPath, Desc.Stage, Desc.EntryPoint, *OutInterface))
+        FShaderStageReflection Reflection;
+        if (!ReadShaderReflection(ReflectionPath, Desc.Stage, Desc.EntryPoint, Reflection))
         {
             fs::remove(OutputPath, Error);
             fs::remove(ReflectionPath, Error);
-            TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang stage-interface reflection.");
+            TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang shader reflection.");
             return false;
         }
+        if (OutInterface)
+            *OutInterface = Reflection.Interface;
+        if (OutReflection)
+            *OutReflection = Reflection;
         fs::remove(ReflectionPath, Error);
     }
     return true;
@@ -517,7 +758,9 @@ bool FShaderCompiler::CompileProgramToIntermediate(
     const FShaderCompileDesc& VertexDesc,
     const FShaderCompileDesc& FragmentDesc,
     FShaderStageInterface* OutVertexInterface,
-    FShaderStageInterface* OutFragmentInterface)
+    FShaderStageInterface* OutFragmentInterface,
+    FShaderStageReflection* OutVertexReflection,
+    FShaderStageReflection* OutFragmentReflection)
 {
     if (VertexDesc.Stage != EShaderStage::Vertex
         || FragmentDesc.Stage != EShaderStage::Fragment
@@ -532,11 +775,11 @@ bool FShaderCompiler::CompileProgramToIntermediate(
         return false;
     }
 
-    if (!CompileToIntermediate(VertexDesc, OutVertexInterface))
+    if (!CompileToIntermediate(VertexDesc, OutVertexInterface, OutVertexReflection))
     {
         return false;
     }
-    if (!CompileToIntermediate(FragmentDesc, OutFragmentInterface))
+    if (!CompileToIntermediate(FragmentDesc, OutFragmentInterface, OutFragmentReflection))
     {
         std::error_code Error;
         std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
