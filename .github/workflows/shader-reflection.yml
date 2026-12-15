@@ -66,6 +66,9 @@ jobs:
               and (.entryPoints | type == "array")
               and (.parameters | type == "array")
             ' "$reflection" >/dev/null
+            if [[ "$stage" == "fragment" ]]; then
+              jq -e 'any(.parameters[]; .name == "u_testTint")' "$reflection" >/dev/null
+            fi
             echo "Validated $stage reflection metadata"
             jq . "$reflection"
           done
