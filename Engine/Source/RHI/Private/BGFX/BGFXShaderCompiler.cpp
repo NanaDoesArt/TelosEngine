@@ -286,7 +286,7 @@ namespace
                 Directives << Name;
                 bFirst = false;
             }
-            Directives << '\\n';
+            Directives << '\n';
         };
         WriteDirective("input", Inputs);
         WriteDirective("output", Outputs);
