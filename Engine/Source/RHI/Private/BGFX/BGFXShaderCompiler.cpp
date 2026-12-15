@@ -335,6 +335,24 @@ namespace
         }
         if (!VaryingFile.good()) return false;
 
+        // Keep the backend translation visible while validating the vertex-input
+        // contract. These diagnostics are emitted once per stage and stay entirely
+        // inside the BGFX RHI implementation; shader assets never need BGFX syntax.
+        static std::atomic<bool> bLoggedVertexInput{false};
+        static std::atomic<bool> bLoggedFragmentInput{false};
+        std::atomic<bool>& bLogged = Desc.Stage == ERHIShaderStage::Vertex
+            ? bLoggedVertexInput : bLoggedFragmentInput;
+        bool bExpected = false;
+        if (bLogged.compare_exchange_strong(bExpected, true, std::memory_order_relaxed))
+        {
+            TELOS_LOG(LogCore, Info,
+                "[RHI/BGFX] Normalized HLSL for {} stage:\\n{}",
+                (Desc.Stage == ERHIShaderStage::Vertex ? "vertex" : "fragment"), ShaderText.c_str());
+            TELOS_LOG(LogCore, Info,
+                "[RHI/BGFX] Generated varying definition for {} stage:\\n{}",
+                GetStageName(Desc.Stage), VaryingText.str().c_str());
+        }
+
         std::ostringstream Directives;
         auto WriteDirective = [&](const char* Token, const std::set<std::string>& Names)
         {
