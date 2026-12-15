@@ -67,4 +67,5 @@ jobs:
               and (.parameters | type == "array")
             ' "$reflection" >/dev/null
             echo "Validated $stage reflection metadata"
+            jq . "$reflection"
           done
