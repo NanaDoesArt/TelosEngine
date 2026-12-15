@@ -45,9 +45,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
 {
     if (!Desc.VertexShader.IsValid()
         || !Desc.FragmentShader.IsValid()
-        || EffectiveDesc.VertexShader.Stage != EShaderStage::Vertex
-        || EffectiveDesc.FragmentShader.Stage != EShaderStage::Fragment
-        || EffectiveDesc.VertexShader.OutputPath == EffectiveDesc.FragmentShader.OutputPath)
+        || Desc.VertexShader.Stage != EShaderStage::Vertex
+        || Desc.FragmentShader.Stage != EShaderStage::Fragment
+        || Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath)
     {
         return false;
     }
@@ -80,15 +80,15 @@ bool FShaderProgramBuilder::CompileAndCreate(
     }
 
     FRHIShaderCompileDesc VertexCompileDesc;
-    VertexCompileDesc.SourcePath = Desc.VertexShader.OutputPath;
+    VertexCompileDesc.SourcePath = EffectiveDesc.VertexShader.OutputPath;
     VertexCompileDesc.WorkingDirectory = EffectiveDesc.VertexShader.WorkingDirectory;
-    VertexCompileDesc.Stage = ToRHIStage(Desc.VertexShader.Stage);
+    VertexCompileDesc.Stage = ToRHIStage(EffectiveDesc.VertexShader.Stage);
     VertexCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
 
     FRHIShaderCompileDesc FragmentCompileDesc;
-    FragmentCompileDesc.SourcePath = Desc.FragmentShader.OutputPath;
+    FragmentCompileDesc.SourcePath = EffectiveDesc.FragmentShader.OutputPath;
     FragmentCompileDesc.WorkingDirectory = EffectiveDesc.FragmentShader.WorkingDirectory;
-    FragmentCompileDesc.Stage = ToRHIStage(Desc.FragmentShader.Stage);
+    FragmentCompileDesc.Stage = ToRHIStage(EffectiveDesc.FragmentShader.Stage);
     FragmentCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
 
     TArray<uint8_t> VertexBinary;
