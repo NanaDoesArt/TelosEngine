@@ -63,7 +63,7 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
     BufferDesc.DebugName = "DefaultSceneTriangle";
     BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
-    BufferDesc.Layout.AttributeCount = 2;
+    BufferDesc.Layout.AttributeCount = 1;
     BufferDesc.Layout.Attributes[0] = {
         ERHIVertexElement::Position, ERHIVertexFormat::Float3,
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
