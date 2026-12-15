@@ -48,6 +48,16 @@ namespace
         const uint8_t SupportedCount = bgfx::getSupportedRenderers(
             static_cast<uint8_t>(sizeof(Supported) / sizeof(Supported[0])), Supported);
 
+        TELOS_LOG(LogCore, Info, "[RHI/BGFX] BGFX reports {} supported renderer(s).",
+            static_cast<uint32_t>(SupportedCount));
+        for (uint8_t Index = 0; Index < SupportedCount; ++Index)
+        {
+            TELOS_LOG(LogCore, Info, "[RHI/BGFX] Supported renderer[{}]: {} ({})",
+                static_cast<uint32_t>(Index),
+                bgfx::getRendererName(Supported[Index]),
+                static_cast<uint32_t>(Supported[Index]));
+        }
+
         auto ToRenderer = [](ERHIGraphicsAPI API) -> bgfx::RendererType::Enum
         {
             switch (API)
@@ -894,6 +904,9 @@ bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
     if (!ResolveBGFXRenderer(Desc.GraphicsAPI, Renderer))
         return false;
 
+    TELOS_LOG(LogCore, Info, "[RHI/BGFX] Selected renderer: {} ({}).",
+        bgfx::getRendererName(Renderer), static_cast<uint32_t>(Renderer));
+
     bgfx::Init Init;
     Init.type = Renderer;
     Init.fallback = false;
@@ -903,6 +916,13 @@ bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
 
     if (InitialTarget.Kind == ERHIRenderTargetKind::Window)
     {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] Initial window: kind={}, native-window=0x{:x}, native-display=0x{:x}, size={}x{}.",
+            static_cast<uint32_t>(InitialTarget.Window.Kind),
+            static_cast<uintptr_t>(InitialTarget.Window.Window),
+            static_cast<uintptr_t>(InitialTarget.Window.Display),
+            InitialTarget.Width,
+            InitialTarget.Height);
         // BGFX keeps the native window/display pair on the initial swap-chain
         // description; PlatformData only carries the native handle type/context.
         ConfigureSwapChain(Init.swapChain, InitialTarget);
