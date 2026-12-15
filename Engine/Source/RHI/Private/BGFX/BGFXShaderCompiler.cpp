@@ -366,15 +366,14 @@ namespace
         return Out.good();
     }
 
-
     bool NormalizeHLSL(
         const std::filesystem::path& Source,
         const std::filesystem::path& Output,
         const std::filesystem::path& VaryingDefinition,
         const FRHIShaderCompileDesc& Desc)
     {
-        // HLSL carries its interface semantics in the generated source. BGFX still
-        // needs its canonical attribute/varying declarations and interface hashes.
+        // HLSL carries interface semantics in the generated source. BGFX still
+        // needs canonical declarations and interface hashes from the reflection.
         std::ifstream Input(Source, std::ios::binary);
         if (!Input) return false;
         std::ostringstream Contents;
@@ -390,7 +389,7 @@ namespace
             std::string Type;
             if (!GetBGFXType(Varying, Type)) return false;
             VaryingText << Type << ' ' << Name << " : "
-                << GetBGFXSemantic(Varying) << ";\\n";
+                << GetBGFXSemantic(Varying) << ";\n";
             return true;
         };
 
@@ -427,7 +426,7 @@ namespace
         std::ofstream VaryingFile(VaryingDefinition, std::ios::binary | std::ios::trunc);
         if (!VaryingFile) return false;
         const std::string VaryingContents = VaryingText.str();
-        if (VaryingContents.empty()) VaryingFile.put('\\n');
+        if (VaryingContents.empty()) VaryingFile.put('\n');
         else VaryingFile.write(VaryingContents.data(),
             static_cast<std::streamsize>(VaryingContents.size()));
         if (!VaryingFile.good()) return false;
@@ -436,157 +435,7 @@ namespace
         auto WriteDirective = [&](const char* Token, const std::set<std::string>& Names)
         {
             if (Names.empty()) return;
-            Directives << '    {
-        switch (Stage)
-        {
-        case ERHIShaderStage::Vertex: return "vertex";
-        case ERHIShaderStage::Fragment: return "fragment";
-        case ERHIShaderStage::Compute: return "compute";
-        default: return nullptr;
-        }
-    }
-
-    char GetStagePrefix(ERHIShaderStage Stage)
-    {
-        switch (Stage)
-        {
-        case ERHIShaderStage::Vertex: return 'V';
-        case ERHIShaderStage::Fragment: return 'F';
-        case ERHIShaderStage::Compute: return 'C';
-        default: return '\0';
-        }
-    }
-
-    std::atomic<uint64_t> NextTemporaryId{0};
-}
-
-bool CompileBGFXShader(
-    const FRHIShaderCompileDesc& Desc,
-    bgfx::RendererType::Enum Renderer,
-    TArray<uint8_t>& OutBinary)
-{
-    namespace fs = std::filesystem;
-    const char* Stage = GetStageName(Desc.Stage);
-    const char* Platform = GetBGFXPlatform();
-    const char* Profile = nullptr;
-    if (Desc.SourceLanguage != ERHIShaderSourceLanguage::GLSL
-        || !Stage || !Platform || !GetBGFXProfile(Renderer, Profile))
-    {
-        TELOS_LOG(LogCore, Error,
-            "[RHI/BGFX] The active renderer or shader source format has no supported shaderc target.");
-        return false;
-    }
-
-    std::error_code Error;
-    const fs::path SourcePath = fs::absolute(Desc.SourcePath.CStr(), Error);
-    if (Error || !fs::is_regular_file(SourcePath, Error) || Error)
-    {
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Intermediate shader source does not exist.");
-        return false;
-    }
-
-    const fs::path Compiler = ResolveShaderCompiler();
-    if (Compiler.empty())
-    {
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Could not locate BuildTools/<platform>/shaderc.");
-        return false;
-    }
-
-    const uint64_t Id = NextTemporaryId.fetch_add(1, std::memory_order_relaxed);
-    const auto Stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path TempDirectory = fs::temp_directory_path()
-        / ("TelosEngine-BGFX-" + std::to_string(Stamp) + "-" + std::to_string(Id));
-    fs::create_directories(TempDirectory, Error);
-    if (Error)
-    {
-        return false;
-    }
-
-    const bool bGLSL = Desc.SourceLanguage == ERHIShaderSourceLanguage::GLSL;
-    const bool bHLSL = Desc.SourceLanguage == ERHIShaderSourceLanguage::HLSL;
-    if (!bGLSL && !bHLSL)
-    {
-        fs::remove_all(TempDirectory, Error);
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] This renderer requires GLSL or HLSL Slang output.");
-        return false;
-    }
-
-    const fs::path ShaderPath = TempDirectory / (bGLSL ? "shader.glsl" : "shader.hlsl");
-    const fs::path VaryingDefinitionPath = TempDirectory / "varying.def.sc";
-    const fs::path BinaryPath = TempDirectory / "shader.bin";
-    const bool bPrepared = bGLSL
-        ? NormalizeGLSL(SourcePath, ShaderPath, VaryingDefinitionPath, Desc)
-        : NormalizeHLSL(SourcePath, ShaderPath, VaryingDefinitionPath, Desc);
-    if (!bPrepared)
-    {
-        fs::remove_all(TempDirectory, Error);
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to prepare {} input for shaderc.",
-            bGLSL ? "GLSL" : "HLSL");
-        return false;
-    }
-
-    TArray<FString> Arguments;
-    Arguments.Add("--raw");
-    Arguments.Add("--varyingdef");
-    Arguments.Add(FString(VaryingDefinitionPath.string().c_str()));
-    Arguments.Add("-f");
-    Arguments.Add(FString(ShaderPath.string().c_str()));
-    Arguments.Add("--type");
-    Arguments.Add(Stage);
-    Arguments.Add("--platform");
-    Arguments.Add(Platform);
-    Arguments.Add("-p");
-    Arguments.Add(Profile);
-    Arguments.Add("-o");
-    Arguments.Add(FString(BinaryPath.string().c_str()));
-
-    int32_t ReturnCode = -1;
-    const bool bStarted = FPlatformProcess::ExecProcess(
-        FString(Compiler.string().c_str()), Arguments, Desc.WorkingDirectory, ReturnCode);
-    bool bSuccess = bStarted && ReturnCode == 0;
-
-    if (bSuccess)
-    {
-        std::ifstream Stream(BinaryPath, std::ios::binary | std::ios::ate);
-        std::streamoff Size = 0;
-        if (Stream)
-        {
-            Size = static_cast<std::streamoff>(Stream.tellg());
-        }
-        if (!Stream || Size <= 4 || static_cast<uint64_t>(Size) > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
-        {
-            bSuccess = false;
-        }
-        else
-        {
-            Stream.seekg(0, std::ios::beg);
-            std::vector<uint8_t> Bytes(static_cast<size_t>(Size));
-            if (!Stream.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Size))
-                || Bytes[0] != static_cast<uint8_t>(GetStagePrefix(Desc.Stage))
-                || Bytes[1] != 'S' || Bytes[2] != 'H')
-            {
-                bSuccess = false;
-            }
-            else
-            {
-                OutBinary.Empty(static_cast<int32_t>(Bytes.size()));
-                for (uint8_t Byte : Bytes)
-                {
-                    OutBinary.Add(Byte);
-                }
-            }
-        }
-    }
-
-    fs::remove_all(TempDirectory, Error);
-    if (!bSuccess)
-    {
-        OutBinary.Empty();
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] shaderc failed to produce a valid shader binary.");
-    }
-    return bSuccess;
-}
- << Token << ' ';
+            Directives << static_cast<char>(36) << Token << ' ';
             bool bFirst = true;
             for (const std::string& Name : Names)
             {
@@ -594,7 +443,7 @@ bool CompileBGFXShader(
                 Directives << Name;
                 bFirst = false;
             }
-            Directives << '\\n';
+            Directives << '\n';
         };
         WriteDirective("input", Inputs);
         WriteDirective("output", Outputs);
@@ -642,7 +491,8 @@ bool CompileBGFXShader(
     const char* Stage = GetStageName(Desc.Stage);
     const char* Platform = GetBGFXPlatform();
     const char* Profile = nullptr;
-    if (Desc.SourceLanguage != ERHIShaderSourceLanguage::GLSL
+    if ((Desc.SourceLanguage != ERHIShaderSourceLanguage::GLSL
+            && Desc.SourceLanguage != ERHIShaderSourceLanguage::HLSL)
         || !Stage || !Platform || !GetBGFXProfile(Renderer, Profile))
     {
         TELOS_LOG(LogCore, Error,
@@ -675,13 +525,18 @@ bool CompileBGFXShader(
         return false;
     }
 
-    const fs::path GLSLPath = TempDirectory / "shader.glsl";
+    const bool bGLSL = Desc.SourceLanguage == ERHIShaderSourceLanguage::GLSL;
+    const fs::path ShaderPath = TempDirectory / (bGLSL ? "shader.glsl" : "shader.hlsl");
     const fs::path VaryingDefinitionPath = TempDirectory / "varying.def.sc";
     const fs::path BinaryPath = TempDirectory / "shader.bin";
-    if (!NormalizeGLSL(SourcePath, GLSLPath, VaryingDefinitionPath, Desc))
+    const bool bPrepared = bGLSL
+        ? NormalizeGLSL(SourcePath, ShaderPath, VaryingDefinitionPath, Desc)
+        : NormalizeHLSL(SourcePath, ShaderPath, VaryingDefinitionPath, Desc);
+    if (!bPrepared)
     {
         fs::remove_all(TempDirectory, Error);
-        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to prepare GLSL input for shaderc.");
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Failed to prepare {} input for shaderc.",
+            bGLSL ? "GLSL" : "HLSL");
         return false;
     }
 
@@ -690,7 +545,7 @@ bool CompileBGFXShader(
     Arguments.Add("--varyingdef");
     Arguments.Add(FString(VaryingDefinitionPath.string().c_str()));
     Arguments.Add("-f");
-    Arguments.Add(FString(GLSLPath.string().c_str()));
+    Arguments.Add(FString(ShaderPath.string().c_str()));
     Arguments.Add("--type");
     Arguments.Add(Stage);
     Arguments.Add("--platform");
