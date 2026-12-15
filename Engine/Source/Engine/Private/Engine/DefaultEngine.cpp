@@ -40,12 +40,12 @@ VertexOutput VSMain(VertexInput input)
     VertexOutput output;
     // Keep geometry on the known-good system vertex index path while testing
     // real COLOR0 vertex-buffer input independently.
-    const float2 Positions[3] = {
-        float2(-0.8, -0.8),
-        float2( 0.8, -0.8),
-        float2( 0.0,  0.8)
+    const float3 Positions[3] = {
+        float3(-0.8, -0.8, 0.0),
+        float3( 0.8, -0.8, 0.0),
+        float3( 0.0,  0.8, 0.0)
     };
-    output.Position = float4(Positions[input.VertexID], 0.0, 1.0);
+    output.Position = float4(Positions[input.VertexID], 1.0);
     output.Color = input.Color;
     return output;
 }
