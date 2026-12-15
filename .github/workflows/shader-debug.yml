@@ -110,6 +110,33 @@ jobs:
             echo "Game started, but the RHI device was not initialized; shader capture is invalid."
             exit 1
           fi
+          if ! grep -q "Draw submitted:" build/shader-debug-logs/game.log; then
+            echo "The renderer did not submit a draw; shader capture is incomplete."
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("build/shader-intermediates")
+          binaries = list(root.glob("**/shader.bin"))
+          stages = {path.read_bytes()[:3] for path in binaries}
+          if len(binaries) < 2 or not {b"VSH", b"FSH"}.issubset(stages):
+              raise SystemExit(
+                  f"Expected vertex and fragment BGFX binaries; found {len(binaries)} "
+                  f"binary/binaries with stage headers {sorted(stages)!r}"
+              )
+
+          for stage_dir in (path.parent for path in binaries):
+              source = stage_dir / "shader.hlsl"
+              varying = stage_dir / "varying.def.sc"
+              if not source.is_file() or source.stat().st_size == 0:
+                  raise SystemExit(f"Missing generated HLSL: {source}")
+              if not varying.is_file():
+                  raise SystemExit(f"Missing varying definition: {varying}")
+              print(f"Validated {stage_dir.name}: {binaries[0].name}, HLSL, varying definition")
+
+          print(f"Captured {len(binaries)} BGFX shader binaries; vertex and fragment stages present.")
+          PY
 
       - name: Show compiler cache statistics
         if: always()
