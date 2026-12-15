@@ -64,9 +64,9 @@ public:
         };
 
         FRHIVertexBufferDesc BufferDesc;
-        BufferDesc.Size = sizeof(Vertices);
+        BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
         BufferDesc.DebugName = "DefaultSceneTriangle";
-        BufferDesc.Layout.Stride = sizeof(FDefaultTriangleVertex);
+        BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
         BufferDesc.Layout.AttributeCount = 2;
         BufferDesc.Layout.Attributes[0] = {
             ERHIVertexElement::Position, ERHIVertexFormat::Float3,
