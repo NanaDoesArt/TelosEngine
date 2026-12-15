@@ -56,7 +56,7 @@ void WPlayerController::ProcessInputEvent(const FApplicationEvent& Event)
     else if (Event.Type == EApplicationEventType::MouseMove && ControlledUnit)
     {
         FVector3f Rotation = ControlledUnit->GetWorldRotation();
-        Rotation.Y -= Event.DeltaX * LookSensitivity;
+        Rotation.Y += Event.DeltaX * LookSensitivity;
         Rotation.X -= Event.DeltaY * LookSensitivity;
         if (Rotation.X > 89.0f) Rotation.X = 89.0f;
         if (Rotation.X < -89.0f) Rotation.X = -89.0f;
@@ -81,10 +81,10 @@ void WPlayerController::Tick(float DeltaTime)
     constexpr float DegreesToRadians = 0.01745329251994329577f;
     const float Yaw = Rotation.Y * DegreesToRadians;
     const float Pitch = Rotation.X * DegreesToRadians;
-    const float Speed = MoveSpeed * DeltaTime;
-
-    ControlledUnit->AddWorldOffset(FVector3f(
-        (Forward * std::cos(Yaw) * std::cos(Pitch) - Right * std::sin(Yaw)) * Speed,
-        (Forward * std::sin(Yaw) * std::cos(Pitch) + Right * std::cos(Yaw)) * Speed,
-        (Up - Forward * std::sin(Pitch)) * Speed));
+    FVector3f Direction(
+        Forward * std::cos(Yaw) * std::cos(Pitch) - Right * std::sin(Yaw),
+        Forward * std::sin(Yaw) * std::cos(Pitch) + Right * std::cos(Yaw),
+        Up - Forward * std::sin(Pitch));
+    Direction = Direction.GetSafeNormal();
+    ControlledUnit->AddWorldOffset(Direction * (MoveSpeed * DeltaTime));
 }
