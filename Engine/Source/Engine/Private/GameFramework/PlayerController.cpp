@@ -3,7 +3,7 @@
 #include "Application/Application.h"
 #include "Application/Window.h"
 
-#include <cmath>\n#include <rtm/quatf.h>
+
 
 void WPlayerController::Possess(WPlayerUnit* InUnit)
 {
@@ -93,23 +93,10 @@ void WPlayerController::Tick(float DeltaTime)
     const float UpInput = (IsKeyDown(EKey::E) ? 1.0f : 0.0f)
         - (IsKeyDown(EKey::Q) ? 1.0f : 0.0f);
 
-    // Keep movement axes identical to the camera's view basis. This makes all
-    // movement (including strafing and vertical movement) relative to where
-    // the player is looking, rather than mixing camera-relative and world axes.
-    constexpr float DegreesToRadians = 0.01745329251994329577f;
-    const FVector3f& Rotation = ControlledUnit->GetWorldRotation();
-    const rtm::quatf ViewRotation = rtm::quat_normalize(
-        rtm::quat_from_euler(
-            Rotation.X * DegreesToRadians,
-            Rotation.Y * DegreesToRadians,
-            Rotation.Z * DegreesToRadians));
-
-    const FVector3f Forward = FVector3f::FromRTM(
-        rtm::quat_mul_vector3(rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f), ViewRotation)).GetSafeNormal();
-    const FVector3f Right = FVector3f::FromRTM(
-        rtm::quat_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f), ViewRotation)).GetSafeNormal();
-    const FVector3f Up = FVector3f::FromRTM(
-        rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f), ViewRotation)).GetSafeNormal();
+    const FVector3f Rotation = ControlledUnit->GetWorldRotation();
+    const FVector3f Forward = FVector3f::RotateVector(FVector3f(1.0f, 0.0f, 0.0f), Rotation).GetSafeNormal();
+    const FVector3f Right = FVector3f::RotateVector(FVector3f(0.0f, 1.0f, 0.0f), Rotation).GetSafeNormal();
+    const FVector3f Up = FVector3f::RotateVector(FVector3f(0.0f, 0.0f, 1.0f), Rotation).GetSafeNormal();
 
     const FVector3f Direction =
         Forward * ForwardInput + Right * RightInput + Up * UpInput;
