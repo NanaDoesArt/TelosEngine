@@ -123,8 +123,8 @@ jobs:
             sleep 1
             window_tree="$(timeout 5s xwininfo -root -tree)"
             window_info="$(printf '%s\n' "$window_tree" | grep -m1 "Telos Engine" || true)"
-            window_id="\${window_info#"\${window_info%%[![:space:]]*}"}"
-            window_id="\${window_id%% *}"
+            window_id="${window_info#"${window_info%%[![:space:]]*}"}"
+            window_id="${window_id%% *}"
             if [[ -z "$window_id" ]]; then
               printf '%s\n' "$window_tree"
               echo "Could not locate the Telos Engine X11 window for framebuffer capture."
