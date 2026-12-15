@@ -17,6 +17,45 @@ namespace
         }
     }
 
+    ERHIShaderScalarType ToRHIScalarType(EShaderScalarType Type)
+    {
+        switch (Type)
+        {
+        case EShaderScalarType::Bool: return ERHIShaderScalarType::Bool;
+        case EShaderScalarType::Int: return ERHIShaderScalarType::Int;
+        case EShaderScalarType::UInt: return ERHIShaderScalarType::UInt;
+        case EShaderScalarType::Float: return ERHIShaderScalarType::Float;
+        case EShaderScalarType::Double: return ERHIShaderScalarType::Double;
+        default: return ERHIShaderScalarType::Unknown;
+        }
+    }
+
+    void CopyInterface(
+        const FShaderStageInterface& Source,
+        FRHIShaderStageInterface& Destination)
+    {
+        for (const FShaderInterfaceVariable& Variable : Source.Inputs)
+        {
+            FRHIShaderVarying& Varying = Destination.Inputs.AddDefaulted_GetRef();
+            Varying.Name = Variable.Name;
+            Varying.Semantic = Variable.Semantic;
+            Varying.SemanticIndex = Variable.SemanticIndex;
+            Varying.Location = Variable.Location;
+            Varying.ScalarType = ToRHIScalarType(Variable.ScalarType);
+            Varying.ComponentCount = Variable.ComponentCount;
+        }
+        for (const FShaderInterfaceVariable& Variable : Source.Outputs)
+        {
+            FRHIShaderVarying& Varying = Destination.Outputs.AddDefaulted_GetRef();
+            Varying.Name = Variable.Name;
+            Varying.Semantic = Variable.Semantic;
+            Varying.SemanticIndex = Variable.SemanticIndex;
+            Varying.Location = Variable.Location;
+            Varying.ScalarType = ToRHIScalarType(Variable.ScalarType);
+            Varying.ComponentCount = Variable.ComponentCount;
+        }
+    }
+
     struct FIntermediateShaderCleanup
     {
         const FShaderCompileDesc& Vertex;
@@ -72,9 +111,12 @@ bool FShaderProgramBuilder::CompileAndCreate(
     EffectiveDesc.VertexShader.IntermediateProfile = CompilerOptions.Profile;
     EffectiveDesc.FragmentShader.IntermediateProfile = CompilerOptions.Profile;
 
+    FShaderStageInterface VertexInterface;
+    FShaderStageInterface FragmentInterface;
     FIntermediateShaderCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
     if (!FShaderCompiler::CompileProgramToIntermediate(
-        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader))
+        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
+        &VertexInterface, &FragmentInterface))
     {
         return false;
     }
@@ -84,12 +126,14 @@ bool FShaderProgramBuilder::CompileAndCreate(
     VertexCompileDesc.WorkingDirectory = EffectiveDesc.VertexShader.WorkingDirectory;
     VertexCompileDesc.Stage = ToRHIStage(EffectiveDesc.VertexShader.Stage);
     VertexCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
+    CopyInterface(VertexInterface, VertexCompileDesc.Interface);
 
     FRHIShaderCompileDesc FragmentCompileDesc;
     FragmentCompileDesc.SourcePath = EffectiveDesc.FragmentShader.OutputPath;
     FragmentCompileDesc.WorkingDirectory = EffectiveDesc.FragmentShader.WorkingDirectory;
     FragmentCompileDesc.Stage = ToRHIStage(EffectiveDesc.FragmentShader.Stage);
     FragmentCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
+    CopyInterface(FragmentInterface, FragmentCompileDesc.Interface);
 
     TArray<uint8_t> VertexBinary;
     TArray<uint8_t> FragmentBinary;
