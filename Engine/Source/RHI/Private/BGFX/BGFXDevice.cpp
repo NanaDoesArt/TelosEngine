@@ -307,6 +307,16 @@ private:
     bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
 };
 
+class FBGFXComputeShaderProgram final : public IRHIComputeShaderProgram
+{
+public:
+    explicit FBGFXComputeShaderProgram(bgfx::ProgramHandle InHandle) : Handle(InHandle) {}
+    ~FBGFXComputeShaderProgram() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+private:
+    bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
+};
+
 class FBGFXDevice;
 
 class FBGFXRenderTarget final : public IRHIRenderTarget
@@ -447,6 +457,7 @@ public:
     TUniquePtr<IRHIStorageBuffer> CreateStorageBuffer(const FRHIStorageBufferDesc& Desc, const void* InitialData) override;
     bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) override;
     TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIComputeShaderProgram> CreateComputeShaderProgram(const FRHIComputeShaderProgramDesc& Desc) override;
     TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
@@ -1292,6 +1303,37 @@ TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
     return TUniquePtr<IRHIShaderProgram>(new FBGFXShaderProgram(Program));
 }
 
+
+TUniquePtr<IRHIComputeShaderProgram> FBGFXDevice::CreateComputeShaderProgram(
+    const FRHIComputeShaderProgramDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIComputeShaderProgram>();
+
+    const FRHIDeviceCapabilities Capabilities = GetCapabilities();
+    if (!Capabilities.bIsKnown || !Capabilities.bComputeShaders)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RHI/BGFX] Cannot create a compute program: compute shaders are not supported by the active renderer.");
+        return TUniquePtr<IRHIComputeShaderProgram>();
+    }
+
+    const bgfx::ShaderHandle ComputeShader = bgfx::createShader(
+        bgfx::copy(InDesc.ComputeShaderData, InDesc.ComputeShaderSize));
+    if (!bgfx::isValid(ComputeShader))
+        return TUniquePtr<IRHIComputeShaderProgram>();
+
+    // BGFX uses the single-shader createProgram overload for compute programs.
+    // Passing true transfers shader lifetime to the returned program.
+    const bgfx::ProgramHandle Program = bgfx::createProgram(ComputeShader, true);
+    if (!bgfx::isValid(Program))
+    {
+        bgfx::destroy(ComputeShader);
+        return TUniquePtr<IRHIComputeShaderProgram>();
+    }
+
+    return TUniquePtr<IRHIComputeShaderProgram>(new FBGFXComputeShaderProgram(Program));
+}
 
 TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc)
 {
