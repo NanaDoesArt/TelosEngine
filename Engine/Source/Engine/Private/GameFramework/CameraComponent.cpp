@@ -1,5 +1,6 @@
 #include "GameFramework/Camera.h"
 #include "GameFramework/WorldObject.h"
+#include "GameFramework/PlayerUnit.h"
 
 FVector3f WCameraComponent::GetWorldLocation() const
 {
