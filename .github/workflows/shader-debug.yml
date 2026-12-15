@@ -157,23 +157,72 @@ jobs:
           if not image_path.is_file() or image_path.stat().st_size == 0:
               raise SystemExit("X11 framebuffer capture is missing or empty.")
 
-          import subprocess
+          import struct
+          from PIL import Image
+
+          # Decode XWD TrueColor pixels directly. xwdtopnm on this runner
+          # misinterprets the channel masks and swaps/corrupts the RGB values.
+          data = image_path.read_bytes()
+          if len(data) < 100:
+              raise SystemExit("XWD framebuffer header is truncated.")
+          header = struct.unpack(">25I", data[:100])
+          header_size, version, pixmap_format, depth, width, height = header[:6]
+          byte_order = header[7]
+          bits_per_pixel = header[11]
+          bytes_per_line = header[12]
+          visual_class = header[13]
+          red_mask, green_mask, blue_mask = header[14:17]
+          color_count = header[19]
+
+          if version != 7 or pixmap_format != 2 or visual_class != 4:
+              raise SystemExit(
+                  f"Unsupported XWD format: version={version}, "
+                  f"format={pixmap_format}, visual={visual_class}."
+              )
+          if bits_per_pixel not in (16, 24, 32) or width == 0 or height == 0:
+              raise SystemExit(
+                  f"Unsupported XWD pixel layout: {width}x{height}x{bits_per_pixel}."
+              )
+
+          pixel_offset = header_size + color_count * 12
+          bytes_per_pixel = bits_per_pixel // 8
+          if pixel_offset + bytes_per_line * height > len(data):
+              raise SystemExit("XWD pixel data is truncated.")
+
+          def channel(pixel, mask):
+              if mask == 0:
+                  return 0
+              shift = (mask & -mask).bit_length() - 1
+              maximum = mask >> shift
+              return (((pixel & mask) >> shift) * 255 + maximum // 2) // maximum
+
+          byteorder = "little" if byte_order == 0 else "big"
+          rgb = bytearray(width * height * 3)
+          for y in range(height):
+              row = pixel_offset + y * bytes_per_line
+              for x in range(width):
+                  offset = row + x * bytes_per_pixel
+                  pixel = int.from_bytes(
+                      data[offset:offset + bytes_per_pixel], byteorder
+                  )
+                  out = (y * width + x) * 3
+                  rgb[out] = channel(pixel, red_mask)
+                  rgb[out + 1] = channel(pixel, green_mask)
+                  rgb[out + 2] = channel(pixel, blue_mask)
+
+          image = Image.frombytes("RGB", (width, height), bytes(rgb))
           png_path = image_path.with_suffix(".png")
-          with png_path.open("wb") as output:
-              decoder = subprocess.Popen(["xwdtopnm", str(image_path)], stdout=subprocess.PIPE)
-              subprocess.run(["pnmtopng"], stdin=decoder.stdout, stdout=output, check=True, timeout=10)
-              decoder.stdout.close()
-              if decoder.wait() != 0:
-                  raise SystemExit("Could not decode XWD framebuffer.")
-          image = Image.open(png_path).convert("RGB")
-          magenta_pixels = sum(1 for r, g, b in image.getdata()
-                               if r >= 240 and g <= 15 and b >= 240)
-          print(f"Captured framebuffer: {image.width}x{image.height}; "
+          image.save(png_path)
+          magenta_pixels = sum(
+              1 for r, g, b in image.getdata()
+              if r >= 240 and g <= 15 and b >= 240
+          )
+          print(f"Captured framebuffer: {width}x{height}; "
                 f"{magenta_pixels} magenta pixels.")
           if magenta_pixels < 100:
               raise SystemExit(
-                  "Expected the test fragment shader's magenta output in the "
-                  "captured framebuffer, but found fewer than 100 matching pixels."
+                  "Expected the procedural fragment shader's magenta triangle "
+                  "in the captured framebuffer, but found fewer than 100 pixels."
               )
           PY
           grep -E "Normalized HLSL|Generated varying definition|Shader intermediates retained|shaderc failed|Device initialized|Draw submitted" \
