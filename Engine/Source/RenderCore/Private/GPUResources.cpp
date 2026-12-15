@@ -142,8 +142,19 @@ const FShaderProgramParameter* FShaderProgram::FindParameter(const char* Name) c
 
 const FShaderProgramParameter* FShaderProgram::FindParameter(ERHIShaderStage Stage, const char* Name) const
 {
-    (void)Stage;
-    return FindParameter(Name);
+    if (!Name || !Name[0])
+        return nullptr;
+
+    const uint8_t StageMask = RHIShaderStageBit(Stage);
+    for (const FShaderProgramParameter& Parameter : Parameters)
+    {
+        if (Parameter.Name == Name
+            && (Parameter.StageMask == 0 || (Parameter.StageMask & StageMask) != 0))
+        {
+            return &Parameter;
+        }
+    }
+    return nullptr;
 }
 
 FShaderUniform* FShaderProgram::FindUniformBinding(const char* Name)
