@@ -2,6 +2,8 @@
 
 #include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
+#include "GameFramework/Component.h"
+#include "GameFramework/PlayerController.h"
 #include "Renderer/Scene.h"
 
 RWorld::RWorld()
@@ -81,18 +83,23 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
             Controller->ProcessInputEvent(Event);
 }
 
-WCameraComponent* RWorld::GetActiveCamera() const
+WCamera* RWorld::GetActiveCamera() const
 {
     for (RObject* Object : GetChildren())
-    {
-        WObject* WorldObject = Cast<WObject>(Object);
-        if (!WorldObject)
-            continue;
-
-        if (WCameraComponent* Camera = WorldObject->GetComponent<WCameraComponent>())
+        if (WCamera* Camera = Cast<WCamera>(Object))
             if (Camera->IsActive())
                 return Camera;
-    }
+    return nullptr;
+}
+
+WCameraComponent* RWorld::GetActiveCameraComponent() const
+{
+    for (RObject* Object : GetChildren())
+        if (WObject* Owner = Cast<WObject>(Object))
+            for (RObject* Child : Owner->GetChildren())
+                if (WCameraComponent* Camera = Cast<WCameraComponent>(Child))
+                    if (Camera->IsActive())
+                        return Camera;
     return nullptr;
 }
 
