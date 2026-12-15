@@ -4,6 +4,7 @@
 #include "RenderCore/GPUResources.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
+#include "Modules/ModularFeature.h"
 
 // Source-level request for a shader program. The request is intentionally
 // backend- and compiler-agnostic; the provider owns translation from source
@@ -31,8 +32,12 @@ struct FShaderProgramSourceDesc
 
 // Runtime shader-program creation contract. Implementations live in a compiler
 // module; Engine obtains the provider and injects it into rendering consumers.
-class RenderCore_API IShaderProgramFactory
+class RenderCore_API IShaderProgramFactory : public IModularFeature
 {
+public:
+    static const char* GetModularFeatureName() { return "ShaderProgramFactory"; }
+
+
 public:
     virtual ~IShaderProgramFactory() = default;
 
