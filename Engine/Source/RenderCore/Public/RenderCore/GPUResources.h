@@ -75,6 +75,8 @@ public:
     // lookup accepts either the texture declaration or its paired sampler name.
     FShaderUniform* FindUniformBinding(const char* Name);
     FShaderUniform* FindTextureBinding(const char* Name);
+    bool SetUniform(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count = 1);
+    bool BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture);
 
 private:
     friend class FRenderPass;
