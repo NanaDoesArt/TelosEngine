@@ -170,8 +170,7 @@ namespace
             Candidate.Offset = Source.Offset;
             Candidate.Size = Source.Size;
             Candidate.BindingIndex = Source.BindingIndex;
-            Candidate.BindingSlot = Source.BindingSlot == 0
-                ? Source.BindingIndex : Source.BindingSlot;
+            Candidate.BindingSlot = Source.BindingSlot;
             Candidate.Access = ToRHIParameterAccess(Source.Access);
             Candidate.StageMask = StageMask;
             Candidate.bUsed = Source.bUsed;
