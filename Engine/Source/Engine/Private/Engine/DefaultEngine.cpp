@@ -31,20 +31,29 @@ struct VertexInput
 struct VertexOutput
 {
     float4 Position : SV_Position;
+    float4 Color : COLOR0;
+};
+
+struct FragmentInput
+{
+    float4 Color : COLOR0;
 };
 
 [shader("vertex")]
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    output.Position = float4(input.Position.y, input.Position.z, 0.0, 1.0);
+    // This diagnostic triangle is already in clip space. Keep it on the
+    // conventional XY plane so no camera/projection transform is required.
+    output.Position = float4(input.Position.xy, 0.0, 1.0);
+    output.Color = input.Color;
     return output;
 }
 
 [shader("fragment")]
-float4 PSMain() : SV_Target0
+float4 PSMain(FragmentInput input) : SV_Target0
 {
-    return float4(1.0, 0.0, 1.0, 1.0);
+    return input.Color;
 }
 )";
 }
@@ -53,9 +62,9 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ 5.0f, -1.1f, -0.8f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
-        {{ 5.0f,  1.1f, -0.8f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
-        {{ 5.0f,  0.0f,  1.1f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
+        {{ -0.8f, -0.8f, 0.0f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
+        {{  0.8f, -0.8f, 0.0f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
+        {{  0.0f,  0.8f, 0.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
