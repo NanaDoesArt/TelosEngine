@@ -1,0 +1,103 @@
+name: Shader Debug
+
+on:
+  push:
+    branches:
+      - Shaders-implementation
+    paths:
+      - ".github/workflows/shader-debug.yml"
+      - "Engine/Source/**"
+      - "Engine/Config/**"
+      - "Game/**"
+      - "Templates/**"
+      - "BuildTools/Linux-x86_64/**"
+      - "CMakeLists.txt"
+      - "**/Build.cmake"
+      - "**/Target.cmake"
+      - "**/*.cmake"
+  workflow_dispatch:
+
+concurrency:
+  group: shader-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-game:
+    name: Build Game and capture Vulkan shader inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install runtime and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build xvfb libvulkan1 mesa-vulkan-drivers \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libwayland-egl-backend-dev libdecor-0-dev libasound2-dev
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      # Cache the configured Ninja tree (objects, generated reflection, and fetched
+      # dependencies). sccache separately reuses compiler results across cache misses.
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: build/shader-debug
+          key: ${{ runner.os }}-game-shader-debug-${{ hashFiles('CMakeLists.txt', 'Engine/Dependencies.cmake', 'Templates/**', '**/Build.cmake', '**/Target.cmake', '**/*.cmake') }}
+          restore-keys: |
+            ${{ runner.os }}-game-shader-debug-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build/shader-debug -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build Game
+        run: |
+          cmake --build build/shader-debug --target Game --parallel 2
+
+      - name: Run Game under a virtual display and retain shader intermediates
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p build/shader-intermediates build/shader-debug-logs
+          chmod +x BuildTools/Linux-x86_64/slangc BuildTools/Linux-x86_64/shaderc
+          set +e
+          timeout --signal=INT --kill-after=5s 25s xvfb-run -a env \
+            TMPDIR="$GITHUB_WORKSPACE/build/shader-intermediates" \
+            TELOS_KEEP_SHADER_INTERMEDIATES=1 \
+            VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+            ./Build/Binaries/Release/Game 2>&1 | tee build/shader-debug-logs/game.log
+          status=${PIPESTATUS[0]}
+          set -e
+          # A timeout is expected: Game is an interactive application. Preserve
+          # its output and shader files, but fail on startup/crash errors.
+          if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
+            echo "Game exited unexpectedly with status $status"
+            exit "$status"
+          fi
+          grep -E "Normalized HLSL|Generated varying definition|Shader intermediates retained|shaderc failed|Device initialized|Draw submitted" \
+            build/shader-debug-logs/game.log || true
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
+
+      - name: Upload build logs and shader intermediates
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shader-debug-linux-${{ github.sha }}
+          path: |
+            build/shader-debug-logs/
+            build/shader-intermediates/
+          if-no-files-found: warn
+          retention-days: 7
