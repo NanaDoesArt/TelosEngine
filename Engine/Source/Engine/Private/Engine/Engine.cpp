@@ -105,7 +105,7 @@ void REngine::Shutdown()
 void REngine::Tick(const FFrameTime& FrameTime)
 {
     FSurfaceApplication& Application = FSurfaceApplication::Get();
-    Application.Tick(static_cast<float>(FrameTime.DeltaSeconds));
+    Application.Tick();
 
     TArray<FApplicationEvent> Events;
     Application.DrainEvents(Events);
@@ -114,9 +114,19 @@ void REngine::Tick(const FFrameTime& FrameTime)
         OnApplicationEvent(Event);
     }
 
+    const float DeltaSeconds = static_cast<float>(FrameTime.DeltaSeconds);
     if (World)
     {
-        World->Tick(static_cast<float>(FrameTime.DeltaSeconds));
+        World->Tick(DeltaSeconds);
+    }
+
+    // Engine owns the frame boundary. Surface only submits its window composition
+    // while the device frame is open.
+    if (GEngineRenderDevice.IsValid() && GEngineRenderDevice->IsInitialized())
+    {
+        GEngineRenderDevice->BeginFrame();
+        Application.Render(DeltaSeconds);
+        GEngineRenderDevice->EndFrame();
     }
 
     if (Application.IsExitRequested())
