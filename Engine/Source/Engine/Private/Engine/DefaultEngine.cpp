@@ -186,6 +186,16 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         return;
     }
 
+    // A native window can exist even when its RHI swap chain failed to initialize.
+    // Do not continue engine startup with a window that cannot render.
+    if (!MainWindow->GetRenderDevice())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[DefaultEngine] Main window has no render device; aborting engine startup.");
+        RequestExit();
+        return;
+    }
+
     SceneViewportManager = MakeShared<FSceneViewportManager>();
 
     int32 FramebufferWidth = 0;
@@ -212,8 +222,9 @@ void RDefaultEngine::CreateDefaultEngineWindow()
             *MainWindow,
             MainViewportDefinition).IsValid())
     {
-        TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] Failed to create the main scene viewport.");
+        TELOS_LOG(LogCore, Error,
+            "[DefaultEngine] Failed to create the main scene viewport; aborting engine startup.");
+        RequestExit();
         return;
     }
 
