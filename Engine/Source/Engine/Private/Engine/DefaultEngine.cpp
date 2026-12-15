@@ -18,7 +18,6 @@ namespace
     struct FDefaultTriangleVertex
     {
         float Position[3];
-        float Color[4];
     };
 
     const char* DefaultTriangleShader = R"(
@@ -54,9 +53,9 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ -0.8f, -0.8f, 0.0f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
-        {{  0.8f, -0.8f, 0.0f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
-        {{  0.0f,  0.8f, 0.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
+        {{ -0.8f, -0.8f, 0.0f }},
+        {{  0.8f, -0.8f, 0.0f }},
+        {{  0.0f,  0.8f, 0.0f }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
@@ -67,10 +66,6 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     BufferDesc.Layout.Attributes[0] = {
         ERHIVertexElement::Position, ERHIVertexFormat::Float3,
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
-    };
-    BufferDesc.Layout.Attributes[1] = {
-        ERHIVertexElement::Color0, ERHIVertexFormat::Float4,
-        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
     };
 
     if (!VertexBuffer.Create(Device, BufferDesc, Vertices))
