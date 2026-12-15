@@ -37,6 +37,7 @@ public:
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
     int32_t GetWindowHeight() const { return WindowHeight; }
+    virtual ERHIGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
 
 private:
     RPROPERTY(Config)
@@ -47,6 +48,9 @@ private:
 
     RPROPERTY(Config)
     int32_t WindowHeight = 720;
+
+    RPROPERTY(Config)
+    ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
 
     Engine_API virtual void CreateDefaultEngineWindow();
 
