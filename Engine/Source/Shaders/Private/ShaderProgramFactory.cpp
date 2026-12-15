@@ -142,4 +142,3 @@ namespace
 
 }
 
-IMPLEMENT_MODULE(FShadersModule)
