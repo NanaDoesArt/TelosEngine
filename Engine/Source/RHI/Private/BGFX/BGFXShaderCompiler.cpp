@@ -116,7 +116,9 @@ namespace
         bgfx::Attrib::Enum& OutAttribute,
         std::string& OutName)
     {
-        const std::string Semantic(Varying.Semantic.CStr());
+        std::string Semantic(Varying.Semantic.CStr());
+        std::transform(Semantic.begin(), Semantic.end(), Semantic.begin(),
+            [](unsigned char Ch) { return static_cast<char>(std::toupper(Ch)); });
         if (Semantic == "POSITION" && Varying.SemanticIndex == 0)
         {
             OutAttribute = bgfx::Attrib::Position; OutName = "a_position"; return true;
@@ -182,6 +184,8 @@ namespace
     std::string GetBGFXSemantic(const FRHIShaderVarying& Varying)
     {
         std::string Semantic(Varying.Semantic.CStr());
+        std::transform(Semantic.begin(), Semantic.end(), Semantic.begin(),
+            [](unsigned char Ch) { return static_cast<char>(std::toupper(Ch)); });
         if (Semantic == "COLOR" || Semantic == "TEXCOORD" || Varying.SemanticIndex != 0)
             Semantic += std::to_string(Varying.SemanticIndex);
         return Semantic;
