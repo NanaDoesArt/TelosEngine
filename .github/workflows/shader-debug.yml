@@ -72,13 +72,13 @@ jobs:
           mkdir -p build/shader-intermediates build/shader-debug-logs
           chmod +x BuildTools/Linux-x86_64/slangc BuildTools/Linux-x86_64/shaderc
           # The staged runtime executable may lose its executable bit during packaging/copying.
-          chmod +x Build/Binaries/Release/Game
+          chmod +x Build/Binaries/Release/Game/Game
           set +e
           timeout --signal=INT --kill-after=5s 25s xvfb-run -a env \
             TMPDIR="$GITHUB_WORKSPACE/build/shader-intermediates" \
             TELOS_KEEP_SHADER_INTERMEDIATES=1 \
             VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
-            ./Build/Binaries/Release/Game 2>&1 | tee build/shader-debug-logs/game.log
+            ./Build/Binaries/Release/Game/Game 2>&1 | tee build/shader-debug-logs/game.log
           status=${PIPESTATUS[0]}
           set -e
           # A timeout is expected: Game is an interactive application. Preserve
