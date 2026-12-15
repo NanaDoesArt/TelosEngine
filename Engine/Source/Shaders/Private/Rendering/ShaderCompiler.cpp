@@ -307,7 +307,8 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
     fs::path ReflectionPath = Desc.ReflectionOutputPath.IsEmpty()
         ? fs::path(OutputPath.string() + ".reflection.json")
         : fs::absolute(fs::path(Desc.ReflectionOutputPath.CStr()), Error);
-    if (Error || ReflectionPath == OutputPath || ReflectionPath == IntermediatePath)
+    if (Error || ReflectionPath == OutputPath || ReflectionPath == IntermediatePath
+        || ReflectionPath == SourcePath)
     {
         TELOS_LOG(LogCore, Error,
             "[ShaderCompiler] Invalid reflection output path for '{}'.", Desc.SourcePath.CStr());
@@ -330,6 +331,18 @@ bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
             TELOS_LOG(LogCore, Error,
                 "[ShaderCompiler] Could not create output directory '{}'.",
                 OutputPath.parent_path().string().c_str());
+            return false;
+        }
+    }
+    Error.clear();
+    if (!ReflectionPath.parent_path().empty())
+    {
+        fs::create_directories(ReflectionPath.parent_path(), Error);
+        if (Error)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ShaderCompiler] Could not create reflection output directory '{}'.",
+                ReflectionPath.parent_path().string().c_str());
             return false;
         }
     }
@@ -517,9 +530,10 @@ bool FShaderCompiler::CompileProgramToBGFXBinaries(
         {
             std::filesystem::remove(VertexOutput, Error);
         }
-        const std::filesystem::path VertexReflection = VertexDesc.ReflectionOutputPath.IsEmpty()
+        std::filesystem::path VertexReflection = VertexDesc.ReflectionOutputPath.IsEmpty()
             ? std::filesystem::path(VertexDesc.OutputPath.CStr() + std::string(".reflection.json"))
             : std::filesystem::path(VertexDesc.ReflectionOutputPath.CStr());
+        VertexReflection = std::filesystem::absolute(VertexReflection, Error);
         std::filesystem::remove(VertexReflection, Error);
         return false;
     }
