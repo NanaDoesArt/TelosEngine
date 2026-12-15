@@ -22,6 +22,11 @@ namespace
     };
 
     const char* DefaultTriangleShader = R"(
+cbuffer ViewParameters
+{
+    float4x4 u_viewProjection;
+};
+
 struct VertexInput
 {
     float3 Position : POSITION;
@@ -43,9 +48,7 @@ struct FragmentInput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // This diagnostic triangle is already in clip space. Keep it on the
-    // conventional XY plane so no camera/projection transform is required.
-    output.Position = float4(input.Position.xy, 0.0, 1.0);
+    output.Position = mul(float4(input.Position, 1.0), u_viewProjection);
     output.Color = input.Color;
     return output;
 }
@@ -62,9 +65,9 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ -0.8f, -0.8f, 0.0f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
-        {{  0.8f, -0.8f, 0.0f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
-        {{  0.0f,  0.8f, 0.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
+        {{ 5.0f, -2.5f, -1.5f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
+        {{ 5.0f,  2.5f, -1.5f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
+        {{ 5.0f,  0.0f,  2.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
@@ -86,8 +89,19 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
         return false;
     }
 
+    FRHIUniformDesc ViewProjectionDesc;
+    ViewProjectionDesc.Name = "u_viewProjection";
+    ViewProjectionDesc.Type = ERHIUniformType::Mat4;
+    if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
+    {
+        VertexBuffer.Destroy();
+    ViewProjectionUniform.Destroy();
+        return false;
+    }
+
     FScenePrimitive Primitive;
     Primitive.VertexBuffer = &VertexBuffer;
+    Primitive.ViewProjectionUniform = &ViewProjectionUniform;
     Primitive.VertexCount = 3;
     Primitive.PipelineState.CullMode = ERHICullMode::None;
     Primitive.PipelineState.bDepthTest = false;
