@@ -95,7 +95,6 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
     {
         VertexBuffer.Destroy();
-    ViewProjectionUniform.Destroy();
         return false;
     }
 
@@ -125,6 +124,7 @@ void FDefaultSceneContent::Shutdown(FScene& Scene)
     }
 
     VertexBuffer.Destroy();
+    ViewProjectionUniform.Destroy();
 }
 
 RDefaultEngine::~RDefaultEngine()
