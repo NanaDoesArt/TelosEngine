@@ -2,7 +2,6 @@
 
 #include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
-#include "GameFramework/Component.h"
 #include "GameFramework/PlayerController.h"
 #include "Renderer/Scene.h"
 
