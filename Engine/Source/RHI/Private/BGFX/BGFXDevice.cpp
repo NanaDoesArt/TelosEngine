@@ -1429,13 +1429,13 @@ bool FBGFXComputePass::BindStorageBuffer(
 
     const ERHIAccess AllocatedAccess = BGFXBuffer->GetDesc().Access;
     const bool bAccessAllowed = AllocatedAccess == ERHIAccess::ReadWrite
-        || AllocatedAccess == Access
-        || (AllocatedAccess == ERHIAccess::ReadWrite && Access == ERHIAccess::ReadWrite);
+        || AllocatedAccess == Access;
     if (!bAccessAllowed)
         return false;
 
-    const bgfx::Caps* Capabilities = bgfx::getCaps();
-    if (!Capabilities || Binding >= Capabilities->limits.maxComputeBindings)
+    const FRHIDeviceCapabilities Capabilities = Owner.GetCapabilities();
+    if (!Capabilities.bIsKnown || !Capabilities.bComputeShaders
+        || Binding >= Capabilities.MaxComputeBindings)
         return false;
 
     for (uint32_t Index = 0; Index < StorageBindings.Num(); ++Index)
