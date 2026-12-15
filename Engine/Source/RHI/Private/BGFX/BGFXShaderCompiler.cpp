@@ -222,6 +222,7 @@ namespace
         std::set<std::string> Outputs;
         auto AddVarying = [&](const FRHIShaderVarying& Varying, const std::string& Name)
         {
+            if (Varying.Semantic.IsEmpty()) return false;
             std::string Type;
             if (!GetBGFXType(Varying, Type)) return false;
             const std::string Semantic = GetBGFXSemantic(Varying);
