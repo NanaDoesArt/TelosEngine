@@ -103,6 +103,14 @@ struct FRHIDeviceDesc
     bool bVSync = true;
 };
 
+// Capabilities are unknown until the backend has completed native device
+// initialization. A false feature bit is meaningful only when bIsKnown is true.
+struct FRHIDeviceCapabilities
+{
+   bool bIsKnown = false;
+   bool bComputeShaders = false;
+};
+
 enum class ERHITextureUsage : uint8_t
 {
     ShaderResource,
