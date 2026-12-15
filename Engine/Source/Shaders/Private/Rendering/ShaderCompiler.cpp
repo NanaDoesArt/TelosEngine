@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -174,8 +176,8 @@ namespace
             return GetScalarType(Type->Find("elementType"));
         const std::string* Scalar = GetString(Type->Find("scalarType"));
         if (!Scalar) return EShaderScalarType::Unknown;
+        if (*Scalar == "float64") return EShaderScalarType::Double;
         if (Scalar->find("float") == 0 || Scalar->find("bfloat") == 0) return EShaderScalarType::Float;
-        if (*Scalar == "double" || *Scalar == "float64") return EShaderScalarType::Double;
         if (*Scalar == "bool") return EShaderScalarType::Bool;
         if (Scalar->find("uint") == 0) return EShaderScalarType::UInt;
         if (Scalar->find("int") == 0) return EShaderScalarType::Int;
@@ -246,8 +248,9 @@ namespace
         Contents << Input.rdbuf();
         if (Input.bad()) return false;
 
+        const std::string ReflectionText = Contents.str();
         FJsonValue Root;
-        FJsonParser Parser(Contents.str());
+        FJsonParser Parser(ReflectionText);
         if (!Parser.Parse(Root)) return false;
 
         const FJsonValue* EntryPoints = Root.Find("entryPoints");
@@ -469,6 +472,7 @@ bool FShaderCompiler::CompileToIntermediate(
         {
             fs::remove(OutputPath, Error);
         }
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
@@ -478,6 +482,7 @@ bool FShaderCompiler::CompileToIntermediate(
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no intermediate source.");
         fs::remove(OutputPath, Error);
+        fs::remove(ReflectionPath, Error);
         return false;
     }
     if (OutInterface)
