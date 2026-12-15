@@ -282,7 +282,26 @@ namespace
         auto WriteDirective = [&](const char* Token, const std::set<std::string>& Names)
         {
             if (Names.empty()) return;
-            Directives << '
+            Directives << '$' << Token << ' ';
+            bool bFirst = true;
+            for (const std::string& Name : Names)
+            {
+                if (!bFirst) Directives << ", ";
+                Directives << Name;
+                bFirst = false;
+            }
+            Directives << '\\n';
+        };
+        WriteDirective("input", Inputs);
+        WriteDirective("output", Outputs);
+
+        std::ofstream Out(Output, std::ios::binary | std::ios::trunc);
+        if (!Out) return false;
+        const std::string DirectivesText = Directives.str();
+        Out.write(DirectivesText.data(), static_cast<std::streamsize>(DirectivesText.size()));
+        Out.write(ShaderText.data(), static_cast<std::streamsize>(ShaderText.size()));
+        return Out.good();
+    }
 
     const char* GetStageName(ERHIShaderStage Stage)
     {
