@@ -92,12 +92,13 @@ public:
     // that is running finishes; the close arrives as a WindowCloseRequested event.
     void RequestClose();
 
-    // Text input. A text field turns this on while it has focus: it brings up the on-screen
-    // keyboard where there is one, and routes IME composition to the application. While it is off,
-    // typing produces KeyDown/KeyUp only, never TextInput.
+    // Captures the pointer and provides relative motion deltas until disabled.
     bool SetRelativeMouseMode(bool bEnabled);
     bool IsRelativeMouseMode() const;
 
+    // Text input. A text field turns this on while it has focus: it brings up the on-screen
+    // keyboard where there is one, and routes IME composition to the application. While it is off,
+    // typing produces KeyDown/KeyUp only, never TextInput.
     void SetTextInputActive(bool bActive);
     bool IsTextInputActive() const;
 
