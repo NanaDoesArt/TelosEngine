@@ -25,7 +25,6 @@ namespace
     const char* DefaultTriangleShader = R"(
 struct VertexInput
 {
-    uint VertexID : SV_VertexID;
     float3 Position : POSITION;
     float4 Color : COLOR0;
 };
