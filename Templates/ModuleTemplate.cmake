@@ -166,16 +166,32 @@ endif()
 
 # A normal module has no author-defined lifecycle class. Generate its entry point
 # into the build tree so the module still exports the same validated C ABI and
-# performs automatic reflected-class registration. Specialized engine modules
-# can opt into a custom implementation by defining IMPLEMENT_MODULE(...) in one
-# of their own source files; this preserves the existing advanced extension path.
+# performs automatic reflected-class registration. When a module needs custom
+# lifecycle behavior, its implementation belongs in the module-named source file
+# (Private/<Module>.cpp), matching the F<Module>Module naming convention.
+set(MODULE_ENTRY_POINT_SOURCE "${PRIVATE_DIR}/${MODULE_NAME}.cpp")
 set(MODULE_HAS_EXPLICIT_ENTRY_POINT FALSE)
+if(EXISTS "${MODULE_ENTRY_POINT_SOURCE}")
+    file(READ "${MODULE_ENTRY_POINT_SOURCE}" MODULE_ENTRY_POINT_CONTENT)
+    string(FIND "${MODULE_ENTRY_POINT_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
+    if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
+        set(MODULE_HAS_EXPLICIT_ENTRY_POINT TRUE)
+    endif()
+endif()
+
+# Do not silently accept a lifecycle implementation hidden in an unrelated
+# source file. Keeping the entry point in <Module>.cpp makes module ownership
+# obvious and gives the generated default a single, predictable override point.
 foreach(SOURCE_FILE IN LISTS SOURCE_FILES)
+    if(SOURCE_FILE STREQUAL MODULE_ENTRY_POINT_SOURCE)
+        continue()
+    endif()
     file(READ "${SOURCE_FILE}" MODULE_SOURCE_CONTENT)
     string(FIND "${MODULE_SOURCE_CONTENT}" "IMPLEMENT_MODULE(" MODULE_ENTRY_POINT_POSITION)
     if(NOT MODULE_ENTRY_POINT_POSITION EQUAL -1)
-        set(MODULE_HAS_EXPLICIT_ENTRY_POINT TRUE)
-        break()
+        message(FATAL_ERROR
+            "[Telos] Module '${QUALIFIED_MODULE_NAME}' declares IMPLEMENT_MODULE(...) in '${SOURCE_FILE}'. "
+            "The module implementation must be in '${MODULE_NAME}.cpp' under Private/.")
     endif()
 endforeach()
 
