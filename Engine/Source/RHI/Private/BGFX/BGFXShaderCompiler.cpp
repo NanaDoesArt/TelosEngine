@@ -365,7 +365,7 @@ namespace
         // Slang lowers parameter groups to a struct followed by a cbuffer
         // containing one instance. Flatten that wrapper for BGFX's glslang
         // frontend while preserving the cbuffer declaration and register.
-        const std::string StructPrefix = "struct SLANG_ParameterGroup_";
+        const std::string StructPrefix = "struct ";
         size_t SearchPosition = 0;
         while ((SearchPosition = ShaderText.find(StructPrefix, SearchPosition)) != std::string::npos)
         {
