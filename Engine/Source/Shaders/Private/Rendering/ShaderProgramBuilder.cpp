@@ -87,6 +87,125 @@ namespace
         }
     }
 
+    ERHIShaderParameterKind ToRHIParameterKind(EShaderParameterKind Kind)
+    {
+        switch (Kind)
+        {
+        case EShaderParameterKind::Uniform: return ERHIShaderParameterKind::Uniform;
+        case EShaderParameterKind::UniformBuffer: return ERHIShaderParameterKind::UniformBuffer;
+        case EShaderParameterKind::Texture: return ERHIShaderParameterKind::Texture;
+        case EShaderParameterKind::Sampler: return ERHIShaderParameterKind::Sampler;
+        case EShaderParameterKind::StorageTexture: return ERHIShaderParameterKind::StorageTexture;
+        case EShaderParameterKind::StorageBuffer: return ERHIShaderParameterKind::StorageBuffer;
+        default: return ERHIShaderParameterKind::Uniform;
+        }
+    }
+
+    ERHIShaderParameterValueType ToRHIParameterValueType(EShaderParameterValueType Type)
+    {
+        switch (Type)
+        {
+        case EShaderParameterValueType::Scalar: return ERHIShaderParameterValueType::Scalar;
+        case EShaderParameterValueType::Vector: return ERHIShaderParameterValueType::Vector;
+        case EShaderParameterValueType::Matrix: return ERHIShaderParameterValueType::Matrix;
+        case EShaderParameterValueType::Texture: return ERHIShaderParameterValueType::Texture;
+        case EShaderParameterValueType::Sampler: return ERHIShaderParameterValueType::Sampler;
+        case EShaderParameterValueType::Storage: return ERHIShaderParameterValueType::Storage;
+        default: return ERHIShaderParameterValueType::Unknown;
+        }
+    }
+
+    ERHIShaderParameterAccess ToRHIParameterAccess(EShaderParameterAccess Access)
+    {
+        switch (Access)
+        {
+        case EShaderParameterAccess::ReadOnly: return ERHIShaderParameterAccess::ReadOnly;
+        case EShaderParameterAccess::WriteOnly: return ERHIShaderParameterAccess::WriteOnly;
+        case EShaderParameterAccess::ReadWrite: return ERHIShaderParameterAccess::ReadWrite;
+        default: return ERHIShaderParameterAccess::None;
+        }
+    }
+
+    bool AreParametersCompatible(
+        const FRHIShaderParameter& A,
+        const FRHIShaderParameter& B)
+    {
+        return A.Name == B.Name
+            && A.TypeName == B.TypeName
+            && A.Kind == B.Kind
+            && A.ValueType == B.ValueType
+            && A.ScalarType == B.ScalarType
+            && A.ComponentCount == B.ComponentCount
+            && A.RowCount == B.RowCount
+            && A.ColumnCount == B.ColumnCount
+            && A.ArrayCount == B.ArrayCount
+            && A.Offset == B.Offset
+            && A.Size == B.Size
+            && A.BindingIndex == B.BindingIndex
+            && A.BindingSlot == B.BindingSlot
+            && A.Access == B.Access;
+    }
+
+    bool MergeStageParameters(
+        const FShaderStageReflection& StageReflection,
+        ERHIShaderStage Stage,
+        TArray<FRHIShaderParameter>& InOutParameters)
+    {
+        const uint8_t StageMask = RHIShaderStageBit(Stage);
+        for (const FShaderStageParameter& Source : StageReflection.Parameters)
+        {
+            if (Source.Name.IsEmpty())
+                continue;
+
+            FRHIShaderParameter Candidate;
+            Candidate.Name = Source.Name;
+            Candidate.TypeName = Source.TypeName;
+            Candidate.Kind = ToRHIParameterKind(Source.Kind);
+            Candidate.ValueType = ToRHIParameterValueType(Source.ValueType);
+            Candidate.ScalarType = ToRHIScalarType(Source.ScalarType);
+            Candidate.ComponentCount = Source.ComponentCount;
+            Candidate.RowCount = Source.RowCount;
+            Candidate.ColumnCount = Source.ColumnCount;
+            Candidate.ArrayCount = Source.ArrayCount;
+            Candidate.Offset = Source.Offset;
+            Candidate.Size = Source.Size;
+            Candidate.BindingIndex = Source.BindingIndex;
+            Candidate.BindingSlot = Source.BindingSlot == 0
+                ? Source.BindingIndex : Source.BindingSlot;
+            Candidate.Access = ToRHIParameterAccess(Source.Access);
+            Candidate.StageMask = StageMask;
+            Candidate.bUsed = Source.bUsed;
+
+            FRHIShaderParameter* Existing = nullptr;
+            for (FRHIShaderParameter& Parameter : InOutParameters)
+            {
+                if (Parameter.Name == Candidate.Name)
+                {
+                    Existing = &Parameter;
+                    break;
+                }
+            }
+
+            if (!Existing)
+            {
+                InOutParameters.Add(Candidate);
+                continue;
+            }
+
+            if (!AreParametersCompatible(*Existing, Candidate))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Shader parameter '{}' has incompatible declarations across stages.",
+                    Candidate.Name.CStr());
+                return false;
+            }
+
+            Existing->StageMask |= StageMask;
+            Existing->bUsed = Existing->bUsed || Candidate.bUsed;
+        }
+        return true;
+    }
+
     struct FIntermediateShaderCleanup
     {
         const FShaderCompileDesc& Vertex;
@@ -151,10 +270,20 @@ bool FShaderProgramBuilder::CompileAndCreate(
 
     FShaderStageInterface VertexInterface;
     FShaderStageInterface FragmentInterface;
+    FShaderStageReflection VertexReflection;
+    FShaderStageReflection FragmentReflection;
     FIntermediateShaderCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
     if (!FShaderCompiler::CompileProgramToIntermediate(
         EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
-        &VertexInterface, &FragmentInterface))
+        &VertexInterface, &FragmentInterface,
+        &VertexReflection, &FragmentReflection))
+    {
+        return false;
+    }
+
+    TArray<FRHIShaderParameter> ProgramParameters;
+    if (!MergeStageParameters(VertexReflection, ERHIShaderStage::Vertex, ProgramParameters)
+        || !MergeStageParameters(FragmentReflection, ERHIShaderStage::Fragment, ProgramParameters))
     {
         return false;
     }
@@ -206,7 +335,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
-    if (!CreatedProgram.Create(Device, RHIDesc))
+    if (!CreatedProgram.Create(Device, RHIDesc, ProgramParameters))
     {
         return false;
     }
