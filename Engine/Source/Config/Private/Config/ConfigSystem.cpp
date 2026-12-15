@@ -138,7 +138,7 @@ namespace
         {
 #define TELOS_CONFIG_ENUM_UNDERLYING(UnderlyingType) \
             if (Type.EnumUnderlyingTypeName == QualifiedTypeName<UnderlyingType>()) \
-                return MakeEnumAssignment<UnderlyingType>(Text, Destination, OutAssignment);
+                return MakeEnumAssignment<UnderlyingType>(Text, Type, Destination, OutAssignment, bInvalidEnumValue);
 
             TELOS_CONFIG_ENUM_UNDERLYING(char)
             TELOS_CONFIG_ENUM_UNDERLYING(signed char)
