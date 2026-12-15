@@ -48,9 +48,15 @@ jobs:
           ls -l /usr/share/vulkan/icd.d/ || true
           echo "Vulkan loader and drivers:"
           ldconfig -p | grep -E 'libvulkan|vulkan_lvp' || true
+          LAVAPIPE_ICD="$(find /usr/share/vulkan/icd.d -maxdepth 1 -type f -name '*lvp*.json' -print -quit)"
+          if [[ -z "$LAVAPIPE_ICD" ]]; then
+            echo "Mesa Lavapipe ICD manifest was not installed."
+            exit 1
+          fi
+          echo "Using Lavapipe ICD: $LAVAPIPE_ICD"
+          echo "VK_ICD_FILENAMES=$LAVAPIPE_ICD" >> "$GITHUB_ENV"
           echo "Lavapipe device enumeration:"
-          VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
-            VK_LOADER_DEBUG=error,warn vulkaninfo --summary 2>&1 || true
+          VK_ICD_FILENAMES="$LAVAPIPE_ICD" VK_LOADER_DEBUG=error,warn vulkaninfo --summary
 
       - uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -87,7 +93,6 @@ jobs:
           timeout --signal=INT --kill-after=5s 25s xvfb-run -a env \
             TMPDIR="$GITHUB_WORKSPACE/build/shader-intermediates" \
             TELOS_KEEP_SHADER_INTERMEDIATES=1 \
-            VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
             VK_LOADER_DEBUG=error,warn \
             SDL_VIDEODRIVER=x11 \
             ./Build/Binaries/Release/Game/Game 2>&1 | tee build/shader-debug-logs/game.log
