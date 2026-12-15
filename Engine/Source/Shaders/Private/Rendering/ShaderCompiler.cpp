@@ -368,6 +368,7 @@ namespace
         Parameter.Offset = Binding ? GetUnsigned(Binding->Find("offset")) : 0;
         Parameter.Size = Binding ? GetUnsigned(Binding->Find("size")) : 0;
         Parameter.BindingIndex = BindingIndex;
+        Parameter.BindingSlot = BindingIndex;
         Parameter.bUsed = bContainerUsed;
         Reflection.Parameters.Add(Parameter);
     }
@@ -478,6 +479,7 @@ namespace
             Base.Name = FString(Name->c_str());
             Base.TypeName = FString(ParsedType.TypeName.c_str());
             Base.BindingIndex = GetUnsigned(Binding->Find("index"));
+            Base.BindingSlot = Base.BindingIndex;
             Base.ArrayCount = ParsedType.ArrayCount;
             Base.bUsed = bUsed;
 
