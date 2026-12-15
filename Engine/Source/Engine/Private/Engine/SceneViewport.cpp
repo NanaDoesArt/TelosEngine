@@ -78,7 +78,7 @@ void FSceneViewport::Render(FRenderContext& Context)
     }
 
     FRenderTargetResource* Resource = GetRenderTargetResource();
-    WCamera* Camera = World->GetActiveCamera();
+    WCameraComponent* Camera = World->GetActiveCamera();
     if (!Resource || !Pass.IsValid() || !Camera)
     {
         return;
@@ -102,9 +102,9 @@ void FSceneViewport::Render(FRenderContext& Context)
     }
 
     // Canonical engine coordinates are left-handed: +X forward, +Y right,
-    // +Z up. WCamera rotation uses Unreal-style pitch/yaw/roll in degrees.
+    // +Z up. WCameraComponent rotation uses Unreal-style pitch/yaw/roll in degrees.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
-    const FVector3f& Euler = Camera->GetWorldRotation();
+    const FVector3f Euler = Camera->GetWorldRotation();
     const rtm::quatf Rotation = rtm::quat_normalize(
         rtm::quat_from_euler(
             Euler.X * DegreesToRadians,
@@ -117,7 +117,7 @@ void FSceneViewport::Render(FRenderContext& Context)
         rtm::quat_mul_vector3(rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f), Rotation)).GetSafeNormal();
     const FVector3f Up = FVector3f::FromRTM(
         rtm::quat_mul_vector3(rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f), Rotation)).GetSafeNormal();
-    const FVector3f& Origin = Camera->GetWorldLocation();
+    const FVector3f Origin = Camera->GetWorldLocation();
 
     const auto Dot = [](const FVector3f& A, const FVector3f& B)
     {
