@@ -241,6 +241,7 @@ namespace
             std::vector<std::tuple<size_t, size_t, std::string>> LocationReplacements;
             for (const FRHIShaderVarying& Varying : Desc.Interface.Inputs)
             {
+                if (Varying.bSystemValue) continue;
                 bgfx::Attrib::Enum Attribute;
                 std::string Name;
                 if (!GetBGFXAttribute(Varying, Attribute, Name) || !AddVarying(Varying, Name))
@@ -280,6 +281,7 @@ namespace
 
             for (const FRHIShaderVarying& Varying : Desc.Interface.Outputs)
             {
+                if (Varying.bSystemValue) continue;
                 const std::string Name = GetBGFXVaryingName(Varying);
                 if (!AddVarying(Varying, Name)) return false;
                 Outputs.insert(Name);
@@ -289,6 +291,7 @@ namespace
         {
             for (const FRHIShaderVarying& Varying : Desc.Interface.Inputs)
             {
+                if (Varying.bSystemValue) continue;
                 const std::string Name = GetBGFXVaryingName(Varying);
                 if (!AddVarying(Varying, Name)) return false;
                 Inputs.insert(Name);
