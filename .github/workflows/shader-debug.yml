@@ -37,7 +37,7 @@ jobs:
       - name: Install runtime and build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes cmake ninja-build xvfb x11-apps netpbm python3-pil libvulkan1 mesa-vulkan-drivers vulkan-tools \
+          sudo apt-get install --yes cmake ninja-build xvfb x11-apps x11-utils netpbm python3-pil libvulkan1 mesa-vulkan-drivers vulkan-tools \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
             libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             libwayland-egl-backend-dev libdecor-0-dev libasound2-dev
@@ -121,18 +121,27 @@ jobs:
 
             # Let BGFX finish and present several frames after the first draw submission.
             sleep 1
-            window_id="$(xwininfo -root -tree | awk "/Telos Engine/ { print \\$1; exit }")"
+            window_tree="$(timeout 5s xwininfo -root -tree)"
+            window_info="$(printf '%s\n' "$window_tree" | grep -m1 "Telos Engine" || true)"
+            window_id="\${window_info#"\${window_info%%[![:space:]]*}"}"
+            window_id="\${window_id%% *}"
             if [[ -z "$window_id" ]]; then
-              xwininfo -root -tree
+              printf '%s\n' "$window_tree"
               echo "Could not locate the Telos Engine X11 window for framebuffer capture."
               exit 1
             fi
             echo "Capturing Telos Engine X11 window $window_id."
-            xwd -id "$window_id" -silent -out build/shader-debug-logs/framebuffer.xwd
+            timeout 10s xwd -id "$window_id" -silent -out build/shader-debug-logs/framebuffer.xwd
+
+            # Bound every shutdown phase. SIGKILL guarantees wait can reap the child.
             kill -INT "$game_pid" 2>/dev/null || true
             if ! timeout 5s tail --pid="$game_pid" -f /dev/null; then
-              echo "Game did not stop after SIGINT; forcing shutdown."
+              echo "Game did not stop after SIGINT; sending SIGTERM."
               kill -TERM "$game_pid" 2>/dev/null || true
+            fi
+            if ! timeout 3s tail --pid="$game_pid" -f /dev/null; then
+              echo "Game did not stop after SIGTERM; sending SIGKILL."
+              kill -KILL "$game_pid" 2>/dev/null || true
             fi
             wait "$game_pid" || game_status=$?
             if [[ "${game_status:-0}" -ne 0 && "${game_status:-0}" -ne 130 && "${game_status:-0}" -ne 143 ]]; then
@@ -152,7 +161,7 @@ jobs:
           png_path = image_path.with_suffix(".png")
           with png_path.open("wb") as output:
               decoder = subprocess.Popen(["xwdtopnm", str(image_path)], stdout=subprocess.PIPE)
-              subprocess.run(["pnmtopng"], stdin=decoder.stdout, stdout=output, check=True)
+              subprocess.run(["pnmtopng"], stdin=decoder.stdout, stdout=output, check=True, timeout=10)
               decoder.stdout.close()
               if decoder.wait() != 0:
                   raise SystemExit("Could not decode XWD framebuffer.")
