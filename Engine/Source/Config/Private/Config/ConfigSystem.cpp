@@ -4,6 +4,7 @@
 #include "Templates/TypeName.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
+#include "Logging/Log.h"
 
 #include <algorithm>
 #include <cassert>
@@ -59,23 +60,67 @@ namespace
         return true;
     }
 
+    bool EqualsIgnoreCase(std::string_view Left, std::string_view Right)
+    {
+        if (Left.size() != Right.size())
+            return false;
+
+        for (std::size_t Index = 0; Index < Left.size(); ++Index)
+        {
+            char A = Left[Index];
+            char B = Right[Index];
+            if (A >= 'A' && A <= 'Z') A = static_cast<char>(A - 'A' + 'a');
+            if (B >= 'A' && B <= 'Z') B = static_cast<char>(B - 'A' + 'a');
+            if (A != B)
+                return false;
+        }
+        return true;
+    }
+
     template <typename TUnderlying>
     bool MakeEnumAssignment(
         const FString& Text,
+        const FTypeInfo& Type,
         void* Destination,
-        std::function<void()>& OutAssignment)
+        std::function<void()>& OutAssignment,
+        bool& bInvalidValue)
     {
         if (!Destination)
             return false;
 
-        TUnderlying Parsed{};
-        if (!TConfigValueParser<TUnderlying>::Parse(Text, Parsed))
-            return false;
-
-        OutAssignment = [Destination, Parsed]()
+        const std::string_view ConfigValue(Text.CStr(), static_cast<std::size_t>(Text.Len()));
+        for (const FEnumValueInfo& EnumValue : Type.EnumValues)
         {
-            std::memcpy(Destination, &Parsed, sizeof(TUnderlying));
-        };
+            const std::string_view EnumeratorName(
+                EnumValue.Name.CStr(), static_cast<std::size_t>(EnumValue.Name.Len()));
+            if (!EqualsIgnoreCase(ConfigValue, EnumeratorName))
+                continue;
+
+            TUnderlying Parsed{};
+            if constexpr (std::is_signed_v<TUnderlying>)
+                Parsed = static_cast<TUnderlying>(EnumValue.SignedValue);
+            else
+                Parsed = static_cast<TUnderlying>(EnumValue.ValueBits);
+
+            OutAssignment = [Destination, Parsed]()
+            {
+                std::memcpy(Destination, &Parsed, sizeof(TUnderlying));
+            };
+            return true;
+        }
+
+        // Preserve compatibility with existing numeric enum values.
+        TUnderlying Parsed{};
+        if (TConfigValueParser<TUnderlying>::Parse(Text, Parsed))
+        {
+            OutAssignment = [Destination, Parsed]()
+            {
+                std::memcpy(Destination, &Parsed, sizeof(TUnderlying));
+            };
+            return true;
+        }
+
+        bInvalidValue = true;
         return true;
     }
 
@@ -83,7 +128,8 @@ namespace
         const FString& Text,
         const FTypeInfo& Type,
         void* Destination,
-        std::function<void()>& OutAssignment)
+        std::function<void()>& OutAssignment,
+        bool& bInvalidEnumValue)
     {
         if (Type.Name == QualifiedTypeName<FString>())
             return MakeValueAssignment<FString>(Text, Destination, OutAssignment);
@@ -808,8 +854,10 @@ bool FConfigSystem::ApplyObjectConfig(
 
                 void* Destination = Property.GetMutable(CurrentAddress);
                 std::function<void()> Assignment;
+                bool bInvalidEnumValue = false;
                 const FString Value = Source.GetValue(Type->Path.CStr(), Property.Name.CStr());
-                if (!MakeConfigAssignment(Value, *Property.Type, Destination, Assignment))
+                if (!MakeConfigAssignment(
+                        Value, *Property.Type, Destination, Assignment, bInvalidEnumValue))
                 {
                     SetError(OutError, std::format(
                         "Could not parse config value for '{}.{}' as '{}'.",
@@ -817,7 +865,21 @@ bool FConfigSystem::ApplyObjectConfig(
                     return false;
                 }
 
-                PendingWrites.push_back({std::move(Assignment)});
+                if (bInvalidEnumValue)
+                {
+                    TELOS_LOG(
+                        LogCore,
+                        Warning,
+                        "[Config] Invalid value '{}' for enum property '{}.{}'. "
+                        "Keeping its declared default.",
+                        Value.CStr(),
+                        Type->Path.CStr(),
+                        Property.Name.CStr());
+                    continue;
+                }
+
+                if (Assignment)
+                    PendingWrites.push_back({std::move(Assignment)});
             }
         }
 
