@@ -7,6 +7,7 @@
 
 class RWorld;
 class FApplicationEvent;
+class WComponent;
 
 RCLASS()
 class Engine_API WObject : public RObject
@@ -15,7 +16,6 @@ class Engine_API WObject : public RObject
 
 public:
     virtual RWorld* GetWorld() const;
-
     virtual void BeginPlay();
     virtual void Tick(float DeltaTime);
 
@@ -56,13 +56,7 @@ class Engine_API WPlayerUnit : public WObject
 public:
     void SetWorldLocation(const FVector3f& InLocation) { Location = InLocation; }
     const FVector3f& GetWorldLocation() const { return Location; }
-    void AddWorldOffset(const FVector3f& Offset)
-    {
-        Location.X += Offset.X;
-        Location.Y += Offset.Y;
-        Location.Z += Offset.Z;
-    }
-
+    void AddWorldOffset(const FVector3f& Offset) { Location += Offset; }
     void SetWorldRotation(const FVector3f& InRotation) { Rotation = InRotation; }
     const FVector3f& GetWorldRotation() const { return Rotation; }
 
@@ -83,7 +77,6 @@ public:
 
     virtual void ProcessInputEvent(const FApplicationEvent& Event);
     virtual void Tick(float DeltaTime) override;
-
     void SetMoveSpeed(float InSpeed) { MoveSpeed = InSpeed > 0.0f ? InSpeed : 0.0f; }
     float GetMoveSpeed() const { return MoveSpeed; }
     void SetLookSensitivity(float InSensitivity) { LookSensitivity = InSensitivity; }
