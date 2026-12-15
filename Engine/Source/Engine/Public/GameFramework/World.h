@@ -6,13 +6,12 @@
 #include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
-class WCamera;
+class WCameraComponent;
+class FApplicationEvent;
 class FScene;
 class FSceneViewport;
 class RDefaultEngine;
 
-// A runtime world owns gameplay objects and its renderer-facing scene.
-// Config metadata supplies defaults; each world instance remains runtime state.
 RCLASS(config=Engine)
 class Engine_API RWorld final : public RObject
 {
@@ -24,9 +23,10 @@ public:
 
     void BeginPlay();
     void Tick(float DeltaSeconds);
+    void DispatchInputEvent(const FApplicationEvent& Event);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
-    WCamera* GetActiveCamera() const;
+    WCameraComponent* GetActiveCamera() const;
 
 private:
     friend class FSceneViewport;
@@ -37,6 +37,4 @@ private:
     bool bHasBegunPlay = false;
 };
 
-// The engine's default active gameplay world. Contextual code should prefer
-// WObject::GetWorld() when multiple worlds may exist (editor, preview, PIE, etc.).
 extern Engine_API RWorld* GWorld;
