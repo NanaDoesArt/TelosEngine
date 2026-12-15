@@ -1,4 +1,5 @@
 #include "RenderCore/GPUResources.h"
+#include "RenderCore/RenderTargetResource.h"
 
 bool FVertexBuffer::Create(IRHIDevice& Device, const FRHIVertexBufferDesc& InDesc, const void* InitialData)
 {
@@ -195,6 +196,53 @@ FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
         }
     }
     return nullptr;
+}
+
+bool FShaderProgram::SetUniform(
+    FRenderPass& Pass,
+    const char* Name,
+    const void* Data,
+    uint16_t Count)
+{
+    if (!Data || Count == 0)
+        return false;
+
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter || !Parameter->bUsed
+        || Parameter->Kind != ERHIShaderParameterKind::Uniform
+        || Count > (Parameter->ArrayCount == 0 ? 1 : Parameter->ArrayCount))
+    {
+        return false;
+    }
+
+    FShaderUniform* Binding = FindUniformBinding(Name);
+    if (!Binding || !Binding->IsValid())
+        return false;
+
+    Pass.SetUniform(*Binding, Data, Count);
+    return true;
+}
+
+bool FShaderProgram::BindTexture(
+    FRenderPass& Pass,
+    const char* Name,
+    FTexture& Texture)
+{
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter || !Parameter->bUsed
+        || (Parameter->Kind != ERHIShaderParameterKind::Texture
+            && Parameter->Kind != ERHIShaderParameterKind::Sampler)
+        || Parameter->BindingIndex > UINT8_MAX)
+    {
+        return false;
+    }
+
+    FShaderUniform* Binding = FindTextureBinding(Name);
+    if (!Binding || !Binding->IsValid())
+        return false;
+
+    Pass.BindTexture(static_cast<uint8_t>(Parameter->BindingIndex), *Binding, Texture);
+    return true;
 }
 
 bool FShaderUniform::Create(IRHIDevice& Device, const FRHIUniformDesc& InDesc)
