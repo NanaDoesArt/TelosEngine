@@ -527,9 +527,9 @@ if(NOT ALIAS_RESULT EQUAL 0)
 endif()
 file(READ "${ALIAS_DIRECTORY}/ModuleReflection.cpp" ALIAS_GENERATED)
 foreach(EXPECTED
-        "RREFLECT_TYPE_WITH_MEMBERS(FAliasFunctionLike"
+        "RegisterReflectedTypeWithMetadata<FAliasFunctionLike>"
         "MakeProperty<FAliasFunctionLike, &FAliasFunctionLike::Value>"
-        "RREFLECT_TYPE_WITH_MEMBERS(FAliasObjectLike"
+        "RegisterReflectedTypeWithMetadata<FAliasObjectLike>"
         "MakeProperty<FAliasObjectLike, &FAliasObjectLike::Value>")
     string(FIND "${ALIAS_GENERATED}" "${EXPECTED}" ALIAS_POSITION)
     if(ALIAS_POSITION EQUAL -1)
