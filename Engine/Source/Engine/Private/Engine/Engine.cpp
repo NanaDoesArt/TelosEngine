@@ -5,7 +5,8 @@
 #include "Application/ApplicationEvent.h"
 #include "Core.h"
 #include "RHI/RHIDevice.h"
-#include "Shaders.h"
+#include "Modules/ModuleManager.h"
+#include "RenderCore/ShaderProgramFactory.h"
 
 // Default active gameplay world, mirroring Unreal's GWorld convention.
 Engine_API RWorld* GWorld = nullptr;
@@ -46,11 +47,19 @@ void REngine::Init()
         TELOS_LOG(LogCore, Error, "[Engine] No RHI backend is available.");
     }
 
-    // Shaders is a required Engine dependency. Resolve its public provider API here
-    // and inject that service into Surface; Surface never performs module discovery.
-    FSurfaceApplication::Get().Initialize(
-        GEngineRenderDevice.Get(),
-        &GetShaderProgramFactory());
+    // Engine integrates the shader provider and injects it into Surface. The provider
+    // is borrowed from the Shaders module and remains valid for the module lifetime.
+    const TArray<IShaderProgramFactory*> ShaderProviders =
+        FModuleManager::Get().GetModularFeatures<IShaderProgramFactory>();
+    IShaderProgramFactory* ShaderPrograms = ShaderProviders.IsEmpty()
+        ? nullptr
+        : ShaderProviders[0];
+    if (!ShaderPrograms)
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] No shader-program provider is registered.");
+    }
+
+    FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get(), ShaderPrograms);
 
     World = NewObject<RWorld>(this);
     if (!World)
