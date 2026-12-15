@@ -174,7 +174,7 @@ jobs:
           red_mask, green_mask, blue_mask = header[14:17]
           color_count = header[19]
 
-          if version != 7 or pixmap_format != 2 or visual_class != 4:
+          if version != 7 or pixmap_format != 2 or visual_class not in (4, 5):
               raise SystemExit(
                   f"Unsupported XWD format: version={version}, "
                   f"format={pixmap_format}, visual={visual_class}."
