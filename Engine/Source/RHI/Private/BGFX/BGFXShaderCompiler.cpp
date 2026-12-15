@@ -173,6 +173,14 @@ namespace
         return true;
     }
 
+    std::string GetBGFXSemantic(const FRHIShaderVarying& Varying)
+    {
+        std::string Semantic(Varying.Semantic.CStr());
+        if (Semantic == "COLOR" || Semantic == "TEXCOORD" || Varying.SemanticIndex != 0)
+            Semantic += std::to_string(Varying.SemanticIndex);
+        return Semantic;
+    }
+
     std::string GetBGFXVaryingName(const FRHIShaderVarying& Varying)
     {
         std::string Name = "v_";
@@ -216,8 +224,8 @@ namespace
         {
             std::string Type;
             if (!GetBGFXType(Varying, Type)) return false;
-            VaryingText << Type << ' ' << Name << " : "
-                << Varying.Semantic.CStr() << Varying.SemanticIndex << ";\n";
+            const std::string Semantic = GetBGFXSemantic(Varying);
+            VaryingText << Type << ' ' << Name << " : " << Semantic << ";\n";
             return true;
         };
 
