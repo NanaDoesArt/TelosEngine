@@ -31,6 +31,7 @@ void REngine::Init()
     if (GEngineRenderDevice.IsValid())
     {
         FRHIDeviceDesc DeviceDesc;
+        DeviceDesc.GraphicsAPI = GetGraphicsAPI();
 #if !defined(NDEBUG)
         DeviceDesc.bEnableDebug = true;
 #endif
