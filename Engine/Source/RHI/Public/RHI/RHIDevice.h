@@ -106,6 +106,22 @@ protected:
 };
 
 
+class RHI_API IRHIComputePass
+{
+public:
+    virtual ~IRHIComputePass() = default;
+
+    virtual bool Begin() = 0;
+    virtual bool BindProgram(IRHIComputeShaderProgram& Program) = 0;
+    virtual bool BindStorageBuffer(uint8_t Binding, IRHIStorageBuffer& Buffer, ERHIAccess Access) = 0;
+    virtual bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1) = 0;
+    virtual void End() = 0;
+
+protected:
+    IRHIComputePass() = default;
+};
+
+
 class RHI_API IRHIUniform
 {
 public:
@@ -172,6 +188,7 @@ public:
     virtual bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) = 0;
     virtual TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) = 0;
     virtual TUniquePtr<IRHIComputeShaderProgram> CreateComputeShaderProgram(const FRHIComputeShaderProgramDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIComputePass> CreateComputePass(const char* DebugName) = 0;
     virtual TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) = 0;
     virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;
 
