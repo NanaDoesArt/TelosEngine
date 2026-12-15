@@ -19,14 +19,12 @@ namespace
     struct FDefaultTriangleVertex
     {
         float Position[4];
-        uint8_t Color[4];
     };
 
     const char* DefaultTriangleShader = R"(
 struct VertexInput
 {
-    float4 Position : TEXCOORD0;
-    float4 Color : COLOR0;
+    float4 Position : POSITION;
 };
 
 struct VertexOutput
@@ -39,9 +37,8 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    // Diagnostic: test a four-component float vertex attribute through TEXCOORD0.
     output.Position = input.Position;
-    output.Color = input.Color;
+    output.Color = float4(1.0, 0.0, 1.0, 1.0);
     return output;
 }
 
@@ -57,23 +54,19 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
-        {{ -0.8f, -0.8f, 0.0f, 1.0f }, { 255, 0, 0, 255 }},
-        {{  0.8f, -0.8f, 0.0f, 1.0f }, { 0, 255, 0, 255 }},
-        {{  0.0f,  0.8f, 0.0f, 1.0f }, { 0, 0, 255, 255 }}
+        {{ -0.8f, -0.8f, 0.0f, 1.0f }},
+        {{  0.8f, -0.8f, 0.0f, 1.0f }},
+        {{  0.0f,  0.8f, 0.0f, 1.0f }}
     };
 
     FRHIVertexBufferDesc BufferDesc;
     BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
     BufferDesc.DebugName = "DefaultSceneTriangle";
     BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
-    BufferDesc.Layout.AttributeCount = 2;
+    BufferDesc.Layout.AttributeCount = 1;
     BufferDesc.Layout.Attributes[0] = {
-        ERHIVertexElement::TexCoord0, ERHIVertexFormat::Float4,
+        ERHIVertexElement::Position, ERHIVertexFormat::Float4,
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
-    };
-    BufferDesc.Layout.Attributes[1] = {
-        ERHIVertexElement::Color0, ERHIVertexFormat::UNorm8x4,
-        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
     };
 
     if (!VertexBuffer.Create(Device, BufferDesc, Vertices))
