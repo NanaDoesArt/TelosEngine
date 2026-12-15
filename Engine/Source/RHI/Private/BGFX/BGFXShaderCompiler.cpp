@@ -350,7 +350,7 @@ namespace
                 (Desc.Stage == ERHIShaderStage::Vertex ? "vertex" : "fragment"), ShaderText.c_str());
             TELOS_LOG(LogCore, Info,
                 "[RHI/BGFX] Generated varying definition for {} stage:\\n{}",
-                GetStageName(Desc.Stage), VaryingText.str().c_str());
+                (Desc.Stage == ERHIShaderStage::Vertex ? "vertex" : "fragment"), VaryingText.str().c_str());
         }
 
         std::ostringstream Directives;
