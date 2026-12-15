@@ -89,6 +89,10 @@ jobs:
           fi
           grep -E "Normalized HLSL|Generated varying definition|Shader intermediates retained|shaderc failed|Device initialized|Draw submitted" \
             build/shader-debug-logs/game.log || true
+          if ! grep -q "Device initialized with renderer" build/shader-debug-logs/game.log; then
+            echo "Game started, but the RHI device was not initialized; shader capture is invalid."
+            exit 1
+          fi
 
       - name: Show compiler cache statistics
         if: always()
