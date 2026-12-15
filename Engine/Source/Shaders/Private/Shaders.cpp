@@ -1,16 +1,24 @@
+// ==============================================================================
+// MODULE BOILERPLATE - generated once by Templates/ModuleTemplate.cmake.
+//
+// A module lifecycle override belongs in this module-named source file.
+// ==============================================================================
+#include "Shaders.h"
+#include "Core.h"
 #include "Modules/ModuleInterface.h"
-#include "Modules/ModuleManager.h"
-#include "RenderCore/ShaderProgramFactory.h"
 
-IShaderProgramFactory& GetShaderProgramFactory();
-
-class FShadersModule final : public IModuleInterface
+class FShadersModule : public IModuleInterface
 {
 public:
     bool StartupModule() override
     {
-        return FModuleManager::Get().RegisterModularFeature<IShaderProgramFactory>(
-            &GetShaderProgramFactory());
+        TELOS_LOG(LogCore, Info, "[Engine_Shaders] Module started!");
+        return true;
+    }
+
+    void ShutdownModule() override
+    {
+        TELOS_LOG(LogCore, Info, "[Engine_Shaders] Module shutting down!");
     }
 };
 
