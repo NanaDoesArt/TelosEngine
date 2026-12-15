@@ -119,8 +119,16 @@ jobs:
               exit 1
             fi
 
-            # Capture the root window after the renderer has submitted a frame.
-            xwd -root -silent -out build/shader-debug-logs/framebuffer.xwd
+            # Let BGFX finish and present several frames after the first draw submission.
+            sleep 1
+            window_id="$(xwininfo -root -tree | awk '/"Telos Engine"/ { print $1; exit }')"
+            if [[ -z "$window_id" ]]; then
+              xwininfo -root -tree
+              echo "Could not locate the Telos Engine X11 window for framebuffer capture."
+              exit 1
+            fi
+            echo "Capturing Telos Engine X11 window $window_id."
+            xwd -id "$window_id" -silent -out build/shader-debug-logs/framebuffer.xwd
             kill -INT "$game_pid" 2>/dev/null || true
             if ! timeout 5s tail --pid="$game_pid" -f /dev/null; then
               echo "Game did not stop after SIGINT; forcing shutdown."
