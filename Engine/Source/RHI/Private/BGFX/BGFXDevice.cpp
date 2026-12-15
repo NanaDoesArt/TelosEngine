@@ -318,6 +318,8 @@ private:
     bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
 };
 
+class FBGFXDevice;
+
 class FBGFXComputePass final : public IRHIComputePass
 {
 public:
@@ -347,8 +349,6 @@ private:
     bool bActive = false;
 };
 
-
-class FBGFXDevice;
 
 class FBGFXRenderTarget final : public IRHIRenderTarget
 {
