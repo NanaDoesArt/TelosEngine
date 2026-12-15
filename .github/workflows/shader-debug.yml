@@ -121,7 +121,7 @@ jobs:
 
             # Let BGFX finish and present several frames after the first draw submission.
             sleep 1
-            window_id="$(xwininfo -root -tree | awk '/"Telos Engine"/ { print $1; exit }')"
+            window_id="$(xwininfo -root -tree | awk "/Telos Engine/ { print \\$1; exit }")"
             if [[ -z "$window_id" ]]; then
               xwininfo -root -tree
               echo "Could not locate the Telos Engine X11 window for framebuffer capture."
