@@ -28,9 +28,7 @@ public:
     bool InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height);
     void ShutdownWindow(SurfaceWindow& Window);
 
-    void BeginFrame();
     void RenderWindow(SurfaceWindow& Window, float DeltaSeconds);
-    void EndFrame();
 
 private:
     IRHIDevice* Device = nullptr; // Non-owning; Engine controls its lifetime.
