@@ -37,8 +37,6 @@ class RenderCore_API IShaderProgramFactory : public IModularFeature
 public:
     static const char* GetModularFeatureName() { return "ShaderProgramFactory"; }
 
-
-public:
     virtual ~IShaderProgramFactory() = default;
 
     virtual bool CreateProgram(
