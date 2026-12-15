@@ -133,6 +133,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
     {
     case ERHIShaderSourceLanguage::GLSL: SlangTarget = "glsl"; break;
     case ERHIShaderSourceLanguage::SPIRV: SlangTarget = "spirv"; break;
+    case ERHIShaderSourceLanguage::HLSL: SlangTarget = "hlsl"; break;
+    case ERHIShaderSourceLanguage::MSL: SlangTarget = "metal"; break;
+    case ERHIShaderSourceLanguage::WGSL: SlangTarget = "wgsl"; break;
     default: return false;
     }
 
