@@ -22,6 +22,8 @@ namespace
     };
 
     const char* DefaultTriangleShader = R"(
+uniform float4x4 u_viewProjection;
+
 struct VertexInput
 {
     float3 Position : POSITION;
@@ -38,7 +40,7 @@ struct VertexOutput
 VertexOutput VSMain(VertexInput input)
 {
     VertexOutput output;
-    output.Position = float4(input.Position, 1.0);
+    output.Position = mul(float4(input.Position, 1.0), u_viewProjection);
     output.Color = input.Color;
     return output;
 }
@@ -91,6 +93,17 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     Primitive.ShaderSource.FragmentEntryPoint = "PSMain";
     Primitive.ShaderSource.DebugName = "DefaultSceneTriangle";
 
+    FRHIUniformDesc ViewProjectionDesc;
+    ViewProjectionDesc.Name = "u_viewProjection";
+    ViewProjectionDesc.Type = ERHIUniformType::Mat4;
+    ViewProjectionDesc.Count = 1;
+    if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
+    {
+        VertexBuffer.Destroy();
+        return false;
+    }
+
+    Primitive.ViewProjectionUniform = &ViewProjectionUniform;
     PrimitiveId = Scene.AddPrimitive(Primitive);
     return PrimitiveId != 0;
 }
@@ -104,6 +117,7 @@ void FDefaultSceneContent::Shutdown(FScene& Scene)
     }
 
     VertexBuffer.Destroy();
+    ViewProjectionUniform.Destroy();
 }
 
 RDefaultEngine::~RDefaultEngine()
