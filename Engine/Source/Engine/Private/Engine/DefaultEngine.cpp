@@ -281,6 +281,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     }
     PlayerController->Possess(PlayerUnit);
     PlayerController->SetInputWindowId(MainWindow->GetWindowId());
+    PlayerController->SetInputWindowId(MainWindow->GetWindowId());
 
     IRHIDevice* Device = MainWindow->GetRenderDevice();
     if (!Device)
