@@ -6,7 +6,6 @@
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
-#include "Delegates/Delegate.h"
 #include "Viewport/SurfaceViewport.h"
 
 class FSceneRenderer;
@@ -46,7 +45,7 @@ public:
     void SetFocused(bool bInFocused) { bFocused = bInFocused; }
     bool IsFocused() const { return bFocused; }
 
-    DECLARE_EVENT_TwoParams(FSceneViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnInput, const FApplicationEvent&, const FIntPoint&);
     FOnInput OnInput;
 
 private:
