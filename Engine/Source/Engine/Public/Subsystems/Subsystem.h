@@ -108,7 +108,10 @@ public:
         {
             TSubsystemBase* Instance = Instances[Index];
             if (Instance)
+            {
                 Instance->Deinitialize();
+                Destroy(Instance);
+            }
         }
         Instances.Empty();
         bInitialized = false;
