@@ -48,6 +48,8 @@ bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
 
     ClearGameRule();
     GameRule = NewGameRule;
+    if (bHasBegunPlay)
+        GameRule->BeginPlay();
     return true;
 }
 
