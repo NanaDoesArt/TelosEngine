@@ -44,9 +44,12 @@ elseif(PACKAGE_MODE STREQUAL "CONSUME")
 
     get_target_property(_include_dirs fixture_library INTERFACE_INCLUDE_DIRECTORIES)
     set(_expected_include_dir "${PACKAGE_PREFIX}/include")
-    list(FIND _include_dirs "${_expected_include_dir}" _include_dir_index)
-    if(_include_dir_index EQUAL -1)
-        message(FATAL_ERROR "The imported target has incorrect include paths: ${_include_dirs}")
+    string(FIND "${_include_dirs}" "${_expected_include_dir}" _include_dir_position)
+    if(_include_dir_position EQUAL -1 OR
+       NOT EXISTS "${_expected_include_dir}/fixture/api.hpp")
+        message(FATAL_ERROR
+            "The imported target does not resolve to the staged include tree. "
+            "Expected '${_expected_include_dir}' in '${_include_dirs}'.")
     endif()
 
     if(NOT EXISTS "${PACKAGE_PREFIX}/bin/fixture_tool" AND
