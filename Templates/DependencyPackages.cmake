@@ -53,8 +53,8 @@ function(telos_resolve_dependency NAME)
         endif()
         if(_has_git AND _has_url)
             message(FATAL_ERROR "[Telos] Dependency '${NAME}' must declare only one source form: Git or URL archive.")
-        elseif(NOT _has_git AND NOT _has_url)
-            message(FATAL_ERROR "[Telos] Dependency '${NAME}' must declare a pinned Git repository/tag or URL archive/SHA-256.")
+        elseif(NOT _has_git AND NOT _has_url AND NOT DEP_SOURCE_SETUP)
+            message(FATAL_ERROR "[Telos] Dependency '${NAME}' must declare a pinned source or a SOURCE_SETUP callback.")
         endif()
 
         foreach(_option IN LISTS DEP_SOURCE_OPTIONS)
@@ -65,32 +65,34 @@ function(telos_resolve_dependency NAME)
                 "Pinned build option for dependency ${NAME}" FORCE)
         endforeach()
 
-        if(_has_git)
-            set(_fetch_args
-                GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
-                GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-                GIT_SHALLOW ON)
-        else()
-            set(_fetch_args
-                URL "${DEP_SOURCE_URL}"
-                URL_HASH "SHA256=${DEP_SOURCE_URL_SHA256}")
-            if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
-                list(APPEND _fetch_args DOWNLOAD_EXTRACT_TIMESTAMP ON)
+        if(_has_git OR _has_url)
+            if(_has_git)
+                set(_fetch_args
+                    GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                    GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                    GIT_SHALLOW ON)
+            else()
+                set(_fetch_args
+                    URL "${DEP_SOURCE_URL}"
+                    URL_HASH "SHA256=${DEP_SOURCE_URL_SHA256}")
+                if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+                    list(APPEND _fetch_args DOWNLOAD_EXTRACT_TIMESTAMP ON)
+                endif()
             endif()
+            if(DEP_SOURCE_SUBDIR)
+                list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+            endif()
+            FetchContent_Declare("${NAME}" ${_fetch_args})
+            FetchContent_MakeAvailable("${NAME}")
+    
+            # telos_resolve_dependency() is a function, so FetchContent's
+            # <name>_SOURCE_DIR and <name>_BINARY_DIR variables would otherwise
+            # disappear when this function returns. Expose them to the declaring
+            # project scope as part of the resolver's source-provider contract.
+            FetchContent_GetProperties("${NAME}" SOURCE_DIR _source_dir BINARY_DIR _binary_dir)
+            set("${NAME}_SOURCE_DIR" "${_source_dir}" PARENT_SCOPE)
+            set("${NAME}_BINARY_DIR" "${_binary_dir}" PARENT_SCOPE)
         endif()
-        if(DEP_SOURCE_SUBDIR)
-            list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
-        endif()
-        FetchContent_Declare("${NAME}" ${_fetch_args})
-        FetchContent_MakeAvailable("${NAME}")
-
-        # telos_resolve_dependency() is a function, so FetchContent's
-        # <name>_SOURCE_DIR and <name>_BINARY_DIR variables would otherwise
-        # disappear when this function returns. Expose them to the declaring
-        # project scope as part of the resolver's source-provider contract.
-        FetchContent_GetProperties("${NAME}" SOURCE_DIR _source_dir BINARY_DIR _binary_dir)
-        set("${NAME}_SOURCE_DIR" "${_source_dir}" PARENT_SCOPE)
-        set("${NAME}_BINARY_DIR" "${_binary_dir}" PARENT_SCOPE)
 
         # Some source distributions need a small adapter target that is not
         # provided by their upstream CMake project (for example, a header-only
