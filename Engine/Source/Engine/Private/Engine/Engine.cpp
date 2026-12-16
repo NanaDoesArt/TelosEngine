@@ -37,6 +37,7 @@ RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstan
         return nullptr;
     }
 
+    NewWorld->SetGameInstance(InGameInstance);
     NewWorld->InitializeSubsystems();
     FWorldContext Context;
     Context.World = NewWorld;
