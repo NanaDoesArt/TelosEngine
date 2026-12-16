@@ -84,7 +84,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/prebuilt-validation
-          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini', '.github/workflows/reflection-prebuilt-validation.yml') }}
 
       - name: Configure against checked-in BuildTools
         if: steps.cmake-cache.outputs.cache-hit != 'true'
@@ -180,7 +180,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/prebuilt-validation
-          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini', '.github/workflows/reflection-prebuilt-validation.yml') }}
 
       - name: Configure against checked-in BuildTools
         if: steps.cmake-cache.outputs.cache-hit != 'true'
