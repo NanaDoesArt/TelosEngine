@@ -41,7 +41,7 @@ Source archive hashes are required as well as package hashes. The resolver verif
 
 `SOURCE_SETUP` is an optional source-provider hook for dependencies whose upstream source does not define the required public targets itself. The named function is called after FetchContent has populated/configured the source and receives `(dependency_name, source_directory, binary_directory)`. It may create adapter/interface targets; those targets are still checked against `TARGETS`. Package mode does not call this hook: the package must define the same public targets and usage requirements itself.
 
-The resolver and archiver define the consumption and archive contracts; they do not yet build or publish upstream dependencies. Existing engine dependencies remain on their current declarations until matching packages have been built, published, and validated on every supported platform. Do not switch ordinary builds to placeholder package URLs or hashes.
+The resolver and archiver define the consumption and archive contracts; they do not yet build or publish upstream dependencies. Engine dependencies are declared through the resolver with their existing pinned source identities and source-provider setup. Package URLs and hashes are intentionally absent until each dependency has a real package built, published, and validated on every supported platform. Consequently, ordinary builds selecting the PACKAGE provider fail explicitly rather than silently falling back to source or accepting placeholder package locations.
 
 ## Exporting source-built targets
 
