@@ -62,15 +62,9 @@ jobs:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          fetch-depth: 0
 
-      # Ninja compares source and output mtimes. GitHub checkout otherwise gives
-      # every tracked file a fresh timestamp, making the restored build tree look stale.
-      - name: Restore tracked source timestamps
-        uses: chetan/git-restore-mtime-action@v2
-
-      # Ninja compares source and output mtimes. Restore each tracked file's last
-      # commit timestamp so an unchanged checkout does not invalidate cached objects.
+      # Restore source mtimes from their last commit. Without this, every checkout
+      # appears newer than cached Ninja outputs and forces a full rebuild.
       - name: Restore tracked source timestamps
         uses: chetan/git-restore-mtime-action@v2
 
@@ -199,15 +193,9 @@ jobs:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          fetch-depth: 0
 
-      # Ninja compares source and output mtimes. GitHub checkout otherwise gives
-      # every tracked file a fresh timestamp, making the restored build tree look stale.
-      - name: Restore tracked source timestamps
-        uses: chetan/git-restore-mtime-action@v2
-
-      # Ninja compares source and output mtimes. Restore each tracked file's last
-      # commit timestamp so an unchanged checkout does not invalidate cached objects.
+      # Restore source mtimes from their last commit. Without this, every checkout
+      # appears newer than cached Ninja outputs and forces a full rebuild.
       - name: Restore tracked source timestamps
         uses: chetan/git-restore-mtime-action@v2
 
