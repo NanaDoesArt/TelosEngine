@@ -2,6 +2,8 @@
 
 #include "Engine/Engine.h"
 #include "GameFramework/World.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerUnit.h"
 
 RWorld* RWorldSubsystem::GetWorld() const
 {
@@ -30,6 +32,7 @@ RPlayer::RPlayer()
 
 RPlayer::~RPlayer()
 {
+    DestroyPlayerController();
     DeinitializeSubsystems();
 }
 
@@ -46,6 +49,55 @@ void RPlayer::DeinitializeSubsystems()
 void RPlayer::TickSubsystems(float DeltaSeconds)
 {
     Subsystems.Tick(DeltaSeconds);
+}
+
+WPlayerController* RPlayer::SpawnPlayerController(RWorld* World, const FClassInfo* ControllerClass)
+{
+    if (!World || World->GetGameInstance() != GetTypedOuter<RGameInstance>())
+        return nullptr;
+
+    const FClassInfo* BaseClass =
+        FObjectRegistry::Get().FindClass(WPlayerController::StaticClassName());
+    if (!BaseClass)
+        return nullptr;
+
+    if (!ControllerClass)
+        ControllerClass = BaseClass;
+
+    if (!ControllerClass->IsChildOf(BaseClass))
+        return nullptr;
+
+    WPlayerController* NewController =
+        NewObject<WPlayerController>(World, ControllerClass);
+    if (!NewController)
+        return nullptr;
+
+    DestroyPlayerController();
+    PlayerController = NewController;
+    NewController->SetPlayer(this);
+    return NewController;
+}
+
+void RPlayer::DestroyPlayerController()
+{
+    if (!PlayerController)
+        return;
+
+    WPlayerController* Controller = PlayerController;
+    PlayerController = nullptr;
+    Controller->SetPlayer(nullptr);
+    Controller->UnPossess();
+    Destroy(Controller);
+}
+
+bool RPlayer::Possess(WPlayerUnit* Unit)
+{
+    if (!PlayerController || !Unit ||
+        PlayerController->GetWorld() != Unit->GetWorld())
+        return false;
+
+    PlayerController->Possess(Unit);
+    return PlayerController->GetControlledUnit() == Unit;
 }
 
 RGameInstance::RGameInstance()
@@ -70,6 +122,7 @@ void RGameInstance::DeinitializeSubsystems()
         RPlayer* Player = Players[Index];
         if (Player)
         {
+            Player->DestroyPlayerController();
             Player->DeinitializeSubsystems();
             Destroy(Player);
         }
@@ -112,6 +165,7 @@ bool RGameInstance::DestroyPlayer(RPlayer* Player)
     if (Index < 0)
         return false;
 
+    Player->DestroyPlayerController();
     Player->DeinitializeSubsystems();
     Destroy(Player);
     Players.RemoveAt(Index);
