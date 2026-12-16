@@ -92,7 +92,7 @@ function(telos_resolve_dependency NAME)
             message(FATAL_ERROR "[Telos] Dependency '${NAME}' has an invalid package SHA-256.")
         endif()
 
-        set(_package_root "${TELOS_DEPENDENCY_CACHE_DIR}/${NAME}/${DEP_VERSION}")
+        set(_package_root "${TELOS_DEPENDENCY_CACHE_DIR}/${NAME}/${DEP_VERSION}/${DEP_PACKAGE_SHA256}")
         set(_archive "${_package_root}/package.zip")
         set(_extract_dir "${_package_root}/extracted")
         file(MAKE_DIRECTORY "${_package_root}")

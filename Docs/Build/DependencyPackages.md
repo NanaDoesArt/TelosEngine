@@ -6,7 +6,7 @@ Both providers must expose every declared target with equivalent usage requireme
 
 `TELOS_DEPENDENCY_PROVIDER` accepts `SOURCE` or `PACKAGE`. When unset, developer builds select `SOURCE` and ordinary builds select `PACKAGE`. Package mode verifies SHA-256 before extraction and never falls back to source builds.
 
-Packages are cached under `TELOS_DEPENDENCY_CACHE_DIR`, which defaults to the build tree. Published manifests follow `Templates/DependencyPackageManifest.schema.json` and record platform, architecture, configuration and compiler ABI.
+Packages are cached under `TELOS_DEPENDENCY_CACHE_DIR`, which defaults to the build tree. The cache key includes the package SHA-256, so publishing a corrected package for the same dependency version cannot reuse an extraction from different package contents. Published manifests follow `Templates/DependencyPackageManifest.schema.json` and record platform, architecture, configuration and compiler ABI.
 
 
 Source archive hashes are required as well as package hashes. This is important for upstream releases distributed as source tarballs; source archives are not assumed to be immutable merely because their URL contains a version. The resolver verifies the source archive through FetchContent's URL_HASH handling.
