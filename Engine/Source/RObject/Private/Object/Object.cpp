@@ -885,11 +885,14 @@ TArray<const FClassInfo*> FObjectRegistry::GetDerivedClasses(const FClassInfo* B
 
     // TMap iteration order is intentionally unspecified. Stable class-name ordering makes
     // subsystem construction and teardown reproducible across runs and platforms.
-    std::sort(Result.GetData(), Result.GetData() + Result.Num(),
-        [](const FClassInfo* Left, const FClassInfo* Right)
-        {
-            return std::strcmp(Left->GetName().CStr(), Right->GetName().CStr()) < 0;
-        });
+    if (Result.Num() > 1)
+    {
+        std::sort(Result.GetData(), Result.GetData() + Result.Num(),
+            [](const FClassInfo* Left, const FClassInfo* Right)
+            {
+                return std::strcmp(Left->GetName().CStr(), Right->GetName().CStr()) < 0;
+            });
+    }
     return Result;
 }
 
