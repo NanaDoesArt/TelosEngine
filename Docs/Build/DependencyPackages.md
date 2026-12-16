@@ -1,6 +1,6 @@
 # Dependency packages
 
-Declare dependencies through `telos_resolve_dependency(<name>)`. Each declaration supplies exactly one pinned source form (a Git repository/tag or a URL archive/SHA-256), optional source build options, an immutable package URL and SHA-256, and the public CMake targets.
+Declare dependencies through `telos_resolve_dependency(<name>)`. Each declaration supplies exactly one pinned source form (a Git repository/tag or a URL archive/SHA-256), optional source build options, an optional source adapter callback, an immutable package URL and SHA-256, and the public CMake targets.
 
 Both providers must expose every declared target with equivalent usage requirements. A package archive is a ZIP whose root contains:
 
@@ -38,6 +38,8 @@ The manifest identifies the dependency name and version, target platform and arc
 Packages are cached under `TELOS_DEPENDENCY_CACHE_DIR`, which defaults to the build tree. The cache key includes the package SHA-256, so corrected package contents cannot reuse an extraction from a different archive.
 
 Source archive hashes are required as well as package hashes. The resolver verifies source archives through FetchContent's URL_HASH handling.
+
+`SOURCE_SETUP` is an optional source-provider hook for dependencies whose upstream source does not define the required public targets itself. The named function is called after FetchContent has populated/configured the source and receives `(dependency_name, source_directory, binary_directory)`. It may create adapter/interface targets; those targets are still checked against `TARGETS`. Package mode does not call this hook: the package must define the same public targets and usage requirements itself.
 
 The resolver and archiver define the consumption and archive contracts; they do not yet build or publish upstream dependencies. Existing engine dependencies remain on their current declarations until matching packages have been built, published, and validated on every supported platform. Do not switch ordinary builds to placeholder package URLs or hashes.
 

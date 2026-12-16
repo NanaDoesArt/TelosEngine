@@ -8,7 +8,7 @@ set(TELOS_DEPENDENCY_PROVIDER "" CACHE STRING
 set_property(CACHE TELOS_DEPENDENCY_PROVIDER PROPERTY STRINGS "" SOURCE PACKAGE)
 
 function(telos_resolve_dependency NAME)
-    set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR PACKAGE_URL PACKAGE_SHA256)
+    set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR SOURCE_SETUP PACKAGE_URL PACKAGE_SHA256)
     set(_multi_value TARGETS SOURCE_OPTIONS)
     cmake_parse_arguments(DEP "" "${_one_value}" "${_multi_value}" ${ARGN})
     if(DEP_UNPARSED_ARGUMENTS)
@@ -83,6 +83,22 @@ function(telos_resolve_dependency NAME)
         endif()
         FetchContent_Declare("${NAME}" ${_fetch_args})
         FetchContent_MakeAvailable("${NAME}")
+
+        # Some source distributions need a small adapter target that is not
+        # provided by their upstream CMake project (for example, a header-only
+        # library with no CMake build). Keep that adaptation in the dependency
+        # declaration while leaving provider selection and target validation
+        # here, shared by every project.
+        if(DEP_SOURCE_SETUP)
+            if(NOT DEP_SOURCE_SETUP MATCHES "^[A-Za-z_][A-Za-z0-9_]*$" OR
+               NOT COMMAND "${DEP_SOURCE_SETUP}")
+                message(FATAL_ERROR
+                    "[Telos] SOURCE_SETUP '${DEP_SOURCE_SETUP}' for dependency '${NAME}' "
+                    "must name a CMake function declared before telos_resolve_dependency().")
+            endif()
+            FetchContent_GetProperties("${NAME}" SOURCE_DIR _source_dir BINARY_DIR _binary_dir)
+            cmake_language(CALL "${DEP_SOURCE_SETUP}" "${NAME}" "${_source_dir}" "${_binary_dir}")
+        endif()
     else()
         if(NOT DEP_PACKAGE_URL OR NOT DEP_PACKAGE_SHA256)
             message(FATAL_ERROR "[Telos] Dependency '${NAME}' has no package URL and SHA-256. Normal builds never fall back to source builds.")
