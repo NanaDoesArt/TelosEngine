@@ -55,10 +55,12 @@ telos_install_dependency_package(example
     INCLUDE_DIRECTORIES
         "${example_SOURCE_DIR}/include"
         "${example_SOURCE_DIR}/support/include"
+    ALIASES
+        Example::Example=example_core
 )
 ```
 
-The helper installs the listed real (non-alias, non-imported) targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
+The helper installs the listed real (non-alias, non-imported) targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. Optional `ALIASES` entries use `Imported::Name=real_target` syntax; the package config recreates those aliases and the manifest target list must include them. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
 
 The helper intentionally requires explicit public include directories. It does not copy arbitrary source trees, infer public headers, or package private build outputs. Header-only interface targets are supported; list them in `TARGETS` and declare their public include roots. After installation, run `PackageDependency.cmake` against the install prefix to add the manifest and create the archive.
 

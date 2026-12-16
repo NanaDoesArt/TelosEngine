@@ -8,7 +8,7 @@ include(CMakeParseArguments)
 function(telos_install_dependency_package NAME)
     set(_options)
     set(_one_value VERSION NAMESPACE EXPORT_SET)
-    set(_multi_value TARGETS INCLUDE_DIRECTORIES)
+    set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES)
     cmake_parse_arguments(PKG "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
 
     if(PKG_UNPARSED_ARGUMENTS)
@@ -43,7 +43,6 @@ function(telos_install_dependency_package NAME)
             message(FATAL_ERROR "[Telos Package] Utility target '${_target}' is not distributable.")
         endif()
 
-        target_include_directories("${_target}" INTERFACE "$<INSTALL_INTERFACE:include>")
         list(APPEND _exported_targets "${_target}")
     endforeach()
 
@@ -86,15 +85,8 @@ function(telos_install_dependency_package NAME)
         COMPONENT Development
     )
 
-    set(_config_file "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}Dependency.cmake")
-    file(WRITE "${_config_file}" [=[include("${CMAKE_CURRENT_LIST_DIR}/TelosDependencyTargets.cmake")
+    set(_config_content [=[include("${CMAKE_CURRENT_LIST_DIR}/TelosDependencyTargets.cmake")
 ]=])
-    install(FILES "${_config_file}"
-        DESTINATION .
-        RENAME TelosDependency.cmake
-        COMPONENT Development
-    )
-
     set(_package_targets "")
     foreach(_target IN LISTS _exported_targets)
         get_target_property(_export_name "${_target}" EXPORT_NAME)
@@ -103,6 +95,32 @@ function(telos_install_dependency_package NAME)
         endif()
         list(APPEND _package_targets "${_namespace}${_export_name}")
     endforeach()
+
+    foreach(_alias_declaration IN LISTS PKG_ALIASES)
+        if(NOT _alias_declaration MATCHES "^([^=]+)=([^=]+)$")
+            message(FATAL_ERROR "[Telos Package] Invalid ALIASES entry '${_alias_declaration}'; expected Alias::Name=real_target.")
+        endif()
+        set(_alias "${CMAKE_MATCH_1}")
+        set(_real_target "${CMAKE_MATCH_2}")
+        if(NOT _alias MATCHES "^[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)+$")
+            message(FATAL_ERROR "[Telos Package] Invalid imported target alias '${_alias}'.")
+        endif()
+        if(NOT _real_target IN_LIST _exported_targets)
+            message(FATAL_ERROR "[Telos Package] Alias '${_alias}' refers to '${_real_target}', which is not in TARGETS.")
+        endif()
+        string(APPEND _config_content
+            "if(NOT TARGET ${_alias})\n  add_library(${_alias} ALIAS ${_namespace}${_real_target})\nendif()\n")
+        list(APPEND _package_targets "${_alias}")
+    endforeach()
+
+    set(_config_file "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}Dependency.cmake")
+    file(WRITE "${_config_file}" "${_config_content}")
+    install(FILES "${_config_file}"
+        DESTINATION .
+        RENAME TelosDependency.cmake
+        COMPONENT Development
+    )
+    list(REMOVE_DUPLICATES _package_targets)
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_TARGETS" "${_package_targets}")
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_VERSION" "${PKG_VERSION}")
 endfunction()
