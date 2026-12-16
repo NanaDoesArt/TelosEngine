@@ -3,6 +3,7 @@
 #include "EngineAPI.h"
 #include "Object/Object.h"
 #include "GameFramework/WorldObject.h"
+#include "Subsystems/Subsystem.h"
 #include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
@@ -22,11 +23,16 @@ public:
     RWorld();
     ~RWorld() override;
 
+    void InitializeSubsystems();
+    void DeinitializeSubsystems();
     void BeginPlay();
     void Tick(float DeltaSeconds);
     void DispatchInputEvent(const FApplicationEvent& Event);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
+
+    template <typename TSubsystem>
+    TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
     WCamera* GetActiveCamera() const;
     WCameraComponent* GetActiveCameraComponent() const;
 
@@ -36,6 +42,7 @@ private:
     FScene& GetScene() const;
 
     TUniquePtr<FScene> Scene;
+    FSubsystemCollection<RWorldSubsystem> Subsystems;
     bool bHasBegunPlay = false;
 };
 
