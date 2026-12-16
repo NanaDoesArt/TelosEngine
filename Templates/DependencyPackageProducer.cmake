@@ -140,14 +140,13 @@ function(telos_install_dependency_package NAME)
     if(_namespace AND NOT _namespace MATCHES "::$")
         message(FATAL_ERROR "[Telos Package] NAMESPACE must be empty or end in '::'.")
     endif()
+    set(_targets_install_dir "lib/cmake/${_export_id}")
     install(EXPORT "${_export_set}"
         FILE TelosDependencyTargets.cmake
         NAMESPACE "${_namespace}"
-        DESTINATION .
+        DESTINATION "${_targets_install_dir}"
         COMPONENT "${_package_component}"
     )
-
-    set(_targets_install_dir "lib/cmake/${_export_id}")
     set(_config_content "include(\"\${CMAKE_CURRENT_LIST_DIR}/${_targets_install_dir}/TelosDependencyTargets.cmake\")\n")
     set(_package_targets "")
     foreach(_target IN LISTS _exported_targets)
