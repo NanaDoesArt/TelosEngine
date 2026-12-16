@@ -61,6 +61,12 @@ jobs:
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      # Ninja compares source and output mtimes. GitHub checkout otherwise gives
+      # every tracked file a fresh timestamp, making the restored build tree look stale.
+      - name: Restore tracked source timestamps
+        uses: chetan/git-restore-mtime-action@v2
 
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -84,10 +90,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/prebuilt-validation
-          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini', '.github/workflows/reflection-prebuilt-validation.yml') }}
+          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ninja-msvc-prebuilt-
 
       - name: Configure against checked-in BuildTools
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -185,6 +192,12 @@ jobs:
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      # Ninja compares source and output mtimes. GitHub checkout otherwise gives
+      # every tracked file a fresh timestamp, making the restored build tree look stale.
+      - name: Restore tracked source timestamps
+        uses: chetan/git-restore-mtime-action@v2
 
       - name: Install engine build dependencies
         run: |
@@ -211,10 +224,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/prebuilt-validation
-          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini', '.github/workflows/reflection-prebuilt-validation.yml') }}
+          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ninja-clang-prebuilt-
 
       - name: Configure against checked-in BuildTools
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
