@@ -2,6 +2,8 @@
 
 #include "Engine/Engine.h"
 #include "GameFramework/World.h"
+#include "GameFramework/GameInstance.h"
+#include "GameFramework/Player.h"
 
 RWorld* RWorldSubsystem::GetWorld() const
 {

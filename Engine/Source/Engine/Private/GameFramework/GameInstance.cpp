@@ -20,8 +20,11 @@ namespace
                  Context.Type == EWorldContextType::PlayInEditor))
                 return Context.World;
 
-        for (EWorldContextType PreferredType :
-             { EWorldContextType::Game, EWorldContextType::PlayInEditor })
+        const EWorldContextType PreferredTypes[] = {
+            EWorldContextType::Game,
+            EWorldContextType::PlayInEditor
+        };
+        for (EWorldContextType PreferredType : PreferredTypes)
             for (const FWorldContext& Context : Engine->GetWorldContexts())
                 if (Context.GameInstance == GameInstance &&
                     Context.Type == PreferredType)
