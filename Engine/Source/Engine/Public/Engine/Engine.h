@@ -33,6 +33,7 @@ class REngine: public RObject
 {
     GENERATED()
 public:
+    Engine_API REngine();
     //RObject Interface begin.
     Engine_API virtual void Serialize(FArchive& Ar) override;
     //RObject Interface end.
