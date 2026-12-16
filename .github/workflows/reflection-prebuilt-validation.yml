@@ -115,6 +115,7 @@ jobs:
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
 
       - name: Validate Engine mimalloc package staging
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
@@ -125,6 +126,7 @@ jobs:
           find "$prefix" -type f -name 'libmimalloc.a' -print -quit | grep -q .
 
       - name: Validate Engine mimalloc package staging
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
