@@ -6,7 +6,7 @@
 
 bool WGameRule::AddPlayer(RPlayer* Player)
 {
-    if (!Player || !GetWorld() ||
+    if (!Player || !GetWorld() || !GetWorld()->GetGameInstance() ||
         Player->GetTypedOuter<RGameInstance>() != GetWorld()->GetGameInstance() ||
         Players.Contains(Player))
         return false;
