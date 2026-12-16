@@ -9,6 +9,7 @@
 
 class WCamera;
 class WCameraComponent;
+class WGameRule;
 class FApplicationEvent;
 class FScene;
 class FSceneViewport;
@@ -25,6 +26,9 @@ public:
 
     void InitializeSubsystems();
     void DeinitializeSubsystems();
+    Engine_API bool SetGameRuleClass(const FClassInfo* GameRuleClass);
+    Engine_API void ClearGameRule();
+    WGameRule* GetGameRule() const { return GameRule; }
     void BeginPlay();
     void Tick(float DeltaSeconds);
     void DispatchInputEvent(const FApplicationEvent& Event);
@@ -43,6 +47,7 @@ private:
 
     TUniquePtr<FScene> Scene;
     FSubsystemCollection<RWorldSubsystem> Subsystems;
+    WGameRule* GameRule = nullptr;
     bool bHasBegunPlay = false;
 };
 
