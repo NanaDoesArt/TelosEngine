@@ -106,15 +106,6 @@ jobs:
 
       # On Render-RHI, validate the complete Game target. Reflection generation
       # is already part of its normal dependency graph.
-      - name: Validate dependency package producer
-        shell: bash
-        run: |
-          prefix="$RUNNER_TEMP/telos-package-fixture"
-          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-producer -G Ninja -DPACKAGE_MODE=PRODUCE
-          cmake --build build/package-fixture-producer
-          cmake --install build/package-fixture-producer --component FixturePackage --prefix "$prefix"
-          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-consumer -G Ninja -DPACKAGE_MODE=CONSUME "-DPACKAGE_PREFIX=$prefix"
-
       - name: Generate reflection sources only
         if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
@@ -208,6 +199,15 @@ jobs:
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Validate dependency package producer
+        shell: bash
+        run: |
+          prefix="$RUNNER_TEMP/telos-package-fixture"
+          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-producer -G Ninja -DPACKAGE_MODE=PRODUCE
+          cmake --build build/package-fixture-producer
+          cmake --install build/package-fixture-producer --component FixturePackage --prefix "$prefix"
+          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-consumer -G Ninja -DPACKAGE_MODE=CONSUME "-DPACKAGE_PREFIX=$prefix"
 
       - name: Generate reflection sources only
         if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
