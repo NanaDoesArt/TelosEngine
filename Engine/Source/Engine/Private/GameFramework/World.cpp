@@ -1,0 +1,194 @@
+#include "GameFramework/World.h"
+
+#include <GameFramework/Components/CameraComponent.h>
+
+#include "GameFramework/GameRule.h"
+#include "GameFramework/GameInstance.h"
+#include "GameFramework/Player.h"
+
+#include "Application/ApplicationEvent.h"
+#include "GameFramework/Camera.h"
+#include "GameFramework/PlayerController.h"
+#include "Renderer/Scene.h"
+
+RWorld::RWorld()
+    : Scene(MakeUnique<FScene>()), Subsystems(this)
+{
+}
+
+RWorld::~RWorld()
+{
+    ClearGameRule();
+    DeinitializeSubsystems();
+}
+
+void RWorld::InitializeSubsystems()
+{
+    Subsystems.Initialize();
+}
+
+void RWorld::DeinitializeSubsystems()
+{
+    ClearGameRule();
+    Subsystems.Deinitialize();
+}
+
+bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
+{
+    if (!GameRuleClass)
+    {
+        ClearGameRule();
+        return true;
+    }
+
+    const FClassInfo* BaseClass =
+        FObjectRegistry::Get().FindClass(WGameRule::StaticClassName());
+    if (!BaseClass || GameRuleClass == BaseClass ||
+        !GameRuleClass->IsChildOf(BaseClass))
+        return false;
+
+    WGameRule* NewGameRule = NewObject<WGameRule>(this, GameRuleClass);
+    if (!NewGameRule)
+        return false;
+
+    ClearGameRule();
+    GameRule = NewGameRule;
+    if (bHasBegunPlay)
+        GameRule->BeginPlay();
+
+    if (GameInstance)
+        for (RPlayer* Player : GameInstance->GetPlayers())
+            GameRule->AddPlayer(Player);
+    return true;
+}
+
+void RWorld::ClearGameRule()
+{
+    if (!GameRule)
+        return;
+
+    while (!GameRule->GetPlayers().IsEmpty())
+        GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
+
+    if (bHasBegunPlay)
+        GameRule->EndPlay();
+
+    Destroy(GameRule);
+    GameRule = nullptr;
+}
+
+void RWorld::BeginPlay()
+{
+    if (bHasBegunPlay)
+        return;
+
+    if (!Subsystems.IsInitialized())
+        InitializeSubsystems();
+
+    bHasBegunPlay = true;
+    TArray<uint64_t> BegunObjects;
+    for (;;)
+    {
+        RObject* NextObject = nullptr;
+        for (RObject* Child : GetChildren())
+        {
+            const uint64_t ObjectID = Child->GetUniqueID();
+            if (!BegunObjects.Contains(ObjectID))
+            {
+                BegunObjects.Add(ObjectID);
+                NextObject = FObjectRegistry::Get().FindInstance(ObjectID);
+                if (NextObject)
+                    break;
+            }
+        }
+
+        if (!NextObject)
+        {
+            bool bHasPendingChild = false;
+            for (RObject* Child : GetChildren())
+                if (!BegunObjects.Contains(Child->GetUniqueID()))
+                {
+                    bHasPendingChild = true;
+                    break;
+                }
+            if (!bHasPendingChild)
+                break;
+            continue;
+        }
+
+        if (WObject* WorldObject = Cast<WObject>(NextObject))
+            WorldObject->BeginPlay();
+    }
+}
+
+void RWorld::Tick(float DeltaSeconds)
+{
+    Subsystems.Tick(DeltaSeconds);
+
+    if (!bHasBegunPlay)
+        return;
+
+    TArray<uint64_t> ObjectIDs;
+    for (RObject* Child : GetChildren())
+        ObjectIDs.Add(Child->GetUniqueID());
+
+    for (uint64_t ObjectID : ObjectIDs)
+    {
+        RObject* Object = FObjectRegistry::Get().FindInstance(ObjectID);
+        if (WObject* WorldObject = Cast<WObject>(Object))
+            WorldObject->Tick(DeltaSeconds);
+    }
+}
+
+void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
+{
+    TArray<uint64_t> ObjectIDs;
+    for (RObject* Child : GetChildren())
+        ObjectIDs.Add(Child->GetUniqueID());
+
+    for (uint64_t ObjectID : ObjectIDs)
+        if (WPlayerController* Controller =
+                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectID)))
+            Controller->ProcessInputEvent(Event);
+}
+
+WCamera* RWorld::GetActiveCamera() const
+{
+    for (RObject* Object : GetChildren())
+        if (WCamera* Camera = Cast<WCamera>(Object))
+            if (Camera->IsActive())
+                return Camera;
+    return nullptr;
+}
+
+WCameraComponent* RWorld::GetActiveCameraComponent() const
+{
+    TArray<uint64_t> PendingObjects;
+    for (RObject* Object : GetChildren())
+        if (Cast<WObject>(Object))
+            PendingObjects.Add(Object->GetUniqueID());
+
+    while (!PendingObjects.IsEmpty())
+    {
+        const uint64_t ObjectID = PendingObjects[PendingObjects.Num() - 1];
+        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
+        WObject* Owner = Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectID));
+        if (!Owner)
+            continue;
+
+        for (RObject* Child : Owner->GetChildren())
+        {
+            if (WCameraComponent* Camera = Cast<WCameraComponent>(Child))
+                if (Camera->IsActive())
+                    return Camera;
+            if (Cast<WObject>(Child))
+                PendingObjects.Add(Child->GetUniqueID());
+        }
+    }
+    return nullptr;
+}
+
+FScene& RWorld::GetScene() const
+{
+    return *Scene.Get();
+}

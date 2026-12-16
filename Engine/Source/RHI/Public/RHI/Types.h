@@ -1,0 +1,461 @@
+#pragma once
+
+#include "RHIAPI.h"
+#include "HAL/NativeWindowHandle.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
+#include "TypeRegistration.h"
+
+#include <cstdint>
+
+// Graphics API requested by the engine. Default lets the active RHI implementation
+// resolve the best supported API for the current platform.
+RENUM()
+enum class ERHIGraphicsAPI : uint8_t
+{
+    Default,
+    Vulkan,
+    Direct3D11,
+    Direct3D12,
+    Metal,
+    OpenGL,
+    OpenGLES
+};
+
+// ==============================================================================
+// Backend-neutral RHI descriptions.
+//
+// These types are plain data. A backend translates them into its own vocabulary;
+// no public header outside the RHI module may include a backend header.
+// ==============================================================================
+
+enum class ERHIFormat : uint8_t
+{
+    Unknown,
+    BGRA8Unorm,
+    RGBA8Unorm,
+    RGBA8Srgb,
+    RGBA16Float,
+    RGBA32Float,
+    D24S8,
+    D32Float
+};
+
+// Linear color used for clear operations. Kept as floats so callers do not have to
+// know a backend's packed-channel convention.
+struct FRHIColor
+{
+    float R = 0.0f;
+    float G = 0.0f;
+    float B = 0.0f;
+    float A = 1.0f;
+
+    constexpr FRHIColor() = default;
+    constexpr FRHIColor(float InR, float InG, float InB, float InA = 1.0f)
+        : R(InR), G(InG), B(InB), A(InA)
+    {
+    }
+};
+
+// Pixel-space rectangle. The RHI does not use window coordinates.
+struct FRHIRect
+{
+    int32_t X = 0;
+    int32_t Y = 0;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+
+    constexpr FRHIRect() = default;
+    constexpr FRHIRect(int32_t InX, int32_t InY, uint32_t InWidth, uint32_t InHeight)
+        : X(InX), Y(InY), Width(InWidth), Height(InHeight)
+    {
+    }
+
+    bool IsEmpty() const { return Width == 0 || Height == 0; }
+};
+
+enum class ERHIRenderTargetKind : uint8_t
+{
+    Offscreen,
+    Window
+};
+
+struct FRHIRenderTargetDesc
+{
+    ERHIRenderTargetKind Kind = ERHIRenderTargetKind::Offscreen;
+
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+
+    ERHIFormat ColorFormat = ERHIFormat::RGBA8Unorm;
+    ERHIFormat DepthFormat = ERHIFormat::D24S8;
+
+    // Only read when Kind == Window.
+    FNativeWindowHandle Window;
+
+    bool bVSync = true;
+};
+
+struct FRHIDeviceDesc
+{
+    ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
+    bool bEnableDebug = false;
+    bool bVSync = true;
+};
+
+// Capabilities are unknown until the backend has completed native device
+// initialization. A false feature bit is meaningful only when bIsKnown is true.
+struct FRHIDeviceCapabilities
+{
+    bool bIsKnown = false;
+    bool bComputeShaders = false;
+    uint32_t MaxComputeBindings = 0;
+};
+
+enum class ERHITextureUsage : uint8_t
+{
+    ShaderResource,
+    RenderTarget,
+    DepthStencil,
+    Storage
+};
+
+// Backend-neutral texture description. A backend owns the real allocation; the RHI
+// interface only exposes this description and validity.
+struct FRHITextureDesc
+{
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    uint32_t Depth = 1;
+    uint32_t NumMips = 1;
+
+    ERHIFormat Format = ERHIFormat::RGBA8Unorm;
+    ERHITextureUsage Usage = ERHITextureUsage::ShaderResource;
+
+    // Only used for backend debug labels; not retained by the RHI interface.
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Width > 0 && Height > 0 && Depth > 0 && NumMips > 0
+            && Format != ERHIFormat::Unknown;
+    }
+
+    bool IsRenderTarget() const
+    {
+        return Usage == ERHITextureUsage::RenderTarget
+            || Usage == ERHITextureUsage::DepthStencil;
+    }
+};
+
+
+// GPU buffer descriptions. Vertex layout is explicit and backend-neutral; the
+// backend translates each element into its native vertex declaration.
+enum class ERHIBufferUsage : uint8_t
+{
+    Static,
+    Storage
+};
+
+enum class ERHIVertexElement : uint8_t
+{
+    Position,
+    Normal,
+    Tangent,
+    Bitangent,
+    TexCoord0,
+    TexCoord1,
+    Color0,
+    BlendIndices,
+    BlendWeights
+};
+
+enum class ERHIVertexFormat : uint8_t
+{
+    Float1,
+    Float2,
+    Float3,
+    Float4,
+    UInt8x4,
+    UNorm8x4,
+    Int16x2,
+    Int16x4,
+    SNorm16x2,
+    SNorm16x4
+};
+
+struct FRHIVertexAttribute
+{
+    ERHIVertexElement Element = ERHIVertexElement::Position;
+    ERHIVertexFormat Format = ERHIVertexFormat::Float3;
+    uint16_t Offset = 0;
+};
+
+struct FRHIVertexLayout
+{
+    static constexpr uint8_t MaxAttributes = 8;
+
+    FRHIVertexAttribute Attributes[MaxAttributes]{};
+    uint8_t AttributeCount = 0;
+    uint16_t Stride = 0;
+
+    bool IsValid() const
+    {
+        return Stride > 0 && AttributeCount > 0 && AttributeCount <= MaxAttributes;
+    }
+};
+
+struct FRHIBufferDesc
+{
+    uint32_t Size = 0;
+    ERHIBufferUsage Usage = ERHIBufferUsage::Static;
+    const char* DebugName = nullptr;
+};
+
+struct FRHIVertexBufferDesc : FRHIBufferDesc
+{
+    FRHIVertexLayout Layout;
+};
+
+struct FRHIIndexBufferDesc : FRHIBufferDesc
+{
+    bool b32BitIndices = false;
+};
+
+struct FRHIShaderProgramDesc
+{
+    // Compiled backend shader binaries. The bytecode format is selected by the
+    // active RHI backend; source compilation belongs to the asset/shader pipeline.
+    const void* VertexShaderData = nullptr;
+    uint32_t VertexShaderSize = 0;
+    const void* FragmentShaderData = nullptr;
+    uint32_t FragmentShaderSize = 0;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return VertexShaderData && VertexShaderSize > 0
+            && FragmentShaderData && FragmentShaderSize > 0;
+    }
+};
+
+struct FRHIComputeShaderProgramDesc
+{
+    const void* ComputeShaderData = nullptr;
+    uint32_t ComputeShaderSize = 0;
+    const char* DebugName = nullptr;
+    uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
+
+    bool IsValid() const
+    {
+        return ComputeShaderData && ComputeShaderSize > 0;
+    }
+};
+
+enum class ERHIAccess : uint8_t
+{
+    Read,
+    Write,
+    ReadWrite
+};
+
+// Storage buffers are byte-addressable resources exposed to compute shaders.
+// Access describes the shader-side permissions requested at allocation time.
+struct FRHIStorageBufferDesc : FRHIBufferDesc
+{
+    ERHIAccess Access = ERHIAccess::ReadWrite;
+
+    bool IsValid() const
+    {
+        return Usage == ERHIBufferUsage::Storage && Size >= sizeof(uint32_t)
+            && (Size % sizeof(uint32_t)) == 0;
+    }
+};
+
+enum class ERHICullMode : uint8_t
+{
+    None,
+    Clockwise,
+    CounterClockwise
+};
+
+enum class ERHIDepthCompare : uint8_t
+{
+    Always,
+    Less,
+    LessEqual,
+    Equal,
+    GreaterEqual,
+    Greater,
+    NotEqual,
+    Never
+};
+
+struct FRHIPipelineState
+{
+    ERHICullMode CullMode = ERHICullMode::CounterClockwise;
+    ERHIDepthCompare DepthCompare = ERHIDepthCompare::LessEqual;
+    bool bDepthTest = true;
+    bool bDepthWrite = true;
+    bool bBlendEnabled = false;
+};
+
+enum class ERHIUniformType : uint8_t
+{
+    Sampler,
+    Vec4,
+    // Matrix data follows the engine's row-major, row-vector convention. Backends
+    // convert it to their native shader matrix layout when submitting uniforms.
+    Mat3,
+    Mat4
+};
+
+struct FRHIUniformDesc
+{
+    const char* Name = nullptr;
+    ERHIUniformType Type = ERHIUniformType::Sampler;
+    uint16_t Count = 1;
+
+    bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
+};
+
+
+// Intermediate shader representation passed from the engine shader-language
+// compiler to the active RHI backend. Backend output remains opaque to callers.
+enum class ERHIShaderStage : uint8_t
+{
+    Vertex,
+    Fragment,
+    Compute
+};
+
+enum class ERHIShaderSourceLanguage : uint8_t
+{
+    GLSL,
+    SPIRV,
+    HLSL,
+    MSL,
+    WGSL
+};
+
+enum class ERHIShaderMatrixLayout : uint8_t
+{
+    RowMajor,
+    ColumnMajor
+};
+
+enum class ERHIShaderScalarType : uint8_t
+{
+    Unknown,
+    Bool,
+    Int,
+    UInt,
+    Float,
+    Double
+};
+
+struct FRHIShaderVarying
+{
+    FString Name;
+    FString Semantic;
+    uint32_t SemanticIndex = 0;
+    uint32_t Location = 0;
+    ERHIShaderScalarType ScalarType = ERHIShaderScalarType::Unknown;
+    uint8_t ComponentCount = 0;
+    bool bSystemValue = false;
+};
+
+struct FRHIShaderStageInterface
+{
+    TArray<FRHIShaderVarying> Inputs;
+    TArray<FRHIShaderVarying> Outputs;
+};
+
+enum class ERHIShaderParameterKind : uint8_t
+{
+    Uniform,
+    UniformBuffer,
+    Texture,
+    Sampler,
+    StorageTexture,
+    StorageBuffer
+};
+
+enum class ERHIShaderParameterValueType : uint8_t
+{
+    Scalar,
+    Vector,
+    Matrix,
+    Texture,
+    Sampler,
+    Storage,
+    Unknown
+};
+
+enum class ERHIShaderParameterAccess : uint8_t
+{
+    None,
+    ReadOnly,
+    WriteOnly,
+    ReadWrite
+};
+
+// Backend-neutral reflected parameter metadata. Names are the user-visible
+// authoring names from Slang reflection; backends normalize their generated
+// source/bindings to these names.
+struct FRHIShaderParameter
+{
+    FString Name;
+    FString TypeName;
+    ERHIShaderParameterKind Kind = ERHIShaderParameterKind::Uniform;
+    ERHIShaderParameterValueType ValueType = ERHIShaderParameterValueType::Unknown;
+    ERHIShaderScalarType ScalarType = ERHIShaderScalarType::Unknown;
+    uint8_t ComponentCount = 1;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint16_t ArrayCount = 1;
+    uint32_t Offset = 0;
+    uint32_t Size = 0;
+    uint32_t BindingIndex = 0;
+    uint32_t BindingSlot = 0;
+    ERHIShaderParameterAccess Access = ERHIShaderParameterAccess::None;
+    uint8_t StageMask = 0;
+    bool bUsed = false;
+};
+
+inline uint8_t RHIShaderStageBit(ERHIShaderStage Stage)
+{
+    switch (Stage)
+    {
+    case ERHIShaderStage::Vertex: return 1u << 0;
+    case ERHIShaderStage::Fragment: return 1u << 1;
+    case ERHIShaderStage::Compute: return 1u << 2;
+    default: return 0;
+    }
+}
+
+// The active RHI backend selects a generic shader representation that its
+// compilation pipeline accepts. The shader-language module translates this
+// request into the corresponding Slang target; no backend types are exposed.
+struct FRHIShaderCompilerOptions
+{
+    ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    ERHIShaderMatrixLayout MatrixLayout = ERHIShaderMatrixLayout::ColumnMajor;
+    FString Profile = "glsl_450";
+
+    bool IsValid() const
+    {
+        return !Profile.IsEmpty();
+    }
+};
+
+struct FRHIShaderCompileDesc
+{
+    FString SourcePath;
+    FString WorkingDirectory;
+    FString EntryPoint;
+    ERHIShaderStage Stage = ERHIShaderStage::Vertex;
+    ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+    FRHIShaderStageInterface Interface;
+    TArray<FRHIShaderParameter> Parameters;
+};

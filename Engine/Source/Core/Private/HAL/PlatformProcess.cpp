@@ -1,0 +1,372 @@
+#include "HAL/PlatformProcess.h"
+
+#include <chrono>
+#include <thread>
+#include <filesystem>
+#include <system_error>
+#include <string>
+#include <vector>
+
+#if defined(__APPLE__)
+    #include <mach-o/dyld.h>
+#elif !defined(_WIN32)
+    #include <unistd.h>
+    #include <sys/types.h>
+    #include <sys/wait.h>
+    #include <cerrno>
+#endif
+
+#if defined(_WIN32)
+    #include <Windows.h>
+#else
+    #include <dlfcn.h>
+#endif
+
+namespace
+{
+#if defined(_WIN32)
+    std::string QuoteWindowsArgument(const char* Argument)
+    {
+        const std::string Value = Argument ? Argument : "";
+        if (!Value.empty() && Value.find_first_of(" \t\n\v\"") == std::string::npos)
+        {
+            return Value;
+        }
+
+        std::string Quoted = "\"";
+        size_t Backslashes = 0;
+        for (char Character : Value)
+        {
+            if (Character == '\\')
+            {
+                ++Backslashes;
+                continue;
+            }
+
+            if (Character == '"')
+            {
+                Quoted.append(Backslashes * 2 + 1, '\\');
+                Quoted += '"';
+                Backslashes = 0;
+                continue;
+            }
+
+            Quoted.append(Backslashes, '\\');
+            Backslashes = 0;
+            Quoted += Character;
+        }
+
+        Quoted.append(Backslashes * 2, '\\');
+        Quoted += '"';
+        return Quoted;
+    }
+#endif
+}
+
+void* FPlatformProcess::GetDllHandle(const FString& ModuleName)
+{
+    // Convert "Engine_Core" or "Engine::Core" -> "Engine-Core"
+    FString FormattedName = ModuleName;
+    // (Or pass "Engine_Core" from manifest and format "Telos-Engine-Core")
+    std::string Raw(FormattedName.CStr());
+    for (size_t pos = 0; (pos = Raw.find("::", pos)) != std::string::npos; )
+    {
+        Raw.replace(pos, 2, "-");
+    }
+    for (char& c : Raw)
+    {
+        if (c == '_') c = '-';
+    }
+
+#if defined(_WIN32)
+    FString FileName = FString("Telos-") + Raw.c_str() + ".dll";
+    return static_cast<void*>(LoadLibraryA(FileName.CStr()));
+#elif defined(__APPLE__)
+    FString FileName = FString("libTelos-") + Raw.c_str() + ".dylib";
+    return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
+#else
+    FString FileName = FString("libTelos-") + Raw.c_str() + ".so";
+    return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
+#endif
+}
+
+void FPlatformProcess::FreeDllHandle(void* DllHandle)
+{
+    if (!DllHandle)
+    {
+        return;
+    }
+
+#if defined(_WIN32)
+    FreeLibrary(static_cast<HMODULE>(DllHandle));
+#else
+    dlclose(DllHandle);
+#endif
+}
+
+void* FPlatformProcess::GetDllExport(void* DllHandle, const char* ProcName)
+{
+    if (!DllHandle || !ProcName)
+    {
+        return nullptr;
+    }
+
+#if defined(_WIN32)
+    return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(DllHandle), ProcName));
+#else
+    return dlsym(DllHandle, ProcName);
+#endif
+}
+
+void* FPlatformProcess::GetMainExecutableExport(const char* ProcName)
+{
+    if (!ProcName)
+    {
+        return nullptr;
+    }
+
+#if defined(_WIN32)
+    return reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA(nullptr), ProcName));
+#else
+    void* MainHandle = dlopen(nullptr, RTLD_LAZY);
+    if (!MainHandle)
+    {
+        return nullptr;
+    }
+    void* Symbol = dlsym(MainHandle, ProcName);
+    dlclose(MainHandle);
+    return Symbol;
+#endif
+}
+
+FString FPlatformProcess::GetExecutablePath()
+{
+#if defined(_WIN32)
+    std::vector<char> Buffer(1024);
+    for (;;)
+    {
+        const DWORD Length = GetModuleFileNameA(nullptr, Buffer.data(), static_cast<DWORD>(Buffer.size()));
+        if (Length == 0)
+        {
+            return {};
+        }
+        if (Length < Buffer.size() - 1)
+        {
+            return FString(Buffer.data(), Length);
+        }
+        Buffer.resize(Buffer.size() * 2);
+    }
+#elif defined(__APPLE__)
+    uint32_t Size = 0;
+    _NSGetExecutablePath(nullptr, &Size);
+    if (Size == 0)
+    {
+        return {};
+    }
+
+    std::vector<char> Buffer(Size);
+    if (_NSGetExecutablePath(Buffer.data(), &Size) != 0)
+    {
+        return {};
+    }
+
+    std::error_code Error;
+    const std::filesystem::path Absolute = std::filesystem::absolute(Buffer.data(), Error);
+    return Error ? FString(Buffer.data()) : FString(Absolute.string().c_str());
+#else
+    std::vector<char> Buffer(1024);
+    for (;;)
+    {
+        const ssize_t Length = readlink("/proc/self/exe", Buffer.data(), Buffer.size());
+        if (Length < 0)
+        {
+            return {};
+        }
+        if (static_cast<size_t>(Length) < Buffer.size())
+        {
+            return FString(Buffer.data(), static_cast<size_t>(Length));
+        }
+        Buffer.resize(Buffer.size() * 2);
+    }
+#endif
+}
+
+FString FPlatformProcess::GetWorkingDirectory()
+{
+    std::error_code Error;
+    const std::filesystem::path Directory = std::filesystem::current_path(Error);
+    return Error ? FString() : FString(Directory.string().c_str());
+}
+
+bool FPlatformProcess::ExecProcess(
+    const FString& Executable,
+    const TArray<FString>& Arguments,
+    const FString& WorkingDirectory,
+    int32_t& OutReturnCode)
+{
+    OutReturnCode = -1;
+    if (Executable.IsEmpty())
+    {
+        return false;
+    }
+
+#if defined(_WIN32)
+    std::string CommandLine = QuoteWindowsArgument(Executable.CStr());
+    for (const FString& Argument : Arguments)
+    {
+        CommandLine += ' ';
+        CommandLine += QuoteWindowsArgument(Argument.CStr());
+    }
+
+    std::vector<char> MutableCommandLine(CommandLine.begin(), CommandLine.end());
+    MutableCommandLine.push_back('\0');
+
+    STARTUPINFOA StartupInfo{};
+    StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION ProcessInfo{};
+
+    const BOOL bCreated = CreateProcessA(
+        Executable.CStr(),
+        MutableCommandLine.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        0,
+        nullptr,
+        WorkingDirectory.IsEmpty() ? nullptr : WorkingDirectory.CStr(),
+        &StartupInfo,
+        &ProcessInfo);
+    if (!bCreated)
+    {
+        return false;
+    }
+
+    const DWORD WaitResult = WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+    DWORD ExitCode = static_cast<DWORD>(-1);
+    const BOOL bReadExitCode = WaitResult == WAIT_OBJECT_0
+        && GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+
+    if (!bReadExitCode)
+    {
+        return false;
+    }
+
+    OutReturnCode = static_cast<int32_t>(ExitCode);
+    return true;
+#else
+    std::vector<char*> Argv;
+    Argv.reserve(static_cast<size_t>(Arguments.Num()) + 2);
+    Argv.push_back(const_cast<char*>(Executable.CStr()));
+    for (const FString& Argument : Arguments)
+    {
+        Argv.push_back(const_cast<char*>(Argument.CStr()));
+    }
+    Argv.push_back(nullptr);
+
+    const pid_t Child = fork();
+    if (Child < 0)
+    {
+        return false;
+    }
+
+    if (Child == 0)
+    {
+        if (!WorkingDirectory.IsEmpty() && chdir(WorkingDirectory.CStr()) != 0)
+        {
+            _exit(126);
+        }
+
+        if (Executable.Contains("/"))
+        {
+            execv(Executable.CStr(), Argv.data());
+        }
+        else
+        {
+            execvp(Executable.CStr(), Argv.data());
+        }
+        _exit(127);
+    }
+
+    int Status = 0;
+    pid_t WaitResult = 0;
+    do
+    {
+        WaitResult = waitpid(Child, &Status, 0);
+    } while (WaitResult < 0 && errno == EINTR);
+
+    if (WaitResult < 0)
+    {
+        return false;
+    }
+
+    if (WIFEXITED(Status))
+    {
+        OutReturnCode = WEXITSTATUS(Status);
+    }
+    else if (WIFSIGNALED(Status))
+    {
+        OutReturnCode = 128 + WTERMSIG(Status);
+    }
+    else
+    {
+        OutReturnCode = -1;
+    }
+    return true;
+#endif
+}
+
+void FPlatformProcess::SleepSeconds(double Seconds)
+{
+    if (Seconds <= 0.0)
+    {
+        return;
+    }
+
+#if defined(_WIN32)
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+    // A high-resolution waitable timer is precise to well under a millisecond without touching
+    // the system-wide timer resolution the way timeBeginPeriod() does. Plain Sleep() rounds up to
+    // the 15.6 ms tick, which turns a 60 FPS frame budget into 30 FPS.
+    static HANDLE Timer = CreateWaitableTimerExW(
+        nullptr,
+        nullptr,
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+        TIMER_ALL_ACCESS
+    );
+
+    if (Timer)
+    {
+        LARGE_INTEGER DueTime;
+        DueTime.QuadPart = -static_cast<LONGLONG>(Seconds * 10'000'000.0);   // 100 ns units
+        if (DueTime.QuadPart != 0
+            && SetWaitableTimer(Timer, &DueTime, 0, nullptr, nullptr, FALSE))
+        {
+            WaitForSingleObject(Timer, INFINITE);
+            return;
+        }
+    }
+#endif
+
+    // Fallback (and the whole POSIX path): sleep, then yield out the last millisecond in case the
+    // OS rounded the sleep up to its timer tick.
+    const auto Target = std::chrono::steady_clock::now() + std::chrono::duration<double>(Seconds);
+
+    constexpr double SpinThresholdSeconds = 0.001;
+    if (Seconds > SpinThresholdSeconds)
+    {
+        std::this_thread::sleep_for(std::chrono::duration<double>(Seconds - SpinThresholdSeconds));
+    }
+    while (std::chrono::steady_clock::now() < Target)
+    {
+        std::this_thread::yield();
+    }
+}

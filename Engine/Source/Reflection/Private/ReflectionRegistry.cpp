@@ -1,0 +1,1908 @@
+﻿#include "ReflectionRegistry.h"
+#include "Containers/Map.h"
+#include "Logging/Log.h"
+#include "Modules/ModuleInterface.h"
+#include <cstring>
+#include <utility>
+#include <thread>
+#include <mutex>
+#include <cstdlib>
+
+namespace
+{
+    // The registry deliberately exposes stable raw descriptor pointers. A mutex around
+    // individual lookups would not protect those pointers after the lock was released.
+    // Until callers use scoped read handles, serialize the entire registry contract onto
+    // the startup/game thread and fail immediately on an accidental worker-thread call.
+    void CheckReflectionRegistryThread(const char* Operation)
+    {
+        static std::mutex BindingMutex;
+        static std::thread::id OwnerThread;
+        const std::thread::id CurrentThread = std::this_thread::get_id();
+        {
+            std::lock_guard<std::mutex> Lock(BindingMutex);
+            if (OwnerThread == std::thread::id{})
+                OwnerThread = CurrentThread;
+        }
+        if (OwnerThread != CurrentThread)
+        {
+            TELOS_LOG(LogCore, Fatal,
+                "[ReflectionRegistry] Thread violation: '{}' must run on the registry owner thread.",
+                Operation);
+            std::abort();
+        }
+    }
+
+    // The built-in descriptors are instantiated in this module, so their operation pointers
+    // belong to this module's library and this module must release them before it is freed.
+    // The module name comes from the build definition rather than a literal so a renamed
+    // module folder does not silently leave orphaned metadata behind.
+    constexpr const char* BuiltinModuleName = TELOS_CURRENT_MODULE_NAME;
+
+    // ==========================================================================
+    // Process-wide storage
+    //
+    // Kept in this translation unit so the public header stays a pure
+    // declaration and the table never crosses the module boundary. TMap is an
+    // unordered_map underneath: it is node based, so a pointer to a value stays
+    // valid when other types are inserted or erased. That is what makes
+    // FPropertyInfo::Type and every FindType() result safe to hold until the type
+    // it points at is unregistered.
+    // ==========================================================================
+    struct FReflectionStorage
+    {
+        TMap<FString, FTypeInfo> Types;
+        // One default virtual package per module for the initial contribution model.
+        // This is a namespace mapping, not an ownership or lifetime relationship.
+        TMap<FString, FString> ModulePackages;
+        // Path lookup stores the internal key rather than a descriptor pointer, avoiding
+        // a second pointer-lifetime invariant.
+        TMap<FString, FString> TypesByPath;
+    };
+
+    FReflectionStorage& Storage()
+    {
+        static FReflectionStorage Instance;
+        return Instance;
+    }
+
+    // Example: package /Game/Game + C++ type Game::Characters::Player
+    // -> /Game/Game.Game.Characters.Player.
+    // Reserved path-segment characters in module names are percent-encoded so a module
+    // such as Telos.Bootstrap cannot collide with module Telos + namespace Bootstrap.
+    // Source-file location is deliberately not part of reflected type identity.
+    FString MakeReflectedTypePath(
+        const FString& PackagePath,
+        const FString& ModuleName,
+        const FString& TypeName)
+    {
+        FString Path;
+        if (!PackagePath.IsEmpty())
+        {
+            Path = PackagePath;
+        }
+        else
+        {
+            // Compatibility for modules that have not yet declared a package
+            // contribution. New engine modules should always provide PackagePath.
+            Path = FString("/Script/");
+            const char* ModuleCursor = ModuleName.CStr();
+            while (*ModuleCursor)
+            {
+                switch (*ModuleCursor)
+                {
+                case '%': Path.Append("%25"); break;
+                case '.': Path.Append("%2E"); break;
+                case '/': Path.Append("%2F"); break;
+                case '\\': Path.Append("%5C"); break;
+                default:
+                {
+                    const char Character[2] = { *ModuleCursor, '\0' };
+                    Path.Append(Character);
+                    break;
+                }
+                }
+                ++ModuleCursor;
+            }
+        }
+
+        Path.Append(".");
+        const char* Cursor = TypeName.CStr();
+        while (*Cursor)
+        {
+            if (Cursor[0] == ':' && Cursor[1] == ':')
+            {
+                Path.Append(".");
+                Cursor += 2;
+                continue;
+            }
+
+            const char Character[2] = { *Cursor, '\0' };
+            Path.Append(Character);
+            ++Cursor;
+        }
+        return Path;
+    }
+
+    bool IsSupportedEnumUnderlyingType(const char* TypeName)
+    {
+        if (!TypeName)
+            return false;
+#define IS_ENUM_UNDERLYING(T) (std::strcmp(TypeName, QualifiedTypeName<T>()) == 0)
+        return IS_ENUM_UNDERLYING(char) ||
+               IS_ENUM_UNDERLYING(signed char) ||
+               IS_ENUM_UNDERLYING(unsigned char) ||
+               IS_ENUM_UNDERLYING(wchar_t) ||
+               IS_ENUM_UNDERLYING(char8_t) ||
+               IS_ENUM_UNDERLYING(char16_t) ||
+               IS_ENUM_UNDERLYING(char32_t) ||
+               IS_ENUM_UNDERLYING(short) ||
+               IS_ENUM_UNDERLYING(unsigned short) ||
+               IS_ENUM_UNDERLYING(int) ||
+               IS_ENUM_UNDERLYING(unsigned int) ||
+               IS_ENUM_UNDERLYING(long) ||
+               IS_ENUM_UNDERLYING(unsigned long) ||
+               IS_ENUM_UNDERLYING(long long) ||
+               IS_ENUM_UNDERLYING(unsigned long long);
+#undef IS_ENUM_UNDERLYING
+    }
+
+    const char* DescribeKind(ETypeKind Kind)
+    {
+        switch (Kind)
+        {
+        case ETypeKind::Primitive:
+            return "Primitive";
+        case ETypeKind::Enum:
+            return "Enum";
+        case ETypeKind::Struct:
+            return "Struct";
+        case ETypeKind::Class:
+            return "Class";
+        }
+        return "Unknown";
+    }
+    
+    const char* DescribeReference(EPropertyReference Reference)
+    {
+        switch (Reference)
+        {
+        case EPropertyReference::None:
+            return "a value";
+        case EPropertyReference::EngineObject:
+            return "an engine reference";
+        }
+        return "unknown";
+    }
+
+    bool IsResolvedTypeConsistent(const char* TypeName, const FTypeInfo* Type)
+    {
+        if (!Type) return true;
+
+        // Do not dereference an arbitrary caller-supplied pointer. First establish that it
+        // is one of this registry's live descriptors, then compare its stable key/name.
+        for (const auto& Pair : Storage().Types)
+        {
+            if (&Pair.second == Type)
+            {
+                return !TypeName || std::strcmp(Pair.first.CStr(), TypeName) == 0;
+            }
+        }
+        return false;
+    }
+
+    // Every invariant a function descriptor must satisfy before it enters the table. The
+    // template-generated descriptors are consistent by construction, but RegisterType(FTypeInfo)
+    // is a public entry point and must not trust its caller. The checks mirror the flags the
+    // invoker and the inspector read; a descriptor that fails one is a defect, not data.
+    bool ValidateFunction(const FFunctionInfo& Function, const FString& TypeName)
+    {
+        const char* FunctionName = Function.Name.CStr();
+
+        if (Function.Name.IsEmpty())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': a function has no name.",
+                TypeName.CStr()
+            );
+            return false;
+        }
+
+        if (Function.bReturnsVoid)
+        {
+            if (Function.ReturnTypeName || Function.ReturnType ||
+                Function.bReturnsConst || Function.bReturnsReference ||
+                Function.bReturnsRValueReference || Function.bReturnsPointer)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' is marked void but "
+                    "describes a return type or return qualifiers.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+        }
+        else
+        {
+            if (Function.bReturnsPointer && Function.bReturnsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' returns both a pointer "
+                    "and a reference.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+
+            if (Function.bReturnsRValueReference && !Function.bReturnsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' has an rvalue-reference "
+                    "return flag without a reference flag.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+
+            // A pointer to void has no value type identity and no resolved type; every other
+            // non-void return must carry one or the other.
+            const bool bVoidPointee =
+                Function.bReturnsPointer && !Function.ReturnTypeName && !Function.ReturnType;
+            if (!Function.ReturnTypeName && !Function.ReturnType && !bVoidPointee)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' has a non-void return "
+                    "with no return type identity.",
+                    TypeName.CStr(),
+                    FunctionName
+                );
+                return false;
+            }
+        }
+
+        if (!IsResolvedTypeConsistent(Function.ReturnTypeName, Function.ReturnType))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' has a return type pointer that does not resolve to its declared type name.",
+                TypeName.CStr(), FunctionName);
+            return false;
+        }
+
+        if (Function.Invoke && Function.NonInvokableReason)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' has an invoker and also "
+                "reports why it is not invokable.",
+                TypeName.CStr(),
+                FunctionName
+            );
+            return false;
+        }
+
+        if (Function.Invoke && Function.bReturnsRValueReference)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': function '{}' has an invoker but returns "
+                "an rvalue reference.",
+                TypeName.CStr(),
+                FunctionName
+            );
+            return false;
+        }
+
+        for (int32_t ParameterIndex = 0; ParameterIndex < Function.Parameters.Num(); ++ParameterIndex)
+        {
+            const FParameterInfo& Parameter = Function.Parameters[ParameterIndex];
+
+            if (Parameter.bIsPointerConst && (!Parameter.bIsPointer || !Parameter.bIsReference))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' has top-level pointer constness without being a pointer reference.",
+                    TypeName.CStr(), ParameterIndex, FunctionName);
+                return false;
+            }
+
+            if (Parameter.bIsRValueReference && !Parameter.bIsReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' has an "
+                    "rvalue-reference flag without a reference flag.",
+                    TypeName.CStr(),
+                    ParameterIndex,
+                    FunctionName
+                );
+                return false;
+            }
+
+            if (!IsResolvedTypeConsistent(Parameter.TypeName, Parameter.Type))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' has a type pointer that does not resolve to its declared type name.",
+                    TypeName.CStr(), ParameterIndex, FunctionName);
+                return false;
+            }
+
+            // Same void-pointee exception as the return type: a void* parameter has no value
+            // type to name, while a pointer to an unregistered type still carries TypeName.
+            const bool bVoidPointee =
+                Parameter.bIsPointer && !Parameter.TypeName && !Parameter.Type;
+            if (!Parameter.TypeName && !Parameter.Type && !bVoidPointee)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': parameter {} of function '{}' carries "
+                    "no type identity.",
+                    TypeName.CStr(),
+                    ParameterIndex,
+                    FunctionName
+                );
+                return false;
+            }
+
+            if (Function.Invoke && Parameter.bIsRValueReference)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': function '{}' has an invoker but "
+                    "parameter {} is an rvalue reference.",
+                    TypeName.CStr(),
+                    FunctionName,
+                    ParameterIndex
+                );
+                return false;
+            }
+
+            if (!Parameter.Name.IsEmpty())
+            {
+                for (int32_t OtherIndex = 0; OtherIndex < ParameterIndex; ++OtherIndex)
+                {
+                    if (Function.Parameters[OtherIndex].Name == Parameter.Name)
+                    {
+                        TELOS_LOG(
+                            LogCore,
+                            Error,
+                            "[ReflectionRegistry] Refusing to register '{}': parameters {} and {} of function "
+                            "'{}' share the name '{}'.",
+                            TypeName.CStr(),
+                            OtherIndex,
+                            ParameterIndex,
+                            FunctionName,
+                            Parameter.Name.CStr()
+                        );
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    bool OptionalTextEquals(const char* A, const char* B)
+    {
+        if (!A || !*A) return !B || !*B;
+        return B && std::strcmp(A, B) == 0;
+    }
+
+    const char* OperationState(bool bPresent)
+    {
+        return bPresent ? "present" : "absent";
+    }
+
+    // Two registrations of one type must agree on which operations the type supports. The
+    // function pointers themselves differ between modules (each instantiates its own copy), so
+    // only presence is compared, exactly as with the invoker pointers on functions.
+    bool OperationsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
+    {
+        const bool bSameConstruct =
+            (Existing.Operations.Construct != nullptr) == (Incoming.Operations.Construct != nullptr);
+        const bool bSameDestruct =
+            (Existing.Operations.Destruct != nullptr) == (Incoming.Operations.Destruct != nullptr);
+        const bool bSameCopy =
+            (Existing.Operations.Copy != nullptr) == (Incoming.Operations.Copy != nullptr);
+        const bool bSameIdentical =
+            (Existing.Operations.Identical != nullptr) == (Incoming.Operations.Identical != nullptr);
+
+        if (bSameConstruct && bSameDestruct && bSameCopy && bSameIdentical)
+        {
+            return true;
+        }
+
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Operation capability mismatch for '{}': '{}' reports Construct={}, "
+            "Destruct={}, Copy={}, Identical={}; '{}' reports Construct={}, Destruct={}, Copy={}, Identical={}. "
+            "Rebuild every module against the same headers.",
+            Existing.Name.CStr(),
+            Existing.OwningModule.CStr(),
+            OperationState(Existing.Operations.Construct != nullptr),
+            OperationState(Existing.Operations.Destruct != nullptr),
+            OperationState(Existing.Operations.Copy != nullptr),
+            OperationState(Existing.Operations.Identical != nullptr),
+            Incoming.OwningModule.CStr(),
+            OperationState(Incoming.Operations.Construct != nullptr),
+            OperationState(Incoming.Operations.Destruct != nullptr),
+            OperationState(Incoming.Operations.Copy != nullptr),
+            OperationState(Incoming.Operations.Identical != nullptr)
+        );
+        return false;
+    }
+
+
+    // The identity a property uses to name its member type. A descriptor built from
+    // TMemberProperty always carries TypeName; a hand-built one may instead point Type
+    // at metadata directly. Both spell the same thing, so compare the resolved name
+    // when there is no interned identity.
+    const char* TypeIdentity(const FPropertyInfo& Property)
+    {
+        if (Property.TypeName)
+        {
+            return Property.TypeName;
+        }
+        return Property.Type ? Property.Type->Name.CStr() : "";
+    }
+
+    bool PropertyRefersTo(const FPropertyInfo& Property, const FTypeInfo& Type)
+    {
+        if (Property.Type == &Type || Property.Array.ElementType == &Type ||
+            Property.Map.KeyType == &Type || Property.Map.ValueType == &Type)
+            return true;
+        if (Property.TypeName && std::strcmp(Property.TypeName, Type.Name.CStr()) == 0)
+            return true;
+        if (Property.Array.ElementTypeName &&
+            std::strcmp(Property.Array.ElementTypeName, Type.Name.CStr()) == 0)
+            return true;
+        return (Property.Map.KeyTypeName && std::strcmp(Property.Map.KeyTypeName, Type.Name.CStr()) == 0) ||
+               (Property.Map.ValueTypeName && std::strcmp(Property.Map.ValueTypeName, Type.Name.CStr()) == 0);
+    }
+    
+     const char* ParameterIdentity(const FParameterInfo& Parameter)
+    {
+        if (Parameter.TypeName)
+        {
+            return Parameter.TypeName;
+        }
+        return Parameter.Type ? Parameter.Type->Name.CStr() : "";
+    }
+
+    const char* FunctionReturnIdentity(const FFunctionInfo& Function)
+    {
+        if (Function.ReturnTypeName)
+        {
+            return Function.ReturnTypeName;
+        }
+        return Function.ReturnType ? Function.ReturnType->Name.CStr() : "";
+    }
+
+    // What a registered type refers to, so unregistration can refuse before erasing a
+    // type another descriptor still points at. Properties and both halves of a function
+    // signature hold FTypeInfo* exactly the same way.
+    struct FTypeReference
+    {
+        const char* Kind = nullptr;
+        const char* Name = nullptr;
+        const char* Detail = nullptr;
+    };
+
+    bool FindTypeReference(const FTypeInfo& Referrer, const FTypeInfo& Candidate, FTypeReference& OutReference)
+    {
+        for (const FPropertyInfo& Property : Referrer.Properties)
+        {
+            if (PropertyRefersTo(Property, Candidate))
+            {
+                OutReference = { "property", Property.Name.CStr(), nullptr };
+                return true;
+            }
+        }
+
+        for (const FFunctionInfo& Function : Referrer.Functions)
+        {
+            if (Function.ReturnType == &Candidate ||
+                (Function.ReturnTypeName &&
+                 std::strcmp(Function.ReturnTypeName, Candidate.Name.CStr()) == 0))
+            {
+                OutReference = { "return type of function", Function.Name.CStr(), nullptr };
+                return true;
+            }
+
+            for (const FParameterInfo& Parameter : Function.Parameters)
+            {
+                if (Parameter.Type == &Candidate ||
+                    (Parameter.TypeName &&
+                     std::strcmp(Parameter.TypeName, Candidate.Name.CStr()) == 0))
+                {
+                    OutReference = {
+                        "parameter type of function",
+                        Function.Name.CStr(),
+                        Parameter.Name.IsEmpty() ? nullptr : Parameter.Name.CStr()
+                    };
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    bool MetadataAgree(const FMetadata& Existing, const FMetadata& Incoming)
+    {
+        if (Existing.Num() != Incoming.Num())
+            return false;
+        for (int32_t Index = 0; Index < Existing.Num(); ++Index)
+        {
+            const FMetadataEntry& Left = Existing.Entries[Index];
+            const FMetadataEntry& Right = Incoming.Entries[Index];
+            if (Left.Name != Right.Name || Left.Value != Right.Value)
+                return false;
+        }
+        return true;
+    }
+
+    // Function descriptors agree only when they describe the same signature. The invoke
+    // pointer is not compared: every module instantiates its own copy of the same template.
+    bool FunctionsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
+    {
+        const char* Name = Existing.Name.CStr();
+
+        if (Existing.Functions.Num() != Incoming.Functions.Num())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Function count mismatch for '{}': '{}' registered {}, '{}' registered {}. "
+                "Rebuild every module against the same headers.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.Functions.Num(),
+                Incoming.OwningModule.CStr(),
+                Incoming.Functions.Num()
+            );
+            return false;
+        }
+
+        for (int32_t Index = 0; Index < Existing.Functions.Num(); ++Index)
+        {
+            const FFunctionInfo& Registered = Existing.Functions[Index];
+            const FFunctionInfo& Candidate = Incoming.Functions[Index];
+
+            if (Registered.Name != Candidate.Name)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function mismatch for '{}' at index {}: '{}' registered '{}', '{}' registered '{}'. "
+                    "Function order is part of the descriptor. Rebuild every module against the same headers.",
+                    Name,
+                    Index,
+                    Existing.OwningModule.CStr(),
+                    Registered.Name.CStr(),
+                    Incoming.OwningModule.CStr(),
+                    Candidate.Name.CStr()
+                );
+                return false;
+            }
+
+            if (!MetadataAgree(Registered.Metadata, Candidate.Metadata))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has different reflected metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+
+            if (Registered.SourceOwnerName != Candidate.SourceOwnerName ||
+                Registered.SourceFunctionName != Candidate.SourceFunctionName ||
+                Registered.SourceSignature != Candidate.SourceSignature ||
+                !OptionalTextEquals(Registered.NonInvokableReason, Candidate.NonInvokableReason))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has different source/code-generation metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+
+            if (Registered.bIsConst != Candidate.bIsConst ||
+                Registered.bReturnsVoid != Candidate.bReturnsVoid ||
+                Registered.bReturnsConst != Candidate.bReturnsConst ||
+                Registered.bReturnsReference != Candidate.bReturnsReference ||
+                Registered.bReturnsRValueReference != Candidate.bReturnsRValueReference ||
+                Registered.bReturnsPointer != Candidate.bReturnsPointer)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' does not have the same qualifiers according to '{}' and '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Existing.OwningModule.CStr(),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            // Invokability is a capability derived from the signature. One module supporting a
+            // signature while another describes it but cannot call it is an ODR-level difference
+            // in what the reflected type promises, even though the descriptor text matches.
+            if (Registered.IsInvokable() != Candidate.IsInvokable())
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' is {} according to '{}' but {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Registered.IsInvokable() ? "invokable" : "not invokable",
+                    Existing.OwningModule.CStr(),
+                    Candidate.IsInvokable() ? "invokable" : "not invokable",
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            if (std::strcmp(FunctionReturnIdentity(Registered), FunctionReturnIdentity(Candidate)) != 0)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has return type '{}' according to '{}', but '{}' according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    FunctionReturnIdentity(Registered),
+                    Existing.OwningModule.CStr(),
+                    FunctionReturnIdentity(Candidate),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            if (Registered.Parameters.Num() != Candidate.Parameters.Num())
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Function '{}' of '{}' has {} parameter(s) according to '{}' and {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Registered.Parameters.Num(),
+                    Existing.OwningModule.CStr(),
+                    Candidate.Parameters.Num(),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            for (int32_t ParameterIndex = 0; ParameterIndex < Registered.Parameters.Num(); ++ParameterIndex)
+            {
+                const FParameterInfo& RegisteredParameter = Registered.Parameters[ParameterIndex];
+                const FParameterInfo& CandidateParameter = Candidate.Parameters[ParameterIndex];
+
+                if (RegisteredParameter.Name != CandidateParameter.Name ||
+                    RegisteredParameter.bIsConst != CandidateParameter.bIsConst ||
+                    RegisteredParameter.bIsReference != CandidateParameter.bIsReference ||
+                    RegisteredParameter.bIsRValueReference != CandidateParameter.bIsRValueReference ||
+                    RegisteredParameter.bIsPointer != CandidateParameter.bIsPointer ||
+                    RegisteredParameter.bIsPointerConst != CandidateParameter.bIsPointerConst ||
+                    std::strcmp(ParameterIdentity(RegisteredParameter), ParameterIdentity(CandidateParameter)) != 0)
+                {
+                    TELOS_LOG(
+                        LogCore,
+                        Error,
+                        "[ReflectionRegistry] Parameter {} of function '{}' of '{}' differs between '{}' and '{}'. "
+                        "Rebuild every module against the same headers.",
+                        ParameterIndex,
+                        Registered.Name.CStr(),
+                        Name,
+                        Existing.OwningModule.CStr(),
+                        Incoming.OwningModule.CStr()
+                    );
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+
+    // Two registrations of one name describe the same type only when they agree on
+    // everything a consumer can observe without running code. Function pointers are
+    // deliberately not compared: every module instantiates its own copy of the same
+    // template, so the addresses differ even when the code is identical. The first
+    // registration's pointers are kept.
+    bool DescriptorsAgree(const FTypeInfo& Existing, const FTypeInfo& Incoming)
+    {
+        const char* Name = Existing.Name.CStr();
+
+        if (Existing.SourceTypeName != Incoming.SourceTypeName)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Source type token mismatch for '{}': '{}' recorded '{}', '{}' recorded '{}'. Rebuild every module against the same headers.",
+                Name, Existing.OwningModule.CStr(), Existing.SourceTypeName.CStr(),
+                Incoming.OwningModule.CStr(), Incoming.SourceTypeName.CStr());
+            return false;
+        }
+
+        if (Existing.OwningModule == Incoming.OwningModule &&
+            Existing.PackagePath != Incoming.PackagePath)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Package identity mismatch for '{}': '{}' registered package '{}', '{}' registered package '{}'. Rebuild every module against the same package contribution.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.PackagePath.CStr(),
+                Incoming.OwningModule.CStr(),
+                Incoming.PackagePath.CStr());
+            return false;
+        }
+
+        if (!MetadataAgree(Existing.Metadata, Incoming.Metadata))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Type '{}' has different reflected metadata according to '{}' and '{}'. Rebuild every module against the same headers.",
+                Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+            return false;
+        }
+
+        if (Existing.Kind != Incoming.Kind)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Kind mismatch for '{}': '{}' registered it as {}, '{}' as {}. "
+                "Rebuild every module against the same headers.",
+                Name,
+                Existing.OwningModule.CStr(),
+                DescribeKind(Existing.Kind),
+                Incoming.OwningModule.CStr(),
+                DescribeKind(Incoming.Kind)
+            );
+            return false;
+        }
+
+        const bool bSameUnderlyingName =
+            (!Existing.EnumUnderlyingTypeName && !Incoming.EnumUnderlyingTypeName) ||
+            (Existing.EnumUnderlyingTypeName && Incoming.EnumUnderlyingTypeName &&
+             std::strcmp(Existing.EnumUnderlyingTypeName, Incoming.EnumUnderlyingTypeName) == 0);
+        if (!bSameUnderlyingName ||
+            Existing.EnumUnderlyingSize != Incoming.EnumUnderlyingSize ||
+            Existing.bEnumUnderlyingSigned != Incoming.bEnumUnderlyingSigned)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Enum underlying-type metadata mismatch for '{}': '{}' registered '{}' ({} bytes, {}), '{}' registered '{}' ({} bytes, {}). Rebuild every module against the same headers.",
+                Name, Existing.OwningModule.CStr(),
+                Existing.EnumUnderlyingTypeName ? Existing.EnumUnderlyingTypeName : "<none>",
+                Existing.EnumUnderlyingSize, Existing.bEnumUnderlyingSigned ? "signed" : "unsigned",
+                Incoming.OwningModule.CStr(),
+                Incoming.EnumUnderlyingTypeName ? Incoming.EnumUnderlyingTypeName : "<none>",
+                Incoming.EnumUnderlyingSize, Incoming.bEnumUnderlyingSigned ? "signed" : "unsigned");
+            return false;
+        }
+
+        if (Existing.Size != Incoming.Size || Existing.Alignment != Incoming.Alignment)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Layout mismatch for '{}': '{}' registered sizeof={} align={}, "
+                "'{}' compiled sizeof={} align={}. Rebuild every module against the same headers.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.Size,
+                Existing.Alignment,
+                Incoming.OwningModule.CStr(),
+                Incoming.Size,
+                Incoming.Alignment
+            );
+            return false;
+        }
+
+        if (!OperationsAgree(Existing, Incoming))
+        {
+            return false;
+        }
+        if (Existing.EnumValues.Num() != Incoming.EnumValues.Num())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Enumerator count mismatch for '{}': '{}' registered {}, '{}' registered {}.",
+                Name, Existing.OwningModule.CStr(), Existing.EnumValues.Num(),
+                Incoming.OwningModule.CStr(), Incoming.EnumValues.Num());
+            return false;
+        }
+        for (int32_t Index = 0; Index < Existing.EnumValues.Num(); ++Index)
+        {
+            const FEnumValueInfo& A = Existing.EnumValues[Index];
+            const FEnumValueInfo& B = Incoming.EnumValues[Index];
+            if (A.Name != B.Name || A.ValueBits != B.ValueBits ||
+                A.bIsSigned != B.bIsSigned || !MetadataAgree(A.Metadata, B.Metadata))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Enumerator mismatch for '{}' at index {} between '{}' and '{}'.",
+                    Name, Index, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+        }
+
+
+        if (Existing.Properties.Num() != Incoming.Properties.Num())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Property count mismatch for '{}': '{}' registered {}, '{}' registered {}. "
+                "Rebuild every module against the same headers.",
+                Name,
+                Existing.OwningModule.CStr(),
+                Existing.Properties.Num(),
+                Incoming.OwningModule.CStr(),
+                Incoming.Properties.Num()
+            );
+            return false;
+        }
+
+        for (int32_t Index = 0; Index < Existing.Properties.Num(); ++Index)
+        {
+            const FPropertyInfo& Registered = Existing.Properties[Index];
+            const FPropertyInfo& Candidate = Incoming.Properties[Index];
+
+            if (Registered.Name != Candidate.Name)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Property mismatch for '{}' at index {}: '{}' registered '{}', '{}' registered '{}'. "
+                    "Property order is part of the descriptor. Rebuild every module against the same headers.",
+                    Name,
+                    Index,
+                    Existing.OwningModule.CStr(),
+                    Registered.Name.CStr(),
+                    Incoming.OwningModule.CStr(),
+                    Candidate.Name.CStr()
+                );
+                return false;
+            }
+
+            if (!MetadataAgree(Registered.Metadata, Candidate.Metadata))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' has different reflected metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+
+            if (Registered.SourceOwnerName != Candidate.SourceOwnerName ||
+                Registered.SourceMemberName != Candidate.SourceMemberName)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' has different source/code-generation metadata between '{}' and '{}'. Rebuild every module against the same headers.",
+                    Registered.Name.CStr(), Name, Existing.OwningModule.CStr(), Incoming.OwningModule.CStr());
+                return false;
+            }
+
+            const bool bSameArrayElement =
+                (!Registered.Array.ElementTypeName && !Candidate.Array.ElementTypeName) ||
+                (Registered.Array.ElementTypeName && Candidate.Array.ElementTypeName &&
+                 std::strcmp(Registered.Array.ElementTypeName, Candidate.Array.ElementTypeName) == 0);
+            const bool bSameArrayShape =
+                (Registered.Array.IsArray() == Candidate.Array.IsArray()) &&
+                bSameArrayElement &&
+                ((Registered.Array.Num != nullptr) == (Candidate.Array.Num != nullptr)) &&
+                ((Registered.Array.GetConst != nullptr) == (Candidate.Array.GetConst != nullptr)) &&
+                ((Registered.Array.GetMutable != nullptr) == (Candidate.Array.GetMutable != nullptr)) &&
+                ((Registered.Array.Clear != nullptr) == (Candidate.Array.Clear != nullptr)) &&
+                ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr)) &&
+                Registered.Array.bElementsAreReferences == Candidate.Array.bElementsAreReferences &&
+                ((Registered.Array.ResolveReference != nullptr) == (Candidate.Array.ResolveReference != nullptr)) &&
+                 ((Registered.Array.AssignReference != nullptr) == (Candidate.Array.AssignReference != nullptr));
+            const bool bSameMapTypes =
+                OptionalTextEquals(Registered.Map.KeyTypeName, Candidate.Map.KeyTypeName) &&
+                OptionalTextEquals(Registered.Map.ValueTypeName, Candidate.Map.ValueTypeName);
+            const bool bSameMapShape =
+                (Registered.Map.IsMap() == Candidate.Map.IsMap()) && bSameMapTypes &&
+                ((Registered.Map.Num != nullptr) == (Candidate.Map.Num != nullptr)) &&
+                ((Registered.Map.ForEach != nullptr) == (Candidate.Map.ForEach != nullptr)) &&
+                ((Registered.Map.Clear != nullptr) == (Candidate.Map.Clear != nullptr)) &&
+                ((Registered.Map.Contains != nullptr) == (Candidate.Map.Contains != nullptr)) &&
+                ((Registered.Map.FindOrAdd != nullptr) == (Candidate.Map.FindOrAdd != nullptr)) &&
+                ((Registered.Map.CreateKey != nullptr) == (Candidate.Map.CreateKey != nullptr)) &&
+                ((Registered.Map.DestroyKey != nullptr) == (Candidate.Map.DestroyKey != nullptr)) &&
+                Registered.Map.bKeysAreReferences == Candidate.Map.bKeysAreReferences &&
+                ((Registered.Map.ResolveKeyReference != nullptr) == (Candidate.Map.ResolveKeyReference != nullptr)) &&
+                Registered.Map.bValuesAreReferences == Candidate.Map.bValuesAreReferences &&
+                ((Registered.Map.ResolveValueReference != nullptr) == (Candidate.Map.ResolveValueReference != nullptr)) &&
+                 ((Registered.Map.AssignValueReference != nullptr) == (Candidate.Map.AssignValueReference != nullptr));
+            if (!bSameArrayShape || !bSameMapShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' has type '{}' according to '{}', but '{}' according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    TypeIdentity(Registered),
+                    Existing.OwningModule.CStr(),
+                    TypeIdentity(Candidate),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+
+            if (Registered.IsReadOnly() != Candidate.IsReadOnly())
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' is {} according to '{}' and {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    Registered.IsReadOnly() ? "read-only" : "mutable",
+                    Existing.OwningModule.CStr(),
+                    Candidate.IsReadOnly() ? "read-only" : "mutable",
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+            // Reference-ness changes what visitation follows and what a consumer may treat
+            // as a live object, so two modules that disagree about it describe the property
+            // differently even though the member pointer is the same.
+            if (Registered.Reference != Candidate.Reference ||
+                ((Registered.AssignReference != nullptr) != (Candidate.AssignReference != nullptr)))
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Property '{}' of '{}' is {} according to '{}' and {} according to '{}'. "
+                    "Rebuild every module against the same headers.",
+                    Registered.Name.CStr(),
+                    Name,
+                    DescribeReference(Registered.Reference),
+                    Existing.OwningModule.CStr(),
+                    DescribeReference(Candidate.Reference),
+                    Incoming.OwningModule.CStr()
+                );
+                return false;
+            }
+        }
+
+        return FunctionsAgree(Existing, Incoming);
+    }
+    
+    // ==========================================================================
+    // Module unregistration plan
+    //
+    // A module leaves as a unit. Every type it owns is a candidate; a candidate has to stay
+    // when a type that is *not* leaving refers to it, because that referrer would keep a
+    // pointer into metadata this call is about to erase. Dropping a candidate can pin the
+    // types it refers to, so the set is shrunk to a fixpoint before anything is removed.
+    //
+    // References between the module's own types never block: they are removed in the same
+    // call, so no referrer outlives its referent.
+    //
+    // Returns true when the plan covers every type the module owns. Logs one line per type
+    // that has to stay; it never mutates the registry.
+    // ==========================================================================
+    bool PlanModuleUnregistration(const FString& ModuleName, TArray<FString>& OutRemovable)
+    {
+        OutRemovable.Empty();
+
+        for (const auto& Pair : Storage().Types)
+        {
+            if (Pair.second.OwningModule == ModuleName)
+            {
+                OutRemovable.Add(Pair.first);
+            }
+        }
+
+        const int32_t OwnedCount = OutRemovable.Num();
+
+        bool bShrunk = true;
+        while (bShrunk)
+        {
+            bShrunk = false;
+
+            for (int32_t Index = OutRemovable.Num() - 1; Index >= 0; --Index)
+            {
+                // Copy: RemoveAt() below invalidates the reference.
+                const FString CandidateName = OutRemovable[Index];
+                const FTypeInfo* Candidate = Storage().Types.Find(CandidateName);
+                if (!Candidate)
+                {
+                    // Already gone. Neither removed nor blocked by this call.
+                    OutRemovable.RemoveAt(Index);
+                    bShrunk = true;
+                    continue;
+                }
+
+                const FTypeInfo* Blocker = nullptr;
+                FTypeReference BlockingReference;
+
+                for (const auto& Pair : Storage().Types)
+                {
+                    if (OutRemovable.Contains(Pair.first))
+                    {
+                        continue;
+                    }
+
+                    const FTypeInfo& Referrer = Pair.second;
+                    if (FindTypeReference(Referrer, *Candidate, BlockingReference))
+                    {
+                        Blocker = &Referrer;
+                        break;
+                    }
+                }
+
+                if (Blocker)
+                {
+                    TELOS_LOG(
+                        LogCore,
+                        Warning,
+                        "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: {} '{}'{} of '{}' (module '{}') refers to it. "
+                        "Unregister the referring type first.",
+                        CandidateName.CStr(),
+                        ModuleName.CStr(),
+                        BlockingReference.Kind,
+                        BlockingReference.Name,
+                        BlockingReference.Detail ? " (parameter)" : "",
+                        Blocker->Name.CStr(),
+                        Blocker->OwningModule.CStr()
+                    );
+                    OutRemovable.RemoveAt(Index);
+                    bShrunk = true;
+                }
+            }
+        }
+
+        return OutRemovable.Num() == OwnedCount;
+    }
+
+    // ==========================================================================
+    // Built-in value types
+    //
+    // Values whose layout and semantics the compiler already knows: no reflected
+    // members, but a real size, and whatever copy/compare operations C++ provides.
+    // Registering them once here means every module's property list resolves a
+    // 'float' or an 'FString' member instead of each module registering the same
+    // primitives again.
+    //
+    // Aliases are absent on purpose: int32_t is int on this platform and
+    // QualifiedTypeName<int32_t>() already returns "int", so listing both would
+    // only produce a duplicate registration of the same name.
+    //
+    // FString is a value type with no object-runtime semantics. It is described as
+    // a Struct with no properties: the registry knows its size, can construct,
+    // copy, destroy and compare it, but does not pretend to model its internals.
+    // ==========================================================================
+    void EnsureBuiltinTypes(FReflectionRegistry& Registry)
+    {
+        // Set before registering. RegisterType(FTypeInfo) calls back into this function,
+        // and a second pass over the same list would recurse without making progress.
+        static bool bRegistered = false;
+        if (bRegistered)
+        {
+            return;
+        }
+        bRegistered = true;
+
+        Registry.RegisterType<bool>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<char>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<signed char>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<unsigned char>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<wchar_t>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<char8_t>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<char16_t>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<char32_t>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<short>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<unsigned short>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<int>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<unsigned int>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<long>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<unsigned long>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<long long>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<unsigned long long>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<float>(BuiltinModuleName, ETypeKind::Primitive);
+        Registry.RegisterType<double>(BuiltinModuleName, ETypeKind::Primitive);
+
+        Registry.RegisterType<FString>(BuiltinModuleName, ETypeKind::Struct);
+    }
+}
+
+FReflectionRegistry& FReflectionRegistry::Get()
+{
+    static FReflectionRegistry Instance;
+
+    // Installed on first access rather than during static initialization: module code may
+    // register a type before main() runs, and the registry has to be complete by then.
+    // The owning module also installs the built-ins explicitly when it starts (RObject.cpp),
+    // so in the normal boot order they are registered at a known, early point.
+    EnsureBuiltinTypes(Instance);
+    return Instance;
+}
+
+bool FReflectionRegistry::RegisterModulePackage(
+    const FString& ModuleName,
+    const FString& PackagePath)
+{
+    CheckReflectionRegistryThread("RegisterModulePackage");
+    if (ModuleName.IsEmpty() || PackagePath.IsEmpty() ||
+        PackagePath.CStr()[0] != '/' ||
+        PackagePath.CStr()[PackagePath.Len() - 1] == '/' ||
+        PackagePath.CStr()[PackagePath.Len() - 1] == '.')
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing invalid package contribution '{}' -> '{}'. Package paths must be absolute virtual paths without a trailing separator.",
+            ModuleName.CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    if (FString* Existing = Storage().ModulePackages.Find(ModuleName))
+    {
+        if (*Existing == PackagePath)
+        {
+            return true;
+        }
+
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Module '{}' already contributes package '{}'; it cannot also contribute '{}' as its default package.",
+            ModuleName.CStr(), Existing->CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    for (const auto& Pair : Storage().ModulePackages)
+    {
+        if (Pair.second == PackagePath)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Package path '{}' is already contributed by module '{}'; package paths must be unique in the initial one-package-per-module model.",
+                PackagePath.CStr(), Pair.first.CStr());
+            return false;
+        }
+    }
+
+    Storage().ModulePackages.Add(ModuleName, PackagePath);
+    return true;
+}
+
+bool FReflectionRegistry::UnregisterModulePackages(const FString& ModuleName)
+{
+    CheckReflectionRegistryThread("UnregisterModulePackages");
+    Storage().ModulePackages.Remove(ModuleName);
+    return true;
+}
+
+FString FReflectionRegistry::GetModulePackagePath(const FString& ModuleName) const
+{
+    CheckReflectionRegistryThread("GetModulePackagePath");
+    const FString* PackagePath = Storage().ModulePackages.Find(ModuleName);
+    return PackagePath ? *PackagePath : FString();
+}
+
+ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
+{
+    CheckReflectionRegistryThread("RegisterType");
+    EnsureBuiltinTypes(*this);
+
+    if (Info.Name.IsEmpty())
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Refusing to register a type with no name (module '{}').",
+            Info.OwningModule.CStr()
+        );
+        return ETypeRegistrationResult::Failed;
+    }
+
+    if (Info.OwningModule.IsEmpty())
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Refusing to register '{}': it has no owning module, so nothing could ever unregister it.",
+            Info.Name.CStr()
+        );
+        return ETypeRegistrationResult::Failed;
+    }
+
+    if (Info.CanonicalModuleName.IsEmpty())
+    {
+        // The low-level descriptor API cannot infer the caller's build target.
+        // Template registration helpers set this explicitly from that module's
+        // compile definitions; hand-built descriptors default to their owner ID.
+        Info.CanonicalModuleName = Info.OwningModule;
+    }
+
+    if (Info.PackagePath.IsEmpty())
+    {
+        Info.PackagePath = GetModulePackagePath(Info.OwningModule);
+    }
+
+    const FString ExpectedPath = MakeReflectedTypePath(Info.PackagePath, Info.CanonicalModuleName, Info.Name);
+    if (!Info.Path.IsEmpty() && Info.Path != ExpectedPath)
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Refusing to register '{}': supplied reflected path '{}' does not match canonical path '{}'.",
+            Info.Name.CStr(),
+            Info.Path.CStr(),
+            ExpectedPath.CStr()
+        );
+        return ETypeRegistrationResult::Failed;
+    }
+    Info.Path = ExpectedPath;
+
+    if (Info.Kind == ETypeKind::Enum)
+    {
+        if (!Info.EnumUnderlyingTypeName ||
+            !IsSupportedEnumUnderlyingType(Info.EnumUnderlyingTypeName) ||
+            Info.EnumUnderlyingSize == 0 ||
+            Info.EnumUnderlyingSize != Info.Size)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register enum '{}': its underlying type metadata is missing or inconsistent.",
+                Info.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+        const FTypeInfo* UnderlyingType = Storage().Types.Find(FString(Info.EnumUnderlyingTypeName));
+        if (!UnderlyingType || UnderlyingType->Kind != ETypeKind::Primitive ||
+            UnderlyingType->Size != Info.EnumUnderlyingSize)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register enum '{}': underlying type '{}' is not a registered primitive of the expected size.",
+                Info.Name.CStr(), Info.EnumUnderlyingTypeName);
+            return ETypeRegistrationResult::Failed;
+        }
+    }
+    else if (Info.EnumUnderlyingTypeName || Info.EnumUnderlyingSize != 0 || Info.bEnumUnderlyingSigned)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing to register non-enum '{}': enum underlying-type metadata was supplied.",
+            Info.Name.CStr());
+        return ETypeRegistrationResult::Failed;
+    }
+
+    if (Info.Kind == ETypeKind::Enum)
+    {
+        for (int32_t Index = 0; Index < Info.EnumValues.Num(); ++Index)
+        {
+            const FEnumValueInfo& Value = Info.EnumValues[Index];
+            if (Value.Name.IsEmpty() || Value.bIsSigned != Info.bEnumUnderlyingSigned)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing enum '{}': enumerator at index {} has an empty name or incompatible signedness.",
+                    Info.Name.CStr(), Index);
+                return ETypeRegistrationResult::Failed;
+            }
+            for (int32_t Previous = 0; Previous < Index; ++Previous)
+            {
+                if (Info.EnumValues[Previous].Name == Value.Name)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[ReflectionRegistry] Refusing enum '{}': enumerator name '{}' is duplicated.",
+                        Info.Name.CStr(), Value.Name.CStr());
+                    return ETypeRegistrationResult::Failed;
+                }
+            }
+        }
+    }
+    else if (Info.EnumValues.Num() != 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Refusing non-enum '{}': enumerator metadata was supplied.",
+            Info.Name.CStr());
+        return ETypeRegistrationResult::Failed;
+    }
+
+    if (Info.Size == 0 || Info.Alignment == 0)
+    {
+        // sizeof is never zero for a complete object type. A descriptor that says
+        // otherwise was not built by a type-aware registration.
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ReflectionRegistry] Refusing to register '{}': it describes no storage (sizeof={}, alignof={}).",
+            Info.Name.CStr(),
+            Info.Size,
+            Info.Alignment
+        );
+        return ETypeRegistrationResult::Failed;
+    }
+
+    // Every property descriptor must be usable by a consumer before it enters the table:
+    // a name-less property, a missing const accessor, or a member type that neither carries
+    // an interned identity nor a resolved type would otherwise only fail later, at the first
+    // consumer that reaches it. That is a defect in the descriptor, not in the data.
+    for (int32_t Index = 0; Index < Info.Properties.Num(); ++Index)
+    {
+        const FPropertyInfo& Property = Info.Properties[Index];
+
+        if (Property.Name.IsEmpty())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property at index {} has no name.",
+                Info.Name.CStr(),
+                Index
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (!Property.GetConst)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has no const accessor.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (!IsResolvedTypeConsistent(Property.TypeName, Property.Type) ||
+            !IsResolvedTypeConsistent(Property.Array.ElementTypeName, Property.Array.ElementType) ||
+            !IsResolvedTypeConsistent(Property.Map.KeyTypeName, Property.Map.KeyType) ||
+            !IsResolvedTypeConsistent(Property.Map.ValueTypeName, Property.Map.ValueType))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has a type pointer that does not resolve to its declared type name.",
+                Info.Name.CStr(), Property.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Array.IsArray())
+        {
+            if (!Property.Array.Num || !Property.Array.GetConst || !Property.Array.GetMutable ||
+                !Property.Array.Clear || !Property.Array.ElementTypeName || !*Property.Array.ElementTypeName ||
+                Property.Type || Property.Reference != EPropertyReference::None || Property.ResolveReference ||
+                (Property.Array.bElementsAreReferences != (Property.Array.ResolveReference != nullptr)) ||
+                 (Property.Array.bElementsAreReferences &&
+                  !Property.Array.AssignReference))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': array property '{}' has incomplete or conflicting metadata.",
+                    Info.Name.CStr(), Property.Name.CStr());
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+        else if (Property.Array.ElementType || Property.Array.Num || Property.Array.GetConst ||
+                 Property.Array.GetMutable || Property.Array.Clear || Property.Array.AddDefault ||
+                 Property.Array.bElementsAreReferences || Property.Array.ResolveReference)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has array operations without an element type.",
+                Info.Name.CStr(), Property.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Map.IsMap())
+        {
+            if (!Property.Map.KeyTypeName || !*Property.Map.KeyTypeName ||
+                !Property.Map.ValueTypeName || !*Property.Map.ValueTypeName ||
+                !Property.Map.Num || !Property.Map.ForEach || !Property.Map.Clear ||
+                !Property.Map.Contains || !Property.Map.FindOrAdd ||
+                !Property.Map.CreateKey || !Property.Map.DestroyKey ||
+                Property.Array.IsArray() || Property.Type ||
+                Property.Reference != EPropertyReference::None || Property.ResolveReference ||
+                (Property.Map.bKeysAreReferences != (Property.Map.ResolveKeyReference != nullptr)) ||
+                (Property.Map.bValuesAreReferences != (Property.Map.ResolveValueReference != nullptr)) ||
+                 (Property.Map.bValuesAreReferences &&
+                  !Property.Map.AssignValueReference))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionRegistry] Refusing to register '{}': map property '{}' has incomplete or conflicting metadata.",
+                    Info.Name.CStr(), Property.Name.CStr());
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+        else if (Property.Map.KeyType || Property.Map.ValueType || Property.Map.Num ||
+                 Property.Map.ForEach || Property.Map.Clear || Property.Map.Contains ||
+                 Property.Map.FindOrAdd || Property.Map.CreateKey || Property.Map.DestroyKey ||
+                 Property.Map.bKeysAreReferences || Property.Map.ResolveKeyReference ||
+                 Property.Map.bValuesAreReferences || Property.Map.ResolveValueReference)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has map operations without key/value type identities.",
+                Info.Name.CStr(), Property.Name.CStr());
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Reference == EPropertyReference::None && !Property.Type && !Property.TypeName)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' carries no type identity.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+        // The reference flag and its accessor are one fact stored twice. A consumer trusts
+        // the flag, so a mismatch would either hide a live reference from visitation or make
+        // it call a null accessor. Accept neither half.
+        if (Property.Reference != EPropertyReference::None &&
+            !Property.ResolveReference)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' is marked as an engine reference but has no accessor.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Reference != EPropertyReference::None &&
+            Property.AssignReference && Property.IsReadOnly())
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': read-only reference property '{}' exposes an assignment callback.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+
+        if (Property.Reference == EPropertyReference::None &&
+            (Property.ResolveReference || Property.AssignReference))
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': property '{}' has a reference accessor but is not marked as a reference.",
+                Info.Name.CStr(),
+                Property.Name.CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+    }
+
+    // Property names are unique within one type. The lookup is by name, so a duplicate
+    // would silently shadow the member it is allowed to shadow nobody.
+    for (int32_t Index = 0; Index < Info.Properties.Num(); ++Index)
+    {
+        const FPropertyInfo& Property = Info.Properties[Index];
+        for (int32_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
+        {
+            const FPropertyInfo& Other = Info.Properties[OtherIndex];
+            if (Other.Name == Property.Name)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': properties '{}' and '{}' have the same name.",
+                    Info.Name.CStr(),
+                    Other.Name.CStr(),
+                    Property.Name.CStr()
+                );
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+    }
+    
+    // Every function descriptor is validated on its own first: names, return shape, parameter
+    // shapes and the invoker/reason pair. Then the lookup key is checked for duplicates.
+    // Invoke may be null: the metadata describes the signature even when the invocation layer
+    // does not support it yet.
+    for (int32_t Index = 0; Index < Info.Functions.Num(); ++Index)
+    {
+        const FFunctionInfo& Function = Info.Functions[Index];
+
+        if (!ValidateFunction(Function, Info.Name))
+        {
+            return ETypeRegistrationResult::Failed;
+        }
+
+        for (int32_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
+        {
+            const FFunctionInfo& Other = Info.Functions[OtherIndex];
+            if (Other.Name == Function.Name)
+            {
+                TELOS_LOG(
+                    LogCore,
+                    Error,
+                    "[ReflectionRegistry] Refusing to register '{}': functions '{}' and '{}' have the same name. "
+                    "Overloaded functions need distinct reflected names.",
+                    Info.Name.CStr(),
+                    Other.Name.CStr(),
+                    Function.Name.CStr()
+                );
+                return ETypeRegistrationResult::Failed;
+            }
+        }
+    }
+
+    if (const FTypeInfo* Existing = Storage().Types.Find(Info.Name))
+    {
+        if (!DescriptorsAgree(*Existing, Info))
+        {
+            return ETypeRegistrationResult::Failed;
+        }
+
+        // A header-defined type is compiled into every module that includes it, so a
+        // second descriptor is expected. The first registrant owns the metadata; its
+        // module boots first because including the header requires depending on it.
+        TELOS_LOG(
+            LogCore,
+            Verbose,
+            "[ReflectionRegistry] '{}' already registered by '{}'; ignoring the duplicate from '{}'.",
+            Info.Name.CStr(),
+            Existing->OwningModule.CStr(),
+            Info.OwningModule.CStr()
+        );
+        return ETypeRegistrationResult::AlreadyRegistered;
+    }
+
+    // A path must identify exactly one registered C++ type.
+    if (const FString* ExistingName = Storage().TypesByPath.Find(Info.Path))
+    {
+        if (*ExistingName != Info.Name)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ReflectionRegistry] Refusing to register '{}': reflected path '{}' is already claimed by '{}'.",
+                Info.Name.CStr(),
+                Info.Path.CStr(),
+                ExistingName->CStr()
+            );
+            return ETypeRegistrationResult::Failed;
+        }
+    }
+
+    // Keep the name for the log line: the descriptor is moved into the table below.
+    const FString RegisteredName = Info.Name;
+
+    FTypeInfo& Registered = Storage().Types.FindOrAdd(Info.Name);
+    Registered = std::move(Info);
+    Storage().TypesByPath.Add(Registered.Path, Registered.Name);
+
+    // Member types may have been registered after the type that names them, so resolve
+    // every property that is still waiting, not just the new type's. Registration is a
+    // module-load-time operation; the quadratic scan is not on a hot path.
+    ResolveTypeReferences();
+
+    TELOS_LOG(
+        LogCore,
+        Verbose,
+        "[ReflectionRegistry] Registered type '{}' (module '{}').",
+        RegisteredName.CStr(),
+        Registered.OwningModule.CStr()
+    );
+    return ETypeRegistrationResult::Registered;
+}
+
+const FTypeInfo* FReflectionRegistry::FindType(const FString& Name) const
+{
+    CheckReflectionRegistryThread("FindType");
+    return Storage().Types.Find(Name);
+}
+
+const FTypeInfo* FReflectionRegistry::FindType(const char* Name) const
+{
+    CheckReflectionRegistryThread("FindType");
+    if (!Name || !*Name)
+    {
+        return nullptr;
+    }
+    return FindType(FString(Name));
+}
+
+const FTypeInfo* FReflectionRegistry::FindTypeByPath(const FString& Path) const
+{
+    CheckReflectionRegistryThread("FindTypeByPath");
+    const FString* Name = Storage().TypesByPath.Find(Path);
+    return Name ? Storage().Types.Find(*Name) : nullptr;
+}
+
+const FTypeInfo* FReflectionRegistry::FindTypeByPath(const char* Path) const
+{
+    CheckReflectionRegistryThread("FindTypeByPath");
+    if (!Path || !*Path)
+    {
+        return nullptr;
+    }
+    return FindTypeByPath(FString(Path));
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeHandle(const FString& Name) const
+{
+    CheckReflectionRegistryThread("FindTypeHandle");
+    const FTypeInfo* Type = FindType(Name);
+    if (!Type)
+        return {};
+
+    FModuleLease Lease(Type->OwningModule);
+    if (!Lease.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Could not pin module '{}' while acquiring metadata for '{}'.",
+            Type->OwningModule.CStr(), Type->Name.CStr());
+        return {};
+    }
+    return FTypeInfoHandle(Type, std::move(Lease));
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeHandle(const char* Name) const
+{
+    CheckReflectionRegistryThread("FindTypeHandle");
+    return Name && *Name ? FindTypeHandle(FString(Name)) : FTypeInfoHandle{};
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeByPathHandle(const FString& Path) const
+{
+    CheckReflectionRegistryThread("FindTypeByPathHandle");
+    const FTypeInfo* Type = FindTypeByPath(Path);
+    if (!Type)
+        return {};
+
+    FModuleLease Lease(Type->OwningModule);
+    if (!Lease.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Could not pin module '{}' while acquiring metadata for '{}'.",
+            Type->OwningModule.CStr(), Type->Name.CStr());
+        return {};
+    }
+    return FTypeInfoHandle(Type, std::move(Lease));
+}
+
+FTypeInfoHandle FReflectionRegistry::FindTypeByPathHandle(const char* Path) const
+{
+    CheckReflectionRegistryThread("FindTypeByPathHandle");
+    return Path && *Path ? FindTypeByPathHandle(FString(Path)) : FTypeInfoHandle{};
+}
+
+bool FReflectionRegistry::UnregisterType(const FString& Name, const FString& ModuleName)
+{
+    CheckReflectionRegistryThread("UnregisterType");
+    if (Name.IsEmpty())
+    {
+        return true;
+    }
+
+    FTypeInfo* Existing = Storage().Types.Find(Name);
+    if (!Existing)
+    {
+        // Already removed. A finalization pass that is retried must report success.
+        return true;
+    }
+
+    // Another module's copy of the same header-defined descriptor is a no-op: removing
+    // metadata the owner still relies on would delete it out from under that module.
+    if (Existing->OwningModule != ModuleName)
+    {
+        return true;
+    }
+
+    // A live property or function signature holds FTypeInfo* for its value type. Removing
+    // this type now would leave that pointer dangling while the referring type is still
+    // findable. Refuse and let the caller retry after the referring type is gone.
+    // Same-module referrers are included: module unregistration retries until a pass makes
+    // no progress.
+    for (const auto& Pair : Storage().Types)
+    {
+        const FTypeInfo& Other = Pair.second;
+        if (&Other == Existing)
+        {
+            continue;
+        }
+
+        FTypeReference Reference;
+        if (FindTypeReference(Other, *Existing, Reference))
+        {
+            TELOS_LOG(
+               LogCore,
+               Warning,
+               "[ReflectionRegistry] Delaying unregistration of type '{}': {} '{}' of '{}' (module '{}') still refers to it.",
+               Name.CStr(),
+               Reference.Kind,
+               Reference.Name,
+               Other.Name.CStr(),
+               Other.OwningModule.CStr()
+           );
+            return false;
+        }
+    }
+
+    Storage().TypesByPath.Remove(Existing->Path);
+    Storage().Types.Remove(Name);
+    TELOS_LOG(
+        LogCore,
+        Verbose,
+        "[ReflectionRegistry] Unregistered type '{}' (module '{}').",
+        Name.CStr(),
+        ModuleName.CStr()
+    );
+    return true;
+}
+
+bool FReflectionRegistry::UnregisterType(const char* Name, const FString& ModuleName)
+{
+    CheckReflectionRegistryThread("UnregisterType");
+    if (!Name || !*Name)
+    {
+        return true;
+    }
+    return UnregisterType(FString(Name), ModuleName);
+}
+
+bool FReflectionRegistry::UnregisterModuleTypes(const FString& ModuleName)
+{
+    CheckReflectionRegistryThread("UnregisterModuleTypes");
+    TArray<FString> Removable;
+    if (!PlanModuleUnregistration(ModuleName, Removable))
+    {
+        // Atomic by design: a module that cannot leave completely keeps every type it owns.
+        // Removing the types that happen to be unblocked would leave the module half gone
+        // while its library stays loaded, and a retry would then remove referrers whose
+        // referents are already absent.
+        return false;
+    }
+
+    for (const FString& Name : Removable)
+    {
+        if (const FTypeInfo* Type = Storage().Types.Find(Name))
+        {
+            Storage().TypesByPath.Remove(Type->Path);
+        }
+        Storage().Types.Remove(Name);
+        TELOS_LOG(
+            LogCore,
+            Verbose,
+            "[ReflectionRegistry] Unregistered type '{}' (module '{}').",
+            Name.CStr(),
+            ModuleName.CStr()
+        );
+    }
+
+    UnregisterModulePackages(ModuleName);
+    return true;
+}
+
+bool FReflectionRegistry::CanUnregisterModuleTypes(const FString& ModuleName) const
+{
+    CheckReflectionRegistryThread("CanUnregisterModuleTypes");
+    TArray<FString> Removable;
+    return PlanModuleUnregistration(ModuleName, Removable);
+}
+
+
+void FReflectionRegistry::ResolveTypeReferences()
+{
+    CheckReflectionRegistryThread("ResolveTypeReferences");
+    for (auto& Pair : Storage().Types)
+    {
+        FTypeInfo& Type = Pair.second;
+        for (FPropertyInfo& Property : Type.Properties)
+        {
+            if (Property.Array.IsArray())
+            {
+                if (!Property.Array.bElementsAreReferences && !Property.Array.ElementType && Property.Array.ElementTypeName)
+                    Property.Array.ElementType = Storage().Types.Find(FString(Property.Array.ElementTypeName));
+                continue;
+            }
+            if (Property.Map.IsMap())
+            {
+                if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType && Property.Map.KeyTypeName)
+                    Property.Map.KeyType = Storage().Types.Find(FString(Property.Map.KeyTypeName));
+                if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType && Property.Map.ValueTypeName)
+                    Property.Map.ValueType = Storage().Types.Find(FString(Property.Map.ValueTypeName));
+                continue;
+            }
+
+            if (Property.Type || !Property.TypeName)
+                continue;
+
+            Property.Type = Storage().Types.Find(FString(Property.TypeName));
+        }
+        for (FFunctionInfo& Function : Type.Functions)
+        {
+            if (!Function.ReturnType && Function.ReturnTypeName)
+            {
+                Function.ReturnType = Storage().Types.Find(FString(Function.ReturnTypeName));
+            }
+
+            for (FParameterInfo& Parameter : Function.Parameters)
+            {
+                if (!Parameter.Type && Parameter.TypeName)
+                {
+                    Parameter.Type = Storage().Types.Find(FString(Parameter.TypeName));
+                }
+            }
+        }
+    }
+}
+
+int32_t FReflectionRegistry::CountUnresolvedProperties() const
+{
+    CheckReflectionRegistryThread("CountUnresolvedProperties");
+    int32_t Count = 0;
+    for (const auto& Pair : Storage().Types)
+    {
+        for (const FPropertyInfo& Property : Pair.second.Properties)
+        {
+            // An engine reference never resolves a member type: its referent is a runtime
+            // value, not a declared type. It is not unresolved, it is untyped by design.
+            if (Property.Array.IsArray())
+            {
+                if (!Property.Array.bElementsAreReferences && !Property.Array.ElementType) ++Count;
+            }
+            else if (Property.Map.IsMap())
+            {
+                if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType) ++Count;
+                if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType) ++Count;
+            }
+            else if (!Property.Type && Property.Reference == EPropertyReference::None)
+            {
+                ++Count;
+            }
+        }
+    }
+    return Count;
+}
+
+int32_t FReflectionRegistry::CountUnresolvedFunctionTypes() const
+{
+    CheckReflectionRegistryThread("CountUnresolvedFunctionTypes");
+    int32_t Count = 0;
+    for (const auto& Pair : Storage().Types)
+    {
+        for (const FFunctionInfo& Function : Pair.second.Functions)
+        {
+            // A void return has no type identity to resolve; a void pointee has none either.
+            if (!Function.ReturnType && Function.ReturnTypeName)
+            {
+                ++Count;
+            }
+
+            for (const FParameterInfo& Parameter : Function.Parameters)
+            {
+                if (!Parameter.Type && Parameter.TypeName)
+                {
+                    ++Count;
+                }
+            }
+        }
+    }
+    return Count;
+}
+
+
+int32_t FReflectionRegistry::GetRegisteredTypeCount() const
+{
+    CheckReflectionRegistryThread("GetRegisteredTypeCount");
+    return Storage().Types.Num();
+}
