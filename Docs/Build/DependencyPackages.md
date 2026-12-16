@@ -52,7 +52,7 @@ include("${CMAKE_SOURCE_DIR}/Templates/DependencyPackageProducer.cmake")
 
 telos_install_dependency_package(example
     VERSION 1.2.3
-    DESTINATION packages/example
+    COMPONENT ExamplePackage
     NAMESPACE Example::
     TARGETS example_core example_support
     INCLUDE_DIRECTORIES
@@ -65,7 +65,7 @@ telos_install_dependency_package(example
 )
 ```
 
-The helper installs the listed real (non-alias, non-imported) library targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. `DESTINATION` selects a relative subdirectory of the install prefix for this package, allowing multiple package recipes to share one configure/install without mixing their staged files; it defaults to the install prefix root. `RUNTIME_TARGETS` separately stages real executable targets under `bin` without exporting them as link dependencies. `RUNTIME_FILES` stages explicitly named companion files (for example, a dynamically loaded tool runtime library) under `bin`; paths are resolved relative to the calling source directory and must exist at configure time. Optional `ALIASES` entries use `Imported::Name=real_target` syntax; the package config recreates those aliases and the manifest target list must include them. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
+The helper installs the listed real (non-alias, non-imported) library targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. `COMPONENT` assigns every file and target install rule for this package to one dedicated CMake install component. Give each package a distinct component, then install that component into its own clean prefix (for example, `cmake --install build --component ExamplePackage --prefix /absolute/path/to/staged-prefix`). This preserves the upstream targets' normal relative `include` and `lib` install interfaces while keeping package contents isolated. `RUNTIME_TARGETS` separately stages real executable targets under `bin` without exporting them as link dependencies. `RUNTIME_FILES` stages explicitly named companion files (for example, a dynamically loaded tool runtime library) under `bin`; paths are resolved relative to the calling source directory and must exist at configure time. Optional `ALIASES` entries use `Imported::Name=real_target` syntax; the package config recreates those aliases and the manifest target list must include them. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
 
 Runtime executable targets must be non-imported executable targets and cannot also appear in `TARGETS`. Runtime companion files are copied as files, not interpreted as targets or discovered automatically. This keeps package contents explicit and lets platform-specific packaging code select only files that exist for its target platform.
 
