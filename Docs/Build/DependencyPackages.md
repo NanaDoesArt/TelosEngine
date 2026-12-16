@@ -59,10 +59,14 @@ telos_install_dependency_package(example
         "${example_SOURCE_DIR}/support/include"
     ALIASES
         Example::Example=example_core
+    RUNTIME_TARGETS example_codegen
+    RUNTIME_FILES "${example_SOURCE_DIR}/tools/runtime-support.dll"
 )
 ```
 
-The helper installs the listed real (non-alias, non-imported) targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. Optional `ALIASES` entries use `Imported::Name=real_target` syntax; the package config recreates those aliases and the manifest target list must include them. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
+The helper installs the listed real (non-alias, non-imported) library targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. `RUNTIME_TARGETS` separately stages real executable targets under `bin` without exporting them as link dependencies. `RUNTIME_FILES` stages explicitly named companion files (for example, a dynamically loaded tool runtime library) under `bin`; paths are resolved relative to the calling source directory and must exist at configure time. Optional `ALIASES` entries use `Imported::Name=real_target` syntax; the package config recreates those aliases and the manifest target list must include them. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
+
+Runtime executable targets must be non-imported executable targets and cannot also appear in `TARGETS`. Runtime companion files are copied as files, not interpreted as targets or discovered automatically. This keeps package contents explicit and lets platform-specific packaging code select only files that exist for its target platform.
 
 The helper intentionally requires explicit public include directories. It does not copy arbitrary source trees, infer public headers, or package private build outputs. Header-only interface targets are supported; list them in `TARGETS` and declare their public include roots. After installation, run `PackageDependency.cmake` against the install prefix to add the manifest and create the archive.
 
