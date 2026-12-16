@@ -30,6 +30,7 @@ on:
     branches:
       - master
       - Render-RHI
+      - cross-platform-support
     paths:
       - "Engine/**"
       - "Game/**"
@@ -90,6 +91,7 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
