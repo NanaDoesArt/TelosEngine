@@ -28,6 +28,11 @@ RPlayer::RPlayer()
 {
 }
 
+RPlayer::~RPlayer()
+{
+    DeinitializeSubsystems();
+}
+
 void RPlayer::InitializeSubsystems()
 {
     Subsystems.Initialize();
@@ -46,6 +51,11 @@ void RPlayer::TickSubsystems(float DeltaSeconds)
 RGameInstance::RGameInstance()
     : Subsystems(this)
 {
+}
+
+RGameInstance::~RGameInstance()
+{
+    DeinitializeSubsystems();
 }
 
 void RGameInstance::InitializeSubsystems()
