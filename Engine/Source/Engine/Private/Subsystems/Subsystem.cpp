@@ -92,7 +92,13 @@ bool RGameInstance::DestroyPlayer(RPlayer* Player)
     if (!Player)
         return false;
 
-    const int32_t Index = Players.IndexOf(Player);
+    int32_t Index = -1;
+    for (int32_t Candidate = 0; Candidate < Players.Num(); ++Candidate)
+        if (Players[Candidate] == Player)
+        {
+            Index = Candidate;
+            break;
+        }
     if (Index < 0)
         return false;
 
