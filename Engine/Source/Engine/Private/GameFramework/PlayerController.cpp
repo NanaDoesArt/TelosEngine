@@ -1,12 +1,32 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerUnit.h"
+#include "Subsystems/Subsystem.h"
 #include "Application/Application.h"
 #include "Application/Window.h"
 
 
 
+WPlayerController::~WPlayerController()
+{
+    UnPossess();
+    SetPlayer(nullptr);
+}
+
+void WPlayerController::SetPlayer(RPlayer* InPlayer)
+{
+    if (Player == InPlayer)
+        return;
+
+    if (Player && Player->GetPlayerController() == this)
+        Player->SetPlayerController(nullptr);
+
+    Player = InPlayer;
+}
+
 void WPlayerController::Possess(WPlayerUnit* InUnit)
 {
+    if (InUnit && InUnit->GetWorld() != GetWorld())
+        return;
     if (ControlledUnit == InUnit) return;
     UnPossess();
     ControlledUnit = InUnit;
