@@ -6,16 +6,32 @@
 #include "Renderer/Scene.h"
 
 RWorld::RWorld()
-    : Scene(MakeUnique<FScene>())
+    : Scene(MakeUnique<FScene>()), Subsystems(this)
 {
 }
 
-RWorld::~RWorld() = default;
+RWorld::~RWorld()
+{
+    DeinitializeSubsystems();
+}
+
+void RWorld::InitializeSubsystems()
+{
+    Subsystems.Initialize();
+}
+
+void RWorld::DeinitializeSubsystems()
+{
+    Subsystems.Deinitialize();
+}
 
 void RWorld::BeginPlay()
 {
     if (bHasBegunPlay)
         return;
+
+    if (!Subsystems.IsInitialized())
+        InitializeSubsystems();
 
     bHasBegunPlay = true;
     TArray<uint64_t> BegunObjects;
@@ -57,6 +73,8 @@ void RWorld::Tick(float DeltaSeconds)
 {
     if (!bHasBegunPlay)
         return;
+
+    Subsystems.Tick(DeltaSeconds);
 
     TArray<uint64_t> ObjectIDs;
     for (RObject* Child : GetChildren())
