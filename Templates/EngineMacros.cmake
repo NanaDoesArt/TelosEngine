@@ -1,6 +1,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackages.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackageProducer.cmake")
 
 # Resolve a build tool from either its developer-built target or its
 # checked-in platform distribution.

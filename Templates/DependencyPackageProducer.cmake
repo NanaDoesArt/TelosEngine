@@ -18,10 +18,10 @@ function(telos_install_dependency_package NAME)
         message(FATAL_ERROR "[Telos Package] '${NAME}' requires VERSION and TARGETS.")
     endif()
 
+    string(MAKE_C_IDENTIFIER "${NAME}" _export_id)
     if(PKG_EXPORT_SET)
         set(_export_set "${PKG_EXPORT_SET}")
     else()
-        string(MAKE_C_IDENTIFIER "${NAME}" _export_id)
         set(_export_set "TelosDependency_${_export_id}")
     endif()
 
@@ -87,8 +87,8 @@ function(telos_install_dependency_package NAME)
     )
 
     set(_config_file "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}Dependency.cmake")
-    file(WRITE "${_config_file}"
-        "include(\\"${CMAKE_CURRENT_LIST_DIR}/TelosDependencyTargets.cmake\\")\\n")
+    file(WRITE "${_config_file}" [=[include("${CMAKE_CURRENT_LIST_DIR}/TelosDependencyTargets.cmake")
+]=])
     install(FILES "${_config_file}"
         DESTINATION .
         RENAME TelosDependency.cmake
