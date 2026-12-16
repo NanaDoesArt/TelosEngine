@@ -43,6 +43,47 @@ Source archive hashes are required as well as package hashes. The resolver verif
 
 The resolver and archiver define the consumption and archive contracts; they do not yet build or publish upstream dependencies. Engine dependencies are declared through the resolver with their existing pinned source identities and source-provider setup. Package URLs and hashes are intentionally absent until each dependency has a real package built, published, and validated on every supported platform. Consequently, ordinary builds selecting the PACKAGE provider fail explicitly rather than silently falling back to source or accepting placeholder package locations.
 
+## Engine dependency package recipes
+
+Engine-specific package declarations live in `Engine/DependencyPackages.cmake`.
+Enable them explicitly with `-DTELOS_BUILD_DEPENDENCY_PACKAGES=ON`; this adds
+the package's install component without changing normal source builds or
+ordinary dependency consumption.
+
+The first recipe packages the pinned mimalloc 2.1.7 static target:
+
+```sh
+cmake -S . -B build -DTELOS_DEPENDENCY_PROVIDER=SOURCE -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+cmake --build build --target mimalloc-static --config Release
+cmake --install build --component MimallocPackage --prefix /absolute/path/to/mimalloc-stage --config Release
+```
+
+Then archive the staged prefix using the actual values reported by the
+configured toolchain:
+
+```sh
+cmake \\
+  -DNAME=mimalloc \\
+  -DVERSION=2.1.7 \\
+  -DPLATFORM=Linux \\
+  -DARCHITECTURE=x86_64 \\
+  -DCONFIGURATION=Release \\
+  -DCOMPILER_ABI=Clang-<compiler-version> \\
+  -DTARGETS=mimalloc-static \\
+  -DPACKAGE_ROOT=/absolute/path/to/mimalloc-stage \\
+  -DOUTPUT=/absolute/path/to/output/mimalloc-linux-x86_64.zip \\
+  -P Templates/PackageDependency.cmake
+```
+
+Replace the example platform, architecture, and compiler ABI with the exact
+consumer toolchain values. Do not publish the generated archive or add its
+URL/hash to the dependency declaration until the archive has been consumed
+successfully by a clean PACKAGE-provider configure and build on that platform.
+
+CI configures this recipe independently of the default build, builds
+`mimalloc-static`, and verifies that the public header and static library
+are staged on both Windows and Linux.
+
 ## Exporting source-built targets
 
 Include `Templates/DependencyPackageProducer.cmake` after the dependency targets have been created, then declare the complete target closure and public header directories:
