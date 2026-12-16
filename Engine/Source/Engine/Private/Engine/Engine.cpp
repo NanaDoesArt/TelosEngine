@@ -189,17 +189,14 @@ void REngine::Start()
 
 void REngine::Shutdown()
 {
-    // Subsystems are deinitialized while their engine services and owner objects are alive.
-    for (int32_t Index = WorldContexts.Num() - 1; Index >= 0; --Index)
-        if (WorldContexts[Index].World)
-            WorldContexts[Index].World->DeinitializeSubsystems();
+    // Destroy worlds first. Their unload events run while world and game-instance
+    // subsystems are still initialized and their owners remain valid.
+    while (!WorldContexts.IsEmpty())
+        DestroyWorld(WorldContexts[WorldContexts.Num() - 1].World);
 
     if (GameInstance)
         GameInstance->DeinitializeSubsystems();
     Subsystems.Deinitialize();
-
-    while (!WorldContexts.IsEmpty())
-        DestroyWorld(WorldContexts[WorldContexts.Num() - 1].World);
 
     if (GameInstance)
     {
