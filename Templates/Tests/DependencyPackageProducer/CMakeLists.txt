@@ -43,7 +43,7 @@ elseif(PACKAGE_MODE STREQUAL "CONSUME")
     endif()
 
     get_target_property(_include_dirs fixture_library INTERFACE_INCLUDE_DIRECTORIES)
-    set(_expected_include_dir "${PACKAGE_PREFIX}/include")
+    file(TO_CMAKE_PATH "${PACKAGE_PREFIX}/include" _expected_include_dir)
     string(FIND "${_include_dirs}" "${_expected_include_dir}" _include_dir_position)
     if(_include_dir_position EQUAL -1 OR
        NOT EXISTS "${_expected_include_dir}/fixture/api.hpp")
