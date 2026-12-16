@@ -44,6 +44,7 @@ telos_resolve_dependency(mimalloc
         MI_BUILD_TESTS=OFF
         MI_BUILD_OBJECT=OFF
         MI_OVERRIDE=OFF
+        MI_INSTALL_TOPLEVEL=ON
     TARGETS mimalloc-static
 )
 
