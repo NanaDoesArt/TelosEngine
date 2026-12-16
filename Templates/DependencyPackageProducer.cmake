@@ -104,7 +104,7 @@ function(telos_install_dependency_package NAME)
         list(APPEND _runtime_files "${_runtime_file}")
         install(FILES "${_runtime_file}"
             DESTINATION bin
-            COMPONENT Runtime
+            COMPONENT "${_package_component}"
         )
     endforeach()
 
@@ -130,9 +130,9 @@ function(telos_install_dependency_package NAME)
     list(REMOVE_DUPLICATES _exported_targets)
     install(TARGETS ${_exported_targets}
         EXPORT "${_export_set}"
-        RUNTIME DESTINATION "${_package_destination}/bin" COMPONENT Runtime
-        LIBRARY DESTINATION lib COMPONENT Runtime
-        ARCHIVE DESTINATION lib COMPONENT Development
+        RUNTIME DESTINATION bin COMPONENT "${_package_component}"
+        LIBRARY DESTINATION lib COMPONENT "${_package_component}"
+        ARCHIVE DESTINATION lib COMPONENT "${_package_component}"
         INCLUDES DESTINATION include
     )
 
@@ -144,7 +144,7 @@ function(telos_install_dependency_package NAME)
         FILE TelosDependencyTargets.cmake
         NAMESPACE "${_namespace}"
         DESTINATION .
-        COMPONENT Development
+        COMPONENT "${_package_component}"
     )
 
     set(_config_content [=[include("${CMAKE_CURRENT_LIST_DIR}/TelosDependencyTargets.cmake")
@@ -182,7 +182,7 @@ function(telos_install_dependency_package NAME)
     set(_config_file "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}Dependency.cmake")
     file(WRITE "${_config_file}" "${_config_content}")
     install(FILES "${_config_file}"
-        DESTINATION "${_package_destination}"
+        DESTINATION .
         RENAME TelosDependency.cmake
         COMPONENT Development
     )
