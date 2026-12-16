@@ -71,10 +71,10 @@ void RWorld::BeginPlay()
 
 void RWorld::Tick(float DeltaSeconds)
 {
+    Subsystems.Tick(DeltaSeconds);
+
     if (!bHasBegunPlay)
         return;
-
-    Subsystems.Tick(DeltaSeconds);
 
     TArray<uint64_t> ObjectIDs;
     for (RObject* Child : GetChildren())
