@@ -113,7 +113,7 @@ function(telos_install_dependency_package NAME)
             set(_real_export_name "${_real_target}")
         endif()
         string(APPEND _config_content
-            "if(NOT TARGET ${_alias})\\n  add_library(${_alias} ALIAS ${_namespace}${_real_export_name})\\nendif()\\n")
+            "if(NOT TARGET ${_alias})\n  add_library(${_alias} ALIAS ${_namespace}${_real_export_name})\nendif()\n")
         list(APPEND _package_targets "${_alias}")
     endforeach()
 
