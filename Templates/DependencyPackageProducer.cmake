@@ -7,7 +7,7 @@ include(CMakeParseArguments)
 # from explicitly declared include directories; the helper never guesses API.
 function(telos_install_dependency_package NAME)
     set(_options)
-    set(_one_value VERSION NAMESPACE EXPORT_SET)
+    set(_one_value VERSION NAMESPACE EXPORT_SET DESTINATION)
     set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES RUNTIME_TARGETS RUNTIME_FILES)
     cmake_parse_arguments(PKG "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
 
@@ -23,6 +23,15 @@ function(telos_install_dependency_package NAME)
         set(_export_set "${PKG_EXPORT_SET}")
     else()
         set(_export_set "TelosDependency_${_export_id}")
+    endif()
+
+    if(PKG_DESTINATION)
+        cmake_path(NORMAL_PATH PKG_DESTINATION OUTPUT_VARIABLE _package_destination)
+        if(IS_ABSOLUTE "${_package_destination}" OR _package_destination MATCHES "^\\.\\.(/|$)")
+            message(FATAL_ERROR "[Telos Package] DESTINATION must be a relative path inside the install prefix.")
+        endif()
+    else()
+        set(_package_destination ".")
     endif()
 
     set(_exported_targets "")
@@ -74,7 +83,7 @@ function(telos_install_dependency_package NAME)
     if(_runtime_targets)
         list(REMOVE_DUPLICATES _runtime_targets)
         install(TARGETS ${_runtime_targets}
-            RUNTIME DESTINATION bin
+            RUNTIME DESTINATION "${_package_destination}/bin"
             COMPONENT Runtime
         )
     endif()
@@ -93,7 +102,7 @@ function(telos_install_dependency_package NAME)
         endif()
         list(APPEND _runtime_files "${_runtime_file}")
         install(FILES "${_runtime_file}"
-            DESTINATION bin
+            DESTINATION "${_package_destination}/bin"
             COMPONENT Runtime
         )
     endforeach()
@@ -112,7 +121,7 @@ function(telos_install_dependency_package NAME)
         endif()
         list(APPEND _installed_include_dirs "${_include_dir}")
         install(DIRECTORY "${_include_dir}/"
-            DESTINATION include
+            DESTINATION "${_package_destination}/include"
             COMPONENT Development
         )
     endforeach()
@@ -120,10 +129,10 @@ function(telos_install_dependency_package NAME)
     list(REMOVE_DUPLICATES _exported_targets)
     install(TARGETS ${_exported_targets}
         EXPORT "${_export_set}"
-        RUNTIME DESTINATION bin COMPONENT Runtime
-        LIBRARY DESTINATION lib COMPONENT Runtime
-        ARCHIVE DESTINATION lib COMPONENT Development
-        INCLUDES DESTINATION include
+        RUNTIME DESTINATION "${_package_destination}/bin" COMPONENT Runtime
+        LIBRARY DESTINATION "${_package_destination}/lib" COMPONENT Runtime
+        ARCHIVE DESTINATION "${_package_destination}/lib" COMPONENT Development
+        INCLUDES DESTINATION "${_package_destination}/include"
     )
 
     set(_namespace "${PKG_NAMESPACE}")
@@ -133,7 +142,7 @@ function(telos_install_dependency_package NAME)
     install(EXPORT "${_export_set}"
         FILE TelosDependencyTargets.cmake
         NAMESPACE "${_namespace}"
-        DESTINATION .
+        DESTINATION "${_package_destination}"
         COMPONENT Development
     )
 
