@@ -181,7 +181,7 @@ function(telos_install_dependency_package NAME)
     set(_config_file "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}Dependency.cmake")
     file(WRITE "${_config_file}" "${_config_content}")
     install(FILES "${_config_file}"
-        DESTINATION .
+        DESTINATION "${_package_destination}"
         RENAME TelosDependency.cmake
         COMPONENT Development
     )
