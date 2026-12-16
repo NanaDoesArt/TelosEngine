@@ -8,7 +8,7 @@ include(CMakeParseArguments)
 function(telos_install_dependency_package NAME)
     set(_options)
     set(_one_value VERSION NAMESPACE EXPORT_SET)
-    set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES)
+    set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES RUNTIME_TARGETS RUNTIME_FILES)
     cmake_parse_arguments(PKG "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
 
     if(PKG_UNPARSED_ARGUMENTS)
@@ -44,6 +44,58 @@ function(telos_install_dependency_package NAME)
         endif()
 
         list(APPEND _exported_targets "${_target}")
+    endforeach()
+
+
+    # Runtime tools are staged separately from the exported library closure.
+    # Consumers may invoke these executables without linking them as targets.
+    set(_runtime_targets "")
+    foreach(_target IN LISTS PKG_RUNTIME_TARGETS)
+        if(NOT TARGET "${_target}")
+            message(FATAL_ERROR "[Telos Package] '${NAME}' cannot stage missing runtime target '${_target}'.")
+        endif()
+        get_target_property(_aliased "${_target}" ALIASED_TARGET)
+        if(_aliased)
+            message(FATAL_ERROR "[Telos Package] Runtime target '${_target}' is an alias. Stage real target '${_aliased}' instead.")
+        endif()
+        get_target_property(_imported "${_target}" IMPORTED)
+        if(_imported)
+            message(FATAL_ERROR "[Telos Package] Runtime target '${_target}' is imported and cannot be staged from this build.")
+        endif()
+        get_target_property(_target_type "${_target}" TYPE)
+        if(NOT _target_type STREQUAL "EXECUTABLE")
+            message(FATAL_ERROR "[Telos Package] Runtime target '${_target}' must be an executable; got '${_target_type}'.")
+        endif()
+        if(_target IN_LIST _exported_targets)
+            message(FATAL_ERROR "[Telos Package] Runtime target '${_target}' cannot also be listed in TARGETS.")
+        endif()
+        list(APPEND _runtime_targets "${_target}")
+    endforeach()
+    if(_runtime_targets)
+        list(REMOVE_DUPLICATES _runtime_targets)
+        install(TARGETS ${_runtime_targets}
+            RUNTIME DESTINATION bin
+            COMPONENT Runtime
+        )
+    endif()
+
+    set(_runtime_files "")
+    foreach(_runtime_file IN LISTS PKG_RUNTIME_FILES)
+        if(NOT IS_ABSOLUTE "${_runtime_file}")
+            get_filename_component(_runtime_file "${_runtime_file}" ABSOLUTE
+                BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
+        if(NOT EXISTS "${_runtime_file}" OR IS_DIRECTORY "${_runtime_file}")
+            message(FATAL_ERROR "[Telos Package] Runtime file for '${NAME}' does not exist or is not a file: ${_runtime_file}")
+        endif()
+        if(_runtime_file IN_LIST _runtime_files)
+            continue()
+        endif()
+        list(APPEND _runtime_files "${_runtime_file}")
+        install(FILES "${_runtime_file}"
+            DESTINATION bin
+            COMPONENT Runtime
+        )
     endforeach()
 
     set(_installed_include_dirs "")
