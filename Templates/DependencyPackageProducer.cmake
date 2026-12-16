@@ -108,8 +108,12 @@ function(telos_install_dependency_package NAME)
         if(NOT _real_target IN_LIST _exported_targets)
             message(FATAL_ERROR "[Telos Package] Alias '${_alias}' refers to '${_real_target}', which is not in TARGETS.")
         endif()
+        get_target_property(_real_export_name "${_real_target}" EXPORT_NAME)
+        if(NOT _real_export_name)
+            set(_real_export_name "${_real_target}")
+        endif()
         string(APPEND _config_content
-            "if(NOT TARGET ${_alias})\n  add_library(${_alias} ALIAS ${_namespace}${_real_target})\nendif()\n")
+            "if(NOT TARGET ${_alias})\\n  add_library(${_alias} ALIAS ${_namespace}${_real_export_name})\\nendif()\\n")
         list(APPEND _package_targets "${_alias}")
     endforeach()
 
