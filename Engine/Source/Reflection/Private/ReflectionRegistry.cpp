@@ -1415,7 +1415,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 (Property.Map.bKeysAreReferences != (Property.Map.ResolveKeyReference != nullptr)) ||
                 (Property.Map.bValuesAreReferences != (Property.Map.ResolveValueReference != nullptr)) ||
                  (Property.Map.bValuesAreReferences &&
-                  !Property.Map.AssignValueReference)
+                  !Property.Map.AssignValueReference))
             {
                 TELOS_LOG(LogCore, Error,
                     "[ReflectionRegistry] Refusing to register '{}': map property '{}' has incomplete or conflicting metadata.",

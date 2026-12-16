@@ -3,15 +3,19 @@
 #include "EngineAPI.h"
 #include "Object/Object.h"
 #include "GameFramework/WorldObject.h"
+#include "Subsystems/Subsystem.h"
 #include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
 class WCamera;
+class WCameraComponent;
+class WGameRule;
+class FApplicationEvent;
 class FScene;
 class FSceneViewport;
+class RDefaultEngine;
+class RGameInstance;
 
-// A runtime world owns gameplay objects and its renderer-facing scene.
-// Config metadata supplies defaults; each world instance remains runtime state.
 RCLASS(config=Engine)
 class Engine_API RWorld final : public RObject
 {
@@ -21,19 +25,35 @@ public:
     RWorld();
     ~RWorld() override;
 
+    void InitializeSubsystems();
+    void DeinitializeSubsystems();
+    Engine_API bool SetGameRuleClass(const FClassInfo* GameRuleClass);
+    Engine_API void ClearGameRule();
+    WGameRule* GetGameRule() const { return GameRule; }
     void BeginPlay();
     void Tick(float DeltaSeconds);
+    void DispatchInputEvent(const FApplicationEvent& Event);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
+    RGameInstance* GetGameInstance() const { return GameInstance; }
+
+    template <typename TSubsystem>
+    TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
     WCamera* GetActiveCamera() const;
+    WCameraComponent* GetActiveCameraComponent() const;
+
 private:
     friend class FSceneViewport;
+    friend class RDefaultEngine;
+    friend class REngine;
+    void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
     FScene& GetScene() const;
 
     TUniquePtr<FScene> Scene;
+    FSubsystemCollection<RWorldSubsystem> Subsystems;
+    WGameRule* GameRule = nullptr;
+    RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;
 };
 
-// The engine's default active gameplay world. Contextual code should prefer
-// WObject::GetWorld() when multiple worlds may exist (editor, preview, PIE, etc.).
 extern Engine_API RWorld* GWorld;

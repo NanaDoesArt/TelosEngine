@@ -2,7 +2,7 @@
 # Loading Phases: PreDefault, Default, PostEngineInit
 set(LOADING_PHASE "PreDefault")
 
-# Scene is a renderer-layer module: it describes scene rendering in RenderCore
+# Renderer is a renderer-layer module: it describes scene rendering in RenderCore
 # terms and does not depend on Surface, Engine, or a backend.
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core

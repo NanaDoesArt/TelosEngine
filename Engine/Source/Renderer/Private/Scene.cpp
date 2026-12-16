@@ -1,4 +1,4 @@
-#include "Scene/Scene.h"
+#include "Renderer/Scene.h"
 
 uint64_t FScene::AddPrimitive(const FScenePrimitive& InPrimitive)
 {
@@ -49,3 +49,4 @@ void FScene::GatherVisiblePrimitives(
             OutPrimitives.Add(&Primitive);
     }
 }
+

@@ -5,10 +5,14 @@
 #include "Render/SurfaceRenderTarget.h"
 #include "RenderCore/Renderer.h"
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderCore/ShaderProgramFactory.h"
 #include "Window/SurfaceWindow.h"
 
-FSurfaceRenderer::FSurfaceRenderer(IRHIDevice* InDevice)
+FSurfaceRenderer::FSurfaceRenderer(
+    IRHIDevice* InDevice,
+    IShaderProgramFactory* InShaderPrograms)
     : Device(InDevice)
+    , ShaderPrograms(InShaderPrograms)
 {
 }
 
@@ -19,13 +23,17 @@ FSurfaceRenderer::~FSurfaceRenderer()
 
 bool FSurfaceRenderer::Initialize()
 {
-    // BGFX performs its native initialization lazily when the first window target is
-    // created. At this point Engine has initialized/configured the RHI interface, but
-    // IsInitialized() may remain false until InitializeWindow() creates that target.
     if (!Device)
     {
         TELOS_LOG(LogCore, Error,
             "[Surface] Cannot initialize the compositor without an engine RHI device.");
+        return false;
+    }
+
+    if (!ShaderPrograms)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Surface] Cannot initialize the compositor without an engine shader-program provider.");
         return false;
     }
 
@@ -34,16 +42,15 @@ bool FSurfaceRenderer::Initialize()
 
 void FSurfaceRenderer::Shutdown()
 {
-    // The device is borrowed. Surface must release its windows/targets before Engine
-    // shuts the device down, but it must never destroy the device itself.
+    // Both dependencies are borrowed. Engine controls their lifetime and keeps
+    // them alive until Surface has released all windows and render targets.
+    ShaderPrograms = nullptr;
     Device = nullptr;
 }
 
 bool FSurfaceRenderer::IsInitialized() const
 {
-    // Device existence means the engine has supplied a configured RHI instance.
-    // Backend initialization may be deferred until the first window swap chain.
-    return Device != nullptr;
+    return Device != nullptr && ShaderPrograms != nullptr;
 }
 
 bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
@@ -59,14 +66,6 @@ bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, u
 void FSurfaceRenderer::ShutdownWindow(SurfaceWindow& Window)
 {
     Window.DestroyRenderObjects();
-}
-
-void FSurfaceRenderer::BeginFrame()
-{
-    if (IsInitialized())
-    {
-        Device->BeginFrame();
-    }
 }
 
 void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
@@ -97,15 +96,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         Resource,
         Resource.GetRect(),
         *BackgroundPass,
-        DeltaSeconds
+        DeltaSeconds,
+        ShaderPrograms
     };
     Renderer->Render(Context);
-}
-
-void FSurfaceRenderer::EndFrame()
-{
-    if (IsInitialized())
-    {
-        Device->EndFrame();
-    }
 }

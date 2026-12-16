@@ -9,6 +9,7 @@
 class FSurfaceRenderer;
 class FSurfaceWindowManager;
 class IRHIDevice;
+class IShaderProgramFactory;
 
 class Surface_API FSurfaceApplication
 {
@@ -22,14 +23,17 @@ public:
     FSurfaceApplication(FSurfaceApplication&&) = delete;
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-    // The engine supplies its RHI device. Surface borrows it for window targets and
-    // composition; the device must outlive this application.
-    void Initialize(IRHIDevice* InDevice);
+    // Engine supplies the RHI device and shader-program provider. Surface borrows
+    // both for window targets and composition; they must outlive this application.
+    void Initialize(IRHIDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
     void Shutdown();
 
-    // Pumps platform events, updates render-target sizes, routes input, and draws one
-    // composition frame. DeltaSeconds is used by layers that animate.
-    void Tick(float DeltaSeconds = 0.0f);
+    // Pumps platform events, updates render-target sizes, and routes input.
+    void Tick();
+
+    // Renders all registered windows inside the frame opened by Engine.
+    // DeltaSeconds is used by animated layers.
+    void Render(float DeltaSeconds);
 
     bool AddWindow(const TSharedRef<SurfaceWindow>& Window, bool bShowImmediately = true);
     bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);

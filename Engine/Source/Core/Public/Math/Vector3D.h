@@ -2,6 +2,7 @@
 
 #include <rtm/vector4d.h>
 #include <rtm/vector4f.h>
+#include <rtm/quatf.h>
 #include <type_traits>
 
 // 3D vectors keep compact scalar storage and use RTM for SIMD operations.
@@ -99,6 +100,20 @@ namespace Math
         static TVector3 CrossProduct(const TVector3& A, const TVector3& B)
         {
             return FromRTM(Traits::Cross(A.ToRTM(), B.ToRTM()));
+        }
+
+        // Rotate a vector by an Euler rotation expressed in degrees (pitch, yaw, roll).
+        // RTM remains an implementation detail of the Core math layer.
+        static TVector3 RotateVector(const TVector3& Vector, const TVector3& EulerDegrees)
+        {
+            static_assert(std::is_same_v<T, float>, "Euler vector rotation currently supports float vectors.");
+            constexpr float DegreesToRadians = 0.01745329251994329577f;
+            const rtm::quatf Rotation = rtm::quat_normalize(
+                rtm::quat_from_euler(
+                    static_cast<float>(EulerDegrees.X) * DegreesToRadians,
+                    static_cast<float>(EulerDegrees.Y) * DegreesToRadians,
+                    static_cast<float>(EulerDegrees.Z) * DegreesToRadians));
+            return FromRTM(rtm::quat_mul_vector3(Vector.ToRTM(), Rotation));
         }
     };
 

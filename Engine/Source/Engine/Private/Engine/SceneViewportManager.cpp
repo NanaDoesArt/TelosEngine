@@ -5,7 +5,6 @@
 #include "Engine/Engine.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
-#include "Scene/SceneRenderer.h"
 #include "Viewport/SurfaceViewportManager.h"
 #include "Window/SurfaceWindow.h"
 
@@ -34,10 +33,15 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         return TSharedPtr<FSceneViewport>();
     }
 
-    Viewport->SetSceneViewportManager(this);
+    FSceneViewport* ViewportPtr = Viewport.Get();
+    const FDelegateHandle InputHandle = Viewport->OnInput.AddLambda(
+        [this, ViewportPtr](const FApplicationEvent& Event, const FIntPoint& LocalPoint)
+        {
+            HandleViewportInput(*ViewportPtr, Event, LocalPoint);
+        });
     Viewport->SetWorld(InWorld ? InWorld : (GEngine ? GEngine->GetWorld() : nullptr));
 
-    Entries.Emplace(FViewportEntry{ Viewport, &Window });
+    Entries.Emplace(FViewportEntry{ Viewport, &Window, InputHandle });
     Viewports.Add(Viewport);
     SurfaceViewports->AddViewport(*Viewport.Get());
 
@@ -74,8 +78,9 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             Window->SetInputHandler(nullptr);
         }
 
-        // External shared references may keep the viewport object alive. Release its
-        // render pass and target binding now, while the owning device/target are alive.
+        // Detach the manager's subscription before releasing the viewport. The shared
+        // viewport may remain alive after it is removed from this manager.
+        Viewport.OnInput.Remove(Entries[Index].InputHandle);
         Viewport.Destroy();
         Entries.RemoveAt(Index);
 
@@ -107,8 +112,8 @@ void FSceneViewportManager::DestroyAllViewports()
             Entry.Window->SetInputHandler(nullptr);
         }
 
-        // A shared viewport can outlive this manager; make it inert before its
-        // window target or RHI device is released.
+        // Remove the callback while both the event source and listener are alive.
+        Entry.Viewport->OnInput.Remove(Entry.InputHandle);
         Entry.Viewport->Destroy();
     }
 
@@ -187,7 +192,7 @@ void FSceneViewportManager::OnSurfaceWindowDestroyed(SurfaceWindow& Window)
     }
 }
 
-bool FSceneViewportManager::HandleViewportInput(
+void FSceneViewportManager::HandleViewportInput(
     FSceneViewport& Viewport,
     const FApplicationEvent& Event,
     const FIntPoint& LocalPoint)
@@ -197,11 +202,10 @@ bool FSceneViewportManager::HandleViewportInput(
     if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
     {
         Viewport.SetFocused(false);
-        return false;
+        return;
     }
 
     SetFocusedViewport(&Viewport);
-    return Event.IsMouse() || Event.IsKeyboard();
 }
 
 FSceneViewport* FSceneViewportManager::GetViewportUnderPoint(

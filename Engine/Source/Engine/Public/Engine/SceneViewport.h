@@ -5,10 +5,10 @@
 #include "Math/Color.h"
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
+#include "Delegates/Delegate.h"
 #include "Viewport/SurfaceViewport.h"
 
 class FSceneRenderer;
-class FSceneViewportManager;
 class FRenderPass;
 class FRenderTargetResource;
 class RWorld;
@@ -45,8 +45,8 @@ public:
     void SetFocused(bool bInFocused) { bFocused = bInFocused; }
     bool IsFocused() const { return bFocused; }
 
-    void SetSceneViewportManager(FSceneViewportManager* InManager) { Manager = InManager; }
-    FSceneViewportManager* GetSceneViewportManager() const { return Manager; }
+    DECLARE_EVENT_TwoParams(FSceneViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
+    FOnInput OnInput;
 
 private:
     void ClampRectToTarget();
@@ -54,7 +54,6 @@ private:
     FSurfaceViewportDefinition Definition;
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
-    FSceneViewportManager* Manager = nullptr;
     RWorld* World = nullptr; // Non-owning; Engine owns world lifetime.
     bool bFocused = false;
 };

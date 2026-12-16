@@ -6,14 +6,15 @@ set(MODULE_PACKAGE_PATH "/Engine/Engine")
 set(PUBLIC_DEPENDENCY_MODULES
     # Modules exposed publicly via headers
         Engine::Core
+        Engine::Application
         Engine::RObject
         Engine::Surface
         Engine::RenderCore
+        Engine::RHI
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
-        Engine::Scene
-        Engine::RHI
+        Engine::Renderer
         Engine::Shaders
 )
 

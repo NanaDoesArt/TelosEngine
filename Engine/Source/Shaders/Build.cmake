@@ -2,13 +2,14 @@
 # Loading Phases: PreDefault, Default, PostEngineInit
 set(LOADING_PHASE "PreDefault")
 
-# Shader compilation and program creation are built on RenderCore abstractions.
+# Shaders publishes the runtime shader-program provider through its public API.
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
         Engine::RenderCore
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
+        Engine::RHI
 )
 
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES

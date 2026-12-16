@@ -5,13 +5,526 @@
 
 #include <filesystem>
 #include <fstream>
-#include <limits>
-#include <sstream>
 #include <system_error>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace
 {
+
+    struct FJsonValue
+    {
+        enum class EKind { Null, Boolean, Number, String, Object, Array } Kind = EKind::Null;
+        std::string Text;
+        std::vector<std::pair<std::string, FJsonValue>> Members;
+        std::vector<FJsonValue> Elements;
+
+        const FJsonValue* Find(const char* Key) const
+        {
+            for (const auto& Member : Members)
+                if (Member.first == Key) return &Member.second;
+            return nullptr;
+        }
+
+        const FJsonValue* At(size_t Index) const
+        {
+            return Index < Elements.size() ? &Elements[Index] : nullptr;
+        }
+    };
+
+    class FJsonParser
+    {
+    public:
+        explicit FJsonParser(const std::string& InText) : Text(InText) {}
+
+        bool Parse(FJsonValue& OutValue)
+        {
+            Position = 0;
+            return ParseValue(OutValue) && SkipWhitespace() && Position == Text.size();
+        }
+
+    private:
+        bool SkipWhitespace()
+        {
+            while (Position < Text.size()
+                && (Text[Position] == ' ' || Text[Position] == '\t'
+                    || Text[Position] == '\r' || Text[Position] == '\n'))
+                ++Position;
+            return true;
+        }
+
+        bool ParseString(std::string& Out)
+        {
+            if (Position >= Text.size() || Text[Position++] != '"') return false;
+            Out.clear();
+            while (Position < Text.size())
+            {
+                char Ch = Text[Position++];
+                if (Ch == '"') return true;
+                if (Ch != '\\')
+                {
+                    Out.push_back(Ch);
+                    continue;
+                }
+                if (Position >= Text.size()) return false;
+                Ch = Text[Position++];
+                switch (Ch)
+                {
+                case '"': case '\\': case '/': Out.push_back(Ch); break;
+                case 'b': Out.push_back('\b'); break;
+                case 'f': Out.push_back('\f'); break;
+                case 'n': Out.push_back('\n'); break;
+                case 'r': Out.push_back('\r'); break;
+                case 't': Out.push_back('\t'); break;
+                case 'u':
+                    if (Position + 4 > Text.size()) return false;
+                    Position += 4;
+                    Out.push_back('?');
+                    break;
+                default: return false;
+                }
+            }
+            return false;
+        }
+
+        bool ParseValue(FJsonValue& Out)
+        {
+            SkipWhitespace();
+            if (Position >= Text.size()) return false;
+            const char Ch = Text[Position];
+            if (Ch == '{')
+            {
+                ++Position;
+                Out.Kind = FJsonValue::EKind::Object;
+                SkipWhitespace();
+                if (Position < Text.size() && Text[Position] == '}') { ++Position; return true; }
+                for (;;)
+                {
+                    SkipWhitespace();
+                    std::string Key;
+                    if (!ParseString(Key)) return false;
+                    SkipWhitespace();
+                    if (Position >= Text.size() || Text[Position++] != ':') return false;
+                    FJsonValue Value;
+                    if (!ParseValue(Value)) return false;
+                    Out.Members.emplace_back(std::move(Key), std::move(Value));
+                    SkipWhitespace();
+                    if (Position >= Text.size()) return false;
+                    if (Text[Position] == '}') { ++Position; return true; }
+                    if (Text[Position++] != ',') return false;
+                }
+            }
+            if (Ch == '[')
+            {
+                ++Position;
+                Out.Kind = FJsonValue::EKind::Array;
+                SkipWhitespace();
+                if (Position < Text.size() && Text[Position] == ']') { ++Position; return true; }
+                for (;;)
+                {
+                    FJsonValue Value;
+                    if (!ParseValue(Value)) return false;
+                    Out.Elements.emplace_back(std::move(Value));
+                    SkipWhitespace();
+                    if (Position >= Text.size()) return false;
+                    if (Text[Position] == ']') { ++Position; return true; }
+                    if (Text[Position++] != ',') return false;
+                }
+            }
+            if (Ch == '"')
+            {
+                Out.Kind = FJsonValue::EKind::String;
+                return ParseString(Out.Text);
+            }
+            const size_t Start = Position;
+            while (Position < Text.size() && Text[Position] != ','
+                && Text[Position] != ']' && Text[Position] != '}'
+                && Text[Position] != ' ' && Text[Position] != '\r'
+                && Text[Position] != '\n' && Text[Position] != '\t')
+                ++Position;
+            if (Start == Position) return false;
+            Out.Text = Text.substr(Start, Position - Start);
+            if (Out.Text == "null") Out.Kind = FJsonValue::EKind::Null;
+            else if (Out.Text == "true" || Out.Text == "false") Out.Kind = FJsonValue::EKind::Boolean;
+            else Out.Kind = FJsonValue::EKind::Number;
+            return true;
+        }
+
+        const std::string& Text;
+        size_t Position = 0;
+    };
+
+    const std::string* GetString(const FJsonValue* Value)
+    {
+        return Value && Value->Kind == FJsonValue::EKind::String ? &Value->Text : nullptr;
+    }
+
+    uint32_t GetUnsigned(const FJsonValue* Value, uint32_t Default = 0)
+    {
+        if (!Value || Value->Kind != FJsonValue::EKind::Number) return Default;
+        try { return static_cast<uint32_t>(std::stoul(Value->Text)); }
+        catch (...) { return Default; }
+    }
+
+    struct FReflectedType
+    {
+        EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;
+        EShaderScalarType ScalarType = EShaderScalarType::Unknown;
+        uint8_t ComponentCount = 1;
+        uint8_t RowCount = 1;
+        uint8_t ColumnCount = 1;
+        uint16_t ArrayCount = 1;
+        std::string TypeName;
+        const FJsonValue* Fields = nullptr;
+    };
+
+    FReflectedType ParseReflectedType(const FJsonValue* Type)
+    {
+        FReflectedType Result;
+        if (!Type || Type->Kind != FJsonValue::EKind::Object)
+            return Result;
+
+        const std::string* Kind = GetString(Type->Find("kind"));
+        if (!Kind)
+            return Result;
+
+        if (*Kind == "array")
+        {
+            FReflectedType Element = ParseReflectedType(Type->Find("elementType"));
+            const uint32_t Count = GetUnsigned(Type->Find("elementCount"), 1);
+            Element.ArrayCount = static_cast<uint16_t>(Count > 65535 ? 65535 : (Count ? Count : 1));
+            return Element;
+        }
+
+        if (*Kind == "constantBuffer")
+        {
+            const FJsonValue* ElementType = Type->Find("elementType");
+            Result.ValueType = EShaderParameterValueType::Unknown;
+            if (ElementType)
+            {
+                FReflectedType Inner = ParseReflectedType(ElementType);
+                Result.TypeName = Inner.TypeName;
+                Result.Fields = Inner.Fields;
+            }
+            return Result;
+        }
+
+        if (*Kind == "struct")
+        {
+            if (const std::string* Name = GetString(Type->Find("name")))
+                Result.TypeName = *Name;
+            Result.Fields = Type->Find("fields");
+            return Result;
+        }
+
+        if (*Kind == "resource")
+        {
+            const std::string* Shape = GetString(Type->Find("baseShape"));
+            Result.ValueType = (Shape && Shape->find("texture") == 0)
+                ? EShaderParameterValueType::Texture
+                : EShaderParameterValueType::Storage;
+            if (const std::string* Access = GetString(Type->Find("access")))
+                Result.TypeName = *Access;
+            return Result;
+        }
+
+        if (*Kind == "samplerState")
+        {
+            Result.ValueType = EShaderParameterValueType::Sampler;
+            return Result;
+        }
+
+        if (*Kind == "vector")
+        {
+            FReflectedType Element = ParseReflectedType(Type->Find("elementType"));
+            const uint32_t Count = GetUnsigned(Type->Find("elementCount"), 1);
+            Result.ScalarType = Element.ScalarType;
+            Result.ComponentCount = static_cast<uint8_t>(Count == 0 ? 1 : (Count > 4 ? 4 : Count));
+            Result.ValueType = Result.ComponentCount > 1
+                ? EShaderParameterValueType::Vector
+                : EShaderParameterValueType::Scalar;
+            return Result;
+        }
+
+        if (*Kind == "matrix")
+        {
+            FReflectedType Element = ParseReflectedType(Type->Find("elementType"));
+            const uint32_t Rows = GetUnsigned(Type->Find("rowCount"), 4);
+            const uint32_t Columns = GetUnsigned(Type->Find("columnCount"), 4);
+            Result.ScalarType = Element.ScalarType;
+            Result.RowCount = static_cast<uint8_t>(Rows == 0 ? 1 : Rows);
+            Result.ColumnCount = static_cast<uint8_t>(Columns == 0 ? 1 : Columns);
+            Result.ComponentCount = Result.ColumnCount;
+            Result.ValueType = EShaderParameterValueType::Matrix;
+            return Result;
+        }
+
+        if (*Kind == "scalar")
+        {
+            const std::string* Scalar = GetString(Type->Find("scalarType"));
+            if (Scalar)
+            {
+                if (*Scalar == "float64") Result.ScalarType = EShaderScalarType::Double;
+                else if (Scalar->find("float") == 0 || Scalar->find("bfloat") == 0) Result.ScalarType = EShaderScalarType::Float;
+                else if (*Scalar == "bool") Result.ScalarType = EShaderScalarType::Bool;
+                else if (Scalar->find("uint") == 0) Result.ScalarType = EShaderScalarType::UInt;
+                else if (Scalar->find("int") == 0) Result.ScalarType = EShaderScalarType::Int;
+            }
+            Result.ComponentCount = 1;
+            Result.ValueType = EShaderParameterValueType::Scalar;
+            return Result;
+        }
+
+        return Result;
+    }
+
+    void ReflectParameter(
+        const FJsonValue& Parameter,
+        FShaderStageInterface& Interface,
+        bool bOutput)
+    {
+        const FJsonValue* Type = Parameter.Find("type");
+        const FJsonValue* Binding = Parameter.Find("binding");
+        if (!Binding)
+        {
+            const FJsonValue* Bindings = Parameter.Find("bindings");
+            Binding = Bindings ? Bindings->At(0) : nullptr;
+        }
+
+        const std::string* BindingKind = Binding ? GetString(Binding->Find("kind")) : nullptr;
+        const std::string* Semantic = GetString(Parameter.Find("semanticName"));
+        const std::string* Name = GetString(Parameter.Find("name"));
+        const bool bHasVaryingBinding = BindingKind
+            && (*BindingKind == "varyingInput" || *BindingKind == "varyingOutput");
+
+        const FJsonValue* Fields = Type ? Type->Find("fields") : nullptr;
+        const bool bHasStructFields = Fields && Fields->Kind == FJsonValue::EKind::Array;
+
+        if (bHasVaryingBinding || Semantic)
+        {
+            const FReflectedType ParsedType = ParseReflectedType(Type);
+            FShaderInterfaceVariable Variable;
+            if (Name) Variable.Name = FString(Name->c_str());
+            if (Semantic) Variable.Semantic = FString(Semantic->c_str());
+            Variable.SemanticIndex = GetUnsigned(Parameter.Find("semanticIndex"));
+            Variable.Location = Binding ? GetUnsigned(Binding->Find("index")) : 0;
+            Variable.ScalarType = ParsedType.ScalarType;
+            Variable.ComponentCount = ParsedType.ComponentCount;
+            Variable.bSystemValue = Semantic && Semantic->compare(0, 3, "SV_") == 0;
+            if ((bHasVaryingBinding || Variable.bSystemValue)
+                && (!bHasStructFields || Semantic))
+            {
+                const bool bIsOutput = bOutput
+                    || (BindingKind && *BindingKind == "varyingOutput");
+                (bIsOutput ? Interface.Outputs : Interface.Inputs).Add(Variable);
+            }
+        }
+
+        if (!bHasStructFields) return;
+        for (const FJsonValue& Field : Fields->Elements)
+            ReflectParameter(Field, Interface, bOutput);
+    }
+
+    void ReflectUniformField(
+        const FJsonValue& Field,
+        uint32_t BindingIndex,
+        bool bContainerUsed,
+        FShaderStageReflection& Reflection)
+    {
+        const FJsonValue* Type = Field.Find("type");
+        const FReflectedType ParsedType = ParseReflectedType(Type);
+        const std::string* Name = GetString(Field.Find("name"));
+        if (!Name)
+            return;
+
+        if (ParsedType.ValueType == EShaderParameterValueType::Unknown
+            && ParsedType.Fields && ParsedType.Fields->Kind == FJsonValue::EKind::Array)
+        {
+            // Nested structs in a constant buffer are flattened into individual
+            // members; renderer-facing uniform names remain leaf names.
+            for (const FJsonValue& Nested : ParsedType.Fields->Elements)
+                ReflectUniformField(Nested, BindingIndex, bContainerUsed, Reflection);
+            return;
+        }
+
+        if (ParsedType.ValueType == EShaderParameterValueType::Unknown
+            || ParsedType.ValueType == EShaderParameterValueType::Texture
+            || ParsedType.ValueType == EShaderParameterValueType::Sampler
+            || ParsedType.ValueType == EShaderParameterValueType::Storage)
+            return;
+
+        const FJsonValue* Binding = Field.Find("binding");
+        FShaderStageParameter Parameter;
+        Parameter.Name = FString(Name->c_str());
+        Parameter.TypeName = FString(ParsedType.TypeName.c_str());
+        Parameter.Kind = EShaderParameterKind::Uniform;
+        Parameter.ValueType = ParsedType.ValueType;
+        Parameter.ScalarType = ParsedType.ScalarType;
+        Parameter.ComponentCount = ParsedType.ComponentCount;
+        Parameter.RowCount = ParsedType.RowCount;
+        Parameter.ColumnCount = ParsedType.ColumnCount;
+        Parameter.ArrayCount = ParsedType.ArrayCount;
+        Parameter.Offset = Binding ? GetUnsigned(Binding->Find("offset")) : 0;
+        Parameter.Size = Binding ? GetUnsigned(Binding->Find("size")) : 0;
+        Parameter.BindingIndex = BindingIndex;
+        Parameter.BindingSlot = BindingIndex;
+        Parameter.bUsed = bContainerUsed;
+        Reflection.Parameters.Add(Parameter);
+    }
+
+    bool ReadShaderReflection(
+        const std::filesystem::path& ReflectionPath,
+        EShaderStage Stage,
+        const FString& EntryPoint,
+        FShaderStageReflection& OutReflection)
+    {
+        std::ifstream Input(ReflectionPath, std::ios::binary);
+        if (!Input) return false;
+        std::ostringstream Contents;
+        Contents << Input.rdbuf();
+        if (Input.bad()) return false;
+
+        const std::string ReflectionText = Contents.str();
+        FJsonValue Root;
+        FJsonParser Parser(ReflectionText);
+        if (!Parser.Parse(Root)) return false;
+
+        const FJsonValue* EntryPoints = Root.Find("entryPoints");
+        if (!EntryPoints || EntryPoints->Kind != FJsonValue::EKind::Array) return false;
+        const char* ExpectedStage = Stage == EShaderStage::Vertex ? "vertex"
+            : Stage == EShaderStage::Fragment ? "fragment" : "compute";
+        const FJsonValue* Selected = nullptr;
+        for (const FJsonValue& Entry : EntryPoints->Elements)
+        {
+            const std::string* EntryStage = GetString(Entry.Find("stage"));
+            const std::string* EntryName = GetString(Entry.Find("name"));
+            if (EntryStage && EntryName && *EntryStage == ExpectedStage
+                && *EntryName == EntryPoint.CStr())
+            {
+                Selected = &Entry;
+                break;
+            }
+        }
+        if (!Selected) return false;
+
+        const FJsonValue* Scope = Selected->Find("scope");
+        const FJsonValue* Parameters = Scope ? Scope->Find("parameters") : nullptr;
+        if (Parameters && Parameters->Kind == FJsonValue::EKind::Array)
+            for (const FJsonValue& Parameter : Parameters->Elements)
+                ReflectParameter(Parameter, OutReflection.Interface, false);
+
+        const FJsonValue* Result = Selected->Find("result");
+        if (Result) ReflectParameter(*Result, OutReflection.Interface, true);
+
+        if (const FJsonValue* ThreadGroup = Selected->Find("threadGroupSize"))
+        {
+            if (ThreadGroup->Kind == FJsonValue::EKind::Array)
+            {
+                for (size_t Index = 0; Index < 3; ++Index)
+                    OutReflection.ThreadGroupSize[Index] =
+                        GetUnsigned(ThreadGroup->At(Index), 1);
+            }
+        }
+
+        // The entry-point bindings list marks which globals are live in this
+        // stage. Fall back to all global parameters when the metadata is absent.
+        std::vector<std::pair<std::string, bool>> UsedBindings;
+        if (const FJsonValue* Bindings = Selected->Find("bindings"))
+        {
+            if (Bindings->Kind == FJsonValue::EKind::Array)
+            {
+                for (const FJsonValue& Binding : Bindings->Elements)
+                {
+                    const std::string* Name = GetString(Binding.Find("name"));
+                    if (!Name) continue;
+                    const FJsonValue* BindingInfo = Binding.Find("binding");
+                    const uint32_t Used = BindingInfo
+                        ? GetUnsigned(BindingInfo->Find("used"), 1)
+                        : 1;
+                    UsedBindings.emplace_back(*Name, Used != 0);
+                }
+            }
+        }
+
+        const FJsonValue* GlobalParameters = Root.Find("parameters");
+        if (!GlobalParameters || GlobalParameters->Kind != FJsonValue::EKind::Array)
+        {
+            const FJsonValue* GlobalScope = Root.Find("globalScope");
+            GlobalParameters = GlobalScope ? GlobalScope->Find("parameters") : nullptr;
+        }
+        if (!GlobalParameters || GlobalParameters->Kind != FJsonValue::EKind::Array)
+            return true;
+
+        for (const FJsonValue& Parameter : GlobalParameters->Elements)
+        {
+            const FJsonValue* Binding = Parameter.Find("binding");
+            const std::string* BindingKind = Binding ? GetString(Binding->Find("kind")) : nullptr;
+            const std::string* Name = GetString(Parameter.Find("name"));
+            if (!BindingKind || !Name)
+                continue;
+
+            bool bUsed = true;
+            for (const auto& UsedBinding : UsedBindings)
+            {
+                if (UsedBinding.first == *Name)
+                {
+                    bUsed = UsedBinding.second;
+                    break;
+                }
+            }
+
+            const FReflectedType ParsedType = ParseReflectedType(Parameter.Find("type"));
+            FShaderStageParameter Base;
+            Base.Name = FString(Name->c_str());
+            Base.TypeName = FString(ParsedType.TypeName.c_str());
+            Base.BindingIndex = GetUnsigned(Binding->Find("index"));
+            Base.BindingSlot = Base.BindingIndex;
+            Base.ArrayCount = ParsedType.ArrayCount;
+            Base.bUsed = bUsed;
+
+            if (*BindingKind == "constantBuffer")
+            {
+                Base.Kind = EShaderParameterKind::UniformBuffer;
+                Base.ValueType = EShaderParameterValueType::Unknown;
+                OutReflection.Parameters.Add(Base);
+                if (bUsed && ParsedType.Fields && ParsedType.Fields->Kind == FJsonValue::EKind::Array)
+                {
+                    for (const FJsonValue& Field : ParsedType.Fields->Elements)
+                        ReflectUniformField(Field, Base.BindingIndex, bUsed, OutReflection);
+                }
+                continue;
+            }
+
+            if (*BindingKind == "shaderResource")
+            {
+                const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
+                Base.Kind = bTexture ? EShaderParameterKind::Texture : EShaderParameterKind::StorageBuffer;
+                Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
+                OutReflection.Parameters.Add(Base);
+                continue;
+            }
+
+            if (*BindingKind == "unorderedAccess")
+            {
+                const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
+                Base.Kind = bTexture ? EShaderParameterKind::StorageTexture : EShaderParameterKind::StorageBuffer;
+                Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
+                OutReflection.Parameters.Add(Base);
+                continue;
+            }
+
+            if (*BindingKind == "samplerState")
+            {
+                Base.Kind = EShaderParameterKind::Sampler;
+                Base.ValueType = EShaderParameterValueType::Sampler;
+                OutReflection.Parameters.Add(Base);
+                continue;
+            }
+        }
+        return true;
+    }
+
     const char* GetHostToolDirectory()
     {
 #if defined(_WIN32)
@@ -31,14 +544,14 @@ namespace
 #endif
     }
 
-    std::filesystem::path ResolveBuildTool(
-        const FString& OverridePath,
-        const char* ToolFileName)
+    std::filesystem::path ResolveSlangCompiler(const FString& OverridePath)
     {
         namespace fs = std::filesystem;
         if (!OverridePath.IsEmpty())
         {
-            return fs::path(OverridePath.CStr());
+            std::error_code Error;
+            const fs::path AbsolutePath = fs::absolute(fs::path(OverridePath.CStr()), Error);
+            return Error ? fs::path{} : AbsolutePath;
         }
 
         const char* PlatformDirectory = GetHostToolDirectory();
@@ -47,28 +560,30 @@ namespace
             return {};
         }
 
-        // Search upward from both the running executable and the working
-        // directory. This supports source-tree launches and packaged builds
-        // without making the project developer provide tool paths.
-        std::vector<fs::path> SearchRoots;
+#if defined(_WIN32)
+        constexpr const char* ToolName = "slangc.exe";
+#else
+        constexpr const char* ToolName = "slangc";
+#endif
+
+        std::vector<fs::path> Roots;
         const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
         if (!ExecutablePath.IsEmpty())
         {
-            SearchRoots.emplace_back(fs::path(ExecutablePath.CStr()).parent_path());
+            Roots.emplace_back(fs::path(ExecutablePath.CStr()).parent_path());
         }
         const FString WorkingDirectory = FPlatformProcess::GetWorkingDirectory();
         if (!WorkingDirectory.IsEmpty())
         {
-            SearchRoots.emplace_back(WorkingDirectory.CStr());
+            Roots.emplace_back(WorkingDirectory.CStr());
         }
 
-        for (const fs::path& Root : SearchRoots)
+        for (const fs::path& Root : Roots)
         {
             fs::path CandidateRoot = Root;
             for (int32_t Depth = 0; Depth < 8 && !CandidateRoot.empty(); ++Depth)
             {
-                const fs::path Candidate =
-                    CandidateRoot / "BuildTools" / PlatformDirectory / ToolFileName;
+                const fs::path Candidate = CandidateRoot / "BuildTools" / PlatformDirectory / ToolName;
                 std::error_code Error;
                 if (fs::is_regular_file(Candidate, Error) && !Error)
                 {
@@ -77,35 +592,7 @@ namespace
                 CandidateRoot = CandidateRoot.parent_path();
             }
         }
-
         return {};
-    }
-
-    bool ResolveCompilerPaths(
-        const FShaderCompileDesc& Desc,
-        std::filesystem::path& OutSlangCompiler,
-        std::filesystem::path& OutBGFXCompiler)
-    {
-        OutSlangCompiler = ResolveBuildTool(Desc.SlangCompilerPath,
-#if defined(_WIN32)
-            "slangc.exe");
-#else
-            "slangc");
-#endif
-        OutBGFXCompiler = ResolveBuildTool(Desc.BGFXShaderCompilerPath,
-#if defined(_WIN32)
-            "shaderc.exe");
-#else
-            "shaderc");
-#endif
-        if (OutSlangCompiler.empty() || OutBGFXCompiler.empty())
-        {
-            TELOS_LOG(LogCore, Error,
-                "[ShaderCompiler] Could not locate the host Slang and BGFX shaderc tools. "
-                "Expected them in BuildTools/<platform>/ or provide explicit tool overrides.");
-            return false;
-        }
-        return true;
     }
 
     const char* GetStageName(EShaderStage Stage)
@@ -119,392 +606,186 @@ namespace
         }
     }
 
-
-    char GetBGFXStagePrefix(EShaderStage Stage)
-    {
-        switch (Stage)
-        {
-        case EShaderStage::Vertex: return 'V';
-        case EShaderStage::Fragment: return 'F';
-        case EShaderStage::Compute: return 'C';
-        default: return '\0';
-        }
-    }
-
-    bool HasBGFXShaderSignature(const std::filesystem::path& Path, EShaderStage Stage)
-    {
-        std::ifstream Stream(Path, std::ios::binary);
-        char Signature[3]{};
-        Stream.read(Signature, sizeof(Signature));
-        return Stream.gcount() == sizeof(Signature)
-            && Signature[0] == GetBGFXStagePrefix(Stage)
-            && Signature[1] == 'S'
-            && Signature[2] == 'H';
-    }
-
-    bool ReadBGFXShaderBinary(
-        const FString& Path,
-        EShaderStage Stage,
-        TArray<uint8_t>& OutBytes)
-    {
-        std::ifstream Stream(Path.CStr(), std::ios::binary | std::ios::ate);
-        if (!Stream)
-        {
-            return false;
-        }
-
-        const std::streamoff Size = Stream.tellg();
-        if (Size <= 4 || static_cast<uint64_t>(Size) > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
-        {
-            return false;
-        }
-
-        Stream.seekg(0, std::ios::beg);
-        std::vector<uint8_t> Bytes(static_cast<size_t>(Size));
-        if (!Stream.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Size)))
-        {
-            return false;
-        }
-
-        if (Bytes[0] != static_cast<uint8_t>(GetBGFXStagePrefix(Stage))
-            || Bytes[1] != static_cast<uint8_t>('S')
-            || Bytes[2] != static_cast<uint8_t>('H'))
-        {
-            return false;
-        }
-
-        OutBytes.Empty(static_cast<int32_t>(Bytes.size()));
-        for (uint8_t Byte : Bytes)
-        {
-            OutBytes.Add(Byte);
-        }
-        return true;
-    }
-
-    bool NormalizeGLSLForBGFX(const std::filesystem::path& Path)
-    {
-        std::ifstream Input(Path, std::ios::binary);
-        if (!Input)
-        {
-            return false;
-        }
-
-        std::ostringstream Source;
-        Source << Input.rdbuf();
-        if (Input.bad())
-        {
-            return false;
-        }
-
-        std::istringstream Lines(Source.str());
-        std::ostringstream Normalized;
-        std::string Line;
-        while (std::getline(Lines, Line))
-        {
-            const size_t First = Line.find_first_not_of(" \t");
-            if (First != std::string::npos
-                && Line.compare(First, 8, "#version") == 0)
-            {
-                continue;
-            }
-            Normalized << Line << '\n';
-        }
-
-        std::ofstream Output(Path, std::ios::binary | std::ios::trunc);
-        if (!Output)
-        {
-            return false;
-        }
-        const std::string Text = Normalized.str();
-        Output.write(Text.data(), static_cast<std::streamsize>(Text.size()));
-        return Output.good();
-    }
-
-    bool RunCompiler(
-        const FString& Executable,
+    bool RunSlang(
+        const std::filesystem::path& Executable,
         const TArray<FString>& Arguments,
-        const FString& WorkingDirectory,
-        const char* CompilerName)
+        const FString& WorkingDirectory)
     {
-        std::error_code Error;
-        const std::filesystem::path AbsoluteExecutable =
-            std::filesystem::absolute(Executable.CStr(), Error);
-        if (Error)
-        {
-            TELOS_LOG(LogCore, Error,
-                "[ShaderCompiler] Could not resolve {} executable '{}'.",
-                CompilerName, Executable.CStr());
-            return false;
-        }
-
         int32_t ReturnCode = -1;
         if (!FPlatformProcess::ExecProcess(
-            FString(AbsoluteExecutable.string().c_str()), Arguments, WorkingDirectory, ReturnCode))
+            FString(Executable.string().c_str()), Arguments, WorkingDirectory, ReturnCode))
         {
-            TELOS_LOG(LogCore, Error,
-                "[ShaderCompiler] Failed to start {} at '{}'.",
-                CompilerName, Executable.CStr());
+            TELOS_LOG(LogCore, Error, "[Shaders] Failed to start Slang compiler '{}'.",
+                Executable.string().c_str());
             return false;
         }
-
         if (ReturnCode != 0)
         {
-            TELOS_LOG(LogCore, Error,
-                "[ShaderCompiler] {} failed with exit code {}.",
-                CompilerName, ReturnCode);
+            TELOS_LOG(LogCore, Error, "[Shaders] Slang compiler failed with exit code {}.", ReturnCode);
             return false;
         }
-
         return true;
     }
 }
 
 bool FShaderCompileDesc::IsValid() const
 {
-    const char* StageName = GetStageName(Stage);
-    if (!StageName
-        || SourcePath.IsEmpty()
-        || EntryPoint.IsEmpty()
-        || OutputPath.IsEmpty()
-        || SlangProfile.IsEmpty()
-        || BGFXPlatform.IsEmpty()
-        || BGFXProfile.IsEmpty())
-    {
-        return false;
-    }
-
-    return std::filesystem::path(SourcePath.CStr()).extension() == ".slang";
+    return GetStageName(Stage) != nullptr
+        && !SourcePath.IsEmpty()
+        && !EntryPoint.IsEmpty()
+        && !OutputPath.IsEmpty()
+        && !IntermediateTarget.IsEmpty()
+        && !IntermediateProfile.IsEmpty()
+        && std::filesystem::path(SourcePath.CStr()).extension() == ".slang";
 }
 
-bool FShaderCompiler::CompileToBGFXBinary(const FShaderCompileDesc& Desc)
+bool FShaderCompiler::CompileToIntermediate(
+    const FShaderCompileDesc& Desc,
+    FShaderStageInterface* OutInterface,
+    FShaderStageReflection* OutReflection)
 {
+    namespace fs = std::filesystem;
     if (!Desc.IsValid())
     {
-        TELOS_LOG(LogCore, Error, "[ShaderCompiler] Invalid shader compilation description.");
+        TELOS_LOG(LogCore, Error, "[Shaders] Invalid Slang compilation description.");
         return false;
     }
 
-    namespace fs = std::filesystem;
     std::error_code Error;
+    const fs::path SourcePath = fs::absolute(Desc.SourcePath.CStr(), Error);
+    if (Error || !fs::is_regular_file(SourcePath, Error) || Error)
+    {
+        TELOS_LOG(LogCore, Error, "[Shaders] Slang source does not exist: '{}'.", Desc.SourcePath.CStr());
+        return false;
+    }
 
-    fs::path SourcePath = fs::absolute(fs::path(Desc.SourcePath.CStr()), Error);
+    const fs::path OutputPath = fs::absolute(Desc.OutputPath.CStr(), Error);
     if (Error)
     {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Could not resolve Slang source path '{}'.", Desc.SourcePath.CStr());
+        TELOS_LOG(LogCore, Error, "[Shaders] Could not resolve intermediate output path.");
         return false;
     }
 
-    fs::path OutputPath = fs::absolute(fs::path(Desc.OutputPath.CStr()), Error);
-    if (Error)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Could not resolve shader output path '{}'.", Desc.OutputPath.CStr());
-        return false;
-    }
-
-    const fs::path IntermediatePath = OutputPath.string() + ".slang.glsl";
-
-    if (!fs::is_regular_file(SourcePath, Error) || Error)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Slang source does not exist: '{}'.", Desc.SourcePath.CStr());
-        return false;
-    }
-
-    Error.clear();
     if (!OutputPath.parent_path().empty())
     {
         fs::create_directories(OutputPath.parent_path(), Error);
         if (Error)
         {
-            TELOS_LOG(LogCore, Error,
-                "[ShaderCompiler] Could not create output directory '{}'.",
-                OutputPath.parent_path().string().c_str());
+            TELOS_LOG(LogCore, Error, "[Shaders] Could not create shader output directory.");
             return false;
         }
     }
 
-    // Remove stale outputs first so a failed compiler invocation can never leave
-    // a previous successful binary looking like the result of this compilation.
     fs::remove(OutputPath, Error);
-    Error.clear();
-    fs::remove(IntermediatePath, Error);
-    Error.clear();
-
-    fs::path SlangCompilerPath;
-    fs::path BGFXCompilerPath;
-    if (!ResolveCompilerPaths(Desc, SlangCompilerPath, BGFXCompilerPath))
+    const fs::path ReflectionPath(OutputPath.string() + ".reflection.json");
+    fs::remove(ReflectionPath, Error);
+    const fs::path CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
+    if (CompilerPath.empty())
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Could not locate slangc. Expected BuildTools/<platform>/slangc.");
         return false;
     }
 
-    const char* StageName = GetStageName(Desc.Stage);
-    TArray<FString> SlangArguments;
-    SlangArguments.Add(FString(SourcePath.string().c_str()));
-    SlangArguments.Add("-target");
-    SlangArguments.Add("glsl");
-    SlangArguments.Add("-profile");
-    SlangArguments.Add(Desc.SlangProfile);
-    SlangArguments.Add("-entry");
-    SlangArguments.Add(Desc.EntryPoint);
-    SlangArguments.Add("-stage");
-    SlangArguments.Add(StageName);
-    SlangArguments.Add("-o");
-    SlangArguments.Add(FString(IntermediatePath.string().c_str()));
+    TArray<FString> Arguments;
+    Arguments.Add(FString(SourcePath.string().c_str()));
+    Arguments.Add("-target");
+    Arguments.Add(Desc.IntermediateTarget);
+    Arguments.Add("-profile");
+    Arguments.Add(Desc.IntermediateProfile);
+    Arguments.Add(Desc.bColumnMajorMatrices
+        ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
+    Arguments.Add("-entry");
+    Arguments.Add(Desc.EntryPoint);
+    Arguments.Add("-stage");
+    Arguments.Add(GetStageName(Desc.Stage));
+    Arguments.Add("-o");
+    Arguments.Add(FString(OutputPath.string().c_str()));
+    if (OutInterface || OutReflection)
+    {
+        Arguments.Add("-reflection-json");
+        Arguments.Add(FString(ReflectionPath.string().c_str()));
+    }
 
     for (const FString& IncludeDirectory : Desc.IncludeDirectories)
     {
-        SlangArguments.Add("-I");
-        SlangArguments.Add(IncludeDirectory);
+        Arguments.Add("-I");
+        Arguments.Add(IncludeDirectory);
     }
-
     for (const FString& Definition : Desc.Definitions)
     {
-        SlangArguments.Add("-D");
-        SlangArguments.Add(Definition);
+        Arguments.Add("-D");
+        Arguments.Add(Definition);
     }
 
-    if (!RunCompiler(
-        FString(SlangCompilerPath.string().c_str()),
-        SlangArguments,
-        Desc.WorkingDirectory,
-        "Slang"))
+    if (!RunSlang(CompilerPath, Arguments, Desc.WorkingDirectory))
     {
         if (!Desc.bKeepIntermediate)
         {
-            fs::remove(IntermediatePath, Error);
+            fs::remove(OutputPath, Error);
         }
-        return false;
-    }
-
-    Error.clear();
-    if (!fs::is_regular_file(IntermediatePath, Error) || Error
-        || fs::file_size(IntermediatePath, Error) == 0 || Error)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Slang did not produce GLSL output for '{}'.",
-            Desc.SourcePath.CStr());
-        if (!Desc.bKeepIntermediate)
-        {
-            fs::remove(IntermediatePath, Error);
-        }
-        return false;
-    }
-
-    if (!NormalizeGLSLForBGFX(IntermediatePath))
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Could not normalize Slang GLSL output for BGFX shaderc.");
-        if (!Desc.bKeepIntermediate)
-        {
-            fs::remove(IntermediatePath, Error);
-        }
-        return false;
-    }
-
-    TArray<FString> BGFXArguments;
-    BGFXArguments.Add("--raw");
-    BGFXArguments.Add("-f");
-    BGFXArguments.Add(FString(IntermediatePath.string().c_str()));
-    BGFXArguments.Add("--type");
-    BGFXArguments.Add(StageName);
-    BGFXArguments.Add("--platform");
-    BGFXArguments.Add(Desc.BGFXPlatform);
-    BGFXArguments.Add("-p");
-    BGFXArguments.Add(Desc.BGFXProfile);
-    if (!Desc.BGFXVaryingDefinitionPath.IsEmpty())
-    {
-        BGFXArguments.Add("--varyingdef");
-        BGFXArguments.Add(Desc.BGFXVaryingDefinitionPath);
-    }
-    BGFXArguments.Add("-o");
-    BGFXArguments.Add(FString(OutputPath.string().c_str()));
-
-    const bool bPackaged = RunCompiler(
-        FString(BGFXCompilerPath.string().c_str()),
-        BGFXArguments,
-        Desc.WorkingDirectory,
-        "BGFX shaderc");
-
-    if (!Desc.bKeepIntermediate)
-    {
-        fs::remove(IntermediatePath, Error);
-    }
-
-    if (!bPackaged)
-    {
-        fs::remove(OutputPath, Error);
+        fs::remove(ReflectionPath, Error);
         return false;
     }
 
     Error.clear();
     if (!fs::is_regular_file(OutputPath, Error) || Error
-        || fs::file_size(OutputPath, Error) <= 4 || Error
-        || !HasBGFXShaderSignature(OutputPath, Desc.Stage))
+        || fs::file_size(OutputPath, Error) == 0 || Error)
     {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] BGFX shaderc did not produce a valid {} shader binary for '{}'.",
-            StageName, Desc.SourcePath.CStr());
+        TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no intermediate source.");
         fs::remove(OutputPath, Error);
+        fs::remove(ReflectionPath, Error);
         return false;
     }
-
+    if (OutInterface || OutReflection)
+    {
+        FShaderStageReflection Reflection;
+        if (!ReadShaderReflection(ReflectionPath, Desc.Stage, Desc.EntryPoint, Reflection))
+        {
+            fs::remove(OutputPath, Error);
+            fs::remove(ReflectionPath, Error);
+            TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang shader reflection.");
+            return false;
+        }
+        if (OutInterface)
+            *OutInterface = Reflection.Interface;
+        if (OutReflection)
+            *OutReflection = Reflection;
+        fs::remove(ReflectionPath, Error);
+    }
     return true;
 }
 
-bool FShaderCompiler::CompileProgramToBGFXBinaries(
+bool FShaderCompiler::CompileProgramToIntermediate(
     const FShaderCompileDesc& VertexDesc,
-    const FShaderCompileDesc& FragmentDesc)
+    const FShaderCompileDesc& FragmentDesc,
+    FShaderStageInterface* OutVertexInterface,
+    FShaderStageInterface* OutFragmentInterface,
+    FShaderStageReflection* OutVertexReflection,
+    FShaderStageReflection* OutFragmentReflection)
 {
     if (VertexDesc.Stage != EShaderStage::Vertex
         || FragmentDesc.Stage != EShaderStage::Fragment
-        || VertexDesc.BGFXPlatform != FragmentDesc.BGFXPlatform
-        || VertexDesc.BGFXProfile != FragmentDesc.BGFXProfile
-        || VertexDesc.SlangProfile != FragmentDesc.SlangProfile
+        || VertexDesc.IntermediateTarget != FragmentDesc.IntermediateTarget
+        || VertexDesc.IntermediateProfile != FragmentDesc.IntermediateProfile
+        || VertexDesc.bColumnMajorMatrices != FragmentDesc.bColumnMajorMatrices
         || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
-        || VertexDesc.BGFXShaderCompilerPath != FragmentDesc.BGFXShaderCompilerPath
-        || VertexDesc.BGFXVaryingDefinitionPath != FragmentDesc.BGFXVaryingDefinitionPath
         || VertexDesc.OutputPath == FragmentDesc.OutputPath)
     {
         TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Vertex and fragment descriptions must use distinct outputs and the same BGFX target.");
+            "[Shaders] Vertex and fragment stages must use distinct outputs and the same Slang target.");
         return false;
     }
 
-    if (!CompileToBGFXBinary(VertexDesc))
+    if (!CompileToIntermediate(VertexDesc, OutVertexInterface, OutVertexReflection))
     {
         return false;
     }
-
-    if (!CompileToBGFXBinary(FragmentDesc))
+    if (!CompileToIntermediate(FragmentDesc, OutFragmentInterface, OutFragmentReflection))
     {
         std::error_code Error;
-        const std::filesystem::path VertexOutput = std::filesystem::absolute(VertexDesc.OutputPath.CStr(), Error);
-        if (!Error)
-        {
-            std::filesystem::remove(VertexOutput, Error);
-        }
+        std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
         return false;
     }
-
-    return true;
-}
-
-bool FShaderCompiler::LoadProgramBinary(
-    const FString& VertexPath,
-    const FString& FragmentPath,
-    FShaderProgramBinary& OutBinary)
-{
-    FShaderProgramBinary Loaded;
-    if (!ReadBGFXShaderBinary(VertexPath, EShaderStage::Vertex, Loaded.VertexShader)
-        || !ReadBGFXShaderBinary(FragmentPath, EShaderStage::Fragment, Loaded.FragmentShader))
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ShaderCompiler] Could not load a valid BGFX vertex/fragment shader binary pair.");
-        return false;
-    }
-
-    OutBinary = eastl::move(Loaded);
     return true;
 }

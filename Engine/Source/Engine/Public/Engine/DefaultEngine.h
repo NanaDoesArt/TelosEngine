@@ -1,8 +1,26 @@
-﻿#pragma once
+#pragma once
 #include "Engine.h"
+#include "RenderCore/GPUResources.h"
+
+#include <cstdint>
+
 #include "DefaultEngine.generated.h"
 
+class FScene;
+class IRHIDevice;
 class FSceneViewportManager;
+
+class FDefaultSceneContent
+{
+public:
+    bool Initialize(FScene& Scene, IRHIDevice& Device);
+    void Shutdown(FScene& Scene);
+
+private:
+    FVertexBuffer VertexBuffer;
+    FShaderUniform ViewProjectionUniform;
+    uint64_t PrimitiveId = 0;
+};
 
 RCLASS(Config=Engine)
 class RDefaultEngine : public REngine
@@ -20,7 +38,8 @@ public:
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
     int32_t GetWindowHeight() const { return WindowHeight; }
-    
+    virtual ERHIGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
+
 private:
     RPROPERTY(Config)
     FString WindowTitle = FString("Telos Engine");
@@ -31,8 +50,11 @@ private:
     RPROPERTY(Config)
     int32_t WindowHeight = 720;
 
-    
+    RPROPERTY(Config)
+    ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
+
     Engine_API virtual void CreateDefaultEngineWindow();
 
     TSharedPtr<FSceneViewportManager> SceneViewportManager;
+    TUniquePtr<FDefaultSceneContent> DefaultSceneContent;
 };

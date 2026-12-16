@@ -23,6 +23,7 @@ on:
     branches:
       - master
       - Render-RHI
+      - Shaders-implementation
     paths:
       - "HeaderTool/**"
       - "Tests/Resources/HeaderTool/**"
@@ -317,7 +318,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/Render-RHI')
+      (github.event_name == 'push' && (github.ref == 'refs/heads/Render-RHI' || github.ref == 'refs/heads/Shaders-implementation'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

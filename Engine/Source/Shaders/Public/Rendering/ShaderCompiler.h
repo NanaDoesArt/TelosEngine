@@ -11,9 +11,98 @@ enum class EShaderStage : uint8_t
     Compute
 };
 
-// Describes one entry point compiled from engine-authored Slang source into a
-// BGFX shader binary. Tool paths are supplied by the engine's build/tool
-// environment; callers do not construct command lines or know compiler flags.
+enum class EShaderScalarType : uint8_t
+{
+    Unknown,
+    Bool,
+    Int,
+    UInt,
+    Float,
+    Double
+};
+
+struct FShaderInterfaceVariable
+{
+    FString Name;
+    FString Semantic;
+    uint32_t SemanticIndex = 0;
+    uint32_t Location = 0;
+    EShaderScalarType ScalarType = EShaderScalarType::Unknown;
+    uint8_t ComponentCount = 0;
+    bool bSystemValue = false;
+};
+
+struct FShaderStageInterface
+{
+    TArray<FShaderInterfaceVariable> Inputs;
+    TArray<FShaderInterfaceVariable> Outputs;
+};
+
+enum class EShaderParameterKind : uint8_t
+{
+    Uniform,
+    UniformBuffer,
+    Texture,
+    Sampler,
+    StorageTexture,
+    StorageBuffer
+};
+
+enum class EShaderParameterValueType : uint8_t
+{
+    Scalar,
+    Vector,
+    Matrix,
+    Texture,
+    Sampler,
+    Storage,
+    Unknown
+};
+
+enum class EShaderParameterAccess : uint8_t
+{
+    None,
+    ReadOnly,
+    WriteOnly,
+    ReadWrite
+};
+
+// Reflected global shader parameter. Uniform members are reported as individual
+// parameters (matching the binding names a renderer sets by name); textures,
+// samplers, and storage resources retain their declared names and register slots.
+struct FShaderStageParameter
+{
+    FString Name;
+    FString TypeName;
+    EShaderParameterKind Kind = EShaderParameterKind::Uniform;
+    EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;
+    EShaderScalarType ScalarType = EShaderScalarType::Unknown;
+    uint8_t ComponentCount = 1;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint16_t ArrayCount = 1;
+    uint32_t Offset = 0;
+    uint32_t Size = 0;
+    // Declared binding index reported by Slang reflection.
+    uint32_t BindingIndex = 0;
+    // Canonical backend-independent resource slot. Textures/samplers for the
+    // same sampled resource share a slot; compute storage resources receive
+    // distinct slots so a backend can bind every resource in one stage namespace.
+    uint32_t BindingSlot = 0;
+    EShaderParameterAccess Access = EShaderParameterAccess::None;
+    bool bUsed = false;
+};
+
+struct FShaderStageReflection
+{
+    FShaderStageInterface Interface;
+    TArray<FShaderStageParameter> Parameters;
+    uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
+};
+
+// Describes one engine-authored Slang entry point. The output is an intermediate
+// representation consumed by the active RHI backend; no backend target is selected
+// or exposed by this description.
 struct FShaderCompileDesc
 {
     FString SourcePath;
@@ -21,19 +110,15 @@ struct FShaderCompileDesc
     EShaderStage Stage = EShaderStage::Vertex;
     FString OutputPath;
 
-    // Optional overrides. When empty, FShaderCompiler resolves the checked-in
-    // BuildTools distribution for the current host platform.
+    // Optional override. When empty, the engine resolves its checked-in BuildTools
+    // distribution for the current host platform.
     FString SlangCompilerPath;
-    FString BGFXShaderCompilerPath;
     FString WorkingDirectory;
 
-    // Slang emits GLSL as the interchange language. BGFX shaderc then packages
-    // that GLSL into its backend-specific shader binary.
-    FString SlangProfile = "glsl_450";
-    FString BGFXPlatform;
-    FString BGFXProfile;
-    // Optional BGFX varying definition generated from the shader interface/layout.
-    FString BGFXVaryingDefinitionPath;
+    // Slang emits a portable intermediate source representation for the RHI.
+    FString IntermediateTarget = "glsl";
+    FString IntermediateProfile = "glsl_450";
+    bool bColumnMajorMatrices = true;
 
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;
@@ -43,9 +128,6 @@ struct FShaderCompileDesc
     bool IsValid() const;
 };
 
-// Describes the two Slang entry points that make up one graphics program.
-// The Engine owns compilation, binary loading, and creation of the RenderCore
-// resource; callers provide shader source/entry-point descriptions only.
 struct FShaderProgramCompileDesc
 {
     FShaderCompileDesc VertexShader;
@@ -53,34 +135,52 @@ struct FShaderProgramCompileDesc
     FString DebugName;
 };
 
+struct FShaderComputeProgramCompileDesc
+{
+    FShaderCompileDesc ComputeShader;
+    FString DebugName;
+};
+
+using FComputeShaderProgramCompileDesc = FShaderComputeProgramCompileDesc;
+
 struct FShaderProgramBinary
 {
     TArray<uint8_t> VertexShader;
     TArray<uint8_t> FragmentShader;
+    TArray<uint8_t> ComputeShader;
 
     bool IsValid() const
     {
-        return !VertexShader.IsEmpty() && !FragmentShader.IsEmpty();
+        return !ComputeShader.IsEmpty()
+            || (!VertexShader.IsEmpty() && !FragmentShader.IsEmpty());
+    }
+
+    bool IsCompute() const
+    {
+        return !ComputeShader.IsEmpty();
     }
 };
 
 class Shaders_API FShaderCompiler
 {
 public:
-    // Compiles a single entry point to a BGFX shader binary. The intermediate
-    // GLSL file is an implementation detail and is removed unless requested.
-    static bool CompileToBGFXBinary(const FShaderCompileDesc& Desc);
-
-    // Compiles a linked vertex/fragment program as two BGFX shader binaries.
-    // Both descriptions must target the same BGFX platform and profile.
-    static bool CompileProgramToBGFXBinaries(
+    // Compiles Slang entry points to the engine's intermediate shader source.
+    // Backend-specific compilation is delegated to IRHIDevice.
+    static bool CompileToIntermediate(
+        const FShaderCompileDesc& Desc,
+        FShaderStageInterface* OutInterface = nullptr,
+        FShaderStageReflection* OutReflection = nullptr);
+    static bool CompileProgramToIntermediate(
         const FShaderCompileDesc& VertexDesc,
-        const FShaderCompileDesc& FragmentDesc);
+        const FShaderCompileDesc& FragmentDesc,
+        FShaderStageInterface* OutVertexInterface = nullptr,
+        FShaderStageInterface* OutFragmentInterface = nullptr,
+        FShaderStageReflection* OutVertexReflection = nullptr,
+        FShaderStageReflection* OutFragmentReflection = nullptr);
 
-    // Loads a previously compiled pair and validates the BGFX stage signatures.
-    // The resulting byte arrays can be passed to FRHIShaderProgramDesc.
-    static bool LoadProgramBinary(
-        const FString& VertexPath,
-        const FString& FragmentPath,
-        FShaderProgramBinary& OutBinary);
+    // Compiles one compute entry point through the same Slang-to-intermediate
+    // path. Compute entry points carry thread-group metadata in reflection.
+    static bool CompileComputeToIntermediate(
+        const FShaderCompileDesc& Desc,
+        FShaderStageReflection* OutReflection = nullptr);
 };

@@ -45,7 +45,9 @@ FSurfaceApplication::~FSurfaceApplication()
     Shutdown();
 }
 
-void FSurfaceApplication::Initialize(IRHIDevice* InDevice)
+void FSurfaceApplication::Initialize(
+    IRHIDevice* InDevice,
+    IShaderProgramFactory* InShaderPrograms)
 {
     if (bInitialized)
     {
@@ -56,13 +58,14 @@ void FSurfaceApplication::Initialize(IRHIDevice* InDevice)
     bPreviousAutoExitOnWindowClose = Application.GetAutoExitOnWindowClose();
     Application.SetAutoExitOnWindowClose(false);
 
-    SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(new FSurfaceRenderer(InDevice));
+    SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(
+        new FSurfaceRenderer(InDevice, InShaderPrograms));
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
 
     if (!SurfaceRenderer->Initialize())
     {
         TELOS_LOG(LogCore, Warning,
-            "[Surface] Compositor initialized without rendering; window creation will fail.");
+            "[Surface] Compositor initialization failed; window creation will fail.");
     }
 
     bInitialized = true;
@@ -71,7 +74,7 @@ void FSurfaceApplication::Initialize(IRHIDevice* InDevice)
 void FSurfaceApplication::Shutdown()
 {
     // Render targets must go before the native windows they present into. The borrowed
-    // RHI device is owned by Engine and is deliberately not shut down here.
+    // RHI device and shader provider are owned by Engine and are not shut down here.
     while (!Windows.IsEmpty())
     {
         TSharedRef<SurfaceWindow> Window = Windows[Windows.Num() - 1];
@@ -258,7 +261,7 @@ IRHIDevice* FSurfaceApplication::GetRenderDevice() const
     return SurfaceRenderer ? SurfaceRenderer->GetDevice() : nullptr;
 }
 
-void FSurfaceApplication::Tick(float DeltaSeconds)
+void FSurfaceApplication::Tick()
 {
     if (!bInitialized)
     {
@@ -313,16 +316,18 @@ void FSurfaceApplication::Tick(float DeltaSeconds)
         }
     }
 
-    if (SurfaceRenderer && SurfaceRenderer->IsInitialized())
+}
+
+void FSurfaceApplication::Render(float DeltaSeconds)
+{
+    if (!bInitialized || !SurfaceRenderer || !SurfaceRenderer->IsInitialized())
     {
-        SurfaceRenderer->BeginFrame();
+        return;
+    }
 
-        for (const TSharedRef<SurfaceWindow>& Window : Windows)
-        {
-            SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
-        }
-
-        SurfaceRenderer->EndFrame();
+    for (const TSharedRef<SurfaceWindow>& Window : Windows)
+    {
+        SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
     }
 }
 

@@ -4,6 +4,7 @@
 #include "WorldObject.generated.h"
 
 class RWorld;
+class WComponent;
 
 RCLASS()
 class Engine_API WObject : public RObject
@@ -11,10 +12,9 @@ class Engine_API WObject : public RObject
     GENERATED()
 
 public:
-    // Resolves the owning world through this object's Outer chain. Returns nullptr
-    // when the object is not currently contained by a world.
     virtual RWorld* GetWorld() const;
+    virtual void BeginPlay();
+    virtual void Tick(float DeltaTime);
 
-    virtual void BeginPlay() {}
-    virtual void Tick(float DeltaTime) {}
 };
+

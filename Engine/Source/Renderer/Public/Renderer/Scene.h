@@ -1,9 +1,10 @@
 #pragma once
 
-#include "SceneAPI.h"
+#include "RendererAPI.h"
 #include "Containers/Array.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
+#include "RenderCore/ShaderProgramFactory.h"
 
 #include <cstdint>
 
@@ -15,6 +16,11 @@ struct FScenePrimitive
     FVertexBuffer* VertexBuffer = nullptr;
     FIndexBuffer* IndexBuffer = nullptr;
     FShaderProgram* Program = nullptr;
+
+    // When Program is null, the scene renderer can build and cache a program
+    // from this source description through the RenderCore shader service.
+    FShaderProgramSourceDesc ShaderSource;
+
     FShaderUniform* ViewProjectionUniform = nullptr;
     FShaderUniform* WorldTransformUniform = nullptr;
     FShaderUniform* BaseColorSampler = nullptr;
@@ -39,8 +45,18 @@ struct FScenePrimitive
 
     bool IsRenderable() const
     {
-        if (!bVisible || !VertexBuffer || !VertexBuffer->IsValid() || !Program || !Program->IsValid())
+        const bool bHasProgram = Program && Program->IsValid();
+        const bool bHasShaderSource =
+            (!ShaderSource.VertexSourcePath.IsEmpty() || !ShaderSource.VertexSource.IsEmpty())
+            && (!ShaderSource.FragmentSourcePath.IsEmpty() || !ShaderSource.FragmentSource.IsEmpty())
+            && !ShaderSource.VertexEntryPoint.IsEmpty()
+            && !ShaderSource.FragmentEntryPoint.IsEmpty();
+
+        if (!bVisible || (!bHasProgram && !bHasShaderSource)
+            || !VertexBuffer || !VertexBuffer->IsValid())
+        {
             return false;
+        }
 
         const FRHIVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
         if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
@@ -64,7 +80,7 @@ struct FScenePrimitive
 
 // Renderer-facing representation of a world's renderable state. It is owned by
 // RWorld and deliberately has no RObject or gameplay-module dependencies.
-class Scene_API FScene
+class Renderer_API FScene
 {
 public:
     FScene() = default;

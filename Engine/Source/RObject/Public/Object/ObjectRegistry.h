@@ -472,6 +472,10 @@ public:
     const RObject* GetCDO(const FString& Name) const;
     const FClassInfo* FindClass(const FString& Name) const;
 
+    // Returns every registered subclass (including BaseClass), sorted by reflected name.
+    // The returned pointers are non-owning and remain valid only while their modules stay loaded.
+    TArray<const FClassInfo*> GetDerivedClasses(const FClassInfo* BaseClass) const;
+
     // Validates a non-owning class handle without dereferencing it. Handles become
     // stale when their owning module unregisters its reflected class.
     bool IsRegisteredClass(const FClassInfo* Class) const;

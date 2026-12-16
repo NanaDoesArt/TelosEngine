@@ -527,9 +527,9 @@ if(NOT ALIAS_RESULT EQUAL 0)
 endif()
 file(READ "${ALIAS_DIRECTORY}/ModuleReflection.cpp" ALIAS_GENERATED)
 foreach(EXPECTED
-        "RREFLECT_TYPE_WITH_MEMBERS(FAliasFunctionLike"
+        "RegisterReflectedTypeWithMetadata<FAliasFunctionLike>"
         "MakeProperty<FAliasFunctionLike, &FAliasFunctionLike::Value>"
-        "RREFLECT_TYPE_WITH_MEMBERS(FAliasObjectLike"
+        "RegisterReflectedTypeWithMetadata<FAliasObjectLike>"
         "MakeProperty<FAliasObjectLike, &FAliasObjectLike::Value>")
     string(FIND "${ALIAS_GENERATED}" "${EXPECTED}" ALIAS_POSITION)
     if(ALIAS_POSITION EQUAL -1)
@@ -684,8 +684,10 @@ foreach(EXPECTED "FActiveStructAlias" "FRedefinedStructAlias")
     endif()
 endforeach()
 foreach(EXPECTED_KIND
-        "RREFLECT_TYPE(FActiveStructAlias, \"HeaderTool_ActiveAliasTests\")"
-        "RREFLECT_TYPE(FRedefinedStructAlias, \"HeaderTool_ActiveAliasTests\")")
+        "RegisterReflectedTypeWithMetadata<FActiveStructAlias>"
+        "ETypeKind::Struct, \"FActiveStructAlias\""
+        "RegisterReflectedTypeWithMetadata<FRedefinedStructAlias>"
+        "ETypeKind::Struct, \"FRedefinedStructAlias\"")
     string(FIND "${ACTIVE_ALIAS_GENERATED}" "${EXPECTED_KIND}" ACTIVE_ALIAS_KIND_POSITION)
     if(ACTIVE_ALIAS_KIND_POSITION EQUAL -1)
         message(FATAL_ERROR

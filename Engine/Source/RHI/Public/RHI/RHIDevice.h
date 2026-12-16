@@ -75,6 +75,20 @@ protected:
     IRHIIndexBuffer() = default;
 };
 
+class RHI_API IRHIStorageBuffer
+{
+public:
+    virtual ~IRHIStorageBuffer() = default;
+    virtual const FRHIStorageBufferDesc& GetDesc() const = 0;
+    virtual bool IsValid() const = 0;
+    virtual bool Update(uint32_t Offset, const void* Data, uint32_t Size) = 0;
+    // Explicit blocking readback for diagnostics and validation. This may stall the GPU
+    // and should not be used in a per-frame rendering path.
+    virtual bool Readback(uint32_t Offset, void* Data, uint32_t Size) = 0;
+protected:
+    IRHIStorageBuffer() = default;
+};
+
 class RHI_API IRHIShaderProgram
 {
 public:
@@ -82,6 +96,32 @@ public:
     virtual bool IsValid() const = 0;
 protected:
     IRHIShaderProgram() = default;
+};
+
+
+class RHI_API IRHIComputeShaderProgram
+{
+public:
+    virtual ~IRHIComputeShaderProgram() = default;
+    virtual bool IsValid() const = 0;
+protected:
+    IRHIComputeShaderProgram() = default;
+};
+
+
+class RHI_API IRHIComputePass
+{
+public:
+    virtual ~IRHIComputePass() = default;
+
+    virtual bool Begin() = 0;
+    virtual bool BindProgram(IRHIComputeShaderProgram& Program) = 0;
+    virtual bool BindStorageBuffer(uint8_t Binding, IRHIStorageBuffer& Buffer, ERHIAccess Access) = 0;
+    virtual bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1) = 0;
+    virtual void End() = 0;
+
+protected:
+    IRHIComputePass() = default;
 };
 
 
@@ -138,12 +178,20 @@ public:
     virtual void Shutdown() = 0;
     virtual bool IsInitialized() const = 0;
     virtual const char* GetBackendName() const = 0;
+    virtual FRHIDeviceCapabilities GetCapabilities() const = 0;
+    virtual FRHIShaderCompilerOptions GetShaderCompilerOptions() const = 0;
 
     virtual TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) = 0;
     virtual TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) = 0;
     virtual TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) = 0;
     virtual TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) = 0;
+    virtual TUniquePtr<IRHIStorageBuffer> CreateStorageBuffer(const FRHIStorageBufferDesc& Desc, const void* InitialData) = 0;
+    // Compiles an intermediate shader representation using the active backend's
+    // toolchain and target. The returned bytes are opaque to RHI clients.
+    virtual bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) = 0;
     virtual TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIComputeShaderProgram> CreateComputeShaderProgram(const FRHIComputeShaderProgramDesc& Desc) = 0;
+    virtual TUniquePtr<IRHIComputePass> CreateComputePass(const char* DebugName) = 0;
     virtual TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) = 0;
     virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;
 

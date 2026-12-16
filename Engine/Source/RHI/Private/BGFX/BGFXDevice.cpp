@@ -1,6 +1,7 @@
 #include "BGFX/BGFXDevice.h"
 
 #include "Core.h"
+#include "BGFX/BGFXShaderCompiler.h"
 
 #include <bgfx/bgfx.h>
 
@@ -39,6 +40,90 @@ namespace
         case ERHIFormat::Unknown:
         default: return bDepth ? bgfx::TextureFormat::D24S8 : bgfx::TextureFormat::RGBA8;
         }
+    }
+
+    bool ResolveBGFXRenderer(ERHIGraphicsAPI RequestedAPI, bgfx::RendererType::Enum& OutRenderer)
+    {
+        bgfx::RendererType::Enum Supported[16]{};
+        const uint8_t SupportedCount = bgfx::getSupportedRenderers(
+            static_cast<uint8_t>(sizeof(Supported) / sizeof(Supported[0])), Supported);
+
+        TELOS_LOG(LogCore, Info, "[RHI/BGFX] BGFX reports {} supported renderer(s).",
+            static_cast<uint32_t>(SupportedCount));
+        for (uint8_t Index = 0; Index < SupportedCount; ++Index)
+        {
+            TELOS_LOG(LogCore, Info, "[RHI/BGFX] Supported renderer[{}]: {} ({})",
+                static_cast<uint32_t>(Index),
+                bgfx::getRendererName(Supported[Index]),
+                static_cast<uint32_t>(Supported[Index]));
+        }
+
+        auto ToRenderer = [](ERHIGraphicsAPI API) -> bgfx::RendererType::Enum
+        {
+            switch (API)
+            {
+            case ERHIGraphicsAPI::Vulkan: return bgfx::RendererType::Vulkan;
+            case ERHIGraphicsAPI::Direct3D11: return bgfx::RendererType::Direct3D11;
+            case ERHIGraphicsAPI::Direct3D12: return bgfx::RendererType::Direct3D12;
+            case ERHIGraphicsAPI::Metal: return bgfx::RendererType::Metal;
+            case ERHIGraphicsAPI::OpenGL: return bgfx::RendererType::OpenGL;
+            case ERHIGraphicsAPI::OpenGLES: return bgfx::RendererType::OpenGLES;
+            case ERHIGraphicsAPI::Default: break;
+            }
+            return bgfx::RendererType::Count;
+        };
+
+        if (RequestedAPI != ERHIGraphicsAPI::Default)
+        {
+            const bgfx::RendererType::Enum RequestedRenderer = ToRenderer(RequestedAPI);
+            for (uint8_t Index = 0; Index < SupportedCount; ++Index)
+            {
+                if (Supported[Index] == RequestedRenderer)
+                {
+                    OutRenderer = RequestedRenderer;
+                    return true;
+                }
+            }
+
+            TELOS_LOG(LogCore, Error,
+                "[RHI] Requested graphics API is not supported by this platform or BGFX build.");
+            return false;
+        }
+
+#if defined(_WIN32)
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Direct3D12, ERHIGraphicsAPI::Direct3D11,
+            ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGL
+        };
+#elif defined(__APPLE__)
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Metal, ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGL
+        };
+#elif defined(__ANDROID__)
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGLES, ERHIGraphicsAPI::OpenGL
+        };
+#else
+        constexpr ERHIGraphicsAPI PreferredAPIs[] = {
+            ERHIGraphicsAPI::Vulkan, ERHIGraphicsAPI::OpenGL, ERHIGraphicsAPI::OpenGLES
+        };
+#endif
+
+        for (ERHIGraphicsAPI API : PreferredAPIs)
+        {
+            const bgfx::RendererType::Enum Candidate = ToRenderer(API);
+            for (uint8_t Index = 0; Index < SupportedCount; ++Index)
+            {
+                if (Supported[Index] == Candidate)
+                {
+                    OutRenderer = Candidate;
+                    return true;
+                }
+            }
+        }
+
+        TELOS_LOG(LogCore, Error, "[RHI] No supported graphics API was found for this platform.");
+        return false;
     }
 
     void ConfigureSwapChain(bgfx::SwapChain& SwapChain, const FRHIRenderTargetDesc& Desc)
@@ -179,6 +264,60 @@ private:
     bgfx::IndexBufferHandle Handle = BGFX_INVALID_HANDLE;
 };
 
+class FBGFXStorageBuffer final : public IRHIStorageBuffer
+{
+public:
+    FBGFXStorageBuffer(const FRHIStorageBufferDesc& InDesc, bgfx::DynamicVertexBufferHandle InHandle)
+        : Desc(InDesc), Handle(InHandle) {}
+    ~FBGFXStorageBuffer() override
+    {
+        if (bgfx::isValid(Handle))
+            bgfx::destroy(Handle);
+    }
+    const FRHIStorageBufferDesc& GetDesc() const override { return Desc; }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::DynamicVertexBufferHandle GetHandle() const { return Handle; }
+
+    bool Update(uint32_t Offset, const void* Data, uint32_t Size) override
+    {
+        // BGFX forbids CPU updates for buffers carrying COMPUTE_WRITE. A read-only
+        // compute buffer can still be populated/refreshed by the CPU.
+        if (!IsValid() || Desc.Access != ERHIAccess::Read || !Data || Size == 0
+            || (Offset % sizeof(uint32_t)) != 0 || (Size % sizeof(uint32_t)) != 0
+            || static_cast<uint64_t>(Offset) + Size > Desc.Size)
+            return false;
+
+        bgfx::update(Handle, Offset / sizeof(uint32_t), bgfx::copy(Data, Size));
+        return true;
+    }
+
+    bool Readback(uint32_t Offset, void* Data, uint32_t Size) override
+    {
+        if (!IsValid() || !Data || Size == 0
+            || (Offset % sizeof(uint32_t)) != 0 || (Size % sizeof(uint32_t)) != 0
+            || static_cast<uint64_t>(Offset) + Size > Desc.Size
+            || !bgfx::getCaps())
+            return false;
+
+        bgfx::BufferRegion Region;
+        Region.init(bgfx::BufferHandle(Handle), Offset, Size);
+        const uint32_t ReadyFrame = bgfx::read(Region, Data);
+
+        // bgfx::read() writes into caller-owned memory when ReadyFrame is reached.
+        // Advancing frames here deliberately makes this operation blocking; the
+        // public contract warns callers not to use it in the render loop.
+        while (static_cast<int32_t>(bgfx::frame() - ReadyFrame) < 0)
+        {
+        }
+
+        return true;
+    }
+
+private:
+    FRHIStorageBufferDesc Desc;
+    bgfx::DynamicVertexBufferHandle Handle = BGFX_INVALID_HANDLE;
+};
+
 class FBGFXShaderProgram final : public IRHIShaderProgram
 {
 public:
@@ -190,7 +329,48 @@ private:
     bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
 };
 
+class FBGFXComputeShaderProgram final : public IRHIComputeShaderProgram
+{
+public:
+    explicit FBGFXComputeShaderProgram(bgfx::ProgramHandle InHandle) : Handle(InHandle) {}
+    ~FBGFXComputeShaderProgram() override { if (bgfx::isValid(Handle)) bgfx::destroy(Handle); }
+    bool IsValid() const override { return bgfx::isValid(Handle); }
+    bgfx::ProgramHandle GetHandle() const { return Handle; }
+private:
+    bgfx::ProgramHandle Handle = BGFX_INVALID_HANDLE;
+};
+
 class FBGFXDevice;
+
+class FBGFXComputePass final : public IRHIComputePass
+{
+public:
+    FBGFXComputePass(FBGFXDevice& InOwner, bgfx::ViewId InViewId, const char* DebugName);
+    ~FBGFXComputePass() override;
+
+    bool Begin() override;
+    bool BindProgram(IRHIComputeShaderProgram& Program) override;
+    bool BindStorageBuffer(uint8_t Binding, IRHIStorageBuffer& Buffer, ERHIAccess Access) override;
+    bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ) override;
+    void End() override;
+
+    bgfx::ViewId GetViewId() const { return ViewId; }
+
+private:
+    struct FStorageBinding
+    {
+        uint8_t Stage = 0;
+        bgfx::DynamicVertexBufferHandle Handle = BGFX_INVALID_HANDLE;
+        ERHIAccess Access = ERHIAccess::Read;
+    };
+
+    FBGFXDevice& Owner;
+    bgfx::ViewId ViewId = bgfx::kInvalidHandle;
+    bgfx::ProgramHandle BoundProgram = BGFX_INVALID_HANDLE;
+    TArray<FStorageBinding> StorageBindings;
+    bool bActive = false;
+};
+
 
 class FBGFXRenderTarget final : public IRHIRenderTarget
 {
@@ -260,6 +440,8 @@ private:
     bgfx::IndexBufferHandle BoundIndexBuffer = BGFX_INVALID_HANDLE;
     uint32_t BoundVertexCount = 0;
     uint32_t BoundIndexCount = 0;
+    bool bLoggedUniformBinding = false;
+    bool bLoggedDrawSubmission = false;
 };
 
 class FBGFXDevice final : public IRHIDevice
@@ -271,12 +453,66 @@ public:
     void Shutdown() override;
     bool IsInitialized() const override { return bInitialized; }
     const char* GetBackendName() const override { return "BGFX"; }
+    FRHIDeviceCapabilities GetCapabilities() const override
+    {
+        FRHIDeviceCapabilities Capabilities;
+        if (!bInitialized)
+            return Capabilities;
+
+        const bgfx::Caps* BGFXCapabilities = bgfx::getCaps();
+        if (!BGFXCapabilities)
+            return Capabilities;
+
+        Capabilities.bIsKnown = true;
+        Capabilities.bComputeShaders =
+            (BGFXCapabilities->supported & BGFX_CAPS_COMPUTE) != 0;
+        Capabilities.MaxComputeBindings = BGFXCapabilities->limits.maxComputeBindings;
+        return Capabilities;
+    }
+
+    FRHIShaderCompilerOptions GetShaderCompilerOptions() const override
+    {
+        FRHIShaderCompilerOptions Options;
+        Options.MatrixLayout = ERHIShaderMatrixLayout::ColumnMajor;
+
+        // BGFX shaderc's raw path accepts GLSL only for its OpenGL profile.
+        // Its D3D, Vulkan and Metal profiles consume HLSL and translate it
+        // into the renderer's native shader representation.
+        switch (bgfx::getRendererType())
+        {
+        case bgfx::RendererType::OpenGL:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::GLSL;
+            Options.Profile = "glsl_430";
+            break;
+        case bgfx::RendererType::Direct3D11:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
+            Options.Profile = "sm_5_0";
+            break;
+        case bgfx::RendererType::Direct3D12:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
+            Options.Profile = "sm_6_0";
+            break;
+        case bgfx::RendererType::Vulkan:
+        case bgfx::RendererType::Metal:
+            Options.SourceLanguage = ERHIShaderSourceLanguage::HLSL;
+            Options.Profile = "sm_5_0";
+            break;
+        default:
+            Options.Profile.Empty();
+            break;
+        }
+        return Options;
+    }
 
     TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) override;
     TUniquePtr<IRHITexture> CreateTexture(const FRHITextureDesc& Desc) override;
     TUniquePtr<IRHIVertexBuffer> CreateVertexBuffer(const FRHIVertexBufferDesc& Desc, const void* InitialData) override;
     TUniquePtr<IRHIIndexBuffer> CreateIndexBuffer(const FRHIIndexBufferDesc& Desc, const void* InitialData) override;
+    TUniquePtr<IRHIStorageBuffer> CreateStorageBuffer(const FRHIStorageBufferDesc& Desc, const void* InitialData) override;
+    bool CompileShader(const FRHIShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary) override;
     TUniquePtr<IRHIShaderProgram> CreateShaderProgram(const FRHIShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIComputeShaderProgram> CreateComputeShaderProgram(const FRHIComputeShaderProgramDesc& Desc) override;
+    TUniquePtr<IRHIComputePass> CreateComputePass(const char* DebugName) override;
     TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) override;
     TUniquePtr<IRHIPass> CreatePass(const char* DebugName) override;
 
@@ -286,6 +522,7 @@ public:
 
     void ReleaseRenderTarget(FBGFXRenderTarget& Target);
     void ReleasePass(FBGFXPass& Pass);
+    void ReleaseComputePass(FBGFXComputePass& Pass);
 
     bgfx::ViewId AllocateViewId();
     void ReleaseViewId(bgfx::ViewId ViewId);
@@ -300,6 +537,8 @@ private:
     bool bHasMainSwapChain = false;
     bool bInitializedWithMainSwapChain = false;
     bool bInFrame = false;
+    uint32_t FrameStatsFrameCounter = 0;
+    uint8_t FrameStatsSampleCount = 0;
     uint16_t NextViewId = 0;
     TArray<uint16_t> FreeViewIds;
 };
@@ -648,20 +887,43 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
     if (!BGFXUniform->IsValid() || !Data || Count == 0
         || BGFXUniform->GetDesc().Type == ERHIUniformType::Sampler
         || Count > BGFXUniform->GetDesc().Count)
-        return;
-
-    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
     {
+        if (!bLoggedUniformBinding)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI/BGFX] Uniform update rejected: valid={}, data={}, count={}, capacity={}, name='{}'.",
+                BGFXUniform->IsValid(), Data != nullptr, Count, BGFXUniform->GetDesc().Count,
+                BGFXUniform->GetDesc().Name);
+            bLoggedUniformBinding = true;
+        }
+        return;
+    }
+
+    if (!bLoggedUniformBinding)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] First uniform update: name='{}', type={}, count={}.",
+            BGFXUniform->GetDesc().Name,
+            static_cast<uint32_t>(BGFXUniform->GetDesc().Type),
+            Count);
+        bLoggedUniformBinding = true;
+    }
+
+    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat3
+        || BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
+    {
+        const uint32_t Dimension = BGFXUniform->GetDesc().Type == ERHIUniformType::Mat3 ? 3u : 4u;
+        const uint32_t MatrixElementCount = Dimension * Dimension;
         const float* Source = static_cast<const float*>(Data);
         TArray<float> Transposed;
-        Transposed.Reserve(static_cast<int32_t>(Count) * 16);
+        Transposed.Reserve(static_cast<int32_t>(Count) * static_cast<int32_t>(MatrixElementCount));
         for (uint16_t MatrixIndex = 0; MatrixIndex < Count; ++MatrixIndex)
         {
-            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * 16;
-            for (uint32_t Column = 0; Column < 4; ++Column)
+            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * MatrixElementCount;
+            for (uint32_t Column = 0; Column < Dimension; ++Column)
             {
-                for (uint32_t Row = 0; Row < 4; ++Row)
-                    Transposed.Add(Matrix[Row * 4 + Column]);
+                for (uint32_t Row = 0; Row < Dimension; ++Row)
+                    Transposed.Add(Matrix[Row * Dimension + Column]);
             }
         }
         // bgfx shader uniforms use the native column-major matrix representation.
@@ -674,13 +936,33 @@ void FBGFXPass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Coun
 
 void FBGFXPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
-    if (bgfx::isValid(BoundVertexBuffer) && bgfx::isValid(BoundProgram) && VertexCount > 0
-        && static_cast<uint64_t>(FirstVertex) + VertexCount <= BoundVertexCount)
+    const bool bCanSubmit = bgfx::isValid(BoundVertexBuffer)
+        && bgfx::isValid(BoundProgram) && VertexCount > 0
+        && static_cast<uint64_t>(FirstVertex) + VertexCount <= BoundVertexCount;
+    if (!bCanSubmit)
     {
-        bgfx::setVertexBuffer(0, BoundVertexBuffer, FirstVertex, VertexCount);
-        bgfx::setState(ToBGFXPipelineFlags(PipelineState));
-        bgfx::submit(ViewId, BoundProgram);
-        bTouched = true;
+        if (!bLoggedDrawSubmission)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI/BGFX] Draw rejected: vertexBuffer={}, program={}, requestedVertices={}, firstVertex={}, availableVertices={}, view={}.",
+                bgfx::isValid(BoundVertexBuffer), bgfx::isValid(BoundProgram),
+                VertexCount, FirstVertex, BoundVertexCount, ViewId);
+            bLoggedDrawSubmission = true;
+        }
+        return;
+    }
+
+    bgfx::setVertexBuffer(0, BoundVertexBuffer, FirstVertex, VertexCount);
+    bgfx::setState(ToBGFXPipelineFlags(PipelineState));
+    bgfx::submit(ViewId, BoundProgram);
+    bTouched = true;
+
+    if (!bLoggedDrawSubmission)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] Draw submitted: vertices={}, firstVertex={}, view={}.",
+            VertexCount, FirstVertex, ViewId);
+        bLoggedDrawSubmission = true;
     }
 }
 
@@ -739,15 +1021,31 @@ bool FBGFXDevice::EnsureInitialized(const FRHIRenderTargetDesc& InitialTarget)
         return false;
     }
 
+    bgfx::RendererType::Enum Renderer = bgfx::RendererType::Count;
+    if (!ResolveBGFXRenderer(Desc.GraphicsAPI, Renderer))
+        return false;
+
+    TELOS_LOG(LogCore, Info, "[RHI/BGFX] Selected renderer: {} ({}).",
+        bgfx::getRendererName(Renderer), static_cast<uint32_t>(Renderer));
+
     bgfx::Init Init;
-    Init.type = bgfx::RendererType::Count;
-    Init.fallback = true;
+    Init.type = Renderer;
+    Init.fallback = false;
     Init.debug = Desc.bEnableDebug;
     Init.platformData.type = ToBGFXWindowHandleType(InitialTarget.Window.Kind);
     Init.reset = Desc.bVSync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
 
     if (InitialTarget.Kind == ERHIRenderTargetKind::Window)
     {
+        TELOS_LOG(LogCore, Info,
+            "[RHI/BGFX] Initial window: kind={}, native-window=0x{:x}, native-display=0x{:x}, size={}x{}.",
+            static_cast<uint32_t>(InitialTarget.Window.Kind),
+            static_cast<uintptr_t>(InitialTarget.Window.Window),
+            static_cast<uintptr_t>(InitialTarget.Window.Display),
+            InitialTarget.Width,
+            InitialTarget.Height);
+        // BGFX keeps the native window/display pair on the initial swap-chain
+        // description; PlatformData only carries the native handle type/context.
         ConfigureSwapChain(Init.swapChain, InitialTarget);
     }
 
@@ -779,6 +1077,8 @@ void FBGFXDevice::Shutdown()
     bHasMainSwapChain = false;
     bInitializedWithMainSwapChain = false;
     bInFrame = false;
+    FrameStatsFrameCounter = 0;
+    FrameStatsSampleCount = 0;
     NextViewId = 0;
     FreeViewIds.Empty();
 }
@@ -976,6 +1276,59 @@ TUniquePtr<IRHIIndexBuffer> FBGFXDevice::CreateIndexBuffer(
     return TUniquePtr<IRHIIndexBuffer>(new FBGFXIndexBuffer(InDesc, Handle));
 }
 
+TUniquePtr<IRHIStorageBuffer> FBGFXDevice::CreateStorageBuffer(
+    const FRHIStorageBufferDesc& InDesc,
+    const void* InitialData)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIStorageBuffer>();
+
+    // This BGFX revision exposes compute buffers through vertex/index buffer
+    // handles. A four-byte scalar vertex layout gives the RHI a byte-addressable
+    // backing allocation without leaking BGFX types into public interfaces.
+    bgfx::VertexLayout Layout;
+    Layout.begin();
+    Layout.add(bgfx::Attrib::Position, 1, bgfx::AttribType::Float);
+    Layout.end();
+
+    uint16_t Flags = 0;
+    switch (InDesc.Access)
+    {
+    case ERHIAccess::Read:
+        Flags = BGFX_BUFFER_COMPUTE_READ;
+        break;
+    case ERHIAccess::Write:
+        Flags = BGFX_BUFFER_COMPUTE_WRITE;
+        break;
+    case ERHIAccess::ReadWrite:
+        Flags = BGFX_BUFFER_COMPUTE_READ_WRITE;
+        break;
+    default:
+        return TUniquePtr<IRHIStorageBuffer>();
+    }
+
+    const uint32_t ElementCount = InDesc.Size / sizeof(uint32_t);
+    const bgfx::DynamicVertexBufferHandle Handle = InitialData
+        ? bgfx::createDynamicVertexBuffer(bgfx::copy(InitialData, InDesc.Size), Layout, Flags)
+        : bgfx::createDynamicVertexBuffer(ElementCount, Layout, Flags);
+    if (!bgfx::isValid(Handle))
+        return TUniquePtr<IRHIStorageBuffer>();
+
+    return TUniquePtr<IRHIStorageBuffer>(new FBGFXStorageBuffer(InDesc, Handle));
+}
+
+bool FBGFXDevice::CompileShader(
+    const FRHIShaderCompileDesc& Desc,
+    TArray<uint8_t>& OutBinary)
+{
+    if (!bInitialized)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] Cannot compile a shader before device initialization.");
+        return false;
+    }
+    return CompileBGFXShader(Desc, bgfx::getRendererType(), OutBinary);
+}
+
 TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
     const FRHIShaderProgramDesc& InDesc)
 {
@@ -1007,6 +1360,161 @@ TUniquePtr<IRHIShaderProgram> FBGFXDevice::CreateShaderProgram(
 }
 
 
+TUniquePtr<IRHIComputeShaderProgram> FBGFXDevice::CreateComputeShaderProgram(
+    const FRHIComputeShaderProgramDesc& InDesc)
+{
+    if (!bInitialized || !InDesc.IsValid())
+        return TUniquePtr<IRHIComputeShaderProgram>();
+
+    const FRHIDeviceCapabilities Capabilities = GetCapabilities();
+    if (!Capabilities.bIsKnown || !Capabilities.bComputeShaders)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RHI/BGFX] Cannot create a compute program: compute shaders are not supported by the active renderer.");
+        return TUniquePtr<IRHIComputeShaderProgram>();
+    }
+
+    const bgfx::ShaderHandle ComputeShader = bgfx::createShader(
+        bgfx::copy(InDesc.ComputeShaderData, InDesc.ComputeShaderSize));
+    if (!bgfx::isValid(ComputeShader))
+        return TUniquePtr<IRHIComputeShaderProgram>();
+
+    // BGFX uses the single-shader createProgram overload for compute programs.
+    // Passing true transfers shader lifetime to the returned program.
+    const bgfx::ProgramHandle Program = bgfx::createProgram(ComputeShader, true);
+    if (!bgfx::isValid(Program))
+    {
+        bgfx::destroy(ComputeShader);
+        return TUniquePtr<IRHIComputeShaderProgram>();
+    }
+
+    return TUniquePtr<IRHIComputeShaderProgram>(new FBGFXComputeShaderProgram(Program));
+}
+
+FBGFXComputePass::FBGFXComputePass(
+    FBGFXDevice& InOwner,
+    bgfx::ViewId InViewId,
+    const char* DebugName)
+    : Owner(InOwner)
+    , ViewId(InViewId)
+{
+    if (DebugName && DebugName[0] != '\0')
+        bgfx::setViewName(ViewId, DebugName);
+}
+
+FBGFXComputePass::~FBGFXComputePass()
+{
+    Owner.ReleaseComputePass(*this);
+}
+
+bool FBGFXComputePass::Begin()
+{
+    if (!Owner.IsInitialized() || !Owner.GetCapabilities().bComputeShaders)
+        return false;
+
+    BoundProgram = BGFX_INVALID_HANDLE;
+    StorageBindings.Empty();
+    bActive = true;
+    return true;
+}
+
+bool FBGFXComputePass::BindProgram(IRHIComputeShaderProgram& Program)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXProgram = static_cast<FBGFXComputeShaderProgram*>(&Program);
+    if (!BGFXProgram || !BGFXProgram->IsValid())
+    {
+        BoundProgram = BGFX_INVALID_HANDLE;
+        return false;
+    }
+
+    // Program handles are intentionally exposed only to this backend pass.
+    // The wrapper owns the handle and remains the caller's lifetime responsibility.
+    // FBGFXComputeShaderProgram provides the private handle accessor below.
+    BoundProgram = BGFXProgram->GetHandle();
+    return true;
+}
+
+bool FBGFXComputePass::BindStorageBuffer(
+    uint8_t Binding,
+    IRHIStorageBuffer& Buffer,
+    ERHIAccess Access)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXBuffer = static_cast<FBGFXStorageBuffer*>(&Buffer);
+    if (!BGFXBuffer || !BGFXBuffer->IsValid())
+        return false;
+
+    const ERHIAccess AllocatedAccess = BGFXBuffer->GetDesc().Access;
+    const bool bAccessAllowed = AllocatedAccess == ERHIAccess::ReadWrite
+        || AllocatedAccess == Access;
+    if (!bAccessAllowed)
+        return false;
+
+    const FRHIDeviceCapabilities Capabilities = Owner.GetCapabilities();
+    if (!Capabilities.bIsKnown || !Capabilities.bComputeShaders
+        || Binding >= Capabilities.MaxComputeBindings)
+        return false;
+
+    for (uint32_t Index = 0; Index < StorageBindings.Num(); ++Index)
+    {
+        if (StorageBindings[Index].Stage == Binding)
+        {
+            StorageBindings[Index].Handle = BGFXBuffer->GetHandle();
+            StorageBindings[Index].Access = Access;
+            return true;
+        }
+    }
+
+    FStorageBinding NewBinding;
+    NewBinding.Stage = Binding;
+    NewBinding.Handle = BGFXBuffer->GetHandle();
+    NewBinding.Access = Access;
+    StorageBindings.Add(NewBinding);
+    return true;
+}
+
+bool FBGFXComputePass::Dispatch(
+    uint32_t GroupCountX,
+    uint32_t GroupCountY,
+    uint32_t GroupCountZ)
+{
+    if (!bActive || !bgfx::isValid(BoundProgram)
+        || GroupCountX == 0 || GroupCountY == 0 || GroupCountZ == 0)
+        return false;
+
+    for (uint32_t Index = 0; Index < StorageBindings.Num(); ++Index)
+    {
+        const FStorageBinding& Binding = StorageBindings[Index];
+        if (!bgfx::isValid(Binding.Handle))
+            return false;
+
+        bgfx::Access::Enum BGFXAccess = bgfx::Access::Read;
+        switch (Binding.Access)
+        {
+        case ERHIAccess::Read: BGFXAccess = bgfx::Access::Read; break;
+        case ERHIAccess::Write: BGFXAccess = bgfx::Access::Write; break;
+        case ERHIAccess::ReadWrite: BGFXAccess = bgfx::Access::ReadWrite; break;
+        default: return false;
+        }
+        bgfx::setBuffer(Binding.Stage, Binding.Handle, BGFXAccess);
+    }
+
+    bgfx::dispatch(ViewId, BoundProgram, GroupCountX, GroupCountY, GroupCountZ);
+    return true;
+}
+
+void FBGFXComputePass::End()
+{
+    bActive = false;
+    BoundProgram = BGFX_INVALID_HANDLE;
+    StorageBindings.Empty();
+}
+
 TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc)
 {
     if (!bInitialized || !InDesc.IsValid())
@@ -1017,6 +1525,7 @@ TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc
     {
     case ERHIUniformType::Sampler: Type = bgfx::UniformType::Sampler; break;
     case ERHIUniformType::Vec4: Type = bgfx::UniformType::Vec4; break;
+    case ERHIUniformType::Mat3: Type = bgfx::UniformType::Mat3; break;
     case ERHIUniformType::Mat4: Type = bgfx::UniformType::Mat4; break;
     }
 
@@ -1045,6 +1554,21 @@ TUniquePtr<IRHIPass> FBGFXDevice::CreatePass(const char* DebugName)
     return TUniquePtr<IRHIPass>(new FBGFXPass(*this, ViewId, DebugName));
 }
 
+TUniquePtr<IRHIComputePass> FBGFXDevice::CreateComputePass(const char* DebugName)
+{
+    if (!bInitialized || !GetCapabilities().bComputeShaders)
+        return TUniquePtr<IRHIComputePass>();
+
+    const bgfx::ViewId ViewId = AllocateViewId();
+    if (ViewId == bgfx::kInvalidHandle)
+    {
+        TELOS_LOG(LogCore, Error, "[RHI/BGFX] No compute-pass view ids remain.");
+        return TUniquePtr<IRHIComputePass>();
+    }
+
+    return TUniquePtr<IRHIComputePass>(new FBGFXComputePass(*this, ViewId, DebugName));
+}
+
 void FBGFXDevice::BeginFrame()
 {
     bInFrame = true;
@@ -1058,6 +1582,29 @@ void FBGFXDevice::EndFrame()
     }
 
     bgfx::frame();
+
+    // BGFX reports completed-frame statistics. Sample several frames so the
+    // initial clear-only frame cannot be mistaken for the steady-state result.
+    ++FrameStatsFrameCounter;
+    if (FrameStatsSampleCount < 5 && FrameStatsFrameCounter % 60 == 0)
+    {
+        const bgfx::Stats* Stats = bgfx::getStats();
+        if (Stats)
+        {
+            ++FrameStatsSampleCount;
+            TELOS_LOG(LogCore, Info,
+                "[RHI/BGFX] Frame stats sample {} (frame {}): draws={}, triangle-primitives={}, programs={}, vertex-buffers={}, backbuffer={}x{}.",
+                static_cast<uint32_t>(FrameStatsSampleCount),
+                FrameStatsFrameCounter,
+                Stats->numDraw,
+                Stats->numPrims[bgfx::Topology::TriList],
+                Stats->numPrograms,
+                Stats->numVertexBuffers,
+                Stats->width,
+                Stats->height);
+        }
+    }
+
     bInFrame = false;
 }
 
@@ -1080,6 +1627,11 @@ void FBGFXDevice::ReleaseRenderTarget(FBGFXRenderTarget& Target)
 }
 
 void FBGFXDevice::ReleasePass(FBGFXPass& Pass)
+{
+    ReleaseViewId(Pass.GetViewId());
+}
+
+void FBGFXDevice::ReleaseComputePass(FBGFXComputePass& Pass)
 {
     ReleaseViewId(Pass.GetViewId());
 }
