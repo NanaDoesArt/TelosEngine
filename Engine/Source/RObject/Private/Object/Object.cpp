@@ -4,6 +4,7 @@
 #include "Logging/Log.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <atomic>
 #include <mutex>
@@ -868,6 +869,28 @@ const FClassInfo* FObjectRegistry::FindClass(const FString& Name) const
 {
     CheckGameThread("FindClass");
     return Classes.Find(Name);
+}
+
+TArray<const FClassInfo*> FObjectRegistry::GetDerivedClasses(const FClassInfo* BaseClass) const
+{
+    CheckGameThread("GetDerivedClasses");
+
+    TArray<const FClassInfo*> Result;
+    if (!BaseClass || !IsRegisteredClass(BaseClass))
+        return Result;
+
+    for (const auto& Pair : Classes)
+        if (Pair.second.IsChildOf(BaseClass))
+            Result.Add(&Pair.second);
+
+    // TMap iteration order is intentionally unspecified. Stable class-name ordering makes
+    // subsystem construction and teardown reproducible across runs and platforms.
+    std::sort(Result.GetData(), Result.GetData() + Result.Num(),
+        [](const FClassInfo* Left, const FClassInfo* Right)
+        {
+            return std::strcmp(Left->GetName().CStr(), Right->GetName().CStr()) < 0;
+        });
+    return Result;
 }
 
 bool FObjectRegistry::IsRegisteredClass(const FClassInfo* Class) const
