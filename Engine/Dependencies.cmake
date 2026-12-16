@@ -158,6 +158,14 @@ telos_resolve_dependency(bgfx
     TARGETS bgfx
 )
 
+# Package production is an explicit engine-developer operation. Normal source
+# builds and ordinary package consumers do not gain additional install rules.
+option(TELOS_BUILD_DEPENDENCY_PACKAGES
+    "Enable install rules for producing Engine dependency packages" OFF)
+if(TELOS_BUILD_DEPENDENCY_PACKAGES)
+    include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackages.cmake")
+endif()
+
 # Keep third-party targets out of IDE project trees. Package providers expose the same
 # public link targets; source-only auxiliary targets are grouped when present.
 foreach(_telos_third_party_target
