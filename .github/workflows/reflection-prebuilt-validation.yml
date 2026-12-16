@@ -114,6 +114,26 @@ jobs:
         if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
 
+      - name: Validate Engine mimalloc package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target mimalloc-static --parallel 2
+          prefix="$RUNNER_TEMP/telos-mimalloc-package"
+          cmake --install build/prebuilt-validation --component MimallocPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/mimalloc.h"
+          find "$prefix" -type f -name 'libmimalloc.a' -print -quit | grep -q .
+
+      - name: Validate Engine mimalloc package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target mimalloc-static --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-mimalloc-package"
+          cmake --install build/prebuilt-validation --component MimallocPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/mimalloc.h"))) { throw "mimalloc public header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter mimalloc-static.lib)) { throw "mimalloc static library was not staged" }
+
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
         run: |
