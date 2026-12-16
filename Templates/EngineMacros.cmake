@@ -412,7 +412,13 @@ function(telos_orchestrate_workspace)
         "Enable engine-developer projects and build developer-only build tools from source" OFF)
     option(TELOS_BUILD_TOOLS_ONLY
         "Configure only developer build tools; skip runtime projects and third-party engine dependencies" OFF)
-    file(GLOB ROOT_ITEMS RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*")
+    # Discover projects through their descriptors, not every top-level
+    # directory. Generated output roots (for example Build/) must not change
+    # the workspace project-discovery glob after the first build.
+    file(GLOB ROOT_PROJECT_DESCRIPTORS
+        RELATIVE "${CMAKE_SOURCE_DIR}"
+        CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/*/Target.cmake")
     set(DISCOVERED_PROJECTS "")
     set(BUILD_TOOL_PROJECTS "")
     set(DEVELOPER_PROJECTS "")
@@ -421,11 +427,9 @@ function(telos_orchestrate_workspace)
 
     # All projects use the same descriptor discovery. A build tool is a
     # project role with an assigned stage, not a separate project-discovery path.
-    foreach(ITEM IN LISTS ROOT_ITEMS)
-        set(ITEM_DIR "${CMAKE_SOURCE_DIR}/${ITEM}")
-        if(NOT IS_DIRECTORY "${ITEM_DIR}" OR NOT EXISTS "${ITEM_DIR}/Target.cmake")
-            continue()
-        endif()
+    foreach(PROJECT_DESCRIPTOR IN LISTS ROOT_PROJECT_DESCRIPTORS)
+        get_filename_component(ITEM_DIR "${CMAKE_SOURCE_DIR}/${PROJECT_DESCRIPTOR}" DIRECTORY)
+        get_filename_component(ITEM "${ITEM_DIR}" NAME)
         list(APPEND DISCOVERED_PROJECTS "${ITEM}")
 
         set(TARGET_TYPE "LIBRARY")
