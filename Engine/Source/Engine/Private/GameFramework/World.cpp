@@ -1,4 +1,5 @@
 #include "GameFramework/World.h"
+#include "GameFramework/GameRule.h"
 
 #include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
@@ -12,6 +13,7 @@ RWorld::RWorld()
 
 RWorld::~RWorld()
 {
+    ClearGameRule();
     DeinitializeSubsystems();
 }
 
@@ -22,7 +24,43 @@ void RWorld::InitializeSubsystems()
 
 void RWorld::DeinitializeSubsystems()
 {
+    ClearGameRule();
     Subsystems.Deinitialize();
+}
+
+bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
+{
+    if (!GameRuleClass)
+    {
+        ClearGameRule();
+        return true;
+    }
+
+    const FClassInfo* BaseClass =
+        FObjectRegistry::Get().FindClass(WGameRule::StaticClassName());
+    if (!BaseClass || GameRuleClass == BaseClass ||
+        !GameRuleClass->IsChildOf(BaseClass))
+        return false;
+
+    WGameRule* NewGameRule = NewObject<WGameRule>(this, GameRuleClass);
+    if (!NewGameRule)
+        return false;
+
+    ClearGameRule();
+    GameRule = NewGameRule;
+    return true;
+}
+
+void RWorld::ClearGameRule()
+{
+    if (!GameRule)
+        return;
+
+    if (bHasBegunPlay)
+        GameRule->EndPlay();
+
+    Destroy(GameRule);
+    GameRule = nullptr;
 }
 
 void RWorld::BeginPlay()
