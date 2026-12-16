@@ -14,6 +14,7 @@ class REngine;
 class RPlayer;
 class WPlayerController;
 class WPlayerUnit;
+class WGameRule;
 
 RCLASS(Abstract)
 class Engine_API RSubsystem : public RObject
@@ -169,8 +170,6 @@ public:
     Engine_API void InitializeSubsystems();
     Engine_API void DeinitializeSubsystems();
     Engine_API void TickSubsystems(float DeltaSeconds);
-    Engine_API WPlayerController* SpawnPlayerController(RWorld* World, const FClassInfo* ControllerClass = nullptr);
-    Engine_API void DestroyPlayerController();
     Engine_API bool Possess(WPlayerUnit* Unit);
     WPlayerController* GetPlayerController() const { return PlayerController; }
 
@@ -179,6 +178,9 @@ public:
 
 private:
     friend class WPlayerController;
+    friend class WGameRule;
+    Engine_API WPlayerController* SpawnPlayerController(RWorld* World, const FClassInfo* ControllerClass = nullptr);
+    Engine_API void DestroyPlayerController();
     void SetPlayerController(WPlayerController* Controller) { PlayerController = Controller; }
     FSubsystemCollection<RPlayerSubsystem> Subsystems;
     WPlayerController* PlayerController = nullptr;
