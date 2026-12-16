@@ -29,7 +29,7 @@ cmake \
   -P Templates/PackageDependency.cmake
 ```
 
-Use the actual consumer toolchain values for platform, architecture, configuration, and compiler ABI. The script writes `TelosDependency.json` into the staged prefix, creates the ZIP, and writes the archive digest to a sibling `.sha256` file. Multiple targets can be supplied as a CMake list, for example `-DTARGETS=Example::Core;Example::Tools`. The package configuration and every referenced file are supplied by the staging step; the archiver does not guess upstream target names or invent install rules.
+Use the actual consumer toolchain values for platform, architecture, configuration, and compiler ABI. The script writes `TelosDependency.json` into the staged prefix, creates the ZIP, and writes the archive digest to a sibling `.sha256` file. Multiple targets can be supplied as a CMake list, for example `'-DTARGETS=Example::Core;Example::Tools'`. The package configuration and every referenced file are supplied by the staging step; the archiver does not guess upstream target names or invent install rules.
 
 The manifest identifies the dependency name and version, target platform and architecture, configuration, compiler ABI, and exported targets. The current compiler ABI identifier is `<CMAKE_CXX_COMPILER_ID>-<CMAKE_CXX_COMPILER_VERSION>`. Platform and architecture must match the consuming toolchain. Single-configuration builds accept a matching configuration or `Any`; multi-configuration generators require `Any` packages so one extracted package can serve every selected configuration.
 
