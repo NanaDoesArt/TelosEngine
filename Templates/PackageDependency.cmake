@@ -60,12 +60,16 @@ if(_output_dir)
     file(MAKE_DIRECTORY "${_output_dir}")
 endif()
 file(REMOVE "${OUTPUT}" "${OUTPUT}.sha256")
-file(ARCHIVE_CREATE
-    OUTPUT "${OUTPUT}"
-    PATHS "${PACKAGE_ROOT}/."
-    BASE_DIRECTORY "${PACKAGE_ROOT}"
-    FORMAT zip
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${PACKAGE_ROOT}"
+            "${CMAKE_COMMAND}" -E tar cf "${OUTPUT}" --format=zip .
+    RESULT_VARIABLE _archive_result
+    ERROR_VARIABLE _archive_error
 )
+if(NOT _archive_result EQUAL 0)
+    file(REMOVE "${OUTPUT}")
+    message(FATAL_ERROR "[Telos Package] Could not create dependency archive: ${_archive_error}")
+endif()
 file(SHA256 "${OUTPUT}" _archive_hash)
 file(WRITE "${OUTPUT}.sha256" "${_archive_hash}\n")
 message(STATUS "[Telos Package] Created ${OUTPUT}")
