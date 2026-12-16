@@ -147,8 +147,8 @@ function(telos_install_dependency_package NAME)
         COMPONENT "${_package_component}"
     )
 
-    set(_config_content [=[include("${CMAKE_CURRENT_LIST_DIR}/TelosDependencyTargets.cmake")
-]=])
+    set(_targets_install_dir "lib/cmake/${_export_id}")
+    set(_config_content "include(\"\${CMAKE_CURRENT_LIST_DIR}/${_targets_install_dir}/TelosDependencyTargets.cmake\")\n")
     set(_package_targets "")
     foreach(_target IN LISTS _exported_targets)
         get_target_property(_export_name "${_target}" EXPORT_NAME)
