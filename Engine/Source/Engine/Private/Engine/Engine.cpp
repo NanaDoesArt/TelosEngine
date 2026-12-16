@@ -8,14 +8,91 @@
 #include "Modules/ModuleManager.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
-// Default active gameplay world, mirroring Unreal's GWorld convention.
 Engine_API RWorld* GWorld = nullptr;
 
 namespace
 {
-    // The engine runtime owns the graphics device. Surface borrows it for window
-    // targets and composition, and must be destroyed before the device is shut down.
     TUniquePtr<IRHIDevice> GEngineRenderDevice;
+}
+
+REngine::REngine()
+    : Subsystems(this)
+{
+}
+
+RWorld* REngine::GetWorld() const
+{
+    return ActiveWorldContextIndex >= 0 &&
+        ActiveWorldContextIndex < WorldContexts.Num()
+        ? WorldContexts[ActiveWorldContextIndex].World
+        : nullptr;
+}
+
+RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance)
+{
+    RWorld* NewWorld = NewObject<RWorld>(this);
+    if (!NewWorld)
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] Failed to create a world.");
+        return nullptr;
+    }
+
+    NewWorld->InitializeSubsystems();
+    FWorldContext Context;
+    Context.World = NewWorld;
+    Context.GameInstance = InGameInstance;
+    Context.Type = Type;
+    WorldContexts.Add(Context);
+
+    if (ActiveWorldContextIndex < 0)
+        SetActiveWorld(NewWorld);
+    return NewWorld;
+}
+
+bool REngine::DestroyWorld(RWorld* InWorld)
+{
+    if (!InWorld)
+        return false;
+
+    int32_t FoundIndex = -1;
+    for (int32_t Index = 0; Index < WorldContexts.Num(); ++Index)
+        if (WorldContexts[Index].World == InWorld)
+        {
+            FoundIndex = Index;
+            break;
+        }
+
+    if (FoundIndex < 0)
+        return false;
+
+    InWorld->DeinitializeSubsystems();
+    if (GWorld == InWorld)
+        GWorld = nullptr;
+    Destroy(InWorld);
+    WorldContexts.RemoveAt(FoundIndex);
+
+    if (ActiveWorldContextIndex == FoundIndex)
+        ActiveWorldContextIndex = -1;
+    else if (ActiveWorldContextIndex > FoundIndex)
+        --ActiveWorldContextIndex;
+
+    if (ActiveWorldContextIndex < 0 && !WorldContexts.IsEmpty())
+        SetActiveWorld(WorldContexts[0].World);
+    else
+        GWorld = GetWorld();
+    return true;
+}
+
+bool REngine::SetActiveWorld(RWorld* InWorld)
+{
+    for (int32_t Index = 0; Index < WorldContexts.Num(); ++Index)
+        if (WorldContexts[Index].World == InWorld)
+        {
+            ActiveWorldContextIndex = Index;
+            GWorld = InWorld;
+            return true;
+        }
+    return false;
 }
 
 void REngine::Serialize(FArchive& Ar)
@@ -48,52 +125,65 @@ void REngine::Init()
         TELOS_LOG(LogCore, Error, "[Engine] No RHI backend is available.");
     }
 
-    // Engine integrates the shader provider and injects it into Surface. The provider
-    // is borrowed from the Shaders module and remains valid for the module lifetime.
     const TArray<IShaderProgramFactory*> ShaderProviders =
         FModuleManager::Get().GetModularFeatures<IShaderProgramFactory>();
     IShaderProgramFactory* ShaderPrograms = ShaderProviders.IsEmpty()
         ? nullptr
         : ShaderProviders[0];
     if (!ShaderPrograms)
-    {
         TELOS_LOG(LogCore, Error, "[Engine] No shader-program provider is registered.");
-    }
 
     FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get(), ShaderPrograms);
 
-    World = NewObject<RWorld>(this);
-    if (!World)
-    {
-        TELOS_LOG(LogCore, Error, "[Engine] Failed to create the initial world.");
-    }
+    // Engine services are available before engine subsystems initialize.
+    Subsystems.Initialize();
 
-    GWorld = World;
+    GameInstance = NewObject<RGameInstance>(this);
+    if (!GameInstance)
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] Failed to create the game instance.");
+        return;
+    }
+    GameInstance->InitializeSubsystems();
+
+    // A game world is associated with the session, but is owned by the engine's
+    // world-context collection. Editor and preview worlds need no game instance.
+    CreateWorld(EWorldContextType::Game, GameInstance);
 }
 
 void REngine::Start()
 {
-    if (World)
-    {
-        World->BeginPlay();
-    }
+    for (const FWorldContext& Context : WorldContexts)
+        if (Context.World &&
+            (Context.Type == EWorldContextType::Game ||
+             Context.Type == EWorldContextType::PlayInEditor))
+            Context.World->BeginPlay();
 }
 
 void REngine::Shutdown()
 {
-    // Surface releases every window target while both engine-owned services are alive.
+    // Subsystems are deinitialized while their engine services and owner objects are alive.
+    for (int32_t Index = WorldContexts.Num() - 1; Index >= 0; --Index)
+        if (WorldContexts[Index].World)
+            WorldContexts[Index].World->DeinitializeSubsystems();
+
+    if (GameInstance)
+        GameInstance->DeinitializeSubsystems();
+    Subsystems.Deinitialize();
+
+    while (!WorldContexts.IsEmpty())
+        DestroyWorld(WorldContexts[WorldContexts.Num() - 1].World);
+
+    if (GameInstance)
+    {
+        Destroy(GameInstance);
+        GameInstance = nullptr;
+    }
+
+    GWorld = nullptr;
+    ActiveWorldContextIndex = -1;
+
     FSurfaceApplication::Destroy();
-
-    if (GWorld == World)
-    {
-        GWorld = nullptr;
-    }
-
-    if (World)
-    {
-        Destroy(World);
-        World = nullptr;
-    }
 
     if (GEngineRenderDevice.IsValid())
     {
@@ -111,18 +201,22 @@ void REngine::Tick(const FFrameTime& FrameTime)
     TArray<FApplicationEvent> Events;
     Application.DrainEvents(Events);
     for (const FApplicationEvent& Event : Events)
-    {
         OnApplicationEvent(Event);
-    }
 
     const float DeltaSeconds = static_cast<float>(FrameTime.DeltaSeconds);
-    if (World)
-    {
-        World->Tick(DeltaSeconds);
-    }
+    Subsystems.Tick(DeltaSeconds);
+    if (GameInstance)
+        GameInstance->TickSubsystems(DeltaSeconds);
 
-    // Engine owns the frame boundary. Surface only submits its window composition
-    // while the device frame is open.
+    // Every registered world context may have an independent lifecycle (editor,
+    // preview, PIE). A world that has not begun play does not tick gameplay objects.
+    TArray<RWorld*> Worlds;
+    for (const FWorldContext& Context : WorldContexts)
+        if (Context.World)
+            Worlds.Add(Context.World);
+    for (RWorld* World : Worlds)
+        World->Tick(DeltaSeconds);
+
     if (GEngineRenderDevice.IsValid() && GEngineRenderDevice->IsInitialized())
     {
         GEngineRenderDevice->BeginFrame();
@@ -131,13 +225,11 @@ void REngine::Tick(const FFrameTime& FrameTime)
     }
 
     if (Application.IsExitRequested())
-    {
         RequestExit();
-    }
 }
 
 void REngine::OnApplicationEvent(const FApplicationEvent& Event)
 {
-    if (World)
+    if (RWorld* World = GetWorld())
         World->DispatchInputEvent(Event);
 }
