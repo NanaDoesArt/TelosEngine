@@ -11,6 +11,7 @@
 class RWorld;
 class RGameInstance;
 class REngine;
+class RPlayer;
 
 RCLASS(Abstract)
 class Engine_API RSubsystem : public RObject
@@ -36,6 +37,14 @@ class Engine_API RGameInstanceSubsystem : public RSubsystem
     GENERATED()
 public:
     RGameInstance* GetGameInstance() const;
+};
+
+RCLASS(Abstract)
+class Engine_API RPlayerSubsystem : public RSubsystem
+{
+    GENERATED()
+public:
+    RPlayer* GetPlayer() const;
 };
 
 RCLASS(Abstract)
@@ -148,11 +157,11 @@ private:
 };
 
 RCLASS()
-class Engine_API RGameInstance : public RObject
+class Engine_API RPlayer : public RObject
 {
     GENERATED()
 public:
-    RGameInstance();
+    RPlayer();
 
     Engine_API void InitializeSubsystems();
     Engine_API void DeinitializeSubsystems();
@@ -162,5 +171,27 @@ public:
     TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
 
 private:
+    FSubsystemCollection<RPlayerSubsystem> Subsystems;
+};
+
+RCLASS()
+class Engine_API RGameInstance : public RObject
+{
+    GENERATED()
+public:
+    RGameInstance();
+
+    Engine_API void InitializeSubsystems();
+    Engine_API void DeinitializeSubsystems();
+    Engine_API void TickSubsystems(float DeltaSeconds);
+    Engine_API RPlayer* CreatePlayer();
+    Engine_API bool DestroyPlayer(RPlayer* Player);
+    const TArray<RPlayer*>& GetPlayers() const { return Players; }
+
+    template <typename TSubsystem>
+    TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
+
+private:
     FSubsystemCollection<RGameInstanceSubsystem> Subsystems;
+    TArray<RPlayer*> Players;
 };
