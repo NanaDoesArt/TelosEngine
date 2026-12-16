@@ -98,11 +98,11 @@ jobs:
       # On Render-RHI, validate the complete Game target. Reflection generation
       # is already part of its normal dependency graph.
       - name: Generate reflection sources only
-        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI'
+        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Build Game integration target
-        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI'
+        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
 
       - name: Verify checked-in HeaderTool and resource headers
@@ -187,15 +187,16 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Generate reflection sources only
-        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI'
+        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Build Game integration target
-        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI'
+        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
 
       - name: Test AST discovery
