@@ -19,10 +19,10 @@ public:
     RPlayer();
     ~RPlayer() override;
 
-    Engine_API void InitializeSubsystems();
-    Engine_API void DeinitializeSubsystems();
-    Engine_API void TickSubsystems(float DeltaSeconds);
-    Engine_API bool Possess(WPlayerUnit* Unit);
+    void InitializeSubsystems();
+    void DeinitializeSubsystems();
+    void TickSubsystems(float DeltaSeconds);
+    bool Possess(WPlayerUnit* Unit);
     WPlayerController* GetPlayerController() const { return PlayerController; }
 
     template <typename TSubsystem>
@@ -33,9 +33,9 @@ private:
     friend class RGameInstance;
     friend class WGameRule;
 
-    Engine_API WPlayerController* SpawnPlayerController(
+    WPlayerController* SpawnPlayerController(
         RWorld* World, const FClassInfo* ControllerClass = nullptr);
-    Engine_API void DestroyPlayerController();
+    void DestroyPlayerController();
 
     void SetPlayerController(WPlayerController* Controller) { PlayerController = Controller; }
     void SetGameRule(WGameRule* InGameRule) { GameRule = InGameRule; }

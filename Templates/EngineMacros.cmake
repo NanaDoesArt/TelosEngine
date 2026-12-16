@@ -167,10 +167,38 @@ function(_telos_collect_reflection_interface TargetName Includes Definitions Vis
     set(${OutVisited} "${Visited}" PARENT_SCOPE)
 endfunction()
 
+function(_telos_seed_reflection_sidecar Sidecar Configuration)
+    string(REPLACE "$<CONFIG>" "${Configuration}" ConcreteSidecar "${Sidecar}")
+    if(EXISTS "${ConcreteSidecar}")
+        return()
+    endif()
+    get_filename_component(SidecarDirectory "${ConcreteSidecar}" DIRECTORY)
+    file(MAKE_DIRECTORY "${SidecarDirectory}")
+    file(WRITE "${ConcreteSidecar}"
+        "// Temporary bootstrap until the reflection pre-build generates this file.\n"
+        "#ifdef GENERATED\n#undef GENERATED\n#endif\n"
+        "#define GENERATED()\n")
+endfunction()
+
 function(telos_generate_reflection_sources)
     telos_get_build_tool_for_capability(REFLECTION ReflectionToolCommand ReflectionToolDependencies ReflectionBuildTool ReflectionBuildStage)
 
     get_property(Modules GLOBAL PROPERTY TELOS_ALL_REGISTERED_MODULES)
+
+    # Reflection parses headers in isolation without the module's export macro
+    # state. Treat every module's API macro as the local (non-exported) build
+    # case so Clang does not apply dllimport/dllimport-member diagnostics to
+    # Windows export headers while parsing reflected declarations.
+    set(ReflectionStaticDefinitions "")
+    foreach(RegisteredModule IN LISTS Modules)
+        get_property(RegisteredName GLOBAL PROPERTY "${RegisteredModule}_REFLECTION_NAME")
+        if(RegisteredName)
+            string(TOUPPER "${RegisteredName}" RegisteredNameUpper)
+            list(APPEND ReflectionStaticDefinitions "MODULE_${RegisteredNameUpper}_STATIC_DEFINE")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES ReflectionStaticDefinitions)
+
     foreach(ModuleTarget IN LISTS Modules)
         get_property(Headers GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_HEADERS")
         get_property(Output GLOBAL PROPERTY "${ModuleTarget}_REFLECTION_SOURCE")
@@ -208,6 +236,7 @@ function(telos_generate_reflection_sources)
 
         list(APPEND IncludeDirs ${DependencyIncludes})
         list(APPEND CompileDefinitions ${DependencyDefinitions})
+        list(APPEND CompileDefinitions ${ReflectionStaticDefinitions})
         list(REMOVE_DUPLICATES IncludeDirs)
         list(REMOVE_DUPLICATES CompileDefinitions)
 
@@ -290,6 +319,26 @@ function(telos_generate_reflection_sources)
             endif()
         endforeach()
         list(REMOVE_DUPLICATES SidecarByproducts)
+
+        # Configure-time compiler probes (for example IDE compiler-info
+        # discovery) preprocess the module's precompiled core header before
+        # the first build has run reflection generation. Seed missing sidecars
+        # with the same bootstrap macro HeaderTool uses while parsing so those
+        # probes can resolve the generated include. Existing sidecars are left
+        # alone so a reconfigure never replaces real generated definitions;
+        # the reflection pre-build publishes the final sidecars before any
+        # module source is compiled.
+        if(CMAKE_CONFIGURATION_TYPES)
+            foreach(Configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
+                foreach(Sidecar IN LISTS SidecarByproducts)
+                    _telos_seed_reflection_sidecar("${Sidecar}" "${Configuration}")
+                endforeach()
+            endforeach()
+        else()
+            foreach(Sidecar IN LISTS SidecarByproducts)
+                _telos_seed_reflection_sidecar("${Sidecar}" "${CMAKE_BUILD_TYPE}")
+            endforeach()
+        endif()
 
         # The build-tool executable and module-owned headers are real build
         # dependencies. The depfile additionally records every transitively

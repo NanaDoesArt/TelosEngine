@@ -1,7 +1,7 @@
 # Usage: cmake -P Scripts/CreateModule.cmake -- <ProjectName> <ModuleName> [PreDefault|Default|PostEngineInit]
 #
-# Writes only Build.cmake. <Module>.h is produced by Templates/ModuleTemplate.cmake
-# on the next configure. Ordinary modules need no author-written entry-point source.
+# Writes Build.cmake and the module-named explicit entry-point source.
+# <Module>.h is produced by Templates/ModuleTemplate.cmake on the next configure.
 get_filename_component(ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 set(POS_ARGS "")
@@ -58,7 +58,8 @@ file(MAKE_DIRECTORY "${MOD_DIR}/Private")
 file(WRITE "${MOD_DIR}/Build.cmake"
         "# Module Build Dependencies & Boot Stage\n"
         "# Loading Phases: PreDefault, Default, PostEngineInit\n"
-        "set(LOADING_PHASE \"${PHASE}\")\n\n"
+        "set(LOADING_PHASE \"${PHASE}\")\n"
+        "set(MODULE_PACKAGE_PATH \"/${PROJ_NAME}/${MOD_NAME}\")\n\n"
         "# Modules exposed in this module's Public/ headers (inherited by consumers)\n"
         "set(PUBLIC_DEPENDENCY_MODULES\n"
         ")\n\n"
@@ -84,5 +85,26 @@ file(WRITE "${MOD_DIR}/Build.cmake"
         ")\n"
 )
 
+file(WRITE "${MOD_DIR}/Private/${MOD_NAME}.cpp"
+        "#include \"Core.h\"\n"
+        "\n"
+        "class F${MOD_NAME}Module : public IModuleInterface\n"
+        "{\n"
+        "public:\n"
+        "    bool StartupModule() override\n"
+        "    {\n"
+        "        TELOS_LOG(LogCore, Info, \"[${PROJ_NAME}_${MOD_NAME}] Module started!\");\n"
+        "        return true;\n"
+        "    }\n"
+        "\n"
+        "    void ShutdownModule() override\n"
+        "    {\n"
+        "        TELOS_LOG(LogCore, Info, \"[${PROJ_NAME}_${MOD_NAME}] Module shutting down!\");\n"
+        "    }\n"
+        "};\n"
+        "\n"
+        "IMPLEMENT_MODULE(F${MOD_NAME}Module)\n"
+)
+
 message(STATUS "[Telos] Created module '${PROJ_NAME}::${MOD_NAME}' (Phase: ${PHASE}).")
-message(STATUS "[Telos] Reload CMake to generate Public/${MOD_NAME}.h and the default module entry point.")
+message(STATUS "[Telos] Reload CMake to generate Public/${MOD_NAME}.h and the module entry point.")

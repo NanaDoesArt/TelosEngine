@@ -5,6 +5,11 @@ set(MODULE_KIND "BUILD_TOOL")
 # the workspace invokes this executable during build-time reflection generation.
 add_executable(${PARENT_PROJECT_NAME} EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
 target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
+if(MSVC)
+    # Main.cpp pulls in the Clang/LibTooling headers and exceeds MSVC's default
+    # object-section limit (C1128) without a larger object format.
+    target_compile_options(${PARENT_PROJECT_NAME} PRIVATE /bigobj)
+endif()
 target_include_directories(${PARENT_PROJECT_NAME} SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS}
     ${CLANG_INCLUDE_DIRS}

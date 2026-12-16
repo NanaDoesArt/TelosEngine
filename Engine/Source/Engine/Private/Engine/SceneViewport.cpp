@@ -5,6 +5,7 @@
 #include "GameFramework/World.h"
 
 #include <cmath>
+#include <GameFramework/Components/CameraComponent.h>
 #include <rtm/quatf.h>
 #include "RenderCore/RenderTargetResource.h"
 #include "Renderer/SceneRenderer.h"

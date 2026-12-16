@@ -27,8 +27,8 @@ public:
 
     void InitializeSubsystems();
     void DeinitializeSubsystems();
-    Engine_API bool SetGameRuleClass(const FClassInfo* GameRuleClass);
-    Engine_API void ClearGameRule();
+    bool SetGameRuleClass(const FClassInfo* GameRuleClass);
+    void ClearGameRule();
     WGameRule* GetGameRule() const { return GameRule; }
     void BeginPlay();
     void Tick(float DeltaSeconds);

@@ -16,11 +16,11 @@ public:
     RGameInstance();
     ~RGameInstance() override;
 
-    Engine_API void InitializeSubsystems();
-    Engine_API void DeinitializeSubsystems();
-    Engine_API void TickSubsystems(float DeltaSeconds);
-    Engine_API RPlayer* CreatePlayer();
-    Engine_API bool DestroyPlayer(RPlayer* Player);
+    void InitializeSubsystems();
+    void DeinitializeSubsystems();
+    void TickSubsystems(float DeltaSeconds);
+    RPlayer* CreatePlayer();
+    bool DestroyPlayer(RPlayer* Player);
     const TArray<RPlayer*>& GetPlayers() const { return Players; }
 
     template <typename TSubsystem>

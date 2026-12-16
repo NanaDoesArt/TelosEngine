@@ -14,8 +14,8 @@ class Engine_API WGameRule : public WObject
 {
     GENERATED()
 public:
-    Engine_API bool AddPlayer(RPlayer* Player);
-    Engine_API bool RemovePlayer(RPlayer* Player);
+    bool AddPlayer(RPlayer* Player);
+    bool RemovePlayer(RPlayer* Player);
     const TArray<RPlayer*>& GetPlayers() const { return Players; }
 
     virtual void EndPlay();

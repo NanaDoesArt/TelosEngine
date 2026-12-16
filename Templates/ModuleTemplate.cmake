@@ -84,6 +84,16 @@ endif()
 
 set_property(GLOBAL PROPERTY "${UNIQUE_TARGET_NAME}_IS_RUNTIME_MODULE" ON)
 
+# A package contribution is compiled as module code and registers through the
+# object runtime. Keep that dependency implicit so a module that declares
+# MODULE_PACKAGE_PATH does not need unrelated author source includes to build.
+if(MODULE_PACKAGE_PATH)
+    if(NOT "Engine::RObject" IN_LIST PUBLIC_DEPENDENCY_MODULES AND
+       NOT "Engine::RObject" IN_LIST PRIVATE_DEPENDENCY_MODULES)
+        list(APPEND PRIVATE_DEPENDENCY_MODULES "Engine::RObject")
+    endif()
+endif()
+
 file(MAKE_DIRECTORY "${PUBLIC_DIR}")
 file(MAKE_DIRECTORY "${PRIVATE_DIR}")
 if(NOT EXISTS "${MODULE_CORE_H}")
