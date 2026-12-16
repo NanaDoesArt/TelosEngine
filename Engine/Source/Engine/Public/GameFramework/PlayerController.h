@@ -6,15 +6,18 @@
 #include "PlayerController.generated.h"
 
 class WPlayerUnit;
+class RPlayer;
 
 RCLASS()
 class Engine_API WPlayerController : public WObject
 {
     GENERATED()
 public:
+    ~WPlayerController() override;
     void Possess(WPlayerUnit* InUnit);
     void UnPossess();
     WPlayerUnit* GetControlledUnit() const { return ControlledUnit; }
+    RPlayer* GetPlayer() const { return Player; }
     void SetInputWindowId(FWindowId InWindowId);
     void ProcessInputEvent(const FApplicationEvent& Event);
     virtual void Tick(float DeltaTime) override;
@@ -23,7 +26,10 @@ public:
     void SetLookSensitivity(float InSensitivity) { LookSensitivity = InSensitivity; }
     bool IsKeyDown(EKey Key) const;
 private:
+    friend class RPlayer;
+    void SetPlayer(RPlayer* InPlayer);
     void SetMouseCapture(bool bCapture);
+    RPlayer* Player = nullptr;
     WPlayerUnit* ControlledUnit = nullptr;
     FWindowId InputWindowId = InvalidWindowId;
     TArray<EKey> PressedKeys;
