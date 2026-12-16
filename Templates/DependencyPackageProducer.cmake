@@ -184,7 +184,7 @@ function(telos_install_dependency_package NAME)
     install(FILES "${_config_file}"
         DESTINATION .
         RENAME TelosDependency.cmake
-        COMPONENT Development
+        COMPONENT "${_package_component}"
     )
     list(REMOVE_DUPLICATES _package_targets)
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_TARGETS" "${_package_targets}")
