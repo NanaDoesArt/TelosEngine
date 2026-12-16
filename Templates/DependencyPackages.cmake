@@ -84,6 +84,14 @@ function(telos_resolve_dependency NAME)
         FetchContent_Declare("${NAME}" ${_fetch_args})
         FetchContent_MakeAvailable("${NAME}")
 
+        # telos_resolve_dependency() is a function, so FetchContent's
+        # <name>_SOURCE_DIR and <name>_BINARY_DIR variables would otherwise
+        # disappear when this function returns. Expose them to the declaring
+        # project scope as part of the resolver's source-provider contract.
+        FetchContent_GetProperties("${NAME}" SOURCE_DIR _source_dir BINARY_DIR _binary_dir)
+        set("${NAME}_SOURCE_DIR" "${_source_dir}" PARENT_SCOPE)
+        set("${NAME}_BINARY_DIR" "${_binary_dir}" PARENT_SCOPE)
+
         # Some source distributions need a small adapter target that is not
         # provided by their upstream CMake project (for example, a header-only
         # library with no CMake build). Keep that adaptation in the dependency
