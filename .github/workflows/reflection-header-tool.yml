@@ -24,6 +24,7 @@ on:
       - master
       - Render-RHI
       - Shaders-implementation
+      - cross-platform-support
     paths:
       - "HeaderTool/**"
       - "Tests/Resources/HeaderTool/**"
