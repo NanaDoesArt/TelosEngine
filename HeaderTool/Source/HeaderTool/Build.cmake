@@ -4,6 +4,12 @@ set(MODULE_KIND "BUILD_TOOL")
 # The project template discovers this Build.cmake like every other module;
 # the workspace invokes this executable during build-time reflection generation.
 add_executable(${PARENT_PROJECT_NAME} EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
+foreach(_variable LLVM_INCLUDE_DIRS CLANG_INCLUDE_DIRS LLVM_DEFINITIONS
+        CLANG_LIBRARY_DIRS LLVM_LIBRARY_DIRS LLVM_TOOLS_BINARY_DIR LLVM_VERSION_MAJOR)
+    get_property(_value GLOBAL PROPERTY "TELOS_DEPENDENCY_LLVM_${_variable}")
+    set(${_variable} "${_value}")
+endforeach()
+get_property(TELOS_CLANG_RESOURCE_DIR GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
 target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
 if(MSVC)
     # Main.cpp pulls in the Clang/LibTooling headers and exceeds MSVC's default
