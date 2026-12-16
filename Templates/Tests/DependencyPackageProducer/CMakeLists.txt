@@ -43,7 +43,9 @@ elseif(PACKAGE_MODE STREQUAL "CONSUME")
     endif()
 
     get_target_property(_include_dirs fixture_library INTERFACE_INCLUDE_DIRECTORIES)
-    if(NOT "${PACKAGE_PREFIX}/include" IN_LIST _include_dirs)
+    set(_expected_include_dir "${PACKAGE_PREFIX}/include")
+    list(FIND _include_dirs "${_expected_include_dir}" _include_dir_index)
+    if(_include_dir_index EQUAL -1)
         message(FATAL_ERROR "The imported target has incorrect include paths: ${_include_dirs}")
     endif()
 
