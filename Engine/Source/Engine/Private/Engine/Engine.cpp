@@ -46,6 +46,9 @@ RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstan
 
     if (ActiveWorldContextIndex < 0)
         SetActiveWorld(NewWorld);
+
+    // Notify only after the context and its world subsystems are ready.
+    OnWorldLoaded.Broadcast(NewWorld, Type);
     return NewWorld;
 }
 
@@ -65,21 +68,40 @@ bool REngine::DestroyWorld(RWorld* InWorld)
     if (FoundIndex < 0)
         return false;
 
+    const EWorldContextType ContextType = WorldContexts[FoundIndex].Type;
+
+    // Move away from the world before destroying it so listeners never receive a
+    // dangling previous-world pointer from OnActiveWorldChanged.
+    if (ActiveWorldContextIndex == FoundIndex)
+    {
+        RWorld* ReplacementWorld = nullptr;
+        for (int32_t Index = 0; Index < WorldContexts.Num(); ++Index)
+            if (Index != FoundIndex && WorldContexts[Index].World)
+            {
+                ReplacementWorld = WorldContexts[Index].World;
+                break;
+            }
+
+        if (ReplacementWorld)
+        {
+            SetActiveWorld(ReplacementWorld);
+        }
+        else
+        {
+            ActiveWorldContextIndex = -1;
+            GWorld = nullptr;
+            OnActiveWorldChanged.Broadcast(InWorld, nullptr);
+        }
+    }
+
+    // The world and its subsystems are still alive during this notification.
+    OnWorldUnloaded.Broadcast(InWorld, ContextType);
     InWorld->DeinitializeSubsystems();
-    if (GWorld == InWorld)
-        GWorld = nullptr;
     Destroy(InWorld);
     WorldContexts.RemoveAt(FoundIndex);
 
-    if (ActiveWorldContextIndex == FoundIndex)
-        ActiveWorldContextIndex = -1;
-    else if (ActiveWorldContextIndex > FoundIndex)
+    if (ActiveWorldContextIndex > FoundIndex)
         --ActiveWorldContextIndex;
-
-    if (ActiveWorldContextIndex < 0 && !WorldContexts.IsEmpty())
-        SetActiveWorld(WorldContexts[0].World);
-    else
-        GWorld = GetWorld();
     return true;
 }
 
@@ -88,8 +110,13 @@ bool REngine::SetActiveWorld(RWorld* InWorld)
     for (int32_t Index = 0; Index < WorldContexts.Num(); ++Index)
         if (WorldContexts[Index].World == InWorld)
         {
+            RWorld* PreviousWorld = GetWorld();
+            if (PreviousWorld == InWorld)
+                return true;
+
             ActiveWorldContextIndex = Index;
             GWorld = InWorld;
+            OnActiveWorldChanged.Broadcast(PreviousWorld, InWorld);
             return true;
         }
     return false;
