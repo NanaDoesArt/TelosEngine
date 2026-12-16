@@ -2,13 +2,19 @@
 
 Declare dependencies through `telos_resolve_dependency(<name>)`. Each declaration supplies exactly one pinned source form (a Git repository/tag or a URL archive/SHA-256), optional source build options, an immutable package URL and SHA-256, and the public CMake targets.
 
-Both providers must expose every declared target with equivalent usage requirements. The package archive contains a root `TelosDependency.cmake` that defines imported targets with those names.
+Both providers must expose every declared target with equivalent usage requirements. A package archive contains these two files at its root:
 
-`TELOS_DEPENDENCY_PROVIDER` accepts `SOURCE` or `PACKAGE`. When unset, developer builds select `SOURCE` and ordinary builds select `PACKAGE`. Package mode verifies SHA-256 before extraction and never falls back to source builds.
+- `TelosDependency.json`: compatibility manifest following `Templates/DependencyPackageManifest.schema.json`.
+- `TelosDependency.cmake`: defines imported targets with the names listed in the manifest.
 
-Packages are cached under `TELOS_DEPENDENCY_CACHE_DIR`, which defaults to the build tree. The cache key includes the package SHA-256, so publishing a corrected package for the same dependency version cannot reuse an extraction from different package contents. Published manifests follow `Templates/DependencyPackageManifest.schema.json` and record platform, architecture, configuration and compiler ABI.
+The archive SHA-256 is supplied by the dependency declaration and verified before extraction. It is deliberately not repeated inside the manifest: embedding an archive's own digest in that archive would create a self-referential hash.
 
+The manifest identifies the dependency name and version, target platform and architecture, configuration, compiler ABI, and exported targets. The current compiler ABI identifier is `<CMAKE_CXX_COMPILER_ID>-<CMAKE_CXX_COMPILER_VERSION>`. Platform and architecture must match the consuming toolchain. Single-configuration builds accept a matching configuration or `Any`; multi-configuration generators require `Any` packages so one extracted package can serve every selected configuration.
 
-Source archive hashes are required as well as package hashes. This is important for upstream releases distributed as source tarballs; source archives are not assumed to be immutable merely because their URL contains a version. The resolver verifies the source archive through FetchContent's URL_HASH handling.
+`TELOS_DEPENDENCY_PROVIDER` accepts `SOURCE` or `PACKAGE`. When unset, developer builds select `SOURCE` and ordinary builds select `PACKAGE`. Package mode verifies the archive SHA-256, validates its manifest, and never falls back to source builds.
 
-The current resolver is the consumption contract, not yet a complete package publisher. Existing engine dependencies remain on their current declarations until matching packages have been built, published, and validated on each supported platform. Do not switch ordinary builds to package mode with placeholder URLs or hashes.
+Packages are cached under `TELOS_DEPENDENCY_CACHE_DIR`, which defaults to the build tree. The cache key includes the package SHA-256, so corrected package contents cannot reuse an extraction from a different archive.
+
+Source archive hashes are required as well as package hashes. The resolver verifies source archives through FetchContent's URL_HASH handling.
+
+The resolver is the consumption contract; it does not yet publish packages. Existing engine dependencies remain on their current declarations until matching packages have been built, published, and validated on every supported platform. Do not switch ordinary builds to placeholder package URLs or hashes.

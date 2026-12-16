@@ -118,9 +118,73 @@ function(telos_resolve_dependency NAME)
             file(MAKE_DIRECTORY "${_extract_dir}")
             file(ARCHIVE_EXTRACT INPUT "${_archive}" DESTINATION "${_extract_dir}")
         endif()
+        set(_manifest "${_extract_dir}/TelosDependency.json")
+        if(NOT EXISTS "${_manifest}")
+            message(FATAL_ERROR "[Telos] Package for '${NAME}' is missing root TelosDependency.json.")
+        endif()
         if(NOT EXISTS "${_extract_dir}/TelosDependency.cmake")
             message(FATAL_ERROR "[Telos] Package for '${NAME}' is missing root TelosDependency.cmake.")
         endif()
+
+        file(READ "${_manifest}" _manifest_json)
+        foreach(_field schema_version name version platform architecture configuration compiler_abi targets)
+            string(JSON _manifest_${_field} ERROR_VARIABLE _json_error GET "${_manifest_json}" "${_field}")
+            if(_json_error)
+                message(FATAL_ERROR "[Telos] Package manifest for '${NAME}' has no valid '${_field}' field: ${_json_error}")
+            endif()
+        endforeach()
+        if(NOT _manifest_schema_version EQUAL 1)
+            message(FATAL_ERROR "[Telos] Package for '${NAME}' uses unsupported manifest schema '${_manifest_schema_version}'.")
+        endif()
+        if(NOT _manifest_name STREQUAL NAME OR NOT _manifest_version STREQUAL DEP_VERSION)
+            message(FATAL_ERROR "[Telos] Package identity mismatch: expected '${NAME}' version '${DEP_VERSION}', got '${_manifest_name}' version '${_manifest_version}'.")
+        endif()
+        if(NOT _manifest_platform STREQUAL CMAKE_SYSTEM_NAME OR
+           NOT _manifest_architecture STREQUAL CMAKE_SYSTEM_PROCESSOR)
+            message(FATAL_ERROR
+                "[Telos] Package '${NAME}' targets ${_manifest_platform}/${_manifest_architecture}, "
+                "but this build targets ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}.")
+        endif()
+
+        set(_expected_compiler_abi "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}")
+        if(NOT _manifest_compiler_abi STREQUAL _expected_compiler_abi)
+            message(FATAL_ERROR
+                "[Telos] Package '${NAME}' was built for compiler ABI '${_manifest_compiler_abi}', "
+                "but this build uses '${_expected_compiler_abi}'.")
+        endif()
+
+        if(CMAKE_CONFIGURATION_TYPES)
+            if(NOT _manifest_configuration STREQUAL "Any")
+                message(FATAL_ERROR
+                    "[Telos] Multi-configuration builds require an 'Any' package for '${NAME}', "
+                    "not '${_manifest_configuration}'.")
+            endif()
+        elseif(CMAKE_BUILD_TYPE AND
+               NOT _manifest_configuration STREQUAL "Any" AND
+               NOT _manifest_configuration STREQUAL CMAKE_BUILD_TYPE)
+            message(FATAL_ERROR
+                "[Telos] Package '${NAME}' configuration '${_manifest_configuration}' "
+                "does not match CMAKE_BUILD_TYPE '${CMAKE_BUILD_TYPE}'.")
+        endif()
+
+        string(JSON _manifest_target_count LENGTH "${_manifest_json}" targets)
+        foreach(_target IN LISTS DEP_TARGETS)
+            set(_target_found FALSE)
+            if(_manifest_target_count GREATER 0)
+                math(EXPR _target_last "${_manifest_target_count} - 1")
+                foreach(_index RANGE 0 ${_target_last})
+                    string(JSON _manifest_target GET "${_manifest_json}" targets ${_index})
+                    if(_manifest_target STREQUAL _target)
+                        set(_target_found TRUE)
+                        break()
+                    endif()
+                endforeach()
+            endif()
+            if(NOT _target_found)
+                message(FATAL_ERROR "[Telos] Package manifest for '${NAME}' does not declare required target '${_target}'.")
+            endif()
+        endforeach()
+
         include("${_extract_dir}/TelosDependency.cmake")
     endif()
 
