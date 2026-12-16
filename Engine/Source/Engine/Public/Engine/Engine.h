@@ -62,7 +62,15 @@ public:
 
 public:
     DECLARE_EVENT(REngine, FOnExitRequested);
+    DECLARE_EVENT_TwoParams(REngine, FOnWorldLoaded, RWorld*, EWorldContextType);
+    DECLARE_EVENT_TwoParams(REngine, FOnWorldUnloaded, RWorld*, EWorldContextType);
+    DECLARE_EVENT_TwoParams(REngine, FOnActiveWorldChanged, RWorld*, RWorld*);
+
     FOnExitRequested OnExitRequested;
+    FOnWorldLoaded OnWorldLoaded;
+    FOnWorldUnloaded OnWorldUnloaded;
+    FOnActiveWorldChanged OnActiveWorldChanged;
+
     void RequestExit() { OnExitRequested.Broadcast(); }
 
 private:
