@@ -45,7 +45,16 @@ public:
     // Selected by the concrete engine configuration and consumed by RHI during startup.
     virtual ERHIGraphicsAPI GetGraphicsAPI() const { return ERHIGraphicsAPI::Default; }
 
-    RWorld* GetWorld() const;\n    RGameInstance* GetGameInstance() const { return GameInstance; }\n\n    Engine_API RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);\n    Engine_API bool DestroyWorld(RWorld* InWorld);\n    Engine_API bool SetActiveWorld(RWorld* InWorld);\n    const TArray<FWorldContext>& GetWorldContexts() const { return WorldContexts; }\n\n    template <typename TSubsystem>\n    TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
+    RWorld* GetWorld() const;
+    RGameInstance* GetGameInstance() const { return GameInstance; }
+
+    Engine_API RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
+    Engine_API bool DestroyWorld(RWorld* InWorld);
+    Engine_API bool SetActiveWorld(RWorld* InWorld);
+    const TArray<FWorldContext>& GetWorldContexts() const { return WorldContexts; }
+
+    template <typename TSubsystem>
+    TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
 
     // Receives platform-agnostic input/window events after the platform queue is pumped.
     // Override in a project engine to route them to input, UI, and gameplay systems.
@@ -57,6 +66,9 @@ public:
     void RequestExit() { OnExitRequested.Broadcast(); }
 
 private:
-    RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.\n    TArray<FWorldContext> WorldContexts;\n    int32_t ActiveWorldContextIndex = -1;\n    FSubsystemCollection<REngineSubsystem> Subsystems;
+    RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.
+    TArray<FWorldContext> WorldContexts;
+    int32_t ActiveWorldContextIndex = -1;
+    FSubsystemCollection<REngineSubsystem> Subsystems;
 };
 extern Engine_API class REngine* GEngine;
