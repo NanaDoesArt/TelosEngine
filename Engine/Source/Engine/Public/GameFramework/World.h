@@ -14,6 +14,7 @@ class FApplicationEvent;
 class FScene;
 class FSceneViewport;
 class RDefaultEngine;
+class RGameInstance;
 
 RCLASS(config=Engine)
 class Engine_API RWorld final : public RObject
@@ -34,6 +35,7 @@ public:
     void DispatchInputEvent(const FApplicationEvent& Event);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
+    RGameInstance* GetGameInstance() const { return GameInstance; }
 
     template <typename TSubsystem>
     TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
@@ -43,11 +45,14 @@ public:
 private:
     friend class FSceneViewport;
     friend class RDefaultEngine;
+    friend class REngine;
+    void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
     FScene& GetScene() const;
 
     TUniquePtr<FScene> Scene;
     FSubsystemCollection<RWorldSubsystem> Subsystems;
     WGameRule* GameRule = nullptr;
+    RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;
 };
 
