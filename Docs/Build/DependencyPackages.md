@@ -40,3 +40,26 @@ Packages are cached under `TELOS_DEPENDENCY_CACHE_DIR`, which defaults to the bu
 Source archive hashes are required as well as package hashes. The resolver verifies source archives through FetchContent's URL_HASH handling.
 
 The resolver and archiver define the consumption and archive contracts; they do not yet build or publish upstream dependencies. Existing engine dependencies remain on their current declarations until matching packages have been built, published, and validated on every supported platform. Do not switch ordinary builds to placeholder package URLs or hashes.
+
+## Exporting source-built targets
+
+Include `Templates/DependencyPackageProducer.cmake` after the dependency targets have been created, then declare the complete target closure and public header directories:
+
+```cmake
+include("${CMAKE_SOURCE_DIR}/Templates/DependencyPackageProducer.cmake")
+
+telos_install_dependency_package(example
+    VERSION 1.2.3
+    NAMESPACE Example::
+    TARGETS example_core example_support
+    INCLUDE_DIRECTORIES
+        "${example_SOURCE_DIR}/include"
+        "${example_SOURCE_DIR}/support/include"
+)
+```
+
+The helper installs the listed real (non-alias, non-imported) targets into one CMake export set, stages the declared include trees under the package's `include` directory, and installs a relocatable `TelosDependency.cmake` entry point. The target list must include the complete in-package link dependency closure: CMake's export validation rejects references to non-imported build targets outside that export set. System or separately packaged imported dependencies remain external requirements and must be made available by the consuming toolchain/package configuration.
+
+The helper intentionally requires explicit public include directories. It does not copy arbitrary source trees, infer public headers, or package private build outputs. Header-only interface targets are supported; list them in `TARGETS` and declare their public include roots. After installation, run `PackageDependency.cmake` against the install prefix to add the manifest and create the archive.
+
+This is a generic staging primitive, not an automatic packager for every upstream project: projects with generated headers, unusual runtime layouts, or external package dependencies must declare those requirements in their dependency packaging configuration. It does not change the source dependency declarations or enable package mode by itself.
