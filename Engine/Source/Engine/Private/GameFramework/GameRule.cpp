@@ -27,8 +27,14 @@ bool WGameRule::RemovePlayer(RPlayer* Player)
     if (!Player)
         return false;
 
-    const int32_t Index = Players.Find(Player);
-    if (Index == INDEX_NONE)
+    int32_t Index = -1;
+    for (int32_t Candidate = 0; Candidate < Players.Num(); ++Candidate)
+        if (Players[Candidate] == Player)
+        {
+            Index = Candidate;
+            break;
+        }
+    if (Index < 0)
         return false;
 
     OnPlayerLeaving(Player);

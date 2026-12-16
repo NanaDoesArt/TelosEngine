@@ -178,6 +178,7 @@ public:
 
 private:
     friend class WPlayerController;
+    friend class RGameInstance;
     friend class WGameRule;
     Engine_API WPlayerController* SpawnPlayerController(RWorld* World, const FClassInfo* ControllerClass = nullptr);
     Engine_API void DestroyPlayerController();
