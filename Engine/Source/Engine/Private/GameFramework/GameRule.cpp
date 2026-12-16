@@ -1,8 +1,9 @@
 #include "GameFramework/GameRule.h"
 
-#include "GameFramework/World.h"
+#include "GameFramework/GameInstance.h"
+#include "GameFramework/Player.h"
 #include "GameFramework/PlayerController.h"
-#include "Subsystems/Subsystem.h"
+#include "GameFramework/World.h"
 
 bool WGameRule::AddPlayer(RPlayer* Player)
 {
@@ -11,8 +12,6 @@ bool WGameRule::AddPlayer(RPlayer* Player)
         Players.Contains(Player))
         return false;
 
-    // A player has at most one world-bound controller. Moving them to this
-    // world replaces their previous controller before the new one is created.
     if (WPlayerController* ExistingController = Player->GetPlayerController())
         if (ExistingController->GetWorld() != GetWorld())
             Player->DestroyPlayerController();

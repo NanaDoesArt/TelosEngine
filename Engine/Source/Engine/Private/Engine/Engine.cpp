@@ -1,4 +1,5 @@
 #include "Engine/Engine.h"
+#include "GameFramework/GameInstance.h"
 #include "GameFramework/World.h"
 
 #include "Application/SurfaceApplication.h"
@@ -48,7 +49,6 @@ RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstan
     if (ActiveWorldContextIndex < 0)
         SetActiveWorld(NewWorld);
 
-    // Notify only after the context and its world subsystems are ready.
     OnWorldLoaded.Broadcast(NewWorld, Type);
     return NewWorld;
 }
@@ -71,8 +71,6 @@ bool REngine::DestroyWorld(RWorld* InWorld)
 
     const EWorldContextType ContextType = WorldContexts[FoundIndex].Type;
 
-    // Move away from the world before destroying it so listeners never receive a
-    // dangling previous-world pointer from OnActiveWorldChanged.
     if (ActiveWorldContextIndex == FoundIndex)
     {
         RWorld* ReplacementWorld = nullptr;
@@ -95,7 +93,6 @@ bool REngine::DestroyWorld(RWorld* InWorld)
         }
     }
 
-    // The world and its subsystems are still alive during this notification.
     OnWorldUnloaded.Broadcast(InWorld, ContextType);
     InWorld->DeinitializeSubsystems();
     Destroy(InWorld);
@@ -163,7 +160,6 @@ void REngine::Init()
 
     FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get(), ShaderPrograms);
 
-    // Engine services are available before engine subsystems initialize.
     Subsystems.Initialize();
 
     GameInstance = NewObject<RGameInstance>(this);
@@ -174,8 +170,6 @@ void REngine::Init()
     }
     GameInstance->InitializeSubsystems();
 
-    // A game world is associated with the session, but is owned by the engine's
-    // world-context collection. Editor and preview worlds need no game instance.
     CreateWorld(EWorldContextType::Game, GameInstance);
 }
 
@@ -190,8 +184,6 @@ void REngine::Start()
 
 void REngine::Shutdown()
 {
-    // Destroy worlds first. Their unload events run while world and game-instance
-    // subsystems are still initialized and their owners remain valid.
     while (!WorldContexts.IsEmpty())
         DestroyWorld(WorldContexts[WorldContexts.Num() - 1].World);
 
@@ -233,8 +225,6 @@ void REngine::Tick(const FFrameTime& FrameTime)
     if (GameInstance)
         GameInstance->TickSubsystems(DeltaSeconds);
 
-    // Every registered world context may have an independent lifecycle (editor,
-    // preview, PIE). A world that has not begun play does not tick gameplay objects.
     TArray<RWorld*> Worlds;
     for (const FWorldContext& Context : WorldContexts)
         if (Context.World)

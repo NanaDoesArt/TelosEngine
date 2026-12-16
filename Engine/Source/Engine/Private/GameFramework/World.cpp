@@ -1,5 +1,7 @@
 #include "GameFramework/World.h"
 #include "GameFramework/GameRule.h"
+#include "GameFramework/GameInstance.h"
+#include "GameFramework/Player.h"
 
 #include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
@@ -50,6 +52,10 @@ bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
     GameRule = NewGameRule;
     if (bHasBegunPlay)
         GameRule->BeginPlay();
+
+    if (GameInstance)
+        for (RPlayer* Player : GameInstance->GetPlayers())
+            GameRule->AddPlayer(Player);
     return true;
 }
 
