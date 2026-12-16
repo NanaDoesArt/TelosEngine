@@ -58,9 +58,6 @@ void RWorld::ClearGameRule()
     if (!GameRule)
         return;
 
-    while (!GameRule->GetPlayers().IsEmpty())
-        GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
-
     if (bHasBegunPlay)
         GameRule->EndPlay();
 

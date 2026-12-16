@@ -75,8 +75,6 @@ WPlayerController* RPlayer::SpawnPlayerController(RWorld* World, const FClassInf
     DestroyPlayerController();
     PlayerController = NewController;
     NewController->SetPlayer(this);
-    if (World->HasBegunPlay())
-        NewController->BeginPlay();
     return NewController;
 }
 
