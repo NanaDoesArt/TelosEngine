@@ -4,6 +4,7 @@
 #include "GameFramework/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerUnit.h"
+#include "GameFramework/GameRule.h"
 
 RWorld* RWorldSubsystem::GetWorld() const
 {
@@ -32,6 +33,8 @@ RPlayer::RPlayer()
 
 RPlayer::~RPlayer()
 {
+    if (GameRule)
+        GameRule->RemovePlayer(this);
     DestroyPlayerController();
     DeinitializeSubsystems();
 }

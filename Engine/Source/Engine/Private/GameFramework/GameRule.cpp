@@ -17,7 +17,11 @@ bool WGameRule::AddPlayer(RPlayer* Player)
         if (ExistingController->GetWorld() != GetWorld())
             Player->DestroyPlayerController();
 
+    if (Player->GameRule)
+        Player->GameRule->RemovePlayer(Player);
+
     Players.Add(Player);
+    Player->SetGameRule(this);
     OnPlayerJoined(Player);
     return true;
 }
@@ -37,6 +41,7 @@ bool WGameRule::RemovePlayer(RPlayer* Player)
     if (Index < 0)
         return false;
 
+    Player->SetGameRule(nullptr);
     OnPlayerLeaving(Player);
     Players.RemoveAt(Index);
     return true;

@@ -183,6 +183,8 @@ private:
     Engine_API WPlayerController* SpawnPlayerController(RWorld* World, const FClassInfo* ControllerClass = nullptr);
     Engine_API void DestroyPlayerController();
     void SetPlayerController(WPlayerController* Controller) { PlayerController = Controller; }
+    void SetGameRule(WGameRule* InGameRule) { GameRule = InGameRule; }
+    WGameRule* GameRule = nullptr;
     FSubsystemCollection<RPlayerSubsystem> Subsystems;
     WPlayerController* PlayerController = nullptr;
 };
