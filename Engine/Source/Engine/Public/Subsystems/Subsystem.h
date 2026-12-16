@@ -162,6 +162,7 @@ class Engine_API RPlayer : public RObject
     GENERATED()
 public:
     RPlayer();
+    ~RPlayer() override;
 
     Engine_API void InitializeSubsystems();
     Engine_API void DeinitializeSubsystems();
@@ -180,6 +181,7 @@ class Engine_API RGameInstance : public RObject
     GENERATED()
 public:
     RGameInstance();
+    ~RGameInstance() override;
 
     Engine_API void InitializeSubsystems();
     Engine_API void DeinitializeSubsystems();
