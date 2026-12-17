@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <RmlUi/Core.h>
 
 static_assert(BS_THREAD_POOL_VERSION_MAJOR == 4);
 
@@ -18,5 +19,11 @@ int main()
         return 1;
     FT_Done_FreeType(freetype_library);
 
-    return result.get() == 7 && sdl_version >= SDL_VERSION ? 0 : 1;
+    if (!Rml::Initialise())
+        return 2;
+    const bool rml_version_available = !Rml::GetVersion().empty();
+    Rml::Shutdown();
+
+    return result.get() == 7 && sdl_version >= SDL_VERSION &&
+        rml_version_available ? 0 : 1;
 }
