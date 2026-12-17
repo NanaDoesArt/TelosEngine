@@ -180,6 +180,20 @@ function(telos_install_dependency_package NAME)
     endforeach()
     string(APPEND _config_content
         "include(\"\${CMAKE_CURRENT_LIST_DIR}/${_targets_install_dir}/TelosDependencyTargets.cmake\")\n")
+
+    # Promote the exported imported targets before creating aliases. CMake
+    # determines an imported alias's visibility when the alias is created, so
+    # promoting targets only after loading this package is too late for aliases
+    # consumed from sibling project directories.
+    foreach(_target IN LISTS _exported_targets)
+        get_target_property(_export_name "${_target}" EXPORT_NAME)
+        if(NOT _export_name)
+            set(_export_name "${_target}")
+        endif()
+        string(APPEND _config_content
+            "set_property(TARGET ${_namespace}${_export_name} PROPERTY IMPORTED_GLOBAL TRUE)\n")
+    endforeach()
+
     set(_package_targets "")
     foreach(_target IN LISTS _exported_targets)
         get_target_property(_export_name "${_target}" EXPORT_NAME)
