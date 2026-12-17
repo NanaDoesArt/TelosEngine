@@ -48,6 +48,16 @@ telos_resolve_dependency(mimalloc
     TARGETS mimalloc-static
 )
 
+# EASTL pins EABase internally through FetchContent. Resolve that dependency
+# first so it participates in the same provider graph and is not fetched behind
+# the resolver's back.
+telos_resolve_dependency(EABase
+    VERSION 123363eb82e132c0181ac53e43226d8ee76dea12
+    SOURCE_GIT_REPOSITORY https://github.com/electronicarts/EABase.git
+    SOURCE_GIT_TAG 123363eb82e132c0181ac53e43226d8ee76dea12
+    TARGETS EABase
+)
+
 # 2. Game engine containers (electronicarts/EASTL).
 telos_resolve_dependency(EASTL
     VERSION 3.21.23
