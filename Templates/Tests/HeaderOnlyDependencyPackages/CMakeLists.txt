@@ -106,4 +106,9 @@ foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads SDL3::SDL3 SDL3::He
 endforeach()
 
 add_executable(header_only_package_consumer main.cpp)
-target_link_libraries(header_only_package_consumer PRIVATE RTM::RTM BS_thread_pool)
+target_link_libraries(header_only_package_consumer PRIVATE
+    RTM::RTM
+    BS_thread_pool
+    SDL3::SDL3
+    Freetype::Freetype
+)
