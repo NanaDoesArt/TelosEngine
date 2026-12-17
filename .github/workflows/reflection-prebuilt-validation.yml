@@ -1,6 +1,7 @@
 name: Reflection Prebuilt Validation
 # Fast integration validation against the checked-in BuildTools distributions.
-# HeaderTool source compilation and packaging live in reflection-header-tool.yml.
+# HeaderTool must work without shipping Clang resource headers; source compilation
+# and packaging live in reflection-header-tool.yml.
 
 on:
   workflow_call:
@@ -51,7 +52,7 @@ concurrency:
 
 jobs:
   windows:
-    name: Validate checked-in HeaderTool with MSVC
+    name: Validate prebuilt HeaderTool without Clang resources (MSVC)
     runs-on: windows-2022
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -160,7 +161,7 @@ jobs:
         run: sccache --show-stats
 
   linux:
-    name: Validate checked-in HeaderTool with Clang
+    name: Validate prebuilt HeaderTool without Clang resources (Linux)
     runs-on: ubuntu-24.04
     env:
       SCCACHE_GHA_ENABLED: "true"
