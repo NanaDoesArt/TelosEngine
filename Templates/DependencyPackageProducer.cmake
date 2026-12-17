@@ -7,8 +7,8 @@ include(CMakeParseArguments)
 # from explicitly declared include directories; the helper never guesses API.
 function(telos_install_dependency_package NAME)
     set(_options)
-    set(_one_value VERSION NAMESPACE EXPORT_SET COMPONENT INCLUDE_DESTINATION)
-    set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES RUNTIME_TARGETS RUNTIME_FILES FIND_DEPENDENCIES)
+    set(_one_value VERSION NAMESPACE EXPORT_SET COMPONENT INCLUDE_DESTINATION PACKAGE_CONFIG_NAME)
+    set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES RUNTIME_TARGETS RUNTIME_FILES FIND_DEPENDENCIES FIND_CONFIG_DEPENDENCIES)
     cmake_parse_arguments(PKG "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
 
     if(PKG_UNPARSED_ARGUMENTS)
@@ -45,6 +45,12 @@ function(telos_install_dependency_package NAME)
        NOT "${_include_destination}" MATCHES "^[A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)*$")
         message(FATAL_ERROR
             "[Telos Package] INCLUDE_DESTINATION must be a safe relative package path.")
+    endif()
+
+    if(PKG_PACKAGE_CONFIG_NAME AND
+       NOT PKG_PACKAGE_CONFIG_NAME MATCHES "^[A-Za-z][A-Za-z0-9_+-]*$")
+        message(FATAL_ERROR
+            "[Telos Package] PACKAGE_CONFIG_NAME must be a portable package identifier.")
     endif()
 
     set(_exported_targets "")
@@ -166,6 +172,12 @@ function(telos_install_dependency_package NAME)
         endif()
         string(APPEND _config_content "find_package(${_dependency} REQUIRED)\n")
     endforeach()
+    foreach(_dependency IN LISTS PKG_FIND_CONFIG_DEPENDENCIES)
+        if(NOT _dependency MATCHES "^[A-Za-z][A-Za-z0-9_+-]*$")
+            message(FATAL_ERROR "[Telos Package] Invalid CONFIG find_package dependency '${_dependency}'.")
+        endif()
+        string(APPEND _config_content "find_package(${_dependency} CONFIG REQUIRED)\\n")
+    endforeach()
     string(APPEND _config_content
         "include(\"\${CMAKE_CURRENT_LIST_DIR}/${_targets_install_dir}/TelosDependencyTargets.cmake\")\n")
     set(_package_targets "")
@@ -205,6 +217,17 @@ function(telos_install_dependency_package NAME)
         RENAME TelosDependency.cmake
         COMPONENT "${_package_component}"
     )
+    if(PKG_PACKAGE_CONFIG_NAME)
+        set(_package_config_dir "lib/cmake/${PKG_PACKAGE_CONFIG_NAME}")
+        set(_package_config_file
+            "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}${PKG_PACKAGE_CONFIG_NAME}Config.cmake")
+        file(WRITE "${_package_config_file}"
+            "include(\\"\\${CMAKE_CURRENT_LIST_DIR}/../../../TelosDependency.cmake\\")\\n")
+        install(FILES "${_package_config_file}"
+            DESTINATION "${_package_config_dir}"
+            COMPONENT "${_package_component}"
+        )
+    endif()
     list(REMOVE_DUPLICATES _package_targets)
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_TARGETS" "${_package_targets}")
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_VERSION" "${PKG_VERSION}")
