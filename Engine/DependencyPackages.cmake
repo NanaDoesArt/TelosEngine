@@ -109,6 +109,7 @@ file(COPY
 
 telos_install_dependency_package(freetype
     VERSION 2.14.3
+    PACKAGE_CONFIG_NAME Freetype
     TARGETS freetype
     INCLUDE_DIRECTORIES "${_freetype_package_include_dir}"
     INCLUDE_DESTINATION include/freetype2
