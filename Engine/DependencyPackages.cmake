@@ -50,6 +50,43 @@ if(MSVC)
         COMPONENT EASTLPackage)
 endif()
 
+# RTM is header-only. Export the adapter target and preserve its SYSTEM
+# include semantics so consumers receive the same diagnostics behavior.
+if(NOT TARGET RTM OR NOT rtm_SOURCE_DIR OR
+   NOT IS_DIRECTORY "${rtm_SOURCE_DIR}/includes/rtm")
+    message(FATAL_ERROR "[Telos Package] RTM package recipe requires the resolved RTM adapter and public headers.")
+endif()
+set(_rtm_include_interface
+    "$<BUILD_INTERFACE:${rtm_SOURCE_DIR}/includes>;$<INSTALL_INTERFACE:include>")
+set_property(TARGET RTM PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "${_rtm_include_interface}")
+set_property(TARGET RTM PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
+    "${_rtm_include_interface}")
+
+telos_install_dependency_package(rtm
+    VERSION 2.4.0
+    TARGETS RTM
+    INCLUDE_DIRECTORIES "${rtm_SOURCE_DIR}/includes"
+    ALIASES RTM::RTM=RTM
+    COMPONENT RTMPackage
+)
+
+# BS.thread_pool is header-only and links the platform thread abstraction.
+if(NOT TARGET BS_thread_pool OR NOT thread_pool_SOURCE_DIR OR
+   NOT IS_DIRECTORY "${thread_pool_SOURCE_DIR}/include")
+    message(FATAL_ERROR "[Telos Package] thread_pool package recipe requires the resolved adapter and public headers.")
+endif()
+set_property(TARGET BS_thread_pool PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${thread_pool_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include>")
+
+telos_install_dependency_package(thread_pool
+    VERSION 4.1.0
+    TARGETS BS_thread_pool
+    INCLUDE_DIRECTORIES "${thread_pool_SOURCE_DIR}/include"
+    FIND_DEPENDENCIES Threads
+    COMPONENT ThreadPoolPackage
+)
+
 # spdlog has a public dependency on Threads::Threads. The generic producer
 # emits that find_package prerequisite before loading the exported target file.
 if(NOT TARGET spdlog OR NOT spdlog_SOURCE_DIR)
