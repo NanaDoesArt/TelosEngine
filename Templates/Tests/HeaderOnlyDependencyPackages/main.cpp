@@ -11,13 +11,12 @@ int main()
     BS::thread_pool pool(1);
     auto result = pool.submit_task([] { return 7; });
 
-    SDL_version sdl_version{};
-    SDL_GetVersion(&sdl_version);
+    const int sdl_version = SDL_GetVersion();
 
     FT_Library freetype_library = nullptr;
     if (FT_Init_FreeType(&freetype_library) != 0)
         return 1;
     FT_Done_FreeType(freetype_library);
 
-    return result.get() == 7 && sdl_version.major == 3 ? 0 : 1;
+    return result.get() == 7 && sdl_version >= SDL_VERSION ? 0 : 1;
 }
