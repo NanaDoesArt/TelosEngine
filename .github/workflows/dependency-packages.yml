@@ -248,4 +248,11 @@ jobs:
           else
             git commit -m "Update prebuilt dependency package lock"
             git push origin "HEAD:refs/heads/$TARGET_REF"
+
+      - name: Prune obsolete dependency package releases
+        shell: bash
+        env:
+          TELOS_RELEASE_TOKEN: ${{ secrets.TELOS_RELEASE_TOKEN }}
+          CURRENT_RELEASE_TAG: telos-dependencies-${{ github.sha }}
+        run: python Scripts/CleanupDependencyPackageReleases.py
           fi
