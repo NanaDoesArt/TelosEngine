@@ -72,15 +72,34 @@ function(telos_resolve_dependency NAME)
                 else()
                     set(_git_shallow "${DEP_SOURCE_GIT_SHALLOW}")
                 endif()
-                set(_fetch_args
-                    GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
-                    GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-                    GIT_SHALLOW "${_git_shallow}")
-                # Git submodules default to all. Allow declarations to explicitly
-                # disable them for source trees whose submodules are test-only or
-                # otherwise outside the dependency's consumer build.
+                # Keep the Git declaration direct when submodule behavior is
+                # explicitly configured. CMake lists discard empty elements, but
+                # an empty GIT_SUBMODULES argument is meaningful: it disables all
+                # submodule checkout rather than selecting FetchContent's default.
                 if(DEFINED DEP_SOURCE_GIT_SUBMODULES)
-                    list(APPEND _fetch_args GIT_SUBMODULES "${DEP_SOURCE_GIT_SUBMODULES}")
+                    if(DEP_SOURCE_SUBDIR)
+                        FetchContent_Declare("${NAME}"
+                            GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                            GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                            GIT_SHALLOW "${_git_shallow}"
+                            GIT_SUBMODULES "${DEP_SOURCE_GIT_SUBMODULES}"
+                            SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+                    else()
+                        FetchContent_Declare("${NAME}"
+                            GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                            GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                            GIT_SHALLOW "${_git_shallow}"
+                            GIT_SUBMODULES "${DEP_SOURCE_GIT_SUBMODULES}")
+                    endif()
+                else()
+                    set(_fetch_args
+                        GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                        GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                        GIT_SHALLOW "${_git_shallow}")
+                    if(DEP_SOURCE_SUBDIR)
+                        list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+                    endif()
+                    FetchContent_Declare("${NAME}" ${_fetch_args})
                 endif()
             else()
                 set(_fetch_args
@@ -89,11 +108,11 @@ function(telos_resolve_dependency NAME)
                 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
                     list(APPEND _fetch_args DOWNLOAD_EXTRACT_TIMESTAMP ON)
                 endif()
+                if(DEP_SOURCE_SUBDIR)
+                    list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+                endif()
+                FetchContent_Declare("${NAME}" ${_fetch_args})
             endif()
-            if(DEP_SOURCE_SUBDIR)
-                list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
-            endif()
-            FetchContent_Declare("${NAME}" ${_fetch_args})
             FetchContent_MakeAvailable("${NAME}")
     
             # telos_resolve_dependency() is a function, so FetchContent's
