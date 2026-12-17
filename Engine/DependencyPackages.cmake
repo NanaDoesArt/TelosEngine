@@ -199,6 +199,17 @@ set_property(TARGET bgfx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<BUILD_INTERFACE:${_bgfx_source_dir}/include>;$<INSTALL_INTERFACE:include>")
 set_property(TARGET bx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<BUILD_INTERFACE:${_bx_source_dir}/include>;$<BUILD_INTERFACE:${_bx_source_dir}/3rdparty>;$<BUILD_INTERFACE:${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}>;$<INSTALL_INTERFACE:include>;$<INSTALL_INTERFACE:include/bx/compat/${_bgfx_bx_compat_platform}>")
+
+# BX requires a standards-conforming __cplusplus value when consumed with
+# MSVC. Preserve its upstream public compiler requirements in the package
+# export instead of relying on the source-tree target's original options.
+if(MSVC)
+    target_compile_options(bx PUBLIC
+        "$<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>"
+    )
+endif()
+
 set_property(TARGET bimg PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<BUILD_INTERFACE:${_bimg_source_dir}/include>;$<INSTALL_INTERFACE:include>")
 telos_install_dependency_package(bgfx
