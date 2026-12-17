@@ -75,20 +75,38 @@ function(telos_resolve_dependency NAME)
         # of requesting every upstream submodule.
         cmake_policy(SET CMP0097 NEW)
 
-        set(_fetch_args
-            GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
-            GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-            GIT_SHALLOW "${_git_shallow}"
-        )
         if("SOURCE_GIT_SUBMODULES" IN_LIST DEP_KEYWORDS_MISSING_VALUES)
-            list(APPEND _fetch_args GIT_SUBMODULES "")
-        elseif(DEP_SOURCE_GIT_SUBMODULES)
-            list(APPEND _fetch_args GIT_SUBMODULES ${DEP_SOURCE_GIT_SUBMODULES})
+            # Preserve the empty argument directly. Appending it to a CMake
+            # list drops the value and accidentally enables every upstream
+            # submodule (some are SSH-only test repositories).
+            if(DEP_SOURCE_SUBDIR)
+                FetchContent_Declare("${NAME}"
+                    GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                    GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                    GIT_SHALLOW "${_git_shallow}"
+                    GIT_SUBMODULES ""
+                    SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+            else()
+                FetchContent_Declare("${NAME}"
+                    GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                    GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                    GIT_SHALLOW "${_git_shallow}"
+                    GIT_SUBMODULES "")
+            endif()
+        else()
+            set(_fetch_args
+                GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                GIT_SHALLOW "${_git_shallow}"
+            )
+            if(DEP_SOURCE_GIT_SUBMODULES)
+                list(APPEND _fetch_args GIT_SUBMODULES ${DEP_SOURCE_GIT_SUBMODULES})
+            endif()
+            if(DEP_SOURCE_SUBDIR)
+                list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+            endif()
+            FetchContent_Declare("${NAME}" ${_fetch_args})
         endif()
-        if(DEP_SOURCE_SUBDIR)
-            list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
-        endif()
-        FetchContent_Declare("${NAME}" ${_fetch_args})
     elseif(_has_url)
         set(_fetch_args
             URL "${DEP_SOURCE_URL}"
