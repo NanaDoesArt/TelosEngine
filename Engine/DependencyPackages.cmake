@@ -140,17 +140,39 @@ telos_install_dependency_package(RmlUi
 # in-package closure and mirror the upstream public include layout, including
 # bx's platform compatibility headers and the shader include scripts.
 if(NOT TARGET bgfx OR NOT TARGET bx OR NOT TARGET bimg OR
-   NOT BGFX_DIR OR NOT BX_DIR OR NOT BIMG_DIR OR
-   NOT IS_DIRECTORY "${BGFX_DIR}/include/bgfx" OR
-   NOT IS_DIRECTORY "${BX_DIR}/include/bx" OR
-   NOT IS_DIRECTORY "${BIMG_DIR}/include/bimg" OR
-   NOT BX_COMPAT_PLATFORM OR
-   NOT IS_DIRECTORY "${BX_DIR}/include/compat/${BX_COMPAT_PLATFORM}" OR
-   NOT EXISTS "${BGFX_DIR}/src/bgfx_shader.sh" OR
-   NOT EXISTS "${BGFX_DIR}/src/bgfx_compute.sh")
+   NOT bgfx_SOURCE_DIR OR NOT IS_DIRECTORY "${bgfx_SOURCE_DIR}")
     message(FATAL_ERROR
-        "[Telos Package] BGFX package recipe requires bgfx/bx/bimg targets, public headers, "
-        "platform compatibility headers, and shader include scripts.")
+        "[Telos Package] BGFX package recipe requires the resolved bgfx/bx/bimg targets and source archive.")
+endif()
+
+# The pinned bgfx.cmake release archive contains its bx, bimg, and bgfx
+# source directories side by side. Derive these paths from the resolver's
+# public source-directory contract rather than relying on variables scoped
+# privately inside the upstream subdirectory.
+set(_bgfx_source_dir "${bgfx_SOURCE_DIR}/bgfx")
+set(_bx_source_dir "${bgfx_SOURCE_DIR}/bx")
+set(_bimg_source_dir "${bgfx_SOURCE_DIR}/bimg")
+if(MINGW)
+    set(_bgfx_bx_compat_platform mingw)
+elseif(WIN32)
+    set(_bgfx_bx_compat_platform msvc)
+elseif(APPLE)
+    set(_bgfx_bx_compat_platform osx)
+elseif(UNIX)
+    set(_bgfx_bx_compat_platform linux)
+else()
+    message(FATAL_ERROR "[Telos Package] Unsupported BGFX BX compatibility platform.")
+endif()
+
+if(NOT IS_DIRECTORY "${_bgfx_source_dir}/include/bgfx" OR
+   NOT IS_DIRECTORY "${_bx_source_dir}/include/bx" OR
+   NOT IS_DIRECTORY "${_bimg_source_dir}/include/bimg" OR
+   NOT IS_DIRECTORY "${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}" OR
+   NOT EXISTS "${_bgfx_source_dir}/src/bgfx_shader.sh" OR
+   NOT EXISTS "${_bgfx_source_dir}/src/bgfx_compute.sh")
+    message(FATAL_ERROR
+        "[Telos Package] BGFX package source archive is missing public headers, platform compatibility headers, "
+        "or shader include scripts.")
 endif()
 
 set(_bgfx_package_include_dir
@@ -158,28 +180,27 @@ set(_bgfx_package_include_dir
 file(REMOVE_RECURSE "${_bgfx_package_include_dir}")
 file(MAKE_DIRECTORY "${_bgfx_package_include_dir}")
 
-file(COPY "${BGFX_DIR}/include/bgfx"
+file(COPY "${_bgfx_source_dir}/include/bgfx"
     DESTINATION "${_bgfx_package_include_dir}")
 file(COPY
-    "${BGFX_DIR}/src/bgfx_shader.sh"
-    "${BGFX_DIR}/src/bgfx_compute.sh"
+    "${_bgfx_source_dir}/src/bgfx_shader.sh"
+    "${_bgfx_source_dir}/src/bgfx_compute.sh"
     DESTINATION "${_bgfx_package_include_dir}/bgfx")
-file(COPY "${BX_DIR}/include/bx"
+file(COPY "${_bx_source_dir}/include/bx"
     DESTINATION "${_bgfx_package_include_dir}")
-file(COPY "${BX_DIR}/include/tinystl"
+file(COPY "${_bx_source_dir}/include/tinystl"
     DESTINATION "${_bgfx_package_include_dir}/bx")
-file(COPY "${BX_DIR}/include/compat/${BX_COMPAT_PLATFORM}"
+file(COPY "${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}"
     DESTINATION "${_bgfx_package_include_dir}/bx/compat")
-file(COPY "${BIMG_DIR}/include/bimg"
+file(COPY "${_bimg_source_dir}/include/bimg"
     DESTINATION "${_bgfx_package_include_dir}")
 
 set_property(TARGET bgfx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${BGFX_DIR}/include>;$<INSTALL_INTERFACE:include>")
+    "$<BUILD_INTERFACE:${_bgfx_source_dir}/include>;$<INSTALL_INTERFACE:include>")
 set_property(TARGET bx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${BX_DIR}/include>;$<BUILD_INTERFACE:${BX_DIR}/3rdparty>;$<BUILD_INTERFACE:${BX_DIR}/include/compat/${BX_COMPAT_PLATFORM}>;$<INSTALL_INTERFACE:include>;$<INSTALL_INTERFACE:include/bx/compat/${BX_COMPAT_PLATFORM}>")
+    "$<BUILD_INTERFACE:${_bx_source_dir}/include>;$<BUILD_INTERFACE:${_bx_source_dir}/3rdparty>;$<BUILD_INTERFACE:${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}>;$<INSTALL_INTERFACE:include>;$<INSTALL_INTERFACE:include/bx/compat/${_bgfx_bx_compat_platform}>")
 set_property(TARGET bimg PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${BIMG_DIR}/include>;$<INSTALL_INTERFACE:include>")
-
+    "$<BUILD_INTERFACE:${_bimg_source_dir}/include>;$<INSTALL_INTERFACE:include>")
 telos_install_dependency_package(bgfx
     VERSION 1.168.9637-616
     TARGETS bgfx bx bimg
