@@ -2,24 +2,83 @@ cmake_minimum_required(VERSION 3.21)
 
 project(TelosHeaderOnlyDependencyPackageConsumer LANGUAGES CXX)
 
-foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX)
+foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX TELOS_REPO_ROOT)
     if(NOT DEFINED ${_required} OR NOT IS_DIRECTORY "${${_required}}")
-        message(FATAL_ERROR "${_required} must point to an installed dependency package prefix.")
+        message(FATAL_ERROR "${_required} must point to an existing directory.")
     endif()
-    if(NOT EXISTS "${${_required}}/TelosDependency.cmake")
+    if(NOT EXISTS "${${_required}}/TelosDependency.cmake" AND
+       NOT _required STREQUAL "TELOS_REPO_ROOT")
         message(FATAL_ERROR "${_required} does not contain TelosDependency.cmake.")
-    endif()
-    if(NOT EXISTS "${${_required}}/TelosDependency.json")
-        message(FATAL_ERROR "${_required} does not contain TelosDependency.json.")
     endif()
 endforeach()
 
-include("${RTM_PACKAGE_PREFIX}/TelosDependency.cmake")
-include("${THREAD_POOL_PACKAGE_PREFIX}/TelosDependency.cmake")
+function(telos_archive_dependency_package NAME VERSION PREFIX TARGETS OUTPUT_ARCHIVE OUTPUT_HASH OUTPUT_URL)
+    set(_archive "${CMAKE_CURRENT_BINARY_DIR}/${NAME}-package.zip")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+            "-DNAME=${NAME}"
+            "-DVERSION=${VERSION}"
+            "-DPLATFORM=${CMAKE_SYSTEM_NAME}"
+            "-DARCHITECTURE=${CMAKE_SYSTEM_PROCESSOR}"
+            "-DCONFIGURATION=Any"
+            "-DCOMPILER_ABI=${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}"
+            "-DTARGETS=${TARGETS}"
+            "-DPACKAGE_ROOT=${PREFIX}"
+            "-DOUTPUT=${_archive}"
+            -P "${TELOS_REPO_ROOT}/Templates/PackageDependency.cmake"
+        RESULT_VARIABLE _archive_result
+        OUTPUT_VARIABLE _archive_output
+        ERROR_VARIABLE _archive_error
+    )
+    if(NOT _archive_result EQUAL 0)
+        message(FATAL_ERROR
+            "Could not archive ${NAME} package:\n${_archive_output}\n${_archive_error}")
+    endif()
+
+    file(SHA256 "${_archive}" _archive_hash)
+    file(TO_CMAKE_PATH "${_archive}" _archive_url_path)
+    if(WIN32)
+        string(PREPEND _archive_url_path "/")
+    endif()
+
+    set(${OUTPUT_ARCHIVE} "${_archive}" PARENT_SCOPE)
+    set(${OUTPUT_HASH} "${_archive_hash}" PARENT_SCOPE)
+    set(${OUTPUT_URL} "file://${_archive_url_path}" PARENT_SCOPE)
+endfunction()
+
+telos_archive_dependency_package(
+    rtm 2.4.0 "${RTM_PACKAGE_PREFIX}" "RTM;RTM::RTM"
+    _rtm_archive _rtm_hash _rtm_url)
+telos_archive_dependency_package(
+    thread_pool 4.1.0 "${THREAD_POOL_PACKAGE_PREFIX}" "BS_thread_pool"
+    _thread_pool_archive _thread_pool_hash _thread_pool_url)
+
+if(NOT EXISTS "${RTM_PACKAGE_PREFIX}/TelosDependency.json" OR
+   NOT EXISTS "${THREAD_POOL_PACKAGE_PREFIX}/TelosDependency.json")
+    message(FATAL_ERROR "The package archiver did not write the dependency manifests.")
+endif()
+
+# Exercise the exact PACKAGE-provider path used by ordinary engine builds.
+set(TELOS_DEPENDENCY_PROVIDER PACKAGE CACHE STRING "" FORCE)
+set(TELOS_DEPENDENCY_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/package-cache" CACHE PATH "" FORCE)
+include("${TELOS_REPO_ROOT}/Templates/DependencyPackages.cmake")
+
+telos_resolve_dependency(rtm
+    VERSION 2.4.0
+    PACKAGE_URL "${_rtm_url}"
+    PACKAGE_SHA256 "${_rtm_hash}"
+    TARGETS RTM::RTM
+)
+telos_resolve_dependency(thread_pool
+    VERSION 4.1.0
+    PACKAGE_URL "${_thread_pool_url}"
+    PACKAGE_SHA256 "${_thread_pool_hash}"
+    TARGETS BS_thread_pool
+)
 
 foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads)
     if(NOT TARGET "${_target}")
-        message(FATAL_ERROR "Installed header-only packages did not define required target '${_target}'.")
+        message(FATAL_ERROR "PACKAGE provider did not define required target '${_target}'.")
     endif()
 endforeach()
 
