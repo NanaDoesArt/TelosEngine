@@ -102,9 +102,25 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_ENGINE_DEVELOPER=ON
           -DTELOS_BUILD_TOOLS_ONLY=ON
+          -DTELOS_LLVM_CACHE_DIR=${{ github.workspace }}/build/telos/_deps
 
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target HeaderTool --parallel
+
+      # Developer workspaces commonly build Game in Debug. Validate that the
+      # source-built HeaderTool still matches LLVM's Release CRT/STL ABI there.
+      - name: Configure Debug HeaderTool
+        run: >
+          cmake -S . -B build/telos-debug -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DTELOS_ENGINE_DEVELOPER=ON
+          -DTELOS_BUILD_TOOLS_ONLY=ON
+          -DTELOS_LLVM_CACHE_DIR=${{ github.workspace }}/build/telos/_deps
+
+      - name: Build Debug HeaderTool
+        run: cmake --build build/telos-debug --config Debug --target HeaderTool --parallel
 
       - name: Show compiler cache statistics
         if: always()

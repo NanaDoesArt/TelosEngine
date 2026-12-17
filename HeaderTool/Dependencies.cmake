@@ -19,50 +19,73 @@ function(telos_setup_llvm_dependency NAME SOURCE_DIR BINARY_DIR)
             set(LLVM_DIR "${TELOS_LLVM_ROOT}/lib/cmake/llvm" CACHE PATH "LLVM package directory" FORCE)
             set(Clang_DIR "${TELOS_LLVM_ROOT}/lib/cmake/clang" CACHE PATH "Clang package directory" FORCE)
         endif()
-    
+
+        # Keep this large host SDK outside the checkout for developers. CI can
+        # override the cache root to place it in its normal actions/cache path.
+        if(NOT TELOS_LLVM_CACHE_DIR)
+            if(DEFINED ENV{LOCALAPPDATA} AND NOT "$ENV{LOCALAPPDATA}" STREQUAL "")
+                set(_telos_llvm_cache_default "$ENV{LOCALAPPDATA}/TelosEngine/LLVM")
+            else()
+                set(_telos_llvm_cache_default "${CMAKE_BINARY_DIR}/_deps")
+            endif()
+            set(TELOS_LLVM_CACHE_DIR "${_telos_llvm_cache_default}" CACHE PATH
+                "Cache directory for the downloaded LLVM/Clang host SDK" FORCE)
+        endif()
+
         find_package(LLVM QUIET CONFIG)
         if(NOT LLVM_FOUND AND TELOS_AUTO_DOWNLOAD_LLVM)
             set(_telos_llvm_archive
-                "${CMAKE_BINARY_DIR}/_deps/clang+llvm-${TELOS_LLVM_VERSION}-x86_64-pc-windows-msvc.tar.xz")
-            set(_telos_llvm_extract_dir "${CMAKE_BINARY_DIR}/_deps/llvm-${TELOS_LLVM_VERSION}-windows")
+                "${TELOS_LLVM_CACHE_DIR}/clang+llvm-${TELOS_LLVM_VERSION}-x86_64-pc-windows-msvc.tar.xz")
+            set(_telos_llvm_extract_dir "${TELOS_LLVM_CACHE_DIR}/llvm-${TELOS_LLVM_VERSION}-windows")
             set(_telos_llvm_archive_url
                 "https://github.com/llvm/llvm-project/releases/download/llvmorg-${TELOS_LLVM_VERSION}/clang%2Bllvm-${TELOS_LLVM_VERSION}-x86_64-pc-windows-msvc.tar.xz")
-    
-            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
-            if(NOT EXISTS "${_telos_llvm_archive}")
-                message(STATUS
-                    "[Telos] Downloading LLVM/Clang ${TELOS_LLVM_VERSION} development package "
-                    "(approximately 1 GB) ...")
-                file(DOWNLOAD "${_telos_llvm_archive_url}" "${_telos_llvm_archive}"
-                    SHOW_PROGRESS
-                    TLS_VERIFY ON
-                    STATUS _telos_llvm_download_status)
-                list(GET _telos_llvm_download_status 0 _telos_llvm_download_code)
-                if(NOT _telos_llvm_download_code EQUAL 0)
-                    list(GET _telos_llvm_download_status 1 _telos_llvm_download_message)
-                    file(REMOVE "${_telos_llvm_archive}")
-                    message(FATAL_ERROR
-                        "[Telos] Failed to download LLVM/Clang ${TELOS_LLVM_VERSION}: "
-                        "${_telos_llvm_download_message}")
+
+            file(MAKE_DIRECTORY "${TELOS_LLVM_CACHE_DIR}")
+            file(GLOB_RECURSE _telos_llvm_config
+                "${_telos_llvm_extract_dir}/LLVMConfig.cmake")
+
+            # A directory left by an interrupted extraction is not a valid cache.
+            if(NOT _telos_llvm_config)
+                if(EXISTS "${_telos_llvm_extract_dir}")
+                    file(REMOVE_RECURSE "${_telos_llvm_extract_dir}")
                 endif()
-            endif()
-    
-            if(NOT EXISTS "${_telos_llvm_extract_dir}")
+
+                if(NOT EXISTS "${_telos_llvm_archive}")
+                    message(STATUS
+                        "[Telos] Downloading LLVM/Clang ${TELOS_LLVM_VERSION} development package "
+                        "(approximately 1 GB) ...")
+                    file(DOWNLOAD "${_telos_llvm_archive_url}" "${_telos_llvm_archive}"
+                        SHOW_PROGRESS
+                        TLS_VERIFY ON
+                        STATUS _telos_llvm_download_status)
+                    list(GET _telos_llvm_download_status 0 _telos_llvm_download_code)
+                    if(NOT _telos_llvm_download_code EQUAL 0)
+                        list(GET _telos_llvm_download_status 1 _telos_llvm_download_message)
+                        file(REMOVE "${_telos_llvm_archive}")
+                        message(FATAL_ERROR
+                            "[Telos] Failed to download LLVM/Clang ${TELOS_LLVM_VERSION}: "
+                            "${_telos_llvm_download_message}")
+                    endif()
+                endif()
+
                 message(STATUS "[Telos] Extracting LLVM/Clang development package ...")
                 file(MAKE_DIRECTORY "${_telos_llvm_extract_dir}")
                 file(ARCHIVE_EXTRACT
                     INPUT "${_telos_llvm_archive}"
                     DESTINATION "${_telos_llvm_extract_dir}")
+                file(GLOB_RECURSE _telos_llvm_config
+                    "${_telos_llvm_extract_dir}/LLVMConfig.cmake")
             endif()
-    
-            file(GLOB_RECURSE _telos_llvm_config
-                "${_telos_llvm_extract_dir}/LLVMConfig.cmake")
+
             if(_telos_llvm_config)
                 list(GET _telos_llvm_config 0 _telos_llvm_config_file)
                 get_filename_component(LLVM_DIR "${_telos_llvm_config_file}" DIRECTORY)
                 set(LLVM_DIR "${LLVM_DIR}" CACHE PATH "LLVM package directory" FORCE)
                 get_filename_component(_telos_llvm_root "${LLVM_DIR}/../../.." ABSOLUTE)
                 set(Clang_DIR "${_telos_llvm_root}/lib/cmake/clang" CACHE PATH "Clang package directory" FORCE)
+            else()
+                message(FATAL_ERROR
+                    "[Telos] LLVM/Clang archive was extracted, but LLVMConfig.cmake was not found.")
             endif()
         endif()
     endif()
@@ -149,7 +172,12 @@ function(telos_setup_llvm_dependency NAME SOURCE_DIR BINARY_DIR)
             "${TELOS_CLANG_EXECUTABLE}.")
     endif()
     set_property(GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR "${TELOS_CLANG_RESOURCE_DIR}")
-    
+
+    # The archive is only an extraction intermediate. Keep the verified SDK
+    # for reuse, but do not retain another ~1 GB compressed copy beside it.
+    if(WIN32 AND DEFINED _telos_llvm_archive AND EXISTS "${_telos_llvm_archive}")
+        file(REMOVE "${_telos_llvm_archive}")
+    endif()
 
     foreach(_variable LLVM_INCLUDE_DIRS CLANG_INCLUDE_DIRS LLVM_DEFINITIONS
             CLANG_LIBRARY_DIRS LLVM_LIBRARY_DIRS LLVM_TOOLS_BINARY_DIR
