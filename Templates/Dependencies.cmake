@@ -12,6 +12,9 @@ if(CMAKE_HOST_WIN32)
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}" _telos_dependency_user_cache_root)
     elseif(DEFINED ENV{TEMP} AND NOT "$ENV{TEMP}" STREQUAL "")
         file(TO_CMAKE_PATH "$ENV{TEMP}" _telos_dependency_user_cache_root)
+    elseif(DEFINED TELOS_DEPENDENCY_CACHE_DIR AND
+           NOT TELOS_DEPENDENCY_CACHE_DIR STREQUAL "")
+        file(TO_CMAKE_PATH "${TELOS_DEPENDENCY_CACHE_DIR}" _telos_dependency_user_cache_root)
     else()
         message(FATAL_ERROR
             "[Telos] Cannot determine a short per-user dependency cache location. "
@@ -57,7 +60,7 @@ unset(_telos_dependency_cache_dir_default)
 unset(_telos_dependency_cache_dir_build_local)
 unset(_telos_dependency_cache_dir_previous)
 unset(_telos_dependency_cache_dir_legacy)
-unset(_telos_dependency_cache_user_cache_root)
+unset(_telos_dependency_user_cache_root)
 unset(_telos_dependency_cache_migrate)
 set(TELOS_DEPENDENCY_PROVIDER "" CACHE STRING
     "Dependency provider: SOURCE or PACKAGE (defaults from engine developer mode)")
@@ -214,6 +217,15 @@ function(_telos_resolve_prebuilt_dependency NAME VERSION TARGETS)
     set(_archive "${_package_root}/package.zip")
     set(_extract_dir "${_package_root}/extracted")
     set(_hash_marker "${_package_root}/package.sha256")
+    if(CMAKE_HOST_WIN32)
+        string(LENGTH "${_archive}" _archive_file_path_length)
+        if(_archive_file_path_length GREATER 240)
+            message(FATAL_ERROR
+                "[Telos] Dependency cache path for '${NAME}' is too long "
+                "(${_archive_file_path_length} characters): '${_archive}'. "
+                "Choose a shorter TELOS_DEPENDENCY_CACHE_DIR.")
+        endif()
+    endif()
     file(MAKE_DIRECTORY "${_package_root}")
 
     # The Windows package cache is shared between build directories. Serialize
