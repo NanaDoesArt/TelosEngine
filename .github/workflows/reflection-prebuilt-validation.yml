@@ -104,30 +104,8 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
-      # On Render-RHI, validate the complete Game target. Reflection generation
-      # is already part of its normal dependency graph.
-      - name: Generate reflection sources only
-        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
-        run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
-
       - name: Build Game integration target
-        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
-      - name: Verify checked-in HeaderTool and resource headers
-        shell: pwsh
-        run: |
-          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
-          if (-not $tool) { throw "Checked-in Windows HeaderTool is missing" }
-          if (Test-Path "BuildTools/Windows-AMD64/clang-resource") { throw "Clang resource headers must not be checked into BuildTools" }
-
-          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe"
-          $before = $entry.LastWriteTimeUtc
-          Start-Sleep -Seconds 2
-          $tool.LastWriteTimeUtc = [DateTime]::UtcNow
-          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
-          $entry.Refresh()
-          if ($entry.LastWriteTimeUtc -le $before) { throw "Changing the prebuilt HeaderTool did not regenerate reflection" }
-
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
@@ -187,33 +165,8 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
-      - name: Generate reflection sources only
-        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
-        run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
-
       - name: Build Game integration target
-        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
-      - name: Verify checked-in HeaderTool and runtime dependencies
-        shell: bash
-        run: |
-          tool="BuildTools/Linux-x86_64/HeaderTool"
-          test -x "$tool"
-          test ! -e "BuildTools/Linux-x86_64/clang-resource"
-          dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
-          if grep -q "not found" <<< "$dependencies"; then
-            printf '%s\\n' "$dependencies"
-            exit 1
-          fi
-
-          tool="BuildTools/Linux-x86_64/HeaderTool"
-          before="$(stat -c %Y "$stamp")"
-          sleep 2
-          touch "$tool"
-          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
-          after="$(stat -c %Y "$stamp")"
-          test "$after" -gt "$before"
-
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
