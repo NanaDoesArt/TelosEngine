@@ -8,7 +8,7 @@ set(TELOS_DEPENDENCY_PROVIDER "" CACHE STRING
 set_property(CACHE TELOS_DEPENDENCY_PROVIDER PROPERTY STRINGS "" SOURCE PACKAGE)
 
 function(telos_resolve_dependency NAME)
-    set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR SOURCE_SETUP PACKAGE_URL PACKAGE_SHA256)
+    set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_GIT_SHALLOW SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR SOURCE_SETUP PACKAGE_URL PACKAGE_SHA256)
     set(_multi_value TARGETS SOURCE_OPTIONS)
     cmake_parse_arguments(DEP "" "${_one_value}" "${_multi_value}" ${ARGN})
     if(DEP_UNPARSED_ARGUMENTS)
@@ -67,10 +67,15 @@ function(telos_resolve_dependency NAME)
 
         if(_has_git OR _has_url)
             if(_has_git)
+                if(DEP_SOURCE_GIT_SHALLOW STREQUAL "")
+                    set(_git_shallow ON)
+                else()
+                    set(_git_shallow "${DEP_SOURCE_GIT_SHALLOW}")
+                endif()
                 set(_fetch_args
                     GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
                     GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-                    GIT_SHALLOW ON)
+                    GIT_SHALLOW "${_git_shallow}")
             else()
                 set(_fetch_args
                     URL "${DEP_SOURCE_URL}"
