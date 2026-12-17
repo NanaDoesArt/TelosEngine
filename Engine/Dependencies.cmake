@@ -79,6 +79,7 @@ telos_resolve_dependency(spdlog
         SPDLOG_BUILD_EXAMPLE=OFF
         SPDLOG_BUILD_TESTS=OFF
         SPDLOG_FMT_EXTERNAL=OFF
+        SPDLOG_INSTALL=ON
     TARGETS spdlog
 )
 
