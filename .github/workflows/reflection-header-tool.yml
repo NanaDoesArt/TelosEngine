@@ -102,6 +102,7 @@ jobs:
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_ENGINE_DEVELOPER=ON
           -DTELOS_BUILD_TOOLS_ONLY=ON
+          -DTELOS_LLVM_CACHE_DIR=${{ github.workspace }}/build/telos/_deps
 
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target HeaderTool --parallel

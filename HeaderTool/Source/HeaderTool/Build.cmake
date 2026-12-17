@@ -15,8 +15,12 @@ if(MSVC)
     # The pinned LLVM/Clang Windows archive is built with /MT. Keep this
     # developer-only executable on the same CRT without changing runtime
     # modules or other projects in the workspace.
+    # The official LLVM/Clang Windows archives use the Release static CRT
+    # and non-debug STL ABI in every configuration. Match both explicitly:
+    # Debug HeaderTool builds must not switch to /MTd or iterator level 2.
     set_property(TARGET ${PARENT_PROJECT_NAME} PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    target_compile_definitions(${PARENT_PROJECT_NAME} PRIVATE _ITERATOR_DEBUG_LEVEL=0)
     # Main.cpp pulls in the Clang/LibTooling headers and exceeds MSVC's default
     # object-section limit (C1128) without a larger object format.
     target_compile_options(${PARENT_PROJECT_NAME} PRIVATE /bigobj)
