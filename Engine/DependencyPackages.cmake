@@ -136,6 +136,58 @@ telos_install_dependency_package(RmlUi
     COMPONENT RmlUiPackage
 )
 
+# BGFX's static archive privately links bx and bimg. Export the complete
+# in-package closure and mirror the upstream public include layout, including
+# bx's platform compatibility headers and the shader include scripts.
+if(NOT TARGET bgfx OR NOT TARGET bx OR NOT TARGET bimg OR
+   NOT BGFX_DIR OR NOT BX_DIR OR NOT BIMG_DIR OR
+   NOT IS_DIRECTORY "${BGFX_DIR}/include/bgfx" OR
+   NOT IS_DIRECTORY "${BX_DIR}/include/bx" OR
+   NOT IS_DIRECTORY "${BIMG_DIR}/include/bimg" OR
+   NOT BX_COMPAT_PLATFORM OR
+   NOT IS_DIRECTORY "${BX_DIR}/include/compat/${BX_COMPAT_PLATFORM}" OR
+   NOT EXISTS "${BGFX_DIR}/src/bgfx_shader.sh" OR
+   NOT EXISTS "${BGFX_DIR}/src/bgfx_compute.sh")
+    message(FATAL_ERROR
+        "[Telos Package] BGFX package recipe requires bgfx/bx/bimg targets, public headers, "
+        "platform compatibility headers, and shader include scripts.")
+endif()
+
+set(_bgfx_package_include_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/dependency-package-staging/bgfx/include")
+file(REMOVE_RECURSE "${_bgfx_package_include_dir}")
+file(MAKE_DIRECTORY "${_bgfx_package_include_dir}")
+
+file(COPY "${BGFX_DIR}/include/bgfx"
+    DESTINATION "${_bgfx_package_include_dir}")
+file(COPY
+    "${BGFX_DIR}/src/bgfx_shader.sh"
+    "${BGFX_DIR}/src/bgfx_compute.sh"
+    DESTINATION "${_bgfx_package_include_dir}/bgfx")
+file(COPY "${BX_DIR}/include/bx"
+    DESTINATION "${_bgfx_package_include_dir}")
+file(COPY "${BX_DIR}/include/tinystl"
+    DESTINATION "${_bgfx_package_include_dir}/bx")
+file(COPY "${BX_DIR}/include/compat/${BX_COMPAT_PLATFORM}"
+    DESTINATION "${_bgfx_package_include_dir}/bx/compat")
+file(COPY "${BIMG_DIR}/include/bimg"
+    DESTINATION "${_bgfx_package_include_dir}")
+
+set_property(TARGET bgfx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${BGFX_DIR}/include>;$<INSTALL_INTERFACE:include>")
+set_property(TARGET bx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${BX_DIR}/include>;$<BUILD_INTERFACE:${BX_DIR}/3rdparty>;$<BUILD_INTERFACE:${BX_DIR}/include/compat/${BX_COMPAT_PLATFORM}>;$<INSTALL_INTERFACE:include>;$<INSTALL_INTERFACE:include/bx/compat/${BX_COMPAT_PLATFORM}>")
+set_property(TARGET bimg PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${BIMG_DIR}/include>;$<INSTALL_INTERFACE:include>")
+
+telos_install_dependency_package(bgfx
+    VERSION 1.168.9637-616
+    TARGETS bgfx bx bimg
+    INCLUDE_DIRECTORIES "${_bgfx_package_include_dir}"
+    ALIASES BGFX::BGFX=bgfx
+    COMPONENT BGFXPackage
+)
+
 # RTM is header-only. Export the adapter target and preserve its SYSTEM
 # include semantics so consumers receive the same diagnostics behavior.
 if(NOT TARGET RTM OR NOT rtm_SOURCE_DIR OR
