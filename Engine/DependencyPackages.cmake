@@ -116,6 +116,25 @@ telos_install_dependency_package(freetype
     COMPONENT FreeTypePackage
 )
 
+# RmlUi's core archive privately links FreeType. Keep that dependency
+# external to the RmlUi archive and resolve its conventional config package
+# from the package prefix already loaded by the generic dependency resolver.
+if(NOT TARGET rmlui_core OR NOT RmlUi_SOURCE_DIR OR
+   NOT IS_DIRECTORY "${RmlUi_SOURCE_DIR}/Include/RmlUi")
+    message(FATAL_ERROR "[Telos Package] RmlUi package recipe requires rmlui_core and its public headers.")
+endif()
+set_property(TARGET rmlui_core PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${RmlUi_SOURCE_DIR}/Include>;$<INSTALL_INTERFACE:include>")
+
+telos_install_dependency_package(RmlUi
+    VERSION 6.3
+    NAMESPACE RmlUi::
+    TARGETS rmlui_core
+    INCLUDE_DIRECTORIES "${RmlUi_SOURCE_DIR}/Include"
+    FIND_CONFIG_DEPENDENCIES Freetype
+    COMPONENT RmlUiPackage
+)
+
 # RTM is header-only. Export the adapter target and preserve its SYSTEM
 # include semantics so consumers receive the same diagnostics behavior.
 if(NOT TARGET RTM OR NOT rtm_SOURCE_DIR OR
