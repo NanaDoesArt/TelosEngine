@@ -6,7 +6,7 @@ if(NOT DEFINED TELOS_REPO_ROOT)
     get_filename_component(TELOS_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 endif()
 
-foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX TELOS_REPO_ROOT)
+foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX TELOS_REPO_ROOT)
     if(NOT DEFINED ${_required} OR NOT IS_DIRECTORY "${${_required}}")
         message(FATAL_ERROR "${_required} must point to an existing directory.")
     endif()
@@ -56,11 +56,18 @@ telos_archive_dependency_package(
 telos_archive_dependency_package(
     thread_pool 4.1.0 "${THREAD_POOL_PACKAGE_PREFIX}" "BS_thread_pool"
     _thread_pool_archive _thread_pool_hash _thread_pool_url)
+telos_archive_dependency_package(
+    SDL3 3.4.20 "${SDL_PACKAGE_PREFIX}" "SDL3::SDL3-static;SDL3::Headers;SDL3::SDL3"
+    _sdl_archive _sdl_hash _sdl_url)
+telos_archive_dependency_package(
+    freetype 2.14.3 "${FREETYPE_PACKAGE_PREFIX}" "freetype;Freetype::Freetype"
+    _freetype_archive _freetype_hash _freetype_url)
 
-if(NOT EXISTS "${RTM_PACKAGE_PREFIX}/TelosDependency.json" OR
-   NOT EXISTS "${THREAD_POOL_PACKAGE_PREFIX}/TelosDependency.json")
-    message(FATAL_ERROR "The package archiver did not write the dependency manifests.")
-endif()
+foreach(_prefix RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX)
+    if(NOT EXISTS "${${_prefix}}/TelosDependency.json")
+        message(FATAL_ERROR "The package archiver did not write a manifest for ${_prefix}.")
+    endif()
+endforeach()
 
 # Exercise the exact PACKAGE-provider path used by ordinary engine builds.
 set(TELOS_DEPENDENCY_PROVIDER PACKAGE CACHE STRING "" FORCE)
@@ -79,8 +86,20 @@ telos_resolve_dependency(thread_pool
     PACKAGE_SHA256 "${_thread_pool_hash}"
     TARGETS BS_thread_pool
 )
+telos_resolve_dependency(SDL3
+    VERSION 3.4.20
+    PACKAGE_URL "${_sdl_url}"
+    PACKAGE_SHA256 "${_sdl_hash}"
+    TARGETS SDL3::SDL3
+)
+telos_resolve_dependency(freetype
+    VERSION 2.14.3
+    PACKAGE_URL "${_freetype_url}"
+    PACKAGE_SHA256 "${_freetype_hash}"
+    TARGETS Freetype::Freetype
+)
 
-foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads)
+foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads SDL3::SDL3 SDL3::Headers freetype Freetype::Freetype)
     if(NOT TARGET "${_target}")
         message(FATAL_ERROR "PACKAGE provider did not define required target '${_target}'.")
     endif()
