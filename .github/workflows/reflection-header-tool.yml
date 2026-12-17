@@ -372,7 +372,7 @@ jobs:
           git rm -r -f --ignore-unmatch BuildTools/Windows-AMD64/clang-resource BuildTools/Linux-x86_64/clang-resource
           # Defend against build outputs entering the downloaded artifact.
           rm -rf BuildTools/Windows-AMD64/DEBUG
-          find BuildTools/Windows-AMD64 -type f \\( -name '*.pdb' -o -name '*.ilk' -o -name '*.obj' -o -name '*.exp' \\) -delete
+          find BuildTools/Windows-AMD64 -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.obj' -o -name '*.exp' \) -delete
           # Windows distribution is flat: stage files at its root only. This
           # deliberately excludes configuration/build-output subdirectories.
           find BuildTools/Windows-AMD64 -maxdepth 1 -type f -print0 | xargs -0 -r git add --
