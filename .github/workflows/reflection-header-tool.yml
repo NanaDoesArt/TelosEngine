@@ -122,6 +122,17 @@ jobs:
       - name: Build Debug HeaderTool
         run: cmake --build build/telos-debug --config Debug --target HeaderTool --parallel
 
+      # The Debug validation build writes PDB/ILK files under DEBUG beside the
+      # checked-in Release distribution. They are build intermediates, never
+      # part of the platform tool package.
+      - name: Remove Windows Debug build outputs
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "BuildTools/Windows-AMD64/DEBUG" -ErrorAction SilentlyContinue
+          Get-ChildItem "BuildTools/Windows-AMD64" -Recurse -File |
+            Where-Object { $_.Extension -in @(".pdb", ".ilk", ".obj", ".exp") } |
+            Remove-Item -Force
+
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
@@ -359,7 +370,14 @@ jobs:
           # Remove resource headers left by older checked-in distributions. The
           # HeaderTool now consumes host toolchain include paths instead.
           git rm -r -f --ignore-unmatch BuildTools/Windows-AMD64/clang-resource BuildTools/Linux-x86_64/clang-resource
-          git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
+          # Defend against build outputs entering the downloaded artifact.
+          rm -rf BuildTools/Windows-AMD64/DEBUG
+          find BuildTools/Windows-AMD64 -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.obj' -o -name '*.exp' \) -delete
+          # Windows distribution is flat: stage files at its root only. This
+          # deliberately excludes configuration/build-output subdirectories.
+          find BuildTools/Windows-AMD64 -maxdepth 1 -type f -print0 | xargs -0 -r git add --
+          # Linux distribution intentionally contains its bundled lib/ directory.
+          git add BuildTools/Linux-x86_64
           if git diff --cached --quiet; then
             echo "BuildTools distributions are already up to date."
           else
