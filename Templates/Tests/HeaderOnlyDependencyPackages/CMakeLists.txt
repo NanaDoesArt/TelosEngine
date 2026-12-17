@@ -6,7 +6,7 @@ if(NOT DEFINED TELOS_REPO_ROOT)
     get_filename_component(TELOS_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 endif()
 
-foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX TELOS_REPO_ROOT)
+foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX RMLUI_PACKAGE_PREFIX TELOS_REPO_ROOT)
     if(NOT DEFINED ${_required} OR NOT IS_DIRECTORY "${${_required}}")
         message(FATAL_ERROR "${_required} must point to an existing directory.")
     endif()
@@ -62,8 +62,11 @@ telos_archive_dependency_package(
 telos_archive_dependency_package(
     freetype 2.14.3 "${FREETYPE_PACKAGE_PREFIX}" "freetype;Freetype::Freetype"
     _freetype_archive _freetype_hash _freetype_url)
+telos_archive_dependency_package(
+    RmlUi 6.3 "${RMLUI_PACKAGE_PREFIX}" "RmlUi::Core"
+    _rmlui_archive _rmlui_hash _rmlui_url)
 
-foreach(_prefix RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX)
+foreach(_prefix RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX RMLUI_PACKAGE_PREFIX)
     if(NOT EXISTS "${${_prefix}}/TelosDependency.json")
         message(FATAL_ERROR "The package archiver did not write a manifest for ${_prefix}.")
     endif()
@@ -98,8 +101,14 @@ telos_resolve_dependency(freetype
     PACKAGE_SHA256 "${_freetype_hash}"
     TARGETS Freetype::Freetype
 )
+telos_resolve_dependency(RmlUi
+    VERSION 6.3
+    PACKAGE_URL "${_rmlui_url}"
+    PACKAGE_SHA256 "${_rmlui_hash}"
+    TARGETS RmlUi::Core
+)
 
-foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads SDL3::SDL3 SDL3::Headers freetype Freetype::Freetype)
+foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads SDL3::SDL3 SDL3::Headers freetype Freetype::Freetype RmlUi::Core)
     if(NOT TARGET "${_target}")
         message(FATAL_ERROR "PACKAGE provider did not define required target '${_target}'.")
     endif()
@@ -111,4 +120,5 @@ target_link_libraries(header_only_package_consumer PRIVATE
     BS_thread_pool
     SDL3::SDL3
     Freetype::Freetype
+    RmlUi::Core
 )
