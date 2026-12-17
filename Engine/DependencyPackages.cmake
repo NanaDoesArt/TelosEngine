@@ -50,6 +50,49 @@ if(MSVC)
         COMPONENT EASTLPackage)
 endif()
 
+# SDL3 exports a separate public header interface target. Its revision header
+# is generated in the build tree and must be staged alongside the source headers.
+if(NOT TARGET SDL3-static OR NOT TARGET SDL3_Headers OR
+   NOT SDL3_SOURCE_DIR OR NOT SDL3_BINARY_DIR OR
+   NOT IS_DIRECTORY "${SDL3_BINARY_DIR}/include-revision/SDL3")
+    message(FATAL_ERROR "[Telos Package] SDL3 package recipe requires the static target, header interface, and generated revision headers.")
+endif()
+set_property(TARGET SDL3_Headers PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${SDL3_BINARY_DIR}/include-revision>;$<BUILD_INTERFACE:${SDL3_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include>")
+
+telos_install_dependency_package(SDL3
+    VERSION 3.4.20
+    NAMESPACE SDL3::
+    TARGETS SDL3-static SDL3_Headers
+    INCLUDE_DIRECTORIES
+        "${SDL3_SOURCE_DIR}/include"
+        "${SDL3_BINARY_DIR}/include-revision"
+    ALIASES SDL3::SDL3=SDL3-static
+    COMPONENT SDL3Package
+)
+
+# FreeType generates ftconfig.h and ftoption.h during configuration. Stage
+# the generated include tree after the upstream public headers so these
+# configured headers replace their source templates at the same relative path.
+if(NOT TARGET freetype OR NOT freetype_SOURCE_DIR OR NOT freetype_BINARY_DIR OR
+   NOT IS_DIRECTORY "${freetype_SOURCE_DIR}/include" OR
+   NOT IS_DIRECTORY "${freetype_BINARY_DIR}/include/freetype/config")
+    message(FATAL_ERROR "[Telos Package] FreeType package recipe requires the library and generated configuration headers.")
+endif()
+set_property(TARGET freetype PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${freetype_BINARY_DIR}/include>;$<BUILD_INTERFACE:${freetype_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include/freetype2>")
+
+telos_install_dependency_package(freetype
+    VERSION 2.14.3
+    TARGETS freetype
+    INCLUDE_DIRECTORIES
+        "${freetype_SOURCE_DIR}/include"
+        "${freetype_BINARY_DIR}/include"
+    INCLUDE_DESTINATION include/freetype2
+    ALIASES Freetype::Freetype=freetype
+    COMPONENT FreeTypePackage
+)
+
 # RTM is header-only. Export the adapter target and preserve its SYSTEM
 # include semantics so consumers receive the same diagnostics behavior.
 if(NOT TARGET RTM OR NOT rtm_SOURCE_DIR OR
