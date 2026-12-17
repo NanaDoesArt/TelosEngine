@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release_tag": "telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6",
+  "release_tag": "telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576",
   "packages": [
     {
       "name": "EASTL",
@@ -9,8 +9,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/EASTL-3.21.23-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "8b89fd5715cede8a20d6ad0514b72c3d8409c59829cbc30dbc24724d3fc0d817"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/EASTL-3.21.23-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "2cfc8b7ec87219ff60f1f72bc21a3e319738b3f617c36412c67eb67fd94312f8"
     },
     {
       "name": "EASTL",
@@ -19,8 +19,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/EASTL-3.21.23-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "bb5b9cac3636edd2d50ca1806adadabf0c95b259c4263c429656381dd148a568"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/EASTL-3.21.23-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "86c499a8bbdc63db7a56cced710a63b819d16e9ed8f2991db23d7162a8c54722"
     },
     {
       "name": "RmlUi",
@@ -29,8 +29,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/RmlUi-6.3-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "d4d0541bbeb19d315ff47d149591d884ee5b7f53e4297c28cdd4306f79e60e13"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/RmlUi-6.3-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "800f7e597903b965772efdd105a3df15f25c8295a31f63c55d1402e3835d9213"
     },
     {
       "name": "RmlUi",
@@ -39,8 +39,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/RmlUi-6.3-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "4619e5029333996c3ef3bf7850f277c3ed31c5b9ac534183a21aa1226eb66686"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/RmlUi-6.3-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "4a53b58f3c095846bffa3a95b7897a0f17445ea8733e59deae1a7a3bc81075da"
     },
     {
       "name": "SDL3",
@@ -49,8 +49,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/SDL3-3.4.20-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "eb56746a9d3857890d4a520c6d636304c13b67eabd9011beb35bf0ddfcc8b04a"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/SDL3-3.4.20-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "9a0d79c9a6ee6c1b0a9bca3fa7b3c3634451cf729b306ca01a53e85ce645df04"
     },
     {
       "name": "SDL3",
@@ -59,8 +59,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/SDL3-3.4.20-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "ac4a01f0192c7dc882ffc143a4a3c63a0e1631e05d201db2b14e23ef695ae4f6"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/SDL3-3.4.20-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "6375023c074831f5d872367ae9f8b3f528f85cf8a6493ae1e68a5f5092733b96"
     },
     {
       "name": "bgfx",
@@ -69,8 +69,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/bgfx-1.168.9637-616-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "a77e08bff232b239e59bb17b22a7f40aad975de65a8dfa2405de62bfa056c50a"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/bgfx-1.168.9637-616-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "000548344091e2a7b9884c18783be9d538640a94830f048f8442700315eb5538"
     },
     {
       "name": "bgfx",
@@ -79,8 +79,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/bgfx-1.168.9637-616-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "59d1acd0555464b1dddeed6dfd719ad91f26298a075508c5aa7694f81bbe9937"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/bgfx-1.168.9637-616-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "408d4420a3c2d3842502da3089f68a45e0e005ed3243926699b829edd7c10b07"
     },
     {
       "name": "freetype",
@@ -89,8 +89,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/freetype-2.14.3-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "c927d78d2d617564a88f11441d0b572a0366e199c3f64a0b5a96a25576066a48"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/freetype-2.14.3-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "87346d87c84d7c1b83a8aae1b112e775adb25a1c3b8ed876431abb9a61507974"
     },
     {
       "name": "freetype",
@@ -99,8 +99,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/freetype-2.14.3-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "03b2f919a9c8c73dddd6aff22daad9cf851ac3dc3c8e348bd1bd348c81bcf185"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/freetype-2.14.3-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "58cf4e2d3cf96ada95813b252d4a5e222860d29a716caa9239edfb2322a3a30d"
     },
     {
       "name": "mimalloc",
@@ -109,8 +109,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/mimalloc-2.1.7-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "8a9f584e91e430449ac041c6b774bf3934a3f06cf9f9b5dc8df24da3a1520724"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/mimalloc-2.1.7-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "c19cf71a6c1a0e13972a6741fdecd7d3ad4637fa44bb13b609da1edd962ace71"
     },
     {
       "name": "mimalloc",
@@ -119,8 +119,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/mimalloc-2.1.7-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "d880b6024bc3f1ebf3b9163e5882cba971d076e648d21abf0d5b8c66248402ed"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/mimalloc-2.1.7-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "44c0a79f7af10f79de862b4de39fe576b8468d019cb1c61f3844ecbc4b452b3a"
     },
     {
       "name": "rtm",
@@ -129,8 +129,8 @@
       "architecture": "Any",
       "compiler_abi": "Any",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/rtm-2.4.0-Any-Any-Any-Any.zip",
-      "sha256": "643bc1c6a36e01051909dae62e1b9350282446597843373302a0fd2a65454e72"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/rtm-2.4.0-Any-Any-Any-Any.zip",
+      "sha256": "9826d4aaa0a0b98f248ccfa9aa22da6ec8d05161d9da8db8cfbe5f09d8974df7"
     },
     {
       "name": "spdlog",
@@ -139,8 +139,8 @@
       "architecture": "x86_64",
       "compiler_abi": "GNU-13.3.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/spdlog-1.15.0-Linux-x86_64-GNU-13.3.0-Any.zip",
-      "sha256": "4a0641013455c979b1487457ea18affd2f320a5ca1b5fc574ae25ac13ab165d8"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/spdlog-1.15.0-Linux-x86_64-GNU-13.3.0-Any.zip",
+      "sha256": "3b4df8a98bd1da2e4621b3eabd930abe2ea9de8261403007898f9f9675eb0ee6"
     },
     {
       "name": "spdlog",
@@ -149,8 +149,8 @@
       "architecture": "AMD64",
       "compiler_abi": "MSVC-19.44.35230.0",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/spdlog-1.15.0-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
-      "sha256": "827746999c94b8f65c4e21cde72c2f15966fef226df9dfadb799a0b09db4d090"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/spdlog-1.15.0-Windows-AMD64-MSVC-19.44.35230.0-Any.zip",
+      "sha256": "c808517a5de7a5c2747a9154564290de4eb8ca593c74ccb4cde0a5d476e210a7"
     },
     {
       "name": "thread_pool",
@@ -159,8 +159,8 @@
       "architecture": "Any",
       "compiler_abi": "Any",
       "configuration": "Any",
-      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-7e159f7921bc34ed40789a774dcc21fbb1ddf9d6/thread_pool-4.1.0-Any-Any-Any-Any.zip",
-      "sha256": "c88a244e6a474870fe50ee8d9294c046ad2f354fdc7e0c2c2156b668d7c7cce9"
+      "url": "https://github.com/NanaDoesArt/TelosEngine/releases/download/telos-dependencies-61cd40de301e609f1800eb39a9cb59eb1ca18576/thread_pool-4.1.0-Any-Any-Any-Any.zip",
+      "sha256": "eead5606857c6b00badb985a3ec1a5024db010cbfdf7bad417875a0fcb88bf11"
     }
   ]
 }
