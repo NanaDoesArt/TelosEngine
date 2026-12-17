@@ -1,8 +1,22 @@
 include_guard(GLOBAL)
 include(FetchContent)
 
-set(TELOS_DEPENDENCY_CACHE_DIR "${CMAKE_BINARY_DIR}/_telos/dependencies" CACHE PATH
-    "Cache directory for verified Telos dependency packages")
+# Keep package paths short: third-party headers can be nested several levels below
+# the extraction root, and Windows still has a 260-character legacy path limit.
+# Migrate the old default automatically while preserving any user-selected cache path.
+set(_telos_dependency_cache_dir_default "${CMAKE_BINARY_DIR}/_telos/p")
+set(_telos_dependency_cache_dir_legacy "${CMAKE_BINARY_DIR}/_telos/dependencies")
+if(NOT DEFINED TELOS_DEPENDENCY_CACHE_DIR OR
+   TELOS_DEPENDENCY_CACHE_DIR STREQUAL "" OR
+   TELOS_DEPENDENCY_CACHE_DIR STREQUAL "${_telos_dependency_cache_dir_legacy}")
+    set(TELOS_DEPENDENCY_CACHE_DIR "${_telos_dependency_cache_dir_default}" CACHE PATH
+        "Cache directory for verified Telos dependency packages" FORCE)
+else()
+    set(TELOS_DEPENDENCY_CACHE_DIR "${_telos_dependency_cache_dir_default}" CACHE PATH
+        "Cache directory for verified Telos dependency packages")
+endif()
+unset(_telos_dependency_cache_dir_default)
+unset(_telos_dependency_cache_dir_legacy)
 set(TELOS_DEPENDENCY_PROVIDER "" CACHE STRING
     "Dependency provider: SOURCE or PACKAGE (defaults from engine developer mode)")
 set_property(CACHE TELOS_DEPENDENCY_PROVIDER PROPERTY STRINGS "" SOURCE PACKAGE)
@@ -150,8 +164,11 @@ endfunction()
 function(_telos_resolve_prebuilt_dependency NAME VERSION TARGETS)
     _telos_find_locked_dependency_package("${NAME}" "${VERSION}" _package_url _package_sha256)
 
-    set(_package_root
-        "${TELOS_DEPENDENCY_CACHE_DIR}/${NAME}/${VERSION}/${_package_sha256}")
+    # The SHA-256 identifies the complete immutable archive, including its
+    # declared package name/version. Use it as the cache key directly instead of
+    # nesting name/version/hash directories that make public header paths too long
+    # on Windows.
+    set(_package_root "${TELOS_DEPENDENCY_CACHE_DIR}/${_package_sha256}")
     set(_archive "${_package_root}/package.zip")
     set(_extract_dir "${_package_root}/extracted")
     file(MAKE_DIRECTORY "${_package_root}")
