@@ -1,4 +1,4 @@
-include("${CMAKE_SOURCE_DIR}/Templates/DependencyPackages.cmake")
+include("${CMAKE_SOURCE_DIR}/Templates/Dependencies.cmake")
 
 # Keep third-party defaults deterministic across both dependency providers.
 # Engine modules are explicitly SHARED in ModuleTemplate.cmake; individual dependencies are linked
@@ -6,8 +6,8 @@ include("${CMAKE_SOURCE_DIR}/Templates/DependencyPackages.cmake")
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 
-# Source adapters create the same public targets that package archives must export.
-# They are deliberately declaration-side setup, not provider-selection logic.
+# Dependency adapters create any public target that an upstream source project does not provide.
+# They are declaration-side integration; acquisition and target validation stay generic.
 
 function(telos_setup_rtm_dependency NAME SOURCE_DIR BINARY_DIR)
     if(NOT TARGET RTM)
@@ -178,14 +178,6 @@ telos_resolve_dependency(bgfx
         BGFX_LIBRARY_TYPE=STATIC
     TARGETS bgfx
 )
-
-# Package production is an explicit engine-developer operation. Normal source
-# builds and ordinary package consumers do not gain additional install rules.
-option(TELOS_BUILD_DEPENDENCY_PACKAGES
-    "Enable install rules for producing Engine dependency packages" OFF)
-if(TELOS_BUILD_DEPENDENCY_PACKAGES)
-    include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackages.cmake")
-endif()
 
 # Keep third-party targets out of IDE project trees. Package providers expose the same
 # public link targets; source-only auxiliary targets are grouped when present.

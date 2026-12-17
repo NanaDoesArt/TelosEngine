@@ -29,7 +29,7 @@ on:
       - "HeaderTool/**"
       - "Tests/Resources/HeaderTool/**"
       - "Templates/EngineMacros.cmake"
-      - "Templates/DependencyPackages.cmake"
+      - "Templates/Dependencies.cmake"
       - "HeaderTool/Dependencies.cmake"
       - "HeaderTool/Source/HeaderTool/Build.cmake"
       - "BuildTools/README.md"

@@ -1,3 +1,5 @@
+include("${CMAKE_SOURCE_DIR}/Templates/Dependencies.cmake")
+
 # Host-side semantic C++ reflection parsing.
 # LLVM/Clang are build dependencies of the HeaderTool project only; runtime
 # modules and packaged applications do not link against these libraries.
