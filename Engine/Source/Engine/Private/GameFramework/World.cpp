@@ -1,4 +1,7 @@
 #include "GameFramework/World.h"
+
+#include <GameFramework/Components/CameraComponent.h>
+
 #include "GameFramework/GameRule.h"
 #include "GameFramework/GameInstance.h"
 #include "GameFramework/Player.h"

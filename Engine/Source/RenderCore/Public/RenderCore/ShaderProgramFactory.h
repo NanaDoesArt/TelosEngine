@@ -35,9 +35,9 @@ struct FShaderProgramSourceDesc
 class RenderCore_API IShaderProgramFactory : public IModularFeature
 {
 public:
-    static const char* GetModularFeatureName() { return "ShaderProgramFactory"; }
+    static const char* GetModularFeatureName();
 
-    virtual ~IShaderProgramFactory() = default;
+    virtual ~IShaderProgramFactory();
 
     virtual bool CreateProgram(
         IRHIDevice& Device,

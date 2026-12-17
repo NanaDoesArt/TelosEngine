@@ -63,7 +63,8 @@ file(MAKE_DIRECTORY "${MOD_DIR}/Private")
 file(WRITE "${MOD_DIR}/Build.cmake"
         "# Module Build Dependencies & Boot Stage\n"
         "# Loading Phases: PreDefault, Default, PostEngineInit\n"
-        "set(LOADING_PHASE \"PostEngineInit\")\n\n"
+        "set(LOADING_PHASE \"PostEngineInit\")\n"
+        "set(MODULE_PACKAGE_PATH \"/${PROJ_NAME}/${PROJ_NAME}\")\n\n"
         "set(PUBLIC_DEPENDENCY_MODULES\n"
         ")\n\n"
         "set(PRIVATE_DEPENDENCY_MODULES\n"
@@ -73,6 +74,29 @@ file(WRITE "${MOD_DIR}/Build.cmake"
         ")\n\n"
         "set(THIRD_PARTY_DEPENDENCIES\n"
         ")\n"
+)
+
+# Every runtime module owns an explicit lifecycle implementation in its
+# module-named private source file.
+file(WRITE "${MOD_DIR}/Private/${PROJ_NAME}.cpp"
+        "#include \"Core.h\"\n"
+        "\n"
+        "class F${PROJ_NAME}Module : public IModuleInterface\n"
+        "{\n"
+        "public:\n"
+        "    bool StartupModule() override\n"
+        "    {\n"
+        "        TELOS_LOG(LogCore, Info, \"[${PROJ_NAME}_${PROJ_NAME}] Module started!\");\n"
+        "        return true;\n"
+        "    }\n"
+        "\n"
+        "    void ShutdownModule() override\n"
+        "    {\n"
+        "        TELOS_LOG(LogCore, Info, \"[${PROJ_NAME}_${PROJ_NAME}] Module shutting down!\");\n"
+        "    }\n"
+        "};\n"
+        "\n"
+        "IMPLEMENT_MODULE(F${PROJ_NAME}Module)\n"
 )
 
 message(STATUS "[Telos] Created project '${PROJ_NAME}' (${TARGET_TYPE}) with default module '${PROJ_NAME}::${PROJ_NAME}'.")

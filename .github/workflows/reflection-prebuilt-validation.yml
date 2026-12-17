@@ -30,6 +30,7 @@ on:
     branches:
       - master
       - Render-RHI
+      - cross-platform-support
     paths:
       - "Engine/**"
       - "Game/**"
@@ -45,7 +46,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: reflection-prebuilt-validation-${{ github.event.pull_request.number || github.ref }}
+  group: reflection-prebuilt-validation-v2-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -60,6 +61,12 @@ jobs:
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      # Restore source mtimes from their last commit. Without this, every checkout
+      # appears newer than cached Ninja outputs and forces a full rebuild.
+      - name: Restore tracked source timestamps
+        uses: chetan/git-restore-mtime-action@v2
 
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -83,25 +90,147 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/prebuilt-validation
-          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          key: ${{ runner.os }}-ninja-msvc-prebuilt-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ninja-msvc-prebuilt-
 
       - name: Configure against checked-in BuildTools
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Validate dependency package producer
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-package-fixture"
+          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-producer -G Ninja -DPACKAGE_MODE=PRODUCE
+          cmake --build build/package-fixture-producer
+          cmake --install build/package-fixture-producer --component FixturePackage --prefix $prefix
+          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-consumer -G Ninja -DPACKAGE_MODE=CONSUME "-DPACKAGE_PREFIX=$prefix"
 
       # On Render-RHI, validate the complete Game target. Reflection generation
       # is already part of its normal dependency graph.
       - name: Generate reflection sources only
-        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI'
+        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Build Game integration target
-        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI'
+        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+
+      - name: Validate Engine mimalloc package staging
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target mimalloc-static --parallel 2
+          prefix="$RUNNER_TEMP/telos-mimalloc-package"
+          cmake --install build/prebuilt-validation --component MimallocPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/mimalloc.h"
+          find "$prefix" -type f -name 'libmimalloc.a' -print -quit | grep -q .
+
+      - name: Validate Engine mimalloc package staging
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target mimalloc-static --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-mimalloc-package"
+          cmake --install build/prebuilt-validation --component MimallocPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/mimalloc.h"))) { throw "mimalloc public header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter mimalloc-static.lib)) { throw "mimalloc static library was not staged" }
+
+      - name: Validate Engine EASTL package staging
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target EASTL --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-eastl-package"
+          cmake --install build/prebuilt-validation --component EASTLPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/EASTL/vector.h"))) { throw "EASTL public header was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/EABase/eabase.h"))) { throw "EABase public header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter EASTL.lib)) { throw "EASTL static library was not staged" }
+
+      - name: Validate Engine spdlog package staging
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target spdlog --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-spdlog-package"
+          cmake --install build/prebuilt-validation --component spdlogPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/spdlog/spdlog.h"))) { throw "spdlog public header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter spdlog.lib)) { throw "spdlog static library was not staged" }
+
+      - name: Validate Engine SDL3 package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target SDL3-static --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-sdl3-package"
+          cmake --install build/prebuilt-validation --component SDL3Package --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/SDL3/SDL.h"))) { throw "SDL3 public headers were not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/SDL3/SDL_revision.h"))) { throw "SDL3 generated revision header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter SDL3-static.lib)) { throw "SDL3 static library was not staged" }
+
+      - name: Validate Engine FreeType package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target freetype --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-freetype-package"
+          cmake --install build/prebuilt-validation --component FreeTypePackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/freetype2/ft2build.h"))) { throw "FreeType ft2build.h was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/freetype2/freetype/config/ftconfig.h"))) { throw "FreeType generated ftconfig.h was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/freetype2/freetype/config/ftoption.h"))) { throw "FreeType generated ftoption.h was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "lib/cmake/Freetype/FreetypeConfig.cmake"))) { throw "FreeType CONFIG package entry point was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter freetype.lib)) { throw "FreeType static library was not staged" }
+
+      - name: Validate Engine RmlUi package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target rmlui_core --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-rmlui-package"
+          cmake --install build/prebuilt-validation --component RmlUiPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/RmlUi/Core.h"))) { throw "RmlUi public headers were not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter rmlui.lib)) { throw "RmlUi core library was not staged" }
+
+      - name: Validate Engine BGFX package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target bgfx --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-bgfx-package"
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/bgfx/bgfx.h"))) { throw "BGFX public headers were not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/bgfx/bgfx_shader.sh"))) { throw "BGFX shader include script was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/bx/bx.h"))) { throw "BX public headers were not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/bimg/bimg.h"))) { throw "BIMG public headers were not staged" }
+          foreach ($library in @("bgfx.lib", "bx.lib", "bimg.lib")) {
+            if (-not (Get-ChildItem $prefix -Recurse -Filter $library)) { throw "BGFX package library '$library' was not staged" }
+          }
+
+      - name: Validate dependency packages with transitive RmlUi and BGFX dependencies
+        shell: pwsh
+        run: |
+          $sdlPrefix = Join-Path $env:RUNNER_TEMP "telos-sdl3-package"
+          $freetypePrefix = Join-Path $env:RUNNER_TEMP "telos-freetype-package"
+          $rmluiPrefix = Join-Path $env:RUNNER_TEMP "telos-rmlui-package"
+          $rtmPrefix = Join-Path $env:RUNNER_TEMP "telos-rtm-package"
+          $threadPoolPrefix = Join-Path $env:RUNNER_TEMP "telos-thread-pool-package"
+          $bgfxPrefix = Join-Path $env:RUNNER_TEMP "telos-bgfx-package"
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --install build/prebuilt-validation --component RTMPackage --prefix $rtmPrefix --config Release
+          cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix $threadPoolPrefix --config Release
+          cmake --install build/prebuilt-validation --component RmlUiPackage --prefix $rmluiPrefix --config Release
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix $bgfxPrefix --config Release
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix" "-DSDL_PACKAGE_PREFIX=$sdlPrefix" "-DFREETYPE_PACKAGE_PREFIX=$freetypePrefix" "-DRMLUI_PACKAGE_PREFIX=$rmluiPrefix" "-DBGFX_PACKAGE_PREFIX=$bgfxPrefix"
+          cmake --build build/all-package-consumer --config Release --parallel 2
 
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
@@ -152,6 +281,12 @@ jobs:
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      # Restore source mtimes from their last commit. Without this, every checkout
+      # appears newer than cached Ninja outputs and forces a full rebuild.
+      - name: Restore tracked source timestamps
+        uses: chetan/git-restore-mtime-action@v2
 
       - name: Install engine build dependencies
         run: |
@@ -178,23 +313,123 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/prebuilt-validation
-          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ hashFiles('CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake', '**/Target.cmake', '**/Build.cmake', '**/*.ini') }}
+          key: ${{ runner.os }}-ninja-clang-prebuilt-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ninja-clang-prebuilt-
 
       - name: Configure against checked-in BuildTools
-        if: steps.cmake-cache.outputs.cache-hit != 'true'
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
+      - name: Validate dependency package producer
+        shell: bash
+        run: |
+          prefix="$RUNNER_TEMP/telos-package-fixture"
+          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-producer -G Ninja -DPACKAGE_MODE=PRODUCE
+          cmake --build build/package-fixture-producer
+          cmake --install build/package-fixture-producer --component FixturePackage --prefix "$prefix"
+          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-consumer -G Ninja -DPACKAGE_MODE=CONSUME "-DPACKAGE_PREFIX=$prefix"
+
       - name: Generate reflection sources only
-        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI'
+        if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
 
       - name: Build Game integration target
-        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI'
+        if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+
+      - name: Validate Engine EASTL package staging
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target EASTL --parallel 2
+          prefix="$RUNNER_TEMP/telos-eastl-package"
+          cmake --install build/prebuilt-validation --component EASTLPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/EASTL/vector.h"
+          test -f "$prefix/include/EABase/eabase.h"
+          find "$prefix" -type f -name 'libEASTL.a' -print -quit | grep -q .
+
+      - name: Validate Engine spdlog package staging
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target spdlog --parallel 2
+          prefix="$RUNNER_TEMP/telos-spdlog-package"
+          cmake --install build/prebuilt-validation --component spdlogPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/spdlog/spdlog.h"
+          find "$prefix" -type f -name 'libspdlog.a' -print -quit | grep -q .
+
+      - name: Validate Engine SDL3 package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target SDL3-static --parallel 2
+          prefix="$RUNNER_TEMP/telos-sdl3-package"
+          cmake --install build/prebuilt-validation --component SDL3Package --prefix "$prefix" --config Release
+          test -f "$prefix/include/SDL3/SDL.h"
+          test -f "$prefix/include/SDL3/SDL_revision.h"
+          find "$prefix" -type f -name 'libSDL3.a' -print -quit | grep -q .
+
+      - name: Validate Engine FreeType package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target freetype --parallel 2
+          prefix="$RUNNER_TEMP/telos-freetype-package"
+          cmake --install build/prebuilt-validation --component FreeTypePackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/freetype2/ft2build.h"
+          test -f "$prefix/include/freetype2/freetype/config/ftconfig.h"
+          test -f "$prefix/include/freetype2/freetype/config/ftoption.h"
+          test -f "$prefix/lib/cmake/Freetype/FreetypeConfig.cmake"
+          find "$prefix" -type f -name 'libfreetype.a' -print -quit | grep -q .
+
+      - name: Validate Engine RmlUi package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target rmlui_core --parallel 2
+          prefix="$RUNNER_TEMP/telos-rmlui-package"
+          cmake --install build/prebuilt-validation --component RmlUiPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/RmlUi/Core.h"
+          find "$prefix" -type f -name 'librmlui.a' -print -quit | grep -q .
+
+      - name: Validate Engine BGFX package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target bgfx --parallel 2
+          prefix="$RUNNER_TEMP/telos-bgfx-package"
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/bgfx/bgfx.h"
+          test -f "$prefix/include/bgfx/bgfx_shader.sh"
+          test -f "$prefix/include/bx/bx.h"
+          test -f "$prefix/include/bimg/bimg.h"
+          find "$prefix" -type f -name 'libbgfx.a' -print -quit | grep -q .
+          find "$prefix" -type f -name 'libbx.a' -print -quit | grep -q .
+          find "$prefix" -type f -name 'libbimg.a' -print -quit | grep -q .
+
+      - name: Validate dependency packages with transitive RmlUi and BGFX dependencies
+        shell: bash
+        run: |
+          sdl_prefix="$RUNNER_TEMP/telos-sdl3-package"
+          freetype_prefix="$RUNNER_TEMP/telos-freetype-package"
+          rmlui_prefix="$RUNNER_TEMP/telos-rmlui-package"
+          rtm_prefix="$RUNNER_TEMP/telos-rtm-package"
+          thread_pool_prefix="$RUNNER_TEMP/telos-thread-pool-package"
+          bgfx_prefix="$RUNNER_TEMP/telos-bgfx-package"
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --install build/prebuilt-validation --component RTMPackage --prefix "$rtm_prefix" --config Release
+          cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix "$thread_pool_prefix" --config Release
+          cmake --install build/prebuilt-validation --component RmlUiPackage --prefix "$rmlui_prefix" --config Release
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix "$bgfx_prefix" --config Release
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix" "-DSDL_PACKAGE_PREFIX=$sdl_prefix" "-DFREETYPE_PACKAGE_PREFIX=$freetype_prefix" "-DRMLUI_PACKAGE_PREFIX=$rmlui_prefix" "-DBGFX_PACKAGE_PREFIX=$bgfx_prefix"
+          cmake --build build/all-package-consumer --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure

@@ -4,7 +4,23 @@ set(MODULE_KIND "BUILD_TOOL")
 # The project template discovers this Build.cmake like every other module;
 # the workspace invokes this executable during build-time reflection generation.
 add_executable(${PARENT_PROJECT_NAME} EXCLUDE_FROM_ALL "${PRIVATE_DIR}/Main.cpp")
+foreach(_variable LLVM_INCLUDE_DIRS CLANG_INCLUDE_DIRS LLVM_DEFINITIONS
+        CLANG_LIBRARY_DIRS LLVM_LIBRARY_DIRS LLVM_TOOLS_BINARY_DIR LLVM_VERSION_MAJOR)
+    get_property(_value GLOBAL PROPERTY "TELOS_DEPENDENCY_LLVM_${_variable}")
+    set(${_variable} "${_value}")
+endforeach()
+get_property(TELOS_CLANG_RESOURCE_DIR GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
 target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
+if(MSVC)
+    # The pinned LLVM/Clang Windows archive is built with /MT. Keep this
+    # developer-only executable on the same CRT without changing runtime
+    # modules or other projects in the workspace.
+    set_property(TARGET ${PARENT_PROJECT_NAME} PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # Main.cpp pulls in the Clang/LibTooling headers and exceeds MSVC's default
+    # object-section limit (C1128) without a larger object format.
+    target_compile_options(${PARENT_PROJECT_NAME} PRIVATE /bigobj)
+endif()
 target_include_directories(${PARENT_PROJECT_NAME} SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS}
     ${CLANG_INCLUDE_DIRS}
@@ -96,6 +112,14 @@ if(UNIX AND NOT APPLE)
     )
 elseif(TARGET clang-cpp)
     target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE clang-cpp)
+elseif(TARGET LLVMSupport)
+    # Prefer LLVM's imported component target. The component-name helper emits
+    # a bare library name (LLVMsupport.lib) that is not guaranteed to match the
+    # import library naming in the official Windows development archive.
+    target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE
+        clangTooling clangFrontend clangAST clangBasic clangLex
+        LLVMSupport
+    )
 elseif(COMMAND llvm_map_components_to_libnames)
     llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
     target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE

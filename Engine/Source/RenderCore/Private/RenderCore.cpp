@@ -1,4 +1,12 @@
 #include "Core.h"
+#include "RenderCore/ShaderProgramFactory.h"
+
+const char* IShaderProgramFactory::GetModularFeatureName()
+{
+    return "ShaderProgramFactory";
+}
+
+IShaderProgramFactory::~IShaderProgramFactory() = default;
 
 class FRenderCoreModule : public IModuleInterface
 {

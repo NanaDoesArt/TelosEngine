@@ -3,6 +3,7 @@
 #include "Application/SurfaceApplication.h"
 #include "Engine/SceneViewportManager.h"
 #include "GameFramework/Camera.h"
+#include "GameFramework/Components/CameraComponent.h"
 #include "GameFramework/World.h"
 #include "GameFramework/PlayerUnit.h"
 #include "GameFramework/PlayerController.h"

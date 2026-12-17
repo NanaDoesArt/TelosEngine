@@ -1,4 +1,5 @@
 #include "GameFramework/Camera.h"
+#include "GameFramework/Components/CameraComponent.h"
 #include "GameFramework/WorldObject.h"
 #include "GameFramework/PlayerUnit.h"
 

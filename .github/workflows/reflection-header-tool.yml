@@ -24,10 +24,14 @@ on:
       - master
       - Render-RHI
       - Shaders-implementation
+      - cross-platform-support
     paths:
       - "HeaderTool/**"
       - "Tests/Resources/HeaderTool/**"
       - "Templates/EngineMacros.cmake"
+      - "Templates/DependencyPackages.cmake"
+      - "HeaderTool/Dependencies.cmake"
+      - "HeaderTool/Source/HeaderTool/Build.cmake"
       - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   workflow_dispatch:
