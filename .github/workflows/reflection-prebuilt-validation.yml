@@ -1,8 +1,8 @@
 name: Reflection Prebuilt Validation
 # Fast integration validation against the checked-in BuildTools distributions.
-# HeaderTool parses RTM's scalar declarations only; runtime SIMD remains
-# enabled in normal engine compilation. No Clang resource headers are shipped.
-# Source compilation and packaging live in reflection-header-tool.yml.
+# Validate the checked-in HeaderTool binaries after every distribution update.
+# AST parsing disables RTM SIMD only inside HeaderTool; engine SIMD stays enabled.
+# The platform binaries deliberately ship without Clang resource headers.
 
 on:
   workflow_call:
