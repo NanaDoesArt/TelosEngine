@@ -69,6 +69,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
+# Tests are an explicit opt-in project, not a prerequisite for configuring the engine.
+option(BUILD_TESTING "Build and register Telos Engine tests" OFF)
 include(CTest)
 set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
 
