@@ -2805,11 +2805,7 @@ void AddClangResourceArguments(std::vector<std::string>& Arguments, const char* 
 
     const std::string ResourceDirectory = FindClangResourceDirectory(Argv0);
     if (ResourceDirectory.empty())
-    {
-        // Resource headers are optional for prebuilt distributions. CMake
-        // already supplies the active host toolchain's standard include paths;
-        // developer builds can still provide a matching Clang resource dir.
-    }
+        return;
 
     // Clang's builtin headers must precede the host compiler's implicit system
     // headers. In particular, GCC's intrinsic headers reference builtins Clang
@@ -2837,7 +2833,12 @@ int main(int Argc, char** Argv)
             "-fsyntax-only",
             "-x",
             "c++",
-            "-Wno-unknown-attributes"
+            "-Wno-unknown-attributes",
+            // Reflection needs declaration/type information, not RTM's
+            // architecture-specific SIMD implementation. Keep the AST parse
+            // independent of Clang's x86 intrinsic resource headers; real
+            // engine compilation retains the target's normal RTM SIMD mode.
+            "-DRTM_NO_INTRINSICS"
         };
 
 #if defined(__linux__)
