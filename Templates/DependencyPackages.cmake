@@ -8,8 +8,8 @@ set(TELOS_DEPENDENCY_PROVIDER "" CACHE STRING
 set_property(CACHE TELOS_DEPENDENCY_PROVIDER PROPERTY STRINGS "" SOURCE PACKAGE)
 
 function(telos_resolve_dependency NAME)
-    set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_GIT_SHALLOW SOURCE_GIT_SUBMODULES SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR SOURCE_SETUP PACKAGE_URL PACKAGE_SHA256)
-    set(_multi_value TARGETS SOURCE_OPTIONS)
+    set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_GIT_SHALLOW SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR SOURCE_SETUP PACKAGE_URL PACKAGE_SHA256)
+    set(_multi_value TARGETS SOURCE_OPTIONS SOURCE_GIT_SUBMODULES)
     cmake_parse_arguments(DEP "" "${_one_value}" "${_multi_value}" ${ARGN})
     if(DEP_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "[Telos] Unknown arguments for dependency '${NAME}': ${DEP_UNPARSED_ARGUMENTS}")
@@ -72,30 +72,34 @@ function(telos_resolve_dependency NAME)
                 else()
                     set(_git_shallow "${DEP_SOURCE_GIT_SHALLOW}")
                 endif()
-                # CMP0097 defines the meaning of an empty GIT_SUBMODULES value.
-                # NEW is required so an explicitly empty list disables checkout.
-                cmake_policy(PUSH)
+                # The resolver is a function, so this policy setting is scoped to this
+                # dependency resolution. NEW makes an explicitly empty submodule list
+                # disable checkout instead of requesting every upstream submodule.
                 cmake_policy(SET CMP0097 NEW)
-                if(DEFINED DEP_SOURCE_GIT_SUBMODULES)
+
+                if("SOURCE_GIT_SUBMODULES" IN_LIST DEP_KEYWORDS_MISSING_VALUES)
                     if(DEP_SOURCE_SUBDIR)
                         FetchContent_Declare("${NAME}"
                             GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
                             GIT_TAG "${DEP_SOURCE_GIT_TAG}"
                             GIT_SHALLOW "${_git_shallow}"
-                            GIT_SUBMODULES "${DEP_SOURCE_GIT_SUBMODULES}"
+                            GIT_SUBMODULES ""
                             SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
                     else()
                         FetchContent_Declare("${NAME}"
                             GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
                             GIT_TAG "${DEP_SOURCE_GIT_TAG}"
                             GIT_SHALLOW "${_git_shallow}"
-                            GIT_SUBMODULES "${DEP_SOURCE_GIT_SUBMODULES}")
+                            GIT_SUBMODULES "")
                     endif()
                 else()
                     set(_fetch_args
                         GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
                         GIT_TAG "${DEP_SOURCE_GIT_TAG}"
                         GIT_SHALLOW "${_git_shallow}")
+                    if(DEP_SOURCE_GIT_SUBMODULES)
+                        list(APPEND _fetch_args GIT_SUBMODULES ${DEP_SOURCE_GIT_SUBMODULES})
+                    endif()
                     if(DEP_SOURCE_SUBDIR)
                         list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
                     endif()
@@ -116,9 +120,6 @@ function(telos_resolve_dependency NAME)
             # Keep CMP0097 active through population as well as declaration:
             # FetchContent evaluates the Git submodule options when populating.
             FetchContent_MakeAvailable("${NAME}")
-            if(_has_git AND DEFINED DEP_SOURCE_GIT_SUBMODULES)
-                cmake_policy(POP)
-            endif()
     
             # telos_resolve_dependency() is a function, so FetchContent's
             # <name>_SOURCE_DIR and <name>_BINARY_DIR variables would otherwise
