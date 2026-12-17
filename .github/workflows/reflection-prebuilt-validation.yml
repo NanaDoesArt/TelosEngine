@@ -200,7 +200,22 @@ jobs:
           if (-not (Test-Path (Join-Path $prefix "include/RmlUi/Core.h"))) { throw "RmlUi public headers were not staged" }
           if (-not (Get-ChildItem $prefix -Recurse -Filter rmlui.lib)) { throw "RmlUi core library was not staged" }
 
-      - name: Validate dependency packages with transitive RmlUi FreeType dependency
+      - name: Validate Engine BGFX package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target bgfx --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-bgfx-package"
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/bgfx/bgfx.h"))) { throw "BGFX public headers were not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/bgfx/bgfx_shader.sh"))) { throw "BGFX shader include script was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/bx/bx.h"))) { throw "BX public headers were not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/bimg/bimg.h"))) { throw "BIMG public headers were not staged" }
+          foreach ($library in @("bgfx.lib", "bx.lib", "bimg.lib")) {
+            if (-not (Get-ChildItem $prefix -Recurse -Filter $library)) { throw "BGFX package library '$library' was not staged" }
+          }
+
+      - name: Validate dependency packages with transitive RmlUi and BGFX dependencies
         shell: pwsh
         run: |
           $sdlPrefix = Join-Path $env:RUNNER_TEMP "telos-sdl3-package"
@@ -208,11 +223,13 @@ jobs:
           $rmluiPrefix = Join-Path $env:RUNNER_TEMP "telos-rmlui-package"
           $rtmPrefix = Join-Path $env:RUNNER_TEMP "telos-rtm-package"
           $threadPoolPrefix = Join-Path $env:RUNNER_TEMP "telos-thread-pool-package"
+          $bgfxPrefix = Join-Path $env:RUNNER_TEMP "telos-bgfx-package"
           cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
           cmake --install build/prebuilt-validation --component RTMPackage --prefix $rtmPrefix --config Release
           cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix $threadPoolPrefix --config Release
           cmake --install build/prebuilt-validation --component RmlUiPackage --prefix $rmluiPrefix --config Release
-          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix" "-DSDL_PACKAGE_PREFIX=$sdlPrefix" "-DFREETYPE_PACKAGE_PREFIX=$freetypePrefix" "-DRMLUI_PACKAGE_PREFIX=$rmluiPrefix"
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix $bgfxPrefix --config Release
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix" "-DSDL_PACKAGE_PREFIX=$sdlPrefix" "-DFREETYPE_PACKAGE_PREFIX=$freetypePrefix" "-DRMLUI_PACKAGE_PREFIX=$rmluiPrefix" "-DBGFX_PACKAGE_PREFIX=$bgfxPrefix"
           cmake --build build/all-package-consumer --config Release --parallel 2
 
       - name: Verify checked-in HeaderTool and resource headers
@@ -382,7 +399,22 @@ jobs:
           test -f "$prefix/include/RmlUi/Core.h"
           find "$prefix" -type f -name 'librmlui.a' -print -quit | grep -q .
 
-      - name: Validate SDL3 and FreeType packages with PACKAGE provider
+      - name: Validate Engine BGFX package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target bgfx --parallel 2
+          prefix="$RUNNER_TEMP/telos-bgfx-package"
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/bgfx/bgfx.h"
+          test -f "$prefix/include/bgfx/bgfx_shader.sh"
+          test -f "$prefix/include/bx/bx.h"
+          test -f "$prefix/include/bimg/bimg.h"
+          find "$prefix" -type f -name 'libbgfx.a' -print -quit | grep -q .
+          find "$prefix" -type f -name 'libbx.a' -print -quit | grep -q .
+          find "$prefix" -type f -name 'libbimg.a' -print -quit | grep -q .
+
+      - name: Validate dependency packages with transitive RmlUi and BGFX dependencies
         shell: bash
         run: |
           sdl_prefix="$RUNNER_TEMP/telos-sdl3-package"
@@ -390,11 +422,13 @@ jobs:
           rmlui_prefix="$RUNNER_TEMP/telos-rmlui-package"
           rtm_prefix="$RUNNER_TEMP/telos-rtm-package"
           thread_pool_prefix="$RUNNER_TEMP/telos-thread-pool-package"
+          bgfx_prefix="$RUNNER_TEMP/telos-bgfx-package"
           cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
           cmake --install build/prebuilt-validation --component RTMPackage --prefix "$rtm_prefix" --config Release
           cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix "$thread_pool_prefix" --config Release
           cmake --install build/prebuilt-validation --component RmlUiPackage --prefix "$rmlui_prefix" --config Release
-          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix" "-DSDL_PACKAGE_PREFIX=$sdl_prefix" "-DFREETYPE_PACKAGE_PREFIX=$freetype_prefix" "-DRMLUI_PACKAGE_PREFIX=$rmlui_prefix"
+          cmake --install build/prebuilt-validation --component BGFXPackage --prefix "$bgfx_prefix" --config Release
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix" "-DSDL_PACKAGE_PREFIX=$sdl_prefix" "-DFREETYPE_PACKAGE_PREFIX=$freetype_prefix" "-DRMLUI_PACKAGE_PREFIX=$rmlui_prefix" "-DBGFX_PACKAGE_PREFIX=$bgfx_prefix"
           cmake --build build/all-package-consumer --parallel 2
 
       - name: Test AST discovery
