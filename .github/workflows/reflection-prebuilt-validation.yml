@@ -212,7 +212,7 @@ jobs:
           cmake --install build/prebuilt-validation --component RTMPackage --prefix $rtmPrefix --config Release
           cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix $threadPoolPrefix --config Release
           cmake --install build/prebuilt-validation --component RmlUiPackage --prefix $rmluiPrefix --config Release
-          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix" "-DSDL_PACKAGE_PREFIX=$sdlPrefix" "-DFREETYPE_PACKAGE_PREFIX=$freetypePrefix" "-DRMLUI_PACKAGE_PREFIX=$rmluiPrefix"
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix" "-DSDL_PACKAGE_PREFIX=$sdlPrefix" "-DFREETYPE_PACKAGE_PREFIX=$freetypePrefix" "-DRMLUI_PACKAGE_PREFIX=$rmluiPrefix"
           cmake --build build/all-package-consumer --config Release --parallel 2
 
       - name: Verify checked-in HeaderTool and resource headers
@@ -394,7 +394,7 @@ jobs:
           cmake --install build/prebuilt-validation --component RTMPackage --prefix "$rtm_prefix" --config Release
           cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix "$thread_pool_prefix" --config Release
           cmake --install build/prebuilt-validation --component RmlUiPackage --prefix "$rmlui_prefix" --config Release
-          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix" "-DSDL_PACKAGE_PREFIX=$sdl_prefix" "-DFREETYPE_PACKAGE_PREFIX=$freetype_prefix" "-DRMLUI_PACKAGE_PREFIX=$rmlui_prefix"
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix" "-DSDL_PACKAGE_PREFIX=$sdl_prefix" "-DFREETYPE_PACKAGE_PREFIX=$freetype_prefix" "-DRMLUI_PACKAGE_PREFIX=$rmlui_prefix"
           cmake --build build/all-package-consumer --parallel 2
 
       - name: Test AST discovery
