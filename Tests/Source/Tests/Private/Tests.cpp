@@ -92,7 +92,7 @@ namespace
     class ITestSensor
     {
     public:
-        RINTERFACE(ITestSensor)
+        RINTERFACE_LEGACY(ITestSensor)
         virtual ~ITestSensor() = default;
         virtual int32_t Reading() const = 0;
     };
@@ -100,7 +100,7 @@ namespace
     class ITestNamed
     {
     public:
-        RINTERFACE(ITestNamed)
+        RINTERFACE_LEGACY(ITestNamed)
         virtual ~ITestNamed() = default;
         virtual const char* Label() const = 0;
     };
@@ -128,7 +128,7 @@ namespace
     class ITestSolid
     {
     public:
-        RINTERFACE(ITestSolid)
+        RINTERFACE_LEGACY(ITestSolid)
         virtual ~ITestSolid() = default;
         virtual const char* Solid() const = 0;
     };
@@ -168,7 +168,7 @@ namespace
         class IInteractable
         {
         public:
-            RINTERFACE(IInteractable)
+            RINTERFACE_LEGACY(IInteractable)
             virtual ~IInteractable() = default;
             virtual const char* Touch() const = 0;
         };
@@ -179,7 +179,7 @@ namespace
         class IInteractable
         {
         public:
-            RINTERFACE(IInteractable)
+            RINTERFACE_LEGACY(IInteractable)
             virtual ~IInteractable() = default;
             virtual const char* Gizmo() const = 0;
         };
@@ -648,23 +648,51 @@ public:
 
             const bool bReleased = Registry.ReleaseModuleObjects("Tests_Tests");
             VerifyCheck(bReleased, "ScopeRelease", "Releasing the module's objects succeeded with no survivors.");
-            VerifyCheck(!WeakScoped.IsValid(), "ScopeReleaseDestroyed", "Releasing the module scope destroyed the object it owned.");
+            VerifyCheck(!WeakScoped.IsValid(), "ScopeReleaseDestroyed", "Releasing the module package destroyed the object it owned.");
+
+            const bool bPackageRestored = Registry.RegisterModulePackage("Tests_Tests", "/Tests/Tests");
+            VerifyCheck(
+                bPackageRestored && Registry.GetModulePackage("Tests_Tests") != nullptr,
+                "TestModulePackageRestored",
+                "The resident test module can restore its package root after the release contract is exercised."
+            );
         }
 
         // 7. An object that escaped its module scope keeps the module's classes registered
         {
-            RObject* ForeignRoot = Registry.GetOrCreateModuleScope("Tests_EscapeHatch");
-            VerifyCheck(ForeignRoot != nullptr, "EscapeRoot", "Foreign scope created.");
+            const FString ForeignModuleName("Tests_EscapeHatch");
+            const bool bForeignRootRegistered = Registry.RegisterModulePackage(
+                ForeignModuleName, FString("/Tests/EscapeHatch"));
+            RObject* ForeignRoot = Registry.GetModulePackage(ForeignModuleName);
+            VerifyCheck(
+                bForeignRootRegistered && ForeignRoot != nullptr,
+                "EscapeRoot",
+                "An explicit external package root was registered."
+            );
 
             FTestLeafEntity* Escaped = NewObject<FTestLeafEntity>(ForeignRoot);
-            VerifyCheck(Escaped != nullptr && Escaped->GetOuter() == ForeignRoot, "EscapeParented", "Object parented outside its own module scope.");
+            VerifyCheck(
+                Escaped != nullptr && Escaped->GetOuter() == ForeignRoot,
+                "EscapeParented",
+                "The object was parented outside its declaring module package."
+            );
 
             const bool bReleased = Registry.ReleaseModuleObjects("Tests_Tests");
-            VerifyCheck(!bReleased, "EscapeBlocksRelease", "ReleaseModuleObjects() reports survivors when an object escaped the scope.");
+            VerifyCheck(
+                !bReleased,
+                "EscapeBlocksRelease",
+                "ReleaseModuleObjects() refuses to release a module with an externally-owned instance."
+            );
 
             TWeakObjectPtr<FTestLeafEntity> WeakEscaped = Escaped;
-            const bool bForeignReleased = Registry.ReleaseModuleObjects("Tests_EscapeHatch");
-            VerifyCheck(bForeignReleased && !WeakEscaped.IsValid(), "EscapeCleanup", "Destroying the foreign scope destroyed the escaped object.");
+            const bool bForeignReleased = Registry.ReleaseModuleObjects(ForeignModuleName);
+            const bool bForeignMetadataRemoved =
+                FReflectionRegistry::Get().UnregisterModulePackages(ForeignModuleName);
+            VerifyCheck(
+                bForeignReleased && bForeignMetadataRemoved && !WeakEscaped.IsValid(),
+                "EscapeCleanup",
+                "Releasing the temporary external package destroyed the escaped object and removed its namespace contribution."
+            );
         }
         
         // 8. Interfaces: RObject* -> interface* needs a real pointer adjustment

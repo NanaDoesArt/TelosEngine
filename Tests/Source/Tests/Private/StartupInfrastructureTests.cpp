@@ -951,26 +951,33 @@ void RunStartupInfrastructureTests(FReflectionVerifyCheck Verify)
     //     instance of one of the module's classes.
     {
         FObjectRegistry& Registry = FObjectRegistry::Get();
-        RObject* ModuleScope = Registry.GetOrCreateModuleScope("Tests_Tests");
-        RObject* ExternalScope = Registry.GetOrCreateModuleScope("ExternalLifetimeTest");
-        FTestEngineBase* ExternallyOwned = NewObject<FTestEngineBase>(ExternalScope);
+        const FString ExternalModuleName("ExternalLifetimeTest");
+        RObject* ModulePackage = Registry.GetModulePackage("Tests_Tests");
+        const bool bExternalPackageRegistered = Registry.RegisterModulePackage(
+            ExternalModuleName, FString("/Tests/ExternalLifetimeTest"));
+        RObject* ExternalPackage = Registry.GetModulePackage(ExternalModuleName);
+        FTestEngineBase* ExternallyOwned = NewObject<FTestEngineBase>(ExternalPackage);
 
         const bool bReleased = Registry.ReleaseModuleObjects("Tests_Tests");
         Verify(
-            ModuleScope != nullptr && ExternalScope != nullptr && ExternallyOwned != nullptr &&
+            ModulePackage != nullptr && bExternalPackageRegistered &&
+            ExternalPackage != nullptr && ExternallyOwned != nullptr &&
             !bReleased &&
-            Registry.GetOrCreateModuleScope("Tests_Tests") == ModuleScope &&
+            Registry.GetModulePackage("Tests_Tests") == ModulePackage &&
             Registry.FindClass(FTestEngineBase::StaticClassName()) != nullptr &&
             ExternallyOwned->GetClass() == Registry.FindClass(FTestEngineBase::StaticClassName()),
-            "ModuleScopeReleaseIsAtomic",
-            "A foreign-owned instance blocks release without destroying the module scope or its class metadata."
+            "ModulePackageReleaseIsAtomic",
+            "A foreign-owned instance blocks release without destroying the module package or its class metadata."
         );
 
         Destroy(ExternallyOwned);
+        const bool bExternalPackageReleased = Registry.ReleaseModuleObjects(ExternalModuleName);
+        const bool bExternalPackageMetadataRemoved =
+            FReflectionRegistry::Get().UnregisterModulePackages(ExternalModuleName);
         Verify(
-            Registry.ReleaseModuleObjects("ExternalLifetimeTest"),
-            "ExternalLifetimeScopeReleased",
-            "The temporary foreign owner scope can be released after its child is destroyed."
+            bExternalPackageReleased && bExternalPackageMetadataRemoved,
+            "ExternalLifetimePackageReleased",
+            "The temporary external package and its namespace contribution are released after its child is destroyed."
         );
     }
 

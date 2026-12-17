@@ -1,5 +1,6 @@
 # Test module build dependencies and boot stage.
 set(LOADING_PHASE "Default")
+set(MODULE_PACKAGE_PATH "/Tests/Tests")
 
 set(PUBLIC_DEPENDENCY_MODULES
     Engine::Core
