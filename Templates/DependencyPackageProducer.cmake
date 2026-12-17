@@ -7,7 +7,7 @@ include(CMakeParseArguments)
 # from explicitly declared include directories; the helper never guesses API.
 function(telos_install_dependency_package NAME)
     set(_options)
-    set(_one_value VERSION NAMESPACE EXPORT_SET COMPONENT)
+    set(_one_value VERSION NAMESPACE EXPORT_SET COMPONENT INCLUDE_DESTINATION)
     set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES RUNTIME_TARGETS RUNTIME_FILES FIND_DEPENDENCIES)
     cmake_parse_arguments(PKG "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
 
@@ -33,6 +33,18 @@ function(telos_install_dependency_package NAME)
 
     if(NOT _package_component MATCHES "^[A-Za-z0-9_.+-]+$")
         message(FATAL_ERROR "[Telos Package] COMPONENT must be a portable CMake component identifier.")
+    endif()
+
+    if(PKG_INCLUDE_DESTINATION)
+        set(_include_destination "${PKG_INCLUDE_DESTINATION}")
+    else()
+        set(_include_destination "include")
+    endif()
+    if(IS_ABSOLUTE "${_include_destination}" OR
+       "${_include_destination}" MATCHES "(^|/)\.\.(/|$)" OR
+       NOT "${_include_destination}" MATCHES "^[A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)*$")
+        message(FATAL_ERROR
+            "[Telos Package] INCLUDE_DESTINATION must be a safe relative package path.")
     endif()
 
     set(_exported_targets "")
@@ -122,7 +134,7 @@ function(telos_install_dependency_package NAME)
         endif()
         list(APPEND _installed_include_dirs "${_include_dir}")
         install(DIRECTORY "${_include_dir}/"
-            DESTINATION include
+            DESTINATION "${_include_destination}"
             COMPONENT "${_package_component}"
         )
     endforeach()
@@ -133,7 +145,7 @@ function(telos_install_dependency_package NAME)
         RUNTIME DESTINATION bin COMPONENT "${_package_component}"
         LIBRARY DESTINATION lib COMPONENT "${_package_component}"
         ARCHIVE DESTINATION lib COMPONENT "${_package_component}"
-        INCLUDES DESTINATION include
+        INCLUDES DESTINATION "${_include_destination}"
     )
 
     set(_namespace "${PKG_NAMESPACE}")
