@@ -41,6 +41,8 @@ Source archive hashes are required as well as package hashes. The resolver verif
 
 `SOURCE_SETUP` is an optional source-provider hook for dependencies whose upstream source does not define the required public targets itself. The named function receives `(dependency_name, source_directory, binary_directory)` and may create adapter/interface targets; those targets are still checked against `TARGETS`. When a Git or URL source is declared, the callback runs after FetchContent has populated/configured it. For host SDKs or toolchains that are installed or bootstrapped by their owning project, `SOURCE_SETUP` may be declared without a FetchContent source; the callback then receives empty source and binary directories and owns SDK discovery. This keeps platform-specific SDK setup in the declaring project while provider selection and target validation remain generic. Package mode does not call this hook: the package must define the same public targets and usage requirements itself.
 
+The package producer also accepts `FIND_DEPENDENCIES` for public CMake prerequisites that are not part of the exported target closure. It writes the corresponding `find_package(<name> REQUIRED)` calls into `TelosDependency.cmake` before importing the package targets. For example, a package exposing `Threads::Threads` in its public link interface declares `FIND_DEPENDENCIES Threads`.
+
 The resolver and archiver define the consumption and archive contracts; they do not yet build or publish upstream dependencies. Engine dependencies are declared through the resolver with their existing pinned source identities and source-provider setup. Package URLs and hashes are intentionally absent until each dependency has a real package built, published, and validated on every supported platform. Consequently, ordinary builds selecting the PACKAGE provider fail explicitly rather than silently falling back to source or accepting placeholder package locations.
 
 ## Engine dependency package recipes
@@ -50,7 +52,7 @@ Enable them explicitly with `-DTELOS_BUILD_DEPENDENCY_PACKAGES=ON`; this adds
 the package's install component without changing normal source builds or
 ordinary dependency consumption.
 
-The first recipe packages the pinned mimalloc 2.1.7 static target:
+The current recipes package the pinned mimalloc 2.1.7 static target, EASTL 3.21.23 together with its pinned EABase dependency, and spdlog 1.15.0 with its public `Threads` prerequisite. Each recipe stages into its own install component; none adds install work to normal builds.
 
 ```sh
 cmake -S . -B build -DTELOS_DEPENDENCY_PROVIDER=SOURCE -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
