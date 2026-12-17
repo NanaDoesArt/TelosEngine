@@ -48,6 +48,7 @@ telos_resolve_dependency(mimalloc
     TARGETS mimalloc-static
 )
 
+# 2. EASTL's required header foundation (electronicarts/EABase).
 # EASTL pins EABase internally through FetchContent. Resolve that dependency
 # first so it participates in the same provider graph and is not fetched behind
 # the resolver's back.
@@ -58,7 +59,7 @@ telos_resolve_dependency(EABase
     TARGETS EABase
 )
 
-# 2. Game engine containers (electronicarts/EASTL).
+# 3. Game engine containers (electronicarts/EASTL).
 telos_resolve_dependency(EASTL
     VERSION 3.21.23
     SOURCE_GIT_REPOSITORY https://github.com/electronicarts/EASTL.git
@@ -69,7 +70,7 @@ telos_resolve_dependency(EASTL
     TARGETS EASTL
 )
 
-# 3. Fast thread-safe logging (gabime/spdlog).
+# 4. Fast thread-safe logging (gabime/spdlog).
 telos_resolve_dependency(spdlog
     VERSION 1.15.0
     SOURCE_GIT_REPOSITORY https://github.com/gabime/spdlog.git
@@ -81,7 +82,7 @@ telos_resolve_dependency(spdlog
     TARGETS spdlog
 )
 
-# 4. Header-only C++ thread pool (bshoshany/thread-pool).
+# 5. Header-only C++ thread pool (bshoshany/thread-pool).
 # Upstream's source is consumed through our small interface adapter.
 telos_resolve_dependency(thread_pool
     VERSION 4.1.0
@@ -91,7 +92,7 @@ telos_resolve_dependency(thread_pool
     TARGETS BS_thread_pool
 )
 
-# 5. SDL windowing and input (libsdl-org/SDL).
+# 6. SDL windowing and input (libsdl-org/SDL).
 # SDL is statically linked by the platform layer and its upstream install rules stay disabled.
 telos_resolve_dependency(SDL3
     VERSION 3.4.20
@@ -107,7 +108,7 @@ telos_resolve_dependency(SDL3
     TARGETS SDL3::SDL3
 )
 
-# 6. Realtime math (nfrechette/rtm), header-only.
+# 7. Realtime math (nfrechette/rtm), header-only.
 # Never add RTM's root project: it builds its own tests/benchmarks and changes global
 # CMake settings. This source subdirectory intentionally has no CMakeLists.txt.
 telos_resolve_dependency(rtm
@@ -119,7 +120,7 @@ telos_resolve_dependency(rtm
     TARGETS RTM::RTM
 )
 
-# 7. FreeType must be configured and its compatibility target established before RmlUi.
+# 8. FreeType must be configured and its compatibility target established before RmlUi.
 telos_resolve_dependency(freetype
     VERSION 2.14.3
     SOURCE_GIT_REPOSITORY https://github.com/freetype/freetype.git
@@ -134,7 +135,7 @@ telos_resolve_dependency(freetype
     TARGETS Freetype::Freetype
 )
 
-# 8. UI (mikke89/RmlUi). Its configuration requires Freetype::Freetype above.
+# 9. UI (mikke89/RmlUi). Its configuration requires Freetype::Freetype above.
 telos_resolve_dependency(RmlUi
     VERSION 6.3
     SOURCE_GIT_REPOSITORY https://github.com/mikke89/RmlUi.git
@@ -144,7 +145,7 @@ telos_resolve_dependency(RmlUi
     TARGETS RmlUi::Core
 )
 
-# 9. Rendering (bkaradzic/bgfx.cmake, including bgfx, bx, bimg and shaderc).
+# 10. Rendering (bkaradzic/bgfx.cmake, including bgfx, bx, bimg and shaderc).
 # Keep the pinned release archive and hash: the release tarball contains the submodule sources
 # and avoids bgfx.cmake's git-history version detection and a heavyweight recursive clone.
 if(UNIX AND NOT APPLE)
