@@ -166,6 +166,19 @@ jobs:
           if (-not (Test-Path (Join-Path $prefix "include/spdlog/spdlog.h"))) { throw "spdlog public header was not staged" }
           if (-not (Get-ChildItem $prefix -Recurse -Filter spdlog.lib)) { throw "spdlog static library was not staged" }
 
+      - name: Validate RTM and thread_pool packages with a clean consumer
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          $rtmPrefix = Join-Path $env:RUNNER_TEMP "telos-rtm-package"
+          $threadPoolPrefix = Join-Path $env:RUNNER_TEMP "telos-thread-pool-package"
+          cmake --install build/prebuilt-validation --component RTMPackage --prefix $rtmPrefix --config Release
+          cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix $threadPoolPrefix --config Release
+          if (-not (Test-Path (Join-Path $rtmPrefix "include/rtm/vector4f.h"))) { throw "RTM public headers were not staged" }
+          if (-not (Test-Path (Join-Path $threadPoolPrefix "include/BS_thread_pool.hpp"))) { throw "thread_pool public header was not staged" }
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/header-only-package-consumer -G Ninja "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix"
+          cmake --build build/header-only-package-consumer --config Release --parallel 2
+
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
         run: |
@@ -298,6 +311,19 @@ jobs:
           cmake --install build/prebuilt-validation --component spdlogPackage --prefix "$prefix" --config Release
           test -f "$prefix/include/spdlog/spdlog.h"
           find "$prefix" -type f -name 'libspdlog.a' -print -quit | grep -q .
+
+      - name: Validate RTM and thread_pool packages with a clean consumer
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          rtm_prefix="$RUNNER_TEMP/telos-rtm-package"
+          thread_pool_prefix="$RUNNER_TEMP/telos-thread-pool-package"
+          cmake --install build/prebuilt-validation --component RTMPackage --prefix "$rtm_prefix" --config Release
+          cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix "$thread_pool_prefix" --config Release
+          test -f "$rtm_prefix/include/rtm/vector4f.h"
+          test -f "$thread_pool_prefix/include/BS_thread_pool.hpp"
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/header-only-package-consumer -G Ninja "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix"
+          cmake --build build/header-only-package-consumer --parallel 2
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
