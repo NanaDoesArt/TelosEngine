@@ -102,7 +102,7 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
+          -DTELOS_BUILD_TESTING=ON
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -222,7 +222,7 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
+          -DTELOS_BUILD_TESTING=ON
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache

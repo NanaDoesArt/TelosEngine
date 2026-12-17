@@ -506,7 +506,7 @@ function(telos_orchestrate_workspace)
         endif()
         # Test projects are discovered uniformly, but ordinary consumer builds
         # must not configure their modules or run test-only CMake checks.
-        if(PROJECT_KIND STREQUAL "TEST" AND (NOT BUILD_TESTING OR TELOS_BUILD_TOOLS_ONLY))
+        if(PROJECT_KIND STREQUAL "TEST" AND (NOT TELOS_BUILD_TESTING OR TELOS_BUILD_TOOLS_ONLY))
             continue()
         endif()
 
@@ -565,7 +565,7 @@ function(telos_orchestrate_workspace)
         if(PROJECT_KIND STREQUAL "BUILD_TOOL")
             continue()
         elseif(PROJECT_KIND STREQUAL "TEST")
-            if(BUILD_TESTING)
+            if(TELOS_BUILD_TESTING)
                 list(APPEND RUNTIME_PROJECTS "${PROJ}")
             endif()
         elseif(IS_DEVELOPER_ONLY)

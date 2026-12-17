@@ -69,10 +69,23 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
-# Tests are an explicit opt-in project, not a prerequisite for configuring the engine.
-option(BUILD_TESTING "Build and register Telos Engine tests" OFF)
+# Preserve the Telos test choice independently from BUILD_TESTING, which is
+# disabled globally for fetched third-party projects in Engine/Dependencies.cmake.
+# Migrate an existing -DBUILD_TESTING=ON request to the persistent Telos option.
+if(NOT DEFINED TELOS_BUILD_TESTING)
+    if(DEFINED BUILD_TESTING)
+        set(TELOS_BUILD_TESTING "${BUILD_TESTING}" CACHE BOOL "Build and register Telos Engine tests")
+    else()
+        set(TELOS_BUILD_TESTING OFF CACHE BOOL "Build and register Telos Engine tests")
+    endif()
+endif()
+
+# Keep upstream dependency test suites disabled without erasing the Telos test choice.
+set(BUILD_TESTING OFF CACHE BOOL "Disable third-party dependency tests" FORCE)
 include(CTest)
-set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
+if(TELOS_BUILD_TESTING)
+    enable_testing()
+endif()
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 include("${CMAKE_SOURCE_DIR}/Templates/ShaderCompilation.cmake")

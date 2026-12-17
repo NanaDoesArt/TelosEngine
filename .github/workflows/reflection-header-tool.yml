@@ -101,7 +101,7 @@ jobs:
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
+          -DTELOS_BUILD_TESTING=ON
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_ENGINE_DEVELOPER=ON
@@ -201,7 +201,7 @@ jobs:
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
+          -DTELOS_BUILD_TESTING=ON
           -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
