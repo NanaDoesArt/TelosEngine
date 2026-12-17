@@ -28,8 +28,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify-release-auth:
+    name: Verify release publishing credentials
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Require a release-capable token
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.TELOS_RELEASE_TOKEN }}
+        run: |
+          if [[ -z "$RELEASE_TOKEN" ]]; then
+            echo "::error::Missing TELOS_RELEASE_TOKEN. Add a fine-grained token for this repository with Contents: Read and write and Workflows: Read and write."
+            exit 1
+          fi
+
   build:
     name: Build and validate packages (${{ matrix.label }})
+    needs: verify-release-auth
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -201,6 +220,8 @@ jobs:
       - name: Publish versioned binary packages
         uses: softprops/action-gh-release@v2
         with:
+          # This branch changes workflow files relative to master, so GITHUB_TOKEN cannot create its release tag.
+          token: ${{ secrets.TELOS_RELEASE_TOKEN }}
           tag_name: telos-dependencies-${{ github.sha }}
           target_commitish: ${{ github.sha }}
           name: Telos dependency packages (${{ github.sha }})
