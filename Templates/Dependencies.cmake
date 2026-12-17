@@ -9,12 +9,12 @@ set(_telos_dependency_cache_dir_previous "${CMAKE_BINARY_DIR}/_telos/p")
 set(_telos_dependency_cache_dir_legacy "${CMAKE_BINARY_DIR}/_telos/dependencies")
 if(CMAKE_HOST_WIN32)
     if(DEFINED ENV{LOCALAPPDATA} AND NOT "$ENV{LOCALAPPDATA}" STREQUAL "")
-        file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}" _telos_dependency_user_cache_root)
+        string(REPLACE "\\" "/" _telos_dependency_user_cache_root "$ENV{LOCALAPPDATA}")
     elseif(DEFINED ENV{TEMP} AND NOT "$ENV{TEMP}" STREQUAL "")
-        file(TO_CMAKE_PATH "$ENV{TEMP}" _telos_dependency_user_cache_root)
+        string(REPLACE "\\" "/" _telos_dependency_user_cache_root "$ENV{TEMP}")
     elseif(DEFINED TELOS_DEPENDENCY_CACHE_DIR AND
            NOT TELOS_DEPENDENCY_CACHE_DIR STREQUAL "")
-        file(TO_CMAKE_PATH "${TELOS_DEPENDENCY_CACHE_DIR}" _telos_dependency_user_cache_root)
+        string(REPLACE "\\" "/" _telos_dependency_user_cache_root "${TELOS_DEPENDENCY_CACHE_DIR}")
     else()
         message(FATAL_ERROR
             "[Telos] Cannot determine a short per-user dependency cache location. "
