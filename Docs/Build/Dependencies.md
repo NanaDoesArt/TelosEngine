@@ -35,7 +35,7 @@ Package archives contain a relocatable `TelosDependency.cmake` entry point and a
 `TelosDependency.json` compatibility manifest. The resolver verifies the archive
 digest, package identity, toolchain compatibility, configuration, and required
 public targets before exposing them to the project. Package downloads are cached
-under the build tree in `_telos/p`, keyed by the package archive's SHA-256.
+under the build tree in `_t/<24-character SHA-256 prefix>`. The complete archive hash is still verified and recorded in the cache entry.
 
 Packages are published by `.github/workflows/dependency-packages.yml`. It builds the
 dependencies from their pinned sources for Release and Debug, stages each package,
