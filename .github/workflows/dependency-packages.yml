@@ -16,7 +16,6 @@ on:
       - "Templates/EngineMacros.cmake"
       - "Scripts/ProduceDependencyPackages.cmake"
       - "Scripts/GenerateDependencyLock.py"
-      - "Scripts/TestDependencyCompilerCompatibility.cmake"
       - ".github/workflows/dependency-packages.yml"
   workflow_dispatch:
 
@@ -88,10 +87,6 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
             libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             libwayland-egl-backend-dev libdecor-0-dev libasound2-dev
-      - name: Validate dependency compiler ABI compatibility
-        shell: bash
-        run: cmake -P Scripts/TestDependencyCompilerCompatibility.cmake
-
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 

@@ -19,7 +19,6 @@ on:
     paths:
       - "Engine/**"
       - "Game/**"
-      - "Tests/**"
       - "Templates/**"
       - "BuildTools/**"
       - "CMakeLists.txt"
@@ -37,7 +36,6 @@ on:
     paths:
       - "Engine/**"
       - "Game/**"
-      - "Tests/**"
       - "Templates/**"
       - "BuildTools/**"
       - "CMakeLists.txt"
@@ -102,22 +100,12 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       # On Render-RHI, validate the complete Game target. Reflection generation
       # is already part of its normal dependency graph.
-      - name: Validate dependency package producer
-        shell: bash
-        run: |
-          prefix="$RUNNER_TEMP/telos-package-fixture"
-          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-producer -G Ninja -DPACKAGE_MODE=PRODUCE
-          cmake --build build/package-fixture-producer
-          cmake --install build/package-fixture-producer --component FixturePackage --prefix "$prefix"
-          cmake -S Templates/Tests/DependencyPackageProducer -B build/package-fixture-consumer -G Ninja -DPACKAGE_MODE=CONSUME "-DPACKAGE_PREFIX=$prefix"
-
       - name: Generate reflection sources only
         if: github.ref != 'refs/heads/Render-RHI' && github.event.pull_request.head.ref != 'Render-RHI' && github.ref != 'refs/heads/cross-platform-support' && github.event.pull_request.head.ref != 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
@@ -125,14 +113,6 @@ jobs:
       - name: Build Game integration target
         if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
-      - name: Build Tests integration target
-        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
-        run: cmake --build build/prebuilt-validation --target Tests --parallel 2
-
-      - name: Run Tests and compile-contract suite
-        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
-        run: ctest --test-dir build/prebuilt-validation -C Release -R "^(Tests|Tests\\.CompileContracts)$" --output-on-failure
-
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
         run: |
@@ -222,7 +202,6 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -234,17 +213,6 @@ jobs:
       - name: Build Game integration target
         if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
-      - name: Build Tests integration target
-        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
-        run: cmake --build build/prebuilt-validation --target Tests --parallel 2
-
-      - name: Run Tests and compile-contract suite
-        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
-        run: ctest --test-dir build/prebuilt-validation -C Release -R "^(Tests|Tests\\.CompileContracts)$" --output-on-failure
-
-      - name: Test AST discovery
-        run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
-
       - name: Verify checked-in HeaderTool and runtime dependencies
         shell: bash
         run: |

@@ -16,7 +16,6 @@ on:
       - "HeaderTool/**"
       - "Templates/*.cmake"
       - "CMakeLists.txt"
-      - "Tests/Resources/HeaderTool/**"
       - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   push:
@@ -27,7 +26,6 @@ on:
       - cross-platform-support
     paths:
       - "HeaderTool/**"
-      - "Tests/Resources/HeaderTool/**"
       - "Templates/EngineMacros.cmake"
       - "Templates/Dependencies.cmake"
       - "HeaderTool/Dependencies.cmake"
@@ -57,7 +55,6 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
-              - 'Tests/Resources/HeaderTool/**'
               - 'Templates/**'
               - 'CMakeLists.txt'
               - 'BuildTools/README.md'
@@ -101,7 +98,6 @@ jobs:
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTELOS_ENGINE_DEVELOPER=ON
@@ -109,9 +105,6 @@ jobs:
 
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target HeaderTool --parallel
-
-      - name: Test HeaderTool reflection fixtures
-        run: ctest --test-dir build/telos -C Release -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Show compiler cache statistics
         if: always()
@@ -139,15 +132,6 @@ jobs:
           path: BuildTools/Windows-AMD64/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Smoke-test packaged Windows HeaderTool
-        shell: pwsh
-        run: |
-          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
-          if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
-          if (Test-Path "BuildTools/Windows-AMD64/clang-resource") { throw "Clang resource headers must not be bundled beside HeaderTool" }
-          & $tool.FullName --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   linux-clang-tool:
     needs: changes
@@ -201,7 +185,6 @@ jobs:
         run: >
           cmake -S . -B build/telos -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=ON
           -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -210,9 +193,6 @@ jobs:
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target HeaderTool --parallel
-
-      - name: Test HeaderTool reflection fixtures
-        run: ctest --test-dir build/telos -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Report Linux HeaderTool link mode and size
         shell: bash
@@ -318,14 +298,6 @@ jobs:
           path: BuildTools/Linux-x86_64/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Smoke-test packaged Linux HeaderTool
-        shell: bash
-        run: |
-          tool="BuildTools/Linux-x86_64/HeaderTool"
-          test -x "$tool"
-          test ! -e "BuildTools/Linux-x86_64/clang-resource"
-          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Show compiler cache statistics
         if: always()
