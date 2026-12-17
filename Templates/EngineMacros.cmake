@@ -246,9 +246,9 @@ function(telos_generate_reflection_sources)
             message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
         endif()
         list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
-        # A source build can hand the tool its Clang resource directory. A
-        # prebuilt tool locates its bundled resource directory itself, so this
-        # block is optional rather than a configure-time requirement.
+        # Developer source builds can provide their matching Clang resource
+        # directory. Prebuilt HeaderTool parsing disables RTM SIMD intrinsics,
+        # so the checked-in tool does not need a bundled resource-header tree.
         get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
         if(ClangResourceDir)
             if(NOT IS_DIRECTORY "${ClangResourceDir}")
