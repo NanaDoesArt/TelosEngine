@@ -3,32 +3,45 @@
 Telos has one dependency declaration and one generic resolver. The resolver chooses
 the delivery format; it does not create separate dependency graphs or declarations.
 
-Normal engine/project builds use verified prebuilt binary packages. Engine-developer
-builds use the same pinned source declarations through CMake FetchContent:
+## Default mode and Rider configuration
 
-- With TELOS_ENGINE_DEVELOPER disabled (the normal preset), the resolver reads
-  Dependencies.lock.json and downloads a compatible package archive.
-- With TELOS_ENGINE_DEVELOPER enabled, the resolver fetches the pinned upstream
-  source and configures it using the dependency's declared build options.
-- TELOS_DEPENDENCY_PROVIDER can explicitly select SOURCE or PACKAGE for CI and
-  controlled build environments. It does not change the dependency declarations.
+Normal project builds use verified prebuilt binary packages by default. The standard
+CMake presets (`win-debug`, `win-release`, `unix-debug`, and `unix-release`) explicitly
+set `TELOS_ENGINE_DEVELOPER=OFF` and leave the provider override empty. The resolver
+therefore selects the PACKAGE provider and reads `Dependencies.lock.json`.
 
-Every dependency is declared once in Engine/Dependencies.cmake. The declaration
+In Rider, use the ordinary platform/configuration preset for day-to-day work. No
+additional CMake profiles or manual provider options are needed.
+
+To switch to engine development, select the matching `(Engine Developer)` preset.
+That preset changes only `TELOS_ENGINE_DEVELOPER` to `ON`; the resolver then selects
+the SOURCE provider and builds the developer-only build tools from source as well.
+Switch back to the ordinary preset to return to prebuilt packages. Each preset has
+its own build directory, so the two modes do not reuse incompatible CMake caches.
+
+`TELOS_DEPENDENCY_PROVIDER` is a low-level override retained for controlled CI
+workflows that need to test a provider independently of engine-developer mode.
+Ordinary Rider configurations should leave it empty and should use
+`TELOS_ENGINE_DEVELOPER` as the only developer-mode switch.
+
+## Dependency declarations and packages
+
+Every dependency is declared once in `Engine/Dependencies.cmake`. The declaration
 contains its version, source identity, source adapter (when required), and public
 CMake targets. A package lock entry supplies the published archive URL and SHA-256
 for a particular platform, architecture, compiler ABI, and configuration.
 
-Package archives contain a relocatable TelosDependency.cmake entry point and a
-TelosDependency.json compatibility manifest. The resolver verifies the archive
+Package archives contain a relocatable `TelosDependency.cmake` entry point and a
+`TelosDependency.json` compatibility manifest. The resolver verifies the archive
 digest, package identity, toolchain compatibility, configuration, and required
 public targets before exposing them to the project. Package downloads are cached
-under the build tree in _telos/dependencies.
+under the build tree in `_telos/dependencies`.
 
-Packages are published by .github/workflows/dependency-packages.yml. It builds the
+Packages are published by `.github/workflows/dependency-packages.yml`. It builds the
 dependencies from their pinned sources for Release and Debug, stages each package,
-archives it, and tests a clean default PACKAGE-provider Game build on each supported
+archives it, and tests a clean PACKAGE-provider `Game` build on each supported
 runner. The workflow publishes immutable release assets and commits the generated
-Dependencies.lock.json to the branch. The lock file is generated data; do not edit
+`Dependencies.lock.json` to the branch. The lock file is generated data; do not edit
 package URLs or hashes in dependency declarations.
 
 RTM and thread_pool are header-only and are published as portable packages. Other
@@ -41,6 +54,6 @@ EABase is a source dependency in developer builds and is bundled with EASTL in t
 binary distribution. This preserves the upstream build dependency without forcing
 consumers to download or resolve a second archive.
 
-To explicitly build dependencies from source, configure with
-`-DTELOS_ENGINE_DEVELOPER=ON` or `-DTELOS_DEPENDENCY_PROVIDER=SOURCE`. Ordinary
-projects should leave both settings unset.
+For command-line builds, the same single switch applies: configure with
+`-DTELOS_ENGINE_DEVELOPER=ON` to use pinned dependency sources and build
+developer-only tools. Leave it OFF (the default) to consume published packages.
