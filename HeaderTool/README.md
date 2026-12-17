@@ -92,6 +92,8 @@ generated registration translation unit.
 
 ## Clang builtin headers
 
-A source build receives the matching Clang resource directory from CMake. A
-prebuilt tool locates it relative to its own executable, so the distributed
-tool is self-contained.
+Developer source builds receive the matching Clang resource directory from
+their installed LLVM/Clang toolchain through CMake. Prebuilt distributions do
+not copy Clang's resource headers into the repository. The workspace supplies
+the active host C++ compiler's implicit include directories to HeaderTool,
+which uses those for standard and intrinsic headers.
