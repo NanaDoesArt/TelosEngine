@@ -9,6 +9,8 @@ set(_telos_dependency_cache_dir_legacy "${CMAKE_BINARY_DIR}/_telos/dependencies"
 if(NOT DEFINED TELOS_DEPENDENCY_CACHE_DIR OR
    TELOS_DEPENDENCY_CACHE_DIR STREQUAL "" OR
    TELOS_DEPENDENCY_CACHE_DIR STREQUAL "${_telos_dependency_cache_dir_legacy}")
+    set(TELOS_DEPENDENCY_LEGACY_CACHE_DIR
+        "${_telos_dependency_cache_dir_legacy}")
     set(TELOS_DEPENDENCY_CACHE_DIR "${_telos_dependency_cache_dir_default}" CACHE PATH
         "Cache directory for verified Telos dependency packages" FORCE)
 else()
@@ -172,6 +174,17 @@ function(_telos_resolve_prebuilt_dependency NAME VERSION TARGETS)
     set(_archive "${_package_root}/package.zip")
     set(_extract_dir "${_package_root}/extracted")
     file(MAKE_DIRECTORY "${_package_root}")
+
+    # When migrating from the previous default layout, reuse its archive and
+    # only re-extract into the shorter directory. Never copy the old extracted
+    # tree because its nested headers may already exceed Windows path limits.
+    if(TELOS_DEPENDENCY_LEGACY_CACHE_DIR AND NOT EXISTS "${_archive}")
+        set(_legacy_archive
+            "${TELOS_DEPENDENCY_LEGACY_CACHE_DIR}/${NAME}/${VERSION}/${_package_sha256}/package.zip")
+        if(EXISTS "${_legacy_archive}")
+            file(COPY_FILE "${_legacy_archive}" "${_archive}")
+        endif()
+    endif()
 
     if(EXISTS "${_archive}")
         file(SHA256 "${_archive}" _cached_hash)
