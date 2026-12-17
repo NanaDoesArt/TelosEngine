@@ -25,6 +25,7 @@ if(PACKAGE_MODE STREQUAL "PRODUCE")
 
     telos_install_dependency_package(Fixture
         VERSION 1.0.0
+        PACKAGE_CONFIG_NAME Fixture
         TARGETS fixture_library
         INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/include"
         ALIASES "fixture::library=fixture_library"
@@ -36,7 +37,8 @@ elseif(PACKAGE_MODE STREQUAL "CONSUME")
     if(NOT PACKAGE_PREFIX)
         message(FATAL_ERROR "PACKAGE_PREFIX is required in CONSUME mode.")
     endif()
-    include("${PACKAGE_PREFIX}/TelosDependency.cmake")
+    list(PREPEND CMAKE_PREFIX_PATH "${PACKAGE_PREFIX}")
+    find_package(Fixture CONFIG REQUIRED)
 
     if(NOT TARGET fixture_library OR NOT TARGET fixture::library)
         message(FATAL_ERROR "The package did not restore its exported target and alias.")
