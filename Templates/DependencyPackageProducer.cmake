@@ -176,7 +176,7 @@ function(telos_install_dependency_package NAME)
         if(NOT _dependency MATCHES "^[A-Za-z][A-Za-z0-9_+-]*$")
             message(FATAL_ERROR "[Telos Package] Invalid CONFIG find_package dependency '${_dependency}'.")
         endif()
-        string(APPEND _config_content "find_package(${_dependency} CONFIG REQUIRED)\\n")
+        string(APPEND _config_content "find_package(${_dependency} CONFIG REQUIRED)\n")
     endforeach()
     string(APPEND _config_content
         "include(\"\${CMAKE_CURRENT_LIST_DIR}/${_targets_install_dir}/TelosDependencyTargets.cmake\")\n")
@@ -222,7 +222,7 @@ function(telos_install_dependency_package NAME)
         set(_package_config_file
             "${CMAKE_CURRENT_BINARY_DIR}/${_export_set}${PKG_PACKAGE_CONFIG_NAME}Config.cmake")
         file(WRITE "${_package_config_file}"
-            "include(\\"\\${CMAKE_CURRENT_LIST_DIR}/../../../TelosDependency.cmake\\")\\n")
+            "include(\"\${CMAKE_CURRENT_LIST_DIR}/../../../TelosDependency.cmake\")\n")
         install(FILES "${_package_config_file}"
             DESTINATION "${_package_config_dir}"
             COMPONENT "${_package_component}"
