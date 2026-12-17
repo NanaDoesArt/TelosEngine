@@ -225,6 +225,7 @@ function(telos_install_dependency_package NAME)
             "include(\"\${CMAKE_CURRENT_LIST_DIR}/../../../TelosDependency.cmake\")\n")
         install(FILES "${_package_config_file}"
             DESTINATION "${_package_config_dir}"
+            RENAME "${PKG_PACKAGE_CONFIG_NAME}Config.cmake"
             COMPONENT "${_package_component}"
         )
     endif()
