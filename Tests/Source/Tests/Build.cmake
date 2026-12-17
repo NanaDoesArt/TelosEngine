@@ -120,9 +120,9 @@ foreach(_api_target Engine::CoreAPI Engine::RObjectAPI)
             "${_api_target}" _api_includes _api_system_includes)
         # Bracket quoting preserves drive letters, spaces, and semicolon lists.
         file(APPEND "${_compile_test_targets_file}"
-            "add_library(${_api_target} INTERFACE IMPORTED)\\n"
-            "set_property(TARGET ${_api_target} PROPERTY INTERFACE_INCLUDE_DIRECTORIES [==[${_api_includes}]==])\\n"
-            "set_property(TARGET ${_api_target} PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES [==[${_api_system_includes}]==])\\n"
+            "add_library(${_api_target} INTERFACE IMPORTED)\n"
+            "set_property(TARGET ${_api_target} PROPERTY INTERFACE_INCLUDE_DIRECTORIES [==[${_api_includes}]==])\n"
+            "set_property(TARGET ${_api_target} PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES [==[${_api_system_includes}]==])\n"
         )
     endif()
 endforeach()
