@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.21)
 
 project(TelosHeaderOnlyDependencyPackageConsumer LANGUAGES CXX)
 
+if(NOT DEFINED TELOS_REPO_ROOT)
+    get_filename_component(TELOS_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+endif()
+
 foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX TELOS_REPO_ROOT)
     if(NOT DEFINED ${_required} OR NOT IS_DIRECTORY "${${_required}}")
         message(FATAL_ERROR "${_required} must point to an existing directory.")
