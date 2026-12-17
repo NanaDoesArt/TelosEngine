@@ -29,7 +29,7 @@ function(telos_setup_llvm_dependency NAME SOURCE_DIR BINARY_DIR)
                 set(_telos_llvm_cache_default "${CMAKE_BINARY_DIR}/_deps")
             endif()
             set(TELOS_LLVM_CACHE_DIR "${_telos_llvm_cache_default}" CACHE PATH
-                "Cache directory for the downloaded LLVM/Clang host SDK")
+                "Cache directory for the downloaded LLVM/Clang host SDK" FORCE)
         endif()
 
         find_package(LLVM QUIET CONFIG)
