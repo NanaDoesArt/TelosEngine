@@ -6,7 +6,7 @@ if(NOT DEFINED TELOS_REPO_ROOT)
     get_filename_component(TELOS_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 endif()
 
-foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX RMLUI_PACKAGE_PREFIX TELOS_REPO_ROOT)
+foreach(_required RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX RMLUI_PACKAGE_PREFIX BGFX_PACKAGE_PREFIX TELOS_REPO_ROOT)
     if(NOT DEFINED ${_required} OR NOT IS_DIRECTORY "${${_required}}")
         message(FATAL_ERROR "${_required} must point to an existing directory.")
     endif()
@@ -65,8 +65,11 @@ telos_archive_dependency_package(
 telos_archive_dependency_package(
     RmlUi 6.3 "${RMLUI_PACKAGE_PREFIX}" "RmlUi::Core"
     _rmlui_archive _rmlui_hash _rmlui_url)
+telos_archive_dependency_package(
+    bgfx 1.168.9637-616 "${BGFX_PACKAGE_PREFIX}" "bgfx;bx;bimg;BGFX::BGFX"
+    _bgfx_archive _bgfx_hash _bgfx_url)
 
-foreach(_prefix RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX RMLUI_PACKAGE_PREFIX)
+foreach(_prefix RTM_PACKAGE_PREFIX THREAD_POOL_PACKAGE_PREFIX SDL_PACKAGE_PREFIX FREETYPE_PACKAGE_PREFIX RMLUI_PACKAGE_PREFIX BGFX_PACKAGE_PREFIX)
     if(NOT EXISTS "${${_prefix}}/TelosDependency.json")
         message(FATAL_ERROR "The package archiver did not write a manifest for ${_prefix}.")
     endif()
@@ -107,8 +110,14 @@ telos_resolve_dependency(RmlUi
     PACKAGE_SHA256 "${_rmlui_hash}"
     TARGETS RmlUi::Core
 )
+telos_resolve_dependency(bgfx
+    VERSION 1.168.9637-616
+    PACKAGE_URL "${_bgfx_url}"
+    PACKAGE_SHA256 "${_bgfx_hash}"
+    TARGETS bgfx
+)
 
-foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads SDL3::SDL3 SDL3::Headers freetype Freetype::Freetype RmlUi::Core)
+foreach(_target RTM RTM::RTM BS_thread_pool Threads::Threads SDL3::SDL3 SDL3::Headers freetype Freetype::Freetype RmlUi::Core bgfx bx bimg BGFX::BGFX)
     if(NOT TARGET "${_target}")
         message(FATAL_ERROR "PACKAGE provider did not define required target '${_target}'.")
     endif()
@@ -121,4 +130,5 @@ target_link_libraries(header_only_package_consumer PRIVATE
     SDL3::SDL3
     Freetype::Freetype
     RmlUi::Core
+    bgfx
 )
