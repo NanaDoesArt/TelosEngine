@@ -952,7 +952,7 @@ void RunReflectionTests(FReflectionVerifyCheck Verify)
         // The handle overload keeps the module containing the generated property accessor
         // loaded for the whole traversal, rather than relying on a raw metadata pointer.
         FTypeInfoHandle VisitableHandle = Registry.FindTypeHandle<FVisitable>();
-        REFLECT_CHECK(VisitableHandle);
+        REFLECT_CHECK(VisitableHandle.IsValid());
         Visited = ObjectVisitation::VisitEngineReferences(
             VisitableHandle, &Visitable, &CountEngineReference);
         REFLECT_CHECK(Visited == 1);
