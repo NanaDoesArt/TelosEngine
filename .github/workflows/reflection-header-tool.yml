@@ -116,14 +116,19 @@ jobs:
         if: always()
         run: sccache --show-stats
 
+      - name: Remove bundled Clang resource headers
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "BuildTools/Windows-AMD64/clang-resource" -ErrorAction SilentlyContinue
+
       - name: Verify Windows HeaderTool distribution
         shell: pwsh
         run: |
           if (-not (Test-Path "BuildTools/Windows-AMD64/HeaderTool.exe")) {
             throw "Release HeaderTool executable is missing"
           }
-          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) {
-            throw "Clang resource headers are missing"
+          if (Test-Path "BuildTools/Windows-AMD64/clang-resource") {
+            throw "Clang resource headers must not be part of the BuildTools distribution"
           }
 
       - name: Upload Windows HeaderTool distribution
@@ -139,7 +144,7 @@ jobs:
         run: |
           $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
-          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
+          if (Test-Path "BuildTools/Windows-AMD64/clang-resource") { throw "Clang resource headers must not be bundled beside HeaderTool" }
           & $tool.FullName --help | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -294,6 +299,16 @@ jobs:
           fi
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
+      - name: Remove bundled Clang resource headers
+        shell: bash
+        run: rm -rf BuildTools/Linux-x86_64/clang-resource
+
+      - name: Verify Linux HeaderTool distribution
+        shell: bash
+        run: |
+          test -x "BuildTools/Linux-x86_64/HeaderTool"
+          test ! -e "BuildTools/Linux-x86_64/clang-resource"
+
       - name: Upload Linux HeaderTool distribution
         uses: actions/upload-artifact@v4
         with:
@@ -307,7 +322,7 @@ jobs:
         run: |
           tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
-          test -d "BuildTools/Linux-x86_64/clang-resource/include"
+          test ! -e "BuildTools/Linux-x86_64/clang-resource"
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Show compiler cache statistics
@@ -322,7 +337,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/Render-RHI' || github.ref == 'refs/heads/Shaders-implementation'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/Render-RHI' || github.ref == 'refs/heads/Shaders-implementation' || github.ref == 'refs/heads/cross-platform-support'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -352,6 +367,9 @@ jobs:
         run: |
           chmod +x BuildTools/Linux-x86_64/HeaderTool
           git rm -f --ignore-unmatch BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe BuildTools/Linux-x86_64/TelosReflectionHeaderTool
+          # Remove resource headers left by older checked-in distributions. The
+          # HeaderTool now consumes host toolchain include paths instead.
+          git rm -r -f --ignore-unmatch BuildTools/Windows-AMD64/clang-resource BuildTools/Linux-x86_64/clang-resource
           git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
           if git diff --cached --quiet; then
             echo "BuildTools distributions are already up to date."
