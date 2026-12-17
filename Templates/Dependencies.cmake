@@ -243,6 +243,39 @@ function(_telos_resolve_prebuilt_dependency NAME VERSION TARGETS)
 
     include("${_extract_dir}/TelosDependency.cmake")
 
+    # Imported targets are directory-scoped unless explicitly promoted. Packages
+    # are resolved from the Engine subdirectory, while public module interfaces
+    # are consumed by sibling projects (for example Tests). Promote the complete
+    # target set declared by the verified package manifest so those consumers can
+    # resolve transitive package targets and inspect their usage requirements.
+    if(_manifest_target_count GREATER 0)
+        math(EXPR _manifest_target_last "${_manifest_target_count} - 1")
+        foreach(_index RANGE 0 ${_manifest_target_last})
+            string(JSON _package_target GET "${_manifest_json}" targets ${_index})
+            if(NOT TARGET "${_package_target}")
+                message(FATAL_ERROR
+                    "[Telos] Package '${NAME}' manifest declares target '${_package_target}', "
+                    "but its CMake package did not define it.")
+            endif()
+
+            get_target_property(_aliased_target "${_package_target}" ALIASED_TARGET)
+            if(_aliased_target)
+                set(_package_imported_target "${_aliased_target}")
+            else()
+                set(_package_imported_target "${_package_target}")
+            endif()
+
+            get_target_property(_is_imported "${_package_imported_target}" IMPORTED)
+            if(_is_imported)
+                get_target_property(_is_global "${_package_imported_target}" IMPORTED_GLOBAL)
+                if(NOT _is_global)
+                    set_property(TARGET "${_package_imported_target}"
+                        PROPERTY IMPORTED_GLOBAL TRUE)
+                endif()
+            endif()
+        endforeach()
+    endif()
+
     list(APPEND _resolved_package_prefixes "${_extract_dir}")
     list(REMOVE_DUPLICATES _resolved_package_prefixes)
     set_property(GLOBAL PROPERTY TELOS_RESOLVED_PACKAGE_PREFIXES
