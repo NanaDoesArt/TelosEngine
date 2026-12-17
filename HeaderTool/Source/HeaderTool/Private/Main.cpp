@@ -2806,11 +2806,9 @@ void AddClangResourceArguments(std::vector<std::string>& Arguments, const char* 
     const std::string ResourceDirectory = FindClangResourceDirectory(Argv0);
     if (ResourceDirectory.empty())
     {
-        std::cerr
-            << "[TelosReflectionHeaderTool] warning: could not locate Clang's "
-               "resource directory; set TELOS_CLANG_RESOURCE_DIR or pass "
-               "--clang-arg -resource-dir=<dir>.\n";
-        return;
+        // Resource headers are optional for prebuilt distributions. CMake
+        // already supplies the active host toolchain's standard include paths;
+        // developer builds can still provide a matching Clang resource dir.
     }
 
     // Clang's builtin headers must precede the host compiler's implicit system
@@ -2921,8 +2919,9 @@ int main(int Argc, char** Argv)
         if (ModuleName.empty() || Output.empty() || GeneratedDirectory.empty())
             throw std::runtime_error("--module, --output and --generated-dir are required.");
 
-        // Source builds already receive -resource-dir from CMake. Prebuilt
-        // distributions rely on the tool finding its bundled Clang headers.
+        // Source builds receive -resource-dir from CMake when a matching
+        // Clang installation is available. Prebuilt distributions do not ship
+        // Clang's resource headers; they use the host toolchain include paths.
         AddClangResourceArguments(CompilerArguments, Argv[0]);
 
         Generate(ModuleName, Output, GeneratedDirectory, Headers, CompilerArguments,
