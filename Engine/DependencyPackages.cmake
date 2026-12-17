@@ -49,3 +49,20 @@ if(MSVC)
         DESTINATION doc
         COMPONENT EASTLPackage)
 endif()
+
+# spdlog has a public dependency on Threads::Threads. The generic producer
+# emits that find_package prerequisite before loading the exported target file.
+if(NOT TARGET spdlog OR NOT spdlog_SOURCE_DIR)
+    message(FATAL_ERROR "[Telos Package] spdlog package recipe requires the resolved spdlog target and source directory.")
+endif()
+set_property(TARGET spdlog PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${spdlog_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include>")
+
+telos_install_dependency_package(spdlog
+    VERSION 1.15.0
+    TARGETS spdlog
+    INCLUDE_DIRECTORIES "${spdlog_SOURCE_DIR}/include"
+    ALIASES spdlog::spdlog=spdlog
+    FIND_DEPENDENCIES Threads
+    COMPONENT spdlogPackage
+)
