@@ -4,6 +4,12 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <RmlUi/Core.h>
+#include <bgfx/bgfx.h>
+#include <bx/bx.h>
+#include <bimg/bimg.h>
+
+using BgfxGetRendererType = decltype(&bgfx::getRendererType);
+BgfxGetRendererType volatile g_bgfx_get_renderer_type = &bgfx::getRendererType;
 
 static_assert(BS_THREAD_POOL_VERSION_MAJOR == 4);
 
@@ -25,5 +31,5 @@ int main()
     Rml::Shutdown();
 
     return result.get() == 7 && sdl_version >= SDL_VERSION &&
-        rml_version_available ? 0 : 1;
+        rml_version_available && g_bgfx_get_renderer_type != nullptr ? 0 : 1;
 }
