@@ -33,7 +33,9 @@ function(telos_setup_freetype_dependency NAME SOURCE_DIR BINARY_DIR)
         if(NOT TARGET freetype)
             message(FATAL_ERROR "[Telos] FreeType source setup expected upstream target 'freetype'.")
         endif()
-        add_library(Freetype::Freetype ALIAS freetype)
+        add_library(Freetype::Freetype INTERFACE IMPORTED GLOBAL)
+        set_property(TARGET Freetype::Freetype PROPERTY
+            INTERFACE_LINK_LIBRARIES freetype)
     endif()
 endfunction()
 
@@ -148,6 +150,8 @@ telos_resolve_dependency(RmlUi
     SOURCE_GIT_TAG 6.3
     SOURCE_OPTIONS
         RMLUI_SAMPLES=OFF
+        RMLUI_FONT_ENGINE=freetype
+        RMLUI_TESTS=OFF
     TARGETS RmlUi::Core
 )
 
