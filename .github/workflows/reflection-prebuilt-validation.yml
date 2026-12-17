@@ -46,7 +46,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: reflection-prebuilt-validation-${{ github.event.pull_request.number || github.ref }}
+  group: reflection-prebuilt-validation-v2-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
