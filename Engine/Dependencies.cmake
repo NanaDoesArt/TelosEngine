@@ -4,8 +4,8 @@ include("${CMAKE_SOURCE_DIR}/Templates/Dependencies.cmake")
 # Engine modules are explicitly SHARED in ModuleTemplate.cmake; individual dependencies are linked
 # only by the module that owns their process-wide state (for example, mimalloc by Core).
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-# Disable upstream test projects only inside the Engine subdirectory. Do not
-# mutate the cache: BUILD_TESTING also controls the sibling Telos Tests project.
+# Disable upstream test targets within Engine's dependency scope without
+# forcing a cache value on the configuring project.
 set(BUILD_TESTING OFF)
 
 # Dependency adapters create any public target that an upstream source project does not provide.
@@ -120,7 +120,7 @@ telos_resolve_dependency(SDL3
 )
 
 # 7. Realtime math (nfrechette/rtm), header-only.
-# Never add RTM's root project: it builds its own tests/benchmarks and changes global
+# Never add RTM's root project: it creates unrelated auxiliary targets and changes global
 # CMake settings. This source subdirectory intentionally has no CMakeLists.txt.
 telos_resolve_dependency(rtm
     VERSION 2.4.0
