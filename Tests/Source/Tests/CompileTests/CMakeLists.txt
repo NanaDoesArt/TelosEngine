@@ -32,7 +32,7 @@ try_compile(
 )
 if(NOT _incomplete_handle_compiles)
     message(FATAL_ERROR
-        "[Telos Tests] TSharedPtr must support an incomplete, non-owning handle.\\n"
+        "[Telos Tests] TSharedPtr must support an incomplete, non-owning handle.\n"
         "${_incomplete_handle_output}")
 endif()
 
@@ -50,7 +50,7 @@ if(_robject_ownership_compiles)
 endif()
 if(NOT _robject_ownership_output MATCHES "RObject subclasses cannot use MakeShared")
     message(FATAL_ERROR
-        "[Telos Tests] RObject ownership probe failed for an unexpected reason.\\n"
+        "[Telos Tests] RObject ownership probe failed for an unexpected reason.\n"
         "${_robject_ownership_output}")
 endif()
 
