@@ -187,6 +187,7 @@ jobs:
           if (-not (Test-Path (Join-Path $prefix "include/freetype2/ft2build.h"))) { throw "FreeType ft2build.h was not staged" }
           if (-not (Test-Path (Join-Path $prefix "include/freetype2/freetype/config/ftconfig.h"))) { throw "FreeType generated ftconfig.h was not staged" }
           if (-not (Test-Path (Join-Path $prefix "include/freetype2/freetype/config/ftoption.h"))) { throw "FreeType generated ftoption.h was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "lib/cmake/Freetype/FreetypeConfig.cmake"))) { throw "FreeType CONFIG package entry point was not staged" }
           if (-not (Get-ChildItem $prefix -Recurse -Filter freetype.lib)) { throw "FreeType static library was not staged" }
 
       - name: Validate Engine RmlUi package staging
@@ -368,6 +369,7 @@ jobs:
           test -f "$prefix/include/freetype2/ft2build.h"
           test -f "$prefix/include/freetype2/freetype/config/ftconfig.h"
           test -f "$prefix/include/freetype2/freetype/config/ftoption.h"
+          test -f "$prefix/lib/cmake/Freetype/FreetypeConfig.cmake"
           find "$prefix" -type f -name 'libfreetype.a' -print -quit | grep -q .
 
       - name: Validate Engine RmlUi package staging
