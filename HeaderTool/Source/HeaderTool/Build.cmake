@@ -12,6 +12,11 @@ endforeach()
 get_property(TELOS_CLANG_RESOURCE_DIR GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
 target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
 if(MSVC)
+    # The pinned LLVM/Clang Windows archive is built with /MT. Keep this
+    # developer-only executable on the same CRT without changing runtime
+    # modules or other projects in the workspace.
+    set_property(TARGET ${PARENT_PROJECT_NAME} PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # Main.cpp pulls in the Clang/LibTooling headers and exceeds MSVC's default
     # object-section limit (C1128) without a larger object format.
     target_compile_options(${PARENT_PROJECT_NAME} PRIVATE /bigobj)
