@@ -101,7 +101,6 @@ function(telos_resolve_dependency NAME)
                     endif()
                     FetchContent_Declare("${NAME}" ${_fetch_args})
                 endif()
-                cmake_policy(POP)
             else()
                 set(_fetch_args
                     URL "${DEP_SOURCE_URL}"
@@ -114,7 +113,12 @@ function(telos_resolve_dependency NAME)
                 endif()
                 FetchContent_Declare("${NAME}" ${_fetch_args})
             endif()
+            # Keep CMP0097 active through population as well as declaration:
+            # FetchContent evaluates the Git submodule options when populating.
             FetchContent_MakeAvailable("${NAME}")
+            if(_has_git AND DEFINED DEP_SOURCE_GIT_SUBMODULES)
+                cmake_policy(POP)
+            endif()
     
             # telos_resolve_dependency() is a function, so FetchContent's
             # <name>_SOURCE_DIR and <name>_BINARY_DIR variables would otherwise
