@@ -72,10 +72,10 @@ function(telos_resolve_dependency NAME)
                 else()
                     set(_git_shallow "${DEP_SOURCE_GIT_SHALLOW}")
                 endif()
-                # Keep the Git declaration direct when submodule behavior is
-                # explicitly configured. CMake lists discard empty elements, but
-                # an empty GIT_SUBMODULES argument is meaningful: it disables all
-                # submodule checkout rather than selecting FetchContent's default.
+                # CMP0097 defines the meaning of an empty GIT_SUBMODULES value.
+                # NEW is required so an explicitly empty list disables checkout.
+                cmake_policy(PUSH)
+                cmake_policy(SET CMP0097 NEW)
                 if(DEFINED DEP_SOURCE_GIT_SUBMODULES)
                     if(DEP_SOURCE_SUBDIR)
                         FetchContent_Declare("${NAME}"
@@ -101,6 +101,7 @@ function(telos_resolve_dependency NAME)
                     endif()
                     FetchContent_Declare("${NAME}" ${_fetch_args})
                 endif()
+                cmake_policy(POP)
             else()
                 set(_fetch_args
                     URL "${DEP_SOURCE_URL}"
