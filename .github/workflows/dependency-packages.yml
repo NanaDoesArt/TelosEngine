@@ -1,0 +1,219 @@
+name: Engine Dependency Packages
+
+on:
+  push:
+    branches:
+      - cross-platform-support
+      - master
+    paths:
+      - "CMakeLists.txt"
+      - "Engine/Dependencies.cmake"
+      - "Engine/DependencyPackages.cmake"
+      - "Templates/Dependencies.cmake"
+      - "Templates/DependencyPackageProducer.cmake"
+      - "Templates/PackageDependency.cmake"
+      - "Templates/DependencyPackageManifest.schema.json"
+      - "Templates/EngineMacros.cmake"
+      - "Scripts/ProduceDependencyPackages.cmake"
+      - "Scripts/GenerateDependencyLock.py"
+      - ".github/workflows/dependency-packages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: telos-dependency-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and validate packages (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows AMD64 / MSVC
+            runner: windows-2022
+            platform: windows-amd64
+          - label: Linux x86_64 / GCC
+            runner: ubuntu-24.04
+            platform: linux-x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
+    steps:
+      - name: Check out source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Restore source timestamps
+        uses: chetan/git-restore-mtime-action@v2
+
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Linux engine build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libwayland-egl-backend-dev libdecor-0-dev libasound2-dev
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Restore dependency source cache
+        uses: actions/cache@v4
+        with:
+          path: build/dependency-packages/_deps
+          key: ${{ runner.os }}-telos-dependency-sources-${{ hashFiles('Engine/Dependencies.cmake') }}
+          restore-keys: |
+            ${{ runner.os }}-telos-dependency-sources-
+
+      - name: Configure dependency package producer
+        shell: bash
+        run: |
+          cmake -S . -B build/dependency-packages -G "Ninja Multi-Config" \
+            -DTELOS_DEPENDENCY_PROVIDER=SOURCE \
+            -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build dependency libraries (Release)
+        shell: bash
+        run: |
+          cmake --build build/dependency-packages --config Release \
+            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core bgfx \
+            --parallel 2
+
+      - name: Build dependency libraries (Debug)
+        shell: bash
+        run: |
+          cmake --build build/dependency-packages --config Debug \
+            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core bgfx \
+            --parallel 2
+
+      - name: Stage and archive dependency packages
+        shell: bash
+        run: |
+          cmake \
+            -DBUILD_DIR="$PWD/build/dependency-packages" \
+            -DSTAGING_DIR="$PWD/build/dependency-packages/staging" \
+            -DOUTPUT_DIR="$PWD/build/dependency-packages/packages" \
+            -DSOURCE_ROOT="$PWD" \
+            -P Scripts/ProduceDependencyPackages.cmake
+
+      - name: Create local package lock
+        shell: bash
+        run: |
+          python Scripts/GenerateDependencyLock.py \
+            --package-dir build/dependency-packages/packages \
+            --release-tag local \
+            --local
+
+      - name: Configure a clean binary-package consumer
+        shell: bash
+        run: |
+          cmake -S . -B build/dependency-package-consumer -G "Ninja Multi-Config" \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build Game against prebuilt dependencies (Release)
+        shell: bash
+        run: |
+          cmake --build build/dependency-package-consumer --target Game \
+            --config Release --parallel 2
+
+      - name: Build Game against prebuilt dependencies (Debug)
+        shell: bash
+        run: |
+          cmake --build build/dependency-package-consumer --target Game \
+            --config Debug --parallel 2
+
+      # Both platform jobs need the portable headers for their local consumer.
+      # Publish the Any/Any/Any archives once to avoid duplicate lock identities.
+      - name: Remove duplicate portable archives from Windows artifact
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          find build/dependency-packages/packages -type f \
+            -name '*-Any-Any-Any-Any.zip' -delete
+
+      - name: Upload binary dependency packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-packages-${{ matrix.platform }}
+          path: build/dependency-packages/packages/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Show compiler cache statistics
+        if: always()
+        run: sccache --show-stats
+
+  publish:
+    name: Publish packages and update lock file
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ github.token }}
+
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dependency-packages-*
+          path: packages
+          merge-multiple: true
+
+      - name: Generate immutable package lock
+        shell: bash
+        env:
+          RELEASE_TAG: telos-dependencies-${{ github.sha }}
+        run: |
+          python Scripts/GenerateDependencyLock.py \
+            --package-dir packages \
+            --repository "$GITHUB_REPOSITORY" \
+            --release-tag "$RELEASE_TAG" \
+            --output Dependencies.lock.json
+
+      - name: Publish versioned binary packages
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: telos-dependencies-${{ github.sha }}
+          target_commitish: ${{ github.sha }}
+          name: Telos dependency packages (${{ github.sha }})
+          prerelease: true
+          make_latest: false
+          files: packages/*.zip
+
+      - name: Commit dependency package lock
+        shell: bash
+        env:
+          TARGET_REF: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Dependencies.lock.json
+          if git diff --cached --quiet; then
+            echo "Dependency package lock is already current."
+          else
+            git commit -m "Update prebuilt dependency package lock"
+            git push origin "HEAD:$TARGET_REF"
+          fi

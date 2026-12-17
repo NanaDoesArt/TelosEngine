@@ -1,51 +1,46 @@
-# Build dependencies
+# Dependency delivery
 
-Telos uses one dependency acquisition path for engine and build-tool dependencies:
-pinned source inputs resolved through telos_resolve_dependency().
+Telos has one dependency declaration and one generic resolver. The resolver chooses
+the delivery format; it does not create separate dependency graphs or declarations.
 
-Each dependency declares one of:
+Normal engine/project builds use verified prebuilt binary packages. Engine-developer
+builds use the same pinned source declarations through CMake FetchContent:
 
-- A Git repository and pinned tag or commit.
-- A source archive URL and its SHA-256 digest.
-- A SOURCE_SETUP callback for a host SDK or another dependency that must be
-  discovered or bootstrapped by its owning project.
+- With TELOS_ENGINE_DEVELOPER disabled (the normal preset), the resolver reads
+  Dependencies.lock.json and downloads a compatible package archive.
+- With TELOS_ENGINE_DEVELOPER enabled, the resolver fetches the pinned upstream
+  source and configures it using the dependency's declared build options.
+- TELOS_DEPENDENCY_PROVIDER can explicitly select SOURCE or PACKAGE for CI and
+  controlled build environments. It does not change the dependency declarations.
 
-Source dependencies are populated through CMake FetchContent. Archive
-downloads are hash-verified, Git inputs are pinned by their declared revision,
-and dependency-specific CMake options are applied by the declaration. The
-resolver then verifies that every declared public target exists. A
-SOURCE_SETUP callback may add a small adapter target when an upstream
-source project does not provide the target expected by Telos.
+Every dependency is declared once in Engine/Dependencies.cmake. The declaration
+contains its version, source identity, source adapter (when required), and public
+CMake targets. A package lock entry supplies the published archive URL and SHA-256
+for a particular platform, architecture, compiler ABI, and configuration.
 
-There is no source-versus-package provider switch. Ordinary project builds and
-engine-developer builds use the same dependency declarations and the same
-acquisition path. TELOS_ENGINE_DEVELOPER controls whether developer-only
-build-tool projects such as HeaderTool are built from source; it does not
-change how runtime dependencies are acquired.
+Package archives contain a relocatable TelosDependency.cmake entry point and a
+TelosDependency.json compatibility manifest. The resolver verifies the archive
+digest, package identity, toolchain compatibility, configuration, and required
+public targets before exposing them to the project. Package downloads are cached
+under the build tree in _telos/dependencies.
 
-Dependencies are cached by CMake under the build tree's FetchContent directory
-(_deps). Removing the build tree removes the local dependency cache; a new
-checkout repopulates it from the pinned inputs during configuration.
+Packages are published by .github/workflows/dependency-packages.yml. It builds the
+dependencies from their pinned sources for Release and Debug, stages each package,
+archives it, and tests a clean default PACKAGE-provider Game build on each supported
+runner. The workflow publishes immutable release assets and commits the generated
+Dependencies.lock.json to the branch. The lock file is generated data; do not edit
+package URLs or hashes in dependency declarations.
 
-## Declaration example
+RTM and thread_pool are header-only and are published as portable packages. Other
+packages record the exact platform, architecture, and compiler ABI used to build
+their libraries. A normal build fails with a toolchain-specific compatibility
+message when the lock has no matching package; it never silently compiles a
+dependency from source.
 
-    telos_resolve_dependency(example
-        VERSION 1.2.3
-        SOURCE_GIT_REPOSITORY https://github.com/example/example.git
-        SOURCE_GIT_TAG v1.2.3
-        SOURCE_OPTIONS
-            EXAMPLE_BUILD_TESTS=OFF
-        TARGETS Example::Example
-    )
+EABase is a source dependency in developer builds and is bundled with EASTL in the
+binary distribution. This preserves the upstream build dependency without forcing
+consumers to download or resolve a second archive.
 
-For a source archive, use SOURCE_URL with SOURCE_URL_SHA256. For a
-header-only upstream project that has no consumer CMake project, use
-SOURCE_SUBDIR to select a non-building subdirectory and provide a
-SOURCE_SETUP callback that creates its interface target. Host SDK setup
-callbacks receive the dependency name and the source/build directories; those
-directories are empty when no source is fetched.
-
-Engine dependencies are declared in Engine/Dependencies.cmake. HeaderTool's
-host-only LLVM development dependency is declared in
-HeaderTool/Dependencies.cmake, and is only resolved when the developer-only
-HeaderTool project is built.
+To explicitly build dependencies from source, configure with
+`-DTELOS_ENGINE_DEVELOPER=ON` or `-DTELOS_DEPENDENCY_PROVIDER=SOURCE`. Ordinary
+projects should leave both settings unset.
