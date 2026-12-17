@@ -45,10 +45,14 @@ runner. The workflow publishes immutable release assets and commits the generate
 package URLs or hashes in dependency declarations.
 
 RTM and thread_pool are header-only and are published as portable packages. Other
-packages record the exact platform, architecture, and compiler ABI used to build
-their libraries. A normal build fails with a toolchain-specific compatibility
-message when the lock has no matching package; it never silently compiles a
-dependency from source.
+packages record their platform, architecture, and compiler ABI. MSVC compatibility
+uses the compiler major/minor family (for example, 19.44) rather than the servicing
+build number, so compatible servicing updates do not require duplicate archives.
+Other compiler families remain exact-match until their compatibility rules are
+defined. The dependency packages are built without MSVC whole-program optimization
+(/GL or /LTCG), which has stricter compiler-version matching requirements. A normal
+build fails with a toolchain-specific compatibility message when the lock has no
+matching package; it never silently compiles a dependency from source.
 
 EABase is a source dependency in developer builds and is bundled with EASTL in the
 binary distribution. This preserves the upstream build dependency without forcing

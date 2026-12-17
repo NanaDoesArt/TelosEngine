@@ -7,6 +7,32 @@ set(TELOS_DEPENDENCY_PROVIDER "" CACHE STRING
     "Dependency provider: SOURCE or PACKAGE (defaults from engine developer mode)")
 set_property(CACHE TELOS_DEPENDENCY_PROVIDER PROPERTY STRINGS "" SOURCE PACKAGE)
 
+# MSVC reports a four-part compiler version, but the first two components identify
+# the MSVC toolset ABI family (_MSC_VER). Servicing build/revision increments within
+# that family do not change the package ABI for our non-LTCG dependency archives.
+# Keep other compiler families exact until their compatibility rules are defined.
+function(_telos_dependency_compiler_abis_compatible PACKAGE_ABI REQUESTED_ABI OUT_COMPATIBLE)
+    set(_compatible FALSE)
+    if("${PACKAGE_ABI}" STREQUAL "Any" OR
+       "${PACKAGE_ABI}" STREQUAL "${REQUESTED_ABI}")
+        set(_compatible TRUE)
+    else()
+        set(_package_family "")
+        set(_requested_family "")
+        if("${PACKAGE_ABI}" MATCHES "^MSVC-([0-9]+)\\.([0-9]+)\\.[0-9]+\\.[0-9]+$")
+            set(_package_family "MSVC-${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+        endif()
+        if("${REQUESTED_ABI}" MATCHES "^MSVC-([0-9]+)\\.([0-9]+)\\.[0-9]+\\.[0-9]+$")
+            set(_requested_family "MSVC-${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+        endif()
+        if(NOT _package_family STREQUAL "" AND
+           _package_family STREQUAL _requested_family)
+            set(_compatible TRUE)
+        endif()
+    endif()
+    set(${OUT_COMPATIBLE} "${_compatible}" PARENT_SCOPE)
+endfunction()
+
 function(_telos_find_locked_dependency_package NAME VERSION OUT_URL OUT_SHA256)
     set(_lock_file "${CMAKE_SOURCE_DIR}/Dependencies.lock.json")
     if(NOT EXISTS "${_lock_file}")
@@ -59,8 +85,9 @@ function(_telos_find_locked_dependency_package NAME VERSION OUT_URL OUT_SHA256)
                NOT _entry_architecture STREQUAL "${_requested_architecture}")
                 continue()
             endif()
-            if(NOT _entry_compiler_abi STREQUAL "Any" AND
-               NOT _entry_compiler_abi STREQUAL "${_requested_compiler_abi}")
+            _telos_dependency_compiler_abis_compatible(
+                "${_entry_compiler_abi}" "${_requested_compiler_abi}" _compiler_abi_compatible)
+            if(NOT _compiler_abi_compatible)
                 continue()
             endif()
 
@@ -193,11 +220,12 @@ function(_telos_resolve_prebuilt_dependency NAME VERSION TARGETS)
     endif()
 
     set(_expected_compiler_abi "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}")
-    if(NOT _manifest_compiler_abi STREQUAL "Any" AND
-       NOT _manifest_compiler_abi STREQUAL "${_expected_compiler_abi}")
+    _telos_dependency_compiler_abis_compatible(
+        "${_manifest_compiler_abi}" "${_expected_compiler_abi}" _manifest_compiler_abi_compatible)
+    if(NOT _manifest_compiler_abi_compatible)
         message(FATAL_ERROR
             "[Telos] Package '${NAME}' was built for compiler ABI '${_manifest_compiler_abi}', "
-            "but this build uses '${_expected_compiler_abi}'.")
+            "but this build uses incompatible compiler ABI '${_expected_compiler_abi}'.")
     endif()
 
     if(CMAKE_CONFIGURATION_TYPES)
