@@ -104,6 +104,8 @@ Tool-specific packaging steps place any additional runtime files beside it. Vali
 building manually. The pull-request CI workflow updates the distributions
 automatically for source-built changes.
 
-The executable's Clang builtin headers are copied into
-`clang-resource/include` beside the binary. Windows runtime DLLs are copied
-beside the executable as well.
+Prebuilt HeaderTool distributions do not include Clang's resource headers.
+Reflection parsing uses the host C++ toolchain's standard include paths supplied
+by CMake. Developer source builds use the matching Clang resource directory
+from the installed LLVM/Clang toolchain. Windows runtime DLLs are copied beside
+the executable as well.
