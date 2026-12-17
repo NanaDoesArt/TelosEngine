@@ -68,8 +68,18 @@ function(_telos_collect_compile_probe_includes TargetName OutIncludes)
     get_target_property(_TargetDependencies "${TargetName}" INTERFACE_LINK_LIBRARIES)
     if(_TargetDependencies AND NOT _TargetDependencies STREQUAL "_TargetDependencies-NOTFOUND")
         foreach(_Dependency IN LISTS _TargetDependencies)
-            if(TARGET "${_Dependency}")
-                _telos_collect_compile_probe_includes("${_Dependency}" _DependencyIncludes ${_VisitedTargets})
+            # CMake may wrap transitive interface dependencies in LINK_ONLY
+            # when a public API target is consumed through a static link
+            # interface. Unwrap that target reference before testing/traversing
+            # it; otherwise package-provided include directories are silently
+            # omitted from the standalone compile probe.
+            if(_Dependency MATCHES "^\\$<LINK_ONLY:([^<>]+)>$")
+                set(_DependencyTarget "${CMAKE_MATCH_1}")
+            else()
+                string(GENEX_STRIP "${_Dependency}" _DependencyTarget)
+            endif()
+            if(TARGET "${_DependencyTarget}")
+                _telos_collect_compile_probe_includes("${_DependencyTarget}" _DependencyIncludes ${_VisitedTargets})
                 list(APPEND _CollectedIncludes ${_DependencyIncludes})
             endif()
         endforeach()
