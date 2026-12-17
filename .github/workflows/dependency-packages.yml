@@ -14,7 +14,6 @@ on:
       - "Templates/PackageDependency.cmake"
       - "Templates/DependencyPackageManifest.schema.json"
       - "Templates/EngineMacros.cmake"
-      - "Tests/Source/Tests/Build.cmake"
       - "Scripts/ProduceDependencyPackages.cmake"
       - "Scripts/GenerateDependencyLock.py"
       - "Scripts/TestDependencyCompilerCompatibility.cmake"

@@ -19,6 +19,7 @@ on:
     paths:
       - "Engine/**"
       - "Game/**"
+      - "Tests/**"
       - "Templates/**"
       - "BuildTools/**"
       - "CMakeLists.txt"
@@ -36,6 +37,7 @@ on:
     paths:
       - "Engine/**"
       - "Game/**"
+      - "Tests/**"
       - "Templates/**"
       - "BuildTools/**"
       - "CMakeLists.txt"
@@ -100,6 +102,7 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=ON
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -122,6 +125,13 @@ jobs:
       - name: Build Game integration target
         if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+      - name: Build Tests integration target
+        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
+        run: cmake --build build/prebuilt-validation --target Tests --parallel 2
+
+      - name: Run Tests and compile-contract suite
+        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
+        run: ctest --test-dir build/prebuilt-validation -C Release -R "^(Tests|Tests\\.CompileContracts)$" --output-on-failure
 
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
@@ -212,6 +222,7 @@ jobs:
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=ON
           -DTELOS_DEPENDENCY_PROVIDER=SOURCE
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -223,6 +234,13 @@ jobs:
       - name: Build Game integration target
         if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+      - name: Build Tests integration target
+        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
+        run: cmake --build build/prebuilt-validation --target Tests --parallel 2
+
+      - name: Run Tests and compile-contract suite
+        if: github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
+        run: ctest --test-dir build/prebuilt-validation -C Release -R "^(Tests|Tests\\.CompileContracts)$" --output-on-failure
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
