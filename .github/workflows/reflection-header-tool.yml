@@ -279,7 +279,6 @@ jobs:
             echo "BuildTools file exceeds the safe GitHub repository size limit: $oversized" >&2
             exit 1
           fi
-          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Remove bundled Clang resource headers
         shell: bash

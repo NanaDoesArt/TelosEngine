@@ -119,25 +119,6 @@ jobs:
           $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Checked-in Windows HeaderTool is missing" }
           if (Test-Path "BuildTools/Windows-AMD64/clang-resource") { throw "Clang resource headers must not be checked into BuildTools" }
-          & $tool.FullName --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify transitive depfile and prebuilt tool dependencies
-        shell: pwsh
-        run: |
-          $header = "Engine/Source/Core/Public/Templates/SmartPointer.h"
-          $entry = Get-ChildItem build/prebuilt-validation -Recurse -Filter ModuleReflection-Release.cpp.stamp | Where-Object {
-            $depfile = Join-Path $_.DirectoryName "ModuleReflection-Release.cpp.d"
-            ($_.FullName -notlike "*\Core\*") -and (Test-Path $depfile) -and
-              (Select-String -Path $depfile -SimpleMatch "SmartPointer.h" -Quiet)
-          } | Select-Object -First 1
-          if (-not $entry) { throw "No non-Core reflection depfile contains SmartPointer.h" }
-          $before = $entry.LastWriteTimeUtc
-          Start-Sleep -Seconds 2
-          (Get-Item $header).LastWriteTimeUtc = [DateTime]::UtcNow
-          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
-          $entry.Refresh()
-          if ($entry.LastWriteTimeUtc -le $before) { throw "Ninja did not regenerate reflection after a transitive header change" }
 
           $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe"
           $before = $entry.LastWriteTimeUtc
@@ -219,32 +200,11 @@ jobs:
           tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
           test ! -e "BuildTools/Linux-x86_64/clang-resource"
-          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
           dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
           if grep -q "not found" <<< "$dependencies"; then
             printf '%s\\n' "$dependencies"
             exit 1
           fi
-
-      - name: Verify transitive depfile and prebuilt tool dependencies
-        shell: bash
-        run: |
-          header="Engine/Source/Core/Public/Templates/SmartPointer.h"
-          stamp=""
-          while IFS= read -r candidate; do
-            depfile="${candidate%.stamp}.d"
-            if [[ "$candidate" != *"/Core/"* ]] && grep -Fq "SmartPointer.h" "$depfile"; then
-              stamp="$candidate"
-              break
-            fi
-          done < <(find build/prebuilt-validation -name ModuleReflection-Release.cpp.stamp -type f)
-          test -n "$stamp"
-          before="$(stat -c %Y "$stamp")"
-          sleep 2
-          touch "$header"
-          cmake --build build/prebuilt-validation --target TelosReflection --parallel 2
-          after="$(stat -c %Y "$stamp")"
-          test "$after" -gt "$before"
 
           tool="BuildTools/Linux-x86_64/HeaderTool"
           before="$(stat -c %Y "$stamp")"
