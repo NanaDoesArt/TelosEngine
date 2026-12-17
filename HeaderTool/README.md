@@ -22,7 +22,6 @@ and looks for the project-named executable in `BuildTools/`:
 
 ```
 BuildTools/<system>-<processor>/HeaderTool[.exe]
-BuildTools/<system>-<processor>/clang-resource/include/...
 ```
 
 The `DEVELOPER_ONLY ON` project property prevents the HeaderTool source
@@ -94,6 +93,9 @@ generated registration translation unit.
 
 Developer source builds receive the matching Clang resource directory from
 their installed LLVM/Clang toolchain through CMake. Prebuilt distributions do
-not copy Clang's resource headers into the repository. The workspace supplies
-the active host C++ compiler's implicit include directories to HeaderTool,
-which uses those for standard and intrinsic headers.
+not include Clang's resource headers. For AST discovery, HeaderTool defines
+`RTM_NO_INTRINSICS` only in its temporary Clang translation units, avoiding
+RTM's architecture-specific SIMD intrinsic headers. This does not change the
+engine's normal compilation settings: runtime and module builds retain their
+target's regular RTM SIMD configuration. CMake still supplies the host C++
+standard-library include paths used by the parser.
