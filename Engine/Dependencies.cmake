@@ -56,6 +56,7 @@ telos_resolve_dependency(EABase
     VERSION 123363eb82e132c0181ac53e43226d8ee76dea12
     SOURCE_GIT_REPOSITORY https://github.com/electronicarts/EABase.git
     SOURCE_GIT_TAG 123363eb82e132c0181ac53e43226d8ee76dea12
+    SOURCE_GIT_SHALLOW OFF
     TARGETS EABase
 )
 
