@@ -92,16 +92,20 @@ jobs:
       - name: Build dependency libraries (Release)
         shell: bash
         run: |
+          parallel=2
+          if [[ "$RUNNER_OS" == "Windows" ]]; then parallel=1; fi
           cmake --build build/dependency-packages --config Release \
             --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core bgfx \
-            --parallel 2
+            --parallel "$parallel"
 
       - name: Build dependency libraries (Debug)
         shell: bash
         run: |
+          parallel=2
+          if [[ "$RUNNER_OS" == "Windows" ]]; then parallel=1; fi
           cmake --build build/dependency-packages --config Debug \
             --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core bgfx \
-            --parallel 2
+            --parallel "$parallel"
 
       - name: Stage and archive dependency packages
         shell: bash
