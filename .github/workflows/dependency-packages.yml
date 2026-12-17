@@ -238,6 +238,14 @@ jobs:
         env:
           TARGET_REF: ${{ github.ref_name }}
         run: |
+          # The source checkout is pinned to github.sha for reproducible package builds.
+          # Refresh the branch before committing the generated lock so unrelated workflows
+          # that update the branch during a long dependency build cannot cause a non-fast-forward push.
+          LOCK_FILE="$RUNNER_TEMP/Dependencies.lock.json"
+          cp Dependencies.lock.json "$LOCK_FILE"
+          git fetch --no-tags origin "+refs/heads/$TARGET_REF:refs/remotes/origin/$TARGET_REF"
+          git checkout -B "$TARGET_REF" "refs/remotes/origin/$TARGET_REF"
+          cp "$LOCK_FILE" Dependencies.lock.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Dependencies.lock.json
@@ -245,5 +253,5 @@ jobs:
             echo "Dependency package lock is already current."
           else
             git commit -m "Update prebuilt dependency package lock"
-            git push origin "HEAD:$TARGET_REF"
+            git push origin "HEAD:refs/heads/$TARGET_REF"
           fi
