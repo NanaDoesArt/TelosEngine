@@ -107,6 +107,14 @@ if(UNIX AND NOT APPLE)
     )
 elseif(TARGET clang-cpp)
     target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE clang-cpp)
+elseif(TARGET LLVMSupport)
+    # Prefer LLVM's imported component target. The component-name helper emits
+    # a bare library name (LLVMsupport.lib) that is not guaranteed to match the
+    # import library naming in the official Windows development archive.
+    target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE
+        clangTooling clangFrontend clangAST clangBasic clangLex
+        LLVMSupport
+    )
 elseif(COMMAND llvm_map_components_to_libnames)
     llvm_map_components_to_libnames(TELOS_LLVM_LIBRARIES support)
     target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE
