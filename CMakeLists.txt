@@ -25,9 +25,8 @@ if(MSVC)
     add_compile_options(/Zc:preprocessor)
 endif()
 
-# Leave headroom below the traditional 260-character Windows path limit
-# while accommodating the long but valid source paths in this workspace.
-set(CMAKE_OBJECT_PATH_MAX 250)
+# Keep generated object paths comfortably below the traditional Windows path limit.
+set(CMAKE_OBJECT_PATH_MAX 240)
 
 # Every runtime engine module is a shared library. Some third-party dependencies are static libraries,
 # so position-independent code is enabled for module code and any static dependency objects.

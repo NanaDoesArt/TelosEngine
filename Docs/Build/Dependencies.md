@@ -34,8 +34,16 @@ for a particular platform, architecture, compiler ABI, and configuration.
 Package archives contain a relocatable `TelosDependency.cmake` entry point and a
 `TelosDependency.json` compatibility manifest. The resolver verifies the archive
 digest, package identity, toolchain compatibility, configuration, and required
-public targets before exposing them to the project. Package downloads are cached
-under the build tree in `_t/<24-character SHA-256 prefix>`. The complete archive hash is still verified and recorded in the cache entry.
+public targets before exposing them to the project. On Windows, package downloads are cached per user under
+`%LOCALAPPDATA%/TelosEngine/Dependencies/<24-character SHA-256 prefix>`, outside
+the checkout and build tree. This keeps package include paths short regardless of
+where the repository is cloned and lets separate configurations share immutable
+packages. Other platforms keep the cache under the build tree in
+`_t/<24-character SHA-256 prefix>`. The complete archive hash is still verified
+and recorded in every cache entry. Windows configurations inspect every archive
+member before extraction and reject any resulting path longer than 240 characters,
+leaving headroom below the legacy path limit. Cache access is locked per package
+so concurrent CMake configurations cannot race while downloading or extracting.
 
 Packages are published by `.github/workflows/dependency-packages.yml`. It builds the
 dependencies from their pinned sources for Release and Debug, stages each package,
