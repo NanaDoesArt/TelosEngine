@@ -4,7 +4,9 @@ include("${CMAKE_SOURCE_DIR}/Templates/Dependencies.cmake")
 # Engine modules are explicitly SHARED in ModuleTemplate.cmake; individual dependencies are linked
 # only by the module that owns their process-wide state (for example, mimalloc by Core).
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+# Disable upstream test projects only inside the Engine subdirectory. Do not
+# mutate the cache: BUILD_TESTING also controls the sibling Telos Tests project.
+set(BUILD_TESTING OFF)
 
 # Dependency adapters create any public target that an upstream source project does not provide.
 # They are declaration-side integration; acquisition and target validation stay generic.
