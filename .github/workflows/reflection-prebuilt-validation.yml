@@ -143,6 +143,18 @@ jobs:
           if (-not (Test-Path (Join-Path $prefix "include/mimalloc.h"))) { throw "mimalloc public header was not staged" }
           if (-not (Get-ChildItem $prefix -Recurse -Filter mimalloc-static.lib)) { throw "mimalloc static library was not staged" }
 
+      - name: Validate Engine EASTL package staging
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target EASTL --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-eastl-package"
+          cmake --install build/prebuilt-validation --component EASTLPackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/EASTL/vector.h"))) { throw "EASTL public header was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/EABase/eabase.h"))) { throw "EABase public header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter EASTL.lib)) { throw "EASTL static library was not staged" }
+
       - name: Verify checked-in HeaderTool and resource headers
         shell: pwsh
         run: |
@@ -252,6 +264,18 @@ jobs:
       - name: Build Game integration target
         if: github.ref == 'refs/heads/Render-RHI' || github.event.pull_request.head.ref == 'Render-RHI' || github.ref == 'refs/heads/cross-platform-support' || github.event.pull_request.head.ref == 'cross-platform-support'
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+
+      - name: Validate Engine EASTL package staging
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target EASTL --parallel 2
+          prefix="$RUNNER_TEMP/telos-eastl-package"
+          cmake --install build/prebuilt-validation --component EASTLPackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/EASTL/vector.h"
+          test -f "$prefix/include/EABase/eabase.h"
+          find "$prefix" -type f -name 'libEASTL.a' -print -quit | grep -q .
 
       - name: Test AST discovery
         run: ctest --test-dir build/prebuilt-validation -R "^ReflectionHeaderTool" --output-on-failure
