@@ -19,9 +19,12 @@ function(telos_setup_rtm_dependency NAME SOURCE_DIR BINARY_DIR)
 endfunction()
 
 function(telos_setup_thread_pool_dependency NAME SOURCE_DIR BINARY_DIR)
+    find_package(Threads REQUIRED)
     if(NOT TARGET BS_thread_pool)
         add_library(BS_thread_pool INTERFACE)
         target_include_directories(BS_thread_pool INTERFACE "${SOURCE_DIR}/include")
+        target_compile_features(BS_thread_pool INTERFACE cxx_std_17)
+        target_link_libraries(BS_thread_pool INTERFACE Threads::Threads)
     endif()
 endfunction()
 
@@ -184,6 +187,7 @@ endif()
 # public link targets; source-only auxiliary targets are grouped when present.
 foreach(_telos_third_party_target
         SDL3-static
+        RTM BS_thread_pool
         freetype
         rmlui_core rmlui_debugger
         bgfx bx bimg bimg_decode bimg_encode tint l-smash example-common geometryv texturev
