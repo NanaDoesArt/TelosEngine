@@ -126,7 +126,7 @@ jobs:
         run: |
           $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
           if (-not $tool) { throw "Checked-in Windows HeaderTool is missing" }
-          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Checked-in Clang resource headers are missing" }
+          if (Test-Path "BuildTools/Windows-AMD64/clang-resource") { throw "Clang resource headers must not be checked into BuildTools" }
           & $tool.FullName --help | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -230,7 +230,7 @@ jobs:
         run: |
           tool="BuildTools/Linux-x86_64/HeaderTool"
           test -x "$tool"
-          test -d "BuildTools/Linux-x86_64/clang-resource/include"
+          test ! -e "BuildTools/Linux-x86_64/clang-resource"
           env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
           dependencies="$(env -u LD_LIBRARY_PATH ldd "$tool")"
           if grep -q "not found" <<< "$dependencies"; then
