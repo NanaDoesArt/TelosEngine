@@ -60,13 +60,22 @@ endif()
 set_property(TARGET SDL3_Headers PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<BUILD_INTERFACE:${SDL3_BINARY_DIR}/include-revision>;$<BUILD_INTERFACE:${SDL3_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include>")
 
+# Keep the package public surface limited to SDL3 headers, excluding test
+# headers and build-config templates from the upstream source include tree.
+set(_sdl3_package_include_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/dependency-package-staging/SDL3/include")
+file(MAKE_DIRECTORY "${_sdl3_package_include_dir}/SDL3")
+file(COPY "${SDL3_SOURCE_DIR}/include/SDL3/"
+    DESTINATION "${_sdl3_package_include_dir}/SDL3"
+    PATTERN "SDL_test*.h" EXCLUDE)
+file(COPY "${SDL3_BINARY_DIR}/include-revision/SDL3/SDL_revision.h"
+    DESTINATION "${_sdl3_package_include_dir}/SDL3")
+
 telos_install_dependency_package(SDL3
     VERSION 3.4.20
     NAMESPACE SDL3::
     TARGETS SDL3-static SDL3_Headers
-    INCLUDE_DIRECTORIES
-        "${SDL3_SOURCE_DIR}/include"
-        "${SDL3_BINARY_DIR}/include-revision"
+    INCLUDE_DIRECTORIES "${_sdl3_package_include_dir}"
     ALIASES SDL3::SDL3=SDL3-static
     COMPONENT SDL3Package
 )
@@ -82,12 +91,26 @@ endif()
 set_property(TARGET freetype PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     "$<BUILD_INTERFACE:${freetype_BINARY_DIR}/include>;$<BUILD_INTERFACE:${freetype_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include/freetype2>")
 
+# Mirror FreeType's public header installation layout without its private
+# internal headers. Use the configured ftconfig.h and ftoption.h generated
+# for this exact source build rather than the source-tree defaults.
+set(_freetype_package_include_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/dependency-package-staging/freetype/include")
+file(MAKE_DIRECTORY "${_freetype_package_include_dir}")
+file(COPY "${freetype_SOURCE_DIR}/include/"
+    DESTINATION "${_freetype_package_include_dir}"
+    PATTERN "internal" EXCLUDE
+    PATTERN "ftconfig.h" EXCLUDE
+    PATTERN "ftoption.h" EXCLUDE)
+file(COPY
+    "${freetype_BINARY_DIR}/include/freetype/config/ftconfig.h"
+    "${freetype_BINARY_DIR}/include/freetype/config/ftoption.h"
+    DESTINATION "${_freetype_package_include_dir}/freetype/config")
+
 telos_install_dependency_package(freetype
     VERSION 2.14.3
     TARGETS freetype
-    INCLUDE_DIRECTORIES
-        "${freetype_SOURCE_DIR}/include"
-        "${freetype_BINARY_DIR}/include"
+    INCLUDE_DIRECTORIES "${_freetype_package_include_dir}"
     INCLUDE_DESTINATION include/freetype2
     ALIASES Freetype::Freetype=freetype
     COMPONENT FreeTypePackage
