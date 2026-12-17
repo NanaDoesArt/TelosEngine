@@ -252,7 +252,20 @@ function(telos_resolve_dependency NAME)
             endif()
         endforeach()
 
+        # Make previously resolved package prefixes visible to CONFIG-mode
+        # find_package calls emitted by dependent package configurations.
+        get_property(_resolved_package_prefixes GLOBAL PROPERTY
+            TELOS_RESOLVED_PACKAGE_PREFIXES)
+        if(_resolved_package_prefixes)
+            list(PREPEND CMAKE_PREFIX_PATH ${_resolved_package_prefixes})
+        endif()
+
         include("${_extract_dir}/TelosDependency.cmake")
+
+        list(APPEND _resolved_package_prefixes "${_extract_dir}")
+        list(REMOVE_DUPLICATES _resolved_package_prefixes)
+        set_property(GLOBAL PROPERTY TELOS_RESOLVED_PACKAGE_PREFIXES
+            "${_resolved_package_prefixes}")
     endif()
 
     foreach(_target IN LISTS DEP_TARGETS)
