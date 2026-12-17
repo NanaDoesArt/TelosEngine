@@ -52,7 +52,7 @@ Enable them explicitly with `-DTELOS_BUILD_DEPENDENCY_PACKAGES=ON`; this adds
 the package's install component without changing normal source builds or
 ordinary dependency consumption.
 
-The current recipes package the pinned mimalloc 2.1.7 static target, EASTL 3.21.23 together with its pinned EABase dependency, and spdlog 1.15.0 with its public `Threads` prerequisite. Each recipe stages into its own install component; none adds install work to normal builds.
+The current recipes package the pinned mimalloc 2.1.7 static target, EASTL 3.21.23 together with its pinned EABase dependency, and spdlog 1.15.0 with its public `Threads` prerequisite. The header-only RTM 2.4.0 adapter is exported as `RTM::RTM`, and thread_pool 4.1.0 is exported as `BS_thread_pool` with `Threads::Threads` as a public prerequisite. Each recipe stages into its own install component; none adds install work to normal builds.
 
 ```sh
 cmake -S . -B build -DTELOS_DEPENDENCY_PROVIDER=SOURCE -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
@@ -85,6 +85,19 @@ successfully by a clean PACKAGE-provider configure and build on that platform.
 CI configures this recipe independently of the default build, builds
 `mimalloc-static`, and verifies that the public header and static library
 are staged on both Windows and Linux.
+
+The RTM and thread-pool recipes are header-only packages. Their install components
+are `RTMPackage` and `ThreadPoolPackage`. RTM stages the complete
+`includes/rtm` tree and preserves the SYSTEM include property on its imported
+target. The thread-pool package stages `BS_thread_pool.hpp`, exports its
+C++17 requirement, and declares `Threads` as a package prerequisite.
+
+CI installs both components into clean prefixes, configures a separate consumer
+project using only the installed package entry points, and compiles a translation
+unit that includes both public headers. This checks relocatable target exports,
+the RTM alias, and the thread package prerequisite rather than only checking
+that files were copied.
+
 
 ## Exporting source-built targets
 
