@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 3.21)
 # projects regardless of whether the workspace is configured via presets.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 
+# Enable target-scoped MSVC runtime selection. HeaderTool consumes the official
+# LLVM Windows archives, which are built against the static MSVC runtime.
+cmake_policy(SET CMP0091 NEW)
+
 project(TelosEngine LANGUAGES CXX)
 
 
