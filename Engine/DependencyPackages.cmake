@@ -18,3 +18,34 @@ telos_install_dependency_package(mimalloc
     INCLUDE_DIRECTORIES "${mimalloc_SOURCE_DIR}/include"
     COMPONENT MimallocPackage
 )
+
+# EASTL's exported target links EABase. Package both targets and their headers
+# together so the resulting archive has no hidden FetchContent dependency.
+if(NOT TARGET EASTL OR NOT TARGET EABase)
+    message(FATAL_ERROR "[Telos Package] EASTL package recipe requires EASTL and EABase targets.")
+endif()
+if(NOT EASTL_SOURCE_DIR OR NOT EABase_SOURCE_DIR)
+    message(FATAL_ERROR "[Telos Package] Could not locate the pinned EASTL/EABase source directories.")
+endif()
+
+# Upstream exposes build-tree include paths directly. Normalize those target
+# interfaces for the relocatable install export without changing build usage.
+set_property(TARGET EASTL PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${EASTL_SOURCE_DIR}/include>;$<INSTALL_INTERFACE:include>")
+set_property(TARGET EABase PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${EABase_SOURCE_DIR}/include/Common>;$<INSTALL_INTERFACE:include>")
+
+telos_install_dependency_package(EASTL
+    VERSION 3.21.23
+    TARGETS EASTL EABase
+    INCLUDE_DIRECTORIES
+        "${EASTL_SOURCE_DIR}/include"
+        "${EABase_SOURCE_DIR}/include/Common"
+    COMPONENT EASTLPackage
+)
+
+if(MSVC)
+    install(FILES "${EASTL_SOURCE_DIR}/doc/EASTL.natvis"
+        DESTINATION doc
+        COMPONENT EASTLPackage)
+endif()
