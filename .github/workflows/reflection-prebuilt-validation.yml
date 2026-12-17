@@ -166,6 +166,42 @@ jobs:
           if (-not (Test-Path (Join-Path $prefix "include/spdlog/spdlog.h"))) { throw "spdlog public header was not staged" }
           if (-not (Get-ChildItem $prefix -Recurse -Filter spdlog.lib)) { throw "spdlog static library was not staged" }
 
+      - name: Validate Engine SDL3 package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target SDL3-static --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-sdl3-package"
+          cmake --install build/prebuilt-validation --component SDL3Package --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/SDL3/SDL.h"))) { throw "SDL3 public headers were not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/SDL3/SDL_revision.h"))) { throw "SDL3 generated revision header was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter SDL3-static.lib)) { throw "SDL3 static library was not staged" }
+
+      - name: Validate Engine FreeType package staging
+        shell: pwsh
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target freetype --parallel 2
+          $prefix = Join-Path $env:RUNNER_TEMP "telos-freetype-package"
+          cmake --install build/prebuilt-validation --component FreeTypePackage --prefix $prefix --config Release
+          if (-not (Test-Path (Join-Path $prefix "include/freetype2/ft2build.h"))) { throw "FreeType ft2build.h was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/freetype2/freetype/config/ftconfig.h"))) { throw "FreeType generated ftconfig.h was not staged" }
+          if (-not (Test-Path (Join-Path $prefix "include/freetype2/freetype/config/ftoption.h"))) { throw "FreeType generated ftoption.h was not staged" }
+          if (-not (Get-ChildItem $prefix -Recurse -Filter freetype.lib)) { throw "FreeType static library was not staged" }
+
+      - name: Validate SDL3 and FreeType packages with PACKAGE provider
+        shell: pwsh
+        run: |
+          $sdlPrefix = Join-Path $env:RUNNER_TEMP "telos-sdl3-package"
+          $freetypePrefix = Join-Path $env:RUNNER_TEMP "telos-freetype-package"
+          $rtmPrefix = Join-Path $env:RUNNER_TEMP "telos-rtm-package"
+          $threadPoolPrefix = Join-Path $env:RUNNER_TEMP "telos-thread-pool-package"
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --install build/prebuilt-validation --component RTMPackage --prefix $rtmPrefix --config Release
+          cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix $threadPoolPrefix --config Release
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja "-DRTM_PACKAGE_PREFIX=$rtmPrefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$threadPoolPrefix" "-DSDL_PACKAGE_PREFIX=$sdlPrefix" "-DFREETYPE_PACKAGE_PREFIX=$freetypePrefix"
+          cmake --build build/all-package-consumer --config Release --parallel 2
+
       - name: Validate RTM and thread_pool packages with a clean consumer
         shell: pwsh
         run: |
@@ -311,6 +347,42 @@ jobs:
           cmake --install build/prebuilt-validation --component spdlogPackage --prefix "$prefix" --config Release
           test -f "$prefix/include/spdlog/spdlog.h"
           find "$prefix" -type f -name 'libspdlog.a' -print -quit | grep -q .
+
+      - name: Validate Engine SDL3 package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target SDL3-static --parallel 2
+          prefix="$RUNNER_TEMP/telos-sdl3-package"
+          cmake --install build/prebuilt-validation --component SDL3Package --prefix "$prefix" --config Release
+          test -f "$prefix/include/SDL3/SDL.h"
+          test -f "$prefix/include/SDL3/SDL_revision.h"
+          find "$prefix" -type f -name 'libSDL3.a' -print -quit | grep -q .
+
+      - name: Validate Engine FreeType package staging
+        shell: bash
+        run: |
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --build build/prebuilt-validation --target freetype --parallel 2
+          prefix="$RUNNER_TEMP/telos-freetype-package"
+          cmake --install build/prebuilt-validation --component FreeTypePackage --prefix "$prefix" --config Release
+          test -f "$prefix/include/freetype2/ft2build.h"
+          test -f "$prefix/include/freetype2/freetype/config/ftconfig.h"
+          test -f "$prefix/include/freetype2/freetype/config/ftoption.h"
+          find "$prefix" -type f -name 'libfreetype.a' -print -quit | grep -q .
+
+      - name: Validate SDL3 and FreeType packages with PACKAGE provider
+        shell: bash
+        run: |
+          sdl_prefix="$RUNNER_TEMP/telos-sdl3-package"
+          freetype_prefix="$RUNNER_TEMP/telos-freetype-package"
+          rtm_prefix="$RUNNER_TEMP/telos-rtm-package"
+          thread_pool_prefix="$RUNNER_TEMP/telos-thread-pool-package"
+          cmake -S . -B build/prebuilt-validation -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
+          cmake --install build/prebuilt-validation --component RTMPackage --prefix "$rtm_prefix" --config Release
+          cmake --install build/prebuilt-validation --component ThreadPoolPackage --prefix "$thread_pool_prefix" --config Release
+          cmake -S Templates/Tests/HeaderOnlyDependencyPackages -B build/all-package-consumer -G Ninja "-DRTM_PACKAGE_PREFIX=$rtm_prefix" "-DTHREAD_POOL_PACKAGE_PREFIX=$thread_pool_prefix" "-DSDL_PACKAGE_PREFIX=$sdl_prefix" "-DFREETYPE_PACKAGE_PREFIX=$freetype_prefix"
+          cmake --build build/all-package-consumer --parallel 2
 
       - name: Validate RTM and thread_pool packages with a clean consumer
         shell: bash
