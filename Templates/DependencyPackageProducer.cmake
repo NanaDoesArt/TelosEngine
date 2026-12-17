@@ -6,7 +6,7 @@ include(CMakeParseArguments)
 # TARGETS is the complete exported target closure. Public headers are staged
 # from explicitly declared include directories; the helper never guesses API.
 function(telos_install_dependency_package NAME)
-    set(_options)
+    set(_options PORTABLE)
     set(_one_value VERSION NAMESPACE EXPORT_SET COMPONENT INCLUDE_DESTINATION PACKAGE_CONFIG_NAME)
     set(_multi_value TARGETS INCLUDE_DIRECTORIES ALIASES RUNTIME_TARGETS RUNTIME_FILES FIND_DEPENDENCIES FIND_CONFIG_DEPENDENCIES)
     cmake_parse_arguments(PKG "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
@@ -148,9 +148,9 @@ function(telos_install_dependency_package NAME)
     list(REMOVE_DUPLICATES _exported_targets)
     install(TARGETS ${_exported_targets}
         EXPORT "${_export_set}"
-        RUNTIME DESTINATION bin COMPONENT "${_package_component}"
-        LIBRARY DESTINATION lib COMPONENT "${_package_component}"
-        ARCHIVE DESTINATION lib COMPONENT "${_package_component}"
+        RUNTIME DESTINATION "bin/$<CONFIG>" COMPONENT "${_package_component}"
+        LIBRARY DESTINATION "lib/$<CONFIG>" COMPONENT "${_package_component}"
+        ARCHIVE DESTINATION "lib/$<CONFIG>" COMPONENT "${_package_component}"
         INCLUDES DESTINATION "${_include_destination}"
     )
 
@@ -180,6 +180,20 @@ function(telos_install_dependency_package NAME)
     endforeach()
     string(APPEND _config_content
         "include(\"\${CMAKE_CURRENT_LIST_DIR}/${_targets_install_dir}/TelosDependencyTargets.cmake\")\n")
+
+    # Promote the exported imported targets before creating aliases. CMake
+    # determines an imported alias's visibility when the alias is created, so
+    # promoting targets only after loading this package is too late for aliases
+    # consumed from sibling project directories.
+    foreach(_target IN LISTS _exported_targets)
+        get_target_property(_export_name "${_target}" EXPORT_NAME)
+        if(NOT _export_name)
+            set(_export_name "${_target}")
+        endif()
+        string(APPEND _config_content
+            "set_property(TARGET ${_namespace}${_export_name} PROPERTY IMPORTED_GLOBAL TRUE)\n")
+    endforeach()
+
     set(_package_targets "")
     foreach(_target IN LISTS _exported_targets)
         get_target_property(_export_name "${_target}" EXPORT_NAME)
@@ -233,4 +247,21 @@ function(telos_install_dependency_package NAME)
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_TARGETS" "${_package_targets}")
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_VERSION" "${PKG_VERSION}")
     set_property(GLOBAL PROPERTY "TELOS_PACKAGE_${_export_id}_COMPONENT" "${_package_component}")
+
+    # Persist the package recipe's generated contract for the post-build
+    # archiver. The descriptor contains no host paths or build artifacts.
+    set(_descriptor_dir "${CMAKE_BINARY_DIR}/_telos/dependency-package-descriptors")
+    file(MAKE_DIRECTORY "${_descriptor_dir}")
+    if(PKG_PORTABLE)
+        set(_package_portable ON)
+    else()
+        set(_package_portable OFF)
+    endif()
+    file(WRITE "${_descriptor_dir}/${_export_id}.cmake"
+        "set(TELOS_PACKAGE_ID [==[${_export_id}]==])\n"
+        "set(TELOS_PACKAGE_NAME [==[${NAME}]==])\n"
+        "set(TELOS_PACKAGE_VERSION [==[${PKG_VERSION}]==])\n"
+        "set(TELOS_PACKAGE_COMPONENT [==[${_package_component}]==])\n"
+        "set(TELOS_PACKAGE_TARGETS [==[${_package_targets}]==])\n"
+        "set(TELOS_PACKAGE_PORTABLE [==[${_package_portable}]==])\n")
 endfunction()

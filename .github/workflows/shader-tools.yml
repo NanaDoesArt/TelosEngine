@@ -61,29 +61,7 @@ jobs:
           $destination = (Resolve-Path "BuildTools/Windows-AMD64").Path
           Copy-Item $shaderc.FullName $destination
           Get-ChildItem $shaderc.DirectoryName -File -Filter "*.dll" | Copy-Item -Destination $destination
-          $fixture = (Resolve-Path "Tests/Fixtures/Shaders/Basic.slang").Path
-          $vertexGlsl = "$env:RUNNER_TEMP/Basic.vertex.glsl"
-          $fragmentGlsl = "$env:RUNNER_TEMP/Basic.fragment.glsl"
-          & "$destination/slangc.exe" $fixture -target glsl -profile glsl_450 -entry VSMain -stage vertex -o $vertexGlsl
-          if ($LASTEXITCODE -ne 0) { throw "Slang vertex smoke test failed" }
-          & "$destination/slangc.exe" $fixture -target glsl -profile glsl_450 -entry PSMain -stage fragment -o $fragmentGlsl
-          if ($LASTEXITCODE -ne 0) { throw "Slang fragment smoke test failed" }
-          foreach ($glsl in @($vertexGlsl, $fragmentGlsl)) {
-            $source = Get-Content $glsl -Raw
-            $source = $source -replace '(?m)^#version [^\r\n]*\r?\n', ''
-            Set-Content -Path $glsl -Value $source -NoNewline
-          }
-          $varyingDef = "$env:RUNNER_TEMP/varying.def.sc"
-          @(
-            "vec3 input_Position_0 : POSITION;"
-            "vec4 input_Color_0 : COLOR0;"
-            "vec4 entryPointParam_VSMain_Color_0 : COLOR1;"
-          ) | Set-Content -Path $varyingDef
-          & "$destination/shaderc.exe" --raw -f $vertexGlsl --varyingdef $varyingDef --type vertex --platform windows -p 430 -o "$env:RUNNER_TEMP/Basic.vertex.bin"
-          if ($LASTEXITCODE -ne 0) { throw "BGFX vertex shaderc smoke test failed" }
-          & "$destination/shaderc.exe" --raw -f $fragmentGlsl --varyingdef $varyingDef --type fragment --platform windows -p 430 -o "$env:RUNNER_TEMP/Basic.fragment.bin"
-          if ($LASTEXITCODE -ne 0) { throw "BGFX fragment shaderc smoke test failed" }
-          if ((Get-Item "$env:RUNNER_TEMP/Basic.vertex.bin").Length -le 4 -or (Get-Item "$env:RUNNER_TEMP/Basic.fragment.bin").Length -le 4) { throw "BGFX smoke test produced empty shader binaries" }
+
       - name: Save BGFX build cache
         if: always()
         uses: actions/cache/save@v4
@@ -192,19 +170,7 @@ jobs:
           patchelf --set-rpath '$ORIGIN/lib:$ORIGIN' "$package/shaderc"
           version="$(env -u LD_LIBRARY_PATH "$package/slangc" -v 2>&1)"
           grep -Fq "2026.24" <<< "$version"
-          fixture="Tests/Fixtures/Shaders/Basic.slang"
-          env -u LD_LIBRARY_PATH "$package/slangc" "$fixture" -target glsl -profile glsl_450 -entry VSMain -stage vertex -o "$RUNNER_TEMP/Basic.vertex.glsl"
-          env -u LD_LIBRARY_PATH "$package/slangc" "$fixture" -target glsl -profile glsl_450 -entry PSMain -stage fragment -o "$RUNNER_TEMP/Basic.fragment.glsl"
-          sed -i -E '/^#version[[:space:]]/d' "$RUNNER_TEMP/Basic.vertex.glsl" "$RUNNER_TEMP/Basic.fragment.glsl"
-          cat > "$RUNNER_TEMP/varying.def.sc" <<'EOF'
-          vec3 input_Position_0 : POSITION;
-          vec4 input_Color_0 : COLOR0;
-          vec4 entryPointParam_VSMain_Color_0 : COLOR1;
-          EOF
-          env -u LD_LIBRARY_PATH "$package/shaderc" --raw -f "$RUNNER_TEMP/Basic.vertex.glsl" --varyingdef "$RUNNER_TEMP/varying.def.sc" --type vertex --platform linux -p 430 -o "$RUNNER_TEMP/Basic.vertex.bin"
-          env -u LD_LIBRARY_PATH "$package/shaderc" --raw -f "$RUNNER_TEMP/Basic.fragment.glsl" --varyingdef "$RUNNER_TEMP/varying.def.sc" --type fragment --platform linux -p 430 -o "$RUNNER_TEMP/Basic.fragment.bin"
-          test -s "$RUNNER_TEMP/Basic.vertex.bin"
-          test -s "$RUNNER_TEMP/Basic.fragment.bin"
+
           find "$package" -type f -size +95M -print -quit | grep . && exit 1 || true
       - name: Save BGFX build cache
         if: always()

@@ -1,13 +1,15 @@
-include("${CMAKE_SOURCE_DIR}/Templates/DependencyPackages.cmake")
+include("${CMAKE_SOURCE_DIR}/Templates/Dependencies.cmake")
 
 # Keep third-party defaults deterministic across both dependency providers.
 # Engine modules are explicitly SHARED in ModuleTemplate.cmake; individual dependencies are linked
 # only by the module that owns their process-wide state (for example, mimalloc by Core).
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+# Disable upstream test targets within Engine's dependency scope without
+# forcing a cache value on the configuring project.
+set(BUILD_TESTING OFF)
 
-# Source adapters create the same public targets that package archives must export.
-# They are deliberately declaration-side setup, not provider-selection logic.
+# Dependency adapters create any public target that an upstream source project does not provide.
+# They are declaration-side integration; acquisition and target validation stay generic.
 
 function(telos_setup_rtm_dependency NAME SOURCE_DIR BINARY_DIR)
     if(NOT TARGET RTM)
@@ -63,6 +65,7 @@ telos_resolve_dependency(EABase
     SOURCE_GIT_TAG 123363eb82e132c0181ac53e43226d8ee76dea12
     SOURCE_GIT_SHALLOW OFF
     SOURCE_GIT_SUBMODULES
+    PACKAGE_BUNDLED_BY EASTL
     TARGETS EABase
 )
 
@@ -117,7 +120,7 @@ telos_resolve_dependency(SDL3
 )
 
 # 7. Realtime math (nfrechette/rtm), header-only.
-# Never add RTM's root project: it builds its own tests/benchmarks and changes global
+# Never add RTM's root project: it creates unrelated auxiliary targets and changes global
 # CMake settings. This source subdirectory intentionally has no CMakeLists.txt.
 telos_resolve_dependency(rtm
     VERSION 2.4.0
@@ -179,13 +182,15 @@ telos_resolve_dependency(bgfx
     TARGETS bgfx
 )
 
-# Package production is an explicit engine-developer operation. Normal source
-# builds and ordinary package consumers do not gain additional install rules.
+
+# Package install rules are enabled only by the dependency distribution pipeline.
 option(TELOS_BUILD_DEPENDENCY_PACKAGES
     "Enable install rules for producing Engine dependency packages" OFF)
 if(TELOS_BUILD_DEPENDENCY_PACKAGES)
     include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackages.cmake")
 endif()
+
+telos_validate_dependency_packages()
 
 # Keep third-party targets out of IDE project trees. Package providers expose the same
 # public link targets; source-only auxiliary targets are grouped when present.

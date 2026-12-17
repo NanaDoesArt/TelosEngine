@@ -13,7 +13,7 @@ if(PROJECT_KIND STREQUAL "BUILD_TOOL")
         message(FATAL_ERROR "[Telos] Build-tool project '${PROJECT_NAME}' must be DEVELOPER_ONLY and declare BUILD_STAGE.")
     endif()
 elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
-    message(FATAL_ERROR "[Telos] Project '${PROJECT_NAME}' has unsupported PROJECT_KIND '${PROJECT_KIND}'.")
+    message(FATAL_ERROR "[Telos] Project '${PROJECT_NAME}' has unsupported PROJECT_KIND '${PROJECT_KIND}'. Use RUNTIME.")
 endif()
 
 # Dependencies belong to the project regardless of whether it produces runtime

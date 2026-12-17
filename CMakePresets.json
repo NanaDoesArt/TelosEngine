@@ -13,7 +13,9 @@
       "binaryDir": "${sourceDir}/Intermediate/Build/${presetName}",
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "CMAKE_POLICY_VERSION_MINIMUM": "3.10"
+        "CMAKE_POLICY_VERSION_MINIMUM": "3.10",
+        "TELOS_ENGINE_DEVELOPER": "OFF",
+        "TELOS_DEPENDENCY_PROVIDER": ""
       }
     },
     {

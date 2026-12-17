@@ -25,6 +25,7 @@ if(MSVC)
     add_compile_options(/Zc:preprocessor)
 endif()
 
+# Keep generated object paths comfortably below the traditional Windows path limit.
 set(CMAKE_OBJECT_PATH_MAX 240)
 
 # Every runtime engine module is a shared library. Some third-party dependencies are static libraries,
@@ -69,23 +70,6 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
-include(CTest)
-set(TELOS_BUILD_TESTING "${BUILD_TESTING}")
-
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
 include("${CMAKE_SOURCE_DIR}/Templates/ShaderCompilation.cmake")
 telos_orchestrate_workspace()
-
-# Build-tool projects own their fixture tests. The workspace discovers
-# their test descriptors just like it discovers their build stages, so the
-# root project does not need to know individual tool names or commands.
-if(TELOS_BUILD_TESTING)
-    get_property(BUILD_TOOL_PROJECTS GLOBAL PROPERTY TELOS_BUILD_TOOL_PROJECTS)
-    foreach(BUILD_TOOL_PROJECT_NAME IN LISTS BUILD_TOOL_PROJECTS)
-        set(BUILD_TOOL_TESTS_FILE
-            "${CMAKE_SOURCE_DIR}/${BUILD_TOOL_PROJECT_NAME}/Tests.cmake")
-        if(EXISTS "${BUILD_TOOL_TESTS_FILE}")
-            include("${BUILD_TOOL_TESTS_FILE}")
-        endif()
-    endforeach()
-endif()

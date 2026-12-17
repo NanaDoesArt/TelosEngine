@@ -2764,7 +2764,7 @@ std::string FindClangResourceDirectory(const char* Argv0)
     const std::filesystem::path ExecutableDirectory =
         std::filesystem::path(MainExecutable).parent_path();
 
-    // Distributable layout: the tool and its builtin headers travel together.
+    // Optional sidecar resource bundle for installations that provide one.
     if (IsClangResourceDirectory(ExecutableDirectory / "clang-resource"))
         return (ExecutableDirectory / "clang-resource").string();
 
@@ -2805,13 +2805,7 @@ void AddClangResourceArguments(std::vector<std::string>& Arguments, const char* 
 
     const std::string ResourceDirectory = FindClangResourceDirectory(Argv0);
     if (ResourceDirectory.empty())
-    {
-        std::cerr
-            << "[TelosReflectionHeaderTool] warning: could not locate Clang's "
-               "resource directory; set TELOS_CLANG_RESOURCE_DIR or pass "
-               "--clang-arg -resource-dir=<dir>.\n";
         return;
-    }
 
     // Clang's builtin headers must precede the host compiler's implicit system
     // headers. In particular, GCC's intrinsic headers reference builtins Clang
@@ -2839,7 +2833,12 @@ int main(int Argc, char** Argv)
             "-fsyntax-only",
             "-x",
             "c++",
-            "-Wno-unknown-attributes"
+            "-Wno-unknown-attributes",
+            // Reflection needs declaration/type information, not RTM's
+            // architecture-specific SIMD implementation. Keep the AST parse
+            // independent of Clang's x86 intrinsic resource headers; real
+            // engine compilation retains the target's normal RTM SIMD mode.
+            "-DRTM_NO_INTRINSICS"
         };
 
 #if defined(__linux__)
@@ -2852,10 +2851,6 @@ int main(int Argc, char** Argv)
         // Define the standardized minimum explicitly because LibTooling does
         // not invoke the host compiler driver to reproduce its feature setup.
         CompilerArguments.emplace_back("-D_POSIX_SEM_VALUE_MAX=32767");
-        // The checked-in Linux HeaderTool targets x86-64. LibTooling does not
-        // inherit the host driver's target feature defaults, so explicitly
-        // enable MMX before parsing Clang's x86 intrinsic headers used by RTM.
-        CompilerArguments.emplace_back("-mmmx");
 #endif
 
         for (int Index = 1; Index < Argc; ++Index)
@@ -2921,8 +2916,9 @@ int main(int Argc, char** Argv)
         if (ModuleName.empty() || Output.empty() || GeneratedDirectory.empty())
             throw std::runtime_error("--module, --output and --generated-dir are required.");
 
-        // Source builds already receive -resource-dir from CMake. Prebuilt
-        // distributions rely on the tool finding its bundled Clang headers.
+        // Source builds receive -resource-dir from CMake when a matching
+        // Clang installation is available. Prebuilt distributions do not ship
+        // Clang's resource headers; they use the host toolchain include paths.
         AddClangResourceArguments(CompilerArguments, Argv[0]);
 
         Generate(ModuleName, Output, GeneratedDirectory, Headers, CompilerArguments,

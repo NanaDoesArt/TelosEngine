@@ -20,14 +20,12 @@ BuildTools/
     HeaderTool.exe
     slangc.exe
     shaderc.exe
-    clang-resource/include/...
     *.dll
   Linux-x86_64/
     HeaderTool
     slangc
     shaderc
     lib/*.so
-    clang-resource/include/...
 ```
 
 The platform directory is selected from CMake's host system name and processor.
@@ -104,6 +102,11 @@ Tool-specific packaging steps place any additional runtime files beside it. Vali
 building manually. The pull-request CI workflow updates the distributions
 automatically for source-built changes.
 
-The executable's Clang builtin headers are copied into
-`clang-resource/include` beside the binary. Windows runtime DLLs are copied
-beside the executable as well.
+Prebuilt HeaderTool distributions do not include Clang's resource
+headers. Its temporary AST parses define `RTM_NO_INTRINSICS` so RTM's
+architecture-specific SIMD intrinsic headers are not needed for reflection.
+This setting is confined to reflection parsing; normal engine builds retain
+their target's SIMD configuration. CMake supplies the host C++ standard-library
+include paths, while developer source builds can use the matching Clang resource
+directory from the installed LLVM/Clang toolchain. Windows runtime DLLs are
+copied beside the executable as well.

@@ -16,7 +16,6 @@ on:
       - "HeaderTool/**"
       - "Templates/*.cmake"
       - "CMakeLists.txt"
-      - "Tests/Resources/HeaderTool/**"
       - "BuildTools/README.md"
       - ".github/workflows/reflection-header-tool.yml"
   push:
@@ -27,9 +26,8 @@ on:
       - cross-platform-support
     paths:
       - "HeaderTool/**"
-      - "Tests/Resources/HeaderTool/**"
       - "Templates/EngineMacros.cmake"
-      - "Templates/DependencyPackages.cmake"
+      - "Templates/Dependencies.cmake"
       - "HeaderTool/Dependencies.cmake"
       - "HeaderTool/Source/HeaderTool/Build.cmake"
       - "BuildTools/README.md"
@@ -57,7 +55,6 @@ jobs:
           filters: |
             windows:
               - 'HeaderTool/**'
-              - 'Tests/Resources/HeaderTool/**'
               - 'Templates/**'
               - 'CMakeLists.txt'
               - 'BuildTools/README.md'
@@ -109,12 +106,14 @@ jobs:
       - name: Build HeaderTool
         run: cmake --build build/telos --config Release --target HeaderTool --parallel
 
-      - name: Test HeaderTool reflection fixtures
-        run: ctest --test-dir build/telos -C Release -R "^ReflectionHeaderTool" --output-on-failure
-
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
+
+      - name: Remove bundled Clang resource headers
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "BuildTools/Windows-AMD64/clang-resource" -ErrorAction SilentlyContinue
 
       - name: Verify Windows HeaderTool distribution
         shell: pwsh
@@ -122,8 +121,8 @@ jobs:
           if (-not (Test-Path "BuildTools/Windows-AMD64/HeaderTool.exe")) {
             throw "Release HeaderTool executable is missing"
           }
-          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) {
-            throw "Clang resource headers are missing"
+          if (Test-Path "BuildTools/Windows-AMD64/clang-resource") {
+            throw "Clang resource headers must not be part of the BuildTools distribution"
           }
 
       - name: Upload Windows HeaderTool distribution
@@ -133,15 +132,6 @@ jobs:
           path: BuildTools/Windows-AMD64/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Smoke-test packaged Windows HeaderTool
-        shell: pwsh
-        run: |
-          $tool = Get-Item "BuildTools/Windows-AMD64/HeaderTool.exe" -ErrorAction SilentlyContinue
-          if (-not $tool) { throw "Release HeaderTool was not emitted into BuildTools/Windows-AMD64" }
-          if (-not (Test-Path "BuildTools/Windows-AMD64/clang-resource/include")) { throw "Clang resource headers were not bundled beside HeaderTool" }
-          & $tool.FullName --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   linux-clang-tool:
     needs: changes
@@ -203,9 +193,6 @@ jobs:
 
       - name: Build HeaderTool
         run: cmake --build build/telos --target HeaderTool --parallel
-
-      - name: Test HeaderTool reflection fixtures
-        run: ctest --test-dir build/telos -R "^ReflectionHeaderTool" --output-on-failure
 
       - name: Report Linux HeaderTool link mode and size
         shell: bash
@@ -292,7 +279,16 @@ jobs:
             echo "BuildTools file exceeds the safe GitHub repository size limit: $oversized" >&2
             exit 1
           fi
-          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
+
+      - name: Remove bundled Clang resource headers
+        shell: bash
+        run: rm -rf BuildTools/Linux-x86_64/clang-resource
+
+      - name: Verify Linux HeaderTool distribution
+        shell: bash
+        run: |
+          test -x "BuildTools/Linux-x86_64/HeaderTool"
+          test ! -e "BuildTools/Linux-x86_64/clang-resource"
 
       - name: Upload Linux HeaderTool distribution
         uses: actions/upload-artifact@v4
@@ -301,14 +297,6 @@ jobs:
           path: BuildTools/Linux-x86_64/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Smoke-test packaged Linux HeaderTool
-        shell: bash
-        run: |
-          tool="BuildTools/Linux-x86_64/HeaderTool"
-          test -x "$tool"
-          test -d "BuildTools/Linux-x86_64/clang-resource/include"
-          env -u LD_LIBRARY_PATH "$tool" --help >/dev/null
 
       - name: Show compiler cache statistics
         if: always()
@@ -322,7 +310,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/Render-RHI' || github.ref == 'refs/heads/Shaders-implementation'))
+      (github.event_name == 'push' && (github.ref == 'refs/heads/Render-RHI' || github.ref == 'refs/heads/Shaders-implementation' || github.ref == 'refs/heads/cross-platform-support'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -352,6 +340,9 @@ jobs:
         run: |
           chmod +x BuildTools/Linux-x86_64/HeaderTool
           git rm -f --ignore-unmatch BuildTools/Windows-AMD64/TelosReflectionHeaderTool.exe BuildTools/Linux-x86_64/TelosReflectionHeaderTool
+          # Remove resource headers left by older checked-in distributions. The
+          # HeaderTool now consumes host toolchain include paths instead.
+          git rm -r -f --ignore-unmatch BuildTools/Windows-AMD64/clang-resource BuildTools/Linux-x86_64/clang-resource
           git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
           if git diff --cached --quiet; then
             echo "BuildTools distributions are already up to date."

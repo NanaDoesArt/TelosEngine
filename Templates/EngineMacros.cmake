@@ -1,7 +1,5 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackages.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/DependencyPackageProducer.cmake")
 
 # Resolve a build tool from either its developer-built target or its
 # checked-in platform distribution.
@@ -248,9 +246,9 @@ function(telos_generate_reflection_sources)
             message(FATAL_ERROR "[Telos] Missing generated-header directory for ${ModuleTarget}.")
         endif()
         list(APPEND Arguments --generated-dir "${GeneratedDirectory}" --include-dir "${GeneratedDirectory}")
-        # A source build can hand the tool its Clang resource directory. A
-        # prebuilt tool locates its bundled resource directory itself, so this
-        # block is optional rather than a configure-time requirement.
+        # Developer source builds can provide their matching Clang resource
+        # directory. Prebuilt HeaderTool parsing disables RTM SIMD intrinsics,
+        # so the checked-in tool does not need a bundled resource-header tree.
         get_property(ClangResourceDir GLOBAL PROPERTY TELOS_CLANG_RESOURCE_DIR)
         if(ClangResourceDir)
             if(NOT IS_DIRECTORY "${ClangResourceDir}")
@@ -493,7 +491,7 @@ function(telos_orchestrate_workspace)
                 message(STATUS "[Telos] Building developer-only build tool '${ITEM}' from source (stage ${BUILD_STAGE}).")
             endif()
         elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
-            message(FATAL_ERROR "[Telos] Project '${ITEM}' has unsupported PROJECT_KIND '${PROJECT_KIND}'.")
+            message(FATAL_ERROR "[Telos] Project '${ITEM}' has unsupported PROJECT_KIND '${PROJECT_KIND}'. Use RUNTIME.")
         endif()
 
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_KIND" "${PROJECT_KIND}")

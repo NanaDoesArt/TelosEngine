@@ -1,3 +1,11 @@
+# Record the exact toolchain used to build compiled dependency archives.
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_telos")
+file(WRITE "${CMAKE_BINARY_DIR}/_telos/DependencyPackageToolchain.cmake"
+    "set(TELOS_PACKAGE_PLATFORM [==[${CMAKE_SYSTEM_NAME}]==])\n"
+    "set(TELOS_PACKAGE_ARCHITECTURE [==[${CMAKE_SYSTEM_PROCESSOR}]==])\n"
+    "set(TELOS_PACKAGE_COMPILER_ABI [==[${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}]==])\n"
+    "set(TELOS_PACKAGE_CONFIGURATION [==[Any]==])\n")
+
 # Engine-owned dependency package recipes.
 #
 # This file is included only when explicitly producing dependency packages.
@@ -241,6 +249,7 @@ telos_install_dependency_package(rtm
     INCLUDE_DIRECTORIES "${rtm_SOURCE_DIR}/includes"
     ALIASES RTM::RTM=RTM
     COMPONENT RTMPackage
+    PORTABLE
 )
 
 # BS.thread_pool is header-only and links the platform thread abstraction.
@@ -257,6 +266,7 @@ telos_install_dependency_package(thread_pool
     INCLUDE_DIRECTORIES "${thread_pool_SOURCE_DIR}/include"
     FIND_DEPENDENCIES Threads
     COMPONENT ThreadPoolPackage
+    PORTABLE
 )
 
 # spdlog has a public dependency on Threads::Threads. The generic producer

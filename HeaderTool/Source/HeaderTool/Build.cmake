@@ -136,17 +136,6 @@ set_target_properties(${PARENT_PROJECT_NAME} PROPERTIES
     BUILD_RPATH "${LLVM_LIBRARY_DIRS};${CLANG_LIBRARY_DIRS}"
 )
 
-# Bundle Clang's builtin headers beside the executable so it remains usable
-# without depending on the original LLVM installation path.
-add_custom_command(TARGET ${PARENT_PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:${PARENT_PROJECT_NAME}>/clang-resource/include"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${TELOS_CLANG_RESOURCE_DIR}/include"
-        "$<TARGET_FILE_DIR:${PARENT_PROJECT_NAME}>/clang-resource/include"
-    VERBATIM
-)
-
 if(WIN32)
     add_custom_command(TARGET ${PARENT_PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND}
