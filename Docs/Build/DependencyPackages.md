@@ -52,7 +52,7 @@ Enable them explicitly with `-DTELOS_BUILD_DEPENDENCY_PACKAGES=ON`; this adds
 the package's install component without changing normal source builds or
 ordinary dependency consumption.
 
-The current recipes package the pinned mimalloc 2.1.7 static target, EASTL 3.21.23 together with its pinned EABase dependency, and spdlog 1.15.0 with its public `Threads` prerequisite. The header-only RTM 2.4.0 adapter is exported as `RTM::RTM`, and thread_pool 4.1.0 is exported as `BS_thread_pool` with `Threads::Threads` as a public prerequisite. SDL3 3.4.20 exports its static library and generated public revision header; FreeType 2.14.3 exports its static library plus generated configuration headers under the upstream-compatible `include/freetype2` prefix. RmlUi 6.3 exports its core target and requests the already-resolved FreeType package through `FIND_CONFIG_DEPENDENCIES Freetype`. Each recipe stages into its own install component; none adds install work to normal builds.
+The current recipes package the pinned mimalloc 2.1.7 static target, EASTL 3.21.23 together with its pinned EABase dependency, and spdlog 1.15.0 with its public `Threads` prerequisite. The header-only RTM 2.4.0 adapter is exported as `RTM::RTM`, and thread_pool 4.1.0 is exported as `BS_thread_pool` with `Threads::Threads` as a public prerequisite. SDL3 3.4.20 exports its static library and generated public revision header; FreeType 2.14.3 exports its static library plus generated configuration headers under the upstream-compatible `include/freetype2` prefix. RmlUi 6.3 exports its core target and requests the already-resolved FreeType package through `FIND_CONFIG_DEPENDENCIES Freetype`. BGFX 1.168.9637-616 exports the static `bgfx`, `bx`, and `bimg` target closure together, with the BGFX/BX/BIMG public headers, platform compatibility headers, and shader include scripts. Its shader compiler remains part of the checked-in BuildTools distribution rather than being duplicated in the runtime library package. Each recipe stages into its own install component; none adds install work to normal builds.
 
 ```sh
 cmake -S . -B build -DTELOS_DEPENDENCY_PROVIDER=SOURCE -DTELOS_BUILD_DEPENDENCY_PACKAGES=ON
@@ -85,6 +85,8 @@ successfully by a clean PACKAGE-provider configure and build on that platform.
 CI configures this recipe independently of the default build, builds
 `mimalloc-static`, and verifies that the public header and static library
 are staged on both Windows and Linux.
+
+The BGFX package is staged into the `BGFXPackage` component. Its `bgfx` archive has private static link dependencies on `bx` and `bimg`, so all three targets are exported in one package. The staged public include tree preserves `bgfx/`, `bx/`, `bimg/`, BX's platform compatibility directory, and the `bgfx_shader.sh` / `bgfx_compute.sh` shader include files. The clean PACKAGE-provider fixture imports the package and links `bgfx`, exercising the exported target closure on Windows and Linux.
 
 The RTM and thread-pool recipes are header-only packages. Their install components
 are `RTMPackage` and `ThreadPoolPackage`. RTM stages the complete
