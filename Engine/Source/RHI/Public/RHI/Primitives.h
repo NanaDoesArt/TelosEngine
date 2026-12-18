@@ -8,7 +8,6 @@
 class IRHIResource;
 class IRHIBuffer;
 class IRHITexture;
-class IRHITexture;
 class IRHITextureView;
 class IRHISampler;
 class IRHIShaderModule;
@@ -117,6 +116,48 @@ enum class ERHIAddressMode : uint8_t
     MirroredRepeat,
     ClampToEdge,
     ClampToBorder
+};
+
+enum class ERHIBufferUsageFlags : uint32_t
+{
+    None = 0,
+    Vertex = 1u << 0,
+    Index = 1u << 1,
+    Constant = 1u << 2,
+    Storage = 1u << 3,
+    Indirect = 1u << 4,
+    TransferSource = 1u << 5,
+    TransferDestination = 1u << 6
+};
+
+constexpr ERHIBufferUsageFlags operator|(ERHIBufferUsageFlags A, ERHIBufferUsageFlags B)
+{
+    return static_cast<ERHIBufferUsageFlags>(
+        static_cast<uint32_t>(A) | static_cast<uint32_t>(B));
+}
+
+constexpr ERHIBufferUsageFlags operator&(ERHIBufferUsageFlags A, ERHIBufferUsageFlags B)
+{
+    return static_cast<ERHIBufferUsageFlags>(
+        static_cast<uint32_t>(A) & static_cast<uint32_t>(B));
+}
+
+constexpr bool RHIHasFlag(ERHIBufferUsageFlags Value, ERHIBufferUsageFlags Flag)
+{
+    return (Value & Flag) != ERHIBufferUsageFlags::None;
+}
+
+enum class ERHIShaderBinaryFormat : uint8_t
+{
+    Unknown,
+    SPIRV,
+    DXBC,
+    DXIL,
+    GLSL,
+    GLSLES,
+    MSL,
+    MetalLibrary,
+    WGSL
 };
 
 struct FRHIBufferCreateDesc

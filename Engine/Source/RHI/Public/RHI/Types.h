@@ -201,9 +201,7 @@ struct FRHITextureDesc
 
     bool IsRenderTarget() const
     {
-        return Usage == ERHITextureUsage::RenderTarget
-            || Usage == ERHITextureUsage::DepthStencil
-            || RHIHasFlag(UsageFlags, ERHITextureUsageFlags::RenderTarget)
+        return RHIHasFlag(UsageFlags, ERHITextureUsageFlags::RenderTarget)
             || RHIHasFlag(UsageFlags, ERHITextureUsageFlags::DepthStencil);
     }
 };
