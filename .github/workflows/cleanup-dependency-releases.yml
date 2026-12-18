@@ -1,0 +1,47 @@
+name: Cleanup Dependency Package Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deletion:
+        description: "Actually delete obsolete dependency releases and tags (unchecked runs a dry-run)."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/master'
+    name: Prune obsolete dependency package releases
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Verify release publishing credentials
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.TELOS_RELEASE_TOKEN }}
+        run: |
+          if [[ -z "$RELEASE_TOKEN" ]]; then
+            echo "::error::Missing TELOS_RELEASE_TOKEN."
+            exit 1
+          fi
+
+      - name: Preview or delete obsolete releases
+        shell: bash
+        env:
+          TELOS_RELEASE_TOKEN: ${{ secrets.TELOS_RELEASE_TOKEN }}
+        run: |
+          if [[ "${{ inputs.confirm_deletion }}" == "true" ]]; then
+            python Scripts/CleanupDependencyPackageReleases.py
+          else
+            python Scripts/CleanupDependencyPackageReleases.py --dry-run
+          fi
