@@ -6,5 +6,6 @@
 // Add module-wide includes here; put classes in their own headers.
 
 #include "RHI/Types.h"
+#include "RHI/Primitives.h"
 #include "RHI/RHIBackend.h"
 #include "RHI/RHIDevice.h"
