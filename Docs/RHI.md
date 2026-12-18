@@ -39,7 +39,7 @@ Still missing / currently incorrect:
 - Buffer/texture creation, binding layouts, shader modules, pipeline creation, command recording/submission, swap-chain acquire/present, barriers, and real fence/wait semantics have not been implemented by either backend.
 - Slang reflection is available, but target translation, reflection-driven RHI layout generation, and backend-ready shader-module creation are not yet integrated end to end.
 
-The LLGL dependency integration now patches the pinned upstream CMake project to configure with only C and C++, avoiding the unconditional MSVC CSharp language enablement. Its desktop OpenGL renderer is explicitly configured with `LLGL_GL_PROFILES=OpenGL Compatibility`; the C# wrapper remains disabled. This removes the engine's need to discover or configure a C# compiler, but the actual LLGL backend still needs implementation and validation.
+The pinned LLGL source unconditionally enables the CSharp project language on MSVC, even when its managed wrappers are disabled. The dependency acquisition step removes that unused language declaration before configuring LLGL, so the engine still builds LLGL as a C/C++ dependency without requiring a C# compiler. The adjustment is generated in the build tree; it does not add a patch directory or backend module to the source layout. Its desktop OpenGL renderer is configured with `LLGL_GL_PROFILES=OpenGL Compatibility`.
 
 The two legacy `shaderc` binaries are stale BGFX build artifacts: the current shader compiler invokes `slangc`, and no current shader source or workflow uses BGFX `shaderc`.
 

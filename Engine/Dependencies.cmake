@@ -161,8 +161,8 @@ telos_resolve_dependency(RmlUi
 # 10. Rendering dependencies.
 #
 # LLGL provides the OpenGL / OpenGL ES compatibility implementation; NRI
-# provides the explicit Vulkan / Direct3D implementation. These third-party
-# libraries stay private to their eventual backend provider modules.
+# provides the explicit Vulkan / Direct3D implementation. Both remain private
+# third-party dependencies of the existing Engine::RHI module.
 #
 # LLGL's pinned CMake project declares CSharp unconditionally for MSVC, even
 # though TelosEngine disables all managed wrappers and examples. Patch that
@@ -215,14 +215,18 @@ function(telos_setup_nri_dependency NAME SOURCE_DIR BINARY_DIR)
         ]=] TELOS_NRI_HAS_NATIVE_D3D12_OMM_TYPES)
 
         if(TELOS_NRI_HAS_NATIVE_D3D12_OMM_TYPES)
+            # NRI v192 supplies this alignment value as part of its fallback
+            # declaration block. Defining it from the same upstream value
+            # suppresses only those fallback structs when the SDK already
+            # provides the native OMM types.
             foreach(_nri_target IN ITEMS NRI NRI_D3D12)
                 if(TARGET "${_nri_target}")
                     target_compile_definitions("${_nri_target}" PRIVATE
-                        TELOS_NRI_HAS_NATIVE_D3D12_OMM_TYPES=1)
+                        D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_BYTE_ALIGNMENT=128)
                 endif()
             endforeach()
             message(STATUS
-                "[Telos] NRI D3D12 uses opacity-micromap declarations from the active Windows SDK.")
+                "[Telos] NRI D3D12 uses the native opacity-micromap types from the active Windows SDK.")
         endif()
     endif()
 endfunction()
@@ -277,6 +281,42 @@ if(WIN32)
     )
 endif()
 
+# LLGL's pinned top-level project enables CSharp on MSVC even when its
+# managed wrapper is disabled. Generate the small source adjustment in the build
+# tree so the checked-in engine layout contains no dependency-patch directory.
+set(_telos_dependency_patch_dir "${CMAKE_BINARY_DIR}/_telos/dependency-patches")
+file(MAKE_DIRECTORY "${_telos_dependency_patch_dir}")
+set(_telos_llgl_cxx_only_patch "${_telos_dependency_patch_dir}/llgl-cxx-only.cmake")
+file(WRITE "${_telos_llgl_cxx_only_patch}" [==[
+if(NOT DEFINED LLGL_SOURCE_DIR OR NOT IS_DIRECTORY "${LLGL_SOURCE_DIR}")
+    message(FATAL_ERROR "[Telos] LLGL patch received an invalid source directory: '${LLGL_SOURCE_DIR}'.")
+endif()
+
+set(_llgl_cmake "${LLGL_SOURCE_DIR}/CMakeLists.txt")
+if(NOT EXISTS "${_llgl_cmake}")
+    message(FATAL_ERROR "[Telos] LLGL source is missing its top-level CMakeLists.txt.")
+endif()
+
+file(READ "${_llgl_cmake}" _llgl_cmake_content)
+set(_unpatched_declaration "project(LLGL LANGUAGES C CXX CSharp)")
+set(_patched_declaration "project(LLGL LANGUAGES C CXX)")
+string(FIND "${_llgl_cmake_content}" "${_unpatched_declaration}" _unpatched_index)
+
+if(NOT _unpatched_index EQUAL -1)
+    string(REPLACE "${_unpatched_declaration}" "${_patched_declaration}"
+        _llgl_cmake_content "${_llgl_cmake_content}")
+    file(WRITE "${_llgl_cmake}" "${_llgl_cmake_content}")
+    message(STATUS "[Telos] Configured LLGL as a C/C++-only dependency.")
+else()
+    string(FIND "${_llgl_cmake_content}" "${_patched_declaration}" _patched_index)
+    if(_patched_index EQUAL -1)
+        message(FATAL_ERROR
+            "[Telos] The pinned LLGL project language declaration changed. Review its C/C++-only integration.")
+    endif()
+    message(STATUS "[Telos] LLGL source is already C/C++-only.")
+endif()
+]==])
+
 telos_resolve_dependency(LLGL
     VERSION 301c10a631b9850ee9a95bed2de8825d06a7aad4
     SOURCE_GIT_REPOSITORY https://github.com/LukasBanana/LLGL.git
@@ -286,7 +326,7 @@ telos_resolve_dependency(LLGL
         "${CMAKE_COMMAND}"
         "-DLLGL_SOURCE_DIR=<SOURCE_DIR>"
         "-P"
-        "${CMAKE_CURRENT_LIST_DIR}/Patches/LLGL-CxxOnly.cmake"
+        "${_telos_llgl_cxx_only_patch}"
     SOURCE_OPTIONS
         LLGL_BUILD_STATIC_LIB=ON
         LLGL_BUILD_TESTS=OFF
@@ -308,11 +348,6 @@ telos_resolve_dependency(NRI
     SOURCE_GIT_REPOSITORY https://github.com/NVIDIA-RTX/NRI.git
     SOURCE_GIT_TAG v192
     SOURCE_GIT_SHALLOW ON
-    SOURCE_PATCH_COMMAND
-        "${CMAKE_COMMAND}"
-        "-DNRI_SOURCE_DIR=<SOURCE_DIR>"
-        "-P"
-        "${CMAKE_CURRENT_LIST_DIR}/Patches/NRI-D3D12OMM.cmake"
     SOURCE_OPTIONS
         NRI_STATIC_LIBRARY=ON
         NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS=ON
