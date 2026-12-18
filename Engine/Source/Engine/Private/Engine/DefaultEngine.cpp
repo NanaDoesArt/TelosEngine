@@ -94,7 +94,7 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
     }
 
     FRHIUniformDesc ViewProjectionDesc;
-    // Slang lowers cbuffer members to suffixed BGFX uniform names.
+    // The current Slang lowering flattens cbuffer members into suffixed parameter names.
     ViewProjectionDesc.Name = "u_viewProjection_0";
     ViewProjectionDesc.Type = ERHIUniformType::Mat4;
     if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
