@@ -60,6 +60,18 @@ Legacy GLSL is a compatibility target, not a second authoring language. Reflecti
 
 Shader source compilation is not a CMake target or a CMake custom build step. CMake builds engine code and its declared dependencies. Engine::Shaders or the engine asset/cook pipeline invokes the checked-in shader tools at the appropriate runtime/cook stage and reuses cached outputs. No project should need to run a per-launch shader compile when a valid cached artifact already exists.
 
+## Current migration status
+
+The current branch still has runtime compilation debt:
+
+- `FSlangShaderProgramFactory` creates a unique temporary directory for each program creation and invokes `slangc` for each shader stage.
+- `FShaderCompiler` currently emits an intermediate source file and reflection JSON. It resolves `slangc` by walking parent directories from the executable and working directory to find `BuildTools/<host-platform>`.
+- `FSceneRenderer` caches a program by primitive and source description only for the lifetime of the process. This avoids recompiling an unchanged primitive every frame, but it is not a persistent shader cache and does not reuse compiled artifacts across launches.
+- The former `Templates/ShaderCompilation.cmake` helper was included by the root CMake file, but its `telos_compile_slang_shader()` function had no call sites in the inspected CMake project/module files. That helper and its include have been removed. This removes an unused CMake helper; it does not remove the active runtime compiler path.
+- BGFX, its `shaderc` dependency/tools, source normalization, and binary creation are still present until the replacement shader-module/pipeline path is implemented.
+
+These are migration tasks, not completed features. The replacement must add a persistent cache and deterministic compiler/tool resolution before claiming that shaders no longer rebuild on each launch.
+
 ## Compatibility and capabilities
 
 Not every graphics API or GPU supports every shader feature. The RHI exposes device capabilities and limits; renderer features choose native, emulated, or unsupported paths deliberately.
