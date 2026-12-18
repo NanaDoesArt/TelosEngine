@@ -347,10 +347,12 @@ namespace
         if (!ReadCompiledShader(EffectiveDesc.ComputeShader.OutputPath, ComputeBinary))
             return false;
 
-        FRHIComputeShaderProgramDesc RHIDesc;
-        RHIDesc.ComputeShaderFormat = ShaderFormat;
-        RHIDesc.ComputeShaderData = ComputeBinary.GetData();
-        RHIDesc.ComputeShaderSize = static_cast<uint32_t>(ComputeBinary.Num());
+        FRHIShaderModuleDesc RHIDesc;
+        RHIDesc.Stage = ERHIShaderStage::Compute;
+        RHIDesc.Format = ShaderFormat;
+        RHIDesc.Code = ComputeBinary.GetData();
+        RHIDesc.CodeSize = static_cast<uint64_t>(ComputeBinary.Num());
+        RHIDesc.EntryPoint = EffectiveDesc.ComputeShader.EntryPoint.CStr();
         for (uint32_t Index = 0; Index < 3; ++Index)
         {
             RHIDesc.ThreadGroupSize[Index] = Reflection.ThreadGroupSize[Index]
@@ -361,7 +363,7 @@ namespace
             ? nullptr : EffectiveDesc.DebugName.CStr();
 
         FShaderProgram CreatedProgram;
-        if (!CreatedProgram.Create(Device, RHIDesc, ProgramParameters))
+        if (!CreatedProgram.Create(Device, RHIDesc, Reflection.ThreadGroupSize, ProgramParameters))
             return false;
 
         OutProgram = eastl::move(CreatedProgram);
@@ -444,17 +446,24 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    FRHIShaderProgramDesc RHIDesc;
-    RHIDesc.VertexShaderFormat = ShaderFormat;
-    RHIDesc.VertexShaderData = VertexBinary.GetData();
-    RHIDesc.VertexShaderSize = static_cast<uint32_t>(VertexBinary.Num());
-    RHIDesc.FragmentShaderFormat = FragmentShaderFormat;
-    RHIDesc.FragmentShaderData = FragmentBinary.GetData();
-    RHIDesc.FragmentShaderSize = static_cast<uint32_t>(FragmentBinary.Num());
-    RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
+    FRHIShaderModuleDesc VertexModule;
+    VertexModule.Stage = ERHIShaderStage::Vertex;
+    VertexModule.Format = ShaderFormat;
+    VertexModule.Code = VertexBinary.GetData();
+    VertexModule.CodeSize = static_cast<uint64_t>(VertexBinary.Num());
+    VertexModule.EntryPoint = EffectiveDesc.VertexShader.EntryPoint.CStr();
+    VertexModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
+
+    FRHIShaderModuleDesc FragmentModule;
+    FragmentModule.Stage = ERHIShaderStage::Fragment;
+    FragmentModule.Format = FragmentShaderFormat;
+    FragmentModule.Code = FragmentBinary.GetData();
+    FragmentModule.CodeSize = static_cast<uint64_t>(FragmentBinary.Num());
+    FragmentModule.EntryPoint = EffectiveDesc.FragmentShader.EntryPoint.CStr();
+    FragmentModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
-    if (!CreatedProgram.Create(Device, RHIDesc, ProgramParameters))
+    if (!CreatedProgram.Create(Device, VertexModule, FragmentModule, ProgramParameters))
     {
         return false;
     }
