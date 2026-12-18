@@ -147,19 +147,6 @@ constexpr bool RHIHasFlag(ERHIBufferUsageFlags Value, ERHIBufferUsageFlags Flag)
     return (Value & Flag) != ERHIBufferUsageFlags::None;
 }
 
-enum class ERHIShaderBinaryFormat : uint8_t
-{
-    Unknown,
-    SPIRV,
-    DXBC,
-    DXIL,
-    GLSL,
-    GLSLES,
-    MSL,
-    MetalLibrary,
-    WGSL
-};
-
 struct FRHIBufferCreateDesc
 {
     uint64_t Size = 0;

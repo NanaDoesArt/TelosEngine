@@ -41,6 +41,19 @@ enum class ERHIFormat : uint8_t
     D32Float
 };
 
+
+enum class ERHIShaderBinaryFormat : uint8_t
+{
+    Unknown,
+    SPIRV,
+    DXBC,
+    DXIL,
+    GLSL,
+    GLSLES,
+    MSL,
+    MetalLibrary,
+    WGSL
+};
 // Linear color used for clear operations. Kept as floats so callers do not have to
 // know a backend's packed-channel convention.
 struct FRHIColor
