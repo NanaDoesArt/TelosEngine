@@ -402,13 +402,129 @@ enum class ERHIDepthCompare : uint8_t
     Never
 };
 
+enum class ERHIFrontFace : uint8_t
+{
+    Clockwise,
+    CounterClockwise
+};
+
+enum class ERHIPolygonMode : uint8_t
+{
+    Fill,
+    Line,
+    Point
+};
+
+enum class ERHIStencilOperation : uint8_t
+{
+    Keep,
+    Zero,
+    Replace,
+    IncrementClamp,
+    DecrementClamp,
+    Invert,
+    IncrementWrap,
+    DecrementWrap
+};
+
+enum class ERHIBlendFactor : uint8_t
+{
+    Zero,
+    One,
+    SourceColor,
+    OneMinusSourceColor,
+    DestinationColor,
+    OneMinusDestinationColor,
+    SourceAlpha,
+    OneMinusSourceAlpha,
+    DestinationAlpha,
+    OneMinusDestinationAlpha,
+    ConstantColor,
+    OneMinusConstantColor,
+    ConstantAlpha,
+    OneMinusConstantAlpha
+};
+
+enum class ERHIBlendOperation : uint8_t
+{
+    Add,
+    Subtract,
+    ReverseSubtract,
+    Minimum,
+    Maximum
+};
+
+enum class ERHIColorWriteMask : uint8_t
+{
+    None = 0,
+    Red = 1u << 0,
+    Green = 1u << 1,
+    Blue = 1u << 2,
+    Alpha = 1u << 3,
+    All = Red | Green | Blue | Alpha
+};
+
+constexpr ERHIColorWriteMask operator|(ERHIColorWriteMask A, ERHIColorWriteMask B)
+{
+    return static_cast<ERHIColorWriteMask>(
+        static_cast<uint8_t>(A) | static_cast<uint8_t>(B));
+}
+
+constexpr bool RHIHasFlag(ERHIColorWriteMask Value, ERHIColorWriteMask Flag)
+{
+    return (static_cast<uint8_t>(Value) & static_cast<uint8_t>(Flag))
+        == static_cast<uint8_t>(Flag);
+}
+
+struct FRHIBlendAttachmentState
+{
+    bool bEnabled = false;
+    ERHIBlendFactor SourceColor = ERHIBlendFactor::One;
+    ERHIBlendFactor DestinationColor = ERHIBlendFactor::Zero;
+    ERHIBlendOperation ColorOperation = ERHIBlendOperation::Add;
+    ERHIBlendFactor SourceAlpha = ERHIBlendFactor::One;
+    ERHIBlendFactor DestinationAlpha = ERHIBlendFactor::Zero;
+    ERHIBlendOperation AlphaOperation = ERHIBlendOperation::Add;
+    ERHIColorWriteMask WriteMask = ERHIColorWriteMask::All;
+};
+
+struct FRHIStencilFaceState
+{
+    ERHIDepthCompare Compare = ERHIDepthCompare::Always;
+    ERHIStencilOperation StencilFail = ERHIStencilOperation::Keep;
+    ERHIStencilOperation DepthFail = ERHIStencilOperation::Keep;
+    ERHIStencilOperation Pass = ERHIStencilOperation::Keep;
+};
+
 struct FRHIPipelineState
 {
+    // The first five members preserve the old immediate-pass defaults.
     ERHICullMode CullMode = ERHICullMode::CounterClockwise;
     ERHIDepthCompare DepthCompare = ERHIDepthCompare::LessEqual;
     bool bDepthTest = true;
     bool bDepthWrite = true;
     bool bBlendEnabled = false;
+
+    ERHIFrontFace FrontFace = ERHIFrontFace::CounterClockwise;
+    ERHIPolygonMode PolygonMode = ERHIPolygonMode::Fill;
+    bool bDepthClampEnabled = false;
+    bool bDepthBiasEnabled = false;
+    float DepthBiasConstant = 0.0f;
+    float DepthBiasSlope = 0.0f;
+    float DepthBiasClamp = 0.0f;
+
+    bool bStencilTest = false;
+    uint8_t StencilReadMask = 0xFF;
+    uint8_t StencilWriteMask = 0xFF;
+    FRHIStencilFaceState FrontStencil;
+    FRHIStencilFaceState BackStencil;
+
+    bool bAlphaToCoverage = false;
+    uint8_t SampleCount = 1;
+
+    // Empty preserves the legacy bBlendEnabled behavior for one color target.
+    // Otherwise one state is supplied for each color attachment.
+    TArray<FRHIBlendAttachmentState> ColorBlendStates;
 };
 
 enum class ERHIUniformType : uint8_t
