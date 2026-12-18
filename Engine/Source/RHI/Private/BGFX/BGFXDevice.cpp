@@ -503,7 +503,13 @@ public:
         Capabilities.bIsKnown = true;
         Capabilities.bComputeShaders =
             (BGFXCapabilities->supported & BGFX_CAPS_COMPUTE) != 0;
+        Capabilities.bGraphicsQueue = true;
+        Capabilities.bComputeQueue = Capabilities.bComputeShaders;
         Capabilities.MaxComputeBindings = BGFXCapabilities->limits.maxComputeBindings;
+        Capabilities.MaxTextureDimension2D = MaxBGFXDimension;
+        Capabilities.MaxColorAttachments = 1;
+        Capabilities.MaxVertexAttributes = FRHIVertexLayout::MaxAttributes;
+        Capabilities.SupportedSampleCounts = 1u;
         return Capabilities;
     }
 
@@ -1192,7 +1198,9 @@ TUniquePtr<IRHITexture> FBGFXDevice::CreateTexture(const FRHITextureDesc& InDesc
         MipHeight = std::max(1u, MipHeight / 2);
     }
 
-    if (!bInitialized || !InDesc.IsValid() || InDesc.Depth != 1
+    if (!bInitialized || !InDesc.IsValid()
+        || InDesc.Dimension != ERHITextureDimension::Texture2D
+        || InDesc.Depth != 1 || InDesc.ArrayLayers != 1 || InDesc.SampleCount != 1
         || InDesc.Width > MaxBGFXDimension || InDesc.Height > MaxBGFXDimension
         || (InDesc.NumMips != 1 && InDesc.NumMips != FullMipCount))
     {
