@@ -311,5 +311,4 @@ protected:
 // Selects the highest-priority registered backend that explicitly supports the
 // requested API. Default uses backend priority; explicit requests never silently
 // fall back to a different graphics API.
-RHI_API TUniquePtr<IRHIDevice> CreateRHIDevice(
-    ERHIGraphicsAPI RequestedAPI = ERHIGraphicsAPI::Default);
+RHI_API TUniquePtr<IRHIDevice> CreateRHIDevice(const FRHIDeviceDesc& Desc);
