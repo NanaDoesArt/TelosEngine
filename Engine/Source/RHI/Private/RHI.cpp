@@ -9,26 +9,14 @@
 #include "Core.h"
 #include "Modules/ModuleInterface.h"
 #include "Modules/ModuleManager.h"
-#include "BGFX/BGFXBackend.h"
 
 #include <cstring>
-
-namespace
-{
-    FBGFXBackend GBGFXBackend;
-}
 
 class FRHIModule : public IModuleInterface
 {
 public:
     bool StartupModule() override
     {
-        if (!FModuleManager::Get().RegisterModularFeature(&GBGFXBackend))
-        {
-            TELOS_LOG(LogCore, Error, "[Engine_RHI] Failed to register the BGFX RHI backend.");
-            return false;
-        }
-
         TELOS_LOG(LogCore, Info, "[Engine_RHI] Module started!");
         return true;
     }
