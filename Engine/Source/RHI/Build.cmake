@@ -15,7 +15,21 @@ set(PRIVATE_DEPENDENCY_MODULES
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES
 )
 
-# BGFX is an implementation detail of the RHI module. No public header includes it.
+# Graphics implementations are private to the RHI module.
+# LLGL owns the GL-family/Metal paths; NRI owns Vulkan/Direct3D.
 set(THIRD_PARTY_DEPENDENCIES
-        bgfx
+        LLGL::LLGL
+        NRI::NRI
 )
+
+# LLGL builds platform-specific renderer libraries alongside its core target.
+# Link only the renderers enabled by the dependency configuration on this host.
+foreach(_llgl_renderer IN ITEMS
+        LLGL_OpenGL
+        LLGL_OpenGLES3
+        LLGL_Metal
+        LLGL_WebGL)
+    if(TARGET ${_llgl_renderer})
+        list(APPEND THIRD_PARTY_DEPENDENCIES ${_llgl_renderer})
+    endif()
+endforeach()

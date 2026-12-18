@@ -471,7 +471,7 @@ endfunction()
 function(telos_resolve_dependency NAME)
     set(_one_value VERSION SOURCE_GIT_REPOSITORY SOURCE_GIT_TAG SOURCE_GIT_SHALLOW
         SOURCE_URL SOURCE_URL_SHA256 SOURCE_SUBDIR SOURCE_SETUP PACKAGE_BUNDLED_BY)
-    set(_multi_value TARGETS SOURCE_OPTIONS SOURCE_GIT_SUBMODULES)
+    set(_multi_value TARGETS SOURCE_OPTIONS SOURCE_GIT_SUBMODULES SOURCE_PATCH_COMMAND)
     cmake_parse_arguments(DEP "" "${_one_value}" "${_multi_value}" ${ARGN})
 
     if(DEP_UNPARSED_ARGUMENTS)
@@ -558,20 +558,20 @@ function(telos_resolve_dependency NAME)
 
             cmake_policy(SET CMP0097 NEW)
             if("SOURCE_GIT_SUBMODULES" IN_LIST DEP_KEYWORDS_MISSING_VALUES)
+                set(_fetch_args
+                    GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
+                    GIT_TAG "${DEP_SOURCE_GIT_TAG}"
+                    GIT_SHALLOW "${_git_shallow}")
                 if(DEP_SOURCE_SUBDIR)
-                    FetchContent_Declare("${NAME}"
-                        GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
-                        GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-                        GIT_SHALLOW "${_git_shallow}"
-                        GIT_SUBMODULES ""
-                        SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
-                else()
-                    FetchContent_Declare("${NAME}"
-                        GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
-                        GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-                        GIT_SHALLOW "${_git_shallow}"
-                        GIT_SUBMODULES "")
+                    list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
                 endif()
+                if(DEP_SOURCE_PATCH_COMMAND)
+                    list(APPEND _fetch_args PATCH_COMMAND ${DEP_SOURCE_PATCH_COMMAND})
+                endif()
+                # Keep this empty value as a literal FetchContent argument. A CMake
+                # list cannot reliably preserve an empty element when expanded, and
+                # omitting it makes Git recursively clone every upstream submodule.
+                FetchContent_Declare("${NAME}" ${_fetch_args} GIT_SUBMODULES "")
             else()
                 set(_fetch_args
                     GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
@@ -582,6 +582,9 @@ function(telos_resolve_dependency NAME)
                 endif()
                 if(DEP_SOURCE_SUBDIR)
                     list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+                endif()
+                if(DEP_SOURCE_PATCH_COMMAND)
+                    list(APPEND _fetch_args PATCH_COMMAND ${DEP_SOURCE_PATCH_COMMAND})
                 endif()
                 FetchContent_Declare("${NAME}" ${_fetch_args})
             endif()
@@ -594,6 +597,9 @@ function(telos_resolve_dependency NAME)
             endif()
             if(DEP_SOURCE_SUBDIR)
                 list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
+            endif()
+            if(DEP_SOURCE_PATCH_COMMAND)
+                list(APPEND _fetch_args PATCH_COMMAND ${DEP_SOURCE_PATCH_COMMAND})
             endif()
             FetchContent_Declare("${NAME}" ${_fetch_args})
         endif()

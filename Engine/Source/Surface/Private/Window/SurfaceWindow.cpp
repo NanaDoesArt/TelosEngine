@@ -1,7 +1,7 @@
 #include "Window/SurfaceWindow.h"
 
 #include "Core.h"
-#include "RHI/RHIDevice.h"
+
 
 // SurfaceWindow is currently a declarative root widget plus a non-owning attachment to the
 // Application module's FWindow. Window creation and destruction are coordinated by
@@ -16,12 +16,12 @@ SurfaceWindow::~SurfaceWindow()
     DestroyRenderObjects();
 }
 
-IRHIDevice* SurfaceWindow::GetRenderDevice() const
+FRenderDevice* SurfaceWindow::GetRenderDevice() const
 {
-    return RenderTarget ? RenderTarget->GetResource().GetDevice() : nullptr;
+    return RenderTarget ? RenderTarget->GetResource().GetRenderDevice() : nullptr;
 }
 
-bool SurfaceWindow::CreateRenderObjects(IRHIDevice& Device, uint32_t Width, uint32_t Height)
+bool SurfaceWindow::CreateRenderObjects(FRenderDevice& Device, uint32_t Width, uint32_t Height)
 {
     DestroyRenderObjects();
 

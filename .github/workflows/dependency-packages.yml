@@ -5,6 +5,7 @@ on:
     branches:
       - cross-platform-support
       - master
+      - Shaders-Render-RHI
     paths:
       - "CMakeLists.txt"
       - "Engine/Dependencies.cmake"
@@ -77,6 +78,11 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: Set up CMake 3.30
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.30.x'
+
 
       - name: Install Linux engine build dependencies
         if: runner.os == 'Linux'
@@ -84,9 +90,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes cmake ninja-build \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libx11-dev libx11-xcb-dev libxcb-randr0-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
             libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-            libwayland-egl-backend-dev libdecor-0-dev libasound2-dev
+            libwayland-egl-backend-dev libdecor-0-dev libasound2-dev libgl1-mesa-dev
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -113,7 +119,7 @@ jobs:
           parallel=2
           if [[ "$RUNNER_OS" == "Windows" ]]; then parallel=1; fi
           cmake --build build/dependency-packages --config Release \
-            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core bgfx \
+            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core LLGL NRI \
             --parallel "$parallel"
 
       - name: Build dependency libraries (Debug)
@@ -122,7 +128,7 @@ jobs:
           parallel=2
           if [[ "$RUNNER_OS" == "Windows" ]]; then parallel=1; fi
           cmake --build build/dependency-packages --config Debug \
-            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core bgfx \
+            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core LLGL NRI \
             --parallel "$parallel"
 
       - name: Stage and archive dependency packages

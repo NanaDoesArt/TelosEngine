@@ -4,16 +4,16 @@
 
 #include "SurfaceAPI.h"
 
-class IRHIDevice;
+class FRenderDevice;
 class IShaderProgramFactory;
 class SurfaceWindow;
 
-// Surface's per-window compositor. Engine supplies the RHI device and shader
+// Surface's per-window compositor. Engine supplies the RenderCore device and shader
 // program provider; Surface owns window targets, ordered layers, and presentation.
 class Surface_API FSurfaceRenderer
 {
 public:
-    FSurfaceRenderer(IRHIDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
+    FSurfaceRenderer(FRenderDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
     ~FSurfaceRenderer();
 
     FSurfaceRenderer(const FSurfaceRenderer&) = delete;
@@ -23,7 +23,7 @@ public:
     void Shutdown();
 
     bool IsInitialized() const;
-    IRHIDevice* GetDevice() const { return Device; }
+    FRenderDevice* GetRenderDevice() const { return Device; }
 
     bool InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height);
     void ShutdownWindow(SurfaceWindow& Window);
@@ -31,6 +31,6 @@ public:
     void RenderWindow(SurfaceWindow& Window, float DeltaSeconds);
 
 private:
-    IRHIDevice* Device = nullptr; // Non-owning; Engine controls its lifetime.
+    FRenderDevice* Device = nullptr; // Non-owning; Engine controls its lifetime.
     IShaderProgramFactory* ShaderPrograms = nullptr; // Non-owning; Engine supplies the provider.
 };

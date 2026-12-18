@@ -1,7 +1,7 @@
 #include "Render/SurfaceRenderer.h"
 
 #include "Core.h"
-#include "RHI/RHIDevice.h"
+#include "RenderCore/RenderDevice.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "RenderCore/Renderer.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -9,7 +9,7 @@
 #include "Window/SurfaceWindow.h"
 
 FSurfaceRenderer::FSurfaceRenderer(
-    IRHIDevice* InDevice,
+    FRenderDevice* InDevice,
     IShaderProgramFactory* InShaderPrograms)
     : Device(InDevice)
     , ShaderPrograms(InShaderPrograms)
@@ -26,7 +26,7 @@ bool FSurfaceRenderer::Initialize()
     if (!Device)
     {
         TELOS_LOG(LogCore, Error,
-            "[Surface] Cannot initialize the compositor without an engine RHI device.");
+            "[Surface] Cannot initialize the compositor without an engine RenderCore device.");
         return false;
     }
 
@@ -50,7 +50,7 @@ void FSurfaceRenderer::Shutdown()
 
 bool FSurfaceRenderer::IsInitialized() const
 {
-    return Device != nullptr && ShaderPrograms != nullptr;
+    return Device != nullptr && Device->IsInitialized() && ShaderPrograms != nullptr;
 }
 
 bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
@@ -85,10 +85,13 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         return;
     }
 
-    // Surface is the top-level compositor: clear the window once, then let its
-    // ordered layers contribute their contents within the target.
-    BackgroundPass->Begin(Resource, Resource.GetRect());
+    // One target-scoped frame owns the acquired swapchain image. The background
+    // pass and scene viewport command lists all render to that image; presentation
+    // occurs only after every layer has submitted its work.
+    if (!Resource.BeginFrame())
+        return;
     BackgroundPass->SetClearColor(Target->GetClearColor());
+    BackgroundPass->Begin(Resource, Resource.GetRect());
     BackgroundPass->Clear();
     BackgroundPass->End();
 
@@ -100,4 +103,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         ShaderPrograms
     };
     Renderer->Render(Context);
+    if (!Resource.EndFrame())
+    {
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");
+    }
 }

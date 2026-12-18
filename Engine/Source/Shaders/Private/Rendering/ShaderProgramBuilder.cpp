@@ -1,8 +1,11 @@
 #include "Rendering/ShaderProgramBuilder.h"
 
+#include "Core.h"
+
 #include <limits>
 #include <filesystem>
 #include <system_error>
+#include <fstream>
 
 namespace
 {
@@ -14,19 +17,6 @@ namespace
         case EShaderStage::Fragment: return ERHIShaderStage::Fragment;
         case EShaderStage::Compute: return ERHIShaderStage::Compute;
         default: return ERHIShaderStage::Vertex;
-        }
-    }
-
-    ERHIShaderScalarType ToRHIScalarType(EShaderScalarType Type)
-    {
-        switch (Type)
-        {
-        case EShaderScalarType::Bool: return ERHIShaderScalarType::Bool;
-        case EShaderScalarType::Int: return ERHIShaderScalarType::Int;
-        case EShaderScalarType::UInt: return ERHIShaderScalarType::UInt;
-        case EShaderScalarType::Float: return ERHIShaderScalarType::Float;
-        case EShaderScalarType::Double: return ERHIShaderScalarType::Double;
-        default: return ERHIShaderScalarType::Unknown;
         }
     }
 
@@ -59,76 +49,80 @@ namespace
         return true;
     }
 
-    void CopyInterface(
-        const FShaderStageInterface& Source,
-        FRHIShaderStageInterface& Destination)
-    {
-        for (const FShaderInterfaceVariable& Variable : Source.Inputs)
-        {
-            FRHIShaderVarying& Varying = Destination.Inputs.Emplace();
-            Varying.Name = Variable.Name;
-            Varying.Semantic = Variable.Semantic;
-            Varying.SemanticIndex = Variable.SemanticIndex;
-            Varying.Location = Variable.Location;
-            Varying.ScalarType = ToRHIScalarType(Variable.ScalarType);
-            Varying.ComponentCount = Variable.ComponentCount;
-            Varying.bSystemValue = Variable.bSystemValue;
-        }
-        for (const FShaderInterfaceVariable& Variable : Source.Outputs)
-        {
-            FRHIShaderVarying& Varying = Destination.Outputs.Emplace();
-            Varying.Name = Variable.Name;
-            Varying.Semantic = Variable.Semantic;
-            Varying.SemanticIndex = Variable.SemanticIndex;
-            Varying.Location = Variable.Location;
-            Varying.ScalarType = ToRHIScalarType(Variable.ScalarType);
-            Varying.ComponentCount = Variable.ComponentCount;
-            Varying.bSystemValue = Variable.bSystemValue;
-        }
-    }
-
-    ERHIShaderParameterKind ToRHIParameterKind(EShaderParameterKind Kind)
+    ERenderShaderParameterKind ToRenderParameterKind(EShaderParameterKind Kind)
     {
         switch (Kind)
         {
-        case EShaderParameterKind::Uniform: return ERHIShaderParameterKind::Uniform;
-        case EShaderParameterKind::UniformBuffer: return ERHIShaderParameterKind::UniformBuffer;
-        case EShaderParameterKind::Texture: return ERHIShaderParameterKind::Texture;
-        case EShaderParameterKind::Sampler: return ERHIShaderParameterKind::Sampler;
-        case EShaderParameterKind::StorageTexture: return ERHIShaderParameterKind::StorageTexture;
-        case EShaderParameterKind::StorageBuffer: return ERHIShaderParameterKind::StorageBuffer;
-        default: return ERHIShaderParameterKind::Uniform;
+        case EShaderParameterKind::Uniform: return ERenderShaderParameterKind::Uniform;
+        case EShaderParameterKind::UniformBuffer: return ERenderShaderParameterKind::UniformBuffer;
+        case EShaderParameterKind::Texture: return ERenderShaderParameterKind::Texture;
+        case EShaderParameterKind::Sampler: return ERenderShaderParameterKind::Sampler;
+        case EShaderParameterKind::StorageTexture: return ERenderShaderParameterKind::StorageTexture;
+        case EShaderParameterKind::StorageBuffer: return ERenderShaderParameterKind::StorageBuffer;
+        default: return ERenderShaderParameterKind::Uniform;
         }
     }
 
-    ERHIShaderParameterValueType ToRHIParameterValueType(EShaderParameterValueType Type)
+    ERenderShaderParameterValueType ToRenderParameterValueType(EShaderParameterValueType Type)
     {
         switch (Type)
         {
-        case EShaderParameterValueType::Scalar: return ERHIShaderParameterValueType::Scalar;
-        case EShaderParameterValueType::Vector: return ERHIShaderParameterValueType::Vector;
-        case EShaderParameterValueType::Matrix: return ERHIShaderParameterValueType::Matrix;
-        case EShaderParameterValueType::Texture: return ERHIShaderParameterValueType::Texture;
-        case EShaderParameterValueType::Sampler: return ERHIShaderParameterValueType::Sampler;
-        case EShaderParameterValueType::Storage: return ERHIShaderParameterValueType::Storage;
-        default: return ERHIShaderParameterValueType::Unknown;
+        case EShaderParameterValueType::Scalar: return ERenderShaderParameterValueType::Scalar;
+        case EShaderParameterValueType::Vector: return ERenderShaderParameterValueType::Vector;
+        case EShaderParameterValueType::Matrix: return ERenderShaderParameterValueType::Matrix;
+        case EShaderParameterValueType::Texture: return ERenderShaderParameterValueType::Texture;
+        case EShaderParameterValueType::Sampler: return ERenderShaderParameterValueType::Sampler;
+        case EShaderParameterValueType::Storage: return ERenderShaderParameterValueType::Storage;
+        default: return ERenderShaderParameterValueType::Unknown;
         }
     }
 
-    ERHIShaderParameterAccess ToRHIParameterAccess(EShaderParameterAccess Access)
+    ERenderShaderParameterAccess ToRenderParameterAccess(EShaderParameterAccess Access)
     {
         switch (Access)
         {
-        case EShaderParameterAccess::ReadOnly: return ERHIShaderParameterAccess::ReadOnly;
-        case EShaderParameterAccess::WriteOnly: return ERHIShaderParameterAccess::WriteOnly;
-        case EShaderParameterAccess::ReadWrite: return ERHIShaderParameterAccess::ReadWrite;
-        default: return ERHIShaderParameterAccess::None;
+        case EShaderParameterAccess::ReadOnly: return ERenderShaderParameterAccess::ReadOnly;
+        case EShaderParameterAccess::WriteOnly: return ERenderShaderParameterAccess::WriteOnly;
+        case EShaderParameterAccess::ReadWrite: return ERenderShaderParameterAccess::ReadWrite;
+        default: return ERenderShaderParameterAccess::None;
+        }
+    }
+
+    ERenderShaderScalarType ToRenderScalarType(EShaderScalarType Type)
+    {
+        switch (Type)
+        {
+        case EShaderScalarType::Bool: return ERenderShaderScalarType::Bool;
+        case EShaderScalarType::Int: return ERenderShaderScalarType::Int;
+        case EShaderScalarType::UInt: return ERenderShaderScalarType::UInt;
+        case EShaderScalarType::Float: return ERenderShaderScalarType::Float;
+        case EShaderScalarType::Double: return ERenderShaderScalarType::Double;
+        default: return ERenderShaderScalarType::Unknown;
+        }
+    }
+
+    ERenderShaderResourceDimension ToRenderResourceDimension(EShaderResourceDimension Dimension)
+    {
+        switch (Dimension)
+        {
+        case EShaderResourceDimension::Texture1D: return ERenderShaderResourceDimension::Texture1D;
+        case EShaderResourceDimension::Texture2D: return ERenderShaderResourceDimension::Texture2D;
+        case EShaderResourceDimension::Texture2DArray: return ERenderShaderResourceDimension::Texture2DArray;
+        case EShaderResourceDimension::Texture2DMS: return ERenderShaderResourceDimension::Texture2DMS;
+        case EShaderResourceDimension::Texture2DMSArray: return ERenderShaderResourceDimension::Texture2DMSArray;
+        case EShaderResourceDimension::Texture3D: return ERenderShaderResourceDimension::Texture3D;
+        case EShaderResourceDimension::TextureCube: return ERenderShaderResourceDimension::TextureCube;
+        case EShaderResourceDimension::TextureCubeArray: return ERenderShaderResourceDimension::TextureCubeArray;
+        case EShaderResourceDimension::TypedBuffer: return ERenderShaderResourceDimension::TypedBuffer;
+        case EShaderResourceDimension::StructuredBuffer: return ERenderShaderResourceDimension::StructuredBuffer;
+        case EShaderResourceDimension::ByteAddressBuffer: return ERenderShaderResourceDimension::ByteAddressBuffer;
+        default: return ERenderShaderResourceDimension::Unknown;
         }
     }
 
     bool AreParametersCompatible(
-        const FRHIShaderParameter& A,
-        const FRHIShaderParameter& B)
+        const FShaderProgramParameter& A,
+        const FShaderProgramParameter& B)
     {
         return A.Name == B.Name
             && A.TypeName == B.TypeName
@@ -143,13 +137,14 @@ namespace
             && A.Size == B.Size
             && A.BindingIndex == B.BindingIndex
             && A.BindingSlot == B.BindingSlot
-            && A.Access == B.Access;
+            && A.Access == B.Access
+            && A.Dimension == B.Dimension;
     }
 
     bool MergeStageParameters(
         const FShaderStageReflection& StageReflection,
         ERHIShaderStage Stage,
-        TArray<FRHIShaderParameter>& InOutParameters)
+        TArray<FShaderProgramParameter>& InOutParameters)
     {
         const uint8_t StageMask = RHIShaderStageBit(Stage);
         for (const FShaderStageParameter& Source : StageReflection.Parameters)
@@ -157,12 +152,12 @@ namespace
             if (Source.Name.IsEmpty())
                 continue;
 
-            FRHIShaderParameter Candidate;
+            FShaderProgramParameter Candidate;
             Candidate.Name = Source.Name;
             Candidate.TypeName = Source.TypeName;
-            Candidate.Kind = ToRHIParameterKind(Source.Kind);
-            Candidate.ValueType = ToRHIParameterValueType(Source.ValueType);
-            Candidate.ScalarType = ToRHIScalarType(Source.ScalarType);
+            Candidate.Kind = ToRenderParameterKind(Source.Kind);
+            Candidate.ValueType = ToRenderParameterValueType(Source.ValueType);
+            Candidate.ScalarType = ToRenderScalarType(Source.ScalarType);
             Candidate.ComponentCount = Source.ComponentCount;
             Candidate.RowCount = Source.RowCount;
             Candidate.ColumnCount = Source.ColumnCount;
@@ -171,12 +166,13 @@ namespace
             Candidate.Size = Source.Size;
             Candidate.BindingIndex = Source.BindingIndex;
             Candidate.BindingSlot = Source.BindingSlot;
-            Candidate.Access = ToRHIParameterAccess(Source.Access);
+            Candidate.Access = ToRenderParameterAccess(Source.Access);
+            Candidate.Dimension = ToRenderResourceDimension(Source.Dimension);
             Candidate.StageMask = StageMask;
             Candidate.bUsed = Source.bUsed;
 
-            FRHIShaderParameter* Existing = nullptr;
-            for (FRHIShaderParameter& Parameter : InOutParameters)
+            FShaderProgramParameter* Existing = nullptr;
+            for (FShaderProgramParameter& Parameter : InOutParameters)
             {
                 if (Parameter.Name == Candidate.Name)
                 {
@@ -202,12 +198,12 @@ namespace
         return true;
     }
 
-    struct FIntermediateShaderCleanup
+    struct FShaderOutputCleanup
     {
         const FShaderCompileDesc& Vertex;
         const FShaderCompileDesc& Fragment;
 
-        ~FIntermediateShaderCleanup()
+        ~FShaderOutputCleanup()
         {
             std::error_code Error;
             if (!Vertex.bKeepIntermediate && !Vertex.OutputPath.IsEmpty())
@@ -222,11 +218,11 @@ namespace
         }
     };
 
-    struct FIntermediateComputeCleanup
+    struct FComputeShaderOutputCleanup
     {
         const FShaderCompileDesc& Compute;
 
-        ~FIntermediateComputeCleanup()
+        ~FComputeShaderOutputCleanup()
         {
             if (!Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
             {
@@ -236,26 +232,93 @@ namespace
         }
     };
 
-    void ApplyCompilerTarget(
-        const FRHIShaderCompilerOptions& CompilerOptions,
-        FShaderCompileDesc& CompileDesc)
+    struct FShaderTargetInfo
     {
-        switch (CompilerOptions.SourceLanguage)
+        const char* Target = nullptr;
+        const char* Profile = nullptr;
+        ERHIShaderBinaryFormat Format = ERHIShaderBinaryFormat::Unknown;
+    };
+
+    bool ResolveShaderTarget(ERenderGraphicsAPI GraphicsAPI, FShaderTargetInfo& OutTarget)
+    {
+        switch (GraphicsAPI)
         {
-        case ERHIShaderSourceLanguage::GLSL: CompileDesc.IntermediateTarget = "glsl"; break;
-        case ERHIShaderSourceLanguage::SPIRV: CompileDesc.IntermediateTarget = "spirv"; break;
-        case ERHIShaderSourceLanguage::HLSL: CompileDesc.IntermediateTarget = "hlsl"; break;
-        case ERHIShaderSourceLanguage::MSL: CompileDesc.IntermediateTarget = "metal"; break;
-        case ERHIShaderSourceLanguage::WGSL: CompileDesc.IntermediateTarget = "wgsl"; break;
-        default: break;
+        case ERenderGraphicsAPI::Vulkan:
+            OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
+            return true;
+        case ERenderGraphicsAPI::Direct3D11:
+            OutTarget = { "dxbc", "sm_5_0", ERHIShaderBinaryFormat::DXBC };
+            return true;
+        case ERenderGraphicsAPI::Direct3D12:
+            OutTarget = { "dxil", "sm_6_0", ERHIShaderBinaryFormat::DXIL };
+            return true;
+        case ERenderGraphicsAPI::Metal:
+            // Slang's Metal target selects the platform language version itself.
+            OutTarget = { "metal", "", ERHIShaderBinaryFormat::MSL };
+            return true;
+        case ERenderGraphicsAPI::OpenGL:
+            // Slang emits Vulkan-flavoured GLSL. This path is intended for the
+            // modern desktop GL binding model; it is not an ESSL fallback.
+            OutTarget = { "glsl", "glsl_450", ERHIShaderBinaryFormat::GLSL };
+            return true;
+        case ERenderGraphicsAPI::OpenGLES:
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Slang does not emit GLSL ES. OpenGLES needs an ESSL translation path.");
+            return false;
+        case ERenderGraphicsAPI::Default:
+        default:
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Cannot select a shader target without a concrete graphics API.");
+            return false;
         }
-        CompileDesc.IntermediateProfile = CompilerOptions.Profile;
-        CompileDesc.bColumnMajorMatrices =
-            CompilerOptions.MatrixLayout == ERHIShaderMatrixLayout::ColumnMajor;
+    }
+
+    bool ApplyCompilerTarget(
+        ERenderGraphicsAPI GraphicsAPI,
+        FShaderCompileDesc& CompileDesc,
+        ERHIShaderBinaryFormat& OutFormat)
+    {
+        FShaderTargetInfo Target;
+        if (!ResolveShaderTarget(GraphicsAPI, Target))
+            return false;
+
+        CompileDesc.Target = Target.Target;
+        CompileDesc.Profile = Target.Profile;
+        // Keep the engine's established column-major Slang output convention.
+        CompileDesc.bColumnMajorMatrices = true;
+        OutFormat = Target.Format;
+        return true;
+    }
+
+    bool ReadCompiledShader(const FString& OutputPath, TArray<uint8_t>& OutBinary)
+    {
+        if (OutputPath.IsEmpty())
+            return false;
+
+        std::ifstream Input(OutputPath.CStr(), std::ios::binary | std::ios::ate);
+        if (!Input)
+            return false;
+
+        const std::streamoff FileSize = Input.tellg();
+        if (FileSize <= 0
+            || FileSize > static_cast<std::streamoff>(TArray<uint8_t>::MaxSize))
+        {
+            return false;
+        }
+
+        OutBinary.SetNum(static_cast<int32_t>(FileSize));
+        Input.seekg(0, std::ios::beg);
+        Input.read(reinterpret_cast<char*>(OutBinary.GetData()), static_cast<std::streamsize>(FileSize));
+        if (Input.gcount() != static_cast<std::streamsize>(FileSize))
+        {
+            OutBinary.Empty();
+            return false;
+        }
+        return true;
     }
 
     bool CompileComputeProgram(
-        IRHIDevice& Device,
+        FRenderDevice& Device,
         const FShaderProgramCompileDesc& Desc,
         FShaderProgram& OutProgram)
     {
@@ -265,53 +328,38 @@ namespace
             return false;
         }
 
-        const FRHIShaderCompilerOptions CompilerOptions = Device.GetShaderCompilerOptions();
-        if (!CompilerOptions.IsValid())
-            return false;
-
         FShaderProgramCompileDesc EffectiveDesc = Desc;
-        ApplyCompilerTarget(CompilerOptions, EffectiveDesc.ComputeShader);
-        FIntermediateComputeCleanup Cleanup{ EffectiveDesc.ComputeShader };
+        ERHIShaderBinaryFormat ShaderFormat = ERHIShaderBinaryFormat::Unknown;
+        if (!ApplyCompilerTarget(
+            Device.GetGraphicsAPI(), EffectiveDesc.ComputeShader, ShaderFormat))
+        {
+            return false;
+        }
+        FComputeShaderOutputCleanup Cleanup{ EffectiveDesc.ComputeShader };
 
         FShaderStageReflection Reflection;
-        if (!FShaderCompiler::CompileComputeToIntermediate(EffectiveDesc.ComputeShader, &Reflection))
+        if (!FShaderCompiler::CompileComputeToTarget(EffectiveDesc.ComputeShader, &Reflection))
             return false;
 
-        TArray<FRHIShaderParameter> ProgramParameters;
+        TArray<FShaderProgramParameter> ProgramParameters;
         if (!MergeStageParameters(Reflection, ERHIShaderStage::Compute, ProgramParameters))
             return false;
 
-        FRHIShaderCompileDesc ComputeCompileDesc;
-        ComputeCompileDesc.SourcePath = EffectiveDesc.ComputeShader.OutputPath;
-        ComputeCompileDesc.WorkingDirectory = EffectiveDesc.ComputeShader.WorkingDirectory;
-        ComputeCompileDesc.EntryPoint = EffectiveDesc.ComputeShader.EntryPoint;
-        ComputeCompileDesc.Stage = ERHIShaderStage::Compute;
-        ComputeCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
-        CopyInterface(Reflection.Interface, ComputeCompileDesc.Interface);
-
         TArray<uint8_t> ComputeBinary;
-        if (!Device.CompileShader(ComputeCompileDesc, ComputeBinary)
-            || ComputeBinary.IsEmpty()
-            || static_cast<uint64_t>(ComputeBinary.Num())
-                > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
-        {
+        if (!ReadCompiledShader(EffectiveDesc.ComputeShader.OutputPath, ComputeBinary))
             return false;
-        }
 
-        FRHIComputeShaderProgramDesc RHIDesc;
-        RHIDesc.ComputeShaderData = ComputeBinary.GetData();
-        RHIDesc.ComputeShaderSize = static_cast<uint32_t>(ComputeBinary.Num());
-        for (uint32_t Index = 0; Index < 3; ++Index)
-        {
-            RHIDesc.ThreadGroupSize[Index] = Reflection.ThreadGroupSize[Index]
-                ? Reflection.ThreadGroupSize[Index]
-                : 1;
-        }
+        FRHIShaderModuleDesc RHIDesc;
+        RHIDesc.Stage = ERHIShaderStage::Compute;
+        RHIDesc.Format = ShaderFormat;
+        RHIDesc.Code = ComputeBinary.GetData();
+        RHIDesc.CodeSize = static_cast<uint64_t>(ComputeBinary.Num());
+        RHIDesc.EntryPoint = EffectiveDesc.ComputeShader.EntryPoint.CStr();
         RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty()
             ? nullptr : EffectiveDesc.DebugName.CStr();
 
         FShaderProgram CreatedProgram;
-        if (!CreatedProgram.Create(Device, RHIDesc, ProgramParameters))
+        if (!CreatedProgram.Create(Device, RHIDesc, Reflection.ThreadGroupSize, ProgramParameters))
             return false;
 
         OutProgram = eastl::move(CreatedProgram);
@@ -320,7 +368,7 @@ namespace
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(
-    IRHIDevice& Device,
+    FRenderDevice& Device,
     const FShaderProgramCompileDesc& Desc,
     FShaderProgram& OutProgram)
 {
@@ -336,22 +384,27 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    const FRHIShaderCompilerOptions CompilerOptions = Device.GetShaderCompilerOptions();
-    if (!CompilerOptions.IsValid())
+    FShaderProgramCompileDesc EffectiveDesc = Desc;
+    ERHIShaderBinaryFormat ShaderFormat = ERHIShaderBinaryFormat::Unknown;
+    if (!ApplyCompilerTarget(
+            Device.GetGraphicsAPI(), EffectiveDesc.VertexShader, ShaderFormat))
     {
         return false;
     }
-
-    FShaderProgramCompileDesc EffectiveDesc = Desc;
-    ApplyCompilerTarget(CompilerOptions, EffectiveDesc.VertexShader);
-    ApplyCompilerTarget(CompilerOptions, EffectiveDesc.FragmentShader);
+    ERHIShaderBinaryFormat FragmentShaderFormat = ERHIShaderBinaryFormat::Unknown;
+    if (!ApplyCompilerTarget(
+            Device.GetGraphicsAPI(), EffectiveDesc.FragmentShader, FragmentShaderFormat)
+        || FragmentShaderFormat != ShaderFormat)
+    {
+        return false;
+    }
 
     FShaderStageInterface VertexInterface;
     FShaderStageInterface FragmentInterface;
     FShaderStageReflection VertexReflection;
     FShaderStageReflection FragmentReflection;
-    FIntermediateShaderCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
-    if (!FShaderCompiler::CompileProgramToIntermediate(
+    FShaderOutputCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
+    if (!FShaderCompiler::CompileProgramToTarget(
         EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
         &VertexInterface, &FragmentInterface,
         &VertexReflection, &FragmentReflection))
@@ -359,7 +412,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    TArray<FRHIShaderParameter> ProgramParameters;
+    TArray<FShaderProgramParameter> ProgramParameters;
     if (!MergeStageParameters(VertexReflection, ERHIShaderStage::Vertex, ProgramParameters)
         || !MergeStageParameters(FragmentReflection, ERHIShaderStage::Fragment, ProgramParameters))
     {
@@ -371,26 +424,10 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    FRHIShaderCompileDesc VertexCompileDesc;
-    VertexCompileDesc.SourcePath = EffectiveDesc.VertexShader.OutputPath;
-    VertexCompileDesc.WorkingDirectory = EffectiveDesc.VertexShader.WorkingDirectory;
-    VertexCompileDesc.EntryPoint = EffectiveDesc.VertexShader.EntryPoint;
-    VertexCompileDesc.Stage = ToRHIStage(EffectiveDesc.VertexShader.Stage);
-    VertexCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
-    CopyInterface(VertexInterface, VertexCompileDesc.Interface);
-
-    FRHIShaderCompileDesc FragmentCompileDesc;
-    FragmentCompileDesc.SourcePath = EffectiveDesc.FragmentShader.OutputPath;
-    FragmentCompileDesc.WorkingDirectory = EffectiveDesc.FragmentShader.WorkingDirectory;
-    FragmentCompileDesc.EntryPoint = EffectiveDesc.FragmentShader.EntryPoint;
-    FragmentCompileDesc.Stage = ToRHIStage(EffectiveDesc.FragmentShader.Stage);
-    FragmentCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
-    CopyInterface(FragmentInterface, FragmentCompileDesc.Interface);
-
     TArray<uint8_t> VertexBinary;
     TArray<uint8_t> FragmentBinary;
-    if (!Device.CompileShader(VertexCompileDesc, VertexBinary)
-        || !Device.CompileShader(FragmentCompileDesc, FragmentBinary))
+    if (!ReadCompiledShader(EffectiveDesc.VertexShader.OutputPath, VertexBinary)
+        || !ReadCompiledShader(EffectiveDesc.FragmentShader.OutputPath, FragmentBinary))
     {
         return false;
     }
@@ -405,15 +442,24 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    FRHIShaderProgramDesc RHIDesc;
-    RHIDesc.VertexShaderData = VertexBinary.GetData();
-    RHIDesc.VertexShaderSize = static_cast<uint32_t>(VertexBinary.Num());
-    RHIDesc.FragmentShaderData = FragmentBinary.GetData();
-    RHIDesc.FragmentShaderSize = static_cast<uint32_t>(FragmentBinary.Num());
-    RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
+    FRHIShaderModuleDesc VertexModule;
+    VertexModule.Stage = ERHIShaderStage::Vertex;
+    VertexModule.Format = ShaderFormat;
+    VertexModule.Code = VertexBinary.GetData();
+    VertexModule.CodeSize = static_cast<uint64_t>(VertexBinary.Num());
+    VertexModule.EntryPoint = EffectiveDesc.VertexShader.EntryPoint.CStr();
+    VertexModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
+
+    FRHIShaderModuleDesc FragmentModule;
+    FragmentModule.Stage = ERHIShaderStage::Fragment;
+    FragmentModule.Format = FragmentShaderFormat;
+    FragmentModule.Code = FragmentBinary.GetData();
+    FragmentModule.CodeSize = static_cast<uint64_t>(FragmentBinary.Num());
+    FragmentModule.EntryPoint = EffectiveDesc.FragmentShader.EntryPoint.CStr();
+    FragmentModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
-    if (!CreatedProgram.Create(Device, RHIDesc, ProgramParameters))
+    if (!CreatedProgram.Create(Device, VertexModule, FragmentModule, ProgramParameters))
     {
         return false;
     }
@@ -423,7 +469,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(
-    IRHIDevice& Device,
+    FRenderDevice& Device,
     const FShaderComputeProgramCompileDesc& Desc,
     FShaderProgram& OutProgram)
 {

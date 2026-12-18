@@ -1,7 +1,6 @@
 #include "RenderCore/RenderTargetResource.h"
 
 #include "Core.h"
-#include "RHI/RHIDevice.h"
 #include "RenderCore/GPUResources.h"
 
 namespace
@@ -10,270 +9,744 @@ namespace
     {
         switch (Format)
         {
-        case EPixelFormat::BGRA8:
-            return ERHIFormat::BGRA8Unorm;
-        case EPixelFormat::RGBA8:
-            return ERHIFormat::RGBA8Unorm;
-        case EPixelFormat::RGBA8Srgb:
-            return ERHIFormat::RGBA8Srgb;
-        case EPixelFormat::RGBA16Float:
-            return ERHIFormat::RGBA16Float;
-        case EPixelFormat::RGBA32Float:
-            return ERHIFormat::RGBA32Float;
-        case EPixelFormat::D24S8:
-            return ERHIFormat::D24S8;
-        case EPixelFormat::D32Float:
-            return ERHIFormat::D32Float;
-        case EPixelFormat::Unknown:
-        default:
-            return ERHIFormat::Unknown;
+        case EPixelFormat::BGRA8: return ERHIFormat::BGRA8Unorm;
+        case EPixelFormat::RGBA8: return ERHIFormat::RGBA8Unorm;
+        case EPixelFormat::RGBA8Srgb: return ERHIFormat::RGBA8Srgb;
+        case EPixelFormat::RGBA16Float: return ERHIFormat::RGBA16Float;
+        case EPixelFormat::RGBA32Float: return ERHIFormat::RGBA32Float;
+        case EPixelFormat::D24S8: return ERHIFormat::D24S8;
+        case EPixelFormat::D32Float: return ERHIFormat::D32Float;
+        default: return ERHIFormat::Unknown;
+        }
+    }
+
+    uint32_t VertexLocation(ERHIVertexElement Element)
+    {
+        switch (Element)
+        {
+        case ERHIVertexElement::Position: return 0;
+        case ERHIVertexElement::Normal: return 1;
+        case ERHIVertexElement::Tangent: return 2;
+        case ERHIVertexElement::Bitangent: return 3;
+        case ERHIVertexElement::TexCoord0: return 4;
+        case ERHIVertexElement::TexCoord1: return 5;
+        case ERHIVertexElement::Color0: return 6;
+        case ERHIVertexElement::BlendIndices: return 7;
+        case ERHIVertexElement::BlendWeights: return 8;
+        default: return 0;
         }
     }
 }
 
-FRenderPass::FRenderPass(TUniquePtr<IRHIPass> InPass)
-    : Pass(TUniquePtr<IRHIPass>(InPass.Release()))
+FRenderPass::FRenderPass(IRHIDevice& InDevice, FRenderTargetResource& InTarget, const char* InDebugName)
+    : Device(&InDevice), Target(&InTarget), DebugName(InDebugName)
 {
+    Queue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
+    Allocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
+    if (Allocator.IsValid())
+        CommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
+    Fence = Device->CreateFence();
 }
-
-FRenderPass::~FRenderPass() = default;
-
-void FRenderPass::Begin(FRenderTargetResource& Target, const FIntRect& Viewport)
+bool FRenderPass::IsValid() const
 {
-    if (!Pass.IsValid() || !Target.GetRHITarget())
+    return Device && Queue && Allocator.IsValid() && CommandList.IsValid() && Fence.IsValid();
+}
+FRenderPass::~FRenderPass()
+{
+    if (Fence.IsValid() && FenceValue)
+        Fence->Wait(FenceValue, UINT64_MAX);
+}
+void FRenderPass::SetClearColor(const FLinearColor& Color)
+{
+    ClearColor = FRHIColor(Color.R, Color.G, Color.B, Color.A);
+}
+void FRenderPass::Clear()
+{
+    // Render-pass load operations perform the clear before drawing begins.
+}
+bool FRenderPass::CreateFramebufferForPass()
+{
+    if (!Target || !Device)
+        return false;
+    TransientFramebuffer.Reset();
+    if (!Target->IsWindowTarget())
+        return Target->Framebuffer.IsValid();
+
+    AcquiredColorImage = Target->AcquireColorAttachment(*this);
+    if (!AcquiredColorImage)
+        return false;
+
+    FRHIFramebufferDesc Desc;
+    Desc.ColorAttachments.Add(AcquiredColorImage);
+    if (Target->DepthTexture.GetRHITextureView())
+        Desc.DepthStencilAttachment = Target->DepthTexture.GetRHITextureView();
+    Desc.Width = Target->GetWidth();
+    Desc.Height = Target->GetHeight();
+    Desc.DebugName = DebugName ? DebugName : "WindowFramebuffer";
+    TransientFramebuffer = Device->CreateFramebuffer(Desc);
+    return TransientFramebuffer.IsValid() && TransientFramebuffer->IsValid();
+}
+void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport)
+{
+    if (!Device || !Queue || !Allocator.IsValid() || !CommandList.IsValid() || !Fence.IsValid())
+        return;
+    if (InTarget.IsWindowTarget() && !InTarget.bFrameActive)
+        return;
+    if (bRecording)
+        End();
+    if (FenceValue && !RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)))
+        return;
+    Target = &InTarget;
+    TransientFramebuffer.Reset();
+    if (!Allocator->Reset() || !CreateFramebufferForPass())
+        return;
+    bWindowPass = Target->IsWindowTarget();
+    if (!CommandList->Begin())
+        return;
+
+    TArray<FRHIResourceBarrierDesc> BeginBarriers;
+    FRHIResourceBarrierDesc ColorBegin;
+    ColorBegin.Resource = bWindowPass ? static_cast<IRHIResource*>(AcquiredColorImage)
+        : static_cast<IRHIResource*>(Target->ColorTexture.GetRHITextureView());
+    ColorBegin.Before = bWindowPass ? Target->AcquiredColorState : Target->ColorState;
+    ColorBegin.After = ERHIResourceState::RenderTarget;
+    if (ColorBegin.Resource && ColorBegin.Before != ColorBegin.After)
+        BeginBarriers.Add(ColorBegin);
+
+    if (IRHITextureView* DepthView = Target->DepthTexture.GetRHITextureView())
     {
+        FRHIResourceBarrierDesc DepthBegin;
+        DepthBegin.Resource = DepthView;
+        DepthBegin.Before = Target->DepthState;
+        DepthBegin.After = ERHIResourceState::DepthWrite;
+        if (DepthBegin.Before != DepthBegin.After)
+            BeginBarriers.Add(DepthBegin);
+    }
+
+    if (!BeginBarriers.IsEmpty()
+        && !CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
+    {
+        CommandList->End();
+        return;
+    }
+    FRHIRenderPassDesc Desc;
+    Desc.Framebuffer = bWindowPass ? TransientFramebuffer.Get() : Target->Framebuffer.Get();
+    Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
+        static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
+    FRHIColorAttachmentOps ColorOps;
+    ColorOps.LoadOp = ERHIAttachmentLoadOp::Clear;
+    ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
+    ColorOps.ClearValue = ClearColor;
+    Desc.ColorAttachments.Add(ColorOps);
+    Desc.DepthStencil.DepthLoadOp = ERHIAttachmentLoadOp::Clear;
+    Desc.DepthStencil.DepthStoreOp = ERHIAttachmentStoreOp::Store;
+    Desc.DepthStencil.ClearDepth = 1.0f;
+    Desc.DebugName = DebugName;
+    if (!CommandList->BeginRenderPass(Desc))
+    {
+        CommandList->End();
         return;
     }
 
-    const FRHIRect RHIRect(
-        Viewport.Min.X,
-        Viewport.Min.Y,
-        static_cast<uint32_t>(Viewport.Width()),
-        static_cast<uint32_t>(Viewport.Height()));
-
-    Pass->Begin(*Target.GetRHITarget(), RHIRect);
+    FRHIViewport RHIViewport;
+    RHIViewport.X = static_cast<float>(Viewport.Min.X);
+    RHIViewport.Y = static_cast<float>(Viewport.Min.Y);
+    RHIViewport.Width = static_cast<float>(Viewport.Width());
+    RHIViewport.Height = static_cast<float>(Viewport.Height());
+    CommandList->SetViewport(RHIViewport);
+    CommandList->SetScissor(FRHIRect(Viewport.Min.X, Viewport.Min.Y,
+        static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height())));
+    bRecording = true;
+    CurrentProgram = nullptr;
+    CurrentVertexBuffer = nullptr;
+    CurrentPipeline = nullptr;
+    BindingSets.Empty();
 }
-
-void FRenderPass::SetClearColor(const FLinearColor& Color)
-{
-    if (Pass.IsValid())
-    {
-        Pass->SetClearColor(FRHIColor(Color.R, Color.G, Color.B, Color.A));
-    }
-}
-
-void FRenderPass::Clear()
-{
-    if (Pass.IsValid())
-    {
-        Pass->Clear();
-    }
-}
-
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
-    if (Pass.IsValid()) Pass->SetPipelineState(State);
+    PipelineState = State;
+}
+bool FRenderPass::PipelineStateEquals(const FRHIPipelineState& A, const FRHIPipelineState& B) const
+{
+    if (A.CullMode != B.CullMode
+        || A.DepthCompare != B.DepthCompare
+        || A.bDepthTest != B.bDepthTest
+        || A.bDepthWrite != B.bDepthWrite
+        || A.bBlendEnabled != B.bBlendEnabled
+        || A.FrontFace != B.FrontFace
+        || A.PolygonMode != B.PolygonMode
+        || A.bDepthClampEnabled != B.bDepthClampEnabled
+        || A.bDepthBiasEnabled != B.bDepthBiasEnabled
+        || A.DepthBiasConstant != B.DepthBiasConstant
+        || A.DepthBiasSlope != B.DepthBiasSlope
+        || A.DepthBiasClamp != B.DepthBiasClamp
+        || A.bStencilTest != B.bStencilTest
+        || A.StencilReadMask != B.StencilReadMask
+        || A.StencilWriteMask != B.StencilWriteMask
+        || A.FrontStencil.Compare != B.FrontStencil.Compare
+        || A.FrontStencil.StencilFail != B.FrontStencil.StencilFail
+        || A.FrontStencil.DepthFail != B.FrontStencil.DepthFail
+        || A.FrontStencil.Pass != B.FrontStencil.Pass
+        || A.BackStencil.Compare != B.BackStencil.Compare
+        || A.BackStencil.StencilFail != B.BackStencil.StencilFail
+        || A.BackStencil.DepthFail != B.BackStencil.DepthFail
+        || A.BackStencil.Pass != B.BackStencil.Pass
+        || A.bAlphaToCoverage != B.bAlphaToCoverage
+        || A.SampleCount != B.SampleCount
+        || A.ColorBlendStates.Num() != B.ColorBlendStates.Num())
+    {
+        return false;
+    }
+
+    for (int32_t Index = 0; Index < A.ColorBlendStates.Num(); ++Index)
+    {
+        const FRHIBlendAttachmentState& Left = A.ColorBlendStates[Index];
+        const FRHIBlendAttachmentState& Right = B.ColorBlendStates[Index];
+        if (Left.bEnabled != Right.bEnabled
+            || Left.SourceColor != Right.SourceColor
+            || Left.DestinationColor != Right.DestinationColor
+            || Left.ColorOperation != Right.ColorOperation
+            || Left.SourceAlpha != Right.SourceAlpha
+            || Left.DestinationAlpha != Right.DestinationAlpha
+            || Left.AlphaOperation != Right.AlphaOperation
+            || Left.WriteMask != Right.WriteMask)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
-void FRenderPass::BindProgram(FShaderProgram& Program)
+bool FRenderPass::VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertexLayout& B) const
 {
-    if (Pass.IsValid() && Program.Resource.IsValid()) Pass->BindProgram(*Program.Resource);
+    if (A.Stride != B.Stride || A.AttributeCount != B.AttributeCount)
+        return false;
+    for (uint32_t Index = 0; Index < A.AttributeCount; ++Index)
+    {
+        if (A.Attributes[Index].Element != B.Attributes[Index].Element
+            || A.Attributes[Index].Format != B.Attributes[Index].Format
+            || A.Attributes[Index].Offset != B.Attributes[Index].Offset)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
 {
-    if (Pass.IsValid() && Buffer.Resource.IsValid()) Pass->BindVertexBuffer(*Buffer.Resource);
+    if (!bRecording || !Buffer.IsValid())
+        return;
+    CurrentVertexBuffer = &Buffer;
+    FRHIBufferView View = Buffer.GetView();
+    CommandList->SetVertexBuffers(0, &View, 1);
 }
+void FRenderPass::BindProgram(FShaderProgram& Program)
+{
+    if (!bRecording || Program.IsCompute() || !Program.IsValid() || !CurrentVertexBuffer)
+        return;
 
+    const FRHIVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
+    FGraphicsPipelineCacheEntry* CacheEntry = nullptr;
+    for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
+    {
+        if (Entry.Program == &Program
+            && Entry.VertexShader == Program.VertexShader.Get()
+            && Entry.FragmentShader == Program.FragmentShader.Get()
+            && PipelineStateEquals(Entry.State, PipelineState)
+            && VertexLayoutEquals(Entry.VertexLayout, Layout))
+        {
+            CacheEntry = &Entry;
+            break;
+        }
+    }
+
+    if (!CacheEntry)
+    {
+        FRHIGraphicsPipelineDesc Desc;
+        Desc.VertexShader = Program.VertexShader.Get();
+        Desc.FragmentShader = Program.FragmentShader.Get();
+        for (const TUniquePtr<IRHIResourceLayout>& ResourceLayout : Program.ResourceLayouts)
+            Desc.ResourceLayouts.Add(ResourceLayout.Get());
+        Desc.Topology = ERHIPrimitiveTopology::TriangleList;
+        Desc.State = PipelineState;
+        Desc.ColorFormats.Add(Target->GetColorFormat());
+        Desc.DepthStencilFormat = Target->GetDepthFormat();
+        Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
+
+        FRHIVertexStreamDesc Stream;
+        Stream.Binding = 0;
+        Stream.Stride = Layout.Stride;
+        Desc.VertexStreams.Add(Stream);
+        for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
+        {
+            const FRHIVertexAttribute& Source = Layout.Attributes[Index];
+            FRHIVertexAttributeDesc Attribute;
+            Attribute.Location = VertexLocation(Source.Element);
+            Attribute.Binding = 0;
+            Attribute.Format = Source.Format;
+            Attribute.Offset = Source.Offset;
+            Desc.VertexAttributes.Add(Attribute);
+        }
+
+        TUniquePtr<IRHIGraphicsPipeline> NewPipeline = Device->CreateGraphicsPipeline(Desc);
+        if (!NewPipeline.IsValid() || !NewPipeline->IsValid())
+            return;
+
+        CacheEntry = &PipelineCache.Emplace();
+        CacheEntry->Program = &Program;
+        CacheEntry->VertexShader = Program.VertexShader.Get();
+        CacheEntry->FragmentShader = Program.FragmentShader.Get();
+        CacheEntry->State = PipelineState;
+        CacheEntry->VertexLayout = Layout;
+        CacheEntry->Pipeline = TUniquePtr<IRHIGraphicsPipeline>(NewPipeline.Release());
+    }
+
+    CurrentPipeline = CacheEntry->Pipeline.Get();
+    if (!CurrentPipeline || !CommandList->SetGraphicsPipeline(*CurrentPipeline))
+        return;
+
+    CurrentProgram = &Program;
+    RefreshProgramBindings(Program);
+}
 void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 {
-    if (Pass.IsValid() && Buffer.Resource.IsValid()) Pass->BindIndexBuffer(*Buffer.Resource);
+    if (!bRecording || !Buffer.IsValid())
+        return;
+    CommandList->SetIndexBuffer(Buffer.GetView(),
+        Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16);
 }
-
-void FRenderPass::BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture)
+bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
-    IRHITexture* RHITexture = Texture.GetRHITexture();
-    if (Pass.IsValid() && Sampler.Resource.IsValid() && RHITexture)
-        Pass->BindTexture(Stage, *Sampler.Resource, *RHITexture);
-}
-
-void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
-{
-    if (Pass.IsValid() && Uniform.Resource.IsValid()) Pass->SetUniform(*Uniform.Resource, Data, Count);
-}
-
-void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
-{
-    if (Pass.IsValid()) Pass->Draw(VertexCount, FirstVertex);
-}
-
-void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
-{
-    if (Pass.IsValid()) Pass->DrawIndexed(IndexCount, FirstIndex);
-}
-
-void FRenderPass::End()
-{
-    if (Pass.IsValid())
-    {
-        Pass->End();
-    }
-}
-
-FRenderTargetResource::~FRenderTargetResource()
-{
-    Destroy();
-}
-
-bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetResourceDesc& Desc)
-{
-    Destroy();
-
-    if (Desc.Width == 0 || Desc.Height == 0)
-    {
+    if (!bRecording || CurrentProgram != &Program)
         return false;
-    }
-
-    FRHIRenderTargetDesc RHIDesc;
-    RHIDesc.Kind = Desc.bWindow ? ERHIRenderTargetKind::Window : ERHIRenderTargetKind::Offscreen;
-    RHIDesc.Width = Desc.Width;
-    RHIDesc.Height = Desc.Height;
-    RHIDesc.ColorFormat = ToRHIFormat(Desc.ColorFormat);
-    RHIDesc.DepthFormat = ToRHIFormat(Desc.DepthFormat);
-    RHIDesc.Window = Desc.Window;
-    RHIDesc.bVSync = Desc.bVSync;
-
-    Device = &InDevice;
-    Target = Device->CreateRenderTarget(RHIDesc);
-    if (!Target.IsValid())
-    {
-        Device = nullptr;
+    BindingSets = Program.CreateBindingSets(*Device);
+    if (BindingSets.Num() != Program.ResourceLayouts.Num())
         return false;
-    }
 
-    PrimaryPass = CreatePass(Desc.bWindow ? "SurfaceWindowPass" : "RenderTargetPass");
-    if (!PrimaryPass.IsValid())
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(BindingSets.Num()); ++SetIndex)
     {
-        Target.Reset();
-        Device = nullptr;
-        return false;
-    }
-
-    FTextureDesc ColorDesc;
-    ColorDesc.Width = Desc.Width;
-    ColorDesc.Height = Desc.Height;
-    ColorDesc.Depth = 1;
-    ColorDesc.NumMips = 1;
-    ColorDesc.Format = Desc.ColorFormat;
-    ColorDesc.bRenderTarget = true;
-    IRHITexture* ColorAttachment = Target->GetColorTexture();
-    if (ColorAttachment)
-    {
-        if (!ColorTexture.CreateExternal(ColorDesc, ColorAttachment))
+        TUniquePtr<IRHIBindingSet>& BindingSet = BindingSets[static_cast<int32_t>(SetIndex)];
+        if (!BindingSet.IsValid()
+            || !CommandList->SetBindingSet(SetIndex, *BindingSet))
         {
-            PrimaryPass.Reset();
-            Target.Reset();
-            Device = nullptr;
             return false;
         }
     }
-    else if (!Desc.bWindow)
-    {
-        PrimaryPass.Reset();
-        Target.Reset();
-        Device = nullptr;
+    return true;
+}
+void FRenderPass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Texture)
+{
+    if (CurrentProgram && Sampler.IsValid())
+        CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
+}
+void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
+{
+    if (CurrentProgram && Uniform.IsValid())
+        CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
+}
+void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
+{
+    if (bRecording && VertexCount)
+        CommandList->Draw(VertexCount, 1, FirstVertex, 0);
+}
+void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
+{
+    if (bRecording && IndexCount)
+        CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
+}
+bool FRenderPass::Submit()
+{
+    if (!Queue || !CommandList.IsValid() || !Fence.IsValid())
         return false;
+    FRHIQueueSubmitDesc Desc;
+    Desc.CommandLists.Add(CommandList.Get());
+    const bool bNeedsAcquireWait =
+        bWindowPass && Target && !Target->bAcquireFenceConsumed;
+    if (bNeedsAcquireWait)
+    {
+        if (!Target->AcquiredImageFence)
+            return false;
+
+        FRHIQueueFencePoint AcquireWait;
+        AcquireWait.Fence = Target->AcquiredImageFence;
+        AcquireWait.Value = 0; // Binary acquire semaphores ignore timeline values.
+        Desc.Waits.Add(AcquireWait);
+    }
+    FRHIQueueFencePoint Signal;
+    Signal.Fence = Fence.Get();
+    Signal.Value = FenceValue + 1;
+    Desc.Signals.Add(Signal);
+    if (!RHIIsSuccess(Queue->Submit(Desc)))
+        return false;
+    if (bNeedsAcquireWait)
+        Target->bAcquireFenceConsumed = true;
+    FenceValue = Signal.Value;
+    return true;
+}
+void FRenderPass::End()
+{
+    if (!bRecording)
+        return;
+    CommandList->EndRenderPass();
+
+    TArray<FRHIResourceBarrierDesc> EndBarriers;
+    if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
+    {
+        FRHIResourceBarrierDesc ColorEnd;
+        ColorEnd.Resource = Target->ColorTexture.GetRHITextureView();
+        ColorEnd.Before = ERHIResourceState::RenderTarget;
+        ColorEnd.After = ERHIResourceState::ShaderResource;
+        EndBarriers.Add(ColorEnd);
     }
 
+    if (Target && Target->DepthTexture.GetRHITextureView())
+    {
+        FRHIResourceBarrierDesc DepthEnd;
+        DepthEnd.Resource = Target->DepthTexture.GetRHITextureView();
+        DepthEnd.Before = ERHIResourceState::DepthWrite;
+        DepthEnd.After = ERHIResourceState::DepthRead;
+        EndBarriers.Add(DepthEnd);
+    }
+
+    const bool bBarriersRecorded = EndBarriers.IsEmpty()
+        || CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
+    if (CommandList->End() && bBarriersRecorded && Submit())
+    {
+        if (bWindowPass)
+            Target->AcquiredColorState = ERHIResourceState::RenderTarget;
+        else if (Target->ColorTexture.GetRHITextureView())
+            Target->ColorState = ERHIResourceState::ShaderResource;
+        if (Target->DepthTexture.GetRHITextureView())
+            Target->DepthState = ERHIResourceState::DepthRead;
+    }
+    bRecording = false;
+    CurrentProgram = nullptr;
+    CurrentVertexBuffer = nullptr;
+    AcquiredColorImage = nullptr;
+}
+
+FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
+
+bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetResourceDesc& Desc)
+{
+    Destroy();
+    if (!InDevice.IsInitialized() || !Desc.Width || !Desc.Height)
+        return false;
+
+    RenderDevice = &InDevice;
+    Device = InDevice.GetRHI();
+    if (!Device)
+    {
+        RenderDevice = nullptr;
+        return false;
+    }
     Width = Desc.Width;
     Height = Desc.Height;
     bWindowTarget = Desc.bWindow;
+    ColorFormat = ToRHIFormat(Desc.ColorFormat);
+    DepthFormat = ToRHIFormat(Desc.DepthFormat);
+    ColorState = ERHIResourceState::Undefined;
+    DepthState = ERHIResourceState::Undefined;
+    ClearColor = FLinearColor(0.055f, 0.065f, 0.085f, 1.0f);
+
+    if (bWindowTarget)
+    {
+        FRHISurfaceDesc SurfaceDesc;
+        SurfaceDesc.Window = Desc.Window;
+        SurfaceDesc.Width = Width;
+        SurfaceDesc.Height = Height;
+        SurfaceDesc.DebugName = "RenderCoreWindowSurface";
+        Surface = Device->CreateSurface(SurfaceDesc);
+        if (!Surface.IsValid() || !Surface->IsValid())
+        {
+            Destroy();
+            return false;
+        }
+
+        FRHISwapChainDesc SwapDesc;
+        SwapDesc.Surface = Surface.Get();
+        SwapDesc.Width = Width;
+        SwapDesc.Height = Height;
+        SwapDesc.ColorFormat = ColorFormat;
+        SwapDesc.DepthStencilFormat = DepthFormat;
+        SwapDesc.bVSync = Desc.bVSync;
+        SwapDesc.DebugName = "RenderCoreWindowSwapChain";
+        SwapChain = Device->CreateSwapChain(SwapDesc);
+        if (!SwapChain.IsValid() || !SwapChain->IsValid())
+        {
+            Destroy();
+            return false;
+        }
+        // Use the backend's actual swap-chain image format for pipeline creation.
+        ColorFormat = SwapChain->GetDesc().ColorFormat;
+
+        GraphicsQueue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
+        FrameCommandAllocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
+        if (GraphicsQueue && FrameCommandAllocator.IsValid())
+            FrameCommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *FrameCommandAllocator);
+        FrameFence = Device->CreateFence();
+        if (!GraphicsQueue || !FrameCommandAllocator.IsValid()
+            || !FrameCommandList.IsValid() || !FrameFence.IsValid())
+        {
+            Destroy();
+            return false;
+        }
+
+        for (uint32_t Index = 0; Index < SwapChain->GetDesc().BufferCount; ++Index)
+            SwapChainImageStates.Add(ERHIResourceState::Undefined);
+
+        if (DepthFormat != ERHIFormat::Unknown)
+        {
+            FTextureDesc DepthDesc;
+            DepthDesc.Width = Width; DepthDesc.Height = Height; DepthDesc.Format = Desc.DepthFormat;
+            DepthDesc.bRenderTarget = true;
+            if (!DepthTexture.Create(*RenderDevice, DepthDesc))
+            {
+                Destroy();
+                return false;
+            }
+        }
+    }
+    else if (!RecreateOffscreenAttachments())
+    {
+        Destroy();
+        return false;
+    }
+
+    PrimaryPass = CreatePass(bWindowTarget ? "SurfaceWindowCommands" : "RenderTargetCommands");
+    if (!PrimaryPass.IsValid())
+    {
+        Destroy();
+        return false;
+    }
     return true;
+}
+
+bool FRenderTargetResource::RecreateOffscreenAttachments()
+{
+    if (!Device)
+        return false;
+
+    FTextureDesc ColorDesc;
+    ColorDesc.Width = Width; ColorDesc.Height = Height;
+    ColorDesc.Format = ColorFormat == ERHIFormat::BGRA8Unorm ? EPixelFormat::BGRA8
+        : (ColorFormat == ERHIFormat::RGBA8Srgb ? EPixelFormat::RGBA8Srgb
+        : (ColorFormat == ERHIFormat::RGBA16Float ? EPixelFormat::RGBA16Float
+        : (ColorFormat == ERHIFormat::RGBA32Float ? EPixelFormat::RGBA32Float : EPixelFormat::RGBA8)));
+    ColorDesc.bRenderTarget = true;
+    if (!ColorTexture.Create(*RenderDevice, ColorDesc))
+        return false;
+
+    if (DepthFormat != ERHIFormat::Unknown)
+    {
+        FTextureDesc DepthDesc;
+        DepthDesc.Width = Width; DepthDesc.Height = Height;
+        DepthDesc.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
+        DepthDesc.bRenderTarget = true;
+        if (!DepthTexture.Create(*RenderDevice, DepthDesc))
+            return false;
+    }
+
+    FRHIFramebufferDesc Desc;
+    Desc.ColorAttachments.Add(ColorTexture.GetRHITextureView());
+    Desc.DepthStencilAttachment = DepthTexture.GetRHITextureView();
+    Desc.Width = Width; Desc.Height = Height;
+    Desc.DebugName = "RenderCoreOffscreenFramebuffer";
+    Framebuffer = Device->CreateFramebuffer(Desc);
+    return Framebuffer.IsValid() && Framebuffer->IsValid();
+}
+
+IRHITextureView* FRenderTargetResource::AcquireColorAttachment(FRenderPass&)
+{
+    return bFrameActive ? AcquiredColorImage : nullptr;
+}
+
+bool FRenderTargetResource::BeginFrame()
+{
+    if (!bWindowTarget)
+        return IsValid();
+    if (bFrameActive && !EndFrame())
+        return false;
+    if (!SwapChain.IsValid() || !GraphicsQueue
+        || !FrameCommandAllocator.IsValid() || !FrameCommandList.IsValid() || !FrameFence.IsValid())
+        return false;
+
+    if (FrameFenceValue && !RHIIsSuccess(FrameFence->Wait(FrameFenceValue, UINT64_MAX)))
+        return false;
+
+    IRHITextureView* Image = nullptr;
+    IRHIFence* AcquireFence = nullptr;
+    const ERHIResult AcquireResult =
+        SwapChain->AcquireNextImage(Image, AcquireFence, UINT64_MAX);
+    if (!RHIIsSuccess(AcquireResult) || !Image || !AcquireFence)
+        return false;
+
+    const uint32_t ImageIndex = SwapChain->GetCurrentImageIndex();
+    while (ImageIndex >= static_cast<uint32_t>(SwapChainImageStates.Num()))
+        SwapChainImageStates.Add(ERHIResourceState::Undefined);
+
+    AcquiredColorImage = Image;
+    AcquiredImageFence = AcquireFence;
+    bAcquireFenceConsumed = false;
+    AcquiredImageIndex = ImageIndex;
+    AcquiredColorState = SwapChainImageStates[static_cast<int32_t>(ImageIndex)];
+    bFrameActive = true;
+    return true;
+}
+
+bool FRenderTargetResource::EndFrame()
+{
+    if (!bWindowTarget)
+        return true;
+    if (!bFrameActive || !AcquiredColorImage || !GraphicsQueue
+        || !FrameCommandAllocator.IsValid() || !FrameCommandList.IsValid() || !FrameFence.IsValid())
+        return false;
+
+    if (!FrameCommandAllocator->Reset() || !FrameCommandList->Begin())
+        return false;
+
+    if (AcquiredColorState != ERHIResourceState::Present)
+    {
+        FRHIResourceBarrierDesc PresentBarrier;
+        PresentBarrier.Resource = AcquiredColorImage;
+        PresentBarrier.Before = AcquiredColorState;
+        PresentBarrier.After = ERHIResourceState::Present;
+        if (!FrameCommandList->ResourceBarrier(&PresentBarrier, 1))
+        {
+            FrameCommandList->End();
+            return false;
+        }
+    }
+
+    if (!FrameCommandList->End())
+        return false;
+
+    FRHIQueueSubmitDesc SubmitDesc;
+    SubmitDesc.CommandLists.Add(FrameCommandList.Get());
+    FRHIQueueFencePoint Signal;
+    Signal.Fence = FrameFence.Get();
+    Signal.Value = FrameFenceValue + 1;
+    SubmitDesc.Signals.Add(Signal);
+    if (!RHIIsSuccess(GraphicsQueue->Submit(SubmitDesc)))
+        return false;
+
+    FrameFenceValue = Signal.Value;
+    SwapChainImageStates[static_cast<int32_t>(AcquiredImageIndex)] = ERHIResourceState::Present;
+    AcquiredColorState = ERHIResourceState::Present;
+
+    FRHIQueueFencePoint WaitPoint;
+    WaitPoint.Fence = FrameFence.Get();
+    WaitPoint.Value = FrameFenceValue;
+    const ERHIResult PresentResult = SwapChain->Present(&WaitPoint, 1);
+
+    bFrameActive = false;
+    AcquiredColorImage = nullptr;
+    AcquiredImageFence = nullptr;
+    bAcquireFenceConsumed = false;
+    AcquiredImageIndex = 0;
+    return RHIIsSuccess(PresentResult);
 }
 
 void FRenderTargetResource::Destroy()
 {
-    ColorTexture.Destroy();
+    if (bFrameActive)
+        EndFrame();
+    if (Device && Device->IsInitialized())
+        Device->WaitIdle();
     PrimaryPass.Reset();
-    Target.Reset();
+    Framebuffer.Reset();
+    SwapChain.Reset();
+    Surface.Reset();
+    ColorTexture.Destroy();
+    DepthTexture.Destroy();
+    FrameCommandList.Reset();
+    FrameCommandAllocator.Reset();
+    FrameFence.Reset();
+    GraphicsQueue = nullptr;
+    FrameFenceValue = 0;
+    AcquiredColorImage = nullptr;
+    AcquiredImageFence = nullptr;
+    bAcquireFenceConsumed = false;
+    AcquiredImageIndex = 0;
+    AcquiredColorState = ERHIResourceState::Undefined;
+    SwapChainImageStates.Empty();
+    bFrameActive = false;
+    RenderDevice = nullptr;
     Device = nullptr;
-    Width = 0;
-    Height = 0;
+    Width = Height = 0;
     bWindowTarget = false;
+    ColorFormat = ERHIFormat::BGRA8Unorm;
+    DepthFormat = ERHIFormat::D24S8;
+    ColorState = ERHIResourceState::Undefined;
+    DepthState = ERHIResourceState::Undefined;
 }
-
 bool FRenderTargetResource::IsValid() const
 {
-    return Device != nullptr && Target.IsValid() && PrimaryPass.IsValid() && Width > 0 && Height > 0;
+    if (!Device || !PrimaryPass.IsValid() || !Width || !Height)
+        return false;
+    return bWindowTarget ? (Surface.IsValid() && SwapChain.IsValid() && SwapChain->IsValid())
+        : (Framebuffer.IsValid() && ColorTexture.IsValid());
 }
-
 float FRenderTargetResource::GetAspectRatio() const
 {
-    return Height != 0 ? static_cast<float>(Width) / static_cast<float>(Height) : 0.0f;
+    return Height ? static_cast<float>(Width) / static_cast<float>(Height) : 0.0f;
 }
-
 bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
 {
-    if (!Target.IsValid() || InWidth == 0 || InHeight == 0)
-    {
+    if (!Device || !InWidth || !InHeight)
         return false;
-    }
-
-    // Preserve the description, but discard the non-owning attachment view after
-    // resize: the backend may have destroyed and recreated the attachment object.
-    FTextureDesc ColorDesc = ColorTexture.GetDesc();
-    if (!Target->Resize(InWidth, InHeight))
+    if (bWindowTarget)
     {
-        return false;
-    }
-
-    Width = InWidth;
-    Height = InHeight;
-    ColorTexture.Destroy();
-
-    IRHITexture* ColorAttachment = Target->GetColorTexture();
-    if (ColorAttachment)
-    {
-        ColorDesc.Width = InWidth;
-        ColorDesc.Height = InHeight;
-        if (!ColorTexture.CreateExternal(ColorDesc, ColorAttachment))
-        {
+        if (bFrameActive && !EndFrame())
             return false;
+        Device->WaitIdle();
+        if (!SwapChain.IsValid() || !RHIIsSuccess(SwapChain->Resize(InWidth, InHeight)))
+            return false;
+        ColorFormat = SwapChain->GetDesc().ColorFormat;
+        Width = InWidth; Height = InHeight;
+        SwapChainImageStates.Empty();
+        for (uint32_t Index = 0; Index < SwapChain->GetDesc().BufferCount; ++Index)
+            SwapChainImageStates.Add(ERHIResourceState::Undefined);
+        AcquiredColorState = ERHIResourceState::Undefined;
+        DepthState = ERHIResourceState::Undefined;
+        if (DepthFormat != ERHIFormat::Unknown)
+        {
+            DepthTexture.Destroy();
+            FTextureDesc D;
+            D.Width = Width; D.Height = Height;
+            D.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
+            D.bRenderTarget = true;
+            if (!DepthTexture.Create(*RenderDevice, D)) return false;
         }
-    }
-    else if (!bWindowTarget)
-    {
-        return false;
+        return true;
     }
 
-    return true;
+    Width = InWidth; Height = InHeight;
+    ColorTexture.Destroy(); DepthTexture.Destroy(); Framebuffer.Reset();
+    ColorState = ERHIResourceState::Undefined;
+    DepthState = ERHIResourceState::Undefined;
+    return RecreateOffscreenAttachments();
 }
-
-TUniquePtr<FRenderPass> FRenderTargetResource::CreatePass(const char* DebugName)
+TUniquePtr<FRenderPass> FRenderTargetResource::CreatePass(const char* InDebugName)
 {
-    if (!Device)
-    {
+    if (!Device || !Device->IsInitialized())
         return TUniquePtr<FRenderPass>();
-    }
-
-    TUniquePtr<IRHIPass> RHIPass = Device->CreatePass(DebugName ? DebugName : "RenderTargetPass");
-    if (!RHIPass.IsValid())
-    {
+    TUniquePtr<FRenderPass> Pass(new FRenderPass(*Device, *this, InDebugName));
+    if (!Pass.IsValid() || !Pass->IsValid())
         return TUniquePtr<FRenderPass>();
-    }
-
-    return TUniquePtr<FRenderPass>(new FRenderPass(TUniquePtr<IRHIPass>(RHIPass.Release())));
+    return Pass;
 }
-
 void FRenderTargetResource::Clear()
 {
-    if (!IsValid())
-    {
+    if (!IsValid() || !PrimaryPass.IsValid())
         return;
-    }
-
-    PrimaryPass->Begin(*this, GetRect());
+    const bool bOwnFrame = bWindowTarget && !bFrameActive;
+    if (bOwnFrame && !BeginFrame())
+        return;
     PrimaryPass->SetClearColor(ClearColor);
-    PrimaryPass->Clear();
+    PrimaryPass->Begin(*this, GetRect());
     PrimaryPass->End();
+    if (bOwnFrame)
+        EndFrame();
 }

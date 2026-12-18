@@ -67,6 +67,34 @@ enum class EShaderParameterAccess : uint8_t
     ReadWrite
 };
 
+enum class EShaderResourceDimension : uint8_t
+{
+    Unknown,
+    Texture1D,
+    Texture2D,
+    Texture2DArray,
+    Texture2DMS,
+    Texture2DMSArray,
+    Texture3D,
+    TextureCube,
+    TextureCubeArray,
+    TypedBuffer,
+    StructuredBuffer,
+    ByteAddressBuffer
+};
+
+// Register shifts applied when Slang assigns descriptor bindings for
+// descriptor-based targets (SPIR-V). Register N of a class is emitted at
+// binding N + shift; reflection reports BindingSlot = N.
+struct FShaderBindingShifts
+{
+    uint32_t UniformBuffer = 0;
+    uint32_t Texture = 0;
+    uint32_t Sampler = 0;
+    uint32_t Storage = 0;
+    uint32_t DescriptorSet = 0;
+};
+
 // Reflected global shader parameter. Uniform members are reported as individual
 // parameters (matching the binding names a renderer sets by name); textures,
 // samplers, and storage resources retain their declared names and register slots.
@@ -83,13 +111,16 @@ struct FShaderStageParameter
     uint16_t ArrayCount = 1;
     uint32_t Offset = 0;
     uint32_t Size = 0;
-    // Declared binding index reported by Slang reflection.
+    // Binding index reported by Slang reflection for the compile target,
+    // including any FShaderBindingShifts.
     uint32_t BindingIndex = 0;
-    // Canonical backend-independent resource slot. Textures/samplers for the
-    // same sampled resource share a slot; compute storage resources receive
-    // distinct slots so a backend can bind every resource in one stage namespace.
+    // Canonical backend-independent resource slot: the register number
+    // (BindingIndex minus the class shift). A texture and its sampler declared
+    // as a pair (t0/s0) share a slot. For targets that report descriptor-table
+    // slots instead of register classes (GLSL), slots are assigned by ordinal.
     uint32_t BindingSlot = 0;
     EShaderParameterAccess Access = EShaderParameterAccess::None;
+    EShaderResourceDimension Dimension = EShaderResourceDimension::Unknown;
     bool bUsed = false;
 };
 
@@ -100,9 +131,9 @@ struct FShaderStageReflection
     uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
 };
 
-// Describes one engine-authored Slang entry point. The output is an intermediate
-// representation consumed by the active RHI backend; no backend target is selected
-// or exposed by this description.
+// Describes one engine-authored Slang entry point. Engine::Shaders selects the
+// target and produces the final source or bytecode consumed by RHI. RHI never
+// chooses a shader compiler target or recompiles this output.
 struct FShaderCompileDesc
 {
     FString SourcePath;
@@ -115,14 +146,17 @@ struct FShaderCompileDesc
     FString SlangCompilerPath;
     FString WorkingDirectory;
 
-    // Slang emits a portable intermediate source representation for the RHI.
-    FString IntermediateTarget = "glsl";
-    FString IntermediateProfile = "glsl_450";
+    // Slang target selected by Engine::Shaders for the active graphics API.
+    FString Target = "glsl";
+    FString Profile = "glsl_450";
     bool bColumnMajorMatrices = true;
+    // Only applied to descriptor-based targets (SPIR-V).
+    FShaderBindingShifts BindingShifts;
 
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;
 
+    // Preserve the generated target output for inspection after program creation.
     bool bKeepIntermediate = false;
 
     bool IsValid() const;
@@ -172,13 +206,13 @@ struct FShaderProgramBinary
 class Shaders_API FShaderCompiler
 {
 public:
-    // Compiles Slang entry points to the engine's intermediate shader source.
-    // Backend-specific compilation is delegated to IRHIDevice.
-    static bool CompileToIntermediate(
+    // Compiles Slang entry points directly to the selected target representation.
+    // RHI consumes the resulting format-tagged code without a second compile step.
+    static bool CompileToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageInterface* OutInterface = nullptr,
         FShaderStageReflection* OutReflection = nullptr);
-    static bool CompileProgramToIntermediate(
+    static bool CompileProgramToTarget(
         const FShaderCompileDesc& VertexDesc,
         const FShaderCompileDesc& FragmentDesc,
         FShaderStageInterface* OutVertexInterface = nullptr,
@@ -186,9 +220,9 @@ public:
         FShaderStageReflection* OutVertexReflection = nullptr,
         FShaderStageReflection* OutFragmentReflection = nullptr);
 
-    // Compiles one compute entry point through the same Slang-to-intermediate
-    // path. Compute entry points carry thread-group metadata in reflection.
-    static bool CompileComputeToIntermediate(
+    // Compiles one compute entry point to the selected target. Compute entry
+    // points carry thread-group metadata in reflection.
+    static bool CompileComputeToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageReflection* OutReflection = nullptr);
 };

@@ -1,25 +1,28 @@
-name: Shader Build Tools
+name: Slang Shader Compiler
+
 on:
   push:
     branches:
-      - Render-RHI
+      - Shaders-Render-RHI
     paths:
       - ".github/workflows/shader-tools.yml"
+      - "BuildTools/Slang.md"
   workflow_dispatch:
+
 concurrency:
-  group: shader-build-tools-${{ github.event.pull_request.number || github.ref }}
+  group: slang-tools-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
 permissions:
   contents: read
+
 jobs:
   windows:
-    name: Build Windows shader tools
+    name: Package Windows Slang compiler
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+
       - name: Download and verify Slang
         shell: pwsh
         run: |
@@ -36,52 +39,23 @@ jobs:
           Get-ChildItem "$env:RUNNER_TEMP/slang" -Recurse -File -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $destination }
           $version = (& "$destination/slangc.exe" -v 2>&1 | Out-String)
           if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "2026.24") { throw "Packaged slangc.exe version check failed: $version" }
-      - name: Download pinned BGFX CMake source
-        shell: pwsh
-        run: |
-          $archive = "$env:RUNNER_TEMP/bgfx-cmake.tar.gz"
-          Invoke-WebRequest -Uri "https://github.com/bkaradzic/bgfx.cmake/releases/download/v1.168.9637-616/bgfx.cmake.v1.168.9637-616.tar.gz" -OutFile $archive
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "5e1b548ec5616e5898ad97614da33bb233ed6d9674d13834f4098e434301899a") { throw "BGFX SHA-256 mismatch: $hash" }
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/bgfx-src" | Out-Null
-          tar -xzf $archive -C "$env:RUNNER_TEMP/bgfx-src" --strip-components=1
-      - name: Restore BGFX build cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/bgfx-build
-          key: bgfx-shaderc-windows-2022-v1.168.9637-616-v1
-      - name: Build BGFX shaderc
-        shell: pwsh
-        run: |
-          cmake -S "$env:RUNNER_TEMP/bgfx-src" -B "$env:RUNNER_TEMP/bgfx-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBGFX_BUILD_EXAMPLES=OFF -DBGFX_BUILD_TESTS=OFF -DBGFX_BUILD_TOOLS=ON -DBGFX_BUILD_TOOLS_SHADER=ON -DBGFX_BUILD_TOOLS_TEXTURE=OFF -DBGFX_BUILD_TOOLS_GEOMETRY=OFF -DBGFX_INSTALL=OFF -DBGFX_CUSTOM_TARGETS=OFF -DBGFX_LIBRARY_TYPE=STATIC
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "$env:RUNNER_TEMP/bgfx-build" --config Release --target shaderc --parallel 2
-          $shaderc = Get-ChildItem "$env:RUNNER_TEMP/bgfx-build" -Recurse -Filter shaderc.exe | Where-Object { $_.FullName -notmatch "CMakeFiles" } | Select-Object -First 1
-          if (-not $shaderc) { throw "shaderc.exe missing after build" }
-          $destination = (Resolve-Path "BuildTools/Windows-AMD64").Path
-          Copy-Item $shaderc.FullName $destination
-          Get-ChildItem $shaderc.DirectoryName -File -Filter "*.dll" | Copy-Item -Destination $destination
 
-      - name: Save BGFX build cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/bgfx-build
-          key: bgfx-shaderc-windows-2022-v1.168.9637-616-v1
       - uses: actions/upload-artifact@v4
         with:
-          name: shader-tools-windows-amd64
+          name: slang-tools-windows-amd64
           path: BuildTools/Windows-AMD64/
           if-no-files-found: error
           retention-days: 14
 
   linux:
-    name: Build Linux shader tools
+    name: Package Linux Slang compiler
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install --yes cmake ninja-build patchelf
+
+      - name: Install runtime packaging tools
+        run: sudo apt-get update && sudo apt-get install --yes patchelf
+
       - name: Download and verify Slang
         shell: bash
         run: |
@@ -95,44 +69,21 @@ jobs:
           test -n "$slangc"
           install -m 755 "$slangc" BuildTools/Linux-x86_64/slangc
           find "$RUNNER_TEMP/slang" -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
-          version="$(BuildTools/Linux-x86_64/slangc -v 2>&1)"
-          grep -Fq "2026.24" <<< "$version"
-      - name: Download pinned BGFX CMake source
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/bgfx-cmake.tar.gz"
-          curl -fL "https://github.com/bkaradzic/bgfx.cmake/releases/download/v1.168.9637-616/bgfx.cmake.v1.168.9637-616.tar.gz" -o "$archive"
-          echo "5e1b548ec5616e5898ad97614da33bb233ed6d9674d13834f4098e434301899a  $archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/bgfx-src"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/bgfx-src" --strip-components=1
-      - name: Restore BGFX build cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/bgfx-build
-          key: bgfx-shaderc-linux-ubuntu-24.04-v1.168.9637-616-v1
-      - name: Build BGFX shaderc
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S "$RUNNER_TEMP/bgfx-src" -B "$RUNNER_TEMP/bgfx-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBGFX_BUILD_EXAMPLES=OFF -DBGFX_BUILD_TESTS=OFF -DBGFX_BUILD_TOOLS=ON -DBGFX_BUILD_TOOLS_SHADER=ON -DBGFX_BUILD_TOOLS_TEXTURE=OFF -DBGFX_BUILD_TOOLS_GEOMETRY=OFF -DBGFX_INSTALL=OFF -DBGFX_CUSTOM_TARGETS=OFF -DBGFX_LIBRARY_TYPE=STATIC
-          cmake --build "$RUNNER_TEMP/bgfx-build" --target shaderc --parallel 2
-          shaderc="$(find "$RUNNER_TEMP/bgfx-build" -type f -name shaderc -not -path '*/CMakeFiles/*' -print -quit)"
-          test -n "$shaderc"
-          install -m 755 "$shaderc" BuildTools/Linux-x86_64/shaderc
-          find "$(dirname "$shaderc")" -maxdepth 1 -type f -name '*.so*' -exec cp -L '{}' BuildTools/Linux-x86_64/ \;
+
       - name: Bundle and validate Linux runtime dependencies
         shell: bash
         run: |
           set -euxo pipefail
           package="BuildTools/Linux-x86_64"
           mkdir -p "$package/lib"
+
           is_host_runtime() {
             case "$(basename "$1")" in
               libc.so.*|libm.so.*|libpthread.so.*|librt.so.*|libdl.so.*|libgcc_s.so.*|libstdc++.so.*|ld-linux-*.so.*|linux-vdso.so.*) return 0 ;;
               *) return 1 ;;
             esac
           }
+
           bundle_dependencies() {
             local binary="$1"
             local dependencies
@@ -142,51 +93,44 @@ jobs:
               echo "Unresolved dependency: $binary" >&2
               exit 1
             fi
+
             while IFS= read -r line; do
-            soname=""
-            resolved=""
-            if [[ "$line" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+\=\>[[:space:]]+(/[^[:space:]]+) ]]; then
-              soname="${BASH_REMATCH[1]}"
-              resolved="${BASH_REMATCH[2]}"
-            elif [[ "$line" =~ ^[[:space:]]*(/[^[:space:]]+) ]]; then
-              resolved="${BASH_REMATCH[1]}"
-              soname="${resolved##*/}"
-            fi
-            [[ -n "$soname" && -n "$resolved" ]] || continue
-            is_host_runtime "$soname" && continue
-            local destination="$package/lib/$soname"
-            if [[ ! -f "$destination" ]]; then
-              cp -L "$resolved" "$destination"
-              patchelf --set-rpath '$ORIGIN' "$destination"
-              bundle_dependencies "$destination"
-            fi
-          done <<< "$dependencies"
+              local soname=""
+              local resolved=""
+              if [[ "$line" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+\=\>[[:space:]]+(/[^[:space:]]+) ]]; then
+                soname="${BASH_REMATCH[1]}"
+                resolved="${BASH_REMATCH[2]}"
+              elif [[ "$line" =~ ^[[:space:]]*(/[^[:space:]]+) ]]; then
+                resolved="${BASH_REMATCH[1]}"
+                soname="${resolved##*/}"
+              fi
+              [[ -n "$soname" && -n "$resolved" ]] || continue
+              is_host_runtime "$soname" && continue
+              local destination="$package/lib/$soname"
+              if [[ ! -f "$destination" ]]; then
+                cp -L "$resolved" "$destination"
+                patchelf --set-rpath '$ORIGIN' "$destination"
+                bundle_dependencies "$destination"
+              fi
+            done <<< "$dependencies"
           }
+
           patchelf --set-rpath '$ORIGIN' "$package/slangc"
-          patchelf --set-rpath '$ORIGIN' "$package/shaderc"
           bundle_dependencies "$package/slangc"
-          bundle_dependencies "$package/shaderc"
           patchelf --set-rpath '$ORIGIN/lib:$ORIGIN' "$package/slangc"
-          patchelf --set-rpath '$ORIGIN/lib:$ORIGIN' "$package/shaderc"
           version="$(env -u LD_LIBRARY_PATH "$package/slangc" -v 2>&1)"
           grep -Fq "2026.24" <<< "$version"
-
           find "$package" -type f -size +95M -print -quit | grep . && exit 1 || true
-      - name: Save BGFX build cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/bgfx-build
-          key: bgfx-shaderc-linux-ubuntu-24.04-v1.168.9637-616-v1
+
       - uses: actions/upload-artifact@v4
         with:
-          name: shader-tools-linux-x86_64
+          name: slang-tools-linux-x86_64
           path: BuildTools/Linux-x86_64/
           if-no-files-found: error
           retention-days: 14
 
   commit-packages:
-    name: Commit shader tool distributions
+    name: Commit Slang tool distributions
     needs: [windows, linux]
     if: >-
       github.event_name == 'push' ||
@@ -202,26 +146,29 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ github.head_ref || github.ref_name }}
           token: ${{ github.token }}
+
       - uses: actions/download-artifact@v4
         with:
-          name: shader-tools-windows-amd64
+          name: slang-tools-windows-amd64
           path: BuildTools/Windows-AMD64
+
       - uses: actions/download-artifact@v4
         with:
-          name: shader-tools-linux-x86_64
+          name: slang-tools-linux-x86_64
           path: BuildTools/Linux-x86_64
-      - name: Commit checked-in shader tools
+
+      - name: Commit checked-in Slang tools
         env:
           TARGET_REF: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
-          chmod +x BuildTools/Linux-x86_64/slangc BuildTools/Linux-x86_64/shaderc
+          chmod +x BuildTools/Linux-x86_64/slangc
           git add BuildTools/Windows-AMD64 BuildTools/Linux-x86_64
           if git diff --cached --quiet; then
-            echo "Shader tool distributions are already up to date."
+            echo "Slang tool distributions are already up to date."
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Package Slang and BGFX shader tools"
+            git commit -m "Package Slang shader compiler"
             git push origin "HEAD:$TARGET_REF"
           fi

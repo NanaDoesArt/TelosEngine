@@ -50,7 +50,7 @@ namespace
     {
     public:
         bool CreateProgram(
-            IRHIDevice& Device,
+            FRenderDevice& Device,
             const FShaderProgramSourceDesc& Desc,
             FShaderProgram& OutProgram) override
         {

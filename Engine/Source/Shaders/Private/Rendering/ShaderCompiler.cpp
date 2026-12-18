@@ -714,12 +714,11 @@ bool FShaderCompileDesc::IsValid() const
         && !SourcePath.IsEmpty()
         && !EntryPoint.IsEmpty()
         && !OutputPath.IsEmpty()
-        && !IntermediateTarget.IsEmpty()
-        && !IntermediateProfile.IsEmpty()
+        && !Target.IsEmpty()
         && std::filesystem::path(SourcePath.CStr()).extension() == ".slang";
 }
 
-bool FShaderCompiler::CompileToIntermediate(
+bool FShaderCompiler::CompileToTarget(
     const FShaderCompileDesc& Desc,
     FShaderStageInterface* OutInterface,
     FShaderStageReflection* OutReflection)
@@ -742,7 +741,7 @@ bool FShaderCompiler::CompileToIntermediate(
     const fs::path OutputPath = fs::absolute(Desc.OutputPath.CStr(), Error);
     if (Error)
     {
-        TELOS_LOG(LogCore, Error, "[Shaders] Could not resolve intermediate output path.");
+        TELOS_LOG(LogCore, Error, "[Shaders] Could not resolve target output path.");
         return false;
     }
 
@@ -751,7 +750,7 @@ bool FShaderCompiler::CompileToIntermediate(
         fs::create_directories(OutputPath.parent_path(), Error);
         if (Error)
         {
-            TELOS_LOG(LogCore, Error, "[Shaders] Could not create shader output directory.");
+            TELOS_LOG(LogCore, Error, "[Shaders] Could not create shader target directory.");
             return false;
         }
     }
@@ -770,9 +769,12 @@ bool FShaderCompiler::CompileToIntermediate(
     TArray<FString> Arguments;
     Arguments.Add(FString(SourcePath.string().c_str()));
     Arguments.Add("-target");
-    Arguments.Add(Desc.IntermediateTarget);
-    Arguments.Add("-profile");
-    Arguments.Add(Desc.IntermediateProfile);
+    Arguments.Add(Desc.Target);
+    if (!Desc.Profile.IsEmpty())
+    {
+        Arguments.Add("-profile");
+        Arguments.Add(Desc.Profile);
+    }
     Arguments.Add(Desc.bColumnMajorMatrices
         ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
     Arguments.Add("-entry");
@@ -812,7 +814,7 @@ bool FShaderCompiler::CompileToIntermediate(
     if (!fs::is_regular_file(OutputPath, Error) || Error
         || fs::file_size(OutputPath, Error) == 0 || Error)
     {
-        TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no intermediate source.");
+        TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no target output.");
         fs::remove(OutputPath, Error);
         fs::remove(ReflectionPath, Error);
         return false;
@@ -836,7 +838,7 @@ bool FShaderCompiler::CompileToIntermediate(
     return true;
 }
 
-bool FShaderCompiler::CompileProgramToIntermediate(
+bool FShaderCompiler::CompileProgramToTarget(
     const FShaderCompileDesc& VertexDesc,
     const FShaderCompileDesc& FragmentDesc,
     FShaderStageInterface* OutVertexInterface,
@@ -846,8 +848,8 @@ bool FShaderCompiler::CompileProgramToIntermediate(
 {
     if (VertexDesc.Stage != EShaderStage::Vertex
         || FragmentDesc.Stage != EShaderStage::Fragment
-        || VertexDesc.IntermediateTarget != FragmentDesc.IntermediateTarget
-        || VertexDesc.IntermediateProfile != FragmentDesc.IntermediateProfile
+        || VertexDesc.Target != FragmentDesc.Target
+        || VertexDesc.Profile != FragmentDesc.Profile
         || VertexDesc.bColumnMajorMatrices != FragmentDesc.bColumnMajorMatrices
         || VertexDesc.SlangCompilerPath != FragmentDesc.SlangCompilerPath
         || VertexDesc.OutputPath == FragmentDesc.OutputPath)
@@ -857,11 +859,11 @@ bool FShaderCompiler::CompileProgramToIntermediate(
         return false;
     }
 
-    if (!CompileToIntermediate(VertexDesc, OutVertexInterface, OutVertexReflection))
+    if (!CompileToTarget(VertexDesc, OutVertexInterface, OutVertexReflection))
     {
         return false;
     }
-    if (!CompileToIntermediate(FragmentDesc, OutFragmentInterface, OutFragmentReflection))
+    if (!CompileToTarget(FragmentDesc, OutFragmentInterface, OutFragmentReflection))
     {
         std::error_code Error;
         std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
@@ -870,7 +872,7 @@ bool FShaderCompiler::CompileProgramToIntermediate(
     return true;
 }
 
-bool FShaderCompiler::CompileComputeToIntermediate(
+bool FShaderCompiler::CompileComputeToTarget(
     const FShaderCompileDesc& Desc,
     FShaderStageReflection* OutReflection)
 {
@@ -880,5 +882,5 @@ bool FShaderCompiler::CompileComputeToIntermediate(
             "[Shaders] Compute shader compilation requires a compute-stage description.");
         return false;
     }
-    return CompileToIntermediate(Desc, nullptr, OutReflection);
+    return CompileToTarget(Desc, nullptr, OutReflection);
 }

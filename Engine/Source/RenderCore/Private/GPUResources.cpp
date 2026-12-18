@@ -1,16 +1,61 @@
 #include "RenderCore/GPUResources.h"
-#include "RenderCore/RenderTargetResource.h"
 #include "RenderCore/Texture.h"
+#include "RenderCore/RenderTargetResource.h"
 
-bool FVertexBuffer::Create(IRHIDevice& Device, const FRHIVertexBufferDesc& InDesc, const void* InitialData)
+#include <cstdint>
+#include <limits>
+
+namespace
+{
+    ERHIResourceBindingType ToBindingType(ERenderShaderParameterKind Kind)
+    {
+        switch (Kind)
+        {
+        case ERenderShaderParameterKind::Uniform:
+        case ERenderShaderParameterKind::UniformBuffer:
+            return ERHIResourceBindingType::ConstantBuffer;
+        case ERenderShaderParameterKind::Texture:
+            return ERHIResourceBindingType::SampledTexture;
+        case ERenderShaderParameterKind::Sampler:
+            return ERHIResourceBindingType::Sampler;
+        case ERenderShaderParameterKind::StorageTexture:
+            return ERHIResourceBindingType::StorageTexture;
+        case ERenderShaderParameterKind::StorageBuffer:
+            return ERHIResourceBindingType::StorageBuffer;
+        default:
+            return ERHIResourceBindingType::ConstantBuffer;
+        }
+    }
+
+    bool IsUniformParameter(ERenderShaderParameterKind Kind)
+    {
+        return Kind == ERenderShaderParameterKind::Uniform
+            || Kind == ERenderShaderParameterKind::UniformBuffer;
+    }
+
+    bool IsTextureParameter(ERenderShaderParameterKind Kind)
+    {
+        return Kind == ERenderShaderParameterKind::Texture
+            || Kind == ERenderShaderParameterKind::Sampler;
+    }
+}
+
+bool FVertexBuffer::Create(FRenderDevice& Device, const FRHIVertexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!InDesc.Layout.IsValid() || InDesc.Size == 0 || !InitialData)
+    if (!Device.IsInitialized() || !InDesc.IsValid() || !InDesc.Layout.IsValid() || !InitialData)
         return false;
-    Resource = Device.CreateVertexBuffer(InDesc, InitialData);
-    if (!Resource.IsValid())
-        return false;
+
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
     Desc = InDesc;
+    Desc.Usage = ERHIBufferUsageFlags::Vertex;
+    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
+    if (!Resource.IsValid() || !Resource->IsValid())
+    {
+        Destroy();
+        return false;
+    }
     return true;
 }
 
@@ -25,15 +70,31 @@ bool FVertexBuffer::IsValid() const
     return Resource.IsValid() && Resource->IsValid();
 }
 
-bool FIndexBuffer::Create(IRHIDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData)
+FRHIBufferView FVertexBuffer::GetView() const
+{
+    FRHIBufferView View;
+    View.Buffer = Resource.Get();
+    View.Size = Desc.Size;
+    View.Stride = Desc.Layout.Stride;
+    return View;
+}
+
+bool FIndexBuffer::Create(FRenderDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (InDesc.Size == 0 || !InitialData)
+    if (!Device.IsInitialized() || InDesc.Size == 0 || !InitialData)
         return false;
-    Resource = Device.CreateIndexBuffer(InDesc, InitialData);
-    if (!Resource.IsValid())
-        return false;
+
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
     Desc = InDesc;
+    Desc.Usage = ERHIBufferUsageFlags::Index;
+    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
+    if (!Resource.IsValid() || !Resource->IsValid())
+    {
+        Destroy();
+        return false;
+    }
     return true;
 }
 
@@ -48,21 +109,32 @@ bool FIndexBuffer::IsValid() const
     return Resource.IsValid() && Resource->IsValid();
 }
 
-bool FStorageBuffer::Create(
-    IRHIDevice& Device,
-    const FRHIStorageBufferDesc& InDesc,
-    const void* InitialData)
+FRHIBufferView FIndexBuffer::GetView() const
+{
+    FRHIBufferView View;
+    View.Buffer = Resource.Get();
+    View.Size = Desc.Size;
+    return View;
+}
+
+bool FStorageBuffer::Create(FRenderDevice& Device, const FRHIStorageBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!InDesc.IsValid())
+    if (!Device.IsInitialized() || !InDesc.IsValid())
         return false;
-    Resource = Device.CreateStorageBuffer(InDesc, InitialData);
+
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
+    Desc = InDesc;
+    Desc.Usage = ERHIBufferUsageFlags::Storage
+        | ERHIBufferUsageFlags::TransferSource
+        | ERHIBufferUsageFlags::TransferDestination;
+    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
-        Resource.Reset();
+        Destroy();
         return false;
     }
-    Desc = InDesc;
     return true;
 }
 
@@ -79,106 +151,80 @@ bool FStorageBuffer::IsValid() const
 
 bool FStorageBuffer::Update(uint32_t Offset, const void* Data, uint32_t Size)
 {
-    return IsValid() && Resource->Update(Offset, Data, Size);
+    return IsValid() && Data && Size
+        && static_cast<uint64_t>(Offset) + Size <= Desc.Size
+        && Resource->Update(Offset, Data, Size);
 }
 
 bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
 {
-    return IsValid() && Resource->Readback(Offset, Data, Size);
+    return IsValid() && Data && Size
+        && static_cast<uint64_t>(Offset) + Size <= Desc.Size
+        && Resource->Readback(Offset, Data, Size);
 }
 
-bool FShaderProgram::CreateBindings(
-    IRHIDevice& Device,
-    const TArray<FRHIShaderParameter>& InParameters)
+bool FShaderUniform::Create(const FShaderUniformDesc& InDesc)
 {
-    Parameters = InParameters;
-    for (const FShaderProgramParameter& Parameter : Parameters)
-    {
-        if (Parameter.Name.IsEmpty() || !Parameter.bUsed)
-            continue;
-
-        FRHIUniformDesc UniformDesc;
-        UniformDesc.Name = Parameter.Name.CStr();
-        UniformDesc.Count = Parameter.ArrayCount == 0 ? 1 : Parameter.ArrayCount;
-
-        if (Parameter.Kind == ERHIShaderParameterKind::Uniform)
-        {
-            if (Parameter.ValueType == ERHIShaderParameterValueType::Matrix)
-            {
-                if (Parameter.RowCount == 3 && Parameter.ColumnCount == 3)
-                    UniformDesc.Type = ERHIUniformType::Mat3;
-                else if (Parameter.RowCount == 4 && Parameter.ColumnCount == 4)
-                    UniformDesc.Type = ERHIUniformType::Mat4;
-                else
-                    return false;
-            }
-            else if (Parameter.ValueType == ERHIShaderParameterValueType::Scalar
-                || Parameter.ValueType == ERHIShaderParameterValueType::Vector)
-            {
-                // BGFX represents scalar/vector values in a vec4 uniform slot.
-                // Upload packing is handled by the renderer-facing uniform API.
-                UniformDesc.Type = ERHIUniformType::Vec4;
-            }
-            else
-            {
-                return false;
-            }
-        }
-        else if (Parameter.Kind == ERHIShaderParameterKind::Texture)
-        {
-            UniformDesc.Type = ERHIUniformType::Sampler;
-        }
-        else
-        {
-            // Buffer and storage resources are bound directly from a caller-owned
-            // storage buffer wrapper; sampler states are paired with textures.
-            continue;
-        }
-
-        FBinding& Binding = Bindings.Emplace();
-        Binding.Name = Parameter.Name;
-        if (!Binding.Uniform.Create(Device, UniformDesc))
-            return false;
-    }
+    Destroy();
+    if (!InDesc.IsValid())
+        return false;
+    Desc = InDesc;
     return true;
 }
 
+void FShaderUniform::Destroy()
+{
+    Desc = FShaderUniformDesc();
+}
+
+bool FShaderUniform::IsValid() const
+{
+    return Desc.IsValid();
+}
+
 bool FShaderProgram::Create(
-    IRHIDevice& Device,
-    const FRHIShaderProgramDesc& Desc,
-    const TArray<FRHIShaderParameter>& InParameters)
+    FRenderDevice& Device,
+    const FRHIShaderModuleDesc& VertexDesc,
+    const FRHIShaderModuleDesc& FragmentDesc,
+    const TArray<FShaderProgramParameter>& InParameters)
 {
     Destroy();
-    if (!Desc.IsValid())
+    if (!Device.IsInitialized() || !VertexDesc.IsValid() || !FragmentDesc.IsValid()
+        || VertexDesc.Stage != ERHIShaderStage::Vertex
+        || FragmentDesc.Stage != ERHIShaderStage::Fragment)
+    {
         return false;
+    }
 
-    Resource = Device.CreateShaderProgram(Desc);
-    if (!Resource.IsValid() || !Resource->IsValid())
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
+    VertexShader = NativeDevice->CreateShaderModule(VertexDesc);
+    FragmentShader = NativeDevice->CreateShaderModule(FragmentDesc);
+    if (!VertexShader.IsValid() || !FragmentShader.IsValid()
+        || !CreateBindings(*NativeDevice, InParameters))
     {
         Destroy();
         return false;
     }
 
     bCompute = false;
-    if (!CreateBindings(Device, InParameters))
-    {
-        Destroy();
-        return false;
-    }
     return true;
 }
 
 bool FShaderProgram::Create(
-    IRHIDevice& Device,
-    const FRHIComputeShaderProgramDesc& Desc,
-    const TArray<FRHIShaderParameter>& InParameters)
+    FRenderDevice& Device,
+    const FRHIShaderModuleDesc& ComputeDesc,
+    const uint32_t InThreadGroupSize[3],
+    const TArray<FShaderProgramParameter>& InParameters)
 {
     Destroy();
-    if (!Desc.IsValid())
+    if (!Device.IsInitialized() || !ComputeDesc.IsValid() || ComputeDesc.Stage != ERHIShaderStage::Compute)
         return false;
 
-    ComputeResource = Device.CreateComputeShaderProgram(Desc);
-    if (!ComputeResource.IsValid() || !ComputeResource->IsValid())
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
+    ComputeShader = NativeDevice->CreateShaderModule(ComputeDesc);
+    if (!ComputeShader.IsValid())
     {
         Destroy();
         return false;
@@ -186,9 +232,9 @@ bool FShaderProgram::Create(
 
     bCompute = true;
     for (uint32_t Index = 0; Index < 3; ++Index)
-        ThreadGroupSize[Index] = Desc.ThreadGroupSize[Index] ? Desc.ThreadGroupSize[Index] : 1;
+        ThreadGroupSize[Index] = InThreadGroupSize && InThreadGroupSize[Index] ? InThreadGroupSize[Index] : 1;
 
-    if (!CreateBindings(Device, InParameters))
+    if (!CreateBindings(*NativeDevice, InParameters))
     {
         Destroy();
         return false;
@@ -196,23 +242,251 @@ bool FShaderProgram::Create(
     return true;
 }
 
+bool FShaderProgram::CreateBindings(
+    IRHIDevice& Device,
+    const TArray<FShaderProgramParameter>& InParameters)
+{
+    Parameters = InParameters;
+
+    FRHIResourceLayoutDesc LayoutDesc;
+    LayoutDesc.DebugName = "ShaderProgramLayout";
+
+    for (const FShaderProgramParameter& Parameter : Parameters)
+    {
+        if (!Parameter.bUsed || Parameter.Name.IsEmpty())
+            continue;
+
+        const ERHIResourceBindingType Type = ToBindingType(Parameter.Kind);
+        const uint32_t ArrayCount = Parameter.ArrayCount ? Parameter.ArrayCount : 1;
+
+        // BindingIndex is the target descriptor binding. BindingSlot is the
+        // canonical register slot used to associate texture/sampler pairs.
+        FRHIResourceBindingDesc* ExistingBinding = nullptr;
+        for (FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
+        {
+            if (Binding.Binding == Parameter.BindingIndex)
+            {
+                ExistingBinding = &Binding;
+                break;
+            }
+        }
+
+        if (ExistingBinding)
+        {
+            if (ExistingBinding->Type != Type
+                || ExistingBinding->ArrayCount != ArrayCount
+                || ExistingBinding->BindingSlot != Parameter.BindingSlot)
+            {
+                return false;
+            }
+            ExistingBinding->StageMask |= Parameter.StageMask;
+        }
+        else
+        {
+            FRHIResourceBindingDesc Binding;
+            Binding.Name = Parameter.Name;
+            Binding.Binding = Parameter.BindingIndex;
+            Binding.BindingSlot = Parameter.BindingSlot;
+            Binding.Type = Type;
+            Binding.StageMask = Parameter.StageMask;
+            Binding.ArrayCount = ArrayCount;
+            LayoutDesc.Bindings.Add(Binding);
+        }
+
+        if (IsUniformParameter(Parameter.Kind))
+        {
+            FUniformBuffer* Buffer = nullptr;
+            for (FUniformBuffer& Existing : UniformBuffers)
+            {
+                if (Existing.Binding == Parameter.BindingIndex)
+                {
+                    Buffer = &Existing;
+                    break;
+                }
+            }
+
+            if (!Buffer)
+            {
+                Buffer = &UniformBuffers.Emplace();
+                Buffer->Binding = Parameter.BindingIndex;
+            }
+
+            const uint64_t RequiredSize64 =
+                static_cast<uint64_t>(Parameter.Offset) + Parameter.Size;
+            if (RequiredSize64 > std::numeric_limits<uint32_t>::max())
+                return false;
+            const uint32_t RequiredSize =
+                RequiredSize64 > 0 ? static_cast<uint32_t>(RequiredSize64) : 256u;
+            if (Buffer->Size < RequiredSize)
+                Buffer->Size = RequiredSize;
+
+            // Preserve individual reflected uniforms for backends that need named
+            // locations (notably compatibility OpenGL without uniform buffers).
+            if (Parameter.Kind == ERenderShaderParameterKind::Uniform)
+            {
+                FRHIUniformDesc Uniform;
+                Uniform.Name = Parameter.Name;
+                Uniform.Binding = Parameter.BindingIndex;
+                Uniform.Offset = Parameter.Offset;
+                Uniform.Size = Parameter.Size;
+                Uniform.ArrayCount = static_cast<uint16_t>(ArrayCount);
+                Uniform.ComponentCount = Parameter.ComponentCount;
+                Uniform.RowCount = Parameter.RowCount;
+                Uniform.ColumnCount = Parameter.ColumnCount;
+                Uniform.StageMask = Parameter.StageMask;
+                switch (Parameter.ScalarType)
+                {
+                case ERenderShaderScalarType::Double: Uniform.ScalarType = ERHIUniformScalarType::Double; break;
+                case ERenderShaderScalarType::Int: Uniform.ScalarType = ERHIUniformScalarType::Int; break;
+                case ERenderShaderScalarType::UInt: Uniform.ScalarType = ERHIUniformScalarType::UInt; break;
+                case ERenderShaderScalarType::Bool: Uniform.ScalarType = ERHIUniformScalarType::Bool; break;
+                case ERenderShaderScalarType::Unknown:
+                case ERenderShaderScalarType::Float:
+                default: Uniform.ScalarType = ERHIUniformScalarType::Float; break;
+                }
+
+                bool bHasUniform = false;
+                for (FRHIUniformDesc& Existing : LayoutDesc.Uniforms)
+                {
+                    if (Existing.Name == Uniform.Name)
+                    {
+                        if (Existing.Binding != Uniform.Binding
+                            || Existing.Offset != Uniform.Offset
+                            || Existing.Size != Uniform.Size
+                            || Existing.ScalarType != Uniform.ScalarType
+                            || Existing.ComponentCount != Uniform.ComponentCount
+                            || Existing.RowCount != Uniform.RowCount
+                            || Existing.ColumnCount != Uniform.ColumnCount)
+                        {
+                            return false;
+                        }
+                        Existing.StageMask |= Uniform.StageMask;
+                        bHasUniform = true;
+                        break;
+                    }
+                }
+                if (!bHasUniform)
+                    LayoutDesc.Uniforms.Add(Uniform);
+
+                FNamedUniform& Named = NamedUniforms.Emplace();
+                Named.Name = Parameter.Name;
+                Named.Binding = Parameter.BindingIndex;
+                Named.Offset = Parameter.Offset;
+                Named.Size = Parameter.Size;
+
+                FShaderUniformDesc UniformDesc;
+                UniformDesc.Name = Parameter.Name;
+                UniformDesc.Count = static_cast<uint16_t>(ArrayCount);
+                if (!Named.Uniform.Create(UniformDesc))
+                    return false;
+            }
+        }
+        else
+        {
+            bool bExists = false;
+            for (const FResourceBinding& Existing : ResourceBindings)
+            {
+                if (Existing.Binding == Parameter.BindingIndex)
+                {
+                    bExists = true;
+                    break;
+                }
+            }
+
+            if (!bExists)
+            {
+                FResourceBinding Resource;
+                Resource.Name = Parameter.Name;
+                Resource.Type = Type;
+                Resource.Binding = Parameter.BindingIndex;
+                Resource.BindingSlot = Parameter.BindingSlot;
+                ResourceBindings.Add(Resource);
+            }
+
+            if (IsTextureParameter(Parameter.Kind))
+            {
+                FNamedUniform& Named = NamedUniforms.Emplace();
+                Named.Name = Parameter.Name;
+                Named.Binding = Parameter.BindingIndex;
+
+                FShaderUniformDesc UniformDesc;
+                UniformDesc.Name = Parameter.Name;
+                UniformDesc.Count = static_cast<uint16_t>(ArrayCount);
+                if (!Named.Uniform.Create(UniformDesc))
+                    return false;
+            }
+        }
+    }
+
+    if (!LayoutDesc.Bindings.IsEmpty())
+    {
+        TUniquePtr<IRHIResourceLayout> Layout = Device.CreateResourceLayout(LayoutDesc);
+        if (!Layout.IsValid() || !Layout->IsValid())
+            return false;
+        ResourceLayouts.Add(TUniquePtr<IRHIResourceLayout>(Layout.Release()));
+    }
+
+    for (FUniformBuffer& Buffer : UniformBuffers)
+    {
+        FRHIBufferCreateDesc Desc;
+        Desc.Size = Buffer.Size;
+        Desc.Usage = ERHIBufferUsageFlags::Constant | ERHIBufferUsageFlags::TransferDestination;
+        Desc.bHostVisible = true;
+        Desc.bHostCoherent = true;
+        Desc.DebugName = "ShaderConstants";
+
+        // TArray intentionally exposes the engine container API rather than
+        // std::vector::resize. Reserve once, then initialize every byte before
+        // handing the upload memory to the backend.
+        if (Buffer.Size == 0
+            || Buffer.Size > static_cast<uint32_t>(TArray<uint8_t>::MaxSize))
+        {
+            return false;
+        }
+
+        TArray<uint8_t> Zeroes;
+        Zeroes.Reserve(static_cast<int32_t>(Buffer.Size));
+        for (uint32_t ByteIndex = 0; ByteIndex < Buffer.Size; ++ByteIndex)
+            Zeroes.Add(0);
+
+        Buffer.Resource = Device.CreateBuffer(Desc, Zeroes.GetData());
+        if (!Buffer.Resource.IsValid() || !Buffer.Resource->IsValid())
+            return false;
+    }
+
+    return true;
+}
+
 void FShaderProgram::Destroy()
 {
-    Bindings.Empty();
+    UniformBuffers.Empty();
+    ResourceBindings.Empty();
+    NamedUniforms.Empty();
     Parameters.Empty();
-    Resource.Reset();
-    ComputeResource.Reset();
-    ThreadGroupSize[0] = 1;
-    ThreadGroupSize[1] = 1;
-    ThreadGroupSize[2] = 1;
+    VertexShader.Reset();
+    FragmentShader.Reset();
+    ComputeShader.Reset();
+    ResourceLayouts.Empty();
+    GraphicsPipeline.Reset();
+    ComputePipeline.Reset();
+    ThreadGroupSize[0] = ThreadGroupSize[1] = ThreadGroupSize[2] = 1;
     bCompute = false;
 }
 
 bool FShaderProgram::IsValid() const
 {
-    if (bCompute)
-        return ComputeResource.IsValid() && ComputeResource->IsValid();
-    return Resource.IsValid() && Resource->IsValid();
+    const bool bHasShader = bCompute
+        ? ComputeShader.IsValid()
+        : VertexShader.IsValid() && FragmentShader.IsValid();
+    if (!bHasShader)
+        return false;
+
+    for (const TUniquePtr<IRHIResourceLayout>& Layout : ResourceLayouts)
+    {
+        if (!Layout.IsValid() || !Layout->IsValid())
+            return false;
+    }
+    return true;
 }
 
 const FShaderProgramParameter* FShaderProgram::FindParameter(const char* Name) const
@@ -227,7 +501,9 @@ const FShaderProgramParameter* FShaderProgram::FindParameter(const char* Name) c
     return nullptr;
 }
 
-const FShaderProgramParameter* FShaderProgram::FindParameter(ERHIShaderStage Stage, const char* Name) const
+const FShaderProgramParameter* FShaderProgram::FindParameter(
+    ERHIShaderStage Stage,
+    const char* Name) const
 {
     if (!Name || !Name[0])
         return nullptr;
@@ -237,9 +513,7 @@ const FShaderProgramParameter* FShaderProgram::FindParameter(ERHIShaderStage Sta
     {
         if (Parameter.Name == Name
             && (Parameter.StageMask == 0 || (Parameter.StageMask & StageMask) != 0))
-        {
             return &Parameter;
-        }
     }
     return nullptr;
 }
@@ -248,7 +522,7 @@ FShaderUniform* FShaderProgram::FindUniformBinding(const char* Name)
 {
     if (!Name || !Name[0])
         return nullptr;
-    for (FBinding& Binding : Bindings)
+    for (FNamedUniform& Binding : NamedUniforms)
     {
         if (Binding.Name == Name)
             return &Binding.Uniform;
@@ -260,210 +534,202 @@ FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
 {
     if (!Name || !Name[0])
         return nullptr;
-    // Texture parameters own the backend sampler binding under the texture's
-    // canonical name. Also accept the reflected sampler name and resolve it to
-    // the paired texture sharing the same register slot.
-    const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (Parameter && Parameter->Kind == ERHIShaderParameterKind::Texture)
-        return FindUniformBinding(Parameter->Name.CStr());
 
-    if (Parameter && Parameter->Kind == ERHIShaderParameterKind::Sampler)
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter)
+        return nullptr;
+
+    if (Parameter->Kind == ERenderShaderParameterKind::Sampler)
     {
         for (const FShaderProgramParameter& Candidate : Parameters)
         {
-            if (Candidate.Kind == ERHIShaderParameterKind::Texture
+            if (Candidate.Kind == ERenderShaderParameterKind::Texture
                 && Candidate.BindingSlot == Parameter->BindingSlot)
-            {
                 return FindUniformBinding(Candidate.Name.CStr());
+        }
+    }
+
+    return IsTextureParameter(Parameter->Kind) ? FindUniformBinding(Name) : nullptr;
+}
+
+bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t Count)
+{
+    if (!Data || Count == 0)
+        return false;
+
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter || !Parameter->bUsed || Parameter->Kind != ERenderShaderParameterKind::Uniform
+        || Count > (Parameter->ArrayCount ? Parameter->ArrayCount : 1))
+    {
+        return false;
+    }
+
+    FUniformBuffer* Buffer = nullptr;
+    for (FUniformBuffer& Candidate : UniformBuffers)
+    {
+        if (Candidate.Binding == Parameter->BindingIndex)
+        {
+            Buffer = &Candidate;
+            break;
+        }
+    }
+    if (!Buffer || !Buffer->Resource.IsValid())
+        return false;
+
+    uint64_t Size = Parameter->Size;
+    if (Parameter->ArrayCount > 1)
+        Size = (Size / Parameter->ArrayCount) * Count;
+    if (Size == 0 || static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
+        return false;
+
+    return Buffer->Resource->Update(Parameter->Offset, Data, Size);
+}
+
+bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
+{
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter || !Parameter->bUsed || !Texture.IsValid())
+        return false;
+
+    bool bBound = false;
+    if (IsTextureParameter(Parameter->Kind))
+    {
+        // A sampled texture and its sampler have different target binding
+        // indices but share the same canonical register slot.
+        for (FResourceBinding& Binding : ResourceBindings)
+        {
+            if (Binding.BindingSlot == Parameter->BindingSlot
+                && (Binding.Type == ERHIResourceBindingType::SampledTexture
+                    || Binding.Type == ERHIResourceBindingType::Sampler))
+            {
+                Binding.Texture = &Texture;
+                bBound = true;
             }
         }
     }
-    return nullptr;
+    else if (Parameter->Kind == ERenderShaderParameterKind::StorageTexture)
+    {
+        for (FResourceBinding& Binding : ResourceBindings)
+        {
+            if (Binding.Binding == Parameter->BindingIndex
+                && Binding.Type == ERHIResourceBindingType::StorageTexture)
+            {
+                Binding.Texture = &Texture;
+                bBound = true;
+            }
+        }
+    }
+    return bBound;
 }
 
-bool FShaderProgram::SetUniformBinding(
-    FRenderPass* GraphicsPass,
-    FComputePass* ComputePass,
-    const char* Name,
-    const void* Data,
-    uint16_t Count)
+bool FShaderProgram::SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer)
 {
-    if (!Data || Count == 0 || (!GraphicsPass && !ComputePass))
-        return false;
-
     const FShaderProgramParameter* Parameter = FindParameter(Name);
     if (!Parameter || !Parameter->bUsed
-        || Parameter->Kind != ERHIShaderParameterKind::Uniform
-        || Count > (Parameter->ArrayCount == 0 ? 1 : Parameter->ArrayCount))
-    {
-        return false;
-    }
-
-    FShaderUniform* Binding = FindUniformBinding(Name);
-    if (!Binding || !Binding->IsValid())
+        || Parameter->Kind != ERenderShaderParameterKind::StorageBuffer
+        || !Buffer.IsValid())
         return false;
 
-    const bool bScalarOrVector = Parameter->ValueType == ERHIShaderParameterValueType::Scalar
-        || Parameter->ValueType == ERHIShaderParameterValueType::Vector;
-    if (bScalarOrVector)
+    for (FResourceBinding& Binding : ResourceBindings)
     {
-        // BGFX exposes scalar and vector uniforms through vec4 slots. Reflected
-        // shader values are tightly packed, so expand each element to four floats
-        // before submitting it (otherwise scalar/vec2/vec3 uploads can read past
-        // the caller's data).
-        if (Parameter->ScalarType != ERHIShaderScalarType::Float
-            || Parameter->ComponentCount == 0
-            || Parameter->ComponentCount > 4)
+        if (Binding.Binding == Parameter->BindingIndex
+            && Binding.Type == ERHIResourceBindingType::StorageBuffer)
         {
-            return false;
+            Binding.StorageBuffer = &Buffer;
+            return true;
+        }
+    }
+    return false;
+}
+
+TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(IRHIDevice& Device)
+{
+    TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(ResourceLayouts.Num()); ++SetIndex)
+    {
+        IRHIResourceLayout* Layout = ResourceLayouts[static_cast<int32_t>(SetIndex)].Get();
+        if (!Layout)
+            return TArray<TUniquePtr<IRHIBindingSet>>();
+
+        FRHIBindingSetDesc Desc;
+        Desc.Layout = Layout;
+        Desc.DebugName = "ShaderProgramBindings";
+
+        // All current Slang targets produce one descriptor set. The array-shaped
+        // RHI descriptor remains ready for targets that expose explicit set indices.
+        if (SetIndex != 0)
+            return TArray<TUniquePtr<IRHIBindingSet>>();
+
+        for (const FUniformBuffer& Buffer : UniformBuffers)
+        {
+            FRHIBindingResource Resource;
+            Resource.Binding = Buffer.Binding;
+            Resource.Buffer = Buffer.Resource.Get();
+            Resource.BufferSize = Buffer.Size;
+            Desc.Resources.Add(Resource);
         }
 
-        const uint32_t Components = Parameter->ComponentCount;
-        const float* Source = static_cast<const float*>(Data);
-        TArray<float> PackedData;
-        PackedData.Reserve(static_cast<int32_t>(Count) * 4);
-        for (uint16_t Element = 0; Element < Count; ++Element)
+        for (const FResourceBinding& Binding : ResourceBindings)
         {
-            const float* Value = Source + static_cast<uint32_t>(Element) * Components;
-            for (uint32_t Component = 0; Component < 4; ++Component)
-                PackedData.Add(Component < Components ? Value[Component] : 0.0f);
+            FRHIBindingResource Resource;
+            Resource.Binding = Binding.Binding;
+            if (Binding.Type == ERHIResourceBindingType::SampledTexture
+                || Binding.Type == ERHIResourceBindingType::StorageTexture)
+            {
+                if (!Binding.Texture || !Binding.Texture->GetRHITextureView())
+                    return TArray<TUniquePtr<IRHIBindingSet>>();
+                Resource.Texture = Binding.Texture->GetRHITextureView();
+            }
+            else if (Binding.Type == ERHIResourceBindingType::Sampler)
+            {
+                if (!Binding.Texture || !Binding.Texture->GetRHISampler())
+                    return TArray<TUniquePtr<IRHIBindingSet>>();
+                Resource.Sampler = Binding.Texture->GetRHISampler();
+            }
+            else if (Binding.Type == ERHIResourceBindingType::StorageBuffer)
+            {
+                if (!Binding.StorageBuffer || !Binding.StorageBuffer->Resource.IsValid())
+                    return TArray<TUniquePtr<IRHIBindingSet>>();
+                Resource.Buffer = Binding.StorageBuffer->Resource.Get();
+                Resource.BufferSize = Binding.StorageBuffer->Desc.Size;
+            }
+            Desc.Resources.Add(Resource);
         }
-        if (GraphicsPass)
-            GraphicsPass->SetUniform(*Binding, PackedData.GetData(), Count);
-        else
-            ComputePass->SetUniform(*Binding, PackedData.GetData(), Count);
-        return true;
+
+        TUniquePtr<IRHIBindingSet> BindingSet = Device.CreateBindingSet(Desc);
+        if (!BindingSet.IsValid() || !BindingSet->IsValid())
+            return TArray<TUniquePtr<IRHIBindingSet>>();
+        BindingSets.Add(TUniquePtr<IRHIBindingSet>(BindingSet.Release()));
     }
-
-    if (Parameter->ValueType == ERHIShaderParameterValueType::Matrix
-        && Parameter->ScalarType != ERHIShaderScalarType::Float)
-    {
-        return false;
-    }
-
-    if (GraphicsPass)
-        GraphicsPass->SetUniform(*Binding, Data, Count);
-    else
-        ComputePass->SetUniform(*Binding, Data, Count);
-    return true;
+    return BindingSets;
 }
 
-bool FShaderProgram::SetUniform(
-    FRenderPass& Pass,
-    const char* Name,
-    const void* Data,
-    uint16_t Count)
+bool FShaderProgram::SetUniform(FRenderPass&, const char* Name, const void* Data, uint16_t Count)
 {
-    if (bCompute)
-        return false;
-    return SetUniformBinding(&Pass, nullptr, Name, Data, Count);
+    return !bCompute && SetUniformData(Name, Data, Count);
 }
 
-bool FShaderProgram::SetUniform(
-    FComputePass& Pass,
-    const char* Name,
-    const void* Data,
-    uint16_t Count)
+bool FShaderProgram::BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture)
 {
-    if (!bCompute)
-        return false;
-    return SetUniformBinding(nullptr, &Pass, Name, Data, Count);
+    return !bCompute && SetTextureResource(Name, Texture)
+        && Pass.RefreshProgramBindings(*this);
 }
 
-bool FShaderProgram::BindTextureBinding(
-    FRenderPass* GraphicsPass,
-    FComputePass* ComputePass,
-    const char* Name,
-    FTexture& Texture)
+bool FShaderProgram::SetUniform(FComputePass&, const char* Name, const void* Data, uint16_t Count)
 {
-    const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (!Parameter || !Parameter->bUsed
-        || (Parameter->Kind != ERHIShaderParameterKind::Texture
-            && Parameter->Kind != ERHIShaderParameterKind::Sampler)
-        || Parameter->BindingSlot > 0xFFu)
-    {
-        return false;
-    }
-
-    FShaderUniform* Binding = FindTextureBinding(Name);
-    if (!Binding || !Binding->IsValid())
-        return false;
-
-    if (GraphicsPass)
-        GraphicsPass->BindTexture(static_cast<uint8_t>(Parameter->BindingSlot), *Binding, Texture);
-    else
-        ComputePass->BindTexture(static_cast<uint8_t>(Parameter->BindingSlot), *Binding, Texture);
-    return true;
+    return bCompute && SetUniformData(Name, Data, Count);
 }
 
-bool FShaderProgram::BindTexture(
-    FRenderPass& Pass,
-    const char* Name,
-    FTexture& Texture)
+bool FShaderProgram::BindTexture(FComputePass& Pass, const char* Name, FTexture& Texture)
 {
-    if (bCompute)
-        return false;
-    return BindTextureBinding(&Pass, nullptr, Name, Texture);
+    return bCompute && SetTextureResource(Name, Texture)
+        && Pass.RefreshProgramBindings(*this);
 }
 
-bool FShaderProgram::BindTexture(
-    FComputePass& Pass,
-    const char* Name,
-    FTexture& Texture)
+bool FShaderProgram::BindStorageBuffer(FComputePass& Pass, const char* Name, FStorageBuffer& Buffer)
 {
-    if (!bCompute)
-        return false;
-    return BindTextureBinding(nullptr, &Pass, Name, Texture);
-}
-
-bool FShaderProgram::BindStorageBuffer(
-    FComputePass& Pass,
-    const char* Name,
-    FStorageBuffer& Buffer,
-    ERHIAccess Access)
-{
-    if (!bCompute || !Buffer.IsValid())
-        return false;
-
-    const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (!Parameter || !Parameter->bUsed
-        || Parameter->Kind != ERHIShaderParameterKind::StorageBuffer
-        || Parameter->BindingSlot > 0xFFu)
-    {
-        return false;
-    }
-
-    // A read-only allocation can only be bound as a read resource. Preserve
-    // caller intent when it is compatible with the buffer allocation.
-    const FRHIStorageBufferDesc& BufferDesc = Buffer.GetDesc();
-    if (BufferDesc.Access != ERHIAccess::ReadWrite && Access != BufferDesc.Access)
-        Access = BufferDesc.Access;
-
-    return Pass.BindStorageBuffer(
-        static_cast<uint8_t>(Parameter->BindingSlot), Buffer, Access);
-}
-
-bool FShaderUniform::Create(IRHIDevice& Device, const FRHIUniformDesc& InDesc)
-{
-    Destroy();
-    if (!InDesc.IsValid())
-        return false;
-    Resource = Device.CreateUniform(InDesc);
-    if (!Resource.IsValid() || !Resource->IsValid())
-        return false;
-    Desc = InDesc;
-    return true;
-}
-
-void FShaderUniform::Destroy()
-{
-    Resource.Reset();
-    Desc = FRHIUniformDesc();
-}
-
-bool FShaderUniform::IsValid() const
-{
-    return Resource.IsValid() && Resource->IsValid();
+    return bCompute && SetStorageBufferResource(Name, Buffer)
+        && Pass.RefreshProgramBindings(*this);
 }
 
 FComputePass::~FComputePass()
@@ -471,87 +737,210 @@ FComputePass::~FComputePass()
     Destroy();
 }
 
-bool FComputePass::Create(IRHIDevice& InDevice, const char* DebugName)
+bool FComputePass::Create(FRenderDevice& InDevice, const char*)
 {
     Destroy();
     if (!InDevice.IsInitialized())
         return false;
-    Resource = InDevice.CreateComputePass(DebugName);
-    if (!Resource.IsValid())
+
+    Device = InDevice.GetRHI();
+    if (!Device) return false;
+    QueueType = ERHICommandQueueType::Compute;
+    Queue = Device->GetCommandQueue(QueueType);
+    if (!Queue)
+    {
+        QueueType = ERHICommandQueueType::Graphics;
+        Queue = Device->GetCommandQueue(QueueType);
+    }
+    if (!Queue)
+    {
+        Destroy();
         return false;
-    Device = &InDevice;
+    }
+
+    Allocator = Device->CreateCommandAllocator(QueueType);
+    if (!Allocator.IsValid())
+    {
+        Destroy();
+        return false;
+    }
+
+    CommandList = Device->CreateCommandList(QueueType, *Allocator);
+    Fence = Device->CreateFence();
+    if (!CommandList.IsValid() || !Fence.IsValid())
+    {
+        Destroy();
+        return false;
+    }
     return true;
 }
 
 void FComputePass::Destroy()
 {
-    Resource.Reset();
+    if (Fence.IsValid() && FenceValue)
+    {
+        if (!RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)) && Device)
+            Device->WaitIdle();
+    }
+    BindingSets.Empty();
+    Pipeline.Reset();
+    CommandList.Reset();
+    Allocator.Reset();
+    Fence.Reset();
     Device = nullptr;
+    Queue = nullptr;
+    QueueType = ERHICommandQueueType::Compute;
+    Program = nullptr;
+    FenceValue = 0;
 }
 
 bool FComputePass::IsValid() const
 {
-    return Device != nullptr && Resource.IsValid();
+    return Device && Queue && Allocator.IsValid() && CommandList.IsValid() && Fence.IsValid();
 }
 
 bool FComputePass::Begin()
 {
-    return IsValid() && Resource->Begin();
+    if (!IsValid())
+        return false;
+    if (FenceValue && !RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)))
+        return false;
+    if (!Allocator->Reset())
+        return false;
+
+    Program = nullptr;
+    Pipeline.Reset();
+    BindingSets.Empty();
+    return CommandList->Begin();
 }
 
-bool FComputePass::BindProgram(FShaderProgram& Program)
+bool FComputePass::BindProgram(FShaderProgram& InProgram)
 {
-    if (!IsValid() || !Program.IsCompute() || !Program.IsValid()
-        || !Program.ComputeResource.IsValid())
+    if (!IsValid() || !InProgram.IsCompute() || !InProgram.IsValid())
+        return false;
+
+    // One compute pipeline may be used repeatedly within a pass. Switching to a
+    // different pipeline after recording dispatches would destroy an object that
+    // the command list still references, so begin a new pass for another program.
+    if (Program)
     {
+        if (Program != &InProgram || !Pipeline.IsValid())
+            return false;
+        return CommandList->SetComputePipeline(*Pipeline)
+            && RefreshProgramBindings(InProgram);
+    }
+
+    FRHIComputePipelineDesc Desc;
+    Desc.ComputeShader = InProgram.ComputeShader.Get();
+    for (const TUniquePtr<IRHIResourceLayout>& Layout : InProgram.ResourceLayouts)
+        Desc.ResourceLayouts.Add(Layout.Get());
+    Desc.DebugName = "RenderCoreComputePipeline";
+
+    Pipeline = Device->CreateComputePipeline(Desc);
+    if (!Pipeline.IsValid() || !Pipeline->IsValid()
+        || !CommandList->SetComputePipeline(*Pipeline))
+    {
+        Pipeline.Reset();
         return false;
     }
-    return Resource->BindProgram(*Program.ComputeResource);
+
+    Program = &InProgram;
+    RefreshProgramBindings(InProgram);
+    return true;
+}
+
+bool FComputePass::RefreshProgramBindings(FShaderProgram& InProgram)
+{
+    if (!IsValid() || Program != &InProgram)
+        return false;
+
+    BindingSets = InProgram.CreateBindingSets(*Device);
+    if (BindingSets.Num() != InProgram.ResourceLayouts.Num())
+        return false;
+
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(BindingSets.Num()); ++SetIndex)
+    {
+        TUniquePtr<IRHIBindingSet>& BindingSet = BindingSets[static_cast<int32_t>(SetIndex)];
+        if (!BindingSet.IsValid()
+            || !CommandList->SetBindingSet(SetIndex, *BindingSet))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool FComputePass::BindStorageBuffer(
-    uint8_t Binding,
+    uint32_t SetIndex,
+    uint32_t Binding,
     FStorageBuffer& Buffer,
-    ERHIAccess Access)
+    ERHIAccess)
 {
-    if (!IsValid() || !Buffer.IsValid() || !Buffer.Resource.IsValid())
+    if (SetIndex != 0 || !Program || !Buffer.IsValid())
         return false;
-    return Resource->BindStorageBuffer(Binding, *Buffer.Resource, Access);
+
+    for (const FShaderProgramParameter& Parameter : Program->Parameters)
+    {
+        if (Parameter.Kind == ERenderShaderParameterKind::StorageBuffer
+            && Parameter.BindingIndex == Binding)
+        {
+            return Program->SetStorageBufferResource(Parameter.Name.CStr(), Buffer)
+                && RefreshProgramBindings(*Program);
+        }
+    }
+    return false;
 }
 
 bool FComputePass::BindStorageTexture(
-    uint8_t Binding,
+    uint32_t SetIndex,
+    uint32_t Binding,
     FTexture& Texture,
-    ERHIAccess Access)
+    ERHIAccess)
 {
-    IRHITexture* RHITexture = Texture.GetRHITexture();
-    if (!IsValid() || !Texture.IsValid() || !RHITexture)
+    if (SetIndex != 0 || !Program || !Texture.IsValid())
         return false;
-    return Resource->BindStorageTexture(Binding, *RHITexture, Access);
+
+    for (const FShaderProgramParameter& Parameter : Program->Parameters)
+    {
+        if (Parameter.Kind == ERenderShaderParameterKind::StorageTexture
+            && Parameter.BindingIndex == Binding)
+        {
+            return Program->SetTextureResource(Parameter.Name.CStr(), Texture)
+                && RefreshProgramBindings(*Program);
+        }
+    }
+    return false;
 }
 
 bool FComputePass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
-    if (!IsValid() || !Uniform.Resource.IsValid() || !Data || Count == 0)
-        return false;
-    return Resource->SetUniform(*Uniform.Resource, Data, Count);
+    return Program && Uniform.IsValid()
+        && Program->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
 }
 
-bool FComputePass::BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture)
+bool FComputePass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Texture)
 {
-    IRHITexture* RHITexture = Texture.GetRHITexture();
-    if (!IsValid() || !Sampler.Resource.IsValid() || !RHITexture)
-        return false;
-    return Resource->BindTexture(Stage, *Sampler.Resource, *RHITexture);
+    return Program && Sampler.IsValid()
+        && Program->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
 }
 
 bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
 {
-    return IsValid() && Resource->Dispatch(GroupCountX, GroupCountY, GroupCountZ);
+    return IsValid() && Program && Pipeline.IsValid()
+        && CommandList->Dispatch(GroupCountX, GroupCountY, GroupCountZ);
 }
 
 void FComputePass::End()
 {
-    if (Resource.IsValid())
-        Resource->End();
+    if (!IsValid() || !CommandList->End())
+        return;
+
+    FRHIQueueSubmitDesc Desc;
+    Desc.CommandLists.Add(CommandList.Get());
+    FRHIQueueFencePoint Signal;
+    Signal.Fence = Fence.Get();
+    Signal.Value = FenceValue + 1;
+    Desc.Signals.Add(Signal);
+    if (RHIIsSuccess(Queue->Submit(Desc)))
+        FenceValue = Signal.Value;
 }

@@ -84,6 +84,11 @@ jobs:
         with:
           arch: x64
 
+      - name: Set up CMake 3.30
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.30.x'
+
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -202,6 +207,11 @@ jobs:
           # dependencies are needed here.
           sudo apt-get install --yes cmake ninja-build patchelf zip \
             llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19
+          
+      - name: Set up CMake 3.30
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.30.x'
 
       - name: Verify required Clang AST headers
         run: |

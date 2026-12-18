@@ -1,21 +1,21 @@
 # Shader Language
 
-Slang is the shader authoring language of TelosEngine.
-
-This is a user-facing engine contract, not a statement about which compiler or graphics backend happens to implement rendering. Engine shaders and project-authored custom shaders use Slang source. Project authors should not need to write BGFX shader source or maintain a separate shader for each RHI backend.
+Slang is the user-facing shader authoring language of TelosEngine. Projects
+author `.slang` source; they do not author separate source files for each
+graphics API.
 
 ## Authoring contract
 
-- Shader source is stored as `.slang` files.
-- Shader entry points use Slang/HLSL-style declarations and semantics.
-- The engine owns Slang compilation, shader reflection, and runtime packaging; the active RHI backend owns final target selection and binary generation.
-- Runtime rendering code consumes compiled shader programs through RHI. It does not compile source or depend on Slang compiler types.
-- Backend-specific binaries and metadata are derived build outputs. They are not the source assets users author or edit.
-- A project should be able to build its shaders through the same engine-managed asset/build pipeline as engine shaders.
+- Engine and project shaders use Slang source.
+- Entry points use Slang/HLSL-style declarations and semantics.
+- Engine::Shaders owns Slang compilation, reflection, target translation,
+  dependency tracking, and shader caching.
+- RenderCore and Renderer consume engine shader-program and pipeline
+  abstractions; they do not launch compiler processes.
+- RHI consumes backend-ready shader modules and creates resource layouts and
+  pipelines. It does not compile shader source or invoke host compiler tools.
 
 ## Example source
-
-A simple vertex/fragment pair can be authored as ordinary Slang:
 
 ```slang
 struct VertexInput
@@ -46,58 +46,61 @@ float4 PSMain(VertexOutput input) : SV_Target0
 }
 ```
 
-The example illustrates the authoring language and entry-point style. The default engine scene exercises this vertex-color triangle path through the BGFX runtime.
+## Target selection and compilation
 
-## Compiler and RHI boundary
+The active RHI backend and its reported capabilities determine the shader
+target, but compilation remains inside Engine::Shaders. The RHI describes
+what it can consume; it does not own a compiler entry point.
 
-The shader pipeline is responsible for turning Slang source into a backend-ready shader package. Slang owns source-language compilation; the selected RHI adapter owns the final backend format and its binding metadata.
+The target pipeline is responsible for:
 
-The RHI receives backend-ready shader data and creates a shader program. It must not expose Slang compiler objects, BGFX shader handles, or BGFX's source dialect in its public API.
+1. Compiling Slang entry points and collecting Slang reflection.
+2. Selecting output appropriate to the active backend and device, such as
+   SPIR-V, DXIL, MSL, WGSL, or a supported GLSL profile.
+3. Translating output only where the selected backend requires it.
+4. Building resource-layout metadata from reflection and target binding rules.
+5. Caching compiled stages and metadata by source/include hashes,
+   compiler/translator versions, target/profile, defines, and layout options.
+6. Creating RHI shader modules and immutable graphics/compute pipelines from
+   those cached outputs.
 
-The intended flow is:
+Reflection is the source of truth for engine parameter names and logical
+bindings. Backend-specific binding rules are applied when generating the
+resource layout; they are not encoded into the Slang authoring source.
 
-```text
-Project / Engine .slang source
-          |
-          v
-Engine::Shaders (Slang compilation)
-          |
-          v
-Intermediate shader source
-          |
-          v
-Active IRHI device
-          |
-          +--> Backend-owned compiler / translator
-          +--> Backend-specific binary and metadata
-          |
-          v
-RHI shader program
-```
+## Build-system boundary
 
-The engine owns the compiler integration and backend adapters. Slang remains the stable authoring contract even if a backend requires an intermediate representation or a backend-specific packaging step.
+Shader source compilation is not a CMake target or a CMake custom build step.
+CMake builds engine code and declared third-party dependencies. Engine::Shaders
+or the asset/cook pipeline invokes the checked-in Slang compiler at the
+appropriate compile/cook stage and reuses cached outputs.
 
-## Engine-owned compilation
+## Current migration status
 
-The `Engine::Shaders` module exposes Slang-to-intermediate compilation. A compile description identifies the Slang source, entry point, stage, optional Slang compiler override, include directories, definitions, and intermediate output path. It contains no BGFX target or compiler settings.
+The current branch is midway through the renderer replacement:
 
-The implementation performs two steps:
+- The pinned `slangc` host tool and Slang reflection path remain.
+- `FSlangShaderProgramFactory` still creates temporary output directories
+  and invokes `slangc` during program creation.
+- `FSceneRenderer` currently caches programs only for the lifetime of the
+  process; it does not yet reuse compiled artifacts across launches.
+- The previous RHI backend implementation, private shader compiler, host
+  executable, and proprietary shader container have been removed.
+- Backend target translation, the persistent shader cache, and the complete
+  shader-module/resource-layout/pipeline handoff are still migration work.
 
-1. `slangc` compiles the selected Slang entry point to the engine's intermediate GLSL source.
-2. The active RHI device compiles that intermediate representation using the backend's own compiler or translator.
+The new RHI depends on LLGL and NRI as implementation libraries. They are
+ordinary third-party dependencies of the existing RHI module, not separate
+engine modules. Neither library becomes a second shader-authoring language.
 
-For BGFX, the RHI adapter invokes `shaderc --raw` and selects a shaderc profile from the active BGFX renderer. OpenGL consumes intermediate GLSL; Vulkan, Direct3D, and Metal consume intermediate HLSL. The adapter normalizes Slang's generated entry point, flattened parameter-group cbuffers, and vertex-input struct into the declarations and reflection metadata expected by BGFX, while keeping those details out of the Shaders module's public API.
+## Compatibility and capabilities
 
-Each entry point is compiled separately. `FShaderCompiler::CompileProgramToIntermediate` compiles the vertex/fragment pair without selecting a graphics backend. `FShaderProgramBuilder::CompileAndCreate` then asks the supplied RHI device to compile each intermediate stage and passes the opaque resulting bytes to `FShaderProgram`. The caller owns the resulting `FShaderProgram`. The BGFX adapter resolves the active renderer's shaderc target internally; BGFX compiler details are not part of the shader module's public API.
+Not every graphics API or GPU supports every shader feature. The RHI exposes
+device capabilities and limits; renderer features choose native, emulated, or
+unsupported paths deliberately.
 
-## Current implementation status
-
-The C++ orchestration path and platform child-process support are split across `Engine::Shaders` and the RHI backend. Slang compilation is backend-independent; the BGFX adapter consumes the intermediate GLSL or HLSL using shaderc raw mode. The end-to-end path is smoke-tested against the pinned Slang and BGFX tool distributions through the default vertex-color triangle, including real `POSITION` and `COLOR0` vertex-buffer inputs.
-
-The compiler and program-creation bridge are implemented, but a project-facing shader asset/metadata pipeline and reflected binding metadata remain future work. The bridge currently requires explicit vertex and fragment compile descriptions and intermediate output paths.
-
-`shaderc` is invoked by the BGFX backend only when a shader is being compiled; it is not linked into the RHI or used by the render loop. Normal rendering continues to consume backend-ready bytes and does not know about Slang or compiler processes.
-
-## Compatibility rule
-
-Backend changes must not require project authors to rewrite their Slang source. If a backend cannot consume the engine's chosen intermediate output directly, the engine supplies or maintains the necessary adapter. Any unavoidable backend limitation should be surfaced as a capability/build diagnostic, not as an undocumented requirement to author backend-specific shader code.
+A compatibility OpenGL context may support only conventional vertex/fragment
+rendering. Compute shaders, storage buffers/images, ray tracing, and other
+modern features require the appropriate API version or extensions. The
+renderer must lower logical resource bindings to capabilities exposed by the
+selected backend rather than assuming every device supports the same model.

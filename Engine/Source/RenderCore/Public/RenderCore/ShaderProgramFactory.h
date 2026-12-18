@@ -2,6 +2,7 @@
 
 #include "RenderCoreAPI.h"
 #include "RenderCore/GPUResources.h"
+#include "RenderCore/RenderDevice.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Modules/ModularFeature.h"
@@ -29,7 +30,7 @@ struct FShaderProgramSourceDesc
     TArray<FString> Definitions;
     FString DebugName;
 
-    // Primarily useful for inspecting generated intermediate shader source.
+    // Preserve generated target output artifacts for inspection.
     bool bKeepIntermediate = false;
 
     bool IsCompute() const
@@ -57,7 +58,7 @@ public:
     virtual ~IShaderProgramFactory();
 
     virtual bool CreateProgram(
-        IRHIDevice& Device,
+        FRenderDevice& Device,
         const FShaderProgramSourceDesc& Desc,
         FShaderProgram& OutProgram) = 0;
 };

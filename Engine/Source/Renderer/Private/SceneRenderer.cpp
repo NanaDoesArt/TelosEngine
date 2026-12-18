@@ -54,7 +54,7 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
         return nullptr;
     }
 
-    IRHIDevice* Device = Context.Target.GetDevice();
+    FRenderDevice* Device = Context.Target.GetRenderDevice();
     if (!Device)
     {
         return nullptr;
@@ -139,7 +139,7 @@ void FSceneRenderer::RenderViewFamily(
                     Primitive->VertexCount,
                     Primitive->IndexCount,
                     Primitive->ViewProjectionUniform
-                        ? Primitive->ViewProjectionUniform->GetDesc().Name
+                        ? Primitive->ViewProjectionUniform->GetDesc().Name.CStr()
                         : "<none>");
             }
 
@@ -159,8 +159,8 @@ void FSceneRenderer::RenderViewFamily(
             FindOrCreateProgram(Context, *Primitive);
         }
 
-        Context.Pass.Begin(Context.Target, View.ViewRect);
         Context.Pass.SetClearColor(View.BackgroundColor);
+        Context.Pass.Begin(Context.Target, View.ViewRect);
         Context.Pass.Clear();
 
         for (const FScenePrimitive* Primitive : VisiblePrimitives)
@@ -179,8 +179,8 @@ void FSceneRenderer::RenderViewFamily(
             }
 
             Context.Pass.SetPipelineState(Primitive->PipelineState);
-            Context.Pass.BindProgram(*Program);
             Context.Pass.BindVertexBuffer(*Primitive->VertexBuffer);
+            Context.Pass.BindProgram(*Program);
 
             if (Primitive->ViewProjectionUniform)
                 Context.Pass.SetUniform(

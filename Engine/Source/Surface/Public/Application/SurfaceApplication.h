@@ -8,7 +8,7 @@
 
 class FSurfaceRenderer;
 class FSurfaceWindowManager;
-class IRHIDevice;
+class FRenderDevice;
 class IShaderProgramFactory;
 
 class Surface_API FSurfaceApplication
@@ -23,9 +23,9 @@ public:
     FSurfaceApplication(FSurfaceApplication&&) = delete;
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-    // Engine supplies the RHI device and shader-program provider. Surface borrows
+    // Engine supplies the RenderCore device and shader-program provider. Surface borrows
     // both for window targets and composition; they must outlive this application.
-    void Initialize(IRHIDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
+    void Initialize(FRenderDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
     void Shutdown();
 
     // Pumps platform events, updates render-target sizes, and routes input.
@@ -44,7 +44,7 @@ public:
 
     FSurfaceRenderer* GetSurfaceRenderer() const;
     FSurfaceWindowManager* GetWindowManager() const;
-    IRHIDevice* GetRenderDevice() const;
+    FRenderDevice* GetRenderDevice() const;
 
     bool IsInitialized() const { return bInitialized; }
     bool IsExitRequested() const;

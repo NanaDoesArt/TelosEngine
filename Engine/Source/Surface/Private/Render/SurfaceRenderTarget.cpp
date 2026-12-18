@@ -1,13 +1,13 @@
 #include "Render/SurfaceRenderTarget.h"
 
-#include "RHI/RHIDevice.h"
+
 
 FSurfaceRenderTarget::~FSurfaceRenderTarget()
 {
     Destroy();
 }
 
-bool FSurfaceRenderTarget::Create(IRHIDevice& InDevice, const FSurfaceRenderTargetDesc& Desc)
+bool FSurfaceRenderTarget::Create(FRenderDevice& InDevice, const FSurfaceRenderTargetDesc& Desc)
 {
     FRenderTargetResourceDesc ResourceDesc;
     ResourceDesc.Width = Desc.Width;

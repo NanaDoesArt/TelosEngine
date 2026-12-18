@@ -55,7 +55,7 @@ ctest --test-dir Build/HeaderTool -R "^ReflectionHeaderTool" --output-on-failure
 ```
 
 This is the intended fast iteration path for HeaderTool changes. It does not
-configure or build Game, runtime engine modules, SDL, RmlUi, or bgfx.
+configure or build Game, runtime engine modules, SDL, RmlUi, LLGL, or NRI.
 
 ## Source build dependency
 

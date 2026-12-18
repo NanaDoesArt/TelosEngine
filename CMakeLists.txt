@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.30)
 
 # CMake 4 removed compatibility with policy versions older than 3.5. Some
 # pinned third-party projects (notably EA Base, pulled in by EASTL) still
@@ -71,5 +71,4 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
-include("${CMAKE_SOURCE_DIR}/Templates/ShaderCompilation.cmake")
 telos_orchestrate_workspace()

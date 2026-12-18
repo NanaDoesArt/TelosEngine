@@ -9,11 +9,11 @@ class FShaderProgramBuilder
 {
 public:
     static bool CompileAndCreate(
-        IRHIDevice& Device,
+        FRenderDevice& Device,
         const FShaderProgramCompileDesc& Desc,
         FShaderProgram& OutProgram);
     static bool CompileAndCreate(
-        IRHIDevice& Device,
+        FRenderDevice& Device,
         const FShaderComputeProgramCompileDesc& Desc,
         FShaderProgram& OutProgram);
 };
