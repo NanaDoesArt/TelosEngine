@@ -195,12 +195,12 @@ namespace
         return true;
     }
 
-    struct FIntermediateShaderCleanup
+    struct FShaderOutputCleanup
     {
         const FShaderCompileDesc& Vertex;
         const FShaderCompileDesc& Fragment;
 
-        ~FIntermediateShaderCleanup()
+        ~FShaderOutputCleanup()
         {
             std::error_code Error;
             if (!Vertex.bKeepIntermediate && !Vertex.OutputPath.IsEmpty())
@@ -215,11 +215,11 @@ namespace
         }
     };
 
-    struct FIntermediateComputeCleanup
+    struct FComputeShaderOutputCleanup
     {
         const FShaderCompileDesc& Compute;
 
-        ~FIntermediateComputeCleanup()
+        ~FComputeShaderOutputCleanup()
         {
             if (!Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
             {
@@ -281,7 +281,7 @@ namespace
 
         CompileDesc.Target = Target.Target;
         CompileDesc.Profile = Target.Profile;
-        // The engine's matrix convention is normalized by Slang for all targets.
+        // Keep the engine's established column-major Slang output convention.
         CompileDesc.bColumnMajorMatrices = true;
         OutFormat = Target.Format;
         return true;
@@ -333,7 +333,7 @@ namespace
         {
             return false;
         }
-        FIntermediateComputeCleanup Cleanup{ EffectiveDesc.ComputeShader };
+        FComputeShaderOutputCleanup Cleanup{ EffectiveDesc.ComputeShader };
 
         FShaderStageReflection Reflection;
         if (!FShaderCompiler::CompileComputeToTarget(EffectiveDesc.ComputeShader, &Reflection))
@@ -405,7 +405,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FShaderStageInterface FragmentInterface;
     FShaderStageReflection VertexReflection;
     FShaderStageReflection FragmentReflection;
-    FIntermediateShaderCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
+    FShaderOutputCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
     if (!FShaderCompiler::CompileProgramToTarget(
         EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
         &VertexInterface, &FragmentInterface,
