@@ -561,15 +561,17 @@ function(telos_resolve_dependency NAME)
                 set(_fetch_args
                     GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
                     GIT_TAG "${DEP_SOURCE_GIT_TAG}"
-                    GIT_SHALLOW "${_git_shallow}"
-                    GIT_SUBMODULES "")
+                    GIT_SHALLOW "${_git_shallow}")
                 if(DEP_SOURCE_SUBDIR)
                     list(APPEND _fetch_args SOURCE_SUBDIR "${DEP_SOURCE_SUBDIR}")
                 endif()
                 if(DEP_SOURCE_PATCH_COMMAND)
                     list(APPEND _fetch_args PATCH_COMMAND ${DEP_SOURCE_PATCH_COMMAND})
                 endif()
-                FetchContent_Declare("${NAME}" ${_fetch_args})
+                # Keep this empty value as a literal FetchContent argument. A CMake
+                # list cannot reliably preserve an empty element when expanded, and
+                # omitting it makes Git recursively clone every upstream submodule.
+                FetchContent_Declare("${NAME}" ${_fetch_args} GIT_SUBMODULES "")
             else()
                 set(_fetch_args
                     GIT_REPOSITORY "${DEP_SOURCE_GIT_REPOSITORY}"
