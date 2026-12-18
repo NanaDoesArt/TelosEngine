@@ -25,6 +25,23 @@ class IRHIFence;
 // These are the engine-owned primitives for explicit command recording.
 // They intentionally describe intent; NRI and LLGL objects remain private to adapters.
 
+enum class ERHIResult : uint8_t
+{
+    Success,
+    Suboptimal,
+    Timeout,
+    OutOfDate,
+    SurfaceLost,
+    DeviceLost,
+    Unsupported,
+    Failure
+};
+
+constexpr bool RHIIsSuccess(ERHIResult Result)
+{
+    return Result == ERHIResult::Success || Result == ERHIResult::Suboptimal;
+}
+
 enum class ERHICommandQueueType : uint8_t
 {
     Graphics,
@@ -447,9 +464,10 @@ class RHI_API IRHISwapChain : public IRHIResource
 public:
     virtual const FRHISwapChainDesc& GetDesc() const = 0;
     virtual bool IsPresentable() const = 0;
-    virtual bool Resize(uint32_t Width, uint32_t Height) = 0;
-    virtual bool AcquireNextImage(IRHITextureView*& OutImage, uint64_t TimeoutNanoseconds) = 0;
-    virtual bool Present() = 0;
+    virtual ERHIResult Resize(uint32_t Width, uint32_t Height) = 0;
+    virtual ERHIResult AcquireNextImage(IRHITextureView*& OutImage, uint64_t TimeoutNanoseconds) = 0;
+    virtual ERHIResult Present(
+        const FRHIQueueFencePoint* Waits = nullptr, uint32_t WaitCount = 0) = 0;
     virtual uint32_t GetCurrentImageIndex() const = 0;
 };
 
@@ -504,14 +522,14 @@ class RHI_API IRHICommandQueue
 public:
     virtual ~IRHICommandQueue() = default;
     virtual ERHICommandQueueType GetType() const = 0;
-    virtual bool Submit(const FRHIQueueSubmitDesc& Desc) = 0;
-    virtual bool WaitIdle() = 0;
+    virtual ERHIResult Submit(const FRHIQueueSubmitDesc& Desc) = 0;
+    virtual ERHIResult WaitIdle() = 0;
 };
 
 class RHI_API IRHIFence
 {
 public:
     virtual ~IRHIFence() = default;
-    virtual bool Wait(uint64_t Value, uint64_t TimeoutNanoseconds) = 0;
+    virtual ERHIResult Wait(uint64_t Value, uint64_t TimeoutNanoseconds) = 0;
     virtual uint64_t GetCompletedValue() const = 0;
 };
