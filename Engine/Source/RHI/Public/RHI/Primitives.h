@@ -8,6 +8,7 @@
 class IRHIResource;
 class IRHIBuffer;
 class IRHITexture;
+class IRHITexture;
 class IRHITextureView;
 class IRHISampler;
 class IRHIShaderModule;
@@ -129,6 +130,81 @@ struct FRHIBufferCreateDesc
     bool IsValid() const
     {
         return Size > 0 && Usage != ERHIBufferUsageFlags::None;
+    }
+};
+
+enum class ERHIAccess : uint8_t
+{
+    Read,
+    Write,
+    ReadWrite
+};
+
+enum class ERHIVertexElement : uint8_t
+{
+    Position,
+    Normal,
+    Tangent,
+    Bitangent,
+    TexCoord0,
+    TexCoord1,
+    Color0,
+    BlendIndices,
+    BlendWeights
+};
+
+enum class ERHIVertexFormat : uint8_t
+{
+    Float1,
+    Float2,
+    Float3,
+    Float4,
+    UInt8x4,
+    UNorm8x4,
+    Int16x2,
+    Int16x4,
+    SNorm16x2,
+    SNorm16x4
+};
+
+struct FRHIVertexAttribute
+{
+    ERHIVertexElement Element = ERHIVertexElement::Position;
+    ERHIVertexFormat Format = ERHIVertexFormat::Float3;
+    uint16_t Offset = 0;
+};
+
+struct FRHIVertexLayout
+{
+    static constexpr uint8_t MaxAttributes = 8;
+    FRHIVertexAttribute Attributes[MaxAttributes]{};
+    uint8_t AttributeCount = 0;
+    uint16_t Stride = 0;
+
+    bool IsValid() const
+    {
+        return Stride > 0 && AttributeCount > 0 && AttributeCount <= MaxAttributes;
+    }
+};
+
+struct FRHIVertexBufferDesc : FRHIBufferCreateDesc
+{
+    FRHIVertexLayout Layout;
+};
+
+struct FRHIIndexBufferDesc : FRHIBufferCreateDesc
+{
+    bool b32BitIndices = false;
+};
+
+struct FRHIStorageBufferDesc : FRHIBufferCreateDesc
+{
+    ERHIAccess Access = ERHIAccess::ReadWrite;
+
+    bool IsValid() const
+    {
+        return Size >= sizeof(uint32_t) && (Size % sizeof(uint32_t)) == 0
+            && RHIHasFlag(Usage, ERHIBufferUsageFlags::Storage);
     }
 };
 
@@ -266,9 +342,6 @@ struct FRHIGraphicsPipelineDesc
     IRHIShaderModule* VertexShader = nullptr;
     IRHIShaderModule* FragmentShader = nullptr;
     IRHIResourceLayout* ResourceLayout = nullptr;
-    // VertexLayout is retained for the old single-stream renderer. New code uses
-    // explicit stream bindings and shader-location attributes below.
-    FRHIVertexLayout VertexLayout;
     TArray<FRHIVertexStreamDesc> VertexStreams;
     TArray<FRHIVertexAttributeDesc> VertexAttributes;
     ERHIPrimitiveTopology Topology = ERHIPrimitiveTopology::TriangleList;
@@ -416,6 +489,13 @@ public:
     virtual const FRHIBufferCreateDesc& GetDesc() const = 0;
     virtual bool Update(uint64_t Offset, const void* Data, uint64_t Size) = 0;
     virtual bool Readback(uint64_t Offset, void* Data, uint64_t Size) = 0;
+};
+
+class RHI_API IRHITexture : public IRHIResource
+{
+public:
+    virtual const FRHITextureDesc& GetDesc() const = 0;
+    virtual bool Update(const FRHITextureRegion& Region, const void* Data, uint64_t DataSize) = 0;
 };
 
 class RHI_API IRHITextureView : public IRHIResource

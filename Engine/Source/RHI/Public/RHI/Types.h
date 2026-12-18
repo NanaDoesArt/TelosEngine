@@ -74,28 +74,6 @@ struct FRHIRect
     bool IsEmpty() const { return Width == 0 || Height == 0; }
 };
 
-enum class ERHIRenderTargetKind : uint8_t
-{
-    Offscreen,
-    Window
-};
-
-struct FRHIRenderTargetDesc
-{
-    ERHIRenderTargetKind Kind = ERHIRenderTargetKind::Offscreen;
-
-    uint32_t Width = 0;
-    uint32_t Height = 0;
-
-    ERHIFormat ColorFormat = ERHIFormat::RGBA8Unorm;
-    ERHIFormat DepthFormat = ERHIFormat::D24S8;
-
-    // Only read when Kind == Window.
-    FNativeWindowHandle Window;
-
-    bool bVSync = true;
-};
-
 struct FRHIDeviceDesc
 {
     ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
@@ -168,14 +146,6 @@ enum class ERHITextureDimension : uint8_t
     TextureCube
 };
 
-enum class ERHITextureUsage : uint8_t
-{
-    ShaderResource,
-    RenderTarget,
-    DepthStencil,
-    Storage
-};
-
 enum class ERHITextureUsageFlags : uint32_t
 {
     None = 0,
@@ -217,9 +187,6 @@ struct FRHITextureDesc
 
     ERHITextureDimension Dimension = ERHITextureDimension::Texture2D;
     ERHIFormat Format = ERHIFormat::RGBA8Unorm;
-    // Usage is retained for the transitional immediate-mode backend. New backends
-    // consume UsageFlags, which supports simultaneous sampled/render/storage/transfer use.
-    ERHITextureUsage Usage = ERHITextureUsage::ShaderResource;
     ERHITextureUsageFlags UsageFlags = ERHITextureUsageFlags::ShaderResource;
 
     // Only used for backend debug labels; not retained by the RHI interface.
@@ -241,179 +208,6 @@ struct FRHITextureDesc
     }
 };
 
-
-// GPU buffer descriptions. Vertex layout is explicit and backend-neutral; the
-// backend translates each element into its native vertex declaration.
-enum class ERHIBufferUsageFlags : uint32_t
-{
-    None = 0,
-    Vertex = 1u << 0,
-    Index = 1u << 1,
-    Constant = 1u << 2,
-    Storage = 1u << 3,
-    Indirect = 1u << 4,
-    TransferSource = 1u << 5,
-    TransferDestination = 1u << 6
-};
-
-constexpr ERHIBufferUsageFlags operator|(ERHIBufferUsageFlags A, ERHIBufferUsageFlags B)
-{
-    return static_cast<ERHIBufferUsageFlags>(
-        static_cast<uint32_t>(A) | static_cast<uint32_t>(B));
-}
-
-constexpr ERHIBufferUsageFlags operator&(ERHIBufferUsageFlags A, ERHIBufferUsageFlags B)
-{
-    return static_cast<ERHIBufferUsageFlags>(
-        static_cast<uint32_t>(A) & static_cast<uint32_t>(B));
-}
-
-constexpr bool RHIHasFlag(ERHIBufferUsageFlags Value, ERHIBufferUsageFlags Flag)
-{
-    return (Value & Flag) != ERHIBufferUsageFlags::None;
-}
-
-// Transitional allocation category used by the legacy vertex/index/storage interfaces.
-enum class ERHIBufferUsage : uint8_t
-{
-    Static,
-    Storage
-};
-
-enum class ERHIVertexElement : uint8_t
-{
-    Position,
-    Normal,
-    Tangent,
-    Bitangent,
-    TexCoord0,
-    TexCoord1,
-    Color0,
-    BlendIndices,
-    BlendWeights
-};
-
-enum class ERHIVertexFormat : uint8_t
-{
-    Float1,
-    Float2,
-    Float3,
-    Float4,
-    UInt8x4,
-    UNorm8x4,
-    Int16x2,
-    Int16x4,
-    SNorm16x2,
-    SNorm16x4
-};
-
-struct FRHIVertexAttribute
-{
-    ERHIVertexElement Element = ERHIVertexElement::Position;
-    ERHIVertexFormat Format = ERHIVertexFormat::Float3;
-    uint16_t Offset = 0;
-};
-
-struct FRHIVertexLayout
-{
-    static constexpr uint8_t MaxAttributes = 8;
-
-    FRHIVertexAttribute Attributes[MaxAttributes]{};
-    uint8_t AttributeCount = 0;
-    uint16_t Stride = 0;
-
-    bool IsValid() const
-    {
-        return Stride > 0 && AttributeCount > 0 && AttributeCount <= MaxAttributes;
-    }
-};
-
-struct FRHIBufferDesc
-{
-    uint32_t Size = 0;
-    ERHIBufferUsage Usage = ERHIBufferUsage::Static;
-    const char* DebugName = nullptr;
-};
-
-struct FRHIVertexBufferDesc : FRHIBufferDesc
-{
-    FRHIVertexLayout Layout;
-};
-
-struct FRHIIndexBufferDesc : FRHIBufferDesc
-{
-    bool b32BitIndices = false;
-};
-
-// Code representation emitted by Engine::Shaders and consumed by RHI.
-enum class ERHIShaderBinaryFormat : uint8_t
-{
-    Unknown,
-    SPIRV,
-    DXBC,
-    DXIL,
-    GLSL,
-    GLSLES,
-    MSL,
-    MetalLibrary,
-    WGSL
-};
-
-struct FRHIShaderProgramDesc
-{
-    // Shader code is compiled and target-selected by Engine::Shaders. RHI only
-    // consumes the format-tagged code and creates native shader objects.
-    ERHIShaderBinaryFormat VertexShaderFormat = ERHIShaderBinaryFormat::Unknown;
-    const void* VertexShaderData = nullptr;
-    uint32_t VertexShaderSize = 0;
-    ERHIShaderBinaryFormat FragmentShaderFormat = ERHIShaderBinaryFormat::Unknown;
-    const void* FragmentShaderData = nullptr;
-    uint32_t FragmentShaderSize = 0;
-    const char* DebugName = nullptr;
-
-    bool IsValid() const
-    {
-        return VertexShaderFormat != ERHIShaderBinaryFormat::Unknown
-            && VertexShaderData && VertexShaderSize > 0
-            && FragmentShaderFormat != ERHIShaderBinaryFormat::Unknown
-            && FragmentShaderData && FragmentShaderSize > 0;
-    }
-};
-
-struct FRHIComputeShaderProgramDesc
-{
-    ERHIShaderBinaryFormat ComputeShaderFormat = ERHIShaderBinaryFormat::Unknown;
-    const void* ComputeShaderData = nullptr;
-    uint32_t ComputeShaderSize = 0;
-    const char* DebugName = nullptr;
-    uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
-
-    bool IsValid() const
-    {
-        return ComputeShaderFormat != ERHIShaderBinaryFormat::Unknown
-            && ComputeShaderData && ComputeShaderSize > 0;
-    }
-};
-
-enum class ERHIAccess : uint8_t
-{
-    Read,
-    Write,
-    ReadWrite
-};
-
-// Storage buffers are byte-addressable resources exposed to compute shaders.
-// Access describes the shader-side permissions requested at allocation time.
-struct FRHIStorageBufferDesc : FRHIBufferDesc
-{
-    ERHIAccess Access = ERHIAccess::ReadWrite;
-
-    bool IsValid() const
-    {
-        return Usage == ERHIBufferUsage::Storage && Size >= sizeof(uint32_t)
-            && (Size % sizeof(uint32_t)) == 0;
-    }
-};
 
 enum class ERHICullMode : uint8_t
 {
@@ -530,7 +324,6 @@ struct FRHIStencilFaceState
 
 struct FRHIPipelineState
 {
-    // The first five members preserve the old immediate-pass defaults.
     ERHICullMode CullMode = ERHICullMode::CounterClockwise;
     ERHIDepthCompare DepthCompare = ERHIDepthCompare::LessEqual;
     bool bDepthTest = true;
@@ -554,30 +347,9 @@ struct FRHIPipelineState
     bool bAlphaToCoverage = false;
     uint8_t SampleCount = 1;
 
-    // Empty preserves the legacy bBlendEnabled behavior for one color target.
-    // Otherwise one state is supplied for each color attachment.
+    // One state is supplied for each color attachment when the array is non-empty.
     TArray<FRHIBlendAttachmentState> ColorBlendStates;
 };
-
-enum class ERHIUniformType : uint8_t
-{
-    Sampler,
-    Vec4,
-    // Matrix data follows the engine's row-major, row-vector convention. Backends
-    // convert it to their native shader matrix layout when submitting uniforms.
-    Mat3,
-    Mat4
-};
-
-struct FRHIUniformDesc
-{
-    const char* Name = nullptr;
-    ERHIUniformType Type = ERHIUniformType::Sampler;
-    uint16_t Count = 1;
-
-    bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
-};
-
 
 // Shader-stage identifiers used by shader module creation.
 enum class ERHIShaderStage : uint8_t
