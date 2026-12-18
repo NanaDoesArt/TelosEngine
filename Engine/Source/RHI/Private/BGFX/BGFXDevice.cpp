@@ -35,6 +35,8 @@ namespace
         case ERHIFormat::BGRA8Unorm: return bgfx::TextureFormat::BGRA8;
         case ERHIFormat::RGBA8Unorm: return bgfx::TextureFormat::RGBA8;
         case ERHIFormat::RGBA8Srgb: return bgfx::TextureFormat::RGBA8; // sRGB swap-chain flag is separate in BGFX.
+        case ERHIFormat::RGBA16Float: return bgfx::TextureFormat::RGBA16F;
+        case ERHIFormat::RGBA32Float: return bgfx::TextureFormat::RGBA32F;
         case ERHIFormat::D24S8: return bgfx::TextureFormat::D24S8;
         case ERHIFormat::D32Float: return bgfx::TextureFormat::D32F;
         case ERHIFormat::Unknown:
@@ -160,12 +162,36 @@ namespace
             Flags |= BGFX_TEXTURE_RT;
         }
 
+        if (Desc.Usage == ERHITextureUsage::Storage)
+        {
+            Flags |= BGFX_TEXTURE_COMPUTE_WRITE;
+        }
+
         if (Desc.Format == ERHIFormat::RGBA8Srgb)
         {
             Flags |= BGFX_TEXTURE_SRGB;
         }
 
         return Flags;
+    }
+}
+
+namespace
+{
+    uint32_t GetTextureFormatByteSize(ERHIFormat Format)
+    {
+        switch (Format)
+        {
+        case ERHIFormat::RGBA16Float: return 8;
+        case ERHIFormat::RGBA32Float: return 16;
+        case ERHIFormat::D24S8:
+        case ERHIFormat::D32Float:
+        case ERHIFormat::BGRA8Unorm:
+        case ERHIFormat::RGBA8Unorm:
+        case ERHIFormat::RGBA8Srgb:
+        default:
+            return 4;
+        }
     }
 }
 
@@ -207,7 +233,7 @@ public:
         const uint32_t MipHeight = std::max(1u, Desc.Height >> Mip);
         if (static_cast<uint32_t>(X) + Width > MipWidth
             || static_cast<uint32_t>(Y) + Height > MipHeight
-            || DataSize != static_cast<uint32_t>(Width) * Height * 4u)
+            || DataSize != static_cast<uint32_t>(Width) * Height * GetTextureFormatByteSize(Desc.Format))
             return false;
         bgfx::updateTexture2D(Handle, 0, Mip, X, Y, Width, Height, bgfx::copy(Data, DataSize));
         return true;
@@ -351,6 +377,9 @@ public:
     bool Begin() override;
     bool BindProgram(IRHIComputeShaderProgram& Program) override;
     bool BindStorageBuffer(uint8_t Binding, IRHIStorageBuffer& Buffer, ERHIAccess Access) override;
+    bool BindStorageTexture(uint8_t Binding, IRHITexture& Texture, ERHIAccess Access) override;
+    bool SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count = 1) override;
+    bool BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture) override;
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ) override;
     void End() override;
 
@@ -364,10 +393,18 @@ private:
         ERHIAccess Access = ERHIAccess::Read;
     };
 
+    struct FTextureBinding
+    {
+        uint8_t Stage = 0;
+        bgfx::TextureHandle Handle = BGFX_INVALID_HANDLE;
+        ERHIAccess Access = ERHIAccess::Read;
+    };
+
     FBGFXDevice& Owner;
     bgfx::ViewId ViewId = bgfx::kInvalidHandle;
     bgfx::ProgramHandle BoundProgram = BGFX_INVALID_HANDLE;
     TArray<FStorageBinding> StorageBindings;
+    TArray<FTextureBinding> TextureBindings;
     bool bActive = false;
 };
 
@@ -1308,6 +1345,19 @@ TUniquePtr<IRHIStorageBuffer> FBGFXDevice::CreateStorageBuffer(
     }
 
     const uint32_t ElementCount = InDesc.Size / sizeof(uint32_t);
+    const bool bNeedsComputeWrite =
+        InDesc.Access == ERHIAccess::Write || InDesc.Access == ERHIAccess::ReadWrite;
+    if (bNeedsComputeWrite && InitialData)
+    {
+        // BGFX forbids CPU-initializing a buffer that compute shaders may write.
+        // Create the allocation zeroed; CPU-side updates are intentionally
+        // rejected for writable buffers instead of tripping a backend assert.
+        TELOS_LOG(LogCore, Warning,
+            "[RHI/BGFX] Ignoring CPU initial data for writable storage buffer '{}'.",
+            InDesc.DebugName ? InDesc.DebugName : "Unnamed");
+        InitialData = nullptr;
+    }
+
     const bgfx::DynamicVertexBufferHandle Handle = InitialData
         ? bgfx::createDynamicVertexBuffer(bgfx::copy(InitialData, InDesc.Size), Layout, Flags)
         : bgfx::createDynamicVertexBuffer(ElementCount, Layout, Flags);
@@ -1414,7 +1464,98 @@ bool FBGFXComputePass::Begin()
 
     BoundProgram = BGFX_INVALID_HANDLE;
     StorageBindings.Empty();
+    TextureBindings.Empty();
     bActive = true;
+    return true;
+}
+
+bool FBGFXComputePass::BindStorageTexture(
+    uint8_t Binding,
+    IRHITexture& Texture,
+    ERHIAccess Access)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXTexture = static_cast<FBGFXTexture*>(&Texture);
+    if (!BGFXTexture || !BGFXTexture->IsValid())
+        return false;
+
+    const FRHIDeviceCapabilities Capabilities = Owner.GetCapabilities();
+    if (!Capabilities.bIsKnown || !Capabilities.bComputeShaders
+        || Binding >= Capabilities.MaxComputeBindings)
+        return false;
+
+    for (FTextureBinding& Existing : TextureBindings)
+    {
+        if (Existing.Stage == Binding)
+        {
+            Existing.Handle = BGFXTexture->GetHandle();
+            Existing.Access = Access;
+            return true;
+        }
+    }
+
+    FTextureBinding NewBinding;
+    NewBinding.Stage = Binding;
+    NewBinding.Handle = BGFXTexture->GetHandle();
+    NewBinding.Access = Access;
+    TextureBindings.Add(NewBinding);
+    return true;
+}
+
+bool FBGFXComputePass::SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXUniform = static_cast<FBGFXUniform*>(&Uniform);
+    if (!BGFXUniform || !BGFXUniform->IsValid() || !Data || Count == 0
+        || BGFXUniform->GetDesc().Type == ERHIUniformType::Sampler
+        || Count > BGFXUniform->GetDesc().Count)
+    {
+        return false;
+    }
+
+    if (BGFXUniform->GetDesc().Type == ERHIUniformType::Mat3
+        || BGFXUniform->GetDesc().Type == ERHIUniformType::Mat4)
+    {
+        const uint32_t Dimension = BGFXUniform->GetDesc().Type == ERHIUniformType::Mat3 ? 3u : 4u;
+        const uint32_t MatrixElementCount = Dimension * Dimension;
+        const float* Source = static_cast<const float*>(Data);
+        TArray<float> Transposed;
+        Transposed.Reserve(static_cast<int32_t>(Count) * static_cast<int32_t>(MatrixElementCount));
+        for (uint16_t MatrixIndex = 0; MatrixIndex < Count; ++MatrixIndex)
+        {
+            const float* Matrix = Source + static_cast<uint32_t>(MatrixIndex) * MatrixElementCount;
+            for (uint32_t Column = 0; Column < Dimension; ++Column)
+            {
+                for (uint32_t Row = 0; Row < Dimension; ++Row)
+                    Transposed.Add(Matrix[Row * Dimension + Column]);
+            }
+        }
+        bgfx::setUniform(BGFXUniform->GetHandle(), Transposed.GetData(), Count);
+        return true;
+    }
+
+    bgfx::setUniform(BGFXUniform->GetHandle(), Data, Count);
+    return true;
+}
+
+bool FBGFXComputePass::BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture)
+{
+    if (!bActive)
+        return false;
+
+    auto* BGFXSampler = static_cast<FBGFXUniform*>(&Sampler);
+    auto* BGFXTexture = static_cast<FBGFXTexture*>(&Texture);
+    if (!BGFXSampler || !BGFXSampler->IsValid() || !BGFXTexture || !BGFXTexture->IsValid()
+        || BGFXSampler->GetDesc().Type != ERHIUniformType::Sampler)
+    {
+        return false;
+    }
+
+    bgfx::setTexture(Stage, BGFXSampler->GetHandle(), BGFXTexture->GetHandle());
     return true;
 }
 
@@ -1487,6 +1628,17 @@ bool FBGFXComputePass::Dispatch(
         || GroupCountX == 0 || GroupCountY == 0 || GroupCountZ == 0)
         return false;
 
+    auto ToBGFXAccess = [](ERHIAccess Access, bgfx::Access::Enum& OutAccess)
+    {
+        switch (Access)
+        {
+        case ERHIAccess::Read: OutAccess = bgfx::Access::Read; return true;
+        case ERHIAccess::Write: OutAccess = bgfx::Access::Write; return true;
+        case ERHIAccess::ReadWrite: OutAccess = bgfx::Access::ReadWrite; return true;
+        default: return false;
+        }
+    };
+
     for (uint32_t Index = 0; Index < StorageBindings.Num(); ++Index)
     {
         const FStorageBinding& Binding = StorageBindings[Index];
@@ -1494,14 +1646,21 @@ bool FBGFXComputePass::Dispatch(
             return false;
 
         bgfx::Access::Enum BGFXAccess = bgfx::Access::Read;
-        switch (Binding.Access)
-        {
-        case ERHIAccess::Read: BGFXAccess = bgfx::Access::Read; break;
-        case ERHIAccess::Write: BGFXAccess = bgfx::Access::Write; break;
-        case ERHIAccess::ReadWrite: BGFXAccess = bgfx::Access::ReadWrite; break;
-        default: return false;
-        }
+        if (!ToBGFXAccess(Binding.Access, BGFXAccess))
+            return false;
         bgfx::setBuffer(Binding.Stage, Binding.Handle, BGFXAccess);
+    }
+
+    for (uint32_t Index = 0; Index < TextureBindings.Num(); ++Index)
+    {
+        const FTextureBinding& Binding = TextureBindings[Index];
+        if (!bgfx::isValid(Binding.Handle))
+            return false;
+
+        bgfx::Access::Enum BGFXAccess = bgfx::Access::Read;
+        if (!ToBGFXAccess(Binding.Access, BGFXAccess))
+            return false;
+        bgfx::setImage(Binding.Stage, Binding.Handle, 0, BGFXAccess);
     }
 
     bgfx::dispatch(ViewId, BoundProgram, GroupCountX, GroupCountY, GroupCountZ);
@@ -1513,6 +1672,7 @@ void FBGFXComputePass::End()
     bActive = false;
     BoundProgram = BGFX_INVALID_HANDLE;
     StorageBindings.Empty();
+    TextureBindings.Empty();
 }
 
 TUniquePtr<IRHIUniform> FBGFXDevice::CreateUniform(const FRHIUniformDesc& InDesc)

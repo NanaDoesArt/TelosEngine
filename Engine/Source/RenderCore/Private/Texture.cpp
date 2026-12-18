@@ -11,6 +11,8 @@ namespace
         case EPixelFormat::BGRA8: return ERHIFormat::BGRA8Unorm;
         case EPixelFormat::RGBA8: return ERHIFormat::RGBA8Unorm;
         case EPixelFormat::RGBA8Srgb: return ERHIFormat::RGBA8Srgb;
+        case EPixelFormat::RGBA16Float: return ERHIFormat::RGBA16Float;
+        case EPixelFormat::RGBA32Float: return ERHIFormat::RGBA32Float;
         case EPixelFormat::D24S8: return ERHIFormat::D24S8;
         case EPixelFormat::D32Float: return ERHIFormat::D32Float;
         case EPixelFormat::Unknown: default: return ERHIFormat::Unknown;
@@ -53,7 +55,9 @@ bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
         || InDesc.Format == EPixelFormat::D32Float;
     RHIDesc.Usage = bDepthFormat
         ? ERHITextureUsage::DepthStencil
-        : (InDesc.bRenderTarget ? ERHITextureUsage::RenderTarget : ERHITextureUsage::ShaderResource);
+        : (InDesc.bRenderTarget
+            ? ERHITextureUsage::RenderTarget
+            : (InDesc.bStorage ? ERHITextureUsage::Storage : ERHITextureUsage::ShaderResource));
     RHIDesc.DebugName = "RenderCoreTexture";
 
     TUniquePtr<IRHITexture> NewTexture = Device.CreateTexture(RHIDesc);

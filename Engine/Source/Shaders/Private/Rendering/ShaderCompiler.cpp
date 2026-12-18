@@ -3,6 +3,7 @@
 #include "Core.h"
 #include "HAL/PlatformProcess.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -167,10 +168,23 @@ namespace
         catch (...) { return Default; }
     }
 
+    EShaderParameterAccess ParseAccess(const std::string* Access)
+    {
+        if (!Access) return EShaderParameterAccess::None;
+        if (*Access == "read" || *Access == "readOnly" || *Access == "readonly")
+            return EShaderParameterAccess::ReadOnly;
+        if (*Access == "write" || *Access == "writeOnly" || *Access == "writeonly")
+            return EShaderParameterAccess::WriteOnly;
+        if (*Access == "readWrite" || *Access == "readwrite")
+            return EShaderParameterAccess::ReadWrite;
+        return EShaderParameterAccess::None;
+    }
+
     struct FReflectedType
     {
         EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;
         EShaderScalarType ScalarType = EShaderScalarType::Unknown;
+        EShaderParameterAccess Access = EShaderParameterAccess::None;
         uint8_t ComponentCount = 1;
         uint8_t RowCount = 1;
         uint8_t ColumnCount = 1;
@@ -225,7 +239,9 @@ namespace
                 ? EShaderParameterValueType::Texture
                 : EShaderParameterValueType::Storage;
             if (const std::string* Access = GetString(Type->Find("access")))
-                Result.TypeName = *Access;
+                Result.Access = ParseAccess(Access);
+            if (const std::string* ResourceName = GetString(Type->Find("name")))
+                Result.TypeName = *ResourceName;
             return Result;
         }
 
@@ -456,6 +472,13 @@ namespace
         if (!GlobalParameters || GlobalParameters->Kind != FJsonValue::EKind::Array)
             return true;
 
+        // Binding slots for sampled textures and their samplers share an ordinal
+        // namespace so a renderer can bind the pair through one stage. Storage
+        // resources receive distinct slots after that shared namespace.
+        uint32_t SampledTextureOrdinal = 0;
+        uint32_t SamplerOrdinal = 0;
+        uint32_t StorageSlot = 0;
+
         for (const FJsonValue& Parameter : GlobalParameters->Elements)
         {
             const FJsonValue* Binding = Parameter.Find("binding");
@@ -474,19 +497,39 @@ namespace
                 }
             }
 
-            const FReflectedType ParsedType = ParseReflectedType(Parameter.Find("type"));
+            const FJsonValue* Type = Parameter.Find("type");
+            const std::string* TypeKind = Type ? GetString(Type->Find("kind")) : nullptr;
+            const FReflectedType ParsedType = ParseReflectedType(Type);
             FShaderStageParameter Base;
             Base.Name = FString(Name->c_str());
             Base.TypeName = FString(ParsedType.TypeName.c_str());
             Base.BindingIndex = GetUnsigned(Binding->Find("index"));
             Base.BindingSlot = Base.BindingIndex;
             Base.ArrayCount = ParsedType.ArrayCount;
+            Base.Access = ParsedType.Access;
             Base.bUsed = bUsed;
 
-            if (*BindingKind == "constantBuffer")
+            // GLSL reflection reports descriptor-table slots instead of semantic
+            // binding kinds. Infer the logical binding kind from the reflected
+            // type and resource access metadata.
+            std::string LogicalKind = *BindingKind;
+            if (LogicalKind == "descriptorTableSlot")
+            {
+                if (TypeKind && *TypeKind == "constantBuffer")
+                    LogicalKind = "constantBuffer";
+                else if (TypeKind && *TypeKind == "samplerState")
+                    LogicalKind = "samplerState";
+                else if (TypeKind && *TypeKind == "resource")
+                    LogicalKind = ParsedType.Access != EShaderParameterAccess::None
+                        ? "unorderedAccess"
+                        : "shaderResource";
+            }
+
+            if (LogicalKind == "constantBuffer")
             {
                 Base.Kind = EShaderParameterKind::UniformBuffer;
                 Base.ValueType = EShaderParameterValueType::Unknown;
+                Base.Access = EShaderParameterAccess::None;
                 OutReflection.Parameters.Add(Base);
                 if (bUsed && ParsedType.Fields && ParsedType.Fields->Kind == FJsonValue::EKind::Array)
                 {
@@ -496,30 +539,67 @@ namespace
                 continue;
             }
 
-            if (*BindingKind == "shaderResource")
+            if (LogicalKind == "shaderResource")
             {
                 const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
                 Base.Kind = bTexture ? EShaderParameterKind::Texture : EShaderParameterKind::StorageBuffer;
                 Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
+                Base.Access = ParsedType.Access != EShaderParameterAccess::None
+                    ? ParsedType.Access
+                    : EShaderParameterAccess::ReadOnly;
+                if (bTexture)
+                    Base.BindingSlot = SampledTextureOrdinal++;
                 OutReflection.Parameters.Add(Base);
                 continue;
             }
 
-            if (*BindingKind == "unorderedAccess")
+            if (LogicalKind == "unorderedAccess")
             {
                 const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
                 Base.Kind = bTexture ? EShaderParameterKind::StorageTexture : EShaderParameterKind::StorageBuffer;
                 Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
+                Base.Access = ParsedType.Access != EShaderParameterAccess::None
+                    ? ParsedType.Access
+                    : EShaderParameterAccess::ReadWrite;
+                Base.BindingSlot = StorageSlot++;
                 OutReflection.Parameters.Add(Base);
                 continue;
             }
 
-            if (*BindingKind == "samplerState")
+            if (LogicalKind == "samplerState")
             {
                 Base.Kind = EShaderParameterKind::Sampler;
                 Base.ValueType = EShaderParameterValueType::Sampler;
+                Base.Access = EShaderParameterAccess::ReadOnly;
+                Base.BindingSlot = SamplerOrdinal++;
                 OutReflection.Parameters.Add(Base);
                 continue;
+            }
+
+            // Storage bindings are also exposed through descriptor tables in some
+            // reflection dialects; classify a leftover resource by its shape.
+            if (ParsedType.ValueType == EShaderParameterValueType::Storage)
+            {
+                Base.Kind = EShaderParameterKind::StorageBuffer;
+                Base.ValueType = EShaderParameterValueType::Storage;
+                Base.Access = ParsedType.Access != EShaderParameterAccess::None
+                    ? ParsedType.Access
+                    : EShaderParameterAccess::ReadWrite;
+                Base.BindingSlot = StorageSlot++;
+                OutReflection.Parameters.Add(Base);
+            }
+        }
+
+        // Storage resources use a distinct slot range after the shared
+        // sampled-texture/sampler namespace.
+        const uint32_t SharedResourceSlots = std::max(SampledTextureOrdinal, SamplerOrdinal);
+        uint32_t NextStorageSlot = SharedResourceSlots;
+        for (FShaderStageParameter& Parameter : OutReflection.Parameters)
+        {
+            if (Parameter.Kind == EShaderParameterKind::StorageBuffer
+                || Parameter.Kind == EShaderParameterKind::StorageTexture)
+            {
+                Parameter.BindingSlot = NextStorageSlot++;
             }
         }
         return true;
@@ -788,4 +868,17 @@ bool FShaderCompiler::CompileProgramToIntermediate(
         return false;
     }
     return true;
+}
+
+bool FShaderCompiler::CompileComputeToIntermediate(
+    const FShaderCompileDesc& Desc,
+    FShaderStageReflection* OutReflection)
+{
+    if (Desc.Stage != EShaderStage::Compute)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Compute shader compilation requires a compute-stage description.");
+        return false;
+    }
+    return CompileToIntermediate(Desc, nullptr, OutReflection);
 }

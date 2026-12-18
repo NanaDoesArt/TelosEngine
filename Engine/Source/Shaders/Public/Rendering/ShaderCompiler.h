@@ -132,7 +132,15 @@ struct FShaderProgramCompileDesc
 {
     FShaderCompileDesc VertexShader;
     FShaderCompileDesc FragmentShader;
+    FShaderCompileDesc ComputeShader;
     FString DebugName;
+
+    bool IsCompute() const
+    {
+        return ComputeShader.Stage == EShaderStage::Compute
+            && (ComputeShader.IsValid() || !ComputeShader.SourcePath.IsEmpty()
+                || !ComputeShader.OutputPath.IsEmpty());
+    }
 };
 
 struct FShaderComputeProgramCompileDesc

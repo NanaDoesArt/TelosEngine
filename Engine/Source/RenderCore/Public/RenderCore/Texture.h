@@ -27,6 +27,7 @@ struct FTextureDesc
 
     EPixelFormat Format = EPixelFormat::RGBA8;
     bool bRenderTarget = false;
+    bool bStorage = false;
 
     bool IsValid() const
     {

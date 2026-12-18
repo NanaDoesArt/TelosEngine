@@ -16,6 +16,10 @@ namespace
             return ERHIFormat::RGBA8Unorm;
         case EPixelFormat::RGBA8Srgb:
             return ERHIFormat::RGBA8Srgb;
+        case EPixelFormat::RGBA16Float:
+            return ERHIFormat::RGBA16Float;
+        case EPixelFormat::RGBA32Float:
+            return ERHIFormat::RGBA32Float;
         case EPixelFormat::D24S8:
             return ERHIFormat::D24S8;
         case EPixelFormat::D32Float:

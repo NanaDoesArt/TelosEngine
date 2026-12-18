@@ -54,7 +54,16 @@ namespace
             const FShaderProgramSourceDesc& Desc,
             FShaderProgram& OutProgram) override
         {
-            if ((Desc.VertexSourcePath.IsEmpty() && Desc.VertexSource.IsEmpty())
+            const bool bCompute = Desc.IsCompute();
+            if (bCompute)
+            {
+                if ((Desc.ComputeSourcePath.IsEmpty() && Desc.ComputeSource.IsEmpty())
+                    || Desc.ComputeEntryPoint.IsEmpty())
+                {
+                    return false;
+                }
+            }
+            else if ((Desc.VertexSourcePath.IsEmpty() && Desc.VertexSource.IsEmpty())
                 || (Desc.FragmentSourcePath.IsEmpty() && Desc.FragmentSource.IsEmpty())
                 || Desc.VertexEntryPoint.IsEmpty()
                 || Desc.FragmentEntryPoint.IsEmpty())
@@ -85,40 +94,69 @@ namespace
             }
 
             FShaderProgramCompileDesc CompileDesc;
-
-            if (!MaterializeShaderSource(
-                    Desc.VertexSourcePath,
-                    Desc.VertexSource,
-                    OutputDirectory / "Vertex.slang",
-                    CompileDesc.VertexShader.SourcePath)
-                || !MaterializeShaderSource(
-                    Desc.FragmentSourcePath,
-                    Desc.FragmentSource,
-                    OutputDirectory / "Fragment.slang",
-                    CompileDesc.FragmentShader.SourcePath))
-            {
-                std::filesystem::remove_all(OutputDirectory, Error);
-                return false;
-            }
-
-            CompileDesc.VertexShader.EntryPoint = Desc.VertexEntryPoint;
-            CompileDesc.VertexShader.Stage = EShaderStage::Vertex;
-            CompileDesc.VertexShader.OutputPath =
-                FString((OutputDirectory / "Vertex.glsl").string().c_str());
-            CompileDesc.VertexShader.WorkingDirectory = Desc.WorkingDirectory;
-            CompileDesc.VertexShader.IncludeDirectories = Desc.IncludeDirectories;
-            CompileDesc.VertexShader.Definitions = Desc.Definitions;
-            CompileDesc.VertexShader.bKeepIntermediate = Desc.bKeepIntermediate;
-
-            CompileDesc.FragmentShader.EntryPoint = Desc.FragmentEntryPoint;
-            CompileDesc.FragmentShader.Stage = EShaderStage::Fragment;
-            CompileDesc.FragmentShader.OutputPath =
-                FString((OutputDirectory / "Fragment.glsl").string().c_str());
-            CompileDesc.FragmentShader.WorkingDirectory = Desc.WorkingDirectory;
-            CompileDesc.FragmentShader.IncludeDirectories = Desc.IncludeDirectories;
-            CompileDesc.FragmentShader.Definitions = Desc.Definitions;
-            CompileDesc.FragmentShader.bKeepIntermediate = Desc.bKeepIntermediate;
             CompileDesc.DebugName = Desc.DebugName;
+
+            if (bCompute)
+            {
+                auto ApplyCompileSettings = [&](FShaderCompileDesc& CompileShader)
+                {
+                    CompileShader.WorkingDirectory = Desc.WorkingDirectory;
+                    CompileShader.IncludeDirectories = Desc.IncludeDirectories;
+                    CompileShader.Definitions = Desc.Definitions;
+                    CompileShader.bKeepIntermediate = Desc.bKeepIntermediate;
+                };
+
+                if (!MaterializeShaderSource(
+                        Desc.ComputeSourcePath,
+                        Desc.ComputeSource,
+                        OutputDirectory / "Compute.slang",
+                        CompileDesc.ComputeShader.SourcePath))
+                {
+                    std::filesystem::remove_all(OutputDirectory, Error);
+                    return false;
+                }
+
+                CompileDesc.ComputeShader.EntryPoint = Desc.ComputeEntryPoint;
+                CompileDesc.ComputeShader.Stage = EShaderStage::Compute;
+                CompileDesc.ComputeShader.OutputPath =
+                    FString((OutputDirectory / "Compute.glsl").string().c_str());
+                ApplyCompileSettings(CompileDesc.ComputeShader);
+            }
+            else
+            {
+                if (!MaterializeShaderSource(
+                        Desc.VertexSourcePath,
+                        Desc.VertexSource,
+                        OutputDirectory / "Vertex.slang",
+                        CompileDesc.VertexShader.SourcePath)
+                    || !MaterializeShaderSource(
+                        Desc.FragmentSourcePath,
+                        Desc.FragmentSource,
+                        OutputDirectory / "Fragment.slang",
+                        CompileDesc.FragmentShader.SourcePath))
+                {
+                    std::filesystem::remove_all(OutputDirectory, Error);
+                    return false;
+                }
+
+                CompileDesc.VertexShader.EntryPoint = Desc.VertexEntryPoint;
+                CompileDesc.VertexShader.Stage = EShaderStage::Vertex;
+                CompileDesc.VertexShader.OutputPath =
+                    FString((OutputDirectory / "Vertex.glsl").string().c_str());
+                CompileDesc.VertexShader.WorkingDirectory = Desc.WorkingDirectory;
+                CompileDesc.VertexShader.IncludeDirectories = Desc.IncludeDirectories;
+                CompileDesc.VertexShader.Definitions = Desc.Definitions;
+                CompileDesc.VertexShader.bKeepIntermediate = Desc.bKeepIntermediate;
+
+                CompileDesc.FragmentShader.EntryPoint = Desc.FragmentEntryPoint;
+                CompileDesc.FragmentShader.Stage = EShaderStage::Fragment;
+                CompileDesc.FragmentShader.OutputPath =
+                    FString((OutputDirectory / "Fragment.glsl").string().c_str());
+                CompileDesc.FragmentShader.WorkingDirectory = Desc.WorkingDirectory;
+                CompileDesc.FragmentShader.IncludeDirectories = Desc.IncludeDirectories;
+                CompileDesc.FragmentShader.Definitions = Desc.Definitions;
+                CompileDesc.FragmentShader.bKeepIntermediate = Desc.bKeepIntermediate;
+            }
 
             const bool bCreated =
                 FShaderProgramBuilder::CompileAndCreate(Device, CompileDesc, OutProgram);

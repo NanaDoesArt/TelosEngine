@@ -12,4 +12,8 @@ public:
         IRHIDevice& Device,
         const FShaderProgramCompileDesc& Desc,
         FShaderProgram& OutProgram);
+    static bool CompileAndCreate(
+        IRHIDevice& Device,
+        const FShaderComputeProgramCompileDesc& Desc,
+        FShaderProgram& OutProgram);
 };

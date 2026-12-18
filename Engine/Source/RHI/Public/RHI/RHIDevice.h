@@ -109,6 +109,8 @@ protected:
 };
 
 
+class IRHIUniform;
+
 class RHI_API IRHIComputePass
 {
 public:
@@ -117,6 +119,23 @@ public:
     virtual bool Begin() = 0;
     virtual bool BindProgram(IRHIComputeShaderProgram& Program) = 0;
     virtual bool BindStorageBuffer(uint8_t Binding, IRHIStorageBuffer& Buffer, ERHIAccess Access) = 0;
+    // Optional compute resource bindings. Backends that cannot bind compute
+    // textures or uniforms may leave these unsupported.
+    virtual bool BindStorageTexture(uint8_t Binding, IRHITexture& Texture, ERHIAccess Access)
+    {
+        (void)Binding; (void)Texture; (void)Access;
+        return false;
+    }
+    virtual bool SetUniform(IRHIUniform& Uniform, const void* Data, uint16_t Count = 1)
+    {
+        (void)Uniform; (void)Data; (void)Count;
+        return false;
+    }
+    virtual bool BindTexture(uint8_t Stage, IRHIUniform& Sampler, IRHITexture& Texture)
+    {
+        (void)Stage; (void)Sampler; (void)Texture;
+        return false;
+    }
     virtual bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1) = 0;
     virtual void End() = 0;
 

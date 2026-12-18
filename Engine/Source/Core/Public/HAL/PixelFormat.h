@@ -10,6 +10,8 @@ enum class EPixelFormat : uint8_t
     BGRA8,
     RGBA8,
     RGBA8Srgb,
+    RGBA16Float,
+    RGBA32Float,
     D24S8,
     D32Float
 };

@@ -13,14 +13,17 @@ struct FShaderProgramSourceDesc
 {
     FString VertexSourcePath;
     FString FragmentSourcePath;
+    FString ComputeSourcePath;
 
     // Optional generated/in-memory source. A provider materializes it only when
     // the corresponding source path is not supplied.
     FString VertexSource;
     FString FragmentSource;
+    FString ComputeSource;
 
     FString VertexEntryPoint;
     FString FragmentEntryPoint;
+    FString ComputeEntryPoint;
     FString WorkingDirectory;
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;
@@ -28,6 +31,20 @@ struct FShaderProgramSourceDesc
 
     // Primarily useful for inspecting generated intermediate shader source.
     bool bKeepIntermediate = false;
+
+    bool IsCompute() const
+    {
+        return !ComputeSourcePath.IsEmpty() || !ComputeSource.IsEmpty()
+            || !ComputeEntryPoint.IsEmpty();
+    }
+
+    bool IsGraphics() const
+    {
+        return (!VertexSourcePath.IsEmpty() || !VertexSource.IsEmpty())
+            && (!FragmentSourcePath.IsEmpty() || !FragmentSource.IsEmpty())
+            && !VertexEntryPoint.IsEmpty()
+            && !FragmentEntryPoint.IsEmpty();
+    }
 };
 
 // Runtime shader-program creation contract. Implementations live in a compiler

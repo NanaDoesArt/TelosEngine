@@ -221,6 +221,102 @@ namespace
             }
         }
     };
+
+    struct FIntermediateComputeCleanup
+    {
+        const FShaderCompileDesc& Compute;
+
+        ~FIntermediateComputeCleanup()
+        {
+            if (!Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
+            {
+                std::error_code Error;
+                std::filesystem::remove(Compute.OutputPath.CStr(), Error);
+            }
+        }
+    };
+
+    void ApplyCompilerTarget(
+        const FRHIShaderCompilerOptions& CompilerOptions,
+        FShaderCompileDesc& CompileDesc)
+    {
+        switch (CompilerOptions.SourceLanguage)
+        {
+        case ERHIShaderSourceLanguage::GLSL: CompileDesc.IntermediateTarget = "glsl"; break;
+        case ERHIShaderSourceLanguage::SPIRV: CompileDesc.IntermediateTarget = "spirv"; break;
+        case ERHIShaderSourceLanguage::HLSL: CompileDesc.IntermediateTarget = "hlsl"; break;
+        case ERHIShaderSourceLanguage::MSL: CompileDesc.IntermediateTarget = "metal"; break;
+        case ERHIShaderSourceLanguage::WGSL: CompileDesc.IntermediateTarget = "wgsl"; break;
+        default: break;
+        }
+        CompileDesc.IntermediateProfile = CompilerOptions.Profile;
+        CompileDesc.bColumnMajorMatrices =
+            CompilerOptions.MatrixLayout == ERHIShaderMatrixLayout::ColumnMajor;
+    }
+
+    bool CompileComputeProgram(
+        IRHIDevice& Device,
+        const FShaderProgramCompileDesc& Desc,
+        FShaderProgram& OutProgram)
+    {
+        if (Desc.ComputeShader.Stage != EShaderStage::Compute
+            || !Desc.ComputeShader.IsValid())
+        {
+            return false;
+        }
+
+        const FRHIShaderCompilerOptions CompilerOptions = Device.GetShaderCompilerOptions();
+        if (!CompilerOptions.IsValid())
+            return false;
+
+        FShaderProgramCompileDesc EffectiveDesc = Desc;
+        ApplyCompilerTarget(CompilerOptions, EffectiveDesc.ComputeShader);
+        FIntermediateComputeCleanup Cleanup{ EffectiveDesc.ComputeShader };
+
+        FShaderStageReflection Reflection;
+        if (!FShaderCompiler::CompileComputeToIntermediate(EffectiveDesc.ComputeShader, &Reflection))
+            return false;
+
+        TArray<FRHIShaderParameter> ProgramParameters;
+        if (!MergeStageParameters(Reflection, ERHIShaderStage::Compute, ProgramParameters))
+            return false;
+
+        FRHIShaderCompileDesc ComputeCompileDesc;
+        ComputeCompileDesc.SourcePath = EffectiveDesc.ComputeShader.OutputPath;
+        ComputeCompileDesc.WorkingDirectory = EffectiveDesc.ComputeShader.WorkingDirectory;
+        ComputeCompileDesc.EntryPoint = EffectiveDesc.ComputeShader.EntryPoint;
+        ComputeCompileDesc.Stage = ERHIShaderStage::Compute;
+        ComputeCompileDesc.SourceLanguage = CompilerOptions.SourceLanguage;
+        CopyInterface(Reflection.Interface, ComputeCompileDesc.Interface);
+
+        TArray<uint8_t> ComputeBinary;
+        if (!Device.CompileShader(ComputeCompileDesc, ComputeBinary)
+            || ComputeBinary.IsEmpty()
+            || static_cast<uint64_t>(ComputeBinary.Num())
+                > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
+        {
+            return false;
+        }
+
+        FRHIComputeShaderProgramDesc RHIDesc;
+        RHIDesc.ComputeShaderData = ComputeBinary.GetData();
+        RHIDesc.ComputeShaderSize = static_cast<uint32_t>(ComputeBinary.Num());
+        for (uint32_t Index = 0; Index < 3; ++Index)
+        {
+            RHIDesc.ThreadGroupSize[Index] = Reflection.ThreadGroupSize[Index]
+                ? Reflection.ThreadGroupSize[Index]
+                : 1;
+        }
+        RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty()
+            ? nullptr : EffectiveDesc.DebugName.CStr();
+
+        FShaderProgram CreatedProgram;
+        if (!CreatedProgram.Create(Device, RHIDesc, ProgramParameters))
+            return false;
+
+        OutProgram = eastl::move(CreatedProgram);
+        return true;
+    }
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(
@@ -228,6 +324,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
     const FShaderProgramCompileDesc& Desc,
     FShaderProgram& OutProgram)
 {
+    if (Desc.IsCompute())
+        return CompileComputeProgram(Device, Desc, OutProgram);
+
     if (!Desc.VertexShader.IsValid()
         || !Desc.FragmentShader.IsValid()
         || Desc.VertexShader.Stage != EShaderStage::Vertex
@@ -243,26 +342,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    const char* SlangTarget = nullptr;
-    switch (CompilerOptions.SourceLanguage)
-    {
-    case ERHIShaderSourceLanguage::GLSL: SlangTarget = "glsl"; break;
-    case ERHIShaderSourceLanguage::SPIRV: SlangTarget = "spirv"; break;
-    case ERHIShaderSourceLanguage::HLSL: SlangTarget = "hlsl"; break;
-    case ERHIShaderSourceLanguage::MSL: SlangTarget = "metal"; break;
-    case ERHIShaderSourceLanguage::WGSL: SlangTarget = "wgsl"; break;
-    default: return false;
-    }
-
     FShaderProgramCompileDesc EffectiveDesc = Desc;
-    EffectiveDesc.VertexShader.IntermediateTarget = SlangTarget;
-    EffectiveDesc.FragmentShader.IntermediateTarget = SlangTarget;
-    EffectiveDesc.VertexShader.IntermediateProfile = CompilerOptions.Profile;
-    EffectiveDesc.FragmentShader.IntermediateProfile = CompilerOptions.Profile;
-    const bool bColumnMajorMatrices =
-        CompilerOptions.MatrixLayout == ERHIShaderMatrixLayout::ColumnMajor;
-    EffectiveDesc.VertexShader.bColumnMajorMatrices = bColumnMajorMatrices;
-    EffectiveDesc.FragmentShader.bColumnMajorMatrices = bColumnMajorMatrices;
+    ApplyCompilerTarget(CompilerOptions, EffectiveDesc.VertexShader);
+    ApplyCompilerTarget(CompilerOptions, EffectiveDesc.FragmentShader);
 
     FShaderStageInterface VertexInterface;
     FShaderStageInterface FragmentInterface;
@@ -338,4 +420,15 @@ bool FShaderProgramBuilder::CompileAndCreate(
 
     OutProgram = eastl::move(CreatedProgram);
     return true;
+}
+
+bool FShaderProgramBuilder::CompileAndCreate(
+    IRHIDevice& Device,
+    const FShaderComputeProgramCompileDesc& Desc,
+    FShaderProgram& OutProgram)
+{
+    FShaderProgramCompileDesc ProgramDesc;
+    ProgramDesc.ComputeShader = Desc.ComputeShader;
+    ProgramDesc.DebugName = Desc.DebugName;
+    return CompileAndCreate(Device, ProgramDesc, OutProgram);
 }
