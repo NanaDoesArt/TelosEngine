@@ -131,9 +131,9 @@ struct FShaderStageReflection
     uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
 };
 
-// Describes one engine-authored Slang entry point. The output is an intermediate
-// representation consumed by the active RHI backend; no backend target is selected
-// or exposed by this description.
+// Describes one engine-authored Slang entry point. Engine::Shaders selects the
+// target and produces the final source or bytecode consumed by RHI. RHI never
+// chooses a shader compiler target or recompiles this output.
 struct FShaderCompileDesc
 {
     FString SourcePath;
@@ -146,10 +146,9 @@ struct FShaderCompileDesc
     FString SlangCompilerPath;
     FString WorkingDirectory;
 
-    // Slang target requested by the active RHI backend: intermediate source
-    // ("glsl", "hlsl", "metal") or final bytecode ("spirv", "dxbc", "dxil").
-    FString IntermediateTarget = "glsl";
-    FString IntermediateProfile = "glsl_450";
+    // Slang target selected by Engine::Shaders for the active graphics API.
+    FString Target = "glsl";
+    FString Profile = "glsl_450";
     bool bColumnMajorMatrices = true;
     // Only applied to descriptor-based targets (SPIR-V).
     FShaderBindingShifts BindingShifts;
@@ -206,13 +205,13 @@ struct FShaderProgramBinary
 class Shaders_API FShaderCompiler
 {
 public:
-    // Compiles Slang entry points to the engine's intermediate shader source.
-    // Backend-specific compilation is delegated to IRHIDevice.
-    static bool CompileToIntermediate(
+    // Compiles Slang entry points directly to the selected target representation.
+    // RHI consumes the resulting format-tagged code without a second compile step.
+    static bool CompileToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageInterface* OutInterface = nullptr,
         FShaderStageReflection* OutReflection = nullptr);
-    static bool CompileProgramToIntermediate(
+    static bool CompileProgramToTarget(
         const FShaderCompileDesc& VertexDesc,
         const FShaderCompileDesc& FragmentDesc,
         FShaderStageInterface* OutVertexInterface = nullptr,
@@ -222,7 +221,7 @@ public:
 
     // Compiles one compute entry point through the same Slang-to-intermediate
     // path. Compute entry points carry thread-group metadata in reflection.
-    static bool CompileComputeToIntermediate(
+    static bool CompileComputeToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageReflection* OutReflection = nullptr);
 };
