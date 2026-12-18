@@ -27,7 +27,7 @@ FTexture::~FTexture()
 
 bool FTexture::Create(const FTextureDesc& InDesc)
 {
-    if (!InDesc.IsValid())
+    if (!Device.IsInitialized() || !InDesc.IsValid())
     {
         return false;
     }
@@ -42,10 +42,13 @@ bool FTexture::Create(const FTextureDesc& InDesc)
     return true;
 }
 
-bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
+bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
 {
     if (!InDesc.IsValid())
         return false;
+
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
 
     FRHITextureDesc RHIDesc;
     RHIDesc.Width = InDesc.Width;
@@ -64,7 +67,7 @@ bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
                 : ERHITextureUsageFlags::ShaderResource));
     RHIDesc.DebugName = "RenderCoreTexture";
 
-    TUniquePtr<IRHITexture> NewTexture = Device.CreateTexture(RHIDesc);
+    TUniquePtr<IRHITexture> NewTexture = NativeDevice->CreateTexture(RHIDesc);
     if (!NewTexture.IsValid() || !NewTexture->IsValid())
         return false;
 
@@ -74,8 +77,8 @@ bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
     ViewDesc.MipLevelCount = RHIDesc.NumMips;
     ViewDesc.ArrayLayerCount = RHIDesc.ArrayLayers;
     ViewDesc.DebugName = "RenderCoreTextureView";
-    TUniquePtr<IRHITextureView> NewView = Device.CreateTextureView(ViewDesc);
-    TUniquePtr<IRHISampler> NewSampler = Device.CreateSampler(FRHISamplerDesc{});
+    TUniquePtr<IRHITextureView> NewView = NativeDevice->CreateTextureView(ViewDesc);
+    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
     if (!NewView.IsValid() || !NewView->IsValid() || !NewSampler.IsValid() || !NewSampler->IsValid())
         return false;
 
@@ -88,12 +91,15 @@ bool FTexture::Create(IRHIDevice& Device, const FTextureDesc& InDesc)
     return true;
 }
 
-bool FTexture::CreateExternal(IRHIDevice& Device, const FTextureDesc& InDesc, IRHITexture* InTexture)
+bool FTexture::CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc, IRHITexture* InTexture)
 {
-    if (!InDesc.IsValid() || !InTexture || !InTexture->IsValid())
+    if (!Device.IsInitialized() || !InDesc.IsValid() || !InTexture || !InTexture->IsValid())
     {
         return false;
     }
+
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
 
     FRHITextureViewDesc ViewDesc;
     ViewDesc.Texture = InTexture;
@@ -101,8 +107,8 @@ bool FTexture::CreateExternal(IRHIDevice& Device, const FTextureDesc& InDesc, IR
     ViewDesc.MipLevelCount = InTexture->GetDesc().NumMips;
     ViewDesc.ArrayLayerCount = InTexture->GetDesc().ArrayLayers;
     ViewDesc.DebugName = "RenderCoreExternalTextureView";
-    TUniquePtr<IRHITextureView> NewView = Device.CreateTextureView(ViewDesc);
-    TUniquePtr<IRHISampler> NewSampler = Device.CreateSampler(FRHISamplerDesc{});
+    TUniquePtr<IRHITextureView> NewView = NativeDevice->CreateTextureView(ViewDesc);
+    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
     if (!NewView.IsValid() || !NewView->IsValid() || !NewSampler.IsValid() || !NewSampler->IsValid())
         return false;
     Destroy();

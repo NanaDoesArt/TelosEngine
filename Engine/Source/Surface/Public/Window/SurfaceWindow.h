@@ -11,7 +11,7 @@
 
 class FSurfaceApplication;
 class FSurfaceRenderer;
-class IRHIDevice;
+class FRenderDevice;
 class ISurfaceInputHandler;
 
 struct FSurfaceWindowDefinition
@@ -65,7 +65,7 @@ public:
     FSurfaceRenderTarget* GetRenderTarget() const { return RenderTarget.Get(); }
     FRenderer* GetRenderer() const { return Renderer.Get(); }
     FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
-    IRHIDevice* GetRenderDevice() const;
+    FRenderDevice* GetRenderDevice() const;
 
     void SetInputHandler(ISurfaceInputHandler* InHandler) { InputHandler = InHandler; }
     ISurfaceInputHandler* GetInputHandler() const { return InputHandler; }
@@ -93,7 +93,7 @@ private:
     void AttachNativeWindow(FWindow* InWindow) { NativeWindow = InWindow; }
     void DetachNativeWindow() { NativeWindow = nullptr; }
 
-    bool CreateRenderObjects(IRHIDevice& Device, uint32_t Width, uint32_t Height);
+    bool CreateRenderObjects(FRenderDevice& Device, uint32_t Width, uint32_t Height);
     void DestroyRenderObjects();
     bool ResizeRenderObjects(uint32_t Width, uint32_t Height);
 

@@ -9,7 +9,7 @@
 
 #include <cstdint>
 
-class IRHIDevice;
+class FRenderDevice;
 
 // ==============================================================================
 // Surface-level description of a render target it owns.
@@ -46,7 +46,7 @@ public:
     FSurfaceRenderTarget(const FSurfaceRenderTarget&) = delete;
     FSurfaceRenderTarget& operator=(const FSurfaceRenderTarget&) = delete;
 
-    bool Create(IRHIDevice& InDevice, const FSurfaceRenderTargetDesc& Desc);
+    bool Create(FRenderDevice& InDevice, const FSurfaceRenderTargetDesc& Desc);
     void Destroy();
 
     bool IsValid() const { return Resource.IsValid(); }

@@ -1,7 +1,7 @@
 #include "Render/SurfaceRenderer.h"
 
 #include "Core.h"
-#include "RHI/RHIDevice.h"
+#include "RenderCore/RenderDevice.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "RenderCore/Renderer.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -9,7 +9,7 @@
 #include "Window/SurfaceWindow.h"
 
 FSurfaceRenderer::FSurfaceRenderer(
-    IRHIDevice* InDevice,
+    FRenderDevice* InDevice,
     IShaderProgramFactory* InShaderPrograms)
     : Device(InDevice)
     , ShaderPrograms(InShaderPrograms)
@@ -26,7 +26,7 @@ bool FSurfaceRenderer::Initialize()
     if (!Device)
     {
         TELOS_LOG(LogCore, Error,
-            "[Surface] Cannot initialize the compositor without an engine RHI device.");
+            "[Surface] Cannot initialize the compositor without an engine RenderCore device.");
         return false;
     }
 
@@ -50,7 +50,7 @@ void FSurfaceRenderer::Shutdown()
 
 bool FSurfaceRenderer::IsInitialized() const
 {
-    return Device != nullptr && ShaderPrograms != nullptr;
+    return Device != nullptr && Device->IsInitialized() && ShaderPrograms != nullptr;
 }
 
 bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)

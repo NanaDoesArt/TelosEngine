@@ -317,13 +317,19 @@ void FRenderPass::End()
 
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
 
-bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetResourceDesc& Desc)
+bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetResourceDesc& Desc)
 {
     Destroy();
-    if (!Desc.Width || !Desc.Height)
+    if (!InDevice.IsInitialized() || !Desc.Width || !Desc.Height)
         return false;
 
-    Device = &InDevice;
+    RenderDevice = &InDevice;
+    Device = InDevice.GetRHI();
+    if (!Device)
+    {
+        RenderDevice = nullptr;
+        return false;
+    }
     Width = Desc.Width;
     Height = Desc.Height;
     bWindowTarget = Desc.bWindow;
@@ -382,7 +388,7 @@ bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetReso
             FTextureDesc DepthDesc;
             DepthDesc.Width = Width; DepthDesc.Height = Height; DepthDesc.Format = Desc.DepthFormat;
             DepthDesc.bRenderTarget = true;
-            if (!DepthTexture.Create(*Device, DepthDesc))
+            if (!DepthTexture.Create(*RenderDevice, DepthDesc))
             {
                 Destroy();
                 return false;
@@ -416,7 +422,7 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
         : (ColorFormat == ERHIFormat::RGBA16Float ? EPixelFormat::RGBA16Float
         : (ColorFormat == ERHIFormat::RGBA32Float ? EPixelFormat::RGBA32Float : EPixelFormat::RGBA8)));
     ColorDesc.bRenderTarget = true;
-    if (!ColorTexture.Create(*Device, ColorDesc))
+    if (!ColorTexture.Create(*RenderDevice, ColorDesc))
         return false;
 
     if (DepthFormat != ERHIFormat::Unknown)
@@ -425,7 +431,7 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
         DepthDesc.Width = Width; DepthDesc.Height = Height;
         DepthDesc.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
         DepthDesc.bRenderTarget = true;
-        if (!DepthTexture.Create(*Device, DepthDesc))
+        if (!DepthTexture.Create(*RenderDevice, DepthDesc))
             return false;
     }
 
@@ -545,6 +551,7 @@ void FRenderTargetResource::Destroy()
     AcquiredColorState = ERHIResourceState::Undefined;
     SwapChainImageStates.Empty();
     bFrameActive = false;
+    RenderDevice = nullptr;
     Device = nullptr;
     Width = Height = 0;
     bWindowTarget = false;
@@ -588,7 +595,7 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
             D.Width = Width; D.Height = Height;
             D.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
             D.bRenderTarget = true;
-            if (!DepthTexture.Create(*Device, D)) return false;
+            if (!DepthTexture.Create(*RenderDevice, D)) return false;
         }
         return true;
     }

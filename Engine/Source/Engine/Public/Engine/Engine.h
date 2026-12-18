@@ -4,7 +4,7 @@
 #include "Archive.h"
 #include "Delegates/Delegate.h"
 #include "Engine/FrameTime.h"
-#include "RHI/Types.h"
+#include "RenderCore/RenderDevice.h"
 #include "Subsystems/Subsystem.h"
 #include "Containers/Array.h"
 #include "Engine.generated.h"
@@ -43,8 +43,8 @@ public:
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
 
-    // Selected by the concrete engine configuration and consumed by RHI during startup.
-    virtual ERHIGraphicsAPI GetGraphicsAPI() const { return ERHIGraphicsAPI::Default; }
+    // Selected by the concrete engine configuration and consumed by RenderCore at startup.
+    virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
 
     RWorld* GetWorld() const;
     RGameInstance* GetGameInstance() const { return GameInstance; }

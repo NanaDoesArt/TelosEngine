@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderCoreAPI.h"
+#include "RenderCore/RenderDevice.h"
 #include "RHI/RHIDevice.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
@@ -51,7 +52,7 @@ struct FShaderUniformDesc
 class RenderCore_API FVertexBuffer
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIVertexBufferDesc& Desc, const void* InitialData);
+    bool Create(FRenderDevice& Device, const FRHIVertexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
     const FRHIVertexBufferDesc& GetDesc() const { return Desc; }
@@ -65,7 +66,7 @@ private:
 class RenderCore_API FIndexBuffer
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIIndexBufferDesc& Desc, const void* InitialData);
+    bool Create(FRenderDevice& Device, const FRHIIndexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
     const FRHIIndexBufferDesc& GetDesc() const { return Desc; }
@@ -79,7 +80,7 @@ private:
 class RenderCore_API FStorageBuffer
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIStorageBufferDesc& Desc, const void* InitialData = nullptr);
+    bool Create(FRenderDevice& Device, const FRHIStorageBufferDesc& Desc, const void* InitialData = nullptr);
     void Destroy();
     bool IsValid() const;
     const FRHIStorageBufferDesc& GetDesc() const { return Desc; }
@@ -108,10 +109,10 @@ private:
 class RenderCore_API FShaderProgram
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIShaderModuleDesc& VertexShader,
+    bool Create(FRenderDevice& Device, const FRHIShaderModuleDesc& VertexShader,
         const FRHIShaderModuleDesc& FragmentShader,
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
-    bool Create(IRHIDevice& Device, const FRHIShaderModuleDesc& ComputeShader,
+    bool Create(FRenderDevice& Device, const FRHIShaderModuleDesc& ComputeShader,
         const uint32_t ThreadGroupSize[3],
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
     void Destroy();
@@ -157,11 +158,11 @@ private:
         uint32_t Size = 0;
     };
 
-    bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
+    bool CreateBindings(FRenderDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
     bool SetTextureResource(const char* Name, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
-    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(IRHIDevice& Device);
+    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(FRenderDevice& Device);
 
     TArray<FUniformBuffer> UniformBuffers;
     TArray<FResourceBinding> ResourceBindings;
@@ -184,7 +185,7 @@ public:
     ~FComputePass();
     FComputePass(const FComputePass&) = delete;
     FComputePass& operator=(const FComputePass&) = delete;
-    bool Create(IRHIDevice& Device, const char* DebugName = nullptr);
+    bool Create(FRenderDevice& Device, const char* DebugName = nullptr);
     void Destroy();
     bool IsValid() const;
     bool Begin();

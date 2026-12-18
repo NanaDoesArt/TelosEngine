@@ -5,7 +5,7 @@
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
 #include "Core.h"
-#include "RHI/RHIDevice.h"
+
 #include "Modules/ModuleManager.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
@@ -13,7 +13,7 @@ Engine_API RWorld* GWorld = nullptr;
 
 namespace
 {
-    TUniquePtr<IRHIDevice> GEngineRenderDevice;
+    TUniquePtr<FRenderDevice> GEngineRenderDevice;
 }
 
 REngine::REngine()
@@ -129,17 +129,17 @@ void REngine::Init()
 {
     FSurfaceApplication::Create();
 
-    FRHIDeviceDesc DeviceDesc;
+    FRenderDeviceDesc DeviceDesc;
     DeviceDesc.GraphicsAPI = GetGraphicsAPI();
 #if !defined(NDEBUG)
     DeviceDesc.bEnableDebug = true;
 #endif
     DeviceDesc.bVSync = true;
 
-    GEngineRenderDevice = CreateRHIDevice(DeviceDesc);
-    if (!GEngineRenderDevice.IsValid())
+    GEngineRenderDevice = MakeUnique<FRenderDevice>();
+    if (!GEngineRenderDevice->Initialize(DeviceDesc))
     {
-        TELOS_LOG(LogCore, Error, "[Engine] No RHI backend is available.");
+        TELOS_LOG(LogCore, Error, "[Engine] RenderCore could not initialize a rendering device.");
     }
 
     const TArray<IShaderProgramFactory*> ShaderProviders =
@@ -196,7 +196,6 @@ void REngine::Shutdown()
 
     if (GEngineRenderDevice.IsValid())
     {
-        GEngineRenderDevice->WaitIdle();
         GEngineRenderDevice->Shutdown();
         GEngineRenderDevice.Reset();
     }
@@ -224,12 +223,10 @@ void REngine::Tick(const FFrameTime& FrameTime)
     for (RWorld* World : Worlds)
         World->Tick(DeltaSeconds);
 
+    // Each Surface window owns its frame boundary and presents after all of its
+    // ordered layers (including scene viewports) have rendered.
     if (GEngineRenderDevice.IsValid() && GEngineRenderDevice->IsInitialized())
-    {
-        GEngineRenderDevice->BeginFrame();
         Application.Render(DeltaSeconds);
-        GEngineRenderDevice->EndFrame();
-    }
 
     if (Application.IsExitRequested())
         RequestExit();

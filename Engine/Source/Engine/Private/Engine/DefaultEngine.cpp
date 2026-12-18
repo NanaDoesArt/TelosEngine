@@ -10,7 +10,7 @@
 #include "Application/Application.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
-#include "RHI/RHIDevice.h"
+
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Renderer/Scene.h"
 #include "Window/SurfaceWindow.h"
@@ -65,7 +65,7 @@ float4 PSMain(FragmentInput input) : SV_Target0
 )";
 }
 
-bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
+bool FDefaultSceneContent::Initialize(FScene& Scene, FRenderDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
@@ -282,7 +282,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     PlayerController->Possess(PlayerUnit);
     PlayerController->SetInputWindowId(MainWindow->GetWindowId());
 
-    IRHIDevice* Device = MainWindow->GetRenderDevice();
+    FRenderDevice* Device = MainWindow->GetRenderDevice();
     if (!Device)
     {
         TELOS_LOG(LogCore, Warning,

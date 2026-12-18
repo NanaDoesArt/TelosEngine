@@ -2,6 +2,7 @@
 
 #include "RenderCoreAPI.h"
 #include "RenderCore/GPUResources.h"
+#include "RenderCore/RenderDevice.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Modules/ModularFeature.h"
@@ -57,7 +58,7 @@ public:
     virtual ~IShaderProgramFactory();
 
     virtual bool CreateProgram(
-        IRHIDevice& Device,
+        FRenderDevice& Device,
         const FShaderProgramSourceDesc& Desc,
         FShaderProgram& OutProgram) = 0;
 };

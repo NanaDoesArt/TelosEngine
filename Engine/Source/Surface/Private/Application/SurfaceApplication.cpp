@@ -46,7 +46,7 @@ FSurfaceApplication::~FSurfaceApplication()
 }
 
 void FSurfaceApplication::Initialize(
-    IRHIDevice* InDevice,
+    FRenderDevice* InDevice,
     IShaderProgramFactory* InShaderPrograms)
 {
     if (bInitialized)
@@ -256,9 +256,9 @@ FSurfaceWindowManager* FSurfaceApplication::GetWindowManager() const
     return WindowManager.Get();
 }
 
-IRHIDevice* FSurfaceApplication::GetRenderDevice() const
+FRenderDevice* FSurfaceApplication::GetRenderDevice() const
 {
-    return SurfaceRenderer ? SurfaceRenderer->GetDevice() : nullptr;
+    return SurfaceRenderer ? SurfaceRenderer->GetRenderDevice() : nullptr;
 }
 
 void FSurfaceApplication::Tick()

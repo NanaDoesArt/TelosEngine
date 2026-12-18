@@ -239,33 +239,33 @@ namespace
         ERHIShaderBinaryFormat Format = ERHIShaderBinaryFormat::Unknown;
     };
 
-    bool ResolveShaderTarget(ERHIGraphicsAPI GraphicsAPI, FShaderTargetInfo& OutTarget)
+    bool ResolveShaderTarget(ERenderGraphicsAPI GraphicsAPI, FShaderTargetInfo& OutTarget)
     {
         switch (GraphicsAPI)
         {
-        case ERHIGraphicsAPI::Vulkan:
+        case ERenderGraphicsAPI::Vulkan:
             OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
             return true;
-        case ERHIGraphicsAPI::Direct3D11:
+        case ERenderGraphicsAPI::Direct3D11:
             OutTarget = { "dxbc", "sm_5_0", ERHIShaderBinaryFormat::DXBC };
             return true;
-        case ERHIGraphicsAPI::Direct3D12:
+        case ERenderGraphicsAPI::Direct3D12:
             OutTarget = { "dxil", "sm_6_0", ERHIShaderBinaryFormat::DXIL };
             return true;
-        case ERHIGraphicsAPI::Metal:
+        case ERenderGraphicsAPI::Metal:
             // Slang's Metal target selects the platform language version itself.
             OutTarget = { "metal", "", ERHIShaderBinaryFormat::MSL };
             return true;
-        case ERHIGraphicsAPI::OpenGL:
+        case ERenderGraphicsAPI::OpenGL:
             // Slang emits Vulkan-flavoured GLSL. This path is intended for the
             // modern desktop GL binding model; it is not an ESSL fallback.
             OutTarget = { "glsl", "glsl_450", ERHIShaderBinaryFormat::GLSL };
             return true;
-        case ERHIGraphicsAPI::OpenGLES:
+        case ERenderGraphicsAPI::OpenGLES:
             TELOS_LOG(LogCore, Error,
                 "[Shaders] Slang does not emit GLSL ES. OpenGLES needs an ESSL translation path.");
             return false;
-        case ERHIGraphicsAPI::Default:
+        case ERenderGraphicsAPI::Default:
         default:
             TELOS_LOG(LogCore, Error,
                 "[Shaders] Cannot select a shader target without a concrete graphics API.");
@@ -274,7 +274,7 @@ namespace
     }
 
     bool ApplyCompilerTarget(
-        ERHIGraphicsAPI GraphicsAPI,
+        ERenderGraphicsAPI GraphicsAPI,
         FShaderCompileDesc& CompileDesc,
         ERHIShaderBinaryFormat& OutFormat)
     {
@@ -318,7 +318,7 @@ namespace
     }
 
     bool CompileComputeProgram(
-        IRHIDevice& Device,
+        FRenderDevice& Device,
         const FShaderProgramCompileDesc& Desc,
         FShaderProgram& OutProgram)
     {
@@ -368,7 +368,7 @@ namespace
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(
-    IRHIDevice& Device,
+    FRenderDevice& Device,
     const FShaderProgramCompileDesc& Desc,
     FShaderProgram& OutProgram)
 {
@@ -469,7 +469,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(
-    IRHIDevice& Device,
+    FRenderDevice& Device,
     const FShaderComputeProgramCompileDesc& Desc,
     FShaderProgram& OutProgram)
 {

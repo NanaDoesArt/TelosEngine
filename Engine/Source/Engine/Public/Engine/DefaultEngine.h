@@ -7,13 +7,13 @@
 #include "DefaultEngine.generated.h"
 
 class FScene;
-class IRHIDevice;
+class FRenderDevice;
 class FSceneViewportManager;
 
 class FDefaultSceneContent
 {
 public:
-    bool Initialize(FScene& Scene, IRHIDevice& Device);
+    bool Initialize(FScene& Scene, FRenderDevice& Device);
     void Shutdown(FScene& Scene);
 
 private:
@@ -38,7 +38,7 @@ public:
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
     int32_t GetWindowHeight() const { return WindowHeight; }
-    virtual ERHIGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
+    virtual ERenderGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
 
 private:
     RPROPERTY(Config)
@@ -51,7 +51,7 @@ private:
     int32_t WindowHeight = 720;
 
     RPROPERTY(Config)
-    ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
+    ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;
 
     Engine_API virtual void CreateDefaultEngineWindow();
 

@@ -40,15 +40,17 @@ namespace
     }
 }
 
-bool FVertexBuffer::Create(IRHIDevice& Device, const FRHIVertexBufferDesc& InDesc, const void* InitialData)
+bool FVertexBuffer::Create(FRenderDevice& Device, const FRHIVertexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!InDesc.IsValid() || !InDesc.Layout.IsValid() || !InitialData)
+    if (!Device.IsInitialized() || !InDesc.IsValid() || !InDesc.Layout.IsValid() || !InitialData)
         return false;
 
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
     Desc = InDesc;
     Desc.Usage = ERHIBufferUsageFlags::Vertex;
-    Resource = Device.CreateBuffer(Desc, InitialData);
+    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
         Destroy();
@@ -77,15 +79,17 @@ FRHIBufferView FVertexBuffer::GetView() const
     return View;
 }
 
-bool FIndexBuffer::Create(IRHIDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData)
+bool FIndexBuffer::Create(FRenderDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (InDesc.Size == 0 || !InitialData)
+    if (!Device.IsInitialized() || InDesc.Size == 0 || !InitialData)
         return false;
 
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
     Desc = InDesc;
     Desc.Usage = ERHIBufferUsageFlags::Index;
-    Resource = Device.CreateBuffer(Desc, InitialData);
+    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
         Destroy();
@@ -113,17 +117,19 @@ FRHIBufferView FIndexBuffer::GetView() const
     return View;
 }
 
-bool FStorageBuffer::Create(IRHIDevice& Device, const FRHIStorageBufferDesc& InDesc, const void* InitialData)
+bool FStorageBuffer::Create(FRenderDevice& Device, const FRHIStorageBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!InDesc.IsValid())
+    if (!Device.IsInitialized() || !InDesc.IsValid())
         return false;
 
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
     Desc = InDesc;
     Desc.Usage = ERHIBufferUsageFlags::Storage
         | ERHIBufferUsageFlags::TransferSource
         | ERHIBufferUsageFlags::TransferDestination;
-    Resource = Device.CreateBuffer(Desc, InitialData);
+    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
         Destroy();
@@ -177,23 +183,25 @@ bool FShaderUniform::IsValid() const
 }
 
 bool FShaderProgram::Create(
-    IRHIDevice& Device,
+    FRenderDevice& Device,
     const FRHIShaderModuleDesc& VertexDesc,
     const FRHIShaderModuleDesc& FragmentDesc,
     const TArray<FShaderProgramParameter>& InParameters)
 {
     Destroy();
-    if (!VertexDesc.IsValid() || !FragmentDesc.IsValid()
+    if (!Device.IsInitialized() || !VertexDesc.IsValid() || !FragmentDesc.IsValid()
         || VertexDesc.Stage != ERHIShaderStage::Vertex
         || FragmentDesc.Stage != ERHIShaderStage::Fragment)
     {
         return false;
     }
 
-    VertexShader = Device.CreateShaderModule(VertexDesc);
-    FragmentShader = Device.CreateShaderModule(FragmentDesc);
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
+    VertexShader = NativeDevice->CreateShaderModule(VertexDesc);
+    FragmentShader = NativeDevice->CreateShaderModule(FragmentDesc);
     if (!VertexShader.IsValid() || !FragmentShader.IsValid()
-        || !CreateBindings(Device, InParameters))
+        || !CreateBindings(*NativeDevice, InParameters))
     {
         Destroy();
         return false;
@@ -204,16 +212,18 @@ bool FShaderProgram::Create(
 }
 
 bool FShaderProgram::Create(
-    IRHIDevice& Device,
+    FRenderDevice& Device,
     const FRHIShaderModuleDesc& ComputeDesc,
     const uint32_t InThreadGroupSize[3],
     const TArray<FShaderProgramParameter>& InParameters)
 {
     Destroy();
-    if (!ComputeDesc.IsValid() || ComputeDesc.Stage != ERHIShaderStage::Compute)
+    if (!Device.IsInitialized() || !ComputeDesc.IsValid() || ComputeDesc.Stage != ERHIShaderStage::Compute)
         return false;
 
-    ComputeShader = Device.CreateShaderModule(ComputeDesc);
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice) return false;
+    ComputeShader = NativeDevice->CreateShaderModule(ComputeDesc);
     if (!ComputeShader.IsValid())
     {
         Destroy();
@@ -224,7 +234,7 @@ bool FShaderProgram::Create(
     for (uint32_t Index = 0; Index < 3; ++Index)
         ThreadGroupSize[Index] = InThreadGroupSize && InThreadGroupSize[Index] ? InThreadGroupSize[Index] : 1;
 
-    if (!CreateBindings(Device, InParameters))
+    if (!CreateBindings(*NativeDevice, InParameters))
     {
         Destroy();
         return false;
@@ -676,14 +686,15 @@ FComputePass::~FComputePass()
     Destroy();
 }
 
-bool FComputePass::Create(IRHIDevice& InDevice, const char*)
+bool FComputePass::Create(FRenderDevice& InDevice, const char*)
 {
     Destroy();
     if (!InDevice.IsInitialized())
         return false;
 
-    Device = &InDevice;
-    Queue = InDevice.GetCommandQueue(ERHICommandQueueType::Compute);
+    Device = InDevice.GetRHI();
+    if (!Device) return false;
+    Queue = Device->GetCommandQueue(ERHICommandQueueType::Compute);
     if (!Queue)
         Queue = InDevice.GetCommandQueue(ERHICommandQueueType::Graphics);
     if (!Queue)
@@ -692,15 +703,15 @@ bool FComputePass::Create(IRHIDevice& InDevice, const char*)
         return false;
     }
 
-    Allocator = InDevice.CreateCommandAllocator(ERHICommandQueueType::Compute);
+    Allocator = Device->CreateCommandAllocator(ERHICommandQueueType::Compute);
     if (!Allocator.IsValid())
     {
         Destroy();
         return false;
     }
 
-    CommandList = InDevice.CreateCommandList(ERHICommandQueueType::Compute, *Allocator);
-    Fence = InDevice.CreateFence();
+    CommandList = Device->CreateCommandList(ERHICommandQueueType::Compute, *Allocator);
+    Fence = Device->CreateFence();
     if (!CommandList.IsValid() || !Fence.IsValid())
     {
         Destroy();

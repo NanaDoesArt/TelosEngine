@@ -54,7 +54,7 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
         return nullptr;
     }
 
-    IRHIDevice* Device = Context.Target.GetDevice();
+    FRenderDevice* Device = Context.Target.GetRenderDevice();
     if (!Device)
     {
         return nullptr;

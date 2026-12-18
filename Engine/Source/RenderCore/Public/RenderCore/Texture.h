@@ -9,6 +9,7 @@ class IRHITexture;
 class IRHITextureView;
 class IRHISampler;
 class IRHIDevice;
+class FRenderDevice;
 
 #include <cstdint>
 
@@ -45,9 +46,9 @@ public:
     ~FTexture() override;
 
     bool Create(const FTextureDesc& InDesc);
-    bool Create(IRHIDevice& Device, const FTextureDesc& InDesc);
+    bool Create(FRenderDevice& Device, const FTextureDesc& InDesc);
     // Wraps a target-owned RHI attachment without taking ownership of it.
-    bool CreateExternal(IRHIDevice& Device, const FTextureDesc& InDesc, IRHITexture* InTexture);
+    bool CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc, IRHITexture* InTexture);
     void Destroy();
     bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height, const void* Data, uint32_t DataSize);
 

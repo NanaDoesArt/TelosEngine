@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderCoreAPI.h"
+#include "RenderCore/RenderDevice.h"
 #include "RHI/RHIDevice.h"
 #include "HAL/NativeWindowHandle.h"
 #include "HAL/PixelFormat.h"
@@ -89,7 +90,7 @@ public:
     FRenderTargetResource(const FRenderTargetResource&) = delete;
     FRenderTargetResource& operator=(const FRenderTargetResource&) = delete;
 
-    bool Create(IRHIDevice& InDevice, const FRenderTargetResourceDesc& Desc);
+    bool Create(FRenderDevice& InDevice, const FRenderTargetResourceDesc& Desc);
     void Destroy();
     bool IsValid() const;
     bool BeginFrame();
@@ -109,7 +110,7 @@ public:
     FTexture* GetColorTexture() { return ColorTexture.IsValid() ? &ColorTexture : nullptr; }
     const FTexture* GetColorTexture() const { return ColorTexture.IsValid() ? &ColorTexture : nullptr; }
     void Clear();
-    IRHIDevice* GetDevice() const { return Device; }
+    FRenderDevice* GetRenderDevice() const { return RenderDevice; }
     ERHIFormat GetColorFormat() const { return ColorFormat; }
     ERHIFormat GetDepthFormat() const { return DepthFormat; }
 
@@ -118,6 +119,7 @@ private:
     bool RecreateOffscreenAttachments();
     IRHITextureView* AcquireColorAttachment(FRenderPass& Pass);
 
+    FRenderDevice* RenderDevice = nullptr;
     IRHIDevice* Device = nullptr;
     IRHICommandQueue* GraphicsQueue = nullptr;
     TUniquePtr<IRHICommandAllocator> FrameCommandAllocator;
