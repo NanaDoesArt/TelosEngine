@@ -148,6 +148,18 @@ struct FRHIDeviceCapabilities
     uint32_t SupportedSampleCounts = 1u << 1;
 };
 
+struct FRHIFormatCapabilities
+{
+    bool bIsKnown = false;
+    bool bSampled = false;
+    bool bFilterable = false;
+    bool bRenderTarget = false;
+    bool bDepthStencil = false;
+    bool bStorage = false;
+    bool bBlendable = false;
+    uint32_t SupportedSampleCounts = 1u << 1;
+};
+
 enum class ERHITextureDimension : uint8_t
 {
     Texture1D,
