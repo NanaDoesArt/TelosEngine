@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - Shaders-implementation
+      - Shaders-Render-RHI
     paths:
       - ".github/workflows/shader-debug.yml"
       - "Engine/Source/**"
