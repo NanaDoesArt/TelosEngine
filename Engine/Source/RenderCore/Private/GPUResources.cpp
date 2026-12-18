@@ -696,7 +696,7 @@ bool FComputePass::Create(FRenderDevice& InDevice, const char*)
     if (!Device) return false;
     Queue = Device->GetCommandQueue(ERHICommandQueueType::Compute);
     if (!Queue)
-        Queue = InDevice.GetCommandQueue(ERHICommandQueueType::Graphics);
+        Queue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
     if (!Queue)
     {
         Destroy();
