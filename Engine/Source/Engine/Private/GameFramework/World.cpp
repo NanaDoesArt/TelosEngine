@@ -198,7 +198,7 @@ void RWorld::SyncScenePrimitives()
     if (!Scene.IsValid())
         return;
 
-    TArray<WPrimitiveComponent*> CurrentComponents;
+    TArray<uint64_t> CurrentComponentIds;
     TArray<WObject*> PendingObjects;
     for (RObject* Child : GetChildren())
         if (WObject* Object = Cast<WObject>(Child))
@@ -212,7 +212,7 @@ void RWorld::SyncScenePrimitives()
             continue;
 
         if (WPrimitiveComponent* PrimitiveComponent = Cast<WPrimitiveComponent>(Object))
-            CurrentComponents.Add(PrimitiveComponent);
+            CurrentComponentIds.Add(PrimitiveComponent->GetUniqueID());
 
         for (RObject* Child : Object->GetChildren())
             if (WObject* ChildObject = Cast<WObject>(Child))
@@ -248,10 +248,11 @@ void RWorld::SyncScenePrimitives()
         Primitive.bHasBounds = Data.bHasBounds;
         Primitive.bVisible = Data.bVisible;
 
+        const uint64_t ComponentId = Component->GetUniqueID();
         int32_t RegisteredIndex = -1;
-        for (int32_t Index = 0; Index < RegisteredPrimitiveComponents.Num(); ++Index)
+        for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
         {
-            if (RegisteredPrimitiveComponents[Index] == Component)
+            if (RegisteredPrimitiveComponentIds[Index] == ComponentId)
             {
                 RegisteredIndex = Index;
                 break;
@@ -269,21 +270,21 @@ void RWorld::SyncScenePrimitives()
             const uint64_t PrimitiveId = Scene->AddPrimitive(Primitive);
             if (PrimitiveId != 0)
             {
-                RegisteredPrimitiveComponents.Add(Component);
+                RegisteredPrimitiveComponentIds.Add(ComponentId);
                 RegisteredPrimitiveIds.Add(PrimitiveId);
             }
         }
     }
 
     // Remove registrations for components destroyed or detached since the previous
-    // world tick. Do not dereference stale component pointers while doing so.
-    for (int32_t Index = RegisteredPrimitiveComponents.Num() - 1; Index >= 0; --Index)
+    // world tick. Stable object IDs keep the registry independent from dead pointers.
+    for (int32_t Index = RegisteredPrimitiveComponentIds.Num() - 1; Index >= 0; --Index)
     {
-        if (CurrentComponents.Contains(RegisteredPrimitiveComponents[Index]))
+        if (CurrentComponentIds.Contains(RegisteredPrimitiveComponentIds[Index]))
             continue;
 
         Scene->RemovePrimitive(RegisteredPrimitiveIds[Index]);
-        RegisteredPrimitiveComponents.RemoveAt(Index);
+        RegisteredPrimitiveComponentIds.RemoveAt(Index);
         RegisteredPrimitiveIds.RemoveAt(Index);
     }
 }
@@ -294,7 +295,7 @@ void RWorld::ClearScenePrimitives()
         for (uint64_t PrimitiveId : RegisteredPrimitiveIds)
             Scene->RemovePrimitive(PrimitiveId);
 
-    RegisteredPrimitiveComponents.Empty();
+    RegisteredPrimitiveComponentIds.Empty();
     RegisteredPrimitiveIds.Empty();
 }
 

@@ -7,9 +7,10 @@
 #include "Templates/SmartPointer.h"
 #include "World.generated.h"
 
+#include <cstdint>
+
 class WCamera;
 class WCameraComponent;
-class WPrimitiveComponent;
 class WGameRule;
 class FApplicationEvent;
 class FScene;
@@ -53,7 +54,7 @@ private:
     void ClearScenePrimitives();
 
     TUniquePtr<FScene> Scene;
-    TArray<WPrimitiveComponent*> RegisteredPrimitiveComponents;
+    TArray<uint64_t> RegisteredPrimitiveComponentIds;
     TArray<uint64_t> RegisteredPrimitiveIds;
     FSubsystemCollection<RWorldSubsystem> Subsystems;
     WGameRule* GameRule = nullptr;
