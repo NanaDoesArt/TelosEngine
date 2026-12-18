@@ -59,6 +59,18 @@ private:
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
     bool Submit();
+    bool PipelineStateEquals(const FRHIPipelineState& A, const FRHIPipelineState& B) const;
+    bool VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertexLayout& B) const;
+
+    struct FGraphicsPipelineCacheEntry
+    {
+        const FShaderProgram* Program = nullptr;
+        IRHIShaderModule* VertexShader = nullptr;
+        IRHIShaderModule* FragmentShader = nullptr;
+        FRHIPipelineState State;
+        FRHIVertexLayout VertexLayout;
+        TUniquePtr<IRHIGraphicsPipeline> Pipeline;
+    };
 
     IRHIDevice* Device = nullptr;
     FRenderTargetResource* Target = nullptr;
@@ -68,7 +80,8 @@ private:
     TUniquePtr<IRHIFence> Fence;
     TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
     IRHITextureView* AcquiredColorImage = nullptr;
-    TUniquePtr<IRHIGraphicsPipeline> Pipeline;
+    TArray<FGraphicsPipelineCacheEntry> PipelineCache;
+    IRHIGraphicsPipeline* CurrentPipeline = nullptr;
     TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     FShaderProgram* CurrentProgram = nullptr;
     FVertexBuffer* CurrentVertexBuffer = nullptr;

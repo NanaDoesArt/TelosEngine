@@ -726,6 +726,11 @@ bool FComputePass::Create(FRenderDevice& InDevice, const char*)
 
 void FComputePass::Destroy()
 {
+    if (Fence.IsValid() && FenceValue)
+    {
+        if (!RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)) && Device)
+            Device->WaitIdle();
+    }
     BindingSets.Empty();
     Pipeline.Reset();
     CommandList.Reset();
@@ -762,6 +767,17 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
 {
     if (!IsValid() || !InProgram.IsCompute() || !InProgram.IsValid())
         return false;
+
+    // One compute pipeline may be used repeatedly within a pass. Switching to a
+    // different pipeline after recording dispatches would destroy an object that
+    // the command list still references, so begin a new pass for another program.
+    if (Program)
+    {
+        if (Program != &InProgram || !Pipeline.IsValid())
+            return false;
+        return CommandList->SetComputePipeline(*Pipeline)
+            && RefreshProgramBindings(InProgram);
+    }
 
     FRHIComputePipelineDesc Desc;
     Desc.ComputeShader = InProgram.ComputeShader.Get();

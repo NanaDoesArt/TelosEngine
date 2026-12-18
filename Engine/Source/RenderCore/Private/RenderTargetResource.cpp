@@ -159,13 +159,80 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     bRecording = true;
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
-    Pipeline.Reset();
+    CurrentPipeline = nullptr;
     BindingSets.Empty();
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
     PipelineState = State;
 }
+bool FRenderPass::PipelineStateEquals(const FRHIPipelineState& A, const FRHIPipelineState& B) const
+{
+    if (A.CullMode != B.CullMode
+        || A.DepthCompare != B.DepthCompare
+        || A.bDepthTest != B.bDepthTest
+        || A.bDepthWrite != B.bDepthWrite
+        || A.bBlendEnabled != B.bBlendEnabled
+        || A.FrontFace != B.FrontFace
+        || A.PolygonMode != B.PolygonMode
+        || A.bDepthClampEnabled != B.bDepthClampEnabled
+        || A.bDepthBiasEnabled != B.bDepthBiasEnabled
+        || A.DepthBiasConstant != B.DepthBiasConstant
+        || A.DepthBiasSlope != B.DepthBiasSlope
+        || A.DepthBiasClamp != B.DepthBiasClamp
+        || A.bStencilTest != B.bStencilTest
+        || A.StencilReadMask != B.StencilReadMask
+        || A.StencilWriteMask != B.StencilWriteMask
+        || A.FrontStencil.Compare != B.FrontStencil.Compare
+        || A.FrontStencil.StencilFail != B.FrontStencil.StencilFail
+        || A.FrontStencil.DepthFail != B.FrontStencil.DepthFail
+        || A.FrontStencil.Pass != B.FrontStencil.Pass
+        || A.BackStencil.Compare != B.BackStencil.Compare
+        || A.BackStencil.StencilFail != B.BackStencil.StencilFail
+        || A.BackStencil.DepthFail != B.BackStencil.DepthFail
+        || A.BackStencil.Pass != B.BackStencil.Pass
+        || A.bAlphaToCoverage != B.bAlphaToCoverage
+        || A.SampleCount != B.SampleCount
+        || A.ColorBlendStates.Num() != B.ColorBlendStates.Num())
+    {
+        return false;
+    }
+
+    for (int32_t Index = 0; Index < A.ColorBlendStates.Num(); ++Index)
+    {
+        const FRHIBlendAttachmentState& Left = A.ColorBlendStates[Index];
+        const FRHIBlendAttachmentState& Right = B.ColorBlendStates[Index];
+        if (Left.bEnabled != Right.bEnabled
+            || Left.SourceColor != Right.SourceColor
+            || Left.DestinationColor != Right.DestinationColor
+            || Left.ColorOperation != Right.ColorOperation
+            || Left.SourceAlpha != Right.SourceAlpha
+            || Left.DestinationAlpha != Right.DestinationAlpha
+            || Left.AlphaOperation != Right.AlphaOperation
+            || Left.WriteMask != Right.WriteMask)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool FRenderPass::VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertexLayout& B) const
+{
+    if (A.Stride != B.Stride || A.AttributeCount != B.AttributeCount)
+        return false;
+    for (uint32_t Index = 0; Index < A.AttributeCount; ++Index)
+    {
+        if (A.Attributes[Index].Element != B.Attributes[Index].Element
+            || A.Attributes[Index].Format != B.Attributes[Index].Format
+            || A.Attributes[Index].Offset != B.Attributes[Index].Offset)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
 {
     if (!bRecording || !Buffer.IsValid())
@@ -180,35 +247,65 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
         return;
 
     const FRHIVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
-    FRHIGraphicsPipelineDesc Desc;
-    Desc.VertexShader = Program.VertexShader.Get();
-    Desc.FragmentShader = Program.FragmentShader.Get();
-    for (const TUniquePtr<IRHIResourceLayout>& Layout : Program.ResourceLayouts)
-        Desc.ResourceLayouts.Add(Layout.Get());
-    Desc.Topology = ERHIPrimitiveTopology::TriangleList;
-    Desc.State = PipelineState;
-    Desc.ColorFormats.Add(Target->GetColorFormat());
-    Desc.DepthStencilFormat = Target->GetDepthFormat();
-    Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
-
-    FRHIVertexStreamDesc Stream;
-    Stream.Binding = 0;
-    Stream.Stride = Layout.Stride;
-    Desc.VertexStreams.Add(Stream);
-    for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
+    FGraphicsPipelineCacheEntry* CacheEntry = nullptr;
+    for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
     {
-        const FRHIVertexAttribute& Source = Layout.Attributes[Index];
-        FRHIVertexAttributeDesc Attribute;
-        Attribute.Location = VertexLocation(Source.Element);
-        Attribute.Binding = 0;
-        Attribute.Format = Source.Format;
-        Attribute.Offset = Source.Offset;
-        Desc.VertexAttributes.Add(Attribute);
+        if (Entry.Program == &Program
+            && Entry.VertexShader == Program.VertexShader.Get()
+            && Entry.FragmentShader == Program.FragmentShader.Get()
+            && PipelineStateEquals(Entry.State, PipelineState)
+            && VertexLayoutEquals(Entry.VertexLayout, Layout))
+        {
+            CacheEntry = &Entry;
+            break;
+        }
     }
 
-    Pipeline = Device->CreateGraphicsPipeline(Desc);
-    if (!Pipeline.IsValid() || !CommandList->SetGraphicsPipeline(*Pipeline))
+    if (!CacheEntry)
+    {
+        FRHIGraphicsPipelineDesc Desc;
+        Desc.VertexShader = Program.VertexShader.Get();
+        Desc.FragmentShader = Program.FragmentShader.Get();
+        for (const TUniquePtr<IRHIResourceLayout>& ResourceLayout : Program.ResourceLayouts)
+            Desc.ResourceLayouts.Add(ResourceLayout.Get());
+        Desc.Topology = ERHIPrimitiveTopology::TriangleList;
+        Desc.State = PipelineState;
+        Desc.ColorFormats.Add(Target->GetColorFormat());
+        Desc.DepthStencilFormat = Target->GetDepthFormat();
+        Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
+
+        FRHIVertexStreamDesc Stream;
+        Stream.Binding = 0;
+        Stream.Stride = Layout.Stride;
+        Desc.VertexStreams.Add(Stream);
+        for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
+        {
+            const FRHIVertexAttribute& Source = Layout.Attributes[Index];
+            FRHIVertexAttributeDesc Attribute;
+            Attribute.Location = VertexLocation(Source.Element);
+            Attribute.Binding = 0;
+            Attribute.Format = Source.Format;
+            Attribute.Offset = Source.Offset;
+            Desc.VertexAttributes.Add(Attribute);
+        }
+
+        TUniquePtr<IRHIGraphicsPipeline> NewPipeline = Device->CreateGraphicsPipeline(Desc);
+        if (!NewPipeline.IsValid() || !NewPipeline->IsValid())
+            return;
+
+        CacheEntry = &PipelineCache.Emplace();
+        CacheEntry->Program = &Program;
+        CacheEntry->VertexShader = Program.VertexShader.Get();
+        CacheEntry->FragmentShader = Program.FragmentShader.Get();
+        CacheEntry->State = PipelineState;
+        CacheEntry->VertexLayout = Layout;
+        CacheEntry->Pipeline = TUniquePtr<IRHIGraphicsPipeline>(NewPipeline.Release());
+    }
+
+    CurrentPipeline = CacheEntry->Pipeline.Get();
+    if (!CurrentPipeline || !CommandList->SetGraphicsPipeline(*CurrentPipeline))
         return;
+
     CurrentProgram = &Program;
     RefreshProgramBindings(Program);
 }
@@ -381,6 +478,8 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
             Destroy();
             return false;
         }
+        // Use the backend's actual swap-chain image format for pipeline creation.
+        ColorFormat = SwapChain->GetDesc().ColorFormat;
 
         GraphicsQueue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
         FrameCommandAllocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
@@ -604,6 +703,7 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
         Device->WaitIdle();
         if (!SwapChain.IsValid() || !RHIIsSuccess(SwapChain->Resize(InWidth, InHeight)))
             return false;
+        ColorFormat = SwapChain->GetDesc().ColorFormat;
         Width = InWidth; Height = InHeight;
         SwapChainImageStates.Empty();
         for (uint32_t Index = 0; Index < SwapChain->GetDesc().BufferCount; ++Index)
