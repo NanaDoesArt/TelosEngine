@@ -84,8 +84,8 @@ The current branch is midway through the renderer replacement:
   and invokes `slangc` during program creation.
 - `FSceneRenderer` currently caches programs only for the lifetime of the
   process; it does not yet reuse compiled artifacts across launches.
-- The BGFX RHI implementation, BGFX-specific shader compiler, `shaderc`
-  binaries, and BGFX shader container format have been removed.
+- The previous RHI backend implementation, its private shader compiler,
+  executable tools, and backend-specific shader container format have been removed.
 - Backend target translation, the persistent shader cache, and the complete
   shader-module/resource-layout/pipeline handoff are still migration work.
 
