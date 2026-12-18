@@ -103,22 +103,14 @@ enum class ERHIAddressMode : uint8_t
 struct FRHIBufferCreateDesc
 {
     uint64_t Size = 0;
-    bool bVertexBuffer = false;
-    bool bIndexBuffer = false;
-    bool bConstantBuffer = false;
-    bool bStorageBuffer = false;
-    bool bIndirectArguments = false;
-    bool bTransferSource = false;
-    bool bTransferDestination = false;
+    ERHIBufferUsageFlags Usage = ERHIBufferUsageFlags::None;
     bool bHostVisible = false;
     bool bHostCoherent = false;
     const char* DebugName = nullptr;
 
     bool IsValid() const
     {
-        return Size > 0
-            && (bVertexBuffer || bIndexBuffer || bConstantBuffer || bStorageBuffer
-                || bIndirectArguments || bTransferSource || bTransferDestination);
+        return Size > 0 && Usage != ERHIBufferUsageFlags::None;
     }
 };
 
