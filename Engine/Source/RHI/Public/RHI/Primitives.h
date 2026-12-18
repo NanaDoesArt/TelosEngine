@@ -151,6 +151,20 @@ struct FRHITextureViewDesc
     }
 };
 
+struct FRHITextureRegion
+{
+    uint32_t MipLevel = 0;
+    uint32_t ArrayLayer = 0;
+    uint32_t X = 0;
+    uint32_t Y = 0;
+    uint32_t Z = 0;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    uint32_t Depth = 1;
+
+    bool IsValid() const { return Width > 0 && Height > 0 && Depth > 0; }
+};
+
 struct FRHISamplerDesc
 {
     ERHIFilter MinFilter = ERHIFilter::Linear;
@@ -442,8 +456,18 @@ public:
     virtual bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1,
         uint32_t GroupCountZ = 1) = 0;
     virtual bool ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, uint32_t BarrierCount) = 0;
+    virtual bool DrawIndirect(IRHIBuffer& Arguments, uint64_t Offset,
+        uint32_t DrawCount, uint32_t Stride) = 0;
+    virtual bool DrawIndexedIndirect(IRHIBuffer& Arguments, uint64_t Offset,
+        uint32_t DrawCount, uint32_t Stride) = 0;
+    virtual bool DispatchIndirect(IRHIBuffer& Arguments, uint64_t Offset) = 0;
     virtual bool CopyBuffer(IRHIBuffer& Destination, uint64_t DestinationOffset,
         IRHIBuffer& Source, uint64_t SourceOffset, uint64_t Size) = 0;
+    virtual bool CopyTexture(IRHITextureView& Destination, const FRHITextureRegion& DestinationRegion,
+        IRHITextureView& Source, const FRHITextureRegion& SourceRegion) = 0;
+    virtual bool GenerateMips(IRHITexture& Texture) = 0;
+    virtual void SetBlendConstants(const FRHIColor& Constants) = 0;
+    virtual void SetStencilReference(uint8_t FrontReference, uint8_t BackReference) = 0;
     virtual void PushDebugGroup(const char* Name) = 0;
     virtual void PopDebugGroup() = 0;
 };
