@@ -23,16 +23,19 @@ Backend selection must not use the first provider returned by the modular-featur
 
 The first additive API foundation is now present in the branch:
 
-- `RHI/Primitives.h` declares general buffer resources, texture views, samplers, shader modules, resource layouts, binding sets, immutable graphics/compute pipeline resources, framebuffers, swap chains, command allocators/lists/queues, fences, resource barriers, attachment load/store operations, and draw/dispatch/copy commands.
-- Device capabilities now cover graphics/compute/copy queues, shader and resource features, resource/attachment/vertex limits, frames in flight, and sample-count support. Buffer and texture descriptions support composable usage flags; texture descriptions include dimension, array layers, and sample count.
+- `RHI/Primitives.h` declares general GPU buffers, texture views, samplers, shader modules with explicit binary formats (SPIR-V, DXBC, DXIL, GLSL/ES, MSL, Metal libraries and WGSL), resource layouts, binding sets, immutable graphics/compute pipeline resources, framebuffers, native surfaces, swap chains, command allocators/lists/queues, fences, resource barriers, attachment load/store operations, and direct/indirect draw, dispatch and copy commands.
+- Graphics pipeline state now describes front-face and polygon mode, depth bias/clamp, stencil operations/masks, alpha-to-coverage, sample count and per-color-attachment blend/write masks. Pipeline input supports multiple vertex streams and shader-location attributes while retaining the old single-stream layout during migration.
+- Device capabilities now cover graphics/compute/copy queues, shader and resource features, resource/attachment/vertex limits, frames in flight and sample-count support. Device format capabilities can be queried separately. Buffer and texture descriptions support composable usage flags; textures include dimension, array layers and sample count.
+- The native window surface and swap chain have distinct lifetimes. Swap-chain acquire/resize/present results distinguish timeout, out-of-date, surface loss and device loss.
+- Resource descriptors document which pointers are borrowed, while command allocator reset, command-list submission, queue fence points and command-resource lifetime have explicit contracts.
 - Legacy RHI resources derive from a common `IRHIResource` base so transitional resources can participate in generic lifetime and barrier descriptions.
 - `IRHIDevice` exposes additive factories for the explicit primitives. They return empty resources / null queues by default while the BGFX backend remains in place; this is an intentional migration seam, not an assertion that the BGFX backend implements command lists yet.
-- `IRHIBackend` now declares API support and a selection priority. `CreateRHIDevice` selects the highest-priority provider supporting the requested API; ties are deterministic by backend name. Explicit API requests do not silently fall back to another API.
+- `IRHIBackend` declares API support and a selection priority. `CreateRHIDevice` tries providers in deterministic priority/name order for the requested API; explicit API requests never silently fall back to a different API.
 - The BGFX adapter implements the new support query and reports the capabilities it can currently guarantee. It rejects texture dimensions/arrays/sample counts it cannot create through its existing 2D texture path.
 
 The old `IRHIPass`, `IRHIComputePass`, BGFX program/uniform resources, and backend-owned shader compile hook remain temporarily. They will be migrated to the command-list, resource-layout, shader-module, and pipeline APIs before BGFX is deleted.
 
-The current branch's shader-debug workflow now also listens to `Shaders-Render-RHI`. It builds the actual `Game` target and performs the existing Linux Vulkan/BGFX triangle capture while that transitional backend is still present. A workflow run has not yet been verified for this commit.
+The current branch's shader-debug workflow now also listens to `Shaders-Render-RHI`. It builds the actual `Game` target and performs the existing Linux Vulkan/BGFX triangle capture while that transitional backend is still present. The first triggered run was cancelled during the dependency-install step when a subsequent commit superseded it; it did not reach CMake configuration or the `Game` build.
 
 ## Responsibilities BGFX currently hides
 
