@@ -5,6 +5,7 @@ on:
     branches:
       - cross-platform-support
       - master
+      - Shaders-Render-RHI
     paths:
       - "CMakeLists.txt"
       - "Engine/Dependencies.cmake"
