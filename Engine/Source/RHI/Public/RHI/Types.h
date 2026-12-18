@@ -345,6 +345,20 @@ struct FRHIIndexBufferDesc : FRHIBufferDesc
     bool b32BitIndices = false;
 };
 
+// Code representation emitted by Engine::Shaders and consumed by RHI.
+enum class ERHIShaderBinaryFormat : uint8_t
+{
+    Unknown,
+    SPIRV,
+    DXBC,
+    DXIL,
+    GLSL,
+    GLSLES,
+    MSL,
+    MetalLibrary,
+    WGSL
+};
+
 struct FRHIShaderProgramDesc
 {
     // Shader code is compiled and target-selected by Engine::Shaders. RHI only
@@ -565,26 +579,12 @@ struct FRHIUniformDesc
 };
 
 
-// Intermediate shader representation passed from the engine shader-language
-// compiler to the active RHI backend. Backend output remains opaque to callers.
+// Shader-stage identifiers used by shader module creation.
 enum class ERHIShaderStage : uint8_t
 {
     Vertex,
     Fragment,
     Compute
-};
-
-enum class ERHIShaderBinaryFormat : uint8_t
-{
-    Unknown,
-    SPIRV,
-    DXBC,
-    DXIL,
-    GLSL,
-    GLSLES,
-    MSL,
-    MetalLibrary,
-    WGSL
 };
 
 enum class ERHIShaderScalarType : uint8_t
