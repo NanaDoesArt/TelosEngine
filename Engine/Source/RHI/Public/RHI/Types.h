@@ -461,7 +461,7 @@ enum class ERHIColorWriteMask : uint8_t
     Green = 1u << 1,
     Blue = 1u << 2,
     Alpha = 1u << 3,
-    All = Red | Green | Blue | Alpha
+    All = 0x0F
 };
 
 constexpr ERHIColorWriteMask operator|(ERHIColorWriteMask A, ERHIColorWriteMask B)
