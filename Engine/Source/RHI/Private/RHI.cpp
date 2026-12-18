@@ -11,6 +11,8 @@
 #include "Modules/ModuleManager.h"
 #include "BGFX/BGFXBackend.h"
 
+#include <cstring>
+
 namespace
 {
     FBGFXBackend GBGFXBackend;
@@ -39,26 +41,46 @@ public:
 
 IMPLEMENT_MODULE(FRHIModule)
 
-TUniquePtr<IRHIDevice> CreateRHIDevice()
+TUniquePtr<IRHIDevice> CreateRHIDevice(ERHIGraphicsAPI RequestedAPI)
 {
     TArray<IRHIBackend*> Backends = FModuleManager::Get().GetModularFeatures<IRHIBackend>();
-    if (Backends.IsEmpty())
+    IRHIBackend* SelectedBackend = nullptr;
+
+    for (IRHIBackend* Backend : Backends)
+    {
+        if (!Backend || !Backend->SupportsAPI(RequestedAPI))
+        {
+            continue;
+        }
+
+        if (!SelectedBackend
+            || Backend->GetPriority() > SelectedBackend->GetPriority()
+            || (Backend->GetPriority() == SelectedBackend->GetPriority()
+                && std::strcmp(Backend->GetName(), SelectedBackend->GetName()) < 0))
+        {
+            SelectedBackend = Backend;
+        }
+    }
+
+    if (!SelectedBackend)
     {
         TELOS_LOG(LogCore, Error,
-            "[RHI] No backend is registered. Load the RHI module before creating a device.");
+            "[RHI] No registered backend supports requested graphics API {}.",
+            static_cast<uint32_t>(RequestedAPI));
         return TUniquePtr<IRHIDevice>();
     }
 
-    IRHIBackend* Backend = Backends[0];
-    if (!Backend)
-    {
-        return TUniquePtr<IRHIDevice>();
-    }
+    TELOS_LOG(LogCore, Info,
+        "[RHI] Selected backend '{}' for graphics API {} (priority {}).",
+        SelectedBackend->GetName(),
+        static_cast<uint32_t>(RequestedAPI),
+        SelectedBackend->GetPriority());
 
-    TUniquePtr<IRHIDevice> Device = Backend->CreateDevice();
+    TUniquePtr<IRHIDevice> Device = SelectedBackend->CreateDevice();
     if (!Device.IsValid())
     {
-        TELOS_LOG(LogCore, Error, "[RHI] Backend '{}' failed to create a device.", Backend->GetName());
+        TELOS_LOG(LogCore, Error, "[RHI] Backend '{}' failed to create a device.",
+            SelectedBackend->GetName());
     }
 
     return Device;
