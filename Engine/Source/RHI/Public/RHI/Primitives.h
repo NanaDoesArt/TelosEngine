@@ -279,9 +279,17 @@ struct FRHIFramebufferDesc
     }
 };
 
-struct FRHISwapChainDesc
+struct FRHISurfaceDesc
 {
     FNativeWindowHandle Window;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const { return Window.IsValid(); }
+};
+
+struct FRHISwapChainDesc
+{
+    IRHISurface* Surface = nullptr;
     uint32_t Width = 0;
     uint32_t Height = 0;
     ERHIFormat ColorFormat = ERHIFormat::BGRA8Unorm;
@@ -292,7 +300,7 @@ struct FRHISwapChainDesc
 
     bool IsValid() const
     {
-        return Window.IsValid() && Width > 0 && Height > 0 && BufferCount >= 2;
+        return Surface != nullptr && Width > 0 && Height > 0 && BufferCount >= 2;
     }
 };
 
@@ -425,6 +433,12 @@ class RHI_API IRHIFramebuffer : public IRHIResource
 {
 public:
     virtual const FRHIFramebufferDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHISurface : public IRHIResource
+{
+public:
+    virtual const FRHISurfaceDesc& GetDesc() const = 0;
 };
 
 class RHI_API IRHISwapChain : public IRHIResource
