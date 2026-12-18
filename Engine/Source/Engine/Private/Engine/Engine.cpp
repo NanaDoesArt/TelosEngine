@@ -11,11 +11,6 @@
 
 Engine_API RWorld* GWorld = nullptr;
 
-namespace
-{
-    TUniquePtr<FRenderDevice> GEngineRenderDevice;
-}
-
 REngine::REngine()
     : Subsystems(this)
 {
@@ -136,21 +131,21 @@ void REngine::Init()
 #endif
     DeviceDesc.bVSync = true;
 
-    GEngineRenderDevice = MakeUnique<FRenderDevice>();
-    if (!GEngineRenderDevice->Initialize(DeviceDesc))
+    RenderDevice = MakeUnique<FRenderDevice>();
+    if (!RenderDevice->Initialize(DeviceDesc))
     {
         TELOS_LOG(LogCore, Error, "[Engine] RenderCore could not initialize a rendering device.");
     }
 
     const TArray<IShaderProgramFactory*> ShaderProviders =
         FModuleManager::Get().GetModularFeatures<IShaderProgramFactory>();
-    IShaderProgramFactory* ShaderPrograms = ShaderProviders.IsEmpty()
+    ShaderProgramFactory = ShaderProviders.IsEmpty()
         ? nullptr
         : ShaderProviders[0];
-    if (!ShaderPrograms)
+    if (!ShaderProgramFactory)
         TELOS_LOG(LogCore, Error, "[Engine] No shader-program provider is registered.");
 
-    FSurfaceApplication::Get().Initialize(GEngineRenderDevice.Get(), ShaderPrograms);
+    FSurfaceApplication::Get().Initialize(RenderDevice.Get());
 
     Subsystems.Initialize();
 
@@ -194,11 +189,12 @@ void REngine::Shutdown()
 
     FSurfaceApplication::Destroy();
 
-    if (GEngineRenderDevice.IsValid())
+    if (RenderDevice.IsValid())
     {
-        GEngineRenderDevice->Shutdown();
-        GEngineRenderDevice.Reset();
+        RenderDevice->Shutdown();
+        RenderDevice.Reset();
     }
+    ShaderProgramFactory = nullptr;
 }
 
 void REngine::Tick(const FFrameTime& FrameTime)
@@ -223,10 +219,13 @@ void REngine::Tick(const FFrameTime& FrameTime)
     for (RWorld* World : Worlds)
         World->Tick(DeltaSeconds);
 
-    // Each Surface window owns its frame boundary and presents after all of its
-    // ordered layers (including scene viewports) have rendered.
-    if (GEngineRenderDevice.IsValid() && GEngineRenderDevice->IsInitialized())
+    // Engine coordinates scene rendering before Surface opens its window frames.
+    // Scene outputs are therefore ready for Surface to composite and present.
+    if (RenderDevice.IsValid() && RenderDevice->IsInitialized())
+    {
+        Render(DeltaSeconds);
         Application.Render(DeltaSeconds);
+    }
 
     if (Application.IsExitRequested())
         RequestExit();
@@ -236,4 +235,8 @@ void REngine::OnApplicationEvent(const FApplicationEvent& Event)
 {
     if (RWorld* World = GetWorld())
         World->DispatchInputEvent(Event);
+}
+
+void REngine::Render(float)
+{
 }

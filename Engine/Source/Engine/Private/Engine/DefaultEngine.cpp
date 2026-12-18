@@ -2,6 +2,7 @@
 
 #include "Application/SurfaceApplication.h"
 #include "Engine/SceneViewportManager.h"
+#include "Engine/SceneViewport.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/Components/CameraComponent.h"
 #include "GameFramework/World.h"
@@ -160,7 +161,7 @@ void RDefaultEngine::Shutdown()
     }
     DefaultSceneContent.Reset();
 
-    // Scene viewports reference the window render target and the RHI pass; release them
+    // Scene viewports own offscreen targets and Surface texture layers; release them
     // before Surface tears down windows and the render device.
     SceneViewportManager.Reset();
     REngine::Shutdown();
@@ -174,6 +175,12 @@ void RDefaultEngine::Start()
 void RDefaultEngine::Tick(const FFrameTime& FrameTime)
 {
     Super::Tick(FrameTime);
+}
+
+void RDefaultEngine::Render(float DeltaSeconds)
+{
+    if (SceneViewportManager)
+        SceneViewportManager->Render(DeltaSeconds, GetShaderProgramFactory());
 }
 
 void RDefaultEngine::Serialize(FArchive& Ar)
@@ -215,10 +222,10 @@ void RDefaultEngine::CreateDefaultEngineWindow()
 
     // A native window can exist even when its RHI swap chain failed to initialize.
     // Do not continue engine startup with a window that cannot render.
-    if (!MainWindow->GetRenderDevice())
+    if (!GetRenderDevice())
     {
         TELOS_LOG(LogCore, Error,
-            "[DefaultEngine] Main window has no render device; aborting engine startup.");
+            "[DefaultEngine] Engine has no initialized render device; aborting engine startup.");
         RequestExit();
         return;
     }
@@ -234,7 +241,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         FramebufferHeight = WindowHeightValue;
     }
 
-    FSurfaceViewportDefinition MainViewportDefinition;
+    FSceneViewportDefinition MainViewportDefinition;
     MainViewportDefinition.DebugName = "MainSceneViewport";
     MainViewportDefinition.Rect = FIntRect(
         0,
@@ -243,11 +250,16 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         FramebufferHeight);
     MainViewportDefinition.ClearColor = FLinearColor(0.07f, 0.09f, 0.12f, 1.0f);
     MainViewportDefinition.bFillSurface = true;
-    MainViewportDefinition.SortOrder = 10;
 
-    if (!SceneViewportManager->CreateViewport(
+    FRenderDevice* Device = GetRenderDevice();
+    IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
+    if (!Device || !ShaderPrograms
+        || !SceneViewportManager->CreateViewport(
             *MainWindow,
-            MainViewportDefinition).IsValid())
+            MainViewportDefinition,
+            *Device,
+            *ShaderPrograms,
+            GetWorld()).IsValid())
     {
         TELOS_LOG(LogCore, Error,
             "[DefaultEngine] Failed to create the main scene viewport; aborting engine startup.");
@@ -282,7 +294,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     PlayerController->Possess(PlayerUnit);
     PlayerController->SetInputWindowId(MainWindow->GetWindowId());
 
-    FRenderDevice* Device = MainWindow->GetRenderDevice();
+    Device = GetRenderDevice();
     if (!Device)
     {
         TELOS_LOG(LogCore, Warning,

@@ -3,13 +3,22 @@
 #include "RendererAPI.h"
 #include "Renderer/SceneViewFamily.h"
 #include "Containers/Array.h"
+#include "Math/IntRect.h"
 #include "RenderCore/GPUResources.h"
+#include "RenderCore/RenderTargetResource.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
-struct FRenderContext;
+// Scene rendering receives a target and a view-local command context. This contract
+// belongs to Renderer; it is deliberately unrelated to Surface composition.
+struct FSceneRenderContext
+{
+    FRenderTargetResource& Target;
+    FIntRect ViewportRect;
+    FRenderPass& Pass;
+    float DeltaSeconds = 0.0f;
+    IShaderProgramFactory* ShaderPrograms = nullptr;
+};
 
-// Scene renderer consumes a view family and submits scene work through RenderCore.
-// It does not own the target, the views, or any RHI device/backend objects.
 class Renderer_API FSceneRenderer
 {
 public:
@@ -19,7 +28,7 @@ public:
     FSceneRenderer(const FSceneRenderer&) = delete;
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
-    void RenderViewFamily(FRenderContext& Context, const FSceneViewFamily& ViewFamily);
+    void RenderViewFamily(FSceneRenderContext& Context, const FSceneViewFamily& ViewFamily);
 
 private:
     struct FCachedProgram
@@ -30,7 +39,7 @@ private:
     };
 
     FShaderProgram* FindOrCreateProgram(
-        FRenderContext& Context,
+        FSceneRenderContext& Context,
         const struct FScenePrimitive& Primitive);
 
     TArray<FCachedProgram> CachedPrograms;

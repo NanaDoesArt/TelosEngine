@@ -53,15 +53,15 @@ bool SurfaceWindow::CreateRenderObjects(FRenderDevice& Device, uint32_t Width, u
     // clear color instead of replacing it.
     RenderTarget->SetClearColor(FLinearColor(0.055f, 0.065f, 0.085f, 1.0f));
 
-    Renderer = TUniquePtr<FRenderer>(new FRenderer());
-    ViewportManager = TUniquePtr<FSurfaceViewportManager>(new FSurfaceViewportManager(*Renderer));
+    Compositor = TUniquePtr<FSurfaceCompositor>(new FSurfaceCompositor());
+    ViewportManager = TUniquePtr<FSurfaceViewportManager>(new FSurfaceViewportManager(*Compositor));
     return true;
 }
 
 void SurfaceWindow::DestroyRenderObjects()
 {
     ViewportManager.Reset();
-    Renderer.Reset();
+    Compositor.Reset();
     RenderTarget.Reset();
     InputHandler = nullptr;
 }

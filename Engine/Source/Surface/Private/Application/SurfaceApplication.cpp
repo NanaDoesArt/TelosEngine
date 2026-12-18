@@ -45,9 +45,7 @@ FSurfaceApplication::~FSurfaceApplication()
     Shutdown();
 }
 
-void FSurfaceApplication::Initialize(
-    FRenderDevice* InDevice,
-    IShaderProgramFactory* InShaderPrograms)
+void FSurfaceApplication::Initialize(FRenderDevice* InDevice)
 {
     if (bInitialized)
     {
@@ -59,7 +57,7 @@ void FSurfaceApplication::Initialize(
     Application.SetAutoExitOnWindowClose(false);
 
     SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(
-        new FSurfaceRenderer(InDevice, InShaderPrograms));
+        new FSurfaceRenderer(InDevice));
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
 
     if (!SurfaceRenderer->Initialize())
@@ -74,7 +72,7 @@ void FSurfaceApplication::Initialize(
 void FSurfaceApplication::Shutdown()
 {
     // Render targets must go before the native windows they present into. The borrowed
-    // RHI device and shader provider are owned by Engine and are not shut down here.
+    // RenderCore device is owned by Engine and is not shut down here.
     while (!Windows.IsEmpty())
     {
         TSharedRef<SurfaceWindow> Window = Windows[Windows.Num() - 1];

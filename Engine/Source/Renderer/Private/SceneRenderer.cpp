@@ -2,7 +2,6 @@
 
 #include "Logging/Log.h"
 
-#include "RenderCore/Renderer.h"
 #include "Renderer/Scene.h"
 
 namespace
@@ -41,7 +40,7 @@ namespace
 FSceneRenderer::~FSceneRenderer() = default;
 
 FShaderProgram* FSceneRenderer::FindOrCreateProgram(
-    FRenderContext& Context,
+    FSceneRenderContext& Context,
     const FScenePrimitive& Primitive)
 {
     if (Primitive.Program && Primitive.Program->IsValid())
@@ -98,7 +97,7 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
 }
 
 void FSceneRenderer::RenderViewFamily(
-    FRenderContext& Context,
+    FSceneRenderContext& Context,
     const FSceneViewFamily& ViewFamily)
 {
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)

@@ -4,7 +4,7 @@
 #include "Application/Window.h"
 #include "Math/Math.h"
 #include "Render/SurfaceRenderTarget.h"
-#include "RenderCore/Renderer.h"
+#include "Render/SurfaceCompositor.h"
 #include "Templates/SmartPointer.h"
 #include "Viewport/SurfaceViewportManager.h"
 #include "Widget/SurfaceCompoundWidget.h"
@@ -63,7 +63,7 @@ public:
     // The render target Surface owns for this window. Engine wraps it in its
     // game-thread-facing FRenderTarget; Surface code uses it directly.
     FSurfaceRenderTarget* GetRenderTarget() const { return RenderTarget.Get(); }
-    FRenderer* GetRenderer() const { return Renderer.Get(); }
+    FSurfaceCompositor* GetCompositor() const { return Compositor.Get(); }
     FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
     FRenderDevice* GetRenderDevice() const;
 
@@ -101,7 +101,7 @@ private:
     FWindow* NativeWindow = nullptr; // FApplication owns the native FWindow.
 
     TUniquePtr<FSurfaceRenderTarget> RenderTarget;
-    TUniquePtr<FRenderer> Renderer;
+    TUniquePtr<FSurfaceCompositor> Compositor;
     TUniquePtr<FSurfaceViewportManager> ViewportManager;
     ISurfaceInputHandler* InputHandler = nullptr;
 };

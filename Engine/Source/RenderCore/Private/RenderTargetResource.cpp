@@ -86,7 +86,7 @@ bool FRenderPass::CreateFramebufferForPass()
     TransientFramebuffer = Device->CreateFramebuffer(Desc);
     return TransientFramebuffer.IsValid() && TransientFramebuffer->IsValid();
 }
-void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport)
+void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport, bool bClear)
 {
     if (!Device || !Queue || !Allocator.IsValid() || !CommandList.IsValid() || !Fence.IsValid())
         return;
@@ -134,10 +134,12 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
     FRHIColorAttachmentOps ColorOps;
-    ColorOps.LoadOp = ERHIAttachmentLoadOp::Clear;
+    ColorOps.LoadOp = bClear ? ERHIAttachmentLoadOp::Clear : ERHIAttachmentLoadOp::Load;
     ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
     ColorOps.ClearValue = ClearColor;
     Desc.ColorAttachments.Add(ColorOps);
+    // Depth is not part of the sampled surface composition. Clear it for each pass
+    // so the first window pass never attempts to load uninitialized depth contents.
     Desc.DepthStencil.DepthLoadOp = ERHIAttachmentLoadOp::Clear;
     Desc.DepthStencil.DepthStoreOp = ERHIAttachmentStoreOp::Store;
     Desc.DepthStencil.ClearDepth = 1.0f;
@@ -722,6 +724,9 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
         return true;
     }
 
+    // Offscreen attachments may still be sampled by a later composition pass.
+    // Wait for the graphics queue before replacing the backing images.
+    Device->WaitIdle();
     Width = InWidth; Height = InHeight;
     ColorTexture.Destroy(); DepthTexture.Destroy(); Framebuffer.Reset();
     ColorState = ERHIResourceState::Undefined;

@@ -12,6 +12,7 @@
 
 struct FApplicationEvent;
 class RWorld;
+class IShaderProgramFactory;
 
 enum class EWorldContextType : uint8_t
 {
@@ -42,11 +43,14 @@ public:
     Engine_API virtual void Start();
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
+    Engine_API virtual void Render(float DeltaSeconds);
 
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
 
     RWorld* GetWorld() const;
+    FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }
+    IShaderProgramFactory* GetShaderProgramFactory() const { return ShaderProgramFactory; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     Engine_API RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
@@ -79,5 +83,7 @@ private:
     TArray<FWorldContext> WorldContexts;
     int32_t ActiveWorldContextIndex = -1;
     FSubsystemCollection<REngineSubsystem> Subsystems;
+    TUniquePtr<FRenderDevice> RenderDevice;
+    IShaderProgramFactory* ShaderProgramFactory = nullptr;
 };
 extern Engine_API class REngine* GEngine;
