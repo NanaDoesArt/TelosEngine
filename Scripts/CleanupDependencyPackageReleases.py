@@ -8,6 +8,7 @@ package releases. Any API/read failure aborts cleanup before deletion.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import os
@@ -56,7 +57,15 @@ def paged(token: str, path: str):
         page += 1
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report obsolete releases without deleting releases or tags.",
+    )
+    args = parser.parse_args(argv)
+
     repository = os.environ["GITHUB_REPOSITORY"]
     token = os.environ.get("TELOS_RELEASE_TOKEN")
     current_tag = os.environ.get("CURRENT_RELEASE_TAG", "")
@@ -109,6 +118,10 @@ def main() -> int:
         tag = release["tag_name"]
         if tag in retained:
             print(f"Keep {tag}")
+            continue
+
+        if args.dry_run:
+            print(f"Would delete obsolete dependency release and tag: {tag}")
             continue
 
         # Delete the release first. Only remove its tag after that succeeds.
