@@ -89,7 +89,7 @@ bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
 
 bool FShaderProgram::CreateBindings(
     IRHIDevice& Device,
-    const TArray<FRHIShaderParameter>& InParameters)
+    const TArray<FShaderProgramParameter>& InParameters)
 {
     Parameters = InParameters;
     for (const FShaderProgramParameter& Parameter : Parameters)
@@ -101,9 +101,9 @@ bool FShaderProgram::CreateBindings(
         UniformDesc.Name = Parameter.Name.CStr();
         UniformDesc.Count = Parameter.ArrayCount == 0 ? 1 : Parameter.ArrayCount;
 
-        if (Parameter.Kind == ERHIShaderParameterKind::Uniform)
+        if (Parameter.Kind == ERenderShaderParameterKind::Uniform)
         {
-            if (Parameter.ValueType == ERHIShaderParameterValueType::Matrix)
+            if (Parameter.ValueType == ERenderShaderParameterValueType::Matrix)
             {
                 if (Parameter.RowCount == 3 && Parameter.ColumnCount == 3)
                     UniformDesc.Type = ERHIUniformType::Mat3;
@@ -112,8 +112,8 @@ bool FShaderProgram::CreateBindings(
                 else
                     return false;
             }
-            else if (Parameter.ValueType == ERHIShaderParameterValueType::Scalar
-                || Parameter.ValueType == ERHIShaderParameterValueType::Vector)
+            else if (Parameter.ValueType == ERenderShaderParameterValueType::Scalar
+                || Parameter.ValueType == ERenderShaderParameterValueType::Vector)
             {
                 // The transitional uniform API stores scalar/vector values in a
                 // four-float slot. Upload packing is handled by the renderer API.
@@ -124,7 +124,7 @@ bool FShaderProgram::CreateBindings(
                 return false;
             }
         }
-        else if (Parameter.Kind == ERHIShaderParameterKind::Texture)
+        else if (Parameter.Kind == ERenderShaderParameterKind::Texture)
         {
             UniformDesc.Type = ERHIUniformType::Sampler;
         }
@@ -146,7 +146,7 @@ bool FShaderProgram::CreateBindings(
 bool FShaderProgram::Create(
     IRHIDevice& Device,
     const FRHIShaderProgramDesc& Desc,
-    const TArray<FRHIShaderParameter>& InParameters)
+    const TArray<FShaderProgramParameter>& InParameters)
 {
     Destroy();
     if (!Desc.IsValid())
@@ -171,7 +171,7 @@ bool FShaderProgram::Create(
 bool FShaderProgram::Create(
     IRHIDevice& Device,
     const FRHIComputeShaderProgramDesc& Desc,
-    const TArray<FRHIShaderParameter>& InParameters)
+    const TArray<FShaderProgramParameter>& InParameters)
 {
     Destroy();
     if (!Desc.IsValid())
@@ -264,14 +264,14 @@ FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
     // canonical name. Also accept the reflected sampler name and resolve it to
     // the paired texture sharing the same register slot.
     const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (Parameter && Parameter->Kind == ERHIShaderParameterKind::Texture)
+    if (Parameter && Parameter->Kind == ERenderShaderParameterKind::Texture)
         return FindUniformBinding(Parameter->Name.CStr());
 
-    if (Parameter && Parameter->Kind == ERHIShaderParameterKind::Sampler)
+    if (Parameter && Parameter->Kind == ERenderShaderParameterKind::Sampler)
     {
         for (const FShaderProgramParameter& Candidate : Parameters)
         {
-            if (Candidate.Kind == ERHIShaderParameterKind::Texture
+            if (Candidate.Kind == ERenderShaderParameterKind::Texture
                 && Candidate.BindingSlot == Parameter->BindingSlot)
             {
                 return FindUniformBinding(Candidate.Name.CStr());
@@ -293,7 +293,7 @@ bool FShaderProgram::SetUniformBinding(
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
     if (!Parameter || !Parameter->bUsed
-        || Parameter->Kind != ERHIShaderParameterKind::Uniform
+        || Parameter->Kind != ERenderShaderParameterKind::Uniform
         || Count > (Parameter->ArrayCount == 0 ? 1 : Parameter->ArrayCount))
     {
         return false;
@@ -303,14 +303,14 @@ bool FShaderProgram::SetUniformBinding(
     if (!Binding || !Binding->IsValid())
         return false;
 
-    const bool bScalarOrVector = Parameter->ValueType == ERHIShaderParameterValueType::Scalar
-        || Parameter->ValueType == ERHIShaderParameterValueType::Vector;
+    const bool bScalarOrVector = Parameter->ValueType == ERenderShaderParameterValueType::Scalar
+        || Parameter->ValueType == ERenderShaderParameterValueType::Vector;
     if (bScalarOrVector)
     {
         // The transitional uniform API uses four-float slots for scalar and vector
         // parameters. Reflected values are tightly packed, so expand each element
         // before submission rather than reading past the caller's data.
-        if (Parameter->ScalarType != ERHIShaderScalarType::Float
+        if (Parameter->ScalarType != ERenderShaderScalarType::Float
             || Parameter->ComponentCount == 0
             || Parameter->ComponentCount > 4)
         {
@@ -334,8 +334,8 @@ bool FShaderProgram::SetUniformBinding(
         return true;
     }
 
-    if (Parameter->ValueType == ERHIShaderParameterValueType::Matrix
-        && Parameter->ScalarType != ERHIShaderScalarType::Float)
+    if (Parameter->ValueType == ERenderShaderParameterValueType::Matrix
+        && Parameter->ScalarType != ERenderShaderScalarType::Float)
     {
         return false;
     }
@@ -377,8 +377,8 @@ bool FShaderProgram::BindTextureBinding(
 {
     const FShaderProgramParameter* Parameter = FindParameter(Name);
     if (!Parameter || !Parameter->bUsed
-        || (Parameter->Kind != ERHIShaderParameterKind::Texture
-            && Parameter->Kind != ERHIShaderParameterKind::Sampler)
+        || (Parameter->Kind != ERenderShaderParameterKind::Texture
+            && Parameter->Kind != ERenderShaderParameterKind::Sampler)
         || Parameter->BindingSlot > 0xFFu)
     {
         return false;
@@ -426,7 +426,7 @@ bool FShaderProgram::BindStorageBuffer(
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
     if (!Parameter || !Parameter->bUsed
-        || Parameter->Kind != ERHIShaderParameterKind::StorageBuffer
+        || Parameter->Kind != ERenderShaderParameterKind::StorageBuffer
         || Parameter->BindingSlot > 0xFFu)
     {
         return false;
