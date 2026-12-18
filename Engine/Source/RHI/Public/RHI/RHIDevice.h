@@ -198,7 +198,13 @@ public:
     virtual void Shutdown() = 0;
     virtual bool IsInitialized() const = 0;
     virtual const char* GetBackendName() const = 0;
+    virtual ERHIGraphicsAPI GetGraphicsAPI() const { return ERHIGraphicsAPI::Default; }
     virtual FRHIDeviceCapabilities GetCapabilities() const = 0;
+    virtual FRHIFormatCapabilities GetFormatCapabilities(ERHIFormat Format) const
+    {
+        (void)Format;
+        return FRHIFormatCapabilities();
+    }
     virtual FRHIShaderCompilerOptions GetShaderCompilerOptions() const = 0;
 
     virtual TUniquePtr<IRHIRenderTarget> CreateRenderTarget(const FRHIRenderTargetDesc& Desc) = 0;
