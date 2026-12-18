@@ -6,9 +6,9 @@
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
+#include "Render/SurfaceTextureViewport.h"
 
 class FSceneViewport;
-class FSurfaceTextureViewport;
 class FRenderDevice;
 class SurfaceWindow;
 class RWorld;
