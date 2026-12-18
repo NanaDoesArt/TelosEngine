@@ -315,8 +315,7 @@ namespace
 
         FRHIComputeShaderProgramDesc RHIDesc;
         RHIDesc.ComputeShaderFormat = ShaderFormat;
-        RHIDesc.ComputeShaderFormat = ShaderFormat;
-    RHIDesc.ComputeShaderData = ComputeBinary.GetData();
+        RHIDesc.ComputeShaderData = ComputeBinary.GetData();
         RHIDesc.ComputeShaderSize = static_cast<uint32_t>(ComputeBinary.Num());
         for (uint32_t Index = 0; Index < 3; ++Index)
         {
