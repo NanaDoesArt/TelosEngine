@@ -4,7 +4,7 @@
 
 // NRI provider for Vulkan and Direct3D. This type and its implementation stay
 // private to Engine::RHI; no NRI declarations cross the module boundary.
-class FNriBackend final : public IRHIBackend
+class FNRIBackend final : public IRHIBackend
 {
 public:
     const char* GetName() const override { return "NRI"; }

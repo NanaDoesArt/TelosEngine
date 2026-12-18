@@ -308,14 +308,14 @@ namespace
     }
 }
 
-class FNriDevice;
+class FNRIDevice;
 
-class FNriBuffer final : public IRHIBuffer
+class FNRIBuffer final : public IRHIBuffer
 {
 public:
-    FNriBuffer(FNriDevice& InDevice, nri::Buffer* InNative, const FRHIBufferCreateDesc& InDesc,
+    FNRIBuffer(FNRIDevice& InDevice, nri::Buffer* InNative, const FRHIBufferCreateDesc& InDesc,
         nri::MemoryLocation InLocation);
-    ~FNriBuffer() override;
+    ~FNRIBuffer() override;
 
     bool IsValid() const override { return Device && Native; }
     const char* GetDebugName() const override { return Desc.DebugName; }
@@ -327,17 +327,17 @@ public:
     nri::MemoryLocation GetMemoryLocation() const { return MemoryLocation; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Buffer* Native = nullptr;
     FRHIBufferCreateDesc Desc;
     nri::MemoryLocation MemoryLocation = nri::MemoryLocation::DEVICE;
 };
 
-class FNriTexture final : public IRHITexture
+class FNRITexture final : public IRHITexture
 {
 public:
-    FNriTexture(FNriDevice& InDevice, nri::Texture* InNative, const FRHITextureDesc& InDesc, bool bInOwnsNative);
-    ~FNriTexture() override;
+    FNRITexture(FNRIDevice& InDevice, nri::Texture* InNative, const FRHITextureDesc& InDesc, bool bInOwnsNative);
+    ~FNRITexture() override;
 
     bool IsValid() const override { return Device && Native; }
     const char* GetDebugName() const override { return Desc.DebugName; }
@@ -348,17 +348,17 @@ public:
     bool OwnsNative() const { return bOwnsNative; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Texture* Native = nullptr;
     FRHITextureDesc Desc;
     bool bOwnsNative = false;
 };
 
-class FNriTextureView final : public IRHITextureView
+class FNRITextureView final : public IRHITextureView
 {
 public:
-    FNriTextureView(FNriDevice& InDevice, FNriTexture& InTexture, const FRHITextureViewDesc& InDesc);
-    ~FNriTextureView() override;
+    FNRITextureView(FNRIDevice& InDevice, FNRITexture& InTexture, const FRHITextureViewDesc& InDesc);
+    ~FNRITextureView() override;
 
     bool Initialize();
     bool IsValid() const override;
@@ -373,11 +373,11 @@ public:
     {
         return DepthDescriptor ? DepthDescriptor : ColorDescriptor;
     }
-    FNriTexture& GetTexture() const { return *Texture; }
+    FNRITexture& GetTexture() const { return *Texture; }
 
 private:
-    FNriDevice* Device = nullptr;
-    FNriTexture* Texture = nullptr;
+    FNRIDevice* Device = nullptr;
+    FNRITexture* Texture = nullptr;
     FRHITextureViewDesc Desc;
     nri::Descriptor* SampledDescriptor = nullptr;
     nri::Descriptor* StorageDescriptor = nullptr;
@@ -385,12 +385,12 @@ private:
     nri::Descriptor* DepthDescriptor = nullptr;
 };
 
-class FNriSampler final : public IRHISampler
+class FNRISampler final : public IRHISampler
 {
 public:
-    FNriSampler(FNriDevice& InDevice, nri::Descriptor* InNative, const FRHISamplerDesc& InDesc)
+    FNRISampler(FNRIDevice& InDevice, nri::Descriptor* InNative, const FRHISamplerDesc& InDesc)
         : Device(&InDevice), Native(InNative), Desc(InDesc) {}
-    ~FNriSampler() override;
+    ~FNRISampler() override;
 
     bool IsValid() const override { return Device && Native; }
     const char* GetDebugName() const override { return Desc.DebugName; }
@@ -398,15 +398,15 @@ public:
     nri::Descriptor* GetNative() const { return Native; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Descriptor* Native = nullptr;
     FRHISamplerDesc Desc;
 };
 
-class FNriShaderModule final : public IRHIShaderModule
+class FNRIShaderModule final : public IRHIShaderModule
 {
 public:
-    explicit FNriShaderModule(const FRHIShaderModuleDesc& InDesc)
+    explicit FNRIShaderModule(const FRHIShaderModuleDesc& InDesc)
         : Desc(InDesc)
     {
         if (InDesc.Code && InDesc.CodeSize > 0 && InDesc.CodeSize <= static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
@@ -441,10 +441,10 @@ private:
     std::string DebugNameStorage;
 };
 
-class FNriResourceLayout final : public IRHIResourceLayout
+class FNRIResourceLayout final : public IRHIResourceLayout
 {
 public:
-    explicit FNriResourceLayout(const FRHIResourceLayoutDesc& InDesc) : Desc(InDesc) {}
+    explicit FNRIResourceLayout(const FRHIResourceLayoutDesc& InDesc) : Desc(InDesc) {}
     bool IsValid() const override { return true; }
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIResourceLayoutDesc& GetDesc() const override { return Desc; }
@@ -452,10 +452,10 @@ private:
     FRHIResourceLayoutDesc Desc;
 };
 
-class FNriBindingSet final : public IRHIBindingSet
+class FNRIBindingSet final : public IRHIBindingSet
 {
 public:
-    explicit FNriBindingSet(const FRHIBindingSetDesc& InDesc) : Desc(InDesc) {}
+    explicit FNRIBindingSet(const FRHIBindingSetDesc& InDesc) : Desc(InDesc) {}
     bool IsValid() const override { return Desc.Layout != nullptr; }
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIBindingSetDesc& GetDesc() const override { return Desc; }
@@ -463,70 +463,70 @@ private:
     FRHIBindingSetDesc Desc;
 };
 
-class FNriPipelineLayout
+class FNRIPipelineLayout
 {
 public:
-    explicit FNriPipelineLayout(FNriDevice& InDevice) : Device(&InDevice) {}
-    ~FNriPipelineLayout();
+    explicit FNRIPipelineLayout(FNRIDevice& InDevice) : Device(&InDevice) {}
+    ~FNRIPipelineLayout();
 
     bool Initialize(const TArray<IRHIResourceLayout*>& Layouts);
     bool IsValid() const { return Device && Native; }
     nri::PipelineLayout* GetNative() const { return Native; }
     uint32_t FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const;
-    FNriResourceLayout* GetResourceLayout(uint32_t SetIndex) const;
+    FNRIResourceLayout* GetResourceLayout(uint32_t SetIndex) const;
     uint32_t GetSetCount() const { return static_cast<uint32_t>(Layouts.size()); }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::PipelineLayout* Native = nullptr;
-    std::vector<FNriResourceLayout*> Layouts;
+    std::vector<FNRIResourceLayout*> Layouts;
     std::vector<std::vector<nri::DescriptorRangeDesc>> Ranges;
 };
 
-class FNriGraphicsPipeline final : public IRHIGraphicsPipeline
+class FNRIGraphicsPipeline final : public IRHIGraphicsPipeline
 {
 public:
-    FNriGraphicsPipeline(FNriDevice& InDevice, nri::Pipeline* InNative, const FRHIGraphicsPipelineDesc& InDesc,
-        TUniquePtr<FNriPipelineLayout>&& InLayout);
-    ~FNriGraphicsPipeline() override;
+    FNRIGraphicsPipeline(FNRIDevice& InDevice, nri::Pipeline* InNative, const FRHIGraphicsPipelineDesc& InDesc,
+        TUniquePtr<FNRIPipelineLayout>&& InLayout);
+    ~FNRIGraphicsPipeline() override;
 
     bool IsValid() const override { return Device && Native && Layout.IsValid(); }
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIGraphicsPipelineDesc& GetDesc() const override { return Desc; }
     nri::Pipeline* GetNative() const { return Native; }
-    FNriPipelineLayout& GetLayout() const { return *Layout; }
+    FNRIPipelineLayout& GetLayout() const { return *Layout; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Pipeline* Native = nullptr;
     FRHIGraphicsPipelineDesc Desc;
-    TUniquePtr<FNriPipelineLayout> Layout;
+    TUniquePtr<FNRIPipelineLayout> Layout;
 };
 
-class FNriComputePipeline final : public IRHIComputePipeline
+class FNRIComputePipeline final : public IRHIComputePipeline
 {
 public:
-    FNriComputePipeline(FNriDevice& InDevice, nri::Pipeline* InNative,
-        const FRHIComputePipelineDesc& InDesc, TUniquePtr<FNriPipelineLayout>&& InLayout);
-    ~FNriComputePipeline() override;
+    FNRIComputePipeline(FNRIDevice& InDevice, nri::Pipeline* InNative,
+        const FRHIComputePipelineDesc& InDesc, TUniquePtr<FNRIPipelineLayout>&& InLayout);
+    ~FNRIComputePipeline() override;
 
     bool IsValid() const override { return Device && Native && Layout.IsValid(); }
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIComputePipelineDesc& GetDesc() const override { return Desc; }
     nri::Pipeline* GetNative() const { return Native; }
-    FNriPipelineLayout& GetLayout() const { return *Layout; }
+    FNRIPipelineLayout& GetLayout() const { return *Layout; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Pipeline* Native = nullptr;
     FRHIComputePipelineDesc Desc;
-    TUniquePtr<FNriPipelineLayout> Layout;
+    TUniquePtr<FNRIPipelineLayout> Layout;
 };
 
-class FNriFramebuffer final : public IRHIFramebuffer
+class FNRIFramebuffer final : public IRHIFramebuffer
 {
 public:
-    explicit FNriFramebuffer(const FRHIFramebufferDesc& InDesc) : Desc(InDesc) {}
+    explicit FNRIFramebuffer(const FRHIFramebufferDesc& InDesc) : Desc(InDesc) {}
     bool IsValid() const override;
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIFramebufferDesc& GetDesc() const override { return Desc; }
@@ -534,10 +534,10 @@ private:
     FRHIFramebufferDesc Desc;
 };
 
-class FNriSurface final : public IRHISurface
+class FNRISurface final : public IRHISurface
 {
 public:
-    explicit FNriSurface(const FRHISurfaceDesc& InDesc) : Desc(InDesc) {}
+    explicit FNRISurface(const FRHISurfaceDesc& InDesc) : Desc(InDesc) {}
     bool IsValid() const override { return Desc.IsValid(); }
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHISurfaceDesc& GetDesc() const override { return Desc; }
@@ -545,30 +545,30 @@ private:
     FRHISurfaceDesc Desc;
 };
 
-class FNriFence final : public IRHIFence
+class FNRIFence final : public IRHIFence
 {
 public:
-    FNriFence(FNriDevice& InDevice, nri::Fence* InNative, bool bInOwnsNative = true)
+    FNRIFence(FNRIDevice& InDevice, nri::Fence* InNative, bool bInOwnsNative = true)
         : Device(&InDevice), Native(InNative), bOwnsNative(bInOwnsNative) {}
-    ~FNriFence() override;
+    ~FNRIFence() override;
 
     ERHIResult Wait(uint64_t Value, uint64_t TimeoutNanoseconds) override;
     uint64_t GetCompletedValue() const override;
     nri::Fence* GetNative() const { return Native; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Fence* Native = nullptr;
     bool bOwnsNative = true;
 };
 
-class FNriCommandAllocator final : public IRHICommandAllocator
+class FNRICommandAllocator final : public IRHICommandAllocator
 {
 public:
-    FNriCommandAllocator(FNriDevice& InDevice, nri::CommandAllocator* InNative,
+    FNRICommandAllocator(FNRIDevice& InDevice, nri::CommandAllocator* InNative,
         nri::Queue* InQueue, ERHICommandQueueType InType)
         : Device(&InDevice), Native(InNative), Queue(InQueue), Type(InType) {}
-    ~FNriCommandAllocator() override;
+    ~FNRICommandAllocator() override;
 
     bool Reset() override;
     nri::CommandAllocator* GetNative() const { return Native; }
@@ -576,33 +576,33 @@ public:
     ERHICommandQueueType GetType() const { return Type; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::CommandAllocator* Native = nullptr;
     nri::Queue* Queue = nullptr;
     ERHICommandQueueType Type = ERHICommandQueueType::Graphics;
 };
 
-class FNriQueue final : public IRHICommandQueue
+class FNRIQueue final : public IRHICommandQueue
 {
 public:
-    FNriQueue(FNriDevice& InDevice, nri::Queue* InNative, ERHICommandQueueType InType)
+    FNRIQueue(FNRIDevice& InDevice, nri::Queue* InNative, ERHICommandQueueType InType)
         : Device(&InDevice), Native(InNative), Type(InType) {}
     ERHICommandQueueType GetType() const override { return Type; }
     ERHIResult Submit(const FRHIQueueSubmitDesc& Desc) override;
     ERHIResult WaitIdle() override;
     nri::Queue* GetNative() const { return Native; }
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::Queue* Native = nullptr;
     ERHICommandQueueType Type = ERHICommandQueueType::Graphics;
 };
 
-class FNriCommandList final : public IRHICommandList
+class FNRICommandList final : public IRHICommandList
 {
 public:
-    FNriCommandList(FNriDevice& InDevice, nri::CommandBuffer* InNative,
-        FNriCommandAllocator& InAllocator, nri::DescriptorPool* InDescriptorPool);
-    ~FNriCommandList() override;
+    FNRICommandList(FNRIDevice& InDevice, nri::CommandBuffer* InNative,
+        FNRICommandAllocator& InAllocator, nri::DescriptorPool* InDescriptorPool);
+    ~FNRICommandList() override;
 
     bool Begin() override;
     bool End() override;
@@ -634,22 +634,22 @@ public:
     nri::CommandBuffer* GetNative() const { return Native; }
 
 private:
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     nri::CommandBuffer* Native = nullptr;
-    FNriCommandAllocator* Allocator = nullptr;
+    FNRICommandAllocator* Allocator = nullptr;
     nri::DescriptorPool* DescriptorPool = nullptr;
     std::vector<nri::Descriptor*> OwnedBufferViews;
-    FNriPipelineLayout* CurrentLayout = nullptr;
+    FNRIPipelineLayout* CurrentLayout = nullptr;
     nri::BindPoint CurrentBindPoint = nri::BindPoint::GRAPHICS;
     bool bRecording = false;
     bool bRenderPass = false;
 };
 
-class FNriSwapChain final : public IRHISwapChain
+class FNRISwapChain final : public IRHISwapChain
 {
 public:
-    FNriSwapChain(FNriDevice& InDevice, const FRHISwapChainDesc& InDesc, FNriSurface& InSurface);
-    ~FNriSwapChain() override;
+    FNRISwapChain(FNRIDevice& InDevice, const FRHISwapChainDesc& InDesc, FNRISurface& InSurface);
+    ~FNRISwapChain() override;
 
     bool Initialize();
     bool IsValid() const override { return Device && Native; }
@@ -666,24 +666,24 @@ private:
     bool CreateNative();
     void DestroyNative();
 
-    FNriDevice* Device = nullptr;
+    FNRIDevice* Device = nullptr;
     FRHISwapChainDesc Desc;
     FNativeWindowHandle Window;
     nri::SwapChain* Native = nullptr;
-    TArray<TUniquePtr<FNriTexture>> Images;
-    TArray<TUniquePtr<FNriTextureView>> ImageViews;
-    TArray<TUniquePtr<FNriFence>> AcquireSemaphores;
-    TArray<TUniquePtr<FNriFence>> ReleaseSemaphores;
+    TArray<TUniquePtr<FNRITexture>> Images;
+    TArray<TUniquePtr<FNRITextureView>> ImageViews;
+    TArray<TUniquePtr<FNRIFence>> AcquireSemaphores;
+    TArray<TUniquePtr<FNRIFence>> ReleaseSemaphores;
     uint32_t CurrentImageIndex = 0;
     uint64_t FrameIndex = 0;
     uint64_t PresentId = 0;
 };
 
-class FNriDevice final : public IRHIDevice
+class FNRIDevice final : public IRHIDevice
 {
 public:
-    FNriDevice() = default;
-    ~FNriDevice() override { Shutdown(); }
+    FNRIDevice() = default;
+    ~FNRIDevice() override { Shutdown(); }
 
     bool Initialize(const FRHIDeviceDesc& Desc) override;
     void Shutdown() override;
@@ -721,7 +721,7 @@ public:
     void DestroyCommandDescriptorPool(nri::DescriptorPool* Pool);
     bool AllocateDescriptorSet(
         nri::DescriptorPool* Pool,
-        FNriPipelineLayout& Layout,
+        FNRIPipelineLayout& Layout,
         uint32_t SetIndex,
         nri::DescriptorSet*& OutSet);
     void DeferDescriptorDestroy(nri::Descriptor* Descriptor);
@@ -746,24 +746,24 @@ private:
     nri::Queue* GraphicsQueue = nullptr;
     nri::Queue* ComputeQueue = nullptr;
     nri::Queue* CopyQueue = nullptr;
-    TUniquePtr<FNriQueue> GraphicsQueueWrapper;
-    TUniquePtr<FNriQueue> ComputeQueueWrapper;
-    TUniquePtr<FNriQueue> CopyQueueWrapper;
+    TUniquePtr<FNRIQueue> GraphicsQueueWrapper;
+    TUniquePtr<FNRIQueue> ComputeQueueWrapper;
+    TUniquePtr<FNRIQueue> CopyQueueWrapper;
 };
 
-FNriBuffer::FNriBuffer(FNriDevice& InDevice, nri::Buffer* InNative,
+FNRIBuffer::FNRIBuffer(FNRIDevice& InDevice, nri::Buffer* InNative,
     const FRHIBufferCreateDesc& InDesc, nri::MemoryLocation InLocation)
     : Device(&InDevice), Native(InNative), Desc(InDesc), MemoryLocation(InLocation)
 {
 }
 
-FNriBuffer::~FNriBuffer()
+FNRIBuffer::~FNRIBuffer()
 {
     if (Device && Native)
         Device->DeferBufferDestroy(Native);
 }
 
-bool FNriBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
+bool FNRIBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
 {
     if (!IsValid() || !Data || Size == 0 || Offset > Desc.Size || Size > Desc.Size - Offset)
         return false;
@@ -779,7 +779,7 @@ bool FNriBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
     return true;
 }
 
-bool FNriBuffer::Readback(uint64_t Offset, void* Data, uint64_t Size)
+bool FNRIBuffer::Readback(uint64_t Offset, void* Data, uint64_t Size)
 {
     if (!IsValid() || !Data || Size == 0 || Offset > Desc.Size || Size > Desc.Size - Offset)
         return false;
@@ -794,25 +794,25 @@ bool FNriBuffer::Readback(uint64_t Offset, void* Data, uint64_t Size)
     return true;
 }
 
-FNriTexture::FNriTexture(FNriDevice& InDevice, nri::Texture* InNative,
+FNRITexture::FNRITexture(FNRIDevice& InDevice, nri::Texture* InNative,
     const FRHITextureDesc& InDesc, bool bInOwnsNative)
     : Device(&InDevice), Native(InNative), Desc(InDesc), bOwnsNative(bInOwnsNative)
 {
 }
 
-FNriTexture::~FNriTexture()
+FNRITexture::~FNRITexture()
 {
     if (Device && Native && bOwnsNative)
         Device->DeferTextureDestroy(Native);
 }
 
-FNriTextureView::FNriTextureView(FNriDevice& InDevice, FNriTexture& InTexture,
+FNRITextureView::FNRITextureView(FNRIDevice& InDevice, FNRITexture& InTexture,
     const FRHITextureViewDesc& InDesc)
     : Device(&InDevice), Texture(&InTexture), Desc(InDesc)
 {
 }
 
-FNriTextureView::~FNriTextureView()
+FNRITextureView::~FNRITextureView()
 {
     if (!Device)
         return;
@@ -826,7 +826,7 @@ FNriTextureView::~FNriTextureView()
     }
 }
 
-bool FNriTextureView::Initialize()
+bool FNRITextureView::Initialize()
 {
     if (!Device || !Texture || !Texture->IsValid() || !Desc.IsValid())
         return false;
@@ -852,7 +852,7 @@ bool FNriTextureView::Initialize()
         ViewDesc.type = TextureDesc.Dimension == ERHITextureDimension::TextureCube
             ? (TextureDesc.ArrayLayers > 6 ? nri::TextureView::TEXTURE_CUBE_ARRAY : nri::TextureView::TEXTURE_CUBE)
             : (TextureDesc.ArrayLayers > 1 ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE);
-        if (Device->GetCore().CreateTextureView(ViewDesc, &SampledDescriptor) != nri::Result::SUCCESS)
+        if (Device->GetCore().CreateTextureView(ViewDesc, SampledDescriptor) != nri::Result::SUCCESS)
             return false;
     }
 
@@ -861,46 +861,46 @@ bool FNriTextureView::Initialize()
         ViewDesc.type = TextureDesc.ArrayLayers > 1
             ? nri::TextureView::STORAGE_TEXTURE_ARRAY
             : nri::TextureView::STORAGE_TEXTURE;
-        if (Device->GetCore().CreateTextureView(ViewDesc, &StorageDescriptor) != nri::Result::SUCCESS)
+        if (Device->GetCore().CreateTextureView(ViewDesc, StorageDescriptor) != nri::Result::SUCCESS)
             return false;
     }
 
     if (RHIHasFlag(TextureDesc.UsageFlags, ERHITextureUsageFlags::RenderTarget))
     {
         ViewDesc.type = nri::TextureView::COLOR_ATTACHMENT;
-        if (Device->GetCore().CreateTextureView(ViewDesc, &ColorDescriptor) != nri::Result::SUCCESS)
+        if (Device->GetCore().CreateTextureView(ViewDesc, ColorDescriptor) != nri::Result::SUCCESS)
             return false;
     }
 
     if (RHIHasFlag(TextureDesc.UsageFlags, ERHITextureUsageFlags::DepthStencil))
     {
         ViewDesc.type = nri::TextureView::DEPTH_STENCIL_ATTACHMENT;
-        if (Device->GetCore().CreateTextureView(ViewDesc, &DepthDescriptor) != nri::Result::SUCCESS)
+        if (Device->GetCore().CreateTextureView(ViewDesc, DepthDescriptor) != nri::Result::SUCCESS)
             return false;
     }
 
     return SampledDescriptor || StorageDescriptor || ColorDescriptor || DepthDescriptor;
 }
 
-bool FNriTextureView::IsValid() const
+bool FNRITextureView::IsValid() const
 {
     return Device && Texture && Texture->IsValid()
         && (SampledDescriptor || StorageDescriptor || ColorDescriptor || DepthDescriptor);
 }
 
-FNriSampler::~FNriSampler()
+FNRISampler::~FNRISampler()
 {
     if (Device && Native)
         Device->DeferDescriptorDestroy(Native);
 }
 
-FNriPipelineLayout::~FNriPipelineLayout()
+FNRIPipelineLayout::~FNRIPipelineLayout()
 {
     if (Device && Native)
         Device->DeferPipelineLayoutDestroy(Native);
 }
 
-bool FNriPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts)
+bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts)
 {
     if (!Device || !Device->IsInitialized())
         return false;
@@ -916,7 +916,7 @@ bool FNriPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
 
     for (int32_t SetIndex = 0; SetIndex < InLayouts.Num(); ++SetIndex)
     {
-        auto* Layout = dynamic_cast<FNriResourceLayout*>(InLayouts[SetIndex]);
+        auto* Layout = dynamic_cast<FNRIResourceLayout*>(InLayouts[SetIndex]);
         if (!Layout || !Layout->IsValid())
             return false;
 
@@ -952,11 +952,11 @@ bool FNriPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
     Desc.descriptorSets = Sets.empty() ? nullptr : Sets.data();
     Desc.descriptorSetNum = static_cast<uint32_t>(Sets.size());
 
-    return Device->GetCore().CreatePipelineLayout(*Device->GetNative(), Desc, &Native) == nri::Result::SUCCESS
+    return Device->GetCore().CreatePipelineLayout(*Device->GetNative(), Desc, Native) == nri::Result::SUCCESS
         && Native != nullptr;
 }
 
-uint32_t FNriPipelineLayout::FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const
+uint32_t FNRIPipelineLayout::FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const
 {
     if (SetIndex >= Layouts.size())
         return std::numeric_limits<uint32_t>::max();
@@ -968,18 +968,18 @@ uint32_t FNriPipelineLayout::FindRangeIndex(uint32_t SetIndex, uint32_t Binding)
     return std::numeric_limits<uint32_t>::max();
 }
 
-FNriResourceLayout* FNriPipelineLayout::GetResourceLayout(uint32_t SetIndex) const
+FNRIResourceLayout* FNRIPipelineLayout::GetResourceLayout(uint32_t SetIndex) const
 {
     return SetIndex < Layouts.size() ? Layouts[SetIndex] : nullptr;
 }
 
-FNriGraphicsPipeline::FNriGraphicsPipeline(FNriDevice& InDevice, nri::Pipeline* InNative,
-    const FRHIGraphicsPipelineDesc& InDesc, TUniquePtr<FNriPipelineLayout>&& InLayout)
+FNRIGraphicsPipeline::FNRIGraphicsPipeline(FNRIDevice& InDevice, nri::Pipeline* InNative,
+    const FRHIGraphicsPipelineDesc& InDesc, TUniquePtr<FNRIPipelineLayout>&& InLayout)
     : Device(&InDevice), Native(InNative), Desc(InDesc), Layout(eastl::move(InLayout))
 {
 }
 
-FNriGraphicsPipeline::~FNriGraphicsPipeline()
+FNRIGraphicsPipeline::~FNRIGraphicsPipeline()
 {
     if (Device && Native)
         Device->DeferPipelineDestroy(Native);
@@ -987,13 +987,13 @@ FNriGraphicsPipeline::~FNriGraphicsPipeline()
     Layout.Reset();
 }
 
-FNriComputePipeline::FNriComputePipeline(FNriDevice& InDevice, nri::Pipeline* InNative,
-    const FRHIComputePipelineDesc& InDesc, TUniquePtr<FNriPipelineLayout>&& InLayout)
+FNRIComputePipeline::FNRIComputePipeline(FNRIDevice& InDevice, nri::Pipeline* InNative,
+    const FRHIComputePipelineDesc& InDesc, TUniquePtr<FNRIPipelineLayout>&& InLayout)
     : Device(&InDevice), Native(InNative), Desc(InDesc), Layout(eastl::move(InLayout))
 {
 }
 
-FNriComputePipeline::~FNriComputePipeline()
+FNRIComputePipeline::~FNRIComputePipeline()
 {
     if (Device && Native)
         Device->DeferPipelineDestroy(Native);
@@ -1001,32 +1001,32 @@ FNriComputePipeline::~FNriComputePipeline()
     Layout.Reset();
 }
 
-bool FNriFramebuffer::IsValid() const
+bool FNRIFramebuffer::IsValid() const
 {
     if (!Desc.IsValid())
         return false;
     for (IRHITextureView* View : Desc.ColorAttachments)
     {
-        auto* NriView = dynamic_cast<FNriTextureView*>(View);
+        auto* NriView = dynamic_cast<FNRITextureView*>(View);
         if (!NriView || !NriView->GetColorAttachmentDescriptor())
             return false;
     }
     if (Desc.DepthStencilAttachment)
     {
-        auto* NriView = dynamic_cast<FNriTextureView*>(Desc.DepthStencilAttachment);
+        auto* NriView = dynamic_cast<FNRITextureView*>(Desc.DepthStencilAttachment);
         if (!NriView || !NriView->GetDepthStencilAttachmentDescriptor())
             return false;
     }
     return true;
 }
 
-FNriFence::~FNriFence()
+FNRIFence::~FNRIFence()
 {
     if (Device && Native && bOwnsNative)
         Device->GetCore().DestroyFence(Native);
 }
 
-ERHIResult FNriFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
+ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
 {
     if (!Device || !Native)
         return ERHIResult::Failure;
@@ -1038,18 +1038,18 @@ ERHIResult FNriFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
     return GetCompletedValue() >= Value ? ERHIResult::Success : ERHIResult::Failure;
 }
 
-uint64_t FNriFence::GetCompletedValue() const
+uint64_t FNRIFence::GetCompletedValue() const
 {
     return Device && Native ? Device->GetCore().GetFenceValue(*Native) : 0;
 }
 
-FNriCommandAllocator::~FNriCommandAllocator()
+FNRICommandAllocator::~FNRICommandAllocator()
 {
     if (Device && Native)
         Device->GetCore().DestroyCommandAllocator(Native);
 }
 
-bool FNriCommandAllocator::Reset()
+bool FNRICommandAllocator::Reset()
 {
     if (!Device || !Native)
         return false;
@@ -1057,12 +1057,7 @@ bool FNriCommandAllocator::Reset()
     return true;
 }
 
-FNriQueue::FNriQueue(FNriDevice& InDevice, nri::Queue* InNative, ERHICommandQueueType InType)
-    : Device(&InDevice), Native(InNative), Type(InType)
-{
-}
-
-ERHIResult FNriQueue::Submit(const FRHIQueueSubmitDesc& Desc)
+ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
 {
     if (!Device || !Native)
         return ERHIResult::Failure;
@@ -1076,7 +1071,7 @@ ERHIResult FNriQueue::Submit(const FRHIQueueSubmitDesc& Desc)
 
     for (IRHICommandList* CommandList : Desc.CommandLists)
     {
-        auto* NriCommandList = dynamic_cast<FNriCommandList*>(CommandList);
+        auto* NriCommandList = dynamic_cast<FNRICommandList*>(CommandList);
         if (!NriCommandList || !NriCommandList->GetNative())
             return ERHIResult::Failure;
         CommandBuffers.push_back(NriCommandList->GetNative());
@@ -1084,7 +1079,7 @@ ERHIResult FNriQueue::Submit(const FRHIQueueSubmitDesc& Desc)
 
     for (const FRHIQueueFencePoint& Point : Desc.Waits)
     {
-        auto* Fence = dynamic_cast<FNriFence*>(Point.Fence);
+        auto* Fence = dynamic_cast<FNRIFence*>(Point.Fence);
         if (!Fence || !Fence->GetNative())
             return ERHIResult::Failure;
         nri::FenceSubmitDesc NativeWait{};
@@ -1096,7 +1091,7 @@ ERHIResult FNriQueue::Submit(const FRHIQueueSubmitDesc& Desc)
 
     for (const FRHIQueueFencePoint& Point : Desc.Signals)
     {
-        auto* Fence = dynamic_cast<FNriFence*>(Point.Fence);
+        auto* Fence = dynamic_cast<FNRIFence*>(Point.Fence);
         if (!Fence || !Fence->GetNative())
             return ERHIResult::Failure;
         nri::FenceSubmitDesc NativeSignal{};
@@ -1117,18 +1112,18 @@ ERHIResult FNriQueue::Submit(const FRHIQueueSubmitDesc& Desc)
     return ToRHIResult(Device->GetCore().QueueSubmit(*Native, SubmitDesc));
 }
 
-ERHIResult FNriQueue::WaitIdle()
+ERHIResult FNRIQueue::WaitIdle()
 {
     return Device && Native ? ToRHIResult(Device->GetCore().QueueWaitIdle(Native)) : ERHIResult::Failure;
 }
 
-FNriCommandList::FNriCommandList(FNriDevice& InDevice, nri::CommandBuffer* InNative,
-    FNriCommandAllocator& InAllocator, nri::DescriptorPool* InDescriptorPool)
+FNRICommandList::FNRICommandList(FNRIDevice& InDevice, nri::CommandBuffer* InNative,
+    FNRICommandAllocator& InAllocator, nri::DescriptorPool* InDescriptorPool)
     : Device(&InDevice), Native(InNative), Allocator(&InAllocator), DescriptorPool(InDescriptorPool)
 {
 }
 
-FNriCommandList::~FNriCommandList()
+FNRICommandList::~FNRICommandList()
 {
     if (Device)
     {
@@ -1147,7 +1142,7 @@ FNriCommandList::~FNriCommandList()
     DescriptorPool = nullptr;
 }
 
-bool FNriCommandList::Begin()
+bool FNRICommandList::Begin()
 {
     if (!Device || !Native || !DescriptorPool || bRecording || bRenderPass)
         return false;
@@ -1167,7 +1162,7 @@ bool FNriCommandList::Begin()
     return true;
 }
 
-bool FNriCommandList::End()
+bool FNRICommandList::End()
 {
     if (!Device || !Native || !bRecording || bRenderPass)
         return false;
@@ -1177,12 +1172,12 @@ bool FNriCommandList::End()
     return Result == nri::Result::SUCCESS;
 }
 
-bool FNriCommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
+bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
 {
     if (!Device || !Native || !bRecording || bRenderPass || !Desc.IsValid())
         return false;
 
-    auto* Framebuffer = dynamic_cast<FNriFramebuffer*>(Desc.Framebuffer);
+    auto* Framebuffer = dynamic_cast<FNRIFramebuffer*>(Desc.Framebuffer);
     if (!Framebuffer || !Framebuffer->IsValid())
         return false;
 
@@ -1190,7 +1185,7 @@ bool FNriCommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
     Colors.reserve(static_cast<size_t>(Framebuffer->GetDesc().ColorAttachments.Num()));
     for (int32_t Index = 0; Index < Framebuffer->GetDesc().ColorAttachments.Num(); ++Index)
     {
-        auto* View = dynamic_cast<FNriTextureView*>(Framebuffer->GetDesc().ColorAttachments[Index]);
+        auto* View = dynamic_cast<FNRITextureView*>(Framebuffer->GetDesc().ColorAttachments[Index]);
         if (!View || !View->GetColorAttachmentDescriptor())
             return false;
         nri::AttachmentDesc Attachment{};
@@ -1216,7 +1211,7 @@ bool FNriCommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
         if (Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Discard)
             return false;
 
-        auto* DepthView = dynamic_cast<FNriTextureView*>(Framebuffer->GetDesc().DepthStencilAttachment);
+        auto* DepthView = dynamic_cast<FNRITextureView*>(Framebuffer->GetDesc().DepthStencilAttachment);
         if (!DepthView || !DepthView->GetDepthStencilAttachmentDescriptor())
             return false;
         NativeDesc.depth.descriptor = DepthView->GetDepthStencilAttachmentDescriptor();
@@ -1242,7 +1237,7 @@ bool FNriCommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
     return true;
 }
 
-bool FNriCommandList::EndRenderPass()
+bool FNRICommandList::EndRenderPass()
 {
     if (!Device || !Native || !bRecording || !bRenderPass)
         return false;
@@ -1251,11 +1246,11 @@ bool FNriCommandList::EndRenderPass()
     return true;
 }
 
-bool FNriCommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
+bool FNRICommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
 {
     if (!Device || !Native || !bRecording || bRenderPass == false)
         return false;
-    auto* NriPipeline = dynamic_cast<FNriGraphicsPipeline*>(&Pipeline);
+    auto* NriPipeline = dynamic_cast<FNRIGraphicsPipeline*>(&Pipeline);
     if (!NriPipeline || !NriPipeline->IsValid())
         return false;
 
@@ -1266,11 +1261,11 @@ bool FNriCommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
     return true;
 }
 
-bool FNriCommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
+bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
 {
     if (!Device || !Native || !bRecording || bRenderPass)
         return false;
-    auto* NriPipeline = dynamic_cast<FNriComputePipeline*>(&Pipeline);
+    auto* NriPipeline = dynamic_cast<FNRIComputePipeline*>(&Pipeline);
     if (!NriPipeline || !NriPipeline->IsValid())
         return false;
 
@@ -1281,15 +1276,15 @@ bool FNriCommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
     return true;
 }
 
-bool FNriCommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet)
+bool FNRICommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet)
 {
     if (!Device || !Native || !bRecording || !CurrentLayout)
         return false;
-    auto* NriSet = dynamic_cast<FNriBindingSet*>(&BindingSet);
+    auto* NriSet = dynamic_cast<FNRIBindingSet*>(&BindingSet);
     if (!NriSet || !NriSet->IsValid())
         return false;
 
-    FNriResourceLayout* ResourceLayout = CurrentLayout->GetResourceLayout(SetIndex);
+    FNRIResourceLayout* ResourceLayout = CurrentLayout->GetResourceLayout(SetIndex);
     if (!ResourceLayout || NriSet->GetDesc().Layout != ResourceLayout)
         return false;
 
@@ -1311,7 +1306,7 @@ bool FNriCommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSe
         case ERHIResourceBindingType::ConstantBuffer:
         case ERHIResourceBindingType::StorageBuffer:
         {
-            auto* Buffer = dynamic_cast<FNriBuffer*>(Resource.Buffer);
+            auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
             if (!Buffer)
                 return false;
             nri::BufferViewDesc ViewDesc{};
@@ -1320,7 +1315,7 @@ bool FNriCommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSe
                 ? nri::BufferView::CONSTANT_BUFFER : nri::BufferView::STORAGE_BUFFER;
             ViewDesc.offset = Resource.BufferOffset;
             ViewDesc.size = Resource.BufferSize ? Resource.BufferSize : Buffer->GetDesc().Size;
-            if (Device->GetCore().CreateBufferView(ViewDesc, &Descriptor) != nri::Result::SUCCESS || !Descriptor)
+            if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
                 return false;
             OwnedBufferViews.push_back(Descriptor);
             break;
@@ -1328,7 +1323,7 @@ bool FNriCommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSe
         case ERHIResourceBindingType::SampledTexture:
         case ERHIResourceBindingType::StorageTexture:
         {
-            auto* View = dynamic_cast<FNriTextureView*>(Resource.Texture);
+            auto* View = dynamic_cast<FNRITextureView*>(Resource.Texture);
             if (!View)
                 return false;
             Descriptor = Binding.Type == ERHIResourceBindingType::SampledTexture
@@ -1339,7 +1334,7 @@ bool FNriCommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSe
         }
         case ERHIResourceBindingType::Sampler:
         {
-            auto* Sampler = dynamic_cast<FNriSampler*>(Resource.Sampler);
+            auto* Sampler = dynamic_cast<FNRISampler*>(Resource.Sampler);
             if (!Sampler)
                 return false;
             Descriptor = Sampler->GetNative();
@@ -1366,14 +1361,14 @@ bool FNriCommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSe
     return true;
 }
 
-bool FNriCommandList::SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount)
+bool FNRICommandList::SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount)
 {
     if (!Device || !Native || !bRecording || !Buffers || BufferCount == 0)
         return false;
     std::vector<nri::VertexBufferDesc> NativeBuffers(BufferCount);
     for (uint32_t Index = 0; Index < BufferCount; ++Index)
     {
-        auto* Buffer = dynamic_cast<FNriBuffer*>(Buffers[Index].Buffer);
+        auto* Buffer = dynamic_cast<FNRIBuffer*>(Buffers[Index].Buffer);
         if (!Buffer || !Buffers[Index].IsValid())
             return false;
         NativeBuffers[Index].buffer = Buffer->GetNative();
@@ -1384,11 +1379,11 @@ bool FNriCommandList::SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView*
     return true;
 }
 
-bool FNriCommandList::SetIndexBuffer(const FRHIBufferView& BufferView, ERHIIndexFormat Format)
+bool FNRICommandList::SetIndexBuffer(const FRHIBufferView& BufferView, ERHIIndexFormat Format)
 {
     if (!Device || !Native || !bRecording || !BufferView.IsValid())
         return false;
-    auto* Buffer = dynamic_cast<FNriBuffer*>(BufferView.Buffer);
+    auto* Buffer = dynamic_cast<FNRIBuffer*>(BufferView.Buffer);
     if (!Buffer)
         return false;
     Device->GetCore().CmdSetIndexBuffer(*Native, *Buffer->GetNative(), BufferView.Offset,
@@ -1396,7 +1391,7 @@ bool FNriCommandList::SetIndexBuffer(const FRHIBufferView& BufferView, ERHIIndex
     return true;
 }
 
-bool FNriCommandList::SetViewport(const FRHIViewport& Viewport)
+bool FNRICommandList::SetViewport(const FRHIViewport& Viewport)
 {
     if (!Device || !Native || !bRecording)
         return false;
@@ -1412,7 +1407,7 @@ bool FNriCommandList::SetViewport(const FRHIViewport& Viewport)
     return true;
 }
 
-bool FNriCommandList::SetScissor(const FRHIRect& Scissor)
+bool FNRICommandList::SetScissor(const FRHIRect& Scissor)
 {
     if (!Device || !Native || !bRecording || Scissor.IsEmpty())
         return false;
@@ -1428,7 +1423,7 @@ bool FNriCommandList::SetScissor(const FRHIRect& Scissor)
     return true;
 }
 
-bool FNriCommandList::Draw(uint32_t VertexCount, uint32_t InstanceCount,
+bool FNRICommandList::Draw(uint32_t VertexCount, uint32_t InstanceCount,
     uint32_t FirstVertex, uint32_t FirstInstance)
 {
     if (!Device || !Native || !bRecording || !bRenderPass || VertexCount == 0 || InstanceCount == 0)
@@ -1442,7 +1437,7 @@ bool FNriCommandList::Draw(uint32_t VertexCount, uint32_t InstanceCount,
     return true;
 }
 
-bool FNriCommandList::DrawIndexed(uint32_t IndexCount, uint32_t InstanceCount,
+bool FNRICommandList::DrawIndexed(uint32_t IndexCount, uint32_t InstanceCount,
     uint32_t FirstIndex, int32_t VertexOffset, uint32_t FirstInstance)
 {
     if (!Device || !Native || !bRecording || !bRenderPass || IndexCount == 0 || InstanceCount == 0)
@@ -1457,7 +1452,7 @@ bool FNriCommandList::DrawIndexed(uint32_t IndexCount, uint32_t InstanceCount,
     return true;
 }
 
-bool FNriCommandList::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
+bool FNRICommandList::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
 {
     if (!Device || !Native || !bRecording || bRenderPass || GroupCountX == 0 || GroupCountY == 0 || GroupCountZ == 0)
         return false;
@@ -1469,7 +1464,7 @@ bool FNriCommandList::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint3
     return true;
 }
 
-bool FNriCommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, uint32_t BarrierCount)
+bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, uint32_t BarrierCount)
 {
     if (!Device || !Native || !bRecording || bRenderPass || !Barriers || BarrierCount == 0)
         return false;
@@ -1482,7 +1477,7 @@ bool FNriCommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
         if (!Barrier.Resource)
             return false;
 
-        if (auto* TextureView = dynamic_cast<FNriTextureView*>(Barrier.Resource))
+        if (auto* TextureView = dynamic_cast<FNRITextureView*>(Barrier.Resource))
         {
             nri::TextureBarrierDesc NativeBarrier{};
             NativeBarrier.texture = TextureView->GetTexture().GetNative();
@@ -1499,7 +1494,7 @@ bool FNriCommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
             NativeBarrier.planes = nri::PlaneBits::ALL;
             TextureBarriers.push_back(NativeBarrier);
         }
-        else if (auto* Texture = dynamic_cast<FNriTexture*>(Barrier.Resource))
+        else if (auto* Texture = dynamic_cast<FNRITexture*>(Barrier.Resource))
         {
             nri::TextureBarrierDesc NativeBarrier{};
             NativeBarrier.texture = Texture->GetNative();
@@ -1518,7 +1513,7 @@ bool FNriCommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
             NativeBarrier.planes = nri::PlaneBits::ALL;
             TextureBarriers.push_back(NativeBarrier);
         }
-        else if (auto* Buffer = dynamic_cast<FNriBuffer*>(Barrier.Resource))
+        else if (auto* Buffer = dynamic_cast<FNRIBuffer*>(Barrier.Resource))
         {
             nri::BufferBarrierDesc NativeBarrier{};
             NativeBarrier.buffer = Buffer->GetNative();
@@ -1541,46 +1536,46 @@ bool FNriCommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
     return true;
 }
 
-bool FNriCommandList::DrawIndirect(IRHIBuffer& Arguments, uint64_t Offset, uint32_t DrawCount, uint32_t Stride)
+bool FNRICommandList::DrawIndirect(IRHIBuffer& Arguments, uint64_t Offset, uint32_t DrawCount, uint32_t Stride)
 {
     if (!Device || !Native || !bRecording || !bRenderPass || DrawCount == 0)
         return false;
-    auto* Buffer = dynamic_cast<FNriBuffer*>(&Arguments);
+    auto* Buffer = dynamic_cast<FNRIBuffer*>(&Arguments);
     if (!Buffer)
         return false;
     Device->GetCore().CmdDrawIndirect(*Native, *Buffer->GetNative(), Offset, DrawCount, Stride, nullptr, 0);
     return true;
 }
 
-bool FNriCommandList::DrawIndexedIndirect(IRHIBuffer& Arguments, uint64_t Offset, uint32_t DrawCount, uint32_t Stride)
+bool FNRICommandList::DrawIndexedIndirect(IRHIBuffer& Arguments, uint64_t Offset, uint32_t DrawCount, uint32_t Stride)
 {
     if (!Device || !Native || !bRecording || !bRenderPass || DrawCount == 0)
         return false;
-    auto* Buffer = dynamic_cast<FNriBuffer*>(&Arguments);
+    auto* Buffer = dynamic_cast<FNRIBuffer*>(&Arguments);
     if (!Buffer)
         return false;
     Device->GetCore().CmdDrawIndexedIndirect(*Native, *Buffer->GetNative(), Offset, DrawCount, Stride, nullptr, 0);
     return true;
 }
 
-bool FNriCommandList::DispatchIndirect(IRHIBuffer& Arguments, uint64_t Offset)
+bool FNRICommandList::DispatchIndirect(IRHIBuffer& Arguments, uint64_t Offset)
 {
     if (!Device || !Native || !bRecording || bRenderPass)
         return false;
-    auto* Buffer = dynamic_cast<FNriBuffer*>(&Arguments);
+    auto* Buffer = dynamic_cast<FNRIBuffer*>(&Arguments);
     if (!Buffer)
         return false;
     Device->GetCore().CmdDispatchIndirect(*Native, *Buffer->GetNative(), Offset);
     return true;
 }
 
-bool FNriCommandList::CopyBuffer(IRHIBuffer& Destination, uint64_t DestinationOffset,
+bool FNRICommandList::CopyBuffer(IRHIBuffer& Destination, uint64_t DestinationOffset,
     IRHIBuffer& Source, uint64_t SourceOffset, uint64_t Size)
 {
     if (!Device || !Native || !bRecording || bRenderPass || Size == 0)
         return false;
-    auto* Dst = dynamic_cast<FNriBuffer*>(&Destination);
-    auto* Src = dynamic_cast<FNriBuffer*>(&Source);
+    auto* Dst = dynamic_cast<FNRIBuffer*>(&Destination);
+    auto* Src = dynamic_cast<FNRIBuffer*>(&Source);
     if (!Dst || !Src)
         return false;
     Device->GetCore().CmdCopyBuffer(*Native, *Dst->GetNative(), DestinationOffset,
@@ -1588,14 +1583,14 @@ bool FNriCommandList::CopyBuffer(IRHIBuffer& Destination, uint64_t DestinationOf
     return true;
 }
 
-bool FNriCommandList::CopyTexture(IRHITextureView& Destination, const FRHITextureRegion& DestinationRegion,
+bool FNRICommandList::CopyTexture(IRHITextureView& Destination, const FRHITextureRegion& DestinationRegion,
     IRHITextureView& Source, const FRHITextureRegion& SourceRegion)
 {
     if (!Device || !Native || !bRecording || bRenderPass
         || !DestinationRegion.IsValid() || !SourceRegion.IsValid())
         return false;
-    auto* Dst = dynamic_cast<FNriTextureView*>(&Destination);
-    auto* Src = dynamic_cast<FNriTextureView*>(&Source);
+    auto* Dst = dynamic_cast<FNRITextureView*>(&Destination);
+    auto* Src = dynamic_cast<FNRITextureView*>(&Source);
     if (!Dst || !Src)
         return false;
 
@@ -1626,12 +1621,12 @@ bool FNriCommandList::CopyTexture(IRHITextureView& Destination, const FRHITextur
     return true;
 }
 
-bool FNriCommandList::GenerateMips(IRHITexture&)
+bool FNRICommandList::GenerateMips(IRHITexture&)
 {
     return false;
 }
 
-void FNriCommandList::SetBlendConstants(const FRHIColor& Constants)
+void FNRICommandList::SetBlendConstants(const FRHIColor& Constants)
 {
     if (!Device || !Native || !bRecording)
         return;
@@ -1639,25 +1634,25 @@ void FNriCommandList::SetBlendConstants(const FRHIColor& Constants)
     Device->GetCore().CmdSetBlendConstants(*Native, Color);
 }
 
-void FNriCommandList::SetStencilReference(uint8_t FrontReference, uint8_t BackReference)
+void FNRICommandList::SetStencilReference(uint8_t FrontReference, uint8_t BackReference)
 {
     if (Device && Native && bRecording)
         Device->GetCore().CmdSetStencilReference(*Native, FrontReference, BackReference);
 }
 
-void FNriCommandList::PushDebugGroup(const char* Name)
+void FNRICommandList::PushDebugGroup(const char* Name)
 {
     if (Device && Native && bRecording)
         Device->GetCore().CmdBeginAnnotation(*Native, Name ? Name : "Telos", NriBgra(80, 120, 200));
 }
 
-void FNriCommandList::PopDebugGroup()
+void FNRICommandList::PopDebugGroup()
 {
     if (Device && Native && bRecording)
         Device->GetCore().CmdEndAnnotation(*Native);
 }
 
-bool FNriDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API, nri::AdapterDesc& OutAdapter)
+bool FNRIDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API, nri::AdapterDesc& OutAdapter)
 {
     uint32_t AdapterCount = 0;
     nri::Result Result = nri::nriEnumerateAdapters(nullptr, AdapterCount, API);
@@ -1673,7 +1668,7 @@ bool FNriDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API,
     return (static_cast<uint32_t>(OutAdapter.supportedGraphicsAPIs) & static_cast<uint32_t>(API)) != 0;
 }
 
-bool FNriDevice::LoadInterfaces()
+bool FNRIDevice::LoadInterfaces()
 {
     if (!Native)
         return false;
@@ -1685,7 +1680,7 @@ bool FNriDevice::LoadInterfaces()
     return true;
 }
 
-nri::DescriptorPool* FNriDevice::CreateCommandDescriptorPool()
+nri::DescriptorPool* FNRIDevice::CreateCommandDescriptorPool()
 {
     if (!Native)
         return nullptr;
@@ -1706,54 +1701,54 @@ nri::DescriptorPool* FNriDevice::CreateCommandDescriptorPool()
     Desc.flags = nri::DescriptorPoolBits::NONE;
 
     nri::DescriptorPool* Pool = nullptr;
-    if (Core.CreateDescriptorPool(*Native, Desc, &Pool) != nri::Result::SUCCESS)
+    if (Core.CreateDescriptorPool(*Native, Desc, Pool) != nri::Result::SUCCESS)
         return nullptr;
     return Pool;
 }
 
-void FNriDevice::ResetCommandDescriptorPool(nri::DescriptorPool* Pool)
+void FNRIDevice::ResetCommandDescriptorPool(nri::DescriptorPool* Pool)
 {
     if (Native && Pool)
         Core.ResetDescriptorPool(*Pool);
 }
 
-void FNriDevice::DestroyCommandDescriptorPool(nri::DescriptorPool* Pool)
+void FNRIDevice::DestroyCommandDescriptorPool(nri::DescriptorPool* Pool)
 {
     if (Native && Pool)
         Core.DestroyDescriptorPool(Pool);
 }
 
-void FNriDevice::DeferDescriptorDestroy(nri::Descriptor* Descriptor)
+void FNRIDevice::DeferDescriptorDestroy(nri::Descriptor* Descriptor)
 {
     if (Descriptor)
         DeferredDescriptors.push_back(Descriptor);
 }
 
-void FNriDevice::DeferBufferDestroy(nri::Buffer* Buffer)
+void FNRIDevice::DeferBufferDestroy(nri::Buffer* Buffer)
 {
     if (Buffer)
         DeferredBuffers.push_back(Buffer);
 }
 
-void FNriDevice::DeferTextureDestroy(nri::Texture* Texture)
+void FNRIDevice::DeferTextureDestroy(nri::Texture* Texture)
 {
     if (Texture)
         DeferredTextures.push_back(Texture);
 }
 
-void FNriDevice::DeferPipelineDestroy(nri::Pipeline* Pipeline)
+void FNRIDevice::DeferPipelineDestroy(nri::Pipeline* Pipeline)
 {
     if (Pipeline)
         DeferredPipelines.push_back(Pipeline);
 }
 
-void FNriDevice::DeferPipelineLayoutDestroy(nri::PipelineLayout* Layout)
+void FNRIDevice::DeferPipelineLayoutDestroy(nri::PipelineLayout* Layout)
 {
     if (Layout)
         DeferredPipelineLayouts.push_back(Layout);
 }
 
-bool FNriDevice::Initialize(const FRHIDeviceDesc& Desc)
+bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
 {
     Shutdown();
 
@@ -1804,7 +1799,7 @@ bool FNriDevice::Initialize(const FRHIDeviceDesc& Desc)
     CreateDesc.enableNRIValidation = Desc.bEnableDebug;
     CreateDesc.enableGraphicsAPIValidation = Desc.bEnableDebug;
 
-    const nri::Result CreateResult = nri::nriCreateDevice(CreateDesc, &Native);
+    const nri::Result CreateResult = nri::nriCreateDevice(CreateDesc, Native);
     if (CreateResult != nri::Result::SUCCESS || !Native)
     {
         Native = nullptr;
@@ -1818,20 +1813,20 @@ bool FNriDevice::Initialize(const FRHIDeviceDesc& Desc)
     }
 
     nri::Queue* Queue = nullptr;
-    if (Core.GetQueue(*Native, nri::QueueType::GRAPHICS, 0, &Queue) == nri::Result::SUCCESS)
+    if (Core.GetQueue(*Native, nri::QueueType::GRAPHICS, 0, Queue) == nri::Result::SUCCESS)
     {
         GraphicsQueue = Queue;
-        GraphicsQueueWrapper = TUniquePtr<FNriQueue>(new FNriQueue(*this, Queue, ERHICommandQueueType::Graphics));
+        GraphicsQueueWrapper = TUniquePtr<FNRIQueue>(new FNRIQueue(*this, Queue, ERHICommandQueueType::Graphics));
     }
-    if (Core.GetQueue(*Native, nri::QueueType::COMPUTE, 0, &Queue) == nri::Result::SUCCESS)
+    if (Core.GetQueue(*Native, nri::QueueType::COMPUTE, 0, Queue) == nri::Result::SUCCESS)
     {
         ComputeQueue = Queue;
-        ComputeQueueWrapper = TUniquePtr<FNriQueue>(new FNriQueue(*this, Queue, ERHICommandQueueType::Compute));
+        ComputeQueueWrapper = TUniquePtr<FNRIQueue>(new FNRIQueue(*this, Queue, ERHICommandQueueType::Compute));
     }
-    if (Core.GetQueue(*Native, nri::QueueType::COPY, 0, &Queue) == nri::Result::SUCCESS)
+    if (Core.GetQueue(*Native, nri::QueueType::COPY, 0, Queue) == nri::Result::SUCCESS)
     {
         CopyQueue = Queue;
-        CopyQueueWrapper = TUniquePtr<FNriQueue>(new FNriQueue(*this, Queue, ERHICommandQueueType::Copy));
+        CopyQueueWrapper = TUniquePtr<FNRIQueue>(new FNRIQueue(*this, Queue, ERHICommandQueueType::Copy));
     }
 
     if (!GraphicsQueue)
@@ -1845,7 +1840,7 @@ bool FNriDevice::Initialize(const FRHIDeviceDesc& Desc)
     return true;
 }
 
-void FNriDevice::Shutdown()
+void FNRIDevice::Shutdown()
 {
     if (!Native)
         return;
@@ -1864,12 +1859,12 @@ void FNriDevice::Shutdown()
     NativeDesc = {};
 }
 
-ERHIGraphicsAPI FNriDevice::GetGraphicsAPI() const
+ERHIGraphicsAPI FNRIDevice::GetGraphicsAPI() const
 {
     return Native ? FromNriGraphicsAPI(NativeDesc.graphicsAPI) : ERHIGraphicsAPI::Default;
 }
 
-FRHIDeviceCapabilities FNriDevice::GetCapabilities() const
+FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
 {
     FRHIDeviceCapabilities Result{};
     if (!Native)
@@ -1902,7 +1897,7 @@ FRHIDeviceCapabilities FNriDevice::GetCapabilities() const
     return Result;
 }
 
-FRHIFormatCapabilities FNriDevice::GetFormatCapabilities(ERHIFormat Format) const
+FRHIFormatCapabilities FNRIDevice::GetFormatCapabilities(ERHIFormat Format) const
 {
     FRHIFormatCapabilities Result{};
     if (!Native || Format == ERHIFormat::Unknown)
@@ -1923,7 +1918,7 @@ FRHIFormatCapabilities FNriDevice::GetFormatCapabilities(ERHIFormat Format) cons
     return Result;
 }
 
-TUniquePtr<IRHIBuffer> FNriDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc, const void* InitialData)
+TUniquePtr<IRHIBuffer> FNRIDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc, const void* InitialData)
 {
     if (!Native || !Desc.IsValid())
         return {};
@@ -1952,16 +1947,16 @@ TUniquePtr<IRHIBuffer> FNriDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc
         ? nri::MemoryLocation::HOST_UPLOAD : nri::MemoryLocation::DEVICE;
 
     nri::Buffer* Buffer = nullptr;
-    if (Core.CreateCommittedBuffer(*Native, Location, 0.0f, NativeDesc, &Buffer) != nri::Result::SUCCESS || !Buffer)
+    if (Core.CreateCommittedBuffer(*Native, Location, 0.0f, NativeDesc, Buffer) != nri::Result::SUCCESS || !Buffer)
         return {};
 
-    TUniquePtr<IRHIBuffer> Result(new FNriBuffer(*this, Buffer, Desc, Location));
-    if (InitialData && !static_cast<FNriBuffer*>(Result.Get())->Update(0, InitialData, Desc.Size))
+    TUniquePtr<IRHIBuffer> Result(new FNRIBuffer(*this, Buffer, Desc, Location));
+    if (InitialData && !static_cast<FNRIBuffer*>(Result.Get())->Update(0, InitialData, Desc.Size))
         return {};
     return Result;
 }
 
-TUniquePtr<IRHITexture> FNriDevice::CreateTexture(const FRHITextureDesc& Desc)
+TUniquePtr<IRHITexture> FNRIDevice::CreateTexture(const FRHITextureDesc& Desc)
 {
     if (!Native || !Desc.IsValid())
         return {};
@@ -1988,23 +1983,23 @@ TUniquePtr<IRHITexture> FNriDevice::CreateTexture(const FRHITextureDesc& Desc)
     if (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::DepthStencil))
         NativeDesc.usage |= nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT;
     nri::Texture* Texture = nullptr;
-    if (Core.CreateCommittedTexture(*Native, nri::MemoryLocation::DEVICE, 0.0f, NativeDesc, &Texture) != nri::Result::SUCCESS || !Texture)
+    if (Core.CreateCommittedTexture(*Native, nri::MemoryLocation::DEVICE, 0.0f, NativeDesc, Texture) != nri::Result::SUCCESS || !Texture)
         return {};
-    return TUniquePtr<IRHITexture>(new FNriTexture(*this, Texture, Desc, true));
+    return TUniquePtr<IRHITexture>(new FNRITexture(*this, Texture, Desc, true));
 }
 
-TUniquePtr<IRHITextureView> FNriDevice::CreateTextureView(const FRHITextureViewDesc& Desc)
+TUniquePtr<IRHITextureView> FNRIDevice::CreateTextureView(const FRHITextureViewDesc& Desc)
 {
-    auto* Texture = dynamic_cast<FNriTexture*>(Desc.Texture);
+    auto* Texture = dynamic_cast<FNRITexture*>(Desc.Texture);
     if (!Native || !Texture || !Texture->IsValid() || !Desc.IsValid())
         return {};
-    TUniquePtr<FNriTextureView> View(new FNriTextureView(*this, *Texture, Desc));
+    TUniquePtr<FNRITextureView> View(new FNRITextureView(*this, *Texture, Desc));
     if (!View->Initialize())
         return {};
     return TUniquePtr<IRHITextureView>(View.Release());
 }
 
-TUniquePtr<IRHISampler> FNriDevice::CreateSampler(const FRHISamplerDesc& Desc)
+TUniquePtr<IRHISampler> FNRIDevice::CreateSampler(const FRHISamplerDesc& Desc)
 {
     if (!Native)
         return {};
@@ -2025,12 +2020,12 @@ TUniquePtr<IRHISampler> FNriDevice::CreateSampler(const FRHISamplerDesc& Desc)
     NativeDesc.borderColor.f = { 0.0f, 0.0f, 0.0f, 0.0f };
 
     nri::Descriptor* Sampler = nullptr;
-    if (Core.CreateSampler(*Native, NativeDesc, &Sampler) != nri::Result::SUCCESS || !Sampler)
+    if (Core.CreateSampler(*Native, NativeDesc, Sampler) != nri::Result::SUCCESS || !Sampler)
         return {};
-    return TUniquePtr<IRHISampler>(new FNriSampler(*this, Sampler, Desc));
+    return TUniquePtr<IRHISampler>(new FNRISampler(*this, Sampler, Desc));
 }
 
-TUniquePtr<IRHIShaderModule> FNriDevice::CreateShaderModule(const FRHIShaderModuleDesc& Desc)
+TUniquePtr<IRHIShaderModule> FNRIDevice::CreateShaderModule(const FRHIShaderModuleDesc& Desc)
 {
     if (!Native || !Desc.IsValid())
         return {};
@@ -2042,32 +2037,32 @@ TUniquePtr<IRHIShaderModule> FNriDevice::CreateShaderModule(const FRHIShaderModu
     if (Desc.Format != ExpectedFormat)
         return {};
 
-    TUniquePtr<FNriShaderModule> Module(new FNriShaderModule(Desc));
+    TUniquePtr<FNRIShaderModule> Module(new FNRIShaderModule(Desc));
     if (!Module->IsValid())
         return {};
     return TUniquePtr<IRHIShaderModule>(Module.Release());
 }
 
-TUniquePtr<IRHIResourceLayout> FNriDevice::CreateResourceLayout(const FRHIResourceLayoutDesc& Desc)
+TUniquePtr<IRHIResourceLayout> FNRIDevice::CreateResourceLayout(const FRHIResourceLayoutDesc& Desc)
 {
     if (!Native)
         return {};
     for (const FRHIResourceBindingDesc& Binding : Desc.Bindings)
         if (Binding.ArrayCount != 1)
             return {};
-    return TUniquePtr<IRHIResourceLayout>(new FNriResourceLayout(Desc));
+    return TUniquePtr<IRHIResourceLayout>(new FNRIResourceLayout(Desc));
 }
 
-TUniquePtr<IRHIBindingSet> FNriDevice::CreateBindingSet(const FRHIBindingSetDesc& Desc)
+TUniquePtr<IRHIBindingSet> FNRIDevice::CreateBindingSet(const FRHIBindingSetDesc& Desc)
 {
     if (!Native || !Desc.Layout)
         return {};
-    return TUniquePtr<IRHIBindingSet>(new FNriBindingSet(Desc));
+    return TUniquePtr<IRHIBindingSet>(new FNRIBindingSet(Desc));
 }
 
-bool FNriDevice::AllocateDescriptorSet(
+bool FNRIDevice::AllocateDescriptorSet(
     nri::DescriptorPool* Pool,
-    FNriPipelineLayout& Layout,
+    FNRIPipelineLayout& Layout,
     uint32_t SetIndex,
     nri::DescriptorSet*& OutSet)
 {
@@ -2080,16 +2075,16 @@ bool FNriDevice::AllocateDescriptorSet(
     return Result == nri::Result::SUCCESS && OutSet != nullptr;
 }
 
-TUniquePtr<IRHIGraphicsPipeline> FNriDevice::CreateGraphicsPipeline(const FRHIGraphicsPipelineDesc& Desc)
+TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGraphicsPipelineDesc& Desc)
 {
     if (!Native || !Desc.IsValid())
         return {};
-    auto* VertexShader = dynamic_cast<FNriShaderModule*>(Desc.VertexShader);
-    auto* FragmentShader = dynamic_cast<FNriShaderModule*>(Desc.FragmentShader);
+    auto* VertexShader = dynamic_cast<FNRIShaderModule*>(Desc.VertexShader);
+    auto* FragmentShader = dynamic_cast<FNRIShaderModule*>(Desc.FragmentShader);
     if (!VertexShader || !FragmentShader || !VertexShader->IsValid() || !FragmentShader->IsValid())
         return {};
 
-    TUniquePtr<FNriPipelineLayout> Layout(new FNriPipelineLayout(*this));
+    TUniquePtr<FNRIPipelineLayout> Layout(new FNRIPipelineLayout(*this));
     if (!Layout->Initialize(Desc.ResourceLayouts))
         return {};
 
@@ -2247,20 +2242,20 @@ TUniquePtr<IRHIGraphicsPipeline> FNriDevice::CreateGraphicsPipeline(const FRHIGr
     NativeDesc.robustness = nri::Robustness::DEFAULT;
 
     nri::Pipeline* Pipeline = nullptr;
-    if (Core.CreateGraphicsPipeline(*Native, NativeDesc, &Pipeline) != nri::Result::SUCCESS || !Pipeline)
+    if (Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline) != nri::Result::SUCCESS || !Pipeline)
         return {};
 
-    return TUniquePtr<IRHIGraphicsPipeline>(new FNriGraphicsPipeline(*this, Pipeline, Desc, eastl::move(Layout)));
+    return TUniquePtr<IRHIGraphicsPipeline>(new FNRIGraphicsPipeline(*this, Pipeline, Desc, eastl::move(Layout)));
 }
 
-TUniquePtr<IRHIComputePipeline> FNriDevice::CreateComputePipeline(const FRHIComputePipelineDesc& Desc)
+TUniquePtr<IRHIComputePipeline> FNRIDevice::CreateComputePipeline(const FRHIComputePipelineDesc& Desc)
 {
     if (!Native || !Desc.IsValid())
         return {};
-    auto* Shader = dynamic_cast<FNriShaderModule*>(Desc.ComputeShader);
+    auto* Shader = dynamic_cast<FNRIShaderModule*>(Desc.ComputeShader);
     if (!Shader || !Shader->IsValid())
         return {};
-    TUniquePtr<FNriPipelineLayout> Layout(new FNriPipelineLayout(*this));
+    TUniquePtr<FNRIPipelineLayout> Layout(new FNRIPipelineLayout(*this));
     if (!Layout->Initialize(Desc.ResourceLayouts))
         return {};
 
@@ -2275,57 +2270,57 @@ TUniquePtr<IRHIComputePipeline> FNriDevice::CreateComputePipeline(const FRHIComp
     NativeDesc.robustness = nri::Robustness::DEFAULT;
 
     nri::Pipeline* Pipeline = nullptr;
-    if (Core.CreateComputePipeline(*Native, NativeDesc, &Pipeline) != nri::Result::SUCCESS || !Pipeline)
+    if (Core.CreateComputePipeline(*Native, NativeDesc, Pipeline) != nri::Result::SUCCESS || !Pipeline)
         return {};
-    return TUniquePtr<IRHIComputePipeline>(new FNriComputePipeline(*this, Pipeline, Desc, eastl::move(Layout)));
+    return TUniquePtr<IRHIComputePipeline>(new FNRIComputePipeline(*this, Pipeline, Desc, eastl::move(Layout)));
 }
 
-TUniquePtr<IRHIFramebuffer> FNriDevice::CreateFramebuffer(const FRHIFramebufferDesc& Desc)
+TUniquePtr<IRHIFramebuffer> FNRIDevice::CreateFramebuffer(const FRHIFramebufferDesc& Desc)
 {
-    TUniquePtr<FNriFramebuffer> Framebuffer(new FNriFramebuffer(Desc));
+    TUniquePtr<FNRIFramebuffer> Framebuffer(new FNRIFramebuffer(Desc));
     if (!Framebuffer->IsValid())
         return {};
     return TUniquePtr<IRHIFramebuffer>(Framebuffer.Release());
 }
 
-TUniquePtr<IRHISurface> FNriDevice::CreateSurface(const FRHISurfaceDesc& Desc)
+TUniquePtr<IRHISurface> FNRIDevice::CreateSurface(const FRHISurfaceDesc& Desc)
 {
     if (!Native || !Desc.IsValid())
         return {};
-    return TUniquePtr<IRHISurface>(new FNriSurface(Desc));
+    return TUniquePtr<IRHISurface>(new FNRISurface(Desc));
 }
 
-TUniquePtr<IRHISwapChain> FNriDevice::CreateSwapChain(const FRHISwapChainDesc& Desc)
+TUniquePtr<IRHISwapChain> FNRIDevice::CreateSwapChain(const FRHISwapChainDesc& Desc)
 {
-    auto* Surface = dynamic_cast<FNriSurface*>(Desc.Surface);
+    auto* Surface = dynamic_cast<FNRISurface*>(Desc.Surface);
     if (!Native || !Desc.IsValid() || !Surface)
         return {};
-    TUniquePtr<FNriSwapChain> SwapChain(new FNriSwapChain(*this, Desc, *Surface));
+    TUniquePtr<FNRISwapChain> SwapChain(new FNRISwapChain(*this, Desc, *Surface));
     if (!SwapChain->Initialize())
         return {};
     return TUniquePtr<IRHISwapChain>(SwapChain.Release());
 }
 
-TUniquePtr<IRHICommandAllocator> FNriDevice::CreateCommandAllocator(ERHICommandQueueType Type)
+TUniquePtr<IRHICommandAllocator> FNRIDevice::CreateCommandAllocator(ERHICommandQueueType Type)
 {
     if (!Native)
         return {};
-    FNriQueue* Queue = dynamic_cast<FNriQueue*>(GetCommandQueue(Type));
+    FNRIQueue* Queue = dynamic_cast<FNRIQueue*>(GetCommandQueue(Type));
     if (!Queue)
         return {};
     nri::CommandAllocator* Allocator = nullptr;
-    if (Core.CreateCommandAllocator(*Queue->GetNative(), &Allocator) != nri::Result::SUCCESS || !Allocator)
+    if (Core.CreateCommandAllocator(*Queue->GetNative(), Allocator) != nri::Result::SUCCESS || !Allocator)
         return {};
-    return TUniquePtr<IRHICommandAllocator>(new FNriCommandAllocator(*this, Allocator, Queue->GetNative(), Type));
+    return TUniquePtr<IRHICommandAllocator>(new FNRICommandAllocator(*this, Allocator, Queue->GetNative(), Type));
 }
 
-TUniquePtr<IRHICommandList> FNriDevice::CreateCommandList(ERHICommandQueueType Type, IRHICommandAllocator& Allocator)
+TUniquePtr<IRHICommandList> FNRIDevice::CreateCommandList(ERHICommandQueueType Type, IRHICommandAllocator& Allocator)
 {
-    auto* NriAllocator = dynamic_cast<FNriCommandAllocator*>(&Allocator);
+    auto* NriAllocator = dynamic_cast<FNRICommandAllocator*>(&Allocator);
     if (!Native || !NriAllocator || NriAllocator->GetType() != Type)
         return {};
     nri::CommandBuffer* CommandBuffer = nullptr;
-    if (Core.CreateCommandBuffer(*NriAllocator->GetNative(), &CommandBuffer) != nri::Result::SUCCESS || !CommandBuffer)
+    if (Core.CreateCommandBuffer(*NriAllocator->GetNative(), CommandBuffer) != nri::Result::SUCCESS || !CommandBuffer)
         return {};
 
     nri::DescriptorPool* Pool = CreateCommandDescriptorPool();
@@ -2335,10 +2330,10 @@ TUniquePtr<IRHICommandList> FNriDevice::CreateCommandList(ERHICommandQueueType T
         return {};
     }
     return TUniquePtr<IRHICommandList>(
-        new FNriCommandList(*this, CommandBuffer, *NriAllocator, Pool));
+        new FNRICommandList(*this, CommandBuffer, *NriAllocator, Pool));
 }
 
-IRHICommandQueue* FNriDevice::GetCommandQueue(ERHICommandQueueType Type)
+IRHICommandQueue* FNRIDevice::GetCommandQueue(ERHICommandQueueType Type)
 {
     switch (Type)
     {
@@ -2349,19 +2344,19 @@ IRHICommandQueue* FNriDevice::GetCommandQueue(ERHICommandQueueType Type)
     }
 }
 
-TUniquePtr<IRHIFence> FNriDevice::CreateFence(uint64_t InitialValue)
+TUniquePtr<IRHIFence> FNRIDevice::CreateFence(uint64_t InitialValue)
 {
     if (!Native)
         return {};
     nri::FenceDesc Desc{};
     Desc.initialValue = InitialValue;
     nri::Fence* Fence = nullptr;
-    if (Core.CreateFence(*Native, Desc, &Fence) != nri::Result::SUCCESS || !Fence)
+    if (Core.CreateFence(*Native, Desc, Fence) != nri::Result::SUCCESS || !Fence)
         return {};
-    return TUniquePtr<IRHIFence>(new FNriFence(*this, Fence));
+    return TUniquePtr<IRHIFence>(new FNRIFence(*this, Fence));
 }
 
-void FNriDevice::WaitIdle()
+void FNRIDevice::WaitIdle()
 {
     if (!Native)
         return;
@@ -2394,28 +2389,28 @@ void FNriDevice::WaitIdle()
     DeferredTextures.clear();
 }
 
-FNriSwapChain::FNriSwapChain(FNriDevice& InDevice, const FRHISwapChainDesc& InDesc,
-    FNriSurface& InSurface)
+FNRISwapChain::FNRISwapChain(FNRIDevice& InDevice, const FRHISwapChainDesc& InDesc,
+    FNRISurface& InSurface)
     : Device(&InDevice), Desc(InDesc), Window(InSurface.GetDesc().Window)
 {
 }
 
-FNriSwapChain::~FNriSwapChain()
+FNRISwapChain::~FNRISwapChain()
 {
     DestroyNative();
 }
 
-bool FNriSwapChain::Initialize()
+bool FNRISwapChain::Initialize()
 {
     return CreateNative();
 }
 
-bool FNriSwapChain::CreateNative()
+bool FNRISwapChain::CreateNative()
 {
     if (!Device || !Device->IsInitialized() || !Device->GetCommandQueue(ERHICommandQueueType::Graphics))
         return false;
 
-    auto* GraphicsQueue = static_cast<FNriQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
+    auto* GraphicsQueue = static_cast<FNRIQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
     nri::SwapChainDesc NativeDesc{};
     NativeDesc.queue = GraphicsQueue->GetNative();
     NativeDesc.width = static_cast<nri::Dim_t>(Desc.Width);
@@ -2449,7 +2444,7 @@ bool FNriSwapChain::CreateNative()
     return false;
 #endif
 
-    if (Device->GetSwapChainInterface().CreateSwapChain(*Device->GetNative(), NativeDesc, &Native) != nri::Result::SUCCESS || !Native)
+    if (Device->GetSwapChainInterface().CreateSwapChain(*Device->GetNative(), NativeDesc, Native) != nri::Result::SUCCESS || !Native)
         return false;
 
     uint32_t TextureCount = 0;
@@ -2486,21 +2481,21 @@ bool FNriSwapChain::CreateNative()
         TextureDesc.UsageFlags = ERHITextureUsageFlags::RenderTarget;
         TextureDesc.DebugName = "NriSwapChainImage";
 
-        TUniquePtr<FNriTexture> Texture(new FNriTexture(*Device, NativeTextures[Index], TextureDesc, false));
+        TUniquePtr<FNRITexture> Texture(new FNRITexture(*Device, NativeTextures[Index], TextureDesc, false));
         FRHITextureViewDesc ViewDesc{};
         ViewDesc.Texture = Texture.Get();
         ViewDesc.Format = TextureDesc.Format;
         ViewDesc.MipLevelCount = 1;
         ViewDesc.ArrayLayerCount = 1;
         ViewDesc.DebugName = "NriSwapChainImageView";
-        TUniquePtr<FNriTextureView> View(new FNriTextureView(*Device, *Texture, ViewDesc));
+        TUniquePtr<FNRITextureView> View(new FNRITextureView(*Device, *Texture, ViewDesc));
         if (!View->Initialize())
         {
             DestroyNative();
             return false;
         }
-        Images.Add(TUniquePtr<FNriTexture>(Texture.Release()));
-        ImageViews.Add(TUniquePtr<FNriTextureView>(View.Release()));
+        Images.Add(TUniquePtr<FNRITexture>(Texture.Release()));
+        ImageViews.Add(TUniquePtr<FNRITextureView>(View.Release()));
     }
 
     AcquireSemaphores.Empty();
@@ -2511,8 +2506,8 @@ bool FNriSwapChain::CreateNative()
         SemaphoreDesc.initialValue = nri::SWAPCHAIN_SEMAPHORE;
         nri::Fence* Acquire = nullptr;
         nri::Fence* Release = nullptr;
-        if (Device->GetCore().CreateFence(*Device->GetNative(), SemaphoreDesc, &Acquire) != nri::Result::SUCCESS
-            || Device->GetCore().CreateFence(*Device->GetNative(), SemaphoreDesc, &Release) != nri::Result::SUCCESS
+        if (Device->GetCore().CreateFence(*Device->GetNative(), SemaphoreDesc, Acquire) != nri::Result::SUCCESS
+            || Device->GetCore().CreateFence(*Device->GetNative(), SemaphoreDesc, Release) != nri::Result::SUCCESS
             || !Acquire || !Release)
         {
             if (Acquire) Device->GetCore().DestroyFence(Acquire);
@@ -2520,20 +2515,20 @@ bool FNriSwapChain::CreateNative()
             DestroyNative();
             return false;
         }
-        AcquireSemaphores.Add(TUniquePtr<FNriFence>(new FNriFence(*Device, Acquire)));
-        ReleaseSemaphores.Add(TUniquePtr<FNriFence>(new FNriFence(*Device, Release)));
+        AcquireSemaphores.Add(TUniquePtr<FNRIFence>(new FNRIFence(*Device, Acquire)));
+        ReleaseSemaphores.Add(TUniquePtr<FNRIFence>(new FNRIFence(*Device, Release)));
     }
 
     Desc.BufferCount = TextureCount;
     return true;
 }
 
-void FNriSwapChain::DestroyNative()
+void FNRISwapChain::DestroyNative()
 {
     if (Device && Native)
         Device->WaitIdle();
     ImageViews.Empty();
-    // The image-view descriptors are deferred by FNriTextureView; retire them
+    // The image-view descriptors are deferred by FNRITextureView; retire them
     // before destroying the swap-chain textures they refer to.
     if (Device && Native)
         Device->WaitIdle();
@@ -2546,7 +2541,7 @@ void FNriSwapChain::DestroyNative()
     CurrentImageIndex = 0;
 }
 
-ERHIResult FNriSwapChain::Resize(uint32_t Width, uint32_t Height)
+ERHIResult FNRISwapChain::Resize(uint32_t Width, uint32_t Height)
 {
     if (!Device || Width == 0 || Height == 0)
         return ERHIResult::Failure;
@@ -2556,7 +2551,7 @@ ERHIResult FNriSwapChain::Resize(uint32_t Width, uint32_t Height)
     return CreateNative() ? ERHIResult::Success : ERHIResult::OutOfDate;
 }
 
-ERHIResult FNriSwapChain::AcquireNextImage(IRHITextureView*& OutImage,
+ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
     IRHIFence*& OutAcquireFence, uint64_t)
 {
     OutImage = nullptr;
@@ -2570,13 +2565,13 @@ ERHIResult FNriSwapChain::AcquireNextImage(IRHITextureView*& OutImage,
     const uint32_t SemaphoreIndex = static_cast<uint32_t>(FrameIndex % AcquireSemaphores.Num());
     if (FrameIndex >= static_cast<uint64_t>(AcquireSemaphores.Num()))
     {
-        auto* Queue = static_cast<FNriQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
+        auto* Queue = static_cast<FNRIQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
         const ERHIResult IdleResult = Queue ? Queue->WaitIdle() : ERHIResult::Failure;
         if (!RHIIsSuccess(IdleResult))
             return IdleResult;
     }
 
-    FNriFence* AcquireFence = AcquireSemaphores[static_cast<int32_t>(SemaphoreIndex)].Get();
+    FNRIFence* AcquireFence = AcquireSemaphores[static_cast<int32_t>(SemaphoreIndex)].Get();
     uint32_t ImageIndex = 0;
     const nri::Result Result = Device->GetSwapChainInterface().AcquireNextTexture(
         *Native, *AcquireFence->GetNative(), ImageIndex);
@@ -2592,14 +2587,14 @@ ERHIResult FNriSwapChain::AcquireNextImage(IRHITextureView*& OutImage,
     return ERHIResult::Success;
 }
 
-ERHIResult FNriSwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t WaitCount)
+ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t WaitCount)
 {
     if (WaitCount > 0 && !Waits)
         return ERHIResult::Failure;
     if (!IsPresentable() || CurrentImageIndex >= static_cast<uint32_t>(ReleaseSemaphores.Num()))
         return ERHIResult::SurfaceLost;
 
-    auto* Queue = static_cast<FNriQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
+    auto* Queue = static_cast<FNRIQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
     if (!Queue)
         return ERHIResult::Failure;
 
@@ -2607,7 +2602,7 @@ ERHIResult FNriSwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
     NativeWaits.reserve(WaitCount);
     for (uint32_t Index = 0; Index < WaitCount; ++Index)
     {
-        auto* Fence = dynamic_cast<FNriFence*>(Waits[Index].Fence);
+        auto* Fence = dynamic_cast<FNRIFence*>(Waits[Index].Fence);
         if (!Fence || !Fence->GetNative())
             return ERHIResult::Failure;
         nri::FenceSubmitDesc Wait{};
@@ -2617,7 +2612,7 @@ ERHIResult FNriSwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
         NativeWaits.push_back(Wait);
     }
 
-    FNriFence* ReleaseFence = ReleaseSemaphores[static_cast<int32_t>(CurrentImageIndex)].Get();
+    FNRIFence* ReleaseFence = ReleaseSemaphores[static_cast<int32_t>(CurrentImageIndex)].Get();
     nri::FenceSubmitDesc Signal{};
     Signal.fence = ReleaseFence->GetNative();
     Signal.value = 0; // Binary semaphore value is ignored by NRI.
@@ -2639,7 +2634,7 @@ ERHIResult FNriSwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
     return ToRHIResult(Device->GetSwapChainInterface().QueuePresent(*Native, *ReleaseFence->GetNative(), PresentId));
 }
 
-bool FNriBackend::SupportsAPI(ERHIGraphicsAPI API) const
+bool FNRIBackend::SupportsAPI(ERHIGraphicsAPI API) const
 {
     switch (API)
     {
@@ -2655,7 +2650,7 @@ bool FNriBackend::SupportsAPI(ERHIGraphicsAPI API) const
     }
 }
 
-TUniquePtr<IRHIDevice> FNriBackend::CreateDevice()
+TUniquePtr<IRHIDevice> FNRIBackend::CreateDevice()
 {
-    return TUniquePtr<IRHIDevice>(new FNriDevice());
+    return TUniquePtr<IRHIDevice>(new FNRIDevice());
 }

@@ -11,7 +11,7 @@
 
 namespace
 {
-    FNriBackend GNriBackend;
+    FNRIBackend GNRIBackend;
 }
 
 class FRHIModule : public IModuleInterface
@@ -19,7 +19,7 @@ class FRHIModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        if (!FModuleManager::Get().RegisterModularFeature(&GNriBackend))
+        if (!FModuleManager::Get().RegisterModularFeature(&GNRIBackend))
         {
             TELOS_LOG(LogCore, Error, "[Engine_RHI] Failed to register the NRI RHI backend.");
             return false;
