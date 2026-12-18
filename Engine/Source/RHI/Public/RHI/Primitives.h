@@ -16,6 +16,7 @@ class IRHIBindingSet;
 class IRHIGraphicsPipeline;
 class IRHIComputePipeline;
 class IRHIFramebuffer;
+class IRHISurface;
 class IRHICommandAllocator;
 class IRHICommandList;
 class IRHICommandQueue;
