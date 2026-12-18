@@ -75,6 +75,11 @@ jobs:
         with:
           arch: x64
 
+      - name: Set up CMake 3.30
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.30.x'
+
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
