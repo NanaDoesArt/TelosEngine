@@ -13,7 +13,7 @@
 // and must not appear above this header.
 // ==============================================================================
 
-class RHI_API IRHITexture
+class RHI_API IRHITexture : public IRHIResource
 {
 public:
     virtual ~IRHITexture() = default;
@@ -29,7 +29,7 @@ protected:
     IRHITexture() = default;
 };
 
-class RHI_API IRHIRenderTarget
+class RHI_API IRHIRenderTarget : public IRHIResource
 {
 public:
     virtual ~IRHIRenderTarget() = default;
@@ -39,7 +39,7 @@ public:
 
     virtual const FRHIRenderTargetDesc& GetDesc() const = 0;
     virtual bool IsWindowTarget() const = 0;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
     virtual bool Resize(uint32_t Width, uint32_t Height) = 0;
 
     // Target-owned texture views. They remain valid only while the target is alive and
@@ -56,32 +56,32 @@ protected:
 };
 
 
-class RHI_API IRHIVertexBuffer
+class RHI_API IRHIVertexBuffer : public IRHIResource
 {
 public:
     virtual ~IRHIVertexBuffer() = default;
     virtual const FRHIVertexBufferDesc& GetDesc() const = 0;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
 protected:
     IRHIVertexBuffer() = default;
 };
 
-class RHI_API IRHIIndexBuffer
+class RHI_API IRHIIndexBuffer : public IRHIResource
 {
 public:
     virtual ~IRHIIndexBuffer() = default;
     virtual const FRHIIndexBufferDesc& GetDesc() const = 0;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
 protected:
     IRHIIndexBuffer() = default;
 };
 
-class RHI_API IRHIStorageBuffer
+class RHI_API IRHIStorageBuffer : public IRHIResource
 {
 public:
     virtual ~IRHIStorageBuffer() = default;
     virtual const FRHIStorageBufferDesc& GetDesc() const = 0;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
     virtual bool Update(uint32_t Offset, const void* Data, uint32_t Size) = 0;
     // Explicit blocking readback for diagnostics and validation. This may stall the GPU
     // and should not be used in a per-frame rendering path.
@@ -90,21 +90,21 @@ protected:
     IRHIStorageBuffer() = default;
 };
 
-class RHI_API IRHIShaderProgram
+class RHI_API IRHIShaderProgram : public IRHIResource
 {
 public:
     virtual ~IRHIShaderProgram() = default;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
 protected:
     IRHIShaderProgram() = default;
 };
 
 
-class RHI_API IRHIComputeShaderProgram
+class RHI_API IRHIComputeShaderProgram : public IRHIResource
 {
 public:
     virtual ~IRHIComputeShaderProgram() = default;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
 protected:
     IRHIComputeShaderProgram() = default;
 };
@@ -145,12 +145,12 @@ protected:
 };
 
 
-class RHI_API IRHIUniform
+class RHI_API IRHIUniform : public IRHIResource
 {
 public:
     virtual ~IRHIUniform() = default;
     virtual const FRHIUniformDesc& GetDesc() const = 0;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
 protected:
     IRHIUniform() = default;
 };
