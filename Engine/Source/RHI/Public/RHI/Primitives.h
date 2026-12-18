@@ -215,22 +215,42 @@ struct FRHIBindingSetDesc
     const char* DebugName = nullptr;
 };
 
+struct FRHIVertexStreamDesc
+{
+    uint32_t Binding = 0;
+    uint32_t Stride = 0;
+    bool bPerInstance = false;
+    uint32_t InstanceStepRate = 1;
+};
+
+struct FRHIVertexAttributeDesc
+{
+    uint32_t Location = 0;
+    uint32_t Binding = 0;
+    ERHIVertexFormat Format = ERHIVertexFormat::Float3;
+    uint32_t Offset = 0;
+};
+
 struct FRHIGraphicsPipelineDesc
 {
     IRHIShaderModule* VertexShader = nullptr;
     IRHIShaderModule* FragmentShader = nullptr;
     IRHIResourceLayout* ResourceLayout = nullptr;
+    // VertexLayout is retained for the old single-stream renderer. New code uses
+    // explicit stream bindings and shader-location attributes below.
     FRHIVertexLayout VertexLayout;
+    TArray<FRHIVertexStreamDesc> VertexStreams;
+    TArray<FRHIVertexAttributeDesc> VertexAttributes;
     ERHIPrimitiveTopology Topology = ERHIPrimitiveTopology::TriangleList;
     FRHIPipelineState State;
     TArray<ERHIFormat> ColorFormats;
     ERHIFormat DepthStencilFormat = ERHIFormat::Unknown;
-    uint8_t SampleCount = 1;
     const char* DebugName = nullptr;
 
     bool IsValid() const
     {
-        return VertexShader != nullptr && FragmentShader != nullptr && SampleCount > 0;
+        return VertexShader != nullptr && FragmentShader != nullptr
+            && State.SampleCount > 0;
     }
 };
 
