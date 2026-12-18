@@ -374,8 +374,20 @@ bool FShaderProgram::CreateBindings(
         Desc.bHostCoherent = true;
         Desc.DebugName = "ShaderConstants";
 
+        // TArray intentionally exposes the engine container API rather than
+        // std::vector::resize. Reserve once, then initialize every byte before
+        // handing the upload memory to the backend.
+        if (Buffer.Size == 0
+            || Buffer.Size > static_cast<uint32_t>(TArray<uint8_t>::MaxSize))
+        {
+            return false;
+        }
+
         TArray<uint8_t> Zeroes;
-        Zeroes.resize(Buffer.Size);
+        Zeroes.Reserve(static_cast<int32_t>(Buffer.Size));
+        for (uint32_t ByteIndex = 0; ByteIndex < Buffer.Size; ++ByteIndex)
+            Zeroes.Add(0);
+
         Buffer.Resource = Device.CreateBuffer(Desc, Zeroes.GetData());
         if (!Buffer.Resource.IsValid() || !Buffer.Resource->IsValid())
             return false;

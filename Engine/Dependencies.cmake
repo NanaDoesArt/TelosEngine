@@ -195,6 +195,36 @@ function(telos_setup_nri_dependency NAME SOURCE_DIR BINARY_DIR)
     endif()
     set_property(TARGET NRI PROPERTY
         INTERFACE_COMPILE_DEFINITIONS "${_nri_interface_definitions}")
+
+    # Newer Windows SDK headers ship the opacity-micromap structures but do not
+    # define the older alignment macro that NRI v192 uses as its feature guard.
+    # Detect the types with the active toolchain instead of relying on SDK version
+    # strings, then suppress only NRI's fallback declarations when they exist.
+    if(WIN32 AND NRI_ENABLE_D3D12_SUPPORT)
+        include(CheckCXXSourceCompiles)
+        check_cxx_source_compiles([=[
+            #include <d3d12.h>
+            int main()
+            {
+                D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC Linkage = {};
+                D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY Histogram = {};
+                (void)Linkage;
+                (void)Histogram;
+                return 0;
+            }
+        ]=] TELOS_NRI_HAS_NATIVE_D3D12_OMM_TYPES)
+
+        if(TELOS_NRI_HAS_NATIVE_D3D12_OMM_TYPES)
+            foreach(_nri_target IN ITEMS NRI NRI_D3D12)
+                if(TARGET "${_nri_target}")
+                    target_compile_definitions("${_nri_target}" PRIVATE
+                        TELOS_NRI_HAS_NATIVE_D3D12_OMM_TYPES=1)
+                endif()
+            endforeach()
+            message(STATUS
+                "[Telos] NRI D3D12 uses opacity-micromap declarations from the active Windows SDK.")
+        endif()
+    endif()
 endfunction()
 
 # NRI declares these FetchContent dependencies internally. Populate them here
@@ -278,6 +308,11 @@ telos_resolve_dependency(NRI
     SOURCE_GIT_REPOSITORY https://github.com/NVIDIA-RTX/NRI.git
     SOURCE_GIT_TAG v192
     SOURCE_GIT_SHALLOW ON
+    SOURCE_PATCH_COMMAND
+        "${CMAKE_COMMAND}"
+        "-DNRI_SOURCE_DIR=<SOURCE_DIR>"
+        "-P"
+        "${CMAKE_CURRENT_LIST_DIR}/Patches/NRI-D3D12OMM.cmake"
     SOURCE_OPTIONS
         NRI_STATIC_LIBRARY=ON
         NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS=ON
