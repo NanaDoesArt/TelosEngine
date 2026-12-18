@@ -268,7 +268,7 @@ telos_resolve_dependency(LLGL
         LLGL_BUILD_RENDERER_VULKAN=OFF
         LLGL_BUILD_RENDERER_DIRECT3D11=OFF
         LLGL_BUILD_RENDERER_DIRECT3D12=OFF
-        LLGL_GL_PROFILES=OpenGL Compatibility
+        "LLGL_GL_PROFILES=OpenGL Compatibility"
     SOURCE_SETUP telos_setup_llgl_dependency
     TARGETS LLGL::LLGL
 )
