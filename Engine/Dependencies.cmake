@@ -168,20 +168,47 @@ telos_resolve_dependency(RmlUi
 # but CMake still requires a compiler during configure. Reuse the compiler
 # supplied by the active Visual Studio installation when present.
 if(MSVC AND NOT CMAKE_CSharp_COMPILER)
+    # LLGL declares CSharp as a project language on MSVC even with its C#
+    # wrapper disabled. Resolve csc.exe from the active Visual Studio instance
+    # rather than assuming VSINSTALLDIR is present in every CMake invocation.
+    set(_telos_visual_studio_paths)
+    if(DEFINED ENV{VSINSTALLDIR} AND NOT "$ENV{VSINSTALLDIR}" STREQUAL "")
+        list(APPEND _telos_visual_studio_paths
+            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin/Roslyn"
+            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin")
+    endif()
+
+    find_program(_telos_vswhere
+        NAMES vswhere.exe
+        HINTS "$ENV{ProgramFiles(x86)}/Microsoft Visual Studio/Installer"
+    )
+    if(_telos_vswhere)
+        execute_process(
+            COMMAND "${_telos_vswhere}" -latest -products * -requires Microsoft.Component.MSBuild
+                -property installationPath
+            RESULT_VARIABLE _telos_vswhere_result
+            OUTPUT_VARIABLE _telos_visual_studio_installation
+            ERROR_QUIET
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        if(_telos_vswhere_result EQUAL 0 AND NOT _telos_visual_studio_installation STREQUAL "")
+            list(APPEND _telos_visual_studio_paths
+                "${_telos_visual_studio_installation}/MSBuild/Current/Bin/Roslyn"
+                "${_telos_visual_studio_installation}/MSBuild/Current/Bin")
+        endif()
+    endif()
+
     find_program(_telos_csharp_compiler
         NAMES csc.exe
-        HINTS
-            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin/Roslyn"
-            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin"
-        NO_DEFAULT_PATH
+        HINTS ${_telos_visual_studio_paths}
     )
     if(_telos_csharp_compiler)
         set(CMAKE_CSharp_COMPILER "${_telos_csharp_compiler}" CACHE FILEPATH
             "Visual Studio C# compiler required by LLGL's MSVC project declaration")
     else()
         message(FATAL_ERROR
-            "[Telos] LLGL declares CSharp as a project language on MSVC. "
-            "Install the Visual Studio C# compiler workload or set CMAKE_CSharp_COMPILER.")
+            "[Telos] LLGL declares CSharp as a project language on MSVC, but csc.exe "
+            "could not be found. Install the Visual Studio C# build tools or set CMAKE_CSharp_COMPILER.")
     endif()
 endif()
 

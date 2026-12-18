@@ -119,7 +119,7 @@ jobs:
           parallel=2
           if [[ "$RUNNER_OS" == "Windows" ]]; then parallel=1; fi
           cmake --build build/dependency-packages --config Release \
-            --target mimalloc-static EABase EASTL spdlog SDL3-static freetype rmlui_core LLGL NRI \
+            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core LLGL NRI \
             --parallel "$parallel"
 
       - name: Build dependency libraries (Debug)
@@ -128,7 +128,7 @@ jobs:
           parallel=2
           if [[ "$RUNNER_OS" == "Windows" ]]; then parallel=1; fi
           cmake --build build/dependency-packages --config Debug \
-            --target mimalloc-static EABase EASTL spdlog SDL3-static freetype rmlui_core LLGL NRI \
+            --target mimalloc-static EASTL spdlog SDL3-static freetype rmlui_core LLGL NRI \
             --parallel "$parallel"
 
       - name: Stage and archive dependency packages
