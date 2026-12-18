@@ -327,9 +327,36 @@ struct FRHIResourceBindingDesc
 
 // Layout binding numbers and stage visibility are derived from Slang reflection.
 // A layout is immutable after creation.
+enum class ERHIUniformScalarType : uint8_t
+{
+    Float,
+    Double,
+    Int,
+    UInt,
+    Bool
+};
+
+// Reflected individual uniforms retained alongside descriptor bindings. Backends
+// with uniform-buffer support can use the buffer binding; legacy APIs such as
+// OpenGL can lower these named values to their native uniform interface.
+struct FRHIUniformDesc
+{
+    FString Name;
+    uint32_t Binding = 0;
+    uint32_t Offset = 0;
+    uint32_t Size = 0;
+    uint16_t ArrayCount = 1;
+    ERHIUniformScalarType ScalarType = ERHIUniformScalarType::Float;
+    uint8_t ComponentCount = 1;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint32_t StageMask = 0;
+};
+
 struct FRHIResourceLayoutDesc
 {
     TArray<FRHIResourceBindingDesc> Bindings;
+    TArray<FRHIUniformDesc> Uniforms;
     const char* DebugName = nullptr;
 };
 

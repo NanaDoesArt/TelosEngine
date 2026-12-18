@@ -320,9 +320,54 @@ bool FShaderProgram::CreateBindings(
             if (Buffer->Size < RequiredSize)
                 Buffer->Size = RequiredSize;
 
-            // Only individual cbuffer members are addressable as named uniforms.
+            // Preserve individual reflected uniforms for backends that need named
+            // locations (notably compatibility OpenGL without uniform buffers).
             if (Parameter.Kind == ERenderShaderParameterKind::Uniform)
             {
+                FRHIUniformDesc Uniform;
+                Uniform.Name = Parameter.Name;
+                Uniform.Binding = Parameter.BindingIndex;
+                Uniform.Offset = Parameter.Offset;
+                Uniform.Size = Parameter.Size;
+                Uniform.ArrayCount = static_cast<uint16_t>(ArrayCount);
+                Uniform.ComponentCount = Parameter.ComponentCount;
+                Uniform.RowCount = Parameter.RowCount;
+                Uniform.ColumnCount = Parameter.ColumnCount;
+                Uniform.StageMask = Parameter.StageMask;
+                switch (Parameter.ScalarType)
+                {
+                case ERenderShaderScalarType::Double: Uniform.ScalarType = ERHIUniformScalarType::Double; break;
+                case ERenderShaderScalarType::Int: Uniform.ScalarType = ERHIUniformScalarType::Int; break;
+                case ERenderShaderScalarType::UInt: Uniform.ScalarType = ERHIUniformScalarType::UInt; break;
+                case ERenderShaderScalarType::Bool: Uniform.ScalarType = ERHIUniformScalarType::Bool; break;
+                case ERenderShaderScalarType::Unknown:
+                case ERenderShaderScalarType::Float:
+                default: Uniform.ScalarType = ERHIUniformScalarType::Float; break;
+                }
+
+                bool bHasUniform = false;
+                for (FRHIUniformDesc& Existing : LayoutDesc.Uniforms)
+                {
+                    if (Existing.Name == Uniform.Name)
+                    {
+                        if (Existing.Binding != Uniform.Binding
+                            || Existing.Offset != Uniform.Offset
+                            || Existing.Size != Uniform.Size
+                            || Existing.ScalarType != Uniform.ScalarType
+                            || Existing.ComponentCount != Uniform.ComponentCount
+                            || Existing.RowCount != Uniform.RowCount
+                            || Existing.ColumnCount != Uniform.ColumnCount)
+                        {
+                            return false;
+                        }
+                        Existing.StageMask |= Uniform.StageMask;
+                        bHasUniform = true;
+                        break;
+                    }
+                }
+                if (!bHasUniform)
+                    LayoutDesc.Uniforms.Add(Uniform);
+
                 FNamedUniform& Named = NamedUniforms.Emplace();
                 Named.Name = Parameter.Name;
                 Named.Binding = Parameter.BindingIndex;
