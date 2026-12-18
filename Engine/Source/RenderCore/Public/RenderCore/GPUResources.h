@@ -10,62 +10,14 @@ class FRenderPass;
 class FComputePass;
 class FTexture;
 
-// Shader reflection data retained by RenderCore for named binding validation.
-// The Slang compiler owns producing this metadata; RHI only sees native code and
-// resource/pipeline descriptors.
-enum class ERenderShaderParameterKind : uint8_t
-{
-    Uniform,
-    UniformBuffer,
-    Texture,
-    Sampler,
-    StorageTexture,
-    StorageBuffer
-};
-
-enum class ERenderShaderParameterValueType : uint8_t
-{
-    Scalar,
-    Vector,
-    Matrix,
-    Texture,
-    Sampler,
-    Storage,
-    Unknown
-};
-
-enum class ERenderShaderScalarType : uint8_t
-{
-    Unknown,
-    Bool,
-    Int,
-    UInt,
-    Float,
-    Double
-};
-
-enum class ERenderShaderParameterAccess : uint8_t
-{
-    None,
-    ReadOnly,
-    WriteOnly,
-    ReadWrite
-};
-
+enum class ERenderShaderParameterKind : uint8_t { Uniform, UniformBuffer, Texture, Sampler, StorageTexture, StorageBuffer };
+enum class ERenderShaderParameterValueType : uint8_t { Scalar, Vector, Matrix, Texture, Sampler, Storage, Unknown };
+enum class ERenderShaderScalarType : uint8_t { Unknown, Bool, Int, UInt, Float, Double };
+enum class ERenderShaderParameterAccess : uint8_t { None, ReadOnly, WriteOnly, ReadWrite };
 enum class ERenderShaderResourceDimension : uint8_t
 {
-    Unknown,
-    Texture1D,
-    Texture2D,
-    Texture2DArray,
-    Texture2DMS,
-    Texture2DMSArray,
-    Texture3D,
-    TextureCube,
-    TextureCubeArray,
-    TypedBuffer,
-    StructuredBuffer,
-    ByteAddressBuffer
+    Unknown, Texture1D, Texture2D, Texture2DArray, Texture2DMS, Texture2DMSArray,
+    Texture3D, TextureCube, TextureCubeArray, TypedBuffer, StructuredBuffer, ByteAddressBuffer
 };
 
 struct FShaderProgramParameter
@@ -89,8 +41,13 @@ struct FShaderProgramParameter
     bool bUsed = false;
 };
 
-// RenderCore-owned GPU resources. These wrappers deliberately expose no backend
-// handles; their RHI objects are consumed only by FRenderPass.
+struct FShaderUniformDesc
+{
+    const char* Name = nullptr;
+    uint16_t Count = 1;
+    bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
+};
+
 class RenderCore_API FVertexBuffer
 {
 public:
@@ -98,159 +55,142 @@ public:
     void Destroy();
     bool IsValid() const;
     const FRHIVertexBufferDesc& GetDesc() const { return Desc; }
-
+    FRHIBufferView GetView() const;
 private:
     friend class FRenderPass;
     FRHIVertexBufferDesc Desc;
-    TUniquePtr<IRHIVertexBuffer> Resource;
+    TUniquePtr<IRHIBuffer> Resource;
 };
 
 class RenderCore_API FIndexBuffer
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData);
+    bool Create(IRHIDevice& Device, const FRHIIndexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
     const FRHIIndexBufferDesc& GetDesc() const { return Desc; }
-
+    FRHIBufferView GetView() const;
 private:
     friend class FRenderPass;
     FRHIIndexBufferDesc Desc;
-    TUniquePtr<IRHIIndexBuffer> Resource;
+    TUniquePtr<IRHIBuffer> Resource;
 };
 
 class RenderCore_API FStorageBuffer
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIStorageBufferDesc& InDesc, const void* InitialData = nullptr);
+    bool Create(IRHIDevice& Device, const FRHIStorageBufferDesc& Desc, const void* InitialData = nullptr);
     void Destroy();
     bool IsValid() const;
     const FRHIStorageBufferDesc& GetDesc() const { return Desc; }
     bool Update(uint32_t Offset, const void* Data, uint32_t Size);
     bool Readback(uint32_t Offset, void* Data, uint32_t Size);
-
 private:
     friend class FComputePass;
-    friend class FRenderPass;
+    friend class FShaderProgram;
     FRHIStorageBufferDesc Desc;
-    TUniquePtr<IRHIStorageBuffer> Resource;
+    TUniquePtr<IRHIBuffer> Resource;
 };
 
 class RenderCore_API FShaderUniform
 {
 public:
-    bool Create(IRHIDevice& Device, const FRHIUniformDesc& Desc);
+    bool Create(IRHIDevice& Device, const FShaderUniformDesc& Desc);
     void Destroy();
     bool IsValid() const;
-    const FRHIUniformDesc& GetDesc() const { return Desc; }
-
+    const FShaderUniformDesc& GetDesc() const { return Desc; }
 private:
     friend class FRenderPass;
     friend class FComputePass;
-    friend class FShaderProgram;
-    FRHIUniformDesc Desc;
-    TUniquePtr<IRHIUniform> Resource;
+    FShaderUniformDesc Desc;
 };
 
 class RenderCore_API FShaderProgram
 {
 public:
-    bool Create(
-        IRHIDevice& Device,
-        const FRHIShaderProgramDesc& Desc,
+    bool Create(IRHIDevice& Device, const FRHIShaderModuleDesc& VertexShader,
+        const FRHIShaderModuleDesc& FragmentShader,
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
-    bool Create(
-        IRHIDevice& Device,
-        const FRHIComputeShaderProgramDesc& Desc,
+    bool Create(IRHIDevice& Device, const FRHIShaderModuleDesc& ComputeShader,
+        const uint32_t ThreadGroupSize[3],
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
     void Destroy();
     bool IsValid() const;
     bool IsCompute() const { return bCompute; }
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
-
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
     const FShaderProgramParameter* FindParameter(const char* Name) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
 
-    // Resolve the runtime RHI binding created from reflected metadata. Texture
-    // lookup accepts either the texture declaration or its paired sampler name.
     FShaderUniform* FindUniformBinding(const char* Name);
     FShaderUniform* FindTextureBinding(const char* Name);
     bool SetUniform(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count = 1);
     bool BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture);
     bool SetUniform(FComputePass& Pass, const char* Name, const void* Data, uint16_t Count = 1);
     bool BindTexture(FComputePass& Pass, const char* Name, FTexture& Texture);
-    bool BindStorageBuffer(
-        FComputePass& Pass,
-        const char* Name,
-        FStorageBuffer& Buffer,
-        ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageBuffer(FComputePass& Pass, const char* Name, FStorageBuffer& Buffer);
 
 private:
     friend class FRenderPass;
     friend class FComputePass;
-    struct FBinding
+    struct FUniformBuffer { uint32_t Binding = 0; uint32_t Size = 0; TUniquePtr<IRHIBuffer> Resource; };
+    struct FResourceBinding
     {
         FString Name;
-        FShaderUniform Uniform;
+        ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
+        uint32_t Binding = 0;
+        FTexture* Texture = nullptr;
+        FStorageBuffer* StorageBuffer = nullptr;
     };
+    struct FNamedUniform { FShaderUniform Uniform; uint32_t Binding = 0; uint32_t Offset = 0; uint32_t Size = 0; };
 
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
-    bool SetUniformBinding(
-        class FRenderPass* GraphicsPass,
-        class FComputePass* ComputePass,
-        const char* Name,
-        const void* Data,
-        uint16_t Count);
-    bool BindTextureBinding(
-        class FRenderPass* GraphicsPass,
-        class FComputePass* ComputePass,
-        const char* Name,
-        FTexture& Texture);
+    bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
+    bool SetTextureResource(const char* Name, FTexture& Texture);
+    bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
+    TUniquePtr<IRHIBindingSet> CreateBindingSet(IRHIDevice& Device);
 
-    TArray<FBinding> Bindings;
+    TArray<FUniformBuffer> UniformBuffers;
+    TArray<FResourceBinding> ResourceBindings;
+    TArray<FNamedUniform> NamedUniforms;
     TArray<FShaderProgramParameter> Parameters;
-    TUniquePtr<IRHIShaderProgram> Resource;
-    TUniquePtr<IRHIComputeShaderProgram> ComputeResource;
+    TUniquePtr<IRHIShaderModule> VertexShader;
+    TUniquePtr<IRHIShaderModule> FragmentShader;
+    TUniquePtr<IRHIShaderModule> ComputeShader;
+    TUniquePtr<IRHIResourceLayout> ResourceLayout;
+    TUniquePtr<IRHIGraphicsPipeline> GraphicsPipeline;
+    TUniquePtr<IRHIComputePipeline> ComputePipeline;
     uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
     bool bCompute = false;
 };
 
-// Renderer-facing compute pass wrapper. It consumes storage buffers and compute
-// programs without exposing a backend compute pass or backend handles.
 class RenderCore_API FComputePass
 {
 public:
     FComputePass() = default;
     ~FComputePass();
-
     FComputePass(const FComputePass&) = delete;
     FComputePass& operator=(const FComputePass&) = delete;
-
     bool Create(IRHIDevice& Device, const char* DebugName = nullptr);
     void Destroy();
     bool IsValid() const;
-
     bool Begin();
     bool BindProgram(FShaderProgram& Program);
-    bool BindStorageBuffer(
-        uint8_t Binding,
-        FStorageBuffer& Buffer,
-        ERHIAccess Access = ERHIAccess::ReadWrite);
-    bool BindStorageTexture(
-        uint8_t Binding,
-        FTexture& Texture,
-        ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageBuffer(uint8_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageTexture(uint8_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
     bool SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     bool BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1);
     void End();
-
+    bool RefreshProgramBindings(FShaderProgram& Program);
 private:
-    friend class FShaderProgram;
     IRHIDevice* Device = nullptr;
-    TUniquePtr<IRHIComputePass> Resource;
+    IRHICommandQueue* Queue = nullptr;
+    TUniquePtr<IRHICommandAllocator> Allocator;
+    TUniquePtr<IRHICommandList> CommandList;
+    TUniquePtr<IRHIFence> Fence;
+    TUniquePtr<IRHIComputePipeline> Pipeline;
+    TUniquePtr<IRHIBindingSet> BindingSet;
+    FShaderProgram* Program = nullptr;
+    uint64_t FenceValue = 0;
 };
-
-// Renderer-facing texture helpers are defined in Texture.h; FTexture is only
-// forward-declared here to keep this header focused on GPU resource bindings.
