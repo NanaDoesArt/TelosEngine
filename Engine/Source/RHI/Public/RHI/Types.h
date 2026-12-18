@@ -163,6 +163,34 @@ enum class ERHITextureUsage : uint8_t
     Storage
 };
 
+enum class ERHITextureUsageFlags : uint32_t
+{
+    None = 0,
+    ShaderResource = 1u << 0,
+    RenderTarget = 1u << 1,
+    DepthStencil = 1u << 2,
+    Storage = 1u << 3,
+    TransferSource = 1u << 4,
+    TransferDestination = 1u << 5
+};
+
+constexpr ERHITextureUsageFlags operator|(ERHITextureUsageFlags A, ERHITextureUsageFlags B)
+{
+    return static_cast<ERHITextureUsageFlags>(
+        static_cast<uint32_t>(A) | static_cast<uint32_t>(B));
+}
+
+constexpr ERHITextureUsageFlags operator&(ERHITextureUsageFlags A, ERHITextureUsageFlags B)
+{
+    return static_cast<ERHITextureUsageFlags>(
+        static_cast<uint32_t>(A) & static_cast<uint32_t>(B));
+}
+
+constexpr bool RHIHasFlag(ERHITextureUsageFlags Value, ERHITextureUsageFlags Flag)
+{
+    return (Value & Flag) != ERHITextureUsageFlags::None;
+}
+
 // Backend-neutral texture description. A backend owns the real allocation; the RHI
 // interface only exposes this description and validity.
 struct FRHITextureDesc
@@ -176,7 +204,10 @@ struct FRHITextureDesc
 
     ERHITextureDimension Dimension = ERHITextureDimension::Texture2D;
     ERHIFormat Format = ERHIFormat::RGBA8Unorm;
+    // Usage is retained for the transitional immediate-mode backend. New backends
+    // consume UsageFlags, which supports simultaneous sampled/render/storage/transfer use.
     ERHITextureUsage Usage = ERHITextureUsage::ShaderResource;
+    ERHITextureUsageFlags UsageFlags = ERHITextureUsageFlags::ShaderResource;
 
     // Only used for backend debug labels; not retained by the RHI interface.
     const char* DebugName = nullptr;
@@ -191,13 +222,45 @@ struct FRHITextureDesc
     bool IsRenderTarget() const
     {
         return Usage == ERHITextureUsage::RenderTarget
-            || Usage == ERHITextureUsage::DepthStencil;
+            || Usage == ERHITextureUsage::DepthStencil
+            || RHIHasFlag(UsageFlags, ERHITextureUsageFlags::RenderTarget)
+            || RHIHasFlag(UsageFlags, ERHITextureUsageFlags::DepthStencil);
     }
 };
 
 
 // GPU buffer descriptions. Vertex layout is explicit and backend-neutral; the
 // backend translates each element into its native vertex declaration.
+enum class ERHIBufferUsageFlags : uint32_t
+{
+    None = 0,
+    Vertex = 1u << 0,
+    Index = 1u << 1,
+    Constant = 1u << 2,
+    Storage = 1u << 3,
+    Indirect = 1u << 4,
+    TransferSource = 1u << 5,
+    TransferDestination = 1u << 6
+};
+
+constexpr ERHIBufferUsageFlags operator|(ERHIBufferUsageFlags A, ERHIBufferUsageFlags B)
+{
+    return static_cast<ERHIBufferUsageFlags>(
+        static_cast<uint32_t>(A) | static_cast<uint32_t>(B));
+}
+
+constexpr ERHIBufferUsageFlags operator&(ERHIBufferUsageFlags A, ERHIBufferUsageFlags B)
+{
+    return static_cast<ERHIBufferUsageFlags>(
+        static_cast<uint32_t>(A) & static_cast<uint32_t>(B));
+}
+
+constexpr bool RHIHasFlag(ERHIBufferUsageFlags Value, ERHIBufferUsageFlags Flag)
+{
+    return (Value & Flag) != ERHIBufferUsageFlags::None;
+}
+
+// Transitional allocation category used by the legacy vertex/index/storage interfaces.
 enum class ERHIBufferUsage : uint8_t
 {
     Static,
