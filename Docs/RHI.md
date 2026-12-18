@@ -13,6 +13,12 @@ The target is an engine-owned rendering architecture with isolated API implement
 
 This is a target contract, not a claim that the interfaces described below have already been implemented.
 
+## Module and backend boundaries
+
+Keep `Engine::RHI` as the common API module with no NRI or LLGL link dependency. Put the concrete implementations in separate modules (for example, `Engine::RHI_NRI` and `Engine::RHI_LLGL`). Each implementation module depends on `Engine::RHI`, owns its third-party dependency privately, and registers its own `IRHIBackend` modular feature during the standard module startup lifecycle. Engine boot depends on the backend modules privately so their providers are registered before device selection; RenderCore and Renderer never depend on either backend module.
+
+Backend selection must not use the first provider returned by the modular-feature registry. The RHI factory must match the requested graphics API and adapter/device requirements against each provider's declared support, then apply a deterministic preference policy when the request is `Default`. For the intended initial mapping, NRI owns the selected modern explicit APIs and LLGL owns the legacy OpenGL / OpenGL ES path. If a backend cannot create the requested API/device, the failure or permitted fallback is explicit.
+
 ## Responsibilities BGFX currently hides
 
 Replacing BGFX means replacing more than `createShader`, `submit`, and resource handles.
