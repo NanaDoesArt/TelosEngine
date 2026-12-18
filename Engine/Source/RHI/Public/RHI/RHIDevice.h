@@ -2,6 +2,7 @@
 
 #include "RHIAPI.h"
 #include "RHI/Types.h"
+#include "RHI/Primitives.h"
 #include "Templates/SmartPointer.h"
 
 // ==============================================================================
@@ -21,7 +22,7 @@ public:
     IRHITexture& operator=(const IRHITexture&) = delete;
 
     virtual const FRHITextureDesc& GetDesc() const = 0;
-    virtual bool IsValid() const = 0;
+    virtual bool IsValid() const override = 0;
     virtual bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height, const void* Data, uint32_t DataSize) = 0;
 
 protected:
@@ -214,6 +215,80 @@ public:
     virtual TUniquePtr<IRHIUniform> CreateUniform(const FRHIUniformDesc& Desc) = 0;
     virtual TUniquePtr<IRHIPass> CreatePass(const char* DebugName) = 0;
 
+    // Explicit RHI primitives. Transitional backends may leave these unavailable
+    // while the engine migrates from the legacy immediate-mode pass API.
+    virtual TUniquePtr<IRHIBuffer> CreateBuffer(const FRHIBufferCreateDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIBuffer>();
+    }
+    virtual TUniquePtr<IRHITextureView> CreateTextureView(const FRHITextureViewDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHITextureView>();
+    }
+    virtual TUniquePtr<IRHISampler> CreateSampler(const FRHISamplerDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHISampler>();
+    }
+    virtual TUniquePtr<IRHIShaderModule> CreateShaderModule(const FRHIShaderModuleDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIShaderModule>();
+    }
+    virtual TUniquePtr<IRHIResourceLayout> CreateResourceLayout(const FRHIResourceLayoutDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIResourceLayout>();
+    }
+    virtual TUniquePtr<IRHIBindingSet> CreateBindingSet(const FRHIBindingSetDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIBindingSet>();
+    }
+    virtual TUniquePtr<IRHIGraphicsPipeline> CreateGraphicsPipeline(const FRHIGraphicsPipelineDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIGraphicsPipeline>();
+    }
+    virtual TUniquePtr<IRHIComputePipeline> CreateComputePipeline(const FRHIComputePipelineDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIComputePipeline>();
+    }
+    virtual TUniquePtr<IRHIFramebuffer> CreateFramebuffer(const FRHIFramebufferDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHIFramebuffer>();
+    }
+    virtual TUniquePtr<IRHISwapChain> CreateSwapChain(const FRHISwapChainDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHISwapChain>();
+    }
+    virtual TUniquePtr<IRHICommandAllocator> CreateCommandAllocator(ERHICommandQueueType Type)
+    {
+        (void)Type;
+        return TUniquePtr<IRHICommandAllocator>();
+    }
+    virtual TUniquePtr<IRHICommandList> CreateCommandList(
+        ERHICommandQueueType Type, IRHICommandAllocator& Allocator)
+    {
+        (void)Type; (void)Allocator;
+        return TUniquePtr<IRHICommandList>();
+    }
+    virtual TUniquePtr<IRHIFence> CreateFence(uint64_t InitialValue = 0)
+    {
+        (void)InitialValue;
+        return TUniquePtr<IRHIFence>();
+    }
+    virtual IRHICommandQueue* GetCommandQueue(ERHICommandQueueType Type)
+    {
+        (void)Type;
+        return nullptr;
+    }
+
     virtual void BeginFrame() = 0;
     virtual void EndFrame() = 0;
     virtual void WaitIdle() = 0;
@@ -222,7 +297,8 @@ protected:
     IRHIDevice() = default;
 };
 
-// Creates a device from the first registered RHI backend. The RHI module registers
-// its BGFX backend during module startup; a future backend can replace it without
-// changing RenderCore, Surface, or Engine.
-RHI_API TUniquePtr<IRHIDevice> CreateRHIDevice();
+// Selects the highest-priority registered backend that explicitly supports the
+// requested API. Default uses backend priority; explicit requests never silently
+// fall back to a different graphics API.
+RHI_API TUniquePtr<IRHIDevice> CreateRHIDevice(
+    ERHIGraphicsAPI RequestedAPI = ERHIGraphicsAPI::Default);
