@@ -71,5 +71,4 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CENTRAL_BIN}")
 
 include("${CMAKE_SOURCE_DIR}/Templates/EngineMacros.cmake")
-include("${CMAKE_SOURCE_DIR}/Templates/ShaderCompilation.cmake")
 telos_orchestrate_workspace()
