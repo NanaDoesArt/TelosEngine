@@ -115,8 +115,8 @@ bool FShaderProgram::CreateBindings(
             else if (Parameter.ValueType == ERHIShaderParameterValueType::Scalar
                 || Parameter.ValueType == ERHIShaderParameterValueType::Vector)
             {
-                // BGFX represents scalar/vector values in a vec4 uniform slot.
-                // Upload packing is handled by the renderer-facing uniform API.
+                // The transitional uniform API stores scalar/vector values in a
+                // four-float slot. Upload packing is handled by the renderer API.
                 UniformDesc.Type = ERHIUniformType::Vec4;
             }
             else
@@ -307,10 +307,9 @@ bool FShaderProgram::SetUniformBinding(
         || Parameter->ValueType == ERHIShaderParameterValueType::Vector;
     if (bScalarOrVector)
     {
-        // BGFX exposes scalar and vector uniforms through vec4 slots. Reflected
-        // shader values are tightly packed, so expand each element to four floats
-        // before submitting it (otherwise scalar/vec2/vec3 uploads can read past
-        // the caller's data).
+        // The transitional uniform API uses four-float slots for scalar and vector
+        // parameters. Reflected values are tightly packed, so expand each element
+        // before submission rather than reading past the caller's data.
         if (Parameter->ScalarType != ERHIShaderScalarType::Float
             || Parameter->ComponentCount == 0
             || Parameter->ComponentCount > 4)
