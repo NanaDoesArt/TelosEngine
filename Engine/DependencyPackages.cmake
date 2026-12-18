@@ -144,90 +144,74 @@ telos_install_dependency_package(RmlUi
     COMPONENT RmlUiPackage
 )
 
-# BGFX's static archive privately links bx and bimg. Export the complete
-# in-package closure and mirror the upstream public include layout, including
-# bx's platform compatibility headers and the shader include scripts.
-if(NOT TARGET bgfx OR NOT TARGET bx OR NOT TARGET bimg OR
-   NOT bgfx_SOURCE_DIR OR NOT IS_DIRECTORY "${bgfx_SOURCE_DIR}")
-    message(FATAL_ERROR
-        "[Telos Package] BGFX package recipe requires the resolved bgfx/bx/bimg targets and source archive.")
+# LLGL is configured as a static library. Export its core API and every
+# platform renderer target enabled by the central dependency declaration.
+if(NOT TARGET LLGL OR NOT LLGL_SOURCE_DIR OR
+   NOT IS_DIRECTORY "${LLGL_SOURCE_DIR}/include")
+    message(FATAL_ERROR "[Telos Package] LLGL package recipe requires the resolved LLGL target and public headers.")
 endif()
 
-# The pinned bgfx.cmake release archive contains its bx, bimg, and bgfx
-# source directories side by side. Derive these paths from the resolver's
-# public source-directory contract rather than relying on variables scoped
-# privately inside the upstream subdirectory.
-set(_bgfx_source_dir "${bgfx_SOURCE_DIR}/bgfx")
-set(_bx_source_dir "${bgfx_SOURCE_DIR}/bx")
-set(_bimg_source_dir "${bgfx_SOURCE_DIR}/bimg")
-if(MINGW)
-    set(_bgfx_bx_compat_platform mingw)
-elseif(WIN32)
-    set(_bgfx_bx_compat_platform msvc)
-elseif(APPLE)
-    set(_bgfx_bx_compat_platform osx)
-elseif(UNIX)
-    set(_bgfx_bx_compat_platform linux)
-else()
-    message(FATAL_ERROR "[Telos Package] Unsupported BGFX BX compatibility platform.")
+set(_llgl_package_targets LLGL)
+foreach(_target IN ITEMS
+        LLGL_OpenGL LLGL_OpenGLES3 LLGL_Metal LLGL_WebGL
+        LLGL_Vulkan LLGL_Direct3D11 LLGL_Direct3D12 LLGL_DXCommon
+        LLGL_OpenGLCore LLGL_OpenGLCompat LLGL_Null android_native_app_glue)
+    if(TARGET "${_target}")
+        list(APPEND _llgl_package_targets "${_target}")
+    endif()
+endforeach()
+
+telos_install_dependency_package(LLGL
+    VERSION 301c10a631b9850ee9a95bed2de8825d06a7aad4
+    TARGETS ${_llgl_package_targets}
+    INCLUDE_DIRECTORIES "${LLGL_SOURCE_DIR}/include"
+    ALIASES LLGL::LLGL=LLGL
+    COMPONENT LLGLPackage
+)
+
+# NRI is also built statically. Its umbrella target links the configured API
+# implementations; export that complete closure so package consumers do not
+# need NRI's private FetchContent sources.
+if(NOT TARGET NRI OR NOT TARGET NRI_Shared OR NOT NRI_SOURCE_DIR OR
+   NOT IS_DIRECTORY "${NRI_SOURCE_DIR}/Include")
+    message(FATAL_ERROR "[Telos Package] NRI package recipe requires the resolved NRI and shared targets.")
 endif()
 
-if(NOT IS_DIRECTORY "${_bgfx_source_dir}/include/bgfx" OR
-   NOT IS_DIRECTORY "${_bx_source_dir}/include/bx" OR
-   NOT IS_DIRECTORY "${_bimg_source_dir}/include/bimg" OR
-   NOT IS_DIRECTORY "${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}" OR
-   NOT EXISTS "${_bgfx_source_dir}/src/bgfx_shader.sh" OR
-   NOT EXISTS "${_bgfx_source_dir}/src/bgfx_compute.sh")
-    message(FATAL_ERROR
-        "[Telos Package] BGFX package source archive is missing public headers, platform compatibility headers, "
-        "or shader include scripts.")
+set_property(TARGET NRI PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${NRI_SOURCE_DIR}/Include>;$<INSTALL_INTERFACE:include>")
+set_property(TARGET NRI_Shared PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+    "$<BUILD_INTERFACE:${NRI_SOURCE_DIR}/Include>;$<BUILD_INTERFACE:${NRI_SOURCE_DIR}/Source/Shared>;$<INSTALL_INTERFACE:include>")
+
+set(_nri_package_targets NRI NRI_Shared)
+foreach(_target IN ITEMS
+        NRI_NONE NRI_D3D11 NRI_D3D12 NRI_VK NRI_WGPU NRI_Metal NRI_Validation)
+    if(TARGET "${_target}")
+        list(APPEND _nri_package_targets "${_target}")
+    endif()
+endforeach()
+
+# These interface markers represent NRI's source-only SDK dependencies in
+# the package manifest. Their compiled code is already contained by NRI.
+foreach(_target IN ITEMS
+        Telos_NRI_vulkan_headers Telos_NRI_vma Telos_NRI_d3d12ma)
+    if(NOT TARGET "${_target}")
+        add_library("${_target}" INTERFACE)
+    endif()
+    list(APPEND _nri_package_targets "${_target}")
+endforeach()
+
+set(_nri_package_find_dependencies "")
+if(UNIX AND NOT APPLE AND NRI_ENABLE_XLIB_SUPPORT)
+    list(APPEND _nri_package_find_dependencies X11)
 endif()
 
-set(_bgfx_package_include_dir
-    "${CMAKE_CURRENT_BINARY_DIR}/dependency-package-staging/bgfx/include")
-file(REMOVE_RECURSE "${_bgfx_package_include_dir}")
-file(MAKE_DIRECTORY "${_bgfx_package_include_dir}")
-
-file(COPY "${_bgfx_source_dir}/include/bgfx"
-    DESTINATION "${_bgfx_package_include_dir}")
-file(COPY
-    "${_bgfx_source_dir}/src/bgfx_shader.sh"
-    "${_bgfx_source_dir}/src/bgfx_compute.sh"
-    DESTINATION "${_bgfx_package_include_dir}/bgfx")
-file(COPY "${_bx_source_dir}/include/bx"
-    DESTINATION "${_bgfx_package_include_dir}")
-file(COPY "${_bx_source_dir}/include/tinystl"
-    DESTINATION "${_bgfx_package_include_dir}/bx")
-file(COPY "${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}"
-    DESTINATION "${_bgfx_package_include_dir}/bx/compat")
-file(COPY "${_bimg_source_dir}/include/bimg"
-    DESTINATION "${_bgfx_package_include_dir}")
-
-set_property(TARGET bgfx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${_bgfx_source_dir}/include>;$<INSTALL_INTERFACE:include>")
-set_property(TARGET bx PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${_bx_source_dir}/include>;$<BUILD_INTERFACE:${_bx_source_dir}/3rdparty>;$<BUILD_INTERFACE:${_bx_source_dir}/include/compat/${_bgfx_bx_compat_platform}>;$<INSTALL_INTERFACE:include>;$<INSTALL_INTERFACE:include/bx/compat/${_bgfx_bx_compat_platform}>")
-
-# BGFX headers include BX platform headers, and the BGFX archive keeps
-# BX/BIMG as private link dependencies. Put BX's required MSVC language flags
-# on each exported target so consumers inherit them even across link-only edges.
-if(MSVC)
-    foreach(_bgfx_target IN ITEMS bgfx bx bimg)
-        target_compile_options(${_bgfx_target} PUBLIC
-            "$<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>"
-            "$<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>"
-        )
-    endforeach()
-endif()
-
-set_property(TARGET bimg PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${_bimg_source_dir}/include>;$<INSTALL_INTERFACE:include>")
-telos_install_dependency_package(bgfx
-    VERSION 1.168.9637-616
-    TARGETS bgfx bx bimg
-    INCLUDE_DIRECTORIES "${_bgfx_package_include_dir}"
-    ALIASES BGFX::BGFX=bgfx
-    COMPONENT BGFXPackage
+telos_install_dependency_package(NRI
+    VERSION 192
+    TARGETS ${_nri_package_targets}
+    INCLUDE_DIRECTORIES "${NRI_SOURCE_DIR}/Include"
+    ALIASES NRI::NRI=NRI
+    FIND_DEPENDENCIES ${_nri_package_find_dependencies}
+    COMPONENT NRIPackage
 )
 
 # RTM is header-only. Export the adapter target and preserve its SYSTEM
