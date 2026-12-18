@@ -1,0 +1,461 @@
+#pragma once
+
+#include "RHI/Types.h"
+#include "Templates/SmartPointer.h"
+
+#include <cstdint>
+
+class IRHIResource;
+class IRHIBuffer;
+class IRHITexture;
+class IRHITextureView;
+class IRHISampler;
+class IRHIShaderModule;
+class IRHIResourceLayout;
+class IRHIBindingSet;
+class IRHIGraphicsPipeline;
+class IRHIComputePipeline;
+class IRHIFramebuffer;
+class IRHICommandAllocator;
+class IRHICommandList;
+class IRHICommandQueue;
+class IRHIFence;
+
+// These are the engine-owned primitives for explicit command recording.
+// They intentionally describe intent; NRI and LLGL objects remain private to adapters.
+
+enum class ERHICommandQueueType : uint8_t
+{
+    Graphics,
+    Compute,
+    Copy
+};
+
+enum class ERHIPrimitiveTopology : uint8_t
+{
+    PointList,
+    LineList,
+    LineStrip,
+    TriangleList,
+    TriangleStrip
+};
+
+enum class ERHIIndexFormat : uint8_t
+{
+    UInt16,
+    UInt32
+};
+
+enum class ERHIResourceState : uint8_t
+{
+    Undefined,
+    Common,
+    VertexBuffer,
+    IndexBuffer,
+    ConstantBuffer,
+    ShaderResource,
+    UnorderedAccess,
+    RenderTarget,
+    DepthWrite,
+    DepthRead,
+    CopySource,
+    CopyDestination,
+    IndirectArgument,
+    Present
+};
+
+enum class ERHIResourceBindingType : uint8_t
+{
+    ConstantBuffer,
+    SampledTexture,
+    Sampler,
+    StorageBuffer,
+    StorageTexture
+};
+
+enum class ERHIAttachmentLoadOp : uint8_t
+{
+    Load,
+    Clear,
+    Discard
+};
+
+enum class ERHIAttachmentStoreOp : uint8_t
+{
+    Store,
+    Discard
+};
+
+enum class ERHIFilter : uint8_t
+{
+    Nearest,
+    Linear
+};
+
+enum class ERHIAddressMode : uint8_t
+{
+    Repeat,
+    MirroredRepeat,
+    ClampToEdge,
+    ClampToBorder
+};
+
+struct FRHIBufferCreateDesc
+{
+    uint64_t Size = 0;
+    bool bVertexBuffer = false;
+    bool bIndexBuffer = false;
+    bool bConstantBuffer = false;
+    bool bStorageBuffer = false;
+    bool bIndirectArguments = false;
+    bool bTransferSource = false;
+    bool bTransferDestination = false;
+    bool bHostVisible = false;
+    bool bHostCoherent = false;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Size > 0
+            && (bVertexBuffer || bIndexBuffer || bConstantBuffer || bStorageBuffer
+                || bIndirectArguments || bTransferSource || bTransferDestination);
+    }
+};
+
+struct FRHIBufferView
+{
+    IRHIBuffer* Buffer = nullptr;
+    uint64_t Offset = 0;
+    uint64_t Size = 0;
+    uint32_t Stride = 0;
+
+    bool IsValid() const
+    {
+        return Buffer != nullptr && Size > 0;
+    }
+};
+
+struct FRHITextureViewDesc
+{
+    IRHITexture* Texture = nullptr;
+    ERHIFormat Format = ERHIFormat::Unknown;
+    uint32_t BaseMipLevel = 0;
+    uint32_t MipLevelCount = 1;
+    uint32_t BaseArrayLayer = 0;
+    uint32_t ArrayLayerCount = 1;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Texture != nullptr && MipLevelCount > 0 && ArrayLayerCount > 0;
+    }
+};
+
+struct FRHISamplerDesc
+{
+    ERHIFilter MinFilter = ERHIFilter::Linear;
+    ERHIFilter MagFilter = ERHIFilter::Linear;
+    ERHIFilter MipFilter = ERHIFilter::Linear;
+    ERHIAddressMode AddressU = ERHIAddressMode::Repeat;
+    ERHIAddressMode AddressV = ERHIAddressMode::Repeat;
+    ERHIAddressMode AddressW = ERHIAddressMode::Repeat;
+    float MinLod = 0.0f;
+    float MaxLod = 1000.0f;
+    float MaxAnisotropy = 1.0f;
+    const char* DebugName = nullptr;
+};
+
+struct FRHIShaderModuleDesc
+{
+    ERHIShaderStage Stage = ERHIShaderStage::Vertex;
+    const void* Code = nullptr;
+    uint64_t CodeSize = 0;
+    const char* EntryPoint = "main";
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Code != nullptr && CodeSize > 0 && EntryPoint != nullptr && EntryPoint[0] != '\0';
+    }
+};
+
+struct FRHIResourceBindingDesc
+{
+    uint32_t Binding = 0;
+    ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
+    uint32_t StageMask = 0;
+    uint32_t ArrayCount = 1;
+};
+
+struct FRHIResourceLayoutDesc
+{
+    TArray<FRHIResourceBindingDesc> Bindings;
+    const char* DebugName = nullptr;
+};
+
+struct FRHIBindingResource
+{
+    uint32_t Binding = 0;
+    uint32_t ArrayElement = 0;
+    IRHIBuffer* Buffer = nullptr;
+    IRHITextureView* Texture = nullptr;
+    IRHISampler* Sampler = nullptr;
+};
+
+struct FRHIBindingSetDesc
+{
+    IRHIResourceLayout* Layout = nullptr;
+    TArray<FRHIBindingResource> Resources;
+    const char* DebugName = nullptr;
+};
+
+struct FRHIGraphicsPipelineDesc
+{
+    IRHIShaderModule* VertexShader = nullptr;
+    IRHIShaderModule* FragmentShader = nullptr;
+    IRHIResourceLayout* ResourceLayout = nullptr;
+    FRHIVertexLayout VertexLayout;
+    ERHIPrimitiveTopology Topology = ERHIPrimitiveTopology::TriangleList;
+    FRHIPipelineState State;
+    TArray<ERHIFormat> ColorFormats;
+    ERHIFormat DepthStencilFormat = ERHIFormat::Unknown;
+    uint8_t SampleCount = 1;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return VertexShader != nullptr && FragmentShader != nullptr && SampleCount > 0;
+    }
+};
+
+struct FRHIComputePipelineDesc
+{
+    IRHIShaderModule* ComputeShader = nullptr;
+    IRHIResourceLayout* ResourceLayout = nullptr;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const { return ComputeShader != nullptr; }
+};
+
+struct FRHIFramebufferDesc
+{
+    TArray<IRHITextureView*> ColorAttachments;
+    IRHITextureView* DepthStencilAttachment = nullptr;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    uint8_t SampleCount = 1;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Width > 0 && Height > 0 && SampleCount > 0
+            && (!ColorAttachments.IsEmpty() || DepthStencilAttachment != nullptr);
+    }
+};
+
+struct FRHISwapChainDesc
+{
+    FNativeWindowHandle Window;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    ERHIFormat ColorFormat = ERHIFormat::BGRA8Unorm;
+    ERHIFormat DepthStencilFormat = ERHIFormat::D24S8;
+    uint32_t BufferCount = 2;
+    bool bVSync = true;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Window.IsValid() && Width > 0 && Height > 0 && BufferCount >= 2;
+    }
+};
+
+struct FRHIColorAttachmentOps
+{
+    ERHIAttachmentLoadOp LoadOp = ERHIAttachmentLoadOp::Clear;
+    ERHIAttachmentStoreOp StoreOp = ERHIAttachmentStoreOp::Store;
+    FRHIColor ClearValue;
+};
+
+struct FRHIDepthStencilAttachmentOps
+{
+    ERHIAttachmentLoadOp DepthLoadOp = ERHIAttachmentLoadOp::Clear;
+    ERHIAttachmentStoreOp DepthStoreOp = ERHIAttachmentStoreOp::Store;
+    ERHIAttachmentLoadOp StencilLoadOp = ERHIAttachmentLoadOp::Discard;
+    ERHIAttachmentStoreOp StencilStoreOp = ERHIAttachmentStoreOp::Discard;
+    float ClearDepth = 1.0f;
+    uint8_t ClearStencil = 0;
+};
+
+struct FRHIRenderPassDesc
+{
+    IRHIFramebuffer* Framebuffer = nullptr;
+    FRHIRect RenderArea;
+    TArray<FRHIColorAttachmentOps> ColorAttachments;
+    FRHIDepthStencilAttachmentOps DepthStencil;
+    const char* DebugName = nullptr;
+
+    bool IsValid() const
+    {
+        return Framebuffer != nullptr && !RenderArea.IsEmpty();
+    }
+};
+
+struct FRHIResourceBarrierDesc
+{
+    IRHIResource* Resource = nullptr;
+    ERHIResourceState Before = ERHIResourceState::Undefined;
+    ERHIResourceState After = ERHIResourceState::Common;
+    uint32_t Subresource = 0xFFFFFFFFu;
+};
+
+struct FRHIViewport
+{
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Width = 0.0f;
+    float Height = 0.0f;
+    float MinDepth = 0.0f;
+    float MaxDepth = 1.0f;
+};
+
+struct FRHIQueueFencePoint
+{
+    IRHIFence* Fence = nullptr;
+    uint64_t Value = 0;
+};
+
+struct FRHIQueueSubmitDesc
+{
+    TArray<IRHICommandList*> CommandLists;
+    TArray<FRHIQueueFencePoint> Waits;
+    TArray<FRHIQueueFencePoint> Signals;
+};
+
+class RHI_API IRHIResource
+{
+public:
+    virtual ~IRHIResource() = default;
+    virtual bool IsValid() const = 0;
+    virtual const char* GetDebugName() const { return nullptr; }
+};
+
+class RHI_API IRHIBuffer : public IRHIResource
+{
+public:
+    virtual const FRHIBufferCreateDesc& GetDesc() const = 0;
+    virtual bool Update(uint64_t Offset, const void* Data, uint64_t Size) = 0;
+    virtual bool Readback(uint64_t Offset, void* Data, uint64_t Size) = 0;
+};
+
+class RHI_API IRHITextureView : public IRHIResource
+{
+public:
+    virtual const FRHITextureViewDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHISampler : public IRHIResource
+{
+public:
+    virtual const FRHISamplerDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHIShaderModule : public IRHIResource
+{
+public:
+    virtual const FRHIShaderModuleDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHIResourceLayout : public IRHIResource
+{
+public:
+    virtual const FRHIResourceLayoutDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHIBindingSet : public IRHIResource
+{
+public:
+    virtual const FRHIBindingSetDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHIGraphicsPipeline : public IRHIResource
+{
+public:
+    virtual const FRHIGraphicsPipelineDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHIComputePipeline : public IRHIResource
+{
+public:
+    virtual const FRHIComputePipelineDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHIFramebuffer : public IRHIResource
+{
+public:
+    virtual const FRHIFramebufferDesc& GetDesc() const = 0;
+};
+
+class RHI_API IRHISwapChain : public IRHIResource
+{
+public:
+    virtual const FRHISwapChainDesc& GetDesc() const = 0;
+    virtual bool IsPresentable() const = 0;
+    virtual bool Resize(uint32_t Width, uint32_t Height) = 0;
+    virtual bool AcquireNextImage(IRHITextureView*& OutImage, uint64_t TimeoutNanoseconds) = 0;
+    virtual bool Present() = 0;
+    virtual uint32_t GetCurrentImageIndex() const = 0;
+};
+
+class RHI_API IRHICommandAllocator
+{
+public:
+    virtual ~IRHICommandAllocator() = default;
+    virtual bool Reset() = 0;
+};
+
+class RHI_API IRHICommandList
+{
+public:
+    virtual ~IRHICommandList() = default;
+
+    virtual bool Begin() = 0;
+    virtual bool End() = 0;
+    virtual bool BeginRenderPass(const FRHIRenderPassDesc& Desc) = 0;
+    virtual bool EndRenderPass() = 0;
+    virtual bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) = 0;
+    virtual bool SetComputePipeline(IRHIComputePipeline& Pipeline) = 0;
+    virtual bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet) = 0;
+    virtual bool SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount) = 0;
+    virtual bool SetIndexBuffer(const FRHIBufferView& Buffer, ERHIIndexFormat Format) = 0;
+    virtual bool SetViewport(const FRHIViewport& Viewport) = 0;
+    virtual bool SetScissor(const FRHIRect& Scissor) = 0;
+    virtual bool Draw(uint32_t VertexCount, uint32_t InstanceCount = 1,
+        uint32_t FirstVertex = 0, uint32_t FirstInstance = 0) = 0;
+    virtual bool DrawIndexed(uint32_t IndexCount, uint32_t InstanceCount = 1,
+        uint32_t FirstIndex = 0, int32_t VertexOffset = 0, uint32_t FirstInstance = 0) = 0;
+    virtual bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1,
+        uint32_t GroupCountZ = 1) = 0;
+    virtual bool ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, uint32_t BarrierCount) = 0;
+    virtual bool CopyBuffer(IRHIBuffer& Destination, uint64_t DestinationOffset,
+        IRHIBuffer& Source, uint64_t SourceOffset, uint64_t Size) = 0;
+    virtual void PushDebugGroup(const char* Name) = 0;
+    virtual void PopDebugGroup() = 0;
+};
+
+class RHI_API IRHICommandQueue
+{
+public:
+    virtual ~IRHICommandQueue() = default;
+    virtual ERHICommandQueueType GetType() const = 0;
+    virtual bool Submit(const FRHIQueueSubmitDesc& Desc) = 0;
+    virtual bool WaitIdle() = 0;
+};
+
+class RHI_API IRHIFence
+{
+public:
+    virtual ~IRHIFence() = default;
+    virtual bool Wait(uint64_t Value, uint64_t TimeoutNanoseconds) = 0;
+    virtual uint64_t GetCompletedValue() const = 0;
+};
