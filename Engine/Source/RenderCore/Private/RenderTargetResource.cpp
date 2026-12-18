@@ -359,7 +359,7 @@ bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetReso
             return false;
         }
 
-        for (uint32_t Index = 0; Index < SwapDesc.BufferCount; ++Index)
+        for (uint32_t Index = 0; Index < SwapChain->GetDesc().BufferCount; ++Index)
             SwapChainImageStates.Add(ERHIResourceState::Undefined);
 
         if (DepthFormat != ERHIFormat::Unknown)
@@ -432,7 +432,9 @@ bool FRenderTargetResource::BeginFrame()
 {
     if (!bWindowTarget)
         return IsValid();
-    if (bFrameActive || !SwapChain.IsValid() || !GraphicsQueue
+    if (bFrameActive && !EndFrame())
+        return false;
+    if (!SwapChain.IsValid() || !GraphicsQueue
         || !FrameCommandAllocator.IsValid() || !FrameCommandList.IsValid() || !FrameFence.IsValid())
         return false;
 
@@ -445,8 +447,8 @@ bool FRenderTargetResource::BeginFrame()
         return false;
 
     const uint32_t ImageIndex = SwapChain->GetCurrentImageIndex();
-    if (ImageIndex >= static_cast<uint32_t>(SwapChainImageStates.Num()))
-        return false;
+    while (ImageIndex >= static_cast<uint32_t>(SwapChainImageStates.Num()))
+        SwapChainImageStates.Add(ERHIResourceState::Undefined);
 
     AcquiredColorImage = Image;
     AcquiredImageIndex = ImageIndex;
