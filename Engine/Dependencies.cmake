@@ -179,6 +179,17 @@ function(telos_setup_nri_dependency NAME SOURCE_DIR BINARY_DIR)
     if(NOT TARGET NRI::NRI)
         add_library(NRI::NRI ALIAS NRI)
     endif()
+
+    # NRI publishes an unevaluated generator-expression compile definition.
+    # The module reflection command consumes target definitions as individual
+    # arguments, so preserve the configured feature as a plain interface value.
+    # NRI itself retains its private build definitions unchanged.
+    set(_nri_interface_definitions "")
+    if(NRI_ENABLE_AGILITY_SDK_SUPPORT)
+        list(APPEND _nri_interface_definitions NRI_ENABLE_AGILITY_SDK_SUPPORT=1)
+    endif()
+    set_property(TARGET NRI PROPERTY
+        INTERFACE_COMPILE_DEFINITIONS "${_nri_interface_definitions}")
 endfunction()
 
 # NRI declares these FetchContent dependencies internally. Populate them here
