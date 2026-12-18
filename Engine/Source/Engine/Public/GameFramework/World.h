@@ -5,9 +5,10 @@
 #include "GameFramework/WorldObject.h"
 #include "Subsystems/Subsystem.h"
 #include "Templates/SmartPointer.h"
-#include "World.generated.h"
 
 #include <cstdint>
+
+#include "World.generated.h"
 
 class WCamera;
 class WCameraComponent;
