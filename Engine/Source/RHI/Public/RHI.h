@@ -7,5 +7,4 @@
 
 #include "RHI/Types.h"
 #include "RHI/Primitives.h"
-#include "RHI/RHIBackend.h"
 #include "RHI/RHIDevice.h"
