@@ -241,12 +241,12 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 void FRenderPass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Texture)
 {
     if (CurrentProgram && Sampler.IsValid())
-        CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name, Texture);
+        CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
 }
 void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
     if (CurrentProgram && Uniform.IsValid())
-        CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name, Data, Count);
+        CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
 }
 void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
