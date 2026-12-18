@@ -6,20 +6,20 @@
 
 #include "DefaultEngine.generated.h"
 
-class FScene;
+class WObject;
+class WPrimitiveComponent;
 class FRenderDevice;
 class FSceneViewportManager;
 
 class FDefaultSceneContent
 {
 public:
-    bool Initialize(FScene& Scene, FRenderDevice& Device);
-    void Shutdown(FScene& Scene);
+    bool Initialize(WObject& Owner, FRenderDevice& Device);
+    void Shutdown();
 
 private:
-    FVertexBuffer VertexBuffer;
+    WPrimitiveComponent* PrimitiveComponent = nullptr;
     FShaderUniform ViewProjectionUniform;
-    uint64_t PrimitiveId = 0;
 };
 
 RCLASS(Config=Engine)
