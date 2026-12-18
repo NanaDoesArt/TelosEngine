@@ -158,28 +158,120 @@ telos_resolve_dependency(RmlUi
     TARGETS RmlUi::Core
 )
 
-# 10. Rendering (bkaradzic/bgfx.cmake, including bgfx, bx, bimg and shaderc).
-# Keep the pinned release archive and hash: the release tarball contains the submodule sources
-# and avoids bgfx.cmake's git-history version detection and a heavyweight recursive clone.
-if(UNIX AND NOT APPLE)
-    find_library(TELOS_WAYLAND_EGL_LIBRARY wayland-egl)
-    if(NOT TELOS_WAYLAND_EGL_LIBRARY)
-        set(BGFX_WITH_WAYLAND OFF CACHE BOOL "" FORCE)
+# 10. Rendering dependencies.
+#
+# LLGL provides the cross-platform GL-family and Metal implementations. NRI
+# provides the explicit Vulkan and Direct3D implementations. Both are private
+# dependencies of Engine::RHI; neither becomes an Engine module.
+function(telos_setup_llgl_dependency NAME SOURCE_DIR BINARY_DIR)
+    if(NOT TARGET LLGL)
+        message(FATAL_ERROR "[Telos] LLGL source setup did not provide its LLGL target.")
     endif()
+    if(NOT TARGET LLGL::LLGL)
+        add_library(LLGL::LLGL ALIAS LLGL)
+    endif()
+endfunction()
+
+function(telos_setup_nri_dependency NAME SOURCE_DIR BINARY_DIR)
+    if(NOT TARGET NRI)
+        message(FATAL_ERROR "[Telos] NRI source setup did not provide its NRI target.")
+    endif()
+    if(NOT TARGET NRI::NRI)
+        add_library(NRI::NRI ALIAS NRI)
+    endif()
+endfunction()
+
+# NRI declares these FetchContent dependencies internally. Populate them here
+# first so source builds, package production, and package consumption all use
+# Telos's dependency graph. NRI bundles the compiled result into its package.
+function(telos_setup_nri_bundled_dependency NAME SOURCE_DIR BINARY_DIR)
+    string(MAKE_C_IDENTIFIER "Telos_NRI_${NAME}" _marker_target)
+    if(NOT TARGET "${_marker_target}")
+        add_library("${_marker_target}" INTERFACE)
+    endif()
+endfunction()
+
+# NRI v192's pinned source requires CMake 3.30 or newer.
+# Resolve its platform dependencies before NRI so its own FetchContent calls
+# reuse these exact source directories rather than performing nested downloads.
+if(NOT IOS)
+    telos_resolve_dependency(vulkan_headers
+        VERSION 1.4.371
+        SOURCE_GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+        SOURCE_GIT_TAG v1.4.371
+        SOURCE_GIT_SHALLOW ON
+        SOURCE_SUBDIR telos-dependency-only
+        SOURCE_SETUP telos_setup_nri_bundled_dependency
+        PACKAGE_BUNDLED_BY NRI
+        TARGETS Telos_NRI_vulkan_headers
+    )
+
+    telos_resolve_dependency(vma
+        VERSION 0f1a757da579831283413295cc7f3b47eb521c77
+        SOURCE_GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+        SOURCE_GIT_TAG 0f1a757da579831283413295cc7f3b47eb521c77
+        SOURCE_GIT_SHALLOW OFF
+        SOURCE_SUBDIR telos-dependency-only
+        SOURCE_SETUP telos_setup_nri_bundled_dependency
+        PACKAGE_BUNDLED_BY NRI
+        TARGETS Telos_NRI_vma
+    )
 endif()
 
-telos_resolve_dependency(bgfx
-    VERSION 1.168.9637-616
-    SOURCE_URL https://github.com/bkaradzic/bgfx.cmake/releases/download/v1.168.9637-616/bgfx.cmake.v1.168.9637-616.tar.gz
-    SOURCE_URL_SHA256 5e1b548ec5616e5898ad97614da33bb233ed6d9674d13834f4098e434301899a
+if(WIN32)
+    telos_resolve_dependency(d3d12ma
+        VERSION effc7adce42a12b4fec956826baaff19d7e26b19
+        SOURCE_GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator.git
+        SOURCE_GIT_TAG effc7adce42a12b4fec956826baaff19d7e26b19
+        SOURCE_GIT_SHALLOW OFF
+        SOURCE_SUBDIR telos-dependency-only
+        SOURCE_SETUP telos_setup_nri_bundled_dependency
+        PACKAGE_BUNDLED_BY NRI
+        TARGETS Telos_NRI_d3d12ma
+    )
+endif()
+
+telos_resolve_dependency(LLGL
+    VERSION 301c10a631b9850ee9a95bed2de8825d06a7aad4
+    SOURCE_GIT_REPOSITORY https://github.com/LukasBanana/LLGL.git
+    SOURCE_GIT_TAG 301c10a631b9850ee9a95bed2de8825d06a7aad4
+    SOURCE_GIT_SHALLOW OFF
     SOURCE_OPTIONS
-        BGFX_BUILD_EXAMPLES=OFF
-        BGFX_BUILD_TESTS=OFF
-        BGFX_BUILD_TOOLS=ON
-        BGFX_INSTALL=OFF
-        BGFX_CUSTOM_TARGETS=OFF
-        BGFX_LIBRARY_TYPE=STATIC
-    TARGETS bgfx
+        LLGL_BUILD_STATIC_LIB=ON
+        LLGL_BUILD_TESTS=OFF
+        LLGL_BUILD_EXAMPLES=OFF
+        LLGL_BUILD_RENDERER_NULL=OFF
+        LLGL_BUILD_RENDERER_VULKAN=OFF
+        LLGL_BUILD_RENDERER_DIRECT3D11=OFF
+        LLGL_BUILD_RENDERER_DIRECT3D12=OFF
+    SOURCE_SETUP telos_setup_llgl_dependency
+    TARGETS LLGL::LLGL
+)
+
+telos_resolve_dependency(NRI
+    VERSION 192
+    SOURCE_GIT_REPOSITORY https://github.com/NVIDIA-RTX/NRI.git
+    SOURCE_GIT_TAG v192
+    SOURCE_GIT_SHALLOW ON
+    SOURCE_OPTIONS
+        NRI_STATIC_LIBRARY=ON
+        NRI_ENABLE_DEBUG_NAMES_AND_ANNOTATIONS=ON
+        NRI_ENABLE_NONE_SUPPORT=ON
+        NRI_ENABLE_VALIDATION_SUPPORT=ON
+        NRI_ENABLE_IMGUI_EXTENSION=OFF
+        NRI_ENABLE_NVTX_SUPPORT=OFF
+        NRI_ENABLE_WGPU_SUPPORT=OFF
+        NRI_ENABLE_METAL_SUPPORT=OFF
+        NRI_ENABLE_METAL_SHADER_CONVERTER=OFF
+        NRI_ENABLE_AMDAGS=OFF
+        NRI_ENABLE_NVAPI=OFF
+        NRI_ENABLE_AGILITY_SDK_SUPPORT=OFF
+        NRI_ENABLE_NGX_SDK=OFF
+        NRI_ENABLE_FFX_SDK=OFF
+        NRI_ENABLE_XESS_SDK=OFF
+        NRI_ENABLE_NIS_SDK=OFF
+    SOURCE_SETUP telos_setup_nri_dependency
+    TARGETS NRI::NRI
 )
 
 
@@ -199,8 +291,9 @@ foreach(_telos_third_party_target
         RTM BS_thread_pool
         freetype
         rmlui_core rmlui_debugger
-        bgfx bx bimg bimg_decode bimg_encode tint l-smash example-common geometryv texturev
-        shaderc texturec geometryc bin2c glslang spirv-cross spirv-opt)
+        LLGL LLGL_OpenGL LLGL_OpenGLES3 LLGL_Metal LLGL_WebGL
+        NRI NRI_Shared NRI_NONE NRI_D3D11 NRI_D3D12 NRI_VK NRI_Validation
+        Telos_NRI_vulkan_headers Telos_NRI_vma Telos_NRI_d3d12ma)
     if(TARGET ${_telos_third_party_target})
         set_target_properties(${_telos_third_party_target} PROPERTIES FOLDER "ThirdParty")
     endif()
