@@ -41,7 +41,7 @@ public:
 
 IMPLEMENT_MODULE(FRHIModule)
 
-TUniquePtr<IRHIDevice> CreateRHIDevice(ERHIGraphicsAPI RequestedAPI)
+TUniquePtr<IRHIDevice> CreateRHIDevice(const FRHIDeviceDesc& Desc)
 {
     const TArray<IRHIBackend*> RegisteredBackends =
         FModuleManager::Get().GetModularFeatures<IRHIBackend>();
@@ -49,7 +49,7 @@ TUniquePtr<IRHIDevice> CreateRHIDevice(ERHIGraphicsAPI RequestedAPI)
     TArray<IRHIBackend*> Candidates;
     for (IRHIBackend* Backend : RegisteredBackends)
     {
-        if (Backend && Backend->SupportsAPI(RequestedAPI))
+        if (Backend && Backend->SupportsAPI(Desc.GraphicsAPI))
         {
             Candidates.Add(Backend);
         }
@@ -76,22 +76,32 @@ TUniquePtr<IRHIDevice> CreateRHIDevice(ERHIGraphicsAPI RequestedAPI)
         TELOS_LOG(LogCore, Info,
             "[RHI] Trying backend '{}' for graphics API {} (priority {}).",
             Backend->GetName(),
-            static_cast<uint32_t>(RequestedAPI),
+            static_cast<uint32_t>(Desc.GraphicsAPI),
             Backend->GetPriority());
 
         TUniquePtr<IRHIDevice> Device = Backend->CreateDevice();
-        if (Device.IsValid())
+        if (!Device.IsValid())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI] Backend '{}' did not create a device; trying the next provider.",
+                Backend->GetName());
+            continue;
+        }
+
+        if (Device->Initialize(Desc))
         {
             return Device;
         }
 
         TELOS_LOG(LogCore, Warning,
-            "[RHI] Backend '{}' could not create a device; trying the next provider for the same API.",
+            "[RHI] Backend '{}' failed device initialization; shutting it down and trying the next provider.",
             Backend->GetName());
+        Device->Shutdown();
+        Device.Reset();
     }
 
     TELOS_LOG(LogCore, Error,
-        "[RHI] No registered backend could create a device for graphics API {}.",
-        static_cast<uint32_t>(RequestedAPI));
+        "[RHI] No registered backend could initialize a device for graphics API {}.",
+        static_cast<uint32_t>(Desc.GraphicsAPI));
     return TUniquePtr<IRHIDevice>();
 }
