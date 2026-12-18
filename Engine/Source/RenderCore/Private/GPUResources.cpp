@@ -273,14 +273,20 @@ bool FShaderProgram::CreateBindings(
 
         if (ExistingBinding)
         {
-            if (ExistingBinding->Type != Type || ExistingBinding->ArrayCount != ArrayCount)
+            if (ExistingBinding->Type != Type
+                || ExistingBinding->ArrayCount != ArrayCount
+                || ExistingBinding->BindingSlot != Parameter.BindingSlot)
+            {
                 return false;
+            }
             ExistingBinding->StageMask |= Parameter.StageMask;
         }
         else
         {
             FRHIResourceBindingDesc Binding;
+            Binding.Name = Parameter.Name;
             Binding.Binding = Parameter.BindingIndex;
+            Binding.BindingSlot = Parameter.BindingSlot;
             Binding.Type = Type;
             Binding.StageMask = Parameter.StageMask;
             Binding.ArrayCount = ArrayCount;

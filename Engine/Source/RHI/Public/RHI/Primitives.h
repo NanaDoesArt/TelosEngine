@@ -317,7 +317,9 @@ struct FRHIShaderModuleDesc
 
 struct FRHIResourceBindingDesc
 {
+    FString Name;
     uint32_t Binding = 0;
+    uint32_t BindingSlot = 0;
     ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
     uint32_t StageMask = 0;
     uint32_t ArrayCount = 1;
