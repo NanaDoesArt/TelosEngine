@@ -9,6 +9,7 @@
 
 class WCamera;
 class WCameraComponent;
+class WPrimitiveComponent;
 class WGameRule;
 class FApplicationEvent;
 class FScene;
@@ -48,8 +49,12 @@ private:
     friend class REngine;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
     FScene& GetScene() const;
+    void SyncScenePrimitives();
+    void ClearScenePrimitives();
 
     TUniquePtr<FScene> Scene;
+    TArray<WPrimitiveComponent*> RegisteredPrimitiveComponents;
+    TArray<uint64_t> RegisteredPrimitiveIds;
     FSubsystemCollection<RWorldSubsystem> Subsystems;
     WGameRule* GameRule = nullptr;
     RGameInstance* GameInstance = nullptr;

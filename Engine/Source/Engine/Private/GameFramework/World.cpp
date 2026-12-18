@@ -1,6 +1,7 @@
 #include "GameFramework/World.h"
 
 #include <GameFramework/Components/CameraComponent.h>
+#include <GameFramework/Components/PrimitiveComponent.h>
 
 #include "GameFramework/GameRule.h"
 #include "GameFramework/GameInstance.h"
@@ -20,6 +21,7 @@ RWorld::~RWorld()
 {
     ClearGameRule();
     DeinitializeSubsystems();
+    ClearScenePrimitives();
 }
 
 void RWorld::InitializeSubsystems()
@@ -138,6 +140,9 @@ void RWorld::Tick(float DeltaSeconds)
         if (WObject* WorldObject = Cast<WObject>(Object))
             WorldObject->Tick(DeltaSeconds);
     }
+
+    // Sync after gameplay ticks, before Engine schedules the scene renderer.
+    SyncScenePrimitives();
 }
 
 void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
@@ -186,6 +191,111 @@ WCameraComponent* RWorld::GetActiveCameraComponent() const
         }
     }
     return nullptr;
+}
+
+void RWorld::SyncScenePrimitives()
+{
+    if (!Scene.IsValid())
+        return;
+
+    TArray<WPrimitiveComponent*> CurrentComponents;
+    TArray<WObject*> PendingObjects;
+    for (RObject* Child : GetChildren())
+        if (WObject* Object = Cast<WObject>(Child))
+            PendingObjects.Add(Object);
+
+    while (!PendingObjects.IsEmpty())
+    {
+        WObject* Object = PendingObjects[PendingObjects.Num() - 1];
+        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
+        if (!Object)
+            continue;
+
+        if (WPrimitiveComponent* PrimitiveComponent = Cast<WPrimitiveComponent>(Object))
+            CurrentComponents.Add(PrimitiveComponent);
+
+        for (RObject* Child : Object->GetChildren())
+            if (WObject* ChildObject = Cast<WObject>(Child))
+                PendingObjects.Add(ChildObject);
+    }
+
+    for (WPrimitiveComponent* Component : CurrentComponents)
+    {
+        if (!Component)
+            continue;
+
+        const FPrimitiveComponentRenderData& Data = Component->GetRenderData();
+        FScenePrimitive Primitive;
+        Primitive.VertexBuffer = Data.VertexBuffer;
+        Primitive.IndexBuffer = Data.IndexBuffer;
+        Primitive.Program = Data.Program;
+        Primitive.ShaderSource = Data.ShaderSource;
+        Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
+        Primitive.WorldTransformUniform = Data.WorldTransformUniform;
+        Primitive.BaseColorSampler = Data.BaseColorSampler;
+        Primitive.BaseColorTexture = Data.BaseColorTexture;
+        Primitive.PipelineState = Data.PipelineState;
+        for (uint32_t Index = 0; Index < 16; ++Index)
+            Primitive.WorldTransform[Index] = Data.WorldTransform[Index];
+        Primitive.VertexCount = Data.VertexCount;
+        Primitive.IndexCount = Data.IndexCount;
+        Primitive.FirstVertex = Data.FirstVertex;
+        Primitive.FirstIndex = Data.FirstIndex;
+        for (uint32_t Index = 0; Index < 3; ++Index)
+            Primitive.BoundsCenter[Index] = Data.BoundsCenter[Index];
+        Primitive.BoundsRadius = Data.BoundsRadius;
+        Primitive.VisibilityMask = Data.VisibilityMask;
+        Primitive.bHasBounds = Data.bHasBounds;
+        Primitive.bVisible = Data.bVisible;
+
+        int32_t RegisteredIndex = -1;
+        for (int32_t Index = 0; Index < RegisteredPrimitiveComponents.Num(); ++Index)
+        {
+            if (RegisteredPrimitiveComponents[Index] == Component)
+            {
+                RegisteredIndex = Index;
+                break;
+            }
+        }
+
+        if (RegisteredIndex >= 0)
+        {
+            Scene->UpdatePrimitive(
+                RegisteredPrimitiveIds[RegisteredIndex],
+                Primitive);
+        }
+        else
+        {
+            const uint64_t PrimitiveId = Scene->AddPrimitive(Primitive);
+            if (PrimitiveId != 0)
+            {
+                RegisteredPrimitiveComponents.Add(Component);
+                RegisteredPrimitiveIds.Add(PrimitiveId);
+            }
+        }
+    }
+
+    // Remove registrations for components destroyed or detached since the previous
+    // world tick. Do not dereference stale component pointers while doing so.
+    for (int32_t Index = RegisteredPrimitiveComponents.Num() - 1; Index >= 0; --Index)
+    {
+        if (CurrentComponents.Contains(RegisteredPrimitiveComponents[Index]))
+            continue;
+
+        Scene->RemovePrimitive(RegisteredPrimitiveIds[Index]);
+        RegisteredPrimitiveComponents.RemoveAt(Index);
+        RegisteredPrimitiveIds.RemoveAt(Index);
+    }
+}
+
+void RWorld::ClearScenePrimitives()
+{
+    if (Scene.IsValid())
+        for (uint64_t PrimitiveId : RegisteredPrimitiveIds)
+            Scene->RemovePrimitive(PrimitiveId);
+
+    RegisteredPrimitiveComponents.Empty();
+    RegisteredPrimitiveIds.Empty();
 }
 
 FScene& RWorld::GetScene() const
