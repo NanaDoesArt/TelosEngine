@@ -216,6 +216,8 @@ struct FRHIResourceBindingDesc
     uint32_t ArrayCount = 1;
 };
 
+// Layout binding numbers and stage visibility are derived from Slang reflection.
+// A layout is immutable after creation.
 struct FRHIResourceLayoutDesc
 {
     TArray<FRHIResourceBindingDesc> Bindings;
@@ -233,6 +235,9 @@ struct FRHIBindingResource
     IRHISampler* Sampler = nullptr;
 };
 
+// Resource pointers in a binding set are borrowed. Bound buffers, texture views,
+// and samplers must remain alive until the binding set and all submitted work using
+// it have completed.
 struct FRHIBindingSetDesc
 {
     IRHIResourceLayout* Layout = nullptr;
@@ -288,6 +293,7 @@ struct FRHIComputePipelineDesc
     bool IsValid() const { return ComputeShader != nullptr; }
 };
 
+// Framebuffers borrow attachment views; they do not own their textures or views.
 struct FRHIFramebufferDesc
 {
     TArray<IRHITextureView*> ColorAttachments;
@@ -466,6 +472,8 @@ public:
     virtual const FRHISurfaceDesc& GetDesc() const = 0;
 };
 
+// Acquired image views are borrowed from the swap chain and remain valid only
+// until the image is presented and reacquired, or the swap chain is resized/destroyed.
 class RHI_API IRHISwapChain : public IRHIResource
 {
 public:
@@ -478,6 +486,8 @@ public:
     virtual uint32_t GetCurrentImageIndex() const = 0;
 };
 
+// Reset an allocator only after every command list recorded from it has finished
+// execution on the GPU.
 class RHI_API IRHICommandAllocator
 {
 public:
@@ -485,6 +495,8 @@ public:
     virtual bool Reset() = 0;
 };
 
+// Command lists are recorded between Begin/End and submitted through a queue.
+// All referenced resources must outlive the last submission that uses the list.
 class RHI_API IRHICommandList
 {
 public:
@@ -524,6 +536,8 @@ public:
     virtual void PopDebugGroup() = 0;
 };
 
+// Submit preserves the order of command lists within one submission. Cross-queue
+// dependencies are expressed through Waits and Signals fence points.
 class RHI_API IRHICommandQueue
 {
 public:
