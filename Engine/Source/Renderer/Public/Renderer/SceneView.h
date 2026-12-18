@@ -3,10 +3,9 @@
 #include "RendererAPI.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
-#include <rtm/matrix4x4f.h>
+#include "Math/Matrix4x4.h"
 #include <cstdint>
 #include <cmath>
-#include <cstring>
 
 // Immutable-at-submission description of one view into a scene.
 // Matrices use the engine's canonical convention: left-handed, +X forward,
@@ -17,24 +16,9 @@ struct Renderer_API FSceneView
     uint32_t VisibilityMask = 0xffffffffu;
     FLinearColor BackgroundColor{ 0.07f, 0.09f, 0.12f, 1.0f };
 
-    rtm::matrix4x4f ViewMatrix{
-        rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f)
-    };
-    rtm::matrix4x4f ProjectionMatrix{
-        rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f)
-    };
-    rtm::matrix4x4f ViewProjectionMatrix{
-        rtm::vector_set(1.0f, 0.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 1.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, 1.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, 0.0f, 1.0f)
-    };
+    FMatrix4x4f ViewMatrix;
+    FMatrix4x4f ProjectionMatrix;
+    FMatrix4x4f ViewProjectionMatrix;
 
     bool IsValid() const
     {
@@ -49,9 +33,7 @@ struct Renderer_API FSceneView
         if (!Center || Radius < 0.0f)
             return false;
 
-        float M[16];
-        static_assert(sizeof(ViewProjectionMatrix) == sizeof(M));
-        std::memcpy(M, &ViewProjectionMatrix, sizeof(M));
+        const float* M = ViewProjectionMatrix.GetData();
         const float Planes[6][4] = {
             { M[0] + M[3], M[4] + M[7], M[8] + M[11], M[12] + M[15] },
             { M[3] - M[0], M[7] - M[4], M[11] - M[8], M[15] - M[12] },

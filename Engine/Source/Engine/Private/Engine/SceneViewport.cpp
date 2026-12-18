@@ -149,12 +149,15 @@ void FSceneViewport::RenderScene(float DeltaSeconds, IShaderProgramFactory* Shad
     FSceneView View;
     View.ViewRect = Rect;
     View.BackgroundColor = Definition.ClearColor;
-    View.ViewMatrix = rtm::matrix4x4f{
-        rtm::vector_set(Right.X, Up.X, Forward.X, 0.0f),
-        rtm::vector_set(Right.Y, Up.Y, Forward.Y, 0.0f),
-        rtm::vector_set(Right.Z, Up.Z, Forward.Z, 0.0f),
-        rtm::vector_set(-FVector3f::DotProduct(Origin, Right), -FVector3f::DotProduct(Origin, Up), -FVector3f::DotProduct(Origin, Forward), 1.0f)
-    };
+    View.ViewMatrix = FMatrix4x4f{{
+        Right.X, Up.X, Forward.X, 0.0f,
+        Right.Y, Up.Y, Forward.Y, 0.0f,
+        Right.Z, Up.Z, Forward.Z, 0.0f,
+        -FVector3f::DotProduct(Origin, Right),
+        -FVector3f::DotProduct(Origin, Up),
+        -FVector3f::DotProduct(Origin, Forward),
+        1.0f
+    }};
 
     const float AspectRatio = Width / Height;
     const float TanHalfFov = std::tan(FieldOfView * DegreesToRadians * 0.5f);
@@ -163,13 +166,13 @@ void FSceneViewport::RenderScene(float DeltaSeconds, IShaderProgramFactory* Shad
     const float DepthScale = FarClip / (FarClip - NearClip);
     const float DepthOffset = -(NearClip * FarClip) / (FarClip - NearClip);
 
-    View.ProjectionMatrix = rtm::matrix4x4f{
-        rtm::vector_set(XScale, 0.0f, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, YScale, 0.0f, 0.0f),
-        rtm::vector_set(0.0f, 0.0f, DepthScale, 1.0f),
-        rtm::vector_set(0.0f, 0.0f, DepthOffset, 0.0f)
-    };
-    View.ViewProjectionMatrix = rtm::matrix_mul(View.ViewMatrix, View.ProjectionMatrix);
+    View.ProjectionMatrix = FMatrix4x4f{{
+        XScale, 0.0f, 0.0f, 0.0f,
+        0.0f, YScale, 0.0f, 0.0f,
+        0.0f, 0.0f, DepthScale, 1.0f,
+        0.0f, 0.0f, DepthOffset, 0.0f
+    }};
+    View.ViewProjectionMatrix = View.ViewMatrix * View.ProjectionMatrix;
 
     FSceneViewFamily ViewFamily(World->GetScene(), *Resource, DeltaSeconds);
     ViewFamily.AddView(View);
