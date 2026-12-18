@@ -135,7 +135,6 @@ private:
     friend class FComputePass;
     struct FUniformBuffer
     {
-        uint32_t SetIndex = 0;
         uint32_t Binding = 0;
         uint32_t Size = 0;
         TUniquePtr<IRHIBuffer> Resource;
@@ -144,8 +143,8 @@ private:
     {
         FString Name;
         ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
-        uint32_t SetIndex = 0;
         uint32_t Binding = 0;
+        uint32_t BindingSlot = 0;
         FTexture* Texture = nullptr;
         FStorageBuffer* StorageBuffer = nullptr;
     };
@@ -153,7 +152,6 @@ private:
     {
         FString Name;
         FShaderUniform Uniform;
-        uint32_t SetIndex = 0;
         uint32_t Binding = 0;
         uint32_t Offset = 0;
         uint32_t Size = 0;
