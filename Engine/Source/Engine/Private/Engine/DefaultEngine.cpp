@@ -93,11 +93,10 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, IRHIDevice& Device)
         return false;
     }
 
-    FRHIUniformDesc ViewProjectionDesc;
+    FShaderUniformDesc ViewProjectionDesc;
     // The current Slang lowering flattens cbuffer members into suffixed parameter names.
     ViewProjectionDesc.Name = "u_viewProjection_0";
-    ViewProjectionDesc.Type = ERHIUniformType::Mat4;
-    if (!ViewProjectionUniform.Create(Device, ViewProjectionDesc))
+    if (!ViewProjectionUniform.Create(ViewProjectionDesc))
     {
         VertexBuffer.Destroy();
         return false;
