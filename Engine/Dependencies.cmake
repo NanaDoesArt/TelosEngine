@@ -163,6 +163,28 @@ telos_resolve_dependency(RmlUi
 # LLGL provides the cross-platform GL-family and Metal implementations. NRI
 # provides the explicit Vulkan and Direct3D implementations. Both are private
 # dependencies of Engine::RHI; neither becomes an Engine module.
+# LLGL's upstream project enables CSharp as a project language on MSVC even
+# when its C# wrapper is disabled. The language is not used by TelosEngine,
+# but CMake still requires a compiler during configure. Reuse the compiler
+# supplied by the active Visual Studio installation when present.
+if(MSVC AND NOT CMAKE_CSharp_COMPILER)
+    find_program(_telos_csharp_compiler
+        NAMES csc.exe
+        HINTS
+            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin/Roslyn"
+            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin"
+        NO_DEFAULT_PATH
+    )
+    if(_telos_csharp_compiler)
+        set(CMAKE_CSharp_COMPILER "${_telos_csharp_compiler}" CACHE FILEPATH
+            "Visual Studio C# compiler required by LLGL's MSVC project declaration")
+    else()
+        message(FATAL_ERROR
+            "[Telos] LLGL declares CSharp as a project language on MSVC. "
+            "Install the Visual Studio C# compiler workload or set CMAKE_CSharp_COMPILER.")
+    endif()
+endif()
+
 function(telos_setup_llgl_dependency NAME SOURCE_DIR BINARY_DIR)
     if(NOT TARGET LLGL)
         message(FATAL_ERROR "[Telos] LLGL source setup did not provide its LLGL target.")
