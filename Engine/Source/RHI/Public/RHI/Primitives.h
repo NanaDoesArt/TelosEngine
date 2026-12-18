@@ -417,9 +417,11 @@ struct FRHIFramebufferDesc
 struct FRHISurfaceDesc
 {
     FNativeWindowHandle Window;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
     const char* DebugName = nullptr;
 
-    bool IsValid() const { return Window.IsValid(); }
+    bool IsValid() const { return Window.IsValid() && Width > 0 && Height > 0; }
 };
 
 struct FRHISwapChainDesc

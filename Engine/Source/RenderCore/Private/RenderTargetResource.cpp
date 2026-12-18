@@ -337,6 +337,8 @@ bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetReso
     {
         FRHISurfaceDesc SurfaceDesc;
         SurfaceDesc.Window = Desc.Window;
+        SurfaceDesc.Width = Width;
+        SurfaceDesc.Height = Height;
         SurfaceDesc.DebugName = "RenderCoreWindowSurface";
         Surface = Device->CreateSurface(SurfaceDesc);
         if (!Surface.IsValid() || !Surface->IsValid())
