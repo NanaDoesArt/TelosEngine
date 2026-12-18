@@ -79,6 +79,19 @@ public:
         Data.reserve(static_cast<size_t>(Capacity));
     }
 
+    // Sets the number of live elements. Newly-created elements are value-initialized.
+    // The public count remains int32_t even though EASTL's vector uses size_t.
+    void SetNum(int32_t NewNum)
+    {
+        if (NewNum < 0 || NewNum > MaxSize)
+        {
+            assert(false && "TArray SetNum requires a non-negative size within MaxSize.");
+            std::abort();
+        }
+
+        Data.resize(static_cast<size_t>(NewNum));
+    }
+
     void Empty(int32_t Slack = 0)
     {
         Data.clear();

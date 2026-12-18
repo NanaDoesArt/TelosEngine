@@ -1,5 +1,7 @@
 #include "Rendering/ShaderProgramBuilder.h"
 
+#include "Core.h"
+
 #include <limits>
 #include <filesystem>
 #include <system_error>
@@ -299,18 +301,17 @@ namespace
 
         const std::streamoff FileSize = Input.tellg();
         if (FileSize <= 0
-            || static_cast<uint64_t>(FileSize)
-                > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
+            || FileSize > static_cast<std::streamoff>(TArray<uint8_t>::MaxSize))
         {
             return false;
         }
 
-        OutBinary.resize(static_cast<size_t>(FileSize));
+        OutBinary.SetNum(static_cast<int32_t>(FileSize));
         Input.seekg(0, std::ios::beg);
         Input.read(reinterpret_cast<char*>(OutBinary.GetData()), static_cast<std::streamsize>(FileSize));
         if (Input.gcount() != static_cast<std::streamsize>(FileSize))
         {
-            OutBinary.clear();
+            OutBinary.Empty();
             return false;
         }
         return true;
