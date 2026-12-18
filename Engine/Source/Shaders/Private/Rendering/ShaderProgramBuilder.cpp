@@ -243,10 +243,10 @@ namespace
         case ERHIGraphicsAPI::Vulkan:
             OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
             return true;
-        case ERHIGraphicsAPI::D3D11:
+        case ERHIGraphicsAPI::Direct3D11:
             OutTarget = { "dxbc", "sm_5_0", ERHIShaderBinaryFormat::DXBC };
             return true;
-        case ERHIGraphicsAPI::D3D12:
+        case ERHIGraphicsAPI::Direct3D12:
             OutTarget = { "dxil", "sm_6_0", ERHIShaderBinaryFormat::DXIL };
             return true;
         case ERHIGraphicsAPI::Metal:
@@ -353,12 +353,6 @@ namespace
         RHIDesc.Code = ComputeBinary.GetData();
         RHIDesc.CodeSize = static_cast<uint64_t>(ComputeBinary.Num());
         RHIDesc.EntryPoint = EffectiveDesc.ComputeShader.EntryPoint.CStr();
-        for (uint32_t Index = 0; Index < 3; ++Index)
-        {
-            RHIDesc.ThreadGroupSize[Index] = Reflection.ThreadGroupSize[Index]
-                ? Reflection.ThreadGroupSize[Index]
-                : 1;
-        }
         RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty()
             ? nullptr : EffectiveDesc.DebugName.CStr();
 

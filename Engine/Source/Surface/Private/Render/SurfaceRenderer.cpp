@@ -87,8 +87,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
 
     // Surface is the top-level compositor: clear the window once, then let its
     // ordered layers contribute their contents within the target.
-    BackgroundPass->Begin(Resource, Resource.GetRect());
     BackgroundPass->SetClearColor(Target->GetClearColor());
+    BackgroundPass->Begin(Resource, Resource.GetRect());
     BackgroundPass->Clear();
     BackgroundPass->End();
 

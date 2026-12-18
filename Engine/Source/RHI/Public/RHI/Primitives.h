@@ -230,16 +230,19 @@ struct FRHIVertexLayout
 
 struct FRHIVertexBufferDesc : FRHIBufferCreateDesc
 {
+    FRHIVertexBufferDesc() { Usage = ERHIBufferUsageFlags::Vertex; }
     FRHIVertexLayout Layout;
 };
 
 struct FRHIIndexBufferDesc : FRHIBufferCreateDesc
 {
+    FRHIIndexBufferDesc() { Usage = ERHIBufferUsageFlags::Index; }
     bool b32BitIndices = false;
 };
 
 struct FRHIStorageBufferDesc : FRHIBufferCreateDesc
 {
+    FRHIStorageBufferDesc() { Usage = ERHIBufferUsageFlags::Storage; }
     ERHIAccess Access = ERHIAccess::ReadWrite;
 
     bool IsValid() const

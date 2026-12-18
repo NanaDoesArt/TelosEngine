@@ -90,9 +90,10 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         End();
     if (FenceValue && !RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)))
         return;
+    Target = &InTarget;
+    TransientFramebuffer.Reset();
     if (!Allocator->Reset() || !CreateFramebufferForPass())
         return;
-    Target = &InTarget;
     bWindowPass = Target->IsWindowTarget();
     if (!CommandList->Begin())
         return;
@@ -244,9 +245,6 @@ void FRenderPass::End()
     bRecording = false;
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
-    Pipeline.Reset();
-    BindingSet.Reset();
-    TransientFramebuffer.Reset();
 }
 
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
