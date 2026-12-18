@@ -347,23 +347,28 @@ struct FRHIIndexBufferDesc : FRHIBufferDesc
 
 struct FRHIShaderProgramDesc
 {
-    // Compiled backend shader binaries. The bytecode format is selected by the
-    // active RHI backend; source compilation belongs to the asset/shader pipeline.
+    // Shader code is compiled and target-selected by Engine::Shaders. RHI only
+    // consumes the format-tagged code and creates native shader objects.
+    ERHIShaderBinaryFormat VertexShaderFormat = ERHIShaderBinaryFormat::Unknown;
     const void* VertexShaderData = nullptr;
     uint32_t VertexShaderSize = 0;
+    ERHIShaderBinaryFormat FragmentShaderFormat = ERHIShaderBinaryFormat::Unknown;
     const void* FragmentShaderData = nullptr;
     uint32_t FragmentShaderSize = 0;
     const char* DebugName = nullptr;
 
     bool IsValid() const
     {
-        return VertexShaderData && VertexShaderSize > 0
+        return VertexShaderFormat != ERHIShaderBinaryFormat::Unknown
+            && VertexShaderData && VertexShaderSize > 0
+            && FragmentShaderFormat != ERHIShaderBinaryFormat::Unknown
             && FragmentShaderData && FragmentShaderSize > 0;
     }
 };
 
 struct FRHIComputeShaderProgramDesc
 {
+    ERHIShaderBinaryFormat ComputeShaderFormat = ERHIShaderBinaryFormat::Unknown;
     const void* ComputeShaderData = nullptr;
     uint32_t ComputeShaderSize = 0;
     const char* DebugName = nullptr;
@@ -371,7 +376,8 @@ struct FRHIComputeShaderProgramDesc
 
     bool IsValid() const
     {
-        return ComputeShaderData && ComputeShaderSize > 0;
+        return ComputeShaderFormat != ERHIShaderBinaryFormat::Unknown
+            && ComputeShaderData && ComputeShaderSize > 0;
     }
 };
 
@@ -581,33 +587,6 @@ enum class ERHIShaderBinaryFormat : uint8_t
     WGSL
 };
 
-// Representation emitted by the shader-language compiler for the active backend.
-// Source forms (GLSL/HLSL/MSL/WGSL) still require a backend-side compiler step;
-// bytecode forms (SPIRV/DXBC/DXIL) are final and are only wrapped by the backend.
-enum class ERHIShaderSourceLanguage : uint8_t
-{
-    GLSL,
-    SPIRV,
-    HLSL,
-    MSL,
-    WGSL,
-    DXBC,
-    DXIL
-};
-
-inline bool IsRHIShaderBytecode(ERHIShaderSourceLanguage Language)
-{
-    return Language == ERHIShaderSourceLanguage::SPIRV
-        || Language == ERHIShaderSourceLanguage::DXBC
-        || Language == ERHIShaderSourceLanguage::DXIL;
-}
-
-enum class ERHIShaderMatrixLayout : uint8_t
-{
-    RowMajor,
-    ColumnMajor
-};
-
 enum class ERHIShaderScalarType : uint8_t
 {
     Unknown,
@@ -616,23 +595,6 @@ enum class ERHIShaderScalarType : uint8_t
     UInt,
     Float,
     Double
-};
-
-struct FRHIShaderVarying
-{
-    FString Name;
-    FString Semantic;
-    uint32_t SemanticIndex = 0;
-    uint32_t Location = 0;
-    ERHIShaderScalarType ScalarType = ERHIShaderScalarType::Unknown;
-    uint8_t ComponentCount = 0;
-    bool bSystemValue = false;
-};
-
-struct FRHIShaderStageInterface
-{
-    TArray<FRHIShaderVarying> Inputs;
-    TArray<FRHIShaderVarying> Outputs;
 };
 
 enum class ERHIShaderParameterKind : uint8_t
@@ -697,8 +659,7 @@ struct FRHIShaderParameter
     uint16_t ArrayCount = 1;
     uint32_t Offset = 0;
     uint32_t Size = 0;
-    // Binding index exactly as emitted for the compile target (including any
-    // backend binding shifts requested through FRHIShaderBindingLayout).
+    // Binding index emitted by the Shaders target layout.
     uint32_t BindingIndex = 0;
     // Backend-neutral resource slot (BindingIndex minus the layout shift). This
     // is the value renderers pass to BindTexture/BindStorageBuffer.
@@ -720,50 +681,3 @@ inline uint8_t RHIShaderStageBit(ERHIShaderStage Stage)
     }
 }
 
-// The active RHI backend selects a generic shader representation that its
-// compilation pipeline accepts. The shader-language module translates this
-// request into the corresponding Slang target; no backend types are exposed.
-// Resource binding model required by the active backend. Shader authors write
-// HLSL-style registers (b#, t#, s#, u#) or let Slang assign them; descriptor-based
-// targets then add these shifts so register N lands on the binding the backend
-// expects. A reflected BindingSlot is always the unshifted register number.
-struct FRHIShaderBindingLayout
-{
-    // Binding of the stage's single uniform block, indexed by ERHIShaderStage.
-    uint32_t UniformBufferBinding[3] = { 0, 0, 0 };
-    uint32_t TextureBindingShift = 0;
-    uint32_t SamplerBindingShift = 0;
-    uint32_t StorageBindingShift = 0;
-    uint32_t DescriptorSet = 0;
-};
-
-struct FRHIShaderCompilerOptions
-{
-    ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
-    ERHIShaderMatrixLayout MatrixLayout = ERHIShaderMatrixLayout::ColumnMajor;
-    FString Profile = "glsl_450";
-    FRHIShaderBindingLayout BindingLayout;
-
-    bool IsValid() const
-    {
-        return !Profile.IsEmpty();
-    }
-};
-
-struct FRHIShaderCompileDesc
-{
-    // Compiler output: intermediate source text, or final bytecode when
-    // IsRHIShaderBytecode(SourceLanguage).
-    FString SourcePath;
-    FString WorkingDirectory;
-    FString EntryPoint;
-    ERHIShaderStage Stage = ERHIShaderStage::Vertex;
-    ERHIShaderSourceLanguage SourceLanguage = ERHIShaderSourceLanguage::GLSL;
-    FRHIShaderStageInterface Interface;
-    // Reflected parameters visible to this stage only.
-    TArray<FRHIShaderParameter> Parameters;
-    // Varyings crossing the vertex->fragment boundary (the fragment stage's
-    // non-system inputs). Identical for both stages of a program, so a backend
-    // can derive matching linkage keys while compiling each stage separately.
-    TArray<FRHIShaderVarying> StageLinkage;
-};
