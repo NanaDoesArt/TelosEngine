@@ -262,6 +262,11 @@ public:
         (void)Desc;
         return TUniquePtr<IRHIFramebuffer>();
     }
+    virtual TUniquePtr<IRHISurface> CreateSurface(const FRHISurfaceDesc& Desc)
+    {
+        (void)Desc;
+        return TUniquePtr<IRHISurface>();
+    }
     virtual TUniquePtr<IRHISwapChain> CreateSwapChain(const FRHISwapChainDesc& Desc)
     {
         (void)Desc;
