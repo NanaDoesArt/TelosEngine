@@ -126,6 +126,10 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         CommandList->End();
         return;
     }
+    if (!bWindowPass && ColorBegin.Resource)
+        Target->ColorState = ERHIResourceState::RenderTarget;
+    if (Target->DepthTexture.GetRHITextureView())
+        Target->DepthState = ERHIResourceState::DepthWrite;
 
     FRHIRenderPassDesc Desc;
     Desc.Framebuffer = bWindowPass ? TransientFramebuffer.Get() : Target->Framebuffer.Get();
@@ -243,17 +247,20 @@ void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
     if (bRecording && IndexCount)
         CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
 }
-void FRenderPass::Submit()
+bool FRenderPass::Submit()
 {
-    if (!Queue || !CommandList.IsValid())
-        return;
+    if (!Queue || !CommandList.IsValid() || !Fence.IsValid())
+        return false;
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(CommandList.Get());
     FRHIQueueFencePoint Signal;
     Signal.Fence = Fence.Get();
-    Signal.Value = ++FenceValue;
+    Signal.Value = FenceValue + 1;
     Desc.Signals.Add(Signal);
-    Queue->Submit(Desc);
+    if (!RHIIsSuccess(Queue->Submit(Desc)))
+        return false;
+    FenceValue = Signal.Value;
+    return true;
 }
 void FRenderPass::End()
 {
@@ -293,9 +300,8 @@ void FRenderPass::End()
     if (!EndBarriers.IsEmpty())
         CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
 
-    if (CommandList->End())
+    if (CommandList->End() && Submit())
     {
-        Submit();
         if (bWindowPass && Target->SwapChain.IsValid())
         {
             FRHIQueueFencePoint WaitPoint;

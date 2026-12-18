@@ -57,7 +57,7 @@ private:
     friend class FRenderTargetResource;
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
-    void Submit();
+    bool Submit();
 
     IRHIDevice* Device = nullptr;
     FRenderTargetResource* Target = nullptr;

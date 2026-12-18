@@ -367,6 +367,7 @@ void FComputePass::End()
 {
     if (!IsValid() || !CommandList->End()) return;
     FRHIQueueSubmitDesc D; D.CommandLists.Add(CommandList.Get());
-    FRHIQueueFencePoint S; S.Fence=Fence.Get(); S.Value=++FenceValue; D.Signals.Add(S);
-    Queue->Submit(D);
+    FRHIQueueFencePoint S; S.Fence=Fence.Get(); S.Value=FenceValue + 1; D.Signals.Add(S);
+    if (RHIIsSuccess(Queue->Submit(D)))
+        FenceValue = S.Value;
 }
