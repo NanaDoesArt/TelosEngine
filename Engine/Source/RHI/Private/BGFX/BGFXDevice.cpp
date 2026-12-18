@@ -490,6 +490,22 @@ public:
     void Shutdown() override;
     bool IsInitialized() const override { return bInitialized; }
     const char* GetBackendName() const override { return "BGFX"; }
+    ERHIGraphicsAPI GetGraphicsAPI() const override
+    {
+        if (!bInitialized)
+            return Desc.GraphicsAPI;
+
+        switch (bgfx::getRendererType())
+        {
+        case bgfx::RendererType::Vulkan: return ERHIGraphicsAPI::Vulkan;
+        case bgfx::RendererType::Direct3D11: return ERHIGraphicsAPI::Direct3D11;
+        case bgfx::RendererType::Direct3D12: return ERHIGraphicsAPI::Direct3D12;
+        case bgfx::RendererType::Metal: return ERHIGraphicsAPI::Metal;
+        case bgfx::RendererType::OpenGL: return ERHIGraphicsAPI::OpenGL;
+        case bgfx::RendererType::OpenGLES: return ERHIGraphicsAPI::OpenGLES;
+        default: return ERHIGraphicsAPI::Default;
+        }
+    }
     FRHIDeviceCapabilities GetCapabilities() const override
     {
         FRHIDeviceCapabilities Capabilities;
