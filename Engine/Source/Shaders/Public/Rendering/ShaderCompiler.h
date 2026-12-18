@@ -156,6 +156,7 @@ struct FShaderCompileDesc
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;
 
+    // Preserve the generated target output for inspection after program creation.
     bool bKeepIntermediate = false;
 
     bool IsValid() const;
@@ -219,8 +220,8 @@ public:
         FShaderStageReflection* OutVertexReflection = nullptr,
         FShaderStageReflection* OutFragmentReflection = nullptr);
 
-    // Compiles one compute entry point through the same Slang-to-intermediate
-    // path. Compute entry points carry thread-group metadata in reflection.
+    // Compiles one compute entry point to the selected target. Compute entry
+    // points carry thread-group metadata in reflection.
     static bool CompileComputeToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageReflection* OutReflection = nullptr);
