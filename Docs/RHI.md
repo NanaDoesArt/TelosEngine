@@ -33,9 +33,9 @@ Present in the branch:
 
 Still missing / currently incorrect:
 
-- No `RHI_NRI` or `RHI_LLGL` module, concrete `IRHIBackend`, or concrete `IRHIDevice` exists yet. Consequently, this branch currently has no registered provider that can create a rendering device.
-- The provider interface is still in `RHI/Private/RHIBackend.h`, so it cannot yet be consumed cleanly by separate backend modules.
-- `Engine::RHI` currently links both `NRI::NRI` and `LLGL::LLGL` (plus enabled LLGL renderer targets). That violates the intended dependency boundary: each third-party library must be linked only by its own backend module.
+- The `RHI_NRI` and `RHI_LLGL` runtime modules now exist as separate dependency owners and are loaded by Engine before device selection. Their concrete providers and devices are still pending; they currently register no `IRHIBackend` feature, so no rendering device can be created yet.
+- The provider interface has moved to `RHI/Backend.h` for consumption by backend modules. It remains backend-neutral and contains no NRI or LLGL types.
+- `Engine::RHI` no longer links either third-party library. `Engine::RHI_NRI` privately links `NRI::NRI`; `Engine::RHI_LLGL` privately links LLGL and its enabled platform renderer targets.
 - Buffer/texture creation, binding layouts, shader modules, pipeline creation, command recording/submission, swap-chain acquire/present, barriers, and real fence/wait semantics have not been implemented by either backend.
 - Slang reflection is available, but target translation, reflection-driven RHI layout generation, and backend-ready shader-module creation are not yet integrated end to end.
 

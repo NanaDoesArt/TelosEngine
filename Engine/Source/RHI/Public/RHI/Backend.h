@@ -3,9 +3,13 @@
 #include "Modules/ModularFeature.h"
 #include "RHI/RHIDevice.h"
 
-// Internal provider interface for RHI implementations compiled into Engine::RHI.
-// Providers publish through the module feature registry but never expose LLGL,
-// NRI, or other native API types through the public RHI contract.
+// Provider-facing interface for concrete RHI implementation modules.
+// Implementations register during module StartupModule and are unregistered
+// automatically when the owning module begins shutdown. Returned pointers are
+// borrowed and must not outlive the provider module.
+//
+// This interface deliberately contains no native graphics API types. NRI and
+// LLGL remain private implementation details of their respective modules.
 class IRHIBackend : public IModularFeature
 {
 public:
