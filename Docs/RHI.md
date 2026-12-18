@@ -19,6 +19,21 @@ Keep `Engine::RHI` as the common API module with no NRI or LLGL link dependency.
 
 Backend selection must not use the first provider returned by the modular-feature registry. The RHI factory must match the requested graphics API and adapter/device requirements against each provider's declared support, then apply a deterministic preference policy when the request is `Default`. For the intended initial mapping, NRI owns the selected modern explicit APIs and LLGL owns the legacy OpenGL / OpenGL ES path. If a backend cannot create the requested API/device, the failure or permitted fallback is explicit.
 
+## Implementation status: API foundation landed
+
+The first additive API foundation is now present in the branch:
+
+- `RHI/Primitives.h` declares general buffer resources, texture views, samplers, shader modules, resource layouts, binding sets, immutable graphics/compute pipeline resources, framebuffers, swap chains, command allocators/lists/queues, fences, resource barriers, attachment load/store operations, and draw/dispatch/copy commands.
+- Device capabilities now cover graphics/compute/copy queues, shader and resource features, resource/attachment/vertex limits, frames in flight, and sample-count support. Buffer and texture descriptions support composable usage flags; texture descriptions include dimension, array layers, and sample count.
+- Legacy RHI resources derive from a common `IRHIResource` base so transitional resources can participate in generic lifetime and barrier descriptions.
+- `IRHIDevice` exposes additive factories for the explicit primitives. They return empty resources / null queues by default while the BGFX backend remains in place; this is an intentional migration seam, not an assertion that the BGFX backend implements command lists yet.
+- `IRHIBackend` now declares API support and a selection priority. `CreateRHIDevice` selects the highest-priority provider supporting the requested API; ties are deterministic by backend name. Explicit API requests do not silently fall back to another API.
+- The BGFX adapter implements the new support query and reports the capabilities it can currently guarantee. It rejects texture dimensions/arrays/sample counts it cannot create through its existing 2D texture path.
+
+The old `IRHIPass`, `IRHIComputePass`, BGFX program/uniform resources, and backend-owned shader compile hook remain temporarily. They will be migrated to the command-list, resource-layout, shader-module, and pipeline APIs before BGFX is deleted.
+
+The current branch's shader-debug workflow now also listens to `Shaders-Render-RHI`. It builds the actual `Game` target and performs the existing Linux Vulkan/BGFX triangle capture while that transitional backend is still present. A workflow run has not yet been verified for this commit.
+
 ## Responsibilities BGFX currently hides
 
 Replacing BGFX means replacing more than `createShader`, `submit`, and resource handles.
