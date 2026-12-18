@@ -509,7 +509,7 @@ public:
         Capabilities.MaxTextureDimension2D = MaxBGFXDimension;
         Capabilities.MaxColorAttachments = 1;
         Capabilities.MaxVertexAttributes = FRHIVertexLayout::MaxAttributes;
-        Capabilities.SupportedSampleCounts = 1u;
+        Capabilities.SupportedSampleCounts = 1u << 1;
         return Capabilities;
     }
 
