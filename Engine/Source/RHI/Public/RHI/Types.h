@@ -139,12 +139,13 @@ struct FRHIDeviceCapabilities
 
     uint32_t MaxComputeBindings = 0;
     uint32_t MaxTextureDimension2D = 0;
-    uint32_t MaxBufferSize = 0;
+    uint64_t MaxBufferSize = 0;
     uint32_t MaxColorAttachments = 1;
     uint32_t MaxVertexBindings = 1;
     uint32_t MaxVertexAttributes = 8;
     uint32_t MaxFramesInFlight = 1;
-    uint32_t SupportedSampleCounts = 1u;
+    // Bit N is set when an attachment sample count of N is supported.
+    uint32_t SupportedSampleCounts = 1u << 1;
 };
 
 enum class ERHITextureDimension : uint8_t
