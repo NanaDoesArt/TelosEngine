@@ -338,6 +338,11 @@ public:
     virtual ~IRHIResource() = default;
     virtual bool IsValid() const = 0;
     virtual const char* GetDebugName() const { return nullptr; }
+
+protected:
+    IRHIResource() = default;
+    IRHIResource(const IRHIResource&) = delete;
+    IRHIResource& operator=(const IRHIResource&) = delete;
 };
 
 class RHI_API IRHIBuffer : public IRHIResource
