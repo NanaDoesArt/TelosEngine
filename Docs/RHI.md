@@ -1,4 +1,4 @@
-# RHI Architecture and BGFX Migration
+# RHI Architecture and NRI / LLGL Migration
 
 ## Purpose
 
@@ -19,25 +19,31 @@ Keep `Engine::RHI` as the common API module with no NRI or LLGL link dependency.
 
 Backend selection must not use the first provider returned by the modular-feature registry. The RHI factory must match the requested graphics API and adapter/device requirements against each provider's declared support, then apply a deterministic preference policy when the request is `Default`. For the intended initial mapping, NRI owns the selected modern explicit APIs and LLGL owns the legacy OpenGL / OpenGL ES path. If a backend cannot create the requested API/device, the failure or permitted fallback is explicit.
 
-## Implementation status: API foundation landed
+## Implementation status: public RHI scaffold and backend migration in progress
 
-The first additive API foundation is now present in the branch:
+The branch contains a substantial backend-neutral API declaration layer, but it does **not** yet contain working NRI or LLGL providers. The declarations describe the intended contract; they must not be read as a claim that both backends implement all of those operations.
 
-- `RHI/Primitives.h` declares general GPU buffers, texture views, samplers, shader modules with explicit binary formats (SPIR-V, DXBC, DXIL, GLSL/ES, MSL, Metal libraries and WGSL), resource layouts, binding sets, immutable graphics/compute pipeline resources, framebuffers, native surfaces, swap chains, command allocators/lists/queues, fences, resource barriers, attachment load/store operations, and direct/indirect draw, dispatch and copy commands.
-- Graphics pipeline state now describes front-face and polygon mode, depth bias/clamp, stencil operations/masks, alpha-to-coverage, sample count and per-color-attachment blend/write masks. Pipeline input supports multiple vertex streams and shader-location attributes while retaining the old single-stream layout during migration.
-- Device capabilities now cover graphics/compute/copy queues, shader and resource features, resource/attachment/vertex limits, frames in flight and sample-count support. Device format capabilities can be queried separately. Buffer and texture descriptions support composable usage flags; textures include dimension, array layers and sample count.
-- The native window surface and swap chain have distinct lifetimes. Swap-chain acquire/resize/present results distinguish timeout, out-of-date, surface loss and device loss.
-- Resource descriptors document which pointers are borrowed, while command allocator reset, command-list submission, queue fence points and command-resource lifetime have explicit contracts.
-- Legacy RHI resources derive from a common `IRHIResource` base so transitional resources can participate in generic lifetime and barrier descriptions.
-- `IRHIDevice` exposes additive factories for the explicit primitives. They return empty resources / null queues by default while the BGFX backend remains in place; this is an intentional migration seam, not an assertion that the BGFX backend implements command lists yet.
-- `IRHIBackend` declares API support and a selection priority. `CreateRHIDevice` tries providers in deterministic priority/name order for the requested API; explicit API requests never silently fall back to a different API.
-- The BGFX adapter implements the new support query and reports the capabilities it can currently guarantee. It rejects texture dimensions/arrays/sample counts it cannot create through its existing 2D texture path.
+Present in the branch:
 
-The old `IRHIPass`, `IRHIComputePass`, BGFX program/uniform resources, and backend-owned shader compile hook remain temporarily. They will be migrated to the command-list, resource-layout, shader-module, and pipeline APIs before BGFX is deleted.
+- `RHI/Primitives.h` declares the resource, shader-module, layout/binding, graphics/compute pipeline, framebuffer, surface, swap-chain, command allocator/list/queue, fence, barrier, copy, draw, and dispatch primitives needed by the target architecture.
+- The device capability and format descriptions cover API support, queue classes, resource limits, attachment limits, sample counts, and feature reporting.
+- `IRHIDevice` is an explicit pure-virtual contract. Backend implementations must supply the full interface; there are no default no-op resource factories.
+- `IRHIBackend` provides API support queries, deterministic priority, and device construction. `CreateRHIDevice` orders providers by priority and backend name, then tries eligible providers for the requested API.
+- Engine::Shaders currently invokes the pinned Slang compiler and reads its reflection output. Slang is the user-facing shader language; the RHI contract accepts compiled shader modules and does not own shader compilation.
 
-The current branch's shader-debug workflow now also listens to `Shaders-Render-RHI`. It builds the actual `Game` target and performs the existing Linux Vulkan/BGFX triangle capture while that transitional backend is still present. The first triggered run was cancelled during the dependency-install step when a subsequent commit superseded it; it did not reach CMake configuration or the `Game` build.
+Still missing / currently incorrect:
 
-## Responsibilities BGFX currently hides
+- No `RHI_NRI` or `RHI_LLGL` module, concrete `IRHIBackend`, or concrete `IRHIDevice` exists yet. Consequently, this branch currently has no registered provider that can create a rendering device.
+- The provider interface is still in `RHI/Private/RHIBackend.h`, so it cannot yet be consumed cleanly by separate backend modules.
+- `Engine::RHI` currently links both `NRI::NRI` and `LLGL::LLGL` (plus enabled LLGL renderer targets). That violates the intended dependency boundary: each third-party library must be linked only by its own backend module.
+- Buffer/texture creation, binding layouts, shader modules, pipeline creation, command recording/submission, swap-chain acquire/present, barriers, and real fence/wait semantics have not been implemented by either backend.
+- Slang reflection is available, but target translation, reflection-driven RHI layout generation, and backend-ready shader-module creation are not yet integrated end to end.
+
+The LLGL dependency integration now patches the pinned upstream CMake project to configure with only C and C++, avoiding the unconditional MSVC CSharp language enablement. Its desktop OpenGL renderer is explicitly configured with `LLGL_GL_PROFILES=OpenGL Compatibility`; the C# wrapper remains disabled. This removes the engine's need to discover or configure a C# compiler, but the actual LLGL backend still needs implementation and validation.
+
+The two legacy `shaderc` binaries are stale BGFX build artifacts: the current shader compiler invokes `slangc`, and no current shader source or workflow uses BGFX `shaderc`.
+
+## BGFX responsibilities to preserve
 
 Replacing BGFX means replacing more than `createShader`, `submit`, and resource handles.
 
@@ -244,13 +250,14 @@ Slang and its reflection data remain authoritative. The Shaders module owns the 
 
 ## Migration order and invariants
 
-1. Finalize the public RHI contract and migrate the current RenderCore usage to it while keeping the old backend available only as a temporary build adapter where useful.
-2. Add isolated NRI and LLGL backend modules and deterministic backend/API selection. Start with one minimal graphics path on NRI and the legacy OpenGL path on LLGL.
-3. Add resource layouts, pipelines, command recording/submission, swap chains, barriers, and real fence semantics to the backend implementations.
-4. Move Slang target selection, SPIR-V cross-compilation for legacy GLSL, reflection-driven layout generation, and shader caching into Engine::Shaders.
-5. Migrate Surface and Renderer to explicit swap-chain/frame contexts and engine-owned pass scheduling.
-6. Once the new paths cover the existing rendering behavior and are validated, remove BGFX sources, dependency declarations, shaderc binaries, source-rewrite code, and stale BGFX documentation.
-7. Build and inspect the actual `Game` target on CI. `Project_Game` is an internal generated target and is not the validation target.
+1. Move the provider-facing `IRHIBackend` contract into an RHI header intended for backend modules, keeping all native API types private.
+2. Remove NRI and LLGL from `Engine::RHI`'s link interface. Add `Engine::RHI_NRI` and `Engine::RHI_LLGL` modules that each own one third-party dependency; make Engine load both providers before device selection.
+3. Implement device/adapter selection and the complete `IRHIDevice` lifecycle on NRI first (Vulkan and D3D12), then LLGL (desktop OpenGL Compatibility; GLES 3.x where available).
+4. Implement and validate buffers, textures/views, samplers, shader modules, reflection-derived resource layouts/binding sets, graphics/compute pipelines, framebuffers, command allocation/recording/submission, barriers, swap-chain acquire/present, and fence-backed synchronization. Keep each feature capability-gated where a backend cannot provide it.
+5. Complete the Slang-to-RHI path: target selection, SPIR-V cross-compilation for the legacy GLSL profile, reflection-driven layout generation, shader-module creation, and cache integration in Engine::Shaders.
+6. Migrate Surface and Renderer to explicit frame contexts and engine-owned pass scheduling, then verify parity with the BGFX-responsibility checklist above.
+7. Remove the remaining BGFX references and artifacts (including the stale lock entries and `shaderc` binaries) only after source, dependency packages, and actual `Game` CI builds no longer require them.
+8. Build and inspect the actual `Game` target on CI. `Project_Game` is an internal generated target and is not the validation target.
 
 Invariants:
 
