@@ -4,8 +4,8 @@
 #include "Modules/ModularFeature.h"
 #include "RHI/RHIDevice.h"
 
-// A backend publishes a factory through the module feature registry. Consumers
-// select the stable RHI feature independently of the provider implementation.
+// Backends publish their factories through the module feature registry. The
+// public feature name remains independent of any graphics API or library.
 class RHI_API IRHIBackend : public IModularFeature
 {
 public:
