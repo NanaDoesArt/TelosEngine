@@ -1,10 +1,10 @@
 // ==============================================================================
- // MODULE BOILERPLATE - generated once by Templates/ModuleTemplate.cmake.
- //
- // The RHI module entry point owns registration and module lifetime only.
- // Device discovery and construction live in RHIDevice.cpp; API providers live
- // alongside their private backend adapters.
- // ==============================================================================
+// MODULE BOILERPLATE - generated once by Templates/ModuleTemplate.cmake.
+//
+// The RHI module entry point owns registration and module lifetime only.
+// Device discovery and construction live in RHIDevice.cpp; API providers live
+// alongside their private backend adapters.
+// ==============================================================================
 #include "RHI.h"
 #include "Core.h"
 
