@@ -156,11 +156,26 @@ Do not require descriptor sets or uniform buffers to exist on every device. The 
 - Offscreen framebuffers are independent of window swap chains.
 - Multiple windows are supported by multiple swap chains where the platform/API permits it; capability failure is explicit rather than inferred from BGFX-specific behavior.
 
+## NRI / LLGL interface fit
+
+The common command model is supported by the actual upstream APIs, not just by a theoretical lowest common denominator:
+
+- NRI exposes command allocators and command buffers, begin/end recording, graphics/compute/copy commands, descriptor pools and pipeline layouts, resource barriers, queue submission, fences, queue/device idle waits, and dynamic rendering attachment descriptions.
+- LLGL exposes recordable command buffers, primary/secondary command-buffer execution, command-queue submission, fences and queue idle waits, render-pass objects, framebuffer/render-target handling, and swap-chain presentation.
+- NRI's command buffer is documented as one-time-submit; LLGL's command buffer has explicit Begin/End recording and queue submission. TelosEngine should therefore own command-list lifetime/reuse policy and let each adapter translate it to its native allocator/recording model.
+- NRI uses dynamic-rendering descriptions; LLGL may materialize an LLGL RenderPass object. A TelosEngine render-pass/attachment description can map to both without exposing either library's objects.
+- Resource barriers and synchronization are not uniform across all APIs. The RHI contract should express required usage transitions and dependencies, while each device reports the features it can honor and each adapter lowers them to native barriers, implicit ordering, or a documented unsupported case.
+
+Relevant upstream interfaces inspected: NRI `Include/NRI.h` / `Include/NRIDescs.h`, and LLGL `CommandBuffer.h`, `CommandQueue.h`, `RenderPass.h`, and `SwapChain.h`.
+
 ## Legacy OpenGL compatibility profile
 
 The LLGL OpenGL path must not force modern-only concepts onto old devices.
 
 For the intended OpenGL 2.x compatibility profile:
+
+- LLGL's CMake default is `LLGL_GL_PROFILES=OpenGL Core`. The dependency integration must explicitly set `LLGL_GL_PROFILES=OpenGL Compatibility` (or `OpenGL Core + Compatibility` to build both separate renderer modules); the compatibility build enables `LLGL_GL_ENABLE_OPENGL2X`. Merely enabling LLGL's OpenGL renderer is not enough.
+- LLGL's OpenGL ES renderer configuration currently exposes GLES 3.0, 3.1, and 3.2 selections. Do not claim GLES 2 support from that option.
 
 - Support the traditional vertex/fragment shader and fixed-function raster/depth/blend capabilities available on the selected driver.
 - Use Slang -> SPIR-V -> SPIRV-Cross to generate a compatible GLSL profile (GLSL 1.10/1.20 as required by the actual context and translator support). Reflection remains the engine-side source of binding metadata.
