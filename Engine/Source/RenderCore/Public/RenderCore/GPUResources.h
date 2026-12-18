@@ -158,11 +158,11 @@ private:
         uint32_t Size = 0;
     };
 
-    bool CreateBindings(FRenderDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
+    bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
     bool SetTextureResource(const char* Name, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
-    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(FRenderDevice& Device);
+    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(IRHIDevice& Device);
 
     TArray<FUniformBuffer> UniformBuffers;
     TArray<FResourceBinding> ResourceBindings;
@@ -200,6 +200,7 @@ public:
 private:
     IRHIDevice* Device = nullptr;
     IRHICommandQueue* Queue = nullptr;
+    ERHICommandQueueType QueueType = ERHICommandQueueType::Compute;
     TUniquePtr<IRHICommandAllocator> Allocator;
     TUniquePtr<IRHICommandList> CommandList;
     TUniquePtr<IRHIFence> Fence;

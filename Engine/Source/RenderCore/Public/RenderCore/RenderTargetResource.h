@@ -127,7 +127,9 @@ private:
     TUniquePtr<IRHIFence> FrameFence;
     uint64_t FrameFenceValue = 0;
     IRHITextureView* AcquiredColorImage = nullptr;
+    IRHIFence* AcquiredImageFence = nullptr;
     uint32_t AcquiredImageIndex = 0;
+    bool bAcquireFenceConsumed = false;
     ERHIResourceState AcquiredColorState = ERHIResourceState::Undefined;
     TArray<ERHIResourceState> SwapChainImageStates;
     bool bFrameActive = false;

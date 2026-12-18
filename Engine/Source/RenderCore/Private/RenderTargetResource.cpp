@@ -264,12 +264,26 @@ bool FRenderPass::Submit()
         return false;
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(CommandList.Get());
+    const bool bNeedsAcquireWait =
+        bWindowPass && Target && !Target->bAcquireFenceConsumed;
+    if (bNeedsAcquireWait)
+    {
+        if (!Target->AcquiredImageFence)
+            return false;
+
+        FRHIQueueFencePoint AcquireWait;
+        AcquireWait.Fence = Target->AcquiredImageFence;
+        AcquireWait.Value = 0; // Binary acquire semaphores ignore timeline values.
+        Desc.Waits.Add(AcquireWait);
+    }
     FRHIQueueFencePoint Signal;
     Signal.Fence = Fence.Get();
     Signal.Value = FenceValue + 1;
     Desc.Signals.Add(Signal);
     if (!RHIIsSuccess(Queue->Submit(Desc)))
         return false;
+    if (bNeedsAcquireWait)
+        Target->bAcquireFenceConsumed = true;
     FenceValue = Signal.Value;
     return true;
 }
@@ -463,8 +477,10 @@ bool FRenderTargetResource::BeginFrame()
         return false;
 
     IRHITextureView* Image = nullptr;
-    const ERHIResult AcquireResult = SwapChain->AcquireNextImage(Image, UINT64_MAX);
-    if (!RHIIsSuccess(AcquireResult) || !Image)
+    IRHIFence* AcquireFence = nullptr;
+    const ERHIResult AcquireResult =
+        SwapChain->AcquireNextImage(Image, AcquireFence, UINT64_MAX);
+    if (!RHIIsSuccess(AcquireResult) || !Image || !AcquireFence)
         return false;
 
     const uint32_t ImageIndex = SwapChain->GetCurrentImageIndex();
@@ -472,6 +488,8 @@ bool FRenderTargetResource::BeginFrame()
         SwapChainImageStates.Add(ERHIResourceState::Undefined);
 
     AcquiredColorImage = Image;
+    AcquiredImageFence = AcquireFence;
+    bAcquireFenceConsumed = false;
     AcquiredImageIndex = ImageIndex;
     AcquiredColorState = SwapChainImageStates[static_cast<int32_t>(ImageIndex)];
     bFrameActive = true;
@@ -525,6 +543,8 @@ bool FRenderTargetResource::EndFrame()
 
     bFrameActive = false;
     AcquiredColorImage = nullptr;
+    AcquiredImageFence = nullptr;
+    bAcquireFenceConsumed = false;
     AcquiredImageIndex = 0;
     return RHIIsSuccess(PresentResult);
 }
@@ -547,6 +567,8 @@ void FRenderTargetResource::Destroy()
     GraphicsQueue = nullptr;
     FrameFenceValue = 0;
     AcquiredColorImage = nullptr;
+    AcquiredImageFence = nullptr;
+    bAcquireFenceConsumed = false;
     AcquiredImageIndex = 0;
     AcquiredColorState = ERHIResourceState::Undefined;
     SwapChainImageStates.Empty();

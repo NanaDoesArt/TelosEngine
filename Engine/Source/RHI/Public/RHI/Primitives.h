@@ -593,7 +593,10 @@ public:
     virtual const FRHISwapChainDesc& GetDesc() const = 0;
     virtual bool IsPresentable() const = 0;
     virtual ERHIResult Resize(uint32_t Width, uint32_t Height) = 0;
-    virtual ERHIResult AcquireNextImage(IRHITextureView*& OutImage, uint64_t TimeoutNanoseconds) = 0;
+    virtual ERHIResult AcquireNextImage(
+        IRHITextureView*& OutImage,
+        IRHIFence*& OutAcquireFence,
+        uint64_t TimeoutNanoseconds) = 0;
     virtual ERHIResult Present(
         const FRHIQueueFencePoint* Waits = nullptr, uint32_t WaitCount = 0) = 0;
     virtual uint32_t GetCurrentImageIndex() const = 0;

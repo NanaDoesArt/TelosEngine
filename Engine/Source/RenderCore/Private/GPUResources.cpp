@@ -694,23 +694,27 @@ bool FComputePass::Create(FRenderDevice& InDevice, const char*)
 
     Device = InDevice.GetRHI();
     if (!Device) return false;
-    Queue = Device->GetCommandQueue(ERHICommandQueueType::Compute);
+    QueueType = ERHICommandQueueType::Compute;
+    Queue = Device->GetCommandQueue(QueueType);
     if (!Queue)
-        Queue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
+    {
+        QueueType = ERHICommandQueueType::Graphics;
+        Queue = Device->GetCommandQueue(QueueType);
+    }
     if (!Queue)
     {
         Destroy();
         return false;
     }
 
-    Allocator = Device->CreateCommandAllocator(ERHICommandQueueType::Compute);
+    Allocator = Device->CreateCommandAllocator(QueueType);
     if (!Allocator.IsValid())
     {
         Destroy();
         return false;
     }
 
-    CommandList = Device->CreateCommandList(ERHICommandQueueType::Compute, *Allocator);
+    CommandList = Device->CreateCommandList(QueueType, *Allocator);
     Fence = Device->CreateFence();
     if (!CommandList.IsValid() || !Fence.IsValid())
     {
@@ -729,6 +733,7 @@ void FComputePass::Destroy()
     Fence.Reset();
     Device = nullptr;
     Queue = nullptr;
+    QueueType = ERHICommandQueueType::Compute;
     Program = nullptr;
     FenceValue = 0;
 }
