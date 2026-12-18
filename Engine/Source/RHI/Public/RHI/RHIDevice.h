@@ -6,11 +6,11 @@
 #include "Templates/SmartPointer.h"
 
 // ==============================================================================
-// RHI device, render target and render-pass interfaces.
+// RHI device, resource, and transitional immediate-pass interfaces.
 //
-// A render pass is the unit a renderer submits work into. In the current BGFX
-// backend one pass maps to one BGFX view; that mapping is an implementation detail
-// and must not appear above this header.
+// The explicit command-list model is declared in RHI/Primitives.h. The immediate
+// pass interfaces below remain temporarily so RenderCore can migrate in stages.
+// Backend scheduling identifiers and native command objects never appear here.
 // ==============================================================================
 
 class RHI_API IRHITexture : public IRHIResource
