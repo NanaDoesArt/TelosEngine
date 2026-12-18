@@ -136,16 +136,8 @@ void REngine::Init()
 #endif
     DeviceDesc.bVSync = true;
 
-    GEngineRenderDevice = CreateRHIDevice(DeviceDesc.GraphicsAPI);
-    if (GEngineRenderDevice.IsValid())
-    {
-        if (!GEngineRenderDevice->Initialize(DeviceDesc))
-        {
-            TELOS_LOG(LogCore, Error, "[Engine] Failed to initialize the RHI device.");
-            GEngineRenderDevice.Reset();
-        }
-    }
-    else
+    GEngineRenderDevice = CreateRHIDevice(DeviceDesc);
+    if (!GEngineRenderDevice.IsValid())
     {
         TELOS_LOG(LogCore, Error, "[Engine] No RHI backend is available.");
     }
