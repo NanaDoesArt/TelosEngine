@@ -92,6 +92,8 @@ public:
     bool Create(IRHIDevice& InDevice, const FRenderTargetResourceDesc& Desc);
     void Destroy();
     bool IsValid() const;
+    bool BeginFrame();
+    bool EndFrame();
     bool IsWindowTarget() const { return bWindowTarget; }
     uint32_t GetWidth() const { return Width; }
     uint32_t GetHeight() const { return Height; }
@@ -117,6 +119,16 @@ private:
     IRHITextureView* AcquireColorAttachment(FRenderPass& Pass);
 
     IRHIDevice* Device = nullptr;
+    IRHICommandQueue* GraphicsQueue = nullptr;
+    TUniquePtr<IRHICommandAllocator> FrameCommandAllocator;
+    TUniquePtr<IRHICommandList> FrameCommandList;
+    TUniquePtr<IRHIFence> FrameFence;
+    uint64_t FrameFenceValue = 0;
+    IRHITextureView* AcquiredColorImage = nullptr;
+    uint32_t AcquiredImageIndex = 0;
+    ERHIResourceState AcquiredColorState = ERHIResourceState::Undefined;
+    TArray<ERHIResourceState> SwapChainImageStates;
+    bool bFrameActive = false;
     TUniquePtr<IRHISurface> Surface;
     TUniquePtr<IRHISwapChain> SwapChain;
     TUniquePtr<IRHIFramebuffer> Framebuffer;

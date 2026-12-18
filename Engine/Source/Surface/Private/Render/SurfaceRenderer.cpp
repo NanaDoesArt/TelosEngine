@@ -85,8 +85,11 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         return;
     }
 
-    // Surface is the top-level compositor: clear the window once, then let its
-    // ordered layers contribute their contents within the target.
+    // One target-scoped frame owns the acquired swapchain image. The background
+    // pass and scene viewport command lists all render to that image; presentation
+    // occurs only after every layer has submitted its work.
+    if (!Resource.BeginFrame())
+        return;
     BackgroundPass->SetClearColor(Target->GetClearColor());
     BackgroundPass->Begin(Resource, Resource.GetRect());
     BackgroundPass->Clear();
@@ -100,4 +103,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         ShaderPrograms
     };
     Renderer->Render(Context);
+    if (!Resource.EndFrame())
+    {
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");
+    }
 }
