@@ -15,7 +15,7 @@ This is a target contract, not a claim that the interfaces described below have 
 
 ## Module and backend boundaries
 
-Keep `Engine::RHI` as the common API module with no NRI or LLGL link dependency. Put the concrete implementations in separate modules (for example, `Engine::RHI_NRI` and `Engine::RHI_LLGL`). Each implementation module depends on `Engine::RHI`, owns its third-party dependency privately, and registers its own `IRHIBackend` modular feature during the standard module startup lifecycle. Engine boot depends on the backend modules privately so their providers are registered before device selection; RenderCore and Renderer never depend on either backend module.
+`Engine::RHI` is the sole runtime module for the rendering hardware interface and its concrete API adapters. NRI and LLGL are private third-party dependencies of this module, declared through the existing `THIRD_PARTY_DEPENDENCIES` list in `Engine/Source/RHI/Build.cmake`. The backend implementations live under `Engine/Source/RHI/Private`; they do not have their own module folders, module entry points, or boot-graph edges. Engine already depends on `Engine::RHI`, while RenderCore, Renderer, and Surface consume only the engine-owned RHI contracts they need.
 
 Backend selection must not use the first provider returned by the modular-feature registry. The RHI factory must match the requested graphics API and adapter/device requirements against each provider's declared support, then apply a deterministic preference policy when the request is `Default`. For the intended initial mapping, NRI owns the selected modern explicit APIs and LLGL owns the legacy OpenGL / OpenGL ES path. If a backend cannot create the requested API/device, the failure or permitted fallback is explicit.
 
@@ -33,9 +33,9 @@ Present in the branch:
 
 Still missing / currently incorrect:
 
-- The `RHI_NRI` and `RHI_LLGL` runtime modules now exist as separate dependency owners and are loaded by Engine before device selection. Their concrete providers and devices are still pending; they currently register no `IRHIBackend` feature, so no rendering device can be created yet.
-- The provider interface has moved to `RHI/Backend.h` for consumption by backend modules. It remains backend-neutral and contains no NRI or LLGL types.
-- `Engine::RHI` no longer links either third-party library. `Engine::RHI_NRI` privately links `NRI::NRI`; `Engine::RHI_LLGL` privately links LLGL and its enabled platform renderer targets.
+- Concrete NRI and LLGL `IRHIBackend` / `IRHIDevice` implementations are still missing, so the RHI factory currently has no provider that can create a rendering device.
+- `IRHIBackend` is an internal interface under `RHI/Private`; it is not part of the public RHI API and does not expose NRI or LLGL types.
+- `Engine::RHI` privately links `NRI::NRI`, `LLGL::LLGL`, and whichever LLGL renderer targets were enabled by the dependency configuration. No separate backend modules or Engine boot dependencies are needed.
 - Buffer/texture creation, binding layouts, shader modules, pipeline creation, command recording/submission, swap-chain acquire/present, barriers, and real fence/wait semantics have not been implemented by either backend.
 - Slang reflection is available, but target translation, reflection-driven RHI layout generation, and backend-ready shader-module creation are not yet integrated end to end.
 
@@ -250,8 +250,8 @@ Slang and its reflection data remain authoritative. The Shaders module owns the 
 
 ## Migration order and invariants
 
-1. Move the provider-facing `IRHIBackend` contract into an RHI header intended for backend modules, keeping all native API types private.
-2. Remove NRI and LLGL from `Engine::RHI`'s link interface. Add `Engine::RHI_NRI` and `Engine::RHI_LLGL` modules that each own one third-party dependency; make Engine load both providers before device selection.
+1. Keep `IRHIBackend` private to `Engine::RHI` and select concrete providers through the RHI-owned factory.
+2. Implement the NRI and LLGL adapters inside `Engine/Source/RHI/Private`, using the existing module dependency declarations. Do not introduce backend runtime modules or modify the Engine boot graph for implementation details.
 3. Implement device/adapter selection and the complete `IRHIDevice` lifecycle on NRI first (Vulkan and D3D12), then LLGL (desktop OpenGL Compatibility; GLES 3.x where available).
 4. Implement and validate buffers, textures/views, samplers, shader modules, reflection-derived resource layouts/binding sets, graphics/compute pipelines, framebuffers, command allocation/recording/submission, barriers, swap-chain acquire/present, and fence-backed synchronization. Keep each feature capability-gated where a backend cannot provide it.
 5. Complete the Slang-to-RHI path: target selection, SPIR-V cross-compilation for the legacy GLSL profile, reflection-driven layout generation, shader-module creation, and cache integration in Engine::Shaders.

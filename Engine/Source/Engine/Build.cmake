@@ -16,9 +16,6 @@ set(PUBLIC_DEPENDENCY_MODULES
 set(PRIVATE_DEPENDENCY_MODULES
         Engine::Renderer
         Engine::Shaders
-        # Providers must start before Engine creates the active RHI device.
-        Engine::RHI_NRI
-        Engine::RHI_LLGL
 )
 
 set(THIRD_PARTY_DEPENDENCIES
