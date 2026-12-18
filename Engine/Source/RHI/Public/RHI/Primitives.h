@@ -372,7 +372,7 @@ struct FRHIGraphicsPipelineDesc
 {
     IRHIShaderModule* VertexShader = nullptr;
     IRHIShaderModule* FragmentShader = nullptr;
-    IRHIResourceLayout* ResourceLayout = nullptr;
+    TArray<IRHIResourceLayout*> ResourceLayouts;
     TArray<FRHIVertexStreamDesc> VertexStreams;
     TArray<FRHIVertexAttributeDesc> VertexAttributes;
     ERHIPrimitiveTopology Topology = ERHIPrimitiveTopology::TriangleList;
@@ -391,7 +391,7 @@ struct FRHIGraphicsPipelineDesc
 struct FRHIComputePipelineDesc
 {
     IRHIShaderModule* ComputeShader = nullptr;
-    IRHIResourceLayout* ResourceLayout = nullptr;
+    TArray<IRHIResourceLayout*> ResourceLayouts;
     const char* DebugName = nullptr;
 
     bool IsValid() const { return ComputeShader != nullptr; }

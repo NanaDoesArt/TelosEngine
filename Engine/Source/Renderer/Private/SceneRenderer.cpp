@@ -139,7 +139,7 @@ void FSceneRenderer::RenderViewFamily(
                     Primitive->VertexCount,
                     Primitive->IndexCount,
                     Primitive->ViewProjectionUniform
-                        ? Primitive->ViewProjectionUniform->GetDesc().Name
+                        ? Primitive->ViewProjectionUniform->GetDesc().Name.CStr()
                         : "<none>");
             }
 

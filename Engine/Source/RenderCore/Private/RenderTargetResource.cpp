@@ -160,7 +160,7 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
     Pipeline.Reset();
-    BindingSet.Reset();
+    BindingSets.Empty();
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
@@ -183,7 +183,8 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     FRHIGraphicsPipelineDesc Desc;
     Desc.VertexShader = Program.VertexShader.Get();
     Desc.FragmentShader = Program.FragmentShader.Get();
-    Desc.ResourceLayout = Program.ResourceLayout.Get();
+    for (const TUniquePtr<IRHIResourceLayout>& Layout : Program.ResourceLayouts)
+        Desc.ResourceLayouts.Add(Layout.Get());
     Desc.Topology = ERHIPrimitiveTopology::TriangleList;
     Desc.State = PipelineState;
     Desc.ColorFormats.Add(Target->GetColorFormat());
@@ -222,8 +223,20 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
         return false;
-    BindingSet = Program.CreateBindingSet(*Device);
-    return BindingSet.IsValid() && CommandList->SetBindingSet(0, *BindingSet);
+    BindingSets = Program.CreateBindingSets(*Device);
+    if (BindingSets.Num() != Program.ResourceLayouts.Num())
+        return false;
+
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(BindingSets.Num()); ++SetIndex)
+    {
+        TUniquePtr<IRHIBindingSet>& BindingSet = BindingSets[static_cast<int32_t>(SetIndex)];
+        if (!BindingSet.IsValid()
+            || !CommandList->SetBindingSet(SetIndex, *BindingSet))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 void FRenderPass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Texture)
 {

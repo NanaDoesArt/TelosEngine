@@ -43,9 +43,9 @@ struct FShaderProgramParameter
 
 struct FShaderUniformDesc
 {
-    const char* Name = nullptr;
+    FString Name;
     uint16_t Count = 1;
-    bool IsValid() const { return Name && Name[0] != '\0' && Count > 0; }
+    bool IsValid() const { return !Name.IsEmpty() && Count > 0; }
 };
 
 class RenderCore_API FVertexBuffer
@@ -133,22 +133,37 @@ public:
 private:
     friend class FRenderPass;
     friend class FComputePass;
-    struct FUniformBuffer { uint32_t Binding = 0; uint32_t Size = 0; TUniquePtr<IRHIBuffer> Resource; };
+    struct FUniformBuffer
+    {
+        uint32_t SetIndex = 0;
+        uint32_t Binding = 0;
+        uint32_t Size = 0;
+        TUniquePtr<IRHIBuffer> Resource;
+    };
     struct FResourceBinding
     {
         FString Name;
         ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
+        uint32_t SetIndex = 0;
         uint32_t Binding = 0;
         FTexture* Texture = nullptr;
         FStorageBuffer* StorageBuffer = nullptr;
     };
-    struct FNamedUniform { FShaderUniform Uniform; uint32_t Binding = 0; uint32_t Offset = 0; uint32_t Size = 0; };
+    struct FNamedUniform
+    {
+        FString Name;
+        FShaderUniform Uniform;
+        uint32_t SetIndex = 0;
+        uint32_t Binding = 0;
+        uint32_t Offset = 0;
+        uint32_t Size = 0;
+    };
 
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
     bool SetTextureResource(const char* Name, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
-    TUniquePtr<IRHIBindingSet> CreateBindingSet(IRHIDevice& Device);
+    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(IRHIDevice& Device);
 
     TArray<FUniformBuffer> UniformBuffers;
     TArray<FResourceBinding> ResourceBindings;
@@ -157,7 +172,7 @@ private:
     TUniquePtr<IRHIShaderModule> VertexShader;
     TUniquePtr<IRHIShaderModule> FragmentShader;
     TUniquePtr<IRHIShaderModule> ComputeShader;
-    TUniquePtr<IRHIResourceLayout> ResourceLayout;
+    TArray<TUniquePtr<IRHIResourceLayout>> ResourceLayouts;
     TUniquePtr<IRHIGraphicsPipeline> GraphicsPipeline;
     TUniquePtr<IRHIComputePipeline> ComputePipeline;
     uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
@@ -176,8 +191,8 @@ public:
     bool IsValid() const;
     bool Begin();
     bool BindProgram(FShaderProgram& Program);
-    bool BindStorageBuffer(uint8_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
-    bool BindStorageTexture(uint8_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageTexture(uint32_t SetIndex, uint32_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
     bool SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     bool BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1);
@@ -190,7 +205,7 @@ private:
     TUniquePtr<IRHICommandList> CommandList;
     TUniquePtr<IRHIFence> Fence;
     TUniquePtr<IRHIComputePipeline> Pipeline;
-    TUniquePtr<IRHIBindingSet> BindingSet;
+    TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     FShaderProgram* Program = nullptr;
     uint64_t FenceValue = 0;
 };

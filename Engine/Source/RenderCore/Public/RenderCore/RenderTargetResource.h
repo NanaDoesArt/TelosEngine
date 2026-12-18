@@ -68,7 +68,7 @@ private:
     TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
     IRHITextureView* AcquiredColorImage = nullptr;
     TUniquePtr<IRHIGraphicsPipeline> Pipeline;
-    TUniquePtr<IRHIBindingSet> BindingSet;
+    TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     FShaderProgram* CurrentProgram = nullptr;
     FVertexBuffer* CurrentVertexBuffer = nullptr;
     FRHIPipelineState PipelineState;
