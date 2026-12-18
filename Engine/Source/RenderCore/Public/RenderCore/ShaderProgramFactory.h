@@ -29,7 +29,7 @@ struct FShaderProgramSourceDesc
     TArray<FString> Definitions;
     FString DebugName;
 
-    // Primarily useful for inspecting generated intermediate shader source.
+    // Preserve generated target output artifacts for inspection.
     bool bKeepIntermediate = false;
 
     bool IsCompute() const
