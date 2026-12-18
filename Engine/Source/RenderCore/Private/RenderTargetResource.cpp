@@ -72,12 +72,12 @@ bool FRenderPass::CreateFramebufferForPass()
     if (!Target->IsWindowTarget())
         return Target->Framebuffer.IsValid();
 
-    IRHITextureView* ColorAttachment = Target->AcquireColorAttachment(*this);
-    if (!ColorAttachment)
+    AcquiredColorImage = Target->AcquireColorAttachment(*this);
+    if (!AcquiredColorImage)
         return false;
 
     FRHIFramebufferDesc Desc;
-    Desc.ColorAttachments.Add(ColorAttachment);
+    Desc.ColorAttachments.Add(AcquiredColorImage);
     if (Target->DepthTexture.GetRHITextureView())
         Desc.DepthStencilAttachment = Target->DepthTexture.GetRHITextureView();
     Desc.Width = Target->GetWidth();
@@ -101,6 +101,31 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     bWindowPass = Target->IsWindowTarget();
     if (!CommandList->Begin())
         return;
+
+    TArray<FRHIResourceBarrierDesc> BeginBarriers;
+    FRHIResourceBarrierDesc ColorBegin;
+    ColorBegin.Resource = bWindowPass ? static_cast<IRHIResource*>(AcquiredColorImage)
+        : static_cast<IRHIResource*>(Target->ColorTexture.GetRHITextureView());
+    ColorBegin.Before = bWindowPass ? ERHIResourceState::Present : Target->ColorState;
+    ColorBegin.After = ERHIResourceState::RenderTarget;
+    if (ColorBegin.Resource)
+        BeginBarriers.Add(ColorBegin);
+
+    if (IRHITextureView* DepthView = Target->DepthTexture.GetRHITextureView())
+    {
+        FRHIResourceBarrierDesc DepthBegin;
+        DepthBegin.Resource = DepthView;
+        DepthBegin.Before = Target->DepthState;
+        DepthBegin.After = ERHIResourceState::DepthWrite;
+        BeginBarriers.Add(DepthBegin);
+    }
+
+    if (!BeginBarriers.IsEmpty()
+        && !CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
+    {
+        CommandList->End();
+        return;
+    }
 
     FRHIRenderPassDesc Desc;
     Desc.Framebuffer = bWindowPass ? TransientFramebuffer.Get() : Target->Framebuffer.Get();
@@ -235,6 +260,39 @@ void FRenderPass::End()
     if (!bRecording)
         return;
     CommandList->EndRenderPass();
+
+    TArray<FRHIResourceBarrierDesc> EndBarriers;
+    if (bWindowPass && AcquiredColorImage)
+    {
+        FRHIResourceBarrierDesc ColorEnd;
+        ColorEnd.Resource = AcquiredColorImage;
+        ColorEnd.Before = ERHIResourceState::RenderTarget;
+        ColorEnd.After = ERHIResourceState::Present;
+        EndBarriers.Add(ColorEnd);
+    }
+    else if (Target && Target->ColorTexture.GetRHITextureView())
+    {
+        FRHIResourceBarrierDesc ColorEnd;
+        ColorEnd.Resource = Target->ColorTexture.GetRHITextureView();
+        ColorEnd.Before = ERHIResourceState::RenderTarget;
+        ColorEnd.After = ERHIResourceState::ShaderResource;
+        EndBarriers.Add(ColorEnd);
+        Target->ColorState = ERHIResourceState::ShaderResource;
+    }
+
+    if (Target && Target->DepthTexture.GetRHITextureView())
+    {
+        FRHIResourceBarrierDesc DepthEnd;
+        DepthEnd.Resource = Target->DepthTexture.GetRHITextureView();
+        DepthEnd.Before = ERHIResourceState::DepthWrite;
+        DepthEnd.After = ERHIResourceState::DepthRead;
+        EndBarriers.Add(DepthEnd);
+        Target->DepthState = ERHIResourceState::DepthRead;
+    }
+
+    if (!EndBarriers.IsEmpty())
+        CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
+
     if (CommandList->End())
     {
         Submit();
@@ -249,6 +307,7 @@ void FRenderPass::End()
     bRecording = false;
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
+    AcquiredColorImage = nullptr;
 }
 
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
@@ -265,6 +324,8 @@ bool FRenderTargetResource::Create(IRHIDevice& InDevice, const FRenderTargetReso
     bWindowTarget = Desc.bWindow;
     ColorFormat = ToRHIFormat(Desc.ColorFormat);
     DepthFormat = ToRHIFormat(Desc.DepthFormat);
+    ColorState = ERHIResourceState::Undefined;
+    DepthState = ERHIResourceState::Undefined;
     ClearColor = FLinearColor(0.055f, 0.065f, 0.085f, 1.0f);
 
     if (bWindowTarget)
@@ -376,6 +437,8 @@ void FRenderTargetResource::Destroy()
     bWindowTarget = false;
     ColorFormat = ERHIFormat::BGRA8Unorm;
     DepthFormat = ERHIFormat::D24S8;
+    ColorState = ERHIResourceState::Undefined;
+    DepthState = ERHIResourceState::Undefined;
 }
 bool FRenderTargetResource::IsValid() const
 {
@@ -411,6 +474,8 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
 
     Width = InWidth; Height = InHeight;
     ColorTexture.Destroy(); DepthTexture.Destroy(); Framebuffer.Reset();
+    ColorState = ERHIResourceState::Undefined;
+    DepthState = ERHIResourceState::Undefined;
     return RecreateOffscreenAttachments();
 }
 TUniquePtr<FRenderPass> FRenderTargetResource::CreatePass(const char* InDebugName)

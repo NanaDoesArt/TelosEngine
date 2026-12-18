@@ -66,6 +66,7 @@ private:
     TUniquePtr<IRHICommandList> CommandList;
     TUniquePtr<IRHIFence> Fence;
     TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+    IRHITextureView* AcquiredColorImage = nullptr;
     TUniquePtr<IRHIGraphicsPipeline> Pipeline;
     TUniquePtr<IRHIBindingSet> BindingSet;
     FShaderProgram* CurrentProgram = nullptr;
@@ -123,6 +124,8 @@ private:
     FTexture DepthTexture;
     TUniquePtr<FRenderPass> PrimaryPass;
     FLinearColor ClearColor{0.055f, 0.065f, 0.085f, 1.0f};
+    ERHIResourceState ColorState = ERHIResourceState::Undefined;
+    ERHIResourceState DepthState = ERHIResourceState::Undefined;
     ERHIFormat ColorFormat = ERHIFormat::BGRA8Unorm;
     ERHIFormat DepthFormat = ERHIFormat::D24S8;
     uint32_t Width = 0;
