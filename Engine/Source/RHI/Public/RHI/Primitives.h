@@ -186,12 +186,15 @@ struct FRHISamplerDesc
     float MinLod = 0.0f;
     float MaxLod = 1000.0f;
     float MaxAnisotropy = 1.0f;
+    bool bComparison = false;
+    ERHIDepthCompare CompareFunction = ERHIDepthCompare::LessEqual;
     const char* DebugName = nullptr;
 };
 
 struct FRHIShaderModuleDesc
 {
     ERHIShaderStage Stage = ERHIShaderStage::Vertex;
+    ERHIShaderBinaryFormat Format = ERHIShaderBinaryFormat::Unknown;
     const void* Code = nullptr;
     uint64_t CodeSize = 0;
     const char* EntryPoint = "main";
@@ -199,7 +202,9 @@ struct FRHIShaderModuleDesc
 
     bool IsValid() const
     {
-        return Code != nullptr && CodeSize > 0 && EntryPoint != nullptr && EntryPoint[0] != '\0';
+        return Format != ERHIShaderBinaryFormat::Unknown
+            && Code != nullptr && CodeSize > 0
+            && EntryPoint != nullptr && EntryPoint[0] != '\0';
     }
 };
 
@@ -222,6 +227,8 @@ struct FRHIBindingResource
     uint32_t Binding = 0;
     uint32_t ArrayElement = 0;
     IRHIBuffer* Buffer = nullptr;
+    uint64_t BufferOffset = 0;
+    uint64_t BufferSize = 0;
     IRHITextureView* Texture = nullptr;
     IRHISampler* Sampler = nullptr;
 };
