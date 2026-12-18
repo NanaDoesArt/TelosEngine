@@ -568,6 +568,19 @@ enum class ERHIShaderStage : uint8_t
     Compute
 };
 
+enum class ERHIShaderBinaryFormat : uint8_t
+{
+    Unknown,
+    SPIRV,
+    DXBC,
+    DXIL,
+    GLSL,
+    GLSLES,
+    MSL,
+    MetalLibrary,
+    WGSL
+};
+
 // Representation emitted by the shader-language compiler for the active backend.
 // Source forms (GLSL/HLSL/MSL/WGSL) still require a backend-side compiler step;
 // bytecode forms (SPIRV/DXBC/DXIL) are final and are only wrapped by the backend.
