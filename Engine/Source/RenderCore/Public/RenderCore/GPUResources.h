@@ -95,7 +95,7 @@ private:
 class RenderCore_API FShaderUniform
 {
 public:
-    bool Create(IRHIDevice& Device, const FShaderUniformDesc& Desc);
+    bool Create(const FShaderUniformDesc& Desc);
     void Destroy();
     bool IsValid() const;
     const FShaderUniformDesc& GetDesc() const { return Desc; }

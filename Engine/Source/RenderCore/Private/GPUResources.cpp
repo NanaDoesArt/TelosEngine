@@ -74,7 +74,7 @@ bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
     return IsValid() && Data && Size && static_cast<uint64_t>(Offset) + Size <= Desc.Size && Resource->Readback(Offset, Data, Size);
 }
 
-bool FShaderUniform::Create(IRHIDevice&, const FShaderUniformDesc& D)
+bool FShaderUniform::Create(const FShaderUniformDesc& D)
 {
     Destroy(); if (!D.IsValid()) return false; Desc = D; return true;
 }
@@ -146,7 +146,7 @@ bool FShaderProgram::CreateBindings(IRHIDevice& Device, const TArray<FShaderProg
             FNamedUniform& Named = NamedUniforms.Emplace();
             Named.Binding = P.BindingSlot; Named.Offset = P.Offset; Named.Size = P.Size;
             FShaderUniformDesc D; D.Name = P.Name.CStr(); D.Count = P.ArrayCount ? P.ArrayCount : 1;
-            if (!Named.Uniform.Create(Device, D)) return false;
+            if (!Named.Uniform.Create(D)) return false;
         }
     }
 

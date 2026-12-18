@@ -133,15 +133,29 @@ bool FTexture::Update(
 
 bool FTexture::IsValid() const
 {
-    return Desc.IsValid()
-        && (!ExternalTexture || ExternalTexture->IsValid())
-        && (!OwnedTexture.IsValid() || OwnedTexture->IsValid());
+    if (!Desc.IsValid()
+        || (ExternalTexture && !ExternalTexture->IsValid())
+        || (OwnedTexture.IsValid() && !OwnedTexture->IsValid()))
+    {
+        return false;
+    }
+
+    // A logical FTexture may exist before it is backed by a GPU allocation.
+    // Once it owns or wraps a native texture, the explicit view and sampler are
+    // required for resource binding.
+    if (!ExternalTexture && !OwnedTexture.IsValid())
+        return true;
+
+    return TextureView.IsValid() && TextureView->IsValid()
+        && Sampler.IsValid() && Sampler->IsValid();
 }
 
 void FTexture::Destroy()
 {
     Release();
     ExternalTexture = nullptr;
+    TextureView.Reset();
+    Sampler.Reset();
     OwnedTexture.Reset();
     Desc = FTextureDesc();
 }
