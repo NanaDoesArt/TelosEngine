@@ -160,58 +160,14 @@ telos_resolve_dependency(RmlUi
 
 # 10. Rendering dependencies.
 #
-# LLGL provides the cross-platform GL-family and Metal implementations. NRI
-# provides the explicit Vulkan and Direct3D implementations. Both are private
-# dependencies of Engine::RHI; neither becomes an Engine module.
-# LLGL's upstream project enables CSharp as a project language on MSVC even
-# when its C# wrapper is disabled. The language is not used by TelosEngine,
-# but CMake still requires a compiler during configure. Reuse the compiler
-# supplied by the active Visual Studio installation when present.
-if(MSVC AND NOT CMAKE_CSharp_COMPILER)
-    # LLGL declares CSharp as a project language on MSVC even with its C#
-    # wrapper disabled. Resolve csc.exe from the active Visual Studio instance
-    # rather than assuming VSINSTALLDIR is present in every CMake invocation.
-    set(_telos_visual_studio_paths)
-    if(DEFINED ENV{VSINSTALLDIR} AND NOT "$ENV{VSINSTALLDIR}" STREQUAL "")
-        list(APPEND _telos_visual_studio_paths
-            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin/Roslyn"
-            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin")
-    endif()
-
-    find_program(_telos_vswhere
-        NAMES vswhere.exe
-        HINTS "$ENV{ProgramFiles(x86)}/Microsoft Visual Studio/Installer"
-    )
-    if(_telos_vswhere)
-        execute_process(
-            COMMAND "${_telos_vswhere}" -latest -products * -requires Microsoft.Component.MSBuild
-                -property installationPath
-            RESULT_VARIABLE _telos_vswhere_result
-            OUTPUT_VARIABLE _telos_visual_studio_installation
-            ERROR_QUIET
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-        )
-        if(_telos_vswhere_result EQUAL 0 AND NOT _telos_visual_studio_installation STREQUAL "")
-            list(APPEND _telos_visual_studio_paths
-                "${_telos_visual_studio_installation}/MSBuild/Current/Bin/Roslyn"
-                "${_telos_visual_studio_installation}/MSBuild/Current/Bin")
-        endif()
-    endif()
-
-    find_program(_telos_csharp_compiler
-        NAMES csc.exe
-        HINTS ${_telos_visual_studio_paths}
-    )
-    if(_telos_csharp_compiler)
-        set(CMAKE_CSharp_COMPILER "${_telos_csharp_compiler}" CACHE FILEPATH
-            "Visual Studio C# compiler required by LLGL's MSVC project declaration")
-    else()
-        message(FATAL_ERROR
-            "[Telos] LLGL declares CSharp as a project language on MSVC, but csc.exe "
-            "could not be found. Install the Visual Studio C# build tools or set CMAKE_CSharp_COMPILER.")
-    endif()
-endif()
-
+# LLGL provides the OpenGL / OpenGL ES compatibility implementation; NRI
+# provides the explicit Vulkan / Direct3D implementation. These third-party
+# libraries stay private to their eventual backend provider modules.
+#
+# LLGL's pinned CMake project declares CSharp unconditionally for MSVC, even
+# though TelosEngine disables all managed wrappers and examples. Patch that
+# upstream project declaration before it is configured, so Windows builds need
+# only the C/C++ toolchain.
 function(telos_setup_llgl_dependency NAME SOURCE_DIR BINARY_DIR)
     if(NOT TARGET LLGL)
         message(FATAL_ERROR "[Telos] LLGL source setup did not provide its LLGL target.")
@@ -296,14 +252,23 @@ telos_resolve_dependency(LLGL
     SOURCE_GIT_REPOSITORY https://github.com/LukasBanana/LLGL.git
     SOURCE_GIT_TAG 301c10a631b9850ee9a95bed2de8825d06a7aad4
     SOURCE_GIT_SHALLOW OFF
+    SOURCE_PATCH_COMMAND
+        "${CMAKE_COMMAND}"
+        "-DLLGL_SOURCE_DIR=<SOURCE_DIR>"
+        "-P"
+        "${CMAKE_CURRENT_LIST_DIR}/Patches/LLGL-CxxOnly.cmake"
     SOURCE_OPTIONS
         LLGL_BUILD_STATIC_LIB=ON
         LLGL_BUILD_TESTS=OFF
         LLGL_BUILD_EXAMPLES=OFF
+        LLGL_BUILD_WRAPPER_C99=OFF
+        LLGL_BUILD_WRAPPER_CSHARP=OFF
+        LLGL_BUILD_WRAPPER_GO=OFF
         LLGL_BUILD_RENDERER_NULL=OFF
         LLGL_BUILD_RENDERER_VULKAN=OFF
         LLGL_BUILD_RENDERER_DIRECT3D11=OFF
         LLGL_BUILD_RENDERER_DIRECT3D12=OFF
+        LLGL_GL_PROFILES=OpenGL Compatibility
     SOURCE_SETUP telos_setup_llgl_dependency
     TARGETS LLGL::LLGL
 )
