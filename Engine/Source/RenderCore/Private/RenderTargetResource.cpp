@@ -47,6 +47,10 @@ FRenderPass::FRenderPass(IRHIDevice& InDevice, FRenderTargetResource& InTarget, 
         CommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
     Fence = Device->CreateFence();
 }
+bool FRenderPass::IsValid() const
+{
+    return Device && Queue && Allocator.IsValid() && CommandList.IsValid() && Fence.IsValid();
+}
 FRenderPass::~FRenderPass()
 {
     if (Fence.IsValid() && FenceValue)
@@ -414,7 +418,7 @@ TUniquePtr<FRenderPass> FRenderTargetResource::CreatePass(const char* InDebugNam
     if (!Device || !Device->IsInitialized())
         return TUniquePtr<FRenderPass>();
     TUniquePtr<FRenderPass> Pass(new FRenderPass(*Device, *this, InDebugName));
-    if (!Pass.IsValid())
+    if (!Pass.IsValid() || !Pass->IsValid())
         return TUniquePtr<FRenderPass>();
     return Pass;
 }

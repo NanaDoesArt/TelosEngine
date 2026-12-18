@@ -38,6 +38,7 @@ public:
     FRenderPass(const FRenderPass&) = delete;
     FRenderPass& operator=(const FRenderPass&) = delete;
 
+    bool IsValid() const;
     void Begin(FRenderTargetResource& Target, const FIntRect& Viewport);
     void SetClearColor(const FLinearColor& Color);
     void Clear();
