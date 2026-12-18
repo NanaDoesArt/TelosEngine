@@ -32,6 +32,7 @@ on:
     branches:
       - master
       - Render-RHI
+      - Shaders-Render-RHI
       - cross-platform-support
     paths:
       - "Engine/**"
