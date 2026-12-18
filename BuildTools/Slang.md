@@ -29,7 +29,8 @@ workflow downloads the pinned Slang release, validates `slangc` and its
 runtime dependencies on both host platforms, and commits the distributions
 into `BuildTools`. Normal source changes do not rebuild these tools.
 
-The renderer migration removes the former BGFX `shaderc` stage and binary
-format. Engine::Shaders remains responsible for Slang compilation and
-reflection; target translation, persistent caching, and creation of backend-
-ready shader modules are being completed as part of the RHI/render refactor.
+The legacy backend-specific shader compiler stage and private binary format
+have been removed. Engine::Shaders remains responsible for Slang compilation
+and reflection; target translation, persistent caching, and creation of
+backend-ready shader modules are being completed as part of the RHI/render
+refactor.
