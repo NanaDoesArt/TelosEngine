@@ -129,16 +129,16 @@ void REngine::Init()
 {
     FSurfaceApplication::Create();
 
-    GEngineRenderDevice = CreateRHIDevice();
+    FRHIDeviceDesc DeviceDesc;
+    DeviceDesc.GraphicsAPI = GetGraphicsAPI();
+#if !defined(NDEBUG)
+    DeviceDesc.bEnableDebug = true;
+#endif
+    DeviceDesc.bVSync = true;
+
+    GEngineRenderDevice = CreateRHIDevice(DeviceDesc.GraphicsAPI);
     if (GEngineRenderDevice.IsValid())
     {
-        FRHIDeviceDesc DeviceDesc;
-        DeviceDesc.GraphicsAPI = GetGraphicsAPI();
-#if !defined(NDEBUG)
-        DeviceDesc.bEnableDebug = true;
-#endif
-        DeviceDesc.bVSync = true;
-
         if (!GEngineRenderDevice->Initialize(DeviceDesc))
         {
             TELOS_LOG(LogCore, Error, "[Engine] Failed to initialize the RHI device.");
