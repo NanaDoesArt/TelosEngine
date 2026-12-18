@@ -46,48 +46,80 @@ namespace
         return true;
     }
 
-    ERHIShaderParameterKind ToRHIParameterKind(EShaderParameterKind Kind)
+    ERenderShaderParameterKind ToRenderParameterKind(EShaderParameterKind Kind)
     {
         switch (Kind)
         {
-        case EShaderParameterKind::Uniform: return ERHIShaderParameterKind::Uniform;
-        case EShaderParameterKind::UniformBuffer: return ERHIShaderParameterKind::UniformBuffer;
-        case EShaderParameterKind::Texture: return ERHIShaderParameterKind::Texture;
-        case EShaderParameterKind::Sampler: return ERHIShaderParameterKind::Sampler;
-        case EShaderParameterKind::StorageTexture: return ERHIShaderParameterKind::StorageTexture;
-        case EShaderParameterKind::StorageBuffer: return ERHIShaderParameterKind::StorageBuffer;
-        default: return ERHIShaderParameterKind::Uniform;
+        case EShaderParameterKind::Uniform: return ERenderShaderParameterKind::Uniform;
+        case EShaderParameterKind::UniformBuffer: return ERenderShaderParameterKind::UniformBuffer;
+        case EShaderParameterKind::Texture: return ERenderShaderParameterKind::Texture;
+        case EShaderParameterKind::Sampler: return ERenderShaderParameterKind::Sampler;
+        case EShaderParameterKind::StorageTexture: return ERenderShaderParameterKind::StorageTexture;
+        case EShaderParameterKind::StorageBuffer: return ERenderShaderParameterKind::StorageBuffer;
+        default: return ERenderShaderParameterKind::Uniform;
         }
     }
 
-    ERHIShaderParameterValueType ToRHIParameterValueType(EShaderParameterValueType Type)
+    ERenderShaderParameterValueType ToRenderParameterValueType(EShaderParameterValueType Type)
     {
         switch (Type)
         {
-        case EShaderParameterValueType::Scalar: return ERHIShaderParameterValueType::Scalar;
-        case EShaderParameterValueType::Vector: return ERHIShaderParameterValueType::Vector;
-        case EShaderParameterValueType::Matrix: return ERHIShaderParameterValueType::Matrix;
-        case EShaderParameterValueType::Texture: return ERHIShaderParameterValueType::Texture;
-        case EShaderParameterValueType::Sampler: return ERHIShaderParameterValueType::Sampler;
-        case EShaderParameterValueType::Storage: return ERHIShaderParameterValueType::Storage;
-        default: return ERHIShaderParameterValueType::Unknown;
+        case EShaderParameterValueType::Scalar: return ERenderShaderParameterValueType::Scalar;
+        case EShaderParameterValueType::Vector: return ERenderShaderParameterValueType::Vector;
+        case EShaderParameterValueType::Matrix: return ERenderShaderParameterValueType::Matrix;
+        case EShaderParameterValueType::Texture: return ERenderShaderParameterValueType::Texture;
+        case EShaderParameterValueType::Sampler: return ERenderShaderParameterValueType::Sampler;
+        case EShaderParameterValueType::Storage: return ERenderShaderParameterValueType::Storage;
+        default: return ERenderShaderParameterValueType::Unknown;
         }
     }
 
-    ERHIShaderParameterAccess ToRHIParameterAccess(EShaderParameterAccess Access)
+    ERenderShaderParameterAccess ToRenderParameterAccess(EShaderParameterAccess Access)
     {
         switch (Access)
         {
-        case EShaderParameterAccess::ReadOnly: return ERHIShaderParameterAccess::ReadOnly;
-        case EShaderParameterAccess::WriteOnly: return ERHIShaderParameterAccess::WriteOnly;
-        case EShaderParameterAccess::ReadWrite: return ERHIShaderParameterAccess::ReadWrite;
-        default: return ERHIShaderParameterAccess::None;
+        case EShaderParameterAccess::ReadOnly: return ERenderShaderParameterAccess::ReadOnly;
+        case EShaderParameterAccess::WriteOnly: return ERenderShaderParameterAccess::WriteOnly;
+        case EShaderParameterAccess::ReadWrite: return ERenderShaderParameterAccess::ReadWrite;
+        default: return ERenderShaderParameterAccess::None;
+        }
+    }
+
+    ERenderShaderScalarType ToRenderScalarType(EShaderScalarType Type)
+    {
+        switch (Type)
+        {
+        case EShaderScalarType::Bool: return ERenderShaderScalarType::Bool;
+        case EShaderScalarType::Int: return ERenderShaderScalarType::Int;
+        case EShaderScalarType::UInt: return ERenderShaderScalarType::UInt;
+        case EShaderScalarType::Float: return ERenderShaderScalarType::Float;
+        case EShaderScalarType::Double: return ERenderShaderScalarType::Double;
+        default: return ERenderShaderScalarType::Unknown;
+        }
+    }
+
+    ERenderShaderResourceDimension ToRenderResourceDimension(EShaderResourceDimension Dimension)
+    {
+        switch (Dimension)
+        {
+        case EShaderResourceDimension::Texture1D: return ERenderShaderResourceDimension::Texture1D;
+        case EShaderResourceDimension::Texture2D: return ERenderShaderResourceDimension::Texture2D;
+        case EShaderResourceDimension::Texture2DArray: return ERenderShaderResourceDimension::Texture2DArray;
+        case EShaderResourceDimension::Texture2DMS: return ERenderShaderResourceDimension::Texture2DMS;
+        case EShaderResourceDimension::Texture2DMSArray: return ERenderShaderResourceDimension::Texture2DMSArray;
+        case EShaderResourceDimension::Texture3D: return ERenderShaderResourceDimension::Texture3D;
+        case EShaderResourceDimension::TextureCube: return ERenderShaderResourceDimension::TextureCube;
+        case EShaderResourceDimension::TextureCubeArray: return ERenderShaderResourceDimension::TextureCubeArray;
+        case EShaderResourceDimension::TypedBuffer: return ERenderShaderResourceDimension::TypedBuffer;
+        case EShaderResourceDimension::StructuredBuffer: return ERenderShaderResourceDimension::StructuredBuffer;
+        case EShaderResourceDimension::ByteAddressBuffer: return ERenderShaderResourceDimension::ByteAddressBuffer;
+        default: return ERenderShaderResourceDimension::Unknown;
         }
     }
 
     bool AreParametersCompatible(
-        const FRHIShaderParameter& A,
-        const FRHIShaderParameter& B)
+        const FShaderProgramParameter& A,
+        const FShaderProgramParameter& B)
     {
         return A.Name == B.Name
             && A.TypeName == B.TypeName
@@ -102,13 +134,14 @@ namespace
             && A.Size == B.Size
             && A.BindingIndex == B.BindingIndex
             && A.BindingSlot == B.BindingSlot
-            && A.Access == B.Access;
+            && A.Access == B.Access
+            && A.Dimension == B.Dimension;
     }
 
     bool MergeStageParameters(
         const FShaderStageReflection& StageReflection,
         ERHIShaderStage Stage,
-        TArray<FRHIShaderParameter>& InOutParameters)
+        TArray<FShaderProgramParameter>& InOutParameters)
     {
         const uint8_t StageMask = RHIShaderStageBit(Stage);
         for (const FShaderStageParameter& Source : StageReflection.Parameters)
@@ -116,12 +149,12 @@ namespace
             if (Source.Name.IsEmpty())
                 continue;
 
-            FRHIShaderParameter Candidate;
+            FShaderProgramParameter Candidate;
             Candidate.Name = Source.Name;
             Candidate.TypeName = Source.TypeName;
-            Candidate.Kind = ToRHIParameterKind(Source.Kind);
-            Candidate.ValueType = ToRHIParameterValueType(Source.ValueType);
-            Candidate.ScalarType = ToRHIScalarType(Source.ScalarType);
+            Candidate.Kind = ToRenderParameterKind(Source.Kind);
+            Candidate.ValueType = ToRenderParameterValueType(Source.ValueType);
+            Candidate.ScalarType = ToRenderScalarType(Source.ScalarType);
             Candidate.ComponentCount = Source.ComponentCount;
             Candidate.RowCount = Source.RowCount;
             Candidate.ColumnCount = Source.ColumnCount;
@@ -130,12 +163,13 @@ namespace
             Candidate.Size = Source.Size;
             Candidate.BindingIndex = Source.BindingIndex;
             Candidate.BindingSlot = Source.BindingSlot;
-            Candidate.Access = ToRHIParameterAccess(Source.Access);
+            Candidate.Access = ToRenderParameterAccess(Source.Access);
+            Candidate.Dimension = ToRenderResourceDimension(Source.Dimension);
             Candidate.StageMask = StageMask;
             Candidate.bUsed = Source.bUsed;
 
-            FRHIShaderParameter* Existing = nullptr;
-            for (FRHIShaderParameter& Parameter : InOutParameters)
+            FShaderProgramParameter* Existing = nullptr;
+            for (FShaderProgramParameter& Parameter : InOutParameters)
             {
                 if (Parameter.Name == Candidate.Name)
                 {
@@ -305,7 +339,7 @@ namespace
         if (!FShaderCompiler::CompileComputeToTarget(EffectiveDesc.ComputeShader, &Reflection))
             return false;
 
-        TArray<FRHIShaderParameter> ProgramParameters;
+        TArray<FShaderProgramParameter> ProgramParameters;
         if (!MergeStageParameters(Reflection, ERHIShaderStage::Compute, ProgramParameters))
             return false;
 
@@ -380,7 +414,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
-    TArray<FRHIShaderParameter> ProgramParameters;
+    TArray<FShaderProgramParameter> ProgramParameters;
     if (!MergeStageParameters(VertexReflection, ERHIShaderStage::Vertex, ProgramParameters)
         || !MergeStageParameters(FragmentReflection, ERHIShaderStage::Fragment, ProgramParameters))
     {
