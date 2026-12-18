@@ -99,8 +99,10 @@ struct FRHIRenderTargetDesc
 struct FRHIDeviceDesc
 {
     ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
+    uint32_t AdapterIndex = 0;
     bool bEnableDebug = false;
     bool bVSync = true;
+    bool bPreferHighPerformance = true;
 };
 
 // Capabilities are unknown until the backend has completed native device
@@ -108,8 +110,49 @@ struct FRHIDeviceDesc
 struct FRHIDeviceCapabilities
 {
     bool bIsKnown = false;
+
+    // Programmable pipeline and execution features.
     bool bComputeShaders = false;
+    bool bGeometryShaders = false;
+    bool bTessellationShaders = false;
+    bool bIndirectDraw = false;
+    bool bInstancing = false;
+    bool bMultiDrawIndirect = false;
+
+    // Resource model features. A false value is a capability result, not a
+    // promise that the backend will silently emulate the feature.
+    bool bUniformBuffers = false;
+    bool bStorageBuffers = false;
+    bool bStorageTextures = false;
+    bool bTextureArrays = false;
+    bool bTexture3D = false;
+    bool bSamplerObjects = false;
+    bool bIndependentBlend = false;
+    bool bTimelineFences = false;
+    bool bRayTracing = false;
+
+    // Queue availability. Backends may alias queue types when the native API
+    // does not expose physically distinct queues.
+    bool bGraphicsQueue = false;
+    bool bComputeQueue = false;
+    bool bCopyQueue = false;
+
     uint32_t MaxComputeBindings = 0;
+    uint32_t MaxTextureDimension2D = 0;
+    uint32_t MaxBufferSize = 0;
+    uint32_t MaxColorAttachments = 1;
+    uint32_t MaxVertexBindings = 1;
+    uint32_t MaxVertexAttributes = 8;
+    uint32_t MaxFramesInFlight = 1;
+    uint32_t SupportedSampleCounts = 1u;
+};
+
+enum class ERHITextureDimension : uint8_t
+{
+    Texture1D,
+    Texture2D,
+    Texture3D,
+    TextureCube
 };
 
 enum class ERHITextureUsage : uint8_t
@@ -128,7 +171,10 @@ struct FRHITextureDesc
     uint32_t Height = 0;
     uint32_t Depth = 1;
     uint32_t NumMips = 1;
+    uint32_t ArrayLayers = 1;
+    uint8_t SampleCount = 1;
 
+    ERHITextureDimension Dimension = ERHITextureDimension::Texture2D;
     ERHIFormat Format = ERHIFormat::RGBA8Unorm;
     ERHITextureUsage Usage = ERHITextureUsage::ShaderResource;
 
@@ -138,6 +184,7 @@ struct FRHITextureDesc
     bool IsValid() const
     {
         return Width > 0 && Height > 0 && Depth > 0 && NumMips > 0
+            && ArrayLayers > 0 && SampleCount > 0
             && Format != ERHIFormat::Unknown;
     }
 
