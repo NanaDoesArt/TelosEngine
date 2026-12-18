@@ -43,45 +43,55 @@ IMPLEMENT_MODULE(FRHIModule)
 
 TUniquePtr<IRHIDevice> CreateRHIDevice(ERHIGraphicsAPI RequestedAPI)
 {
-    TArray<IRHIBackend*> Backends = FModuleManager::Get().GetModularFeatures<IRHIBackend>();
-    IRHIBackend* SelectedBackend = nullptr;
+    const TArray<IRHIBackend*> RegisteredBackends =
+        FModuleManager::Get().GetModularFeatures<IRHIBackend>();
 
-    for (IRHIBackend* Backend : Backends)
+    TArray<IRHIBackend*> Candidates;
+    for (IRHIBackend* Backend : RegisteredBackends)
     {
-        if (!Backend || !Backend->SupportsAPI(RequestedAPI))
+        if (Backend && Backend->SupportsAPI(RequestedAPI))
         {
-            continue;
-        }
-
-        if (!SelectedBackend
-            || Backend->GetPriority() > SelectedBackend->GetPriority()
-            || (Backend->GetPriority() == SelectedBackend->GetPriority()
-                && std::strcmp(Backend->GetName(), SelectedBackend->GetName()) < 0))
-        {
-            SelectedBackend = Backend;
+            Candidates.Add(Backend);
         }
     }
 
-    if (!SelectedBackend)
+    while (!Candidates.IsEmpty())
     {
-        TELOS_LOG(LogCore, Error,
-            "[RHI] No registered backend supports requested graphics API {}.",
-            static_cast<uint32_t>(RequestedAPI));
-        return TUniquePtr<IRHIDevice>();
+        int32_t BestIndex = 0;
+        for (int32_t Index = 1; Index < Candidates.Num(); ++Index)
+        {
+            IRHIBackend* Candidate = Candidates[Index];
+            IRHIBackend* CurrentBest = Candidates[BestIndex];
+            if (Candidate->GetPriority() > CurrentBest->GetPriority()
+                || (Candidate->GetPriority() == CurrentBest->GetPriority()
+                    && std::strcmp(Candidate->GetName(), CurrentBest->GetName()) < 0))
+            {
+                BestIndex = Index;
+            }
+        }
+
+        IRHIBackend* Backend = Candidates[BestIndex];
+        Candidates.RemoveAt(BestIndex);
+
+        TELOS_LOG(LogCore, Info,
+            "[RHI] Trying backend '{}' for graphics API {} (priority {}).",
+            Backend->GetName(),
+            static_cast<uint32_t>(RequestedAPI),
+            Backend->GetPriority());
+
+        TUniquePtr<IRHIDevice> Device = Backend->CreateDevice();
+        if (Device.IsValid())
+        {
+            return Device;
+        }
+
+        TELOS_LOG(LogCore, Warning,
+            "[RHI] Backend '{}' could not create a device; trying the next provider for the same API.",
+            Backend->GetName());
     }
 
-    TELOS_LOG(LogCore, Info,
-        "[RHI] Selected backend '{}' for graphics API {} (priority {}).",
-        SelectedBackend->GetName(),
-        static_cast<uint32_t>(RequestedAPI),
-        SelectedBackend->GetPriority());
-
-    TUniquePtr<IRHIDevice> Device = SelectedBackend->CreateDevice();
-    if (!Device.IsValid())
-    {
-        TELOS_LOG(LogCore, Error, "[RHI] Backend '{}' failed to create a device.",
-            SelectedBackend->GetName());
-    }
-
-    return Device;
+    TELOS_LOG(LogCore, Error,
+        "[RHI] No registered backend could create a device for graphics API {}.",
+        static_cast<uint32_t>(RequestedAPI));
+    return TUniquePtr<IRHIDevice>();
 }
