@@ -642,7 +642,7 @@ namespace
 
             if (!bHeadlessMode)
             {
-                SDL_WindowFlags Flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+                SDL_WindowFlags Flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_OPENGL; // TEMP-DIAG
 
                 if (Definition.bResizable)
                 {

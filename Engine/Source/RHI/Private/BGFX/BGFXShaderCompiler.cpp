@@ -633,6 +633,83 @@ namespace
         return true;
     }
 
+    // D3D12 links vertex outputs and pixel inputs by signature register
+    // index. Slang's fragment output does not mention SV_Position, so the
+    // first user varying would be assigned v0 even though the vertex shader
+    // emits SV_Position in o0 first. Declare the matching system-value input
+    // up front so the register assignments line up for PSO creation.
+    bool EnsureHLSLFragmentPositionInput(std::string& ShaderText)
+    {
+        const std::regex MainPattern("\\bmain\\s*\\(");
+        std::smatch MainMatch;
+        if (!std::regex_search(ShaderText, MainMatch, MainPattern))
+            return false;
+
+        const size_t OpenParen = static_cast<size_t>(
+            MainMatch.position(0) + MainMatch.length(0) - 1);
+        int32_t Depth = 0;
+        size_t CloseParen = std::string::npos;
+        for (size_t Index = OpenParen; Index < ShaderText.size(); ++Index)
+        {
+            if (ShaderText[Index] == '(') ++Depth;
+            else if (ShaderText[Index] == ')')
+            {
+                if (--Depth == 0)
+                {
+                    CloseParen = Index;
+                    break;
+                }
+            }
+        }
+        if (CloseParen == std::string::npos)
+            return false;
+
+        const std::string ParameterList = TrimCopy(
+            ShaderText.substr(OpenParen + 1, CloseParen - OpenParen - 1));
+        static const std::regex PositionSemanticPattern(
+            ":\\s*SV_Position\\b", std::regex::icase);
+        if (std::regex_search(ParameterList, PositionSemanticPattern))
+            return true;
+
+        static const char* const PositionDeclaration =
+            "float4 _telos_sv_position : SV_Position";
+        if (ParameterList.empty())
+        {
+            ShaderText.insert(OpenParen + 1, PositionDeclaration);
+            return true;
+        }
+
+        std::smatch ParameterMatch;
+        static const std::regex StructParameterPattern(
+            "^(?:in\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s+([A-Za-z_][A-Za-z0-9_]*)$");
+        if (std::regex_match(ParameterList, ParameterMatch, StructParameterPattern))
+        {
+            const std::string StructType = ParameterMatch.str(1);
+            const std::regex StructPattern(
+                "\\bstruct\\s+" + StructType + "\\s*\\{");
+            std::smatch StructMatch;
+            if (!std::regex_search(ShaderText, StructMatch, StructPattern))
+                return false;
+            const size_t BodyStart = static_cast<size_t>(
+                StructMatch.position(0) + StructMatch.length(0));
+            const size_t BodyEnd = ShaderText.find('}', BodyStart);
+            if (BodyEnd == std::string::npos)
+                return false;
+            const std::string Body = ShaderText.substr(BodyStart, BodyEnd - BodyStart);
+            if (std::regex_search(Body, PositionSemanticPattern))
+                return true;
+            if (Body.find("_telos_sv_position") != std::string::npos)
+                return false;
+            ShaderText.insert(BodyStart,
+                "\n    float4 _telos_sv_position : SV_Position;");
+            return true;
+        }
+
+        ShaderText.insert(OpenParen + 1,
+            std::string(PositionDeclaration) + ", ");
+        return true;
+    }
+
     bool NormalizeHLSL(
         const std::filesystem::path& Source,
         const std::filesystem::path& Output,
@@ -655,6 +732,8 @@ namespace
             "\\b" + EntryPoint + "\\b");
         std::string ShaderText = std::regex_replace(Contents.str(), EntryPointPattern, "main");
         if (!NormalizeHLSLVertexInputs(ShaderText, Desc)) return false;
+        if (Desc.Stage == ERHIShaderStage::Fragment
+            && !EnsureHLSLFragmentPositionInput(ShaderText)) return false;
         if (!FlattenSlangParameterGroupBuffers(ShaderText)) return false;
 
         std::ostringstream VaryingText;
