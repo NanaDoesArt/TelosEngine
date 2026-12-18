@@ -10,9 +10,84 @@ class FRenderPass;
 class FComputePass;
 class FTexture;
 
-// Renderer-facing reflected shader parameter metadata. This mirrors the
-// backend-neutral reflection data in RHI while keeping backend handles hidden.
-using FShaderProgramParameter = FRHIShaderParameter;
+// Shader reflection data retained by RenderCore for named binding validation.
+// The Slang compiler owns producing this metadata; RHI only sees native code and
+// resource/pipeline descriptors.
+enum class ERenderShaderParameterKind : uint8_t
+{
+    Uniform,
+    UniformBuffer,
+    Texture,
+    Sampler,
+    StorageTexture,
+    StorageBuffer
+};
+
+enum class ERenderShaderParameterValueType : uint8_t
+{
+    Scalar,
+    Vector,
+    Matrix,
+    Texture,
+    Sampler,
+    Storage,
+    Unknown
+};
+
+enum class ERenderShaderScalarType : uint8_t
+{
+    Unknown,
+    Bool,
+    Int,
+    UInt,
+    Float,
+    Double
+};
+
+enum class ERenderShaderParameterAccess : uint8_t
+{
+    None,
+    ReadOnly,
+    WriteOnly,
+    ReadWrite
+};
+
+enum class ERenderShaderResourceDimension : uint8_t
+{
+    Unknown,
+    Texture1D,
+    Texture2D,
+    Texture2DArray,
+    Texture2DMS,
+    Texture2DMSArray,
+    Texture3D,
+    TextureCube,
+    TextureCubeArray,
+    TypedBuffer,
+    StructuredBuffer,
+    ByteAddressBuffer
+};
+
+struct FShaderProgramParameter
+{
+    FString Name;
+    FString TypeName;
+    ERenderShaderParameterKind Kind = ERenderShaderParameterKind::Uniform;
+    ERenderShaderParameterValueType ValueType = ERenderShaderParameterValueType::Unknown;
+    ERenderShaderScalarType ScalarType = ERenderShaderScalarType::Unknown;
+    uint8_t ComponentCount = 1;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint16_t ArrayCount = 1;
+    uint32_t Offset = 0;
+    uint32_t Size = 0;
+    uint32_t BindingIndex = 0;
+    uint32_t BindingSlot = 0;
+    ERenderShaderParameterAccess Access = ERenderShaderParameterAccess::None;
+    ERenderShaderResourceDimension Dimension = ERenderShaderResourceDimension::Unknown;
+    uint8_t StageMask = 0;
+    bool bUsed = false;
+};
 
 // RenderCore-owned GPU resources. These wrappers deliberately expose no backend
 // handles; their RHI objects are consumed only by FRenderPass.
@@ -83,11 +158,11 @@ public:
     bool Create(
         IRHIDevice& Device,
         const FRHIShaderProgramDesc& Desc,
-        const TArray<FRHIShaderParameter>& Parameters = TArray<FRHIShaderParameter>());
+        const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
     bool Create(
         IRHIDevice& Device,
         const FRHIComputeShaderProgramDesc& Desc,
-        const TArray<FRHIShaderParameter>& Parameters = TArray<FRHIShaderParameter>());
+        const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
     void Destroy();
     bool IsValid() const;
     bool IsCompute() const { return bCompute; }
@@ -120,7 +195,7 @@ private:
         FShaderUniform Uniform;
     };
 
-    bool CreateBindings(IRHIDevice& Device, const TArray<FRHIShaderParameter>& InParameters);
+    bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     bool SetUniformBinding(
         class FRenderPass* GraphicsPass,
         class FComputePass* ComputePass,
