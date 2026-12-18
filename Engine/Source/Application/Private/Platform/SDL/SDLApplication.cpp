@@ -642,7 +642,9 @@ namespace
 
             if (!bHeadlessMode)
             {
-                SDL_WindowFlags Flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_OPENGL; // TEMP-DIAG
+                // The platform layer creates API-neutral native windows. OpenGL/Vulkan/
+                // Metal context and surface setup belongs to the selected RHI backend.
+                SDL_WindowFlags Flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
 
                 if (Definition.bResizable)
                 {
