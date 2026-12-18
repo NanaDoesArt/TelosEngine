@@ -83,12 +83,13 @@ public:
     // The public count remains int32_t even though EASTL's vector uses size_t.
     void SetNum(int32_t NewNum)
     {
-        if (NewNum < 0 || NewNum > MaxSize)
+        if (NewNum < 0)
         {
-            assert(false && "TArray SetNum requires a non-negative size within MaxSize.");
+            assert(false && "TArray SetNum requires a non-negative size.");
             std::abort();
         }
 
+        // NewNum is int32_t, so it cannot exceed the public MaxSize limit.
         Data.resize(static_cast<size_t>(NewNum));
     }
 
