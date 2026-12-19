@@ -3,6 +3,7 @@
 #include "Core.h"
 #include "Serialization.h"
 
+#include <algorithm>
 #include <string>
 #include <unordered_set>
 #include <unordered_map>
@@ -346,49 +347,71 @@ bool LoadObjectGraph(
 
     // Version 2 records describe a self-contained ownership tree. Validate
     // that every non-root record's Outer chain reaches the graph root before
-    // running any constructors or mutating the object registry.
-    if (Version >= 2)
+    // running any constructors or mutating the object registry. Also derive a
+    // parent-before-child construction order so constructors and PostConstruct()
+    // observe the correct Outer hierarchy.
+    std::unordered_map<std::string, size_t> RecordIndices;
+    std::vector<size_t> ConstructionOrder;
+    std::vector<size_t> OuterDepths;
+    try
     {
-        std::unordered_map<std::string, size_t> RecordIndices;
-        try
+        ConstructionOrder.resize(Records.size());
+        for (size_t Index = 0; Index < Records.size(); ++Index)
+            ConstructionOrder[Index] = Index;
+
+        if (Version >= 2)
         {
             RecordIndices.reserve(Records.size());
             for (size_t Index = 0; Index < Records.size(); ++Index)
                 RecordIndices.emplace(Records[Index].PersistentID.CStr(), Index);
-        }
-        catch (...)
-        {
-            Ar.SetError();
-            return false;
-        }
 
-        const std::string RootID = Records.front().PersistentID.CStr();
-        for (size_t Index = 1; Index < Records.size(); ++Index)
-        {
-            std::string OuterID = Records[Index].OuterPersistentID.CStr();
-            bool bReachedRoot = false;
-            // A valid chain reaches the root in at most Records.size() hops.
-            // The bound also detects cycles without allocating a visited set.
-            for (size_t Depth = 0; Depth < Records.size(); ++Depth)
-            {
-                if (OuterID == RootID)
-                {
-                    bReachedRoot = true;
-                    break;
-                }
-                if (OuterID.empty())
-                    break;
-                const auto OuterRecord = RecordIndices.find(OuterID);
-                if (OuterRecord == RecordIndices.end() || OuterRecord->second == 0)
-                    break;
-                OuterID = Records[OuterRecord->second].OuterPersistentID.CStr();
-            }
-            if (!bReachedRoot)
+            if (!Records.front().OuterPersistentID.IsEmpty())
             {
                 Ar.SetError();
                 return false;
             }
+
+            OuterDepths.resize(Records.size(), 0);
+            const std::string RootID = Records.front().PersistentID.CStr();
+            for (size_t Index = 1; Index < Records.size(); ++Index)
+            {
+                std::string OuterID = Records[Index].OuterPersistentID.CStr();
+                bool bReachedRoot = false;
+                // A valid chain reaches the root in at most Records.size() hops.
+                // The bound also detects cycles without allocating a visited set.
+                for (size_t Depth = 1; Depth <= Records.size(); ++Depth)
+                {
+                    if (OuterID == RootID)
+                    {
+                        OuterDepths[Index] = Depth;
+                        bReachedRoot = true;
+                        break;
+                    }
+                    if (OuterID.empty())
+                        break;
+                    const auto OuterRecord = RecordIndices.find(OuterID);
+                    if (OuterRecord == RecordIndices.end() || OuterRecord->second == 0)
+                        break;
+                    OuterID = Records[OuterRecord->second].OuterPersistentID.CStr();
+                }
+                if (!bReachedRoot)
+                {
+                    Ar.SetError();
+                    return false;
+                }
+            }
+
+            std::stable_sort(ConstructionOrder.begin(), ConstructionOrder.end(),
+                [&](size_t Left, size_t Right)
+                {
+                    return OuterDepths[Left] < OuterDepths[Right];
+                });
         }
+    }
+    catch (...)
+    {
+        Ar.SetError();
+        return false;
     }
 
     if ((RequiredBaseClass && !Registry.IsRegisteredClass(RequiredBaseClass)) ||
@@ -421,11 +444,28 @@ bool LoadObjectGraph(
     }
 
     // The registry records every instance created during this scope, including constructor
-    // subobjects whose explicit Outer is not one of the serialized graph members.
-    for (size_t Index = 0; Index < Records.size(); ++Index)
+    // subobjects whose explicit Outer is not one of the serialized graph members. Version-two
+    // records are constructed parent-first with their actual Outer already available.
+    for (const size_t Index : ConstructionOrder)
     {
         FGraphRecord& Record = Records[Index];
-        RObject* RecordOuter = Index == 0 ? Outer : Root;
+        RObject* RecordOuter = Outer;
+        if (Index != 0 && Version >= 2)
+        {
+            const auto Parent = RecordIndices.find(Record.OuterPersistentID.CStr());
+            if (Parent == RecordIndices.end() || !Records[Parent->second].Object)
+            {
+                Ar.SetError();
+                Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
+                return false;
+            }
+            RecordOuter = Records[Parent->second].Object;
+        }
+        else if (Index != 0)
+        {
+            RecordOuter = Root;
+        }
+
         const FClassInfo* Contract = Index == 0 ? RootContract : Record.Class;
         try
         {
@@ -479,32 +519,6 @@ bool LoadObjectGraph(
     {
         Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
         return false;
-    }
-
-    // Restore non-root Outer relationships after all graph identities exist.
-    for (size_t Index = 1; Index < Records.size(); ++Index)
-    {
-        FGraphRecord& Record = Records[Index];
-        if (Version < 2 || Record.OuterPersistentID.IsEmpty())
-            continue;
-
-        // Version 2 graph records are self-contained: every non-root
-        // Outer must be another member of this graph. Resolving an arbitrary
-        // live object by PersistentID would make loading depend on process state
-        // and could attach asset subobjects outside the asset's package tree.
-        const auto Found = ObjectsByPersistentID.find(Record.OuterPersistentID.CStr());
-        if (Record.OuterPersistentID.IsEmpty() || Found == ObjectsByPersistentID.end())
-        {
-            Ar.SetError();
-            break;
-        }
-        RObject* ResolvedOuter = Found->second;
-        Record.Object->SetOuter(ResolvedOuter);
-        if (Record.Object->GetOuter() != ResolvedOuter)
-        {
-            Ar.SetError();
-            break;
-        }
     }
 
     if (Ar.IsError())
