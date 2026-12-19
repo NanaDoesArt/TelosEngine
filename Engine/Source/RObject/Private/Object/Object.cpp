@@ -1474,6 +1474,13 @@ void FObjectRegistry::Shutdown()
             Package ? Package->GetChildren().Num() : 0
         );
     }
+    for (const auto& Pair : ContentPackagesByPath)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Content package '{}' survived object runtime shutdown.",
+            Pair.first.CStr());
+    }
+    ContentPackagesByPath.Empty();
     ModulePackages.Empty();
     PackagesByPath.Empty();
 
