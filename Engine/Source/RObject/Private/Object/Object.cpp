@@ -809,6 +809,21 @@ RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObjec
         return nullptr;
     }
 
+    // Abstract reflected classes still receive class default objects during
+    // registration, but they are never valid runtime construction targets.
+    // Enforce the metadata contract here so every construction path (typed,
+    // name-based and deserialization) observes the same rule.
+    if (Info->GetTypeInfo()->Metadata.Has("Abstract"))
+    {
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Refusing to construct abstract class '{}'.",
+            Info->GetName().CStr()
+        );
+        return nullptr;
+    }
+
     return ConstructInternal(Info, InOuter);
 }
 
