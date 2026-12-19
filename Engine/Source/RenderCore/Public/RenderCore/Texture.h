@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderCoreAPI.h"
+#include "RenderDevice.h"
 #include "HAL/PixelFormat.h"
 #include "RenderCore/RenderResource.h"
 #include "Templates/SmartPointer.h"
@@ -9,7 +10,6 @@ class IRHITexture;
 class IRHITextureView;
 class IRHISampler;
 class IRHIDevice;
-class FRenderDevice;
 
 #include <cstdint>
 

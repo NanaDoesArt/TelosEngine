@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EngineAPI.h"
+#include "Application/ApplicationEvent.h"
 #include "Engine/Viewport.h"
 #include "Containers/String.h"
 #include "Math/Color.h"
@@ -16,7 +17,6 @@ class FRendererSceneManager;
 struct FSceneView;
 class IShaderProgramFactory;
 class RWorld;
-struct FApplicationEvent;
 
 // Engine-owned description of a scene view. Window placement is retained here for
 // input mapping and Surface presentation, while rendering uses an independent target.

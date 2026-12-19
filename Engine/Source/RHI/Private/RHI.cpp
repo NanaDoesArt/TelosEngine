@@ -7,7 +7,7 @@
 // ==============================================================================
 #include "RHI.h"
 #include "Core.h"
-#include "Backends/NRI/NriBackend.h"
+#include "Backends/NRI/NRIBackend.h"
 
 namespace
 {

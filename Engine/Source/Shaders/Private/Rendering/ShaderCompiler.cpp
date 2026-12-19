@@ -4,6 +4,7 @@
 #include "HAL/PlatformProcess.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -686,11 +687,48 @@ namespace
         }
     }
 
+    // External shader tools (slangc) dlopen their sibling libraries (slang,
+    // glslang, pthread) from the tool directory. Child processes inherit the
+    // parent environment, so make sure the tool directory is on
+    // LD_LIBRARY_PATH before spawning.
+    static void EnsureToolLibraryPath(const std::filesystem::path& Executable)
+    {
+        std::string ExecutableString = Executable.string();
+        const size_t LastSlash = ExecutableString.find_last_of("/\\");
+        if (LastSlash == std::string::npos || LastSlash == 0)
+            return;
+        const std::string ToolDirectory = ExecutableString.substr(0, LastSlash);
+        std::string ExistingPath;
+        const char* Existing = std::getenv("LD_LIBRARY_PATH");
+        if (Existing && *Existing)
+            ExistingPath = Existing;
+        bool bAlreadyPresent = false;
+        std::istringstream Paths(ExistingPath);
+        std::string Path;
+        while (std::getline(Paths, Path))
+        {
+            if (Path == ToolDirectory)
+            {
+                bAlreadyPresent = true;
+                break;
+            }
+        }
+        if (!bAlreadyPresent)
+        {
+            std::string NewPath = ToolDirectory;
+            if (!ExistingPath.empty())
+                NewPath += ":";
+            NewPath += ExistingPath;
+            setenv("LD_LIBRARY_PATH", NewPath.c_str(), 1);
+        }
+    }
+
     bool RunSlang(
         const std::filesystem::path& Executable,
         const TArray<FString>& Arguments,
         const FString& WorkingDirectory)
     {
+        EnsureToolLibraryPath(Executable);
         int32_t ReturnCode = -1;
         if (!FPlatformProcess::ExecProcess(
             FString(Executable.string().c_str()), Arguments, WorkingDirectory, ReturnCode))
