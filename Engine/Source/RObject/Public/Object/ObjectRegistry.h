@@ -515,6 +515,7 @@ public:
     RObject* FindInstance(uint64_t UniqueID) const;
     bool IsRegisteredInstance(const RObject* Instance) const;
     bool IsPendingDestroy(const RObject* Instance) const;
+    int32_t GetSharedReferenceCount(const RObject* Instance) const;
     // Resolves an object address without dereferencing it. Returns zero for null,
     // stale, or unregistered addresses; intended for raw-to-handle conversion.
     uint64_t FindUniqueID(const RObject* Instance) const;
