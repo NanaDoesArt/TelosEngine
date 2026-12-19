@@ -1193,6 +1193,20 @@ bool FObjectRegistry::IsPendingDestroy(const RObject* Instance) const
     return false;
 }
 
+int32_t FObjectRegistry::GetSharedReferenceCount(const RObject* Instance) const
+{
+    CheckGameThread("GetSharedReferenceCount");
+    if (!Instance)
+        return 0;
+
+    for (const auto& Pair : LiveInstances)
+    {
+        if (Pair.second.Instance == Instance)
+            return Pair.second.SharedReferenceCount;
+    }
+    return 0;
+}
+
 uint64_t FObjectRegistry::FindUniqueID(const RObject* Instance) const
 {
     CheckGameThread("FindUniqueID");
