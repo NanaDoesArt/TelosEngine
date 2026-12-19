@@ -898,10 +898,10 @@ bool FAssetManager::HasExternalReferencesToPackage(
 
 void FAssetManager::IndexLoadedAssetsInMountedPackages()
 {
-    // A hard reference can cause ObjectGraphSerialization to restore a referenced
-    // asset into a different mounted package. Index all mounted roots after graph
-    // restoration so later requests resolve that same instance rather than
-    // attempting to restore a duplicate PersistentID.
+    // Index the addressable root assets present under every mounted content
+    // package after graph restoration. This keeps the path cache consistent with
+    // the object runtime even when a package graph restores multiple top-level
+    // assets as part of one archive operation.
     for (const auto& MountEntry : MountedPackages)
     {
         RPackage* Package = MountEntry.second.Package.Get();
