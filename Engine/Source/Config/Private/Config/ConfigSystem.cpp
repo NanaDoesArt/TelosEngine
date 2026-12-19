@@ -468,9 +468,7 @@ bool FConfigSystem::LoadFromDirectory(
         return false;
     }
 
-    const std::filesystem::path DirectoryPath(Directory.CStr());
-    std::error_code Error;
-    if (!std::filesystem::is_directory(DirectoryPath, Error) || Error)
+    if (!FFileSystem::IsDirectory(Directory))
     {
         SetError(OutError, std::format("Config directory does not exist: {}", Directory.CStr()));
         return false;
@@ -486,48 +484,45 @@ bool FConfigSystem::LoadFromDirectory(
     }
     else
     {
-        const std::filesystem::path DefaultEnginePath = DirectoryPath / "Engine.ini";
-        if (std::filesystem::is_regular_file(DefaultEnginePath, Error) && !Error)
+        const FString DefaultEnginePath = FPaths::Combine(Directory, FString("Engine.ini"));
+        if (FFileSystem::IsRegularFile(DefaultEnginePath))
         {
-            if (!LoadFromFile(FString(DefaultEnginePath.string().c_str()), OutError))
+            if (!LoadFromFile(DefaultEnginePath, OutError))
             {
                 Reset();
                 return false;
             }
         }
-        Error.clear();
     }
 
-    std::filesystem::directory_iterator Iterator(DirectoryPath, Error);
-    if (Error)
+    TArray<FString> FileNames;
+    if (!FFileSystem::EnumerateFiles(Directory, FString(), FileNames, OutError))
     {
         SetError(OutError, std::format("Could not enumerate config directory '{}'.", Directory.CStr()));
         Reset();
         return false;
     }
 
-    for (const std::filesystem::directory_entry& Entry : Iterator)
+    for (const FString& FileName : FileNames)
     {
-        if (!Entry.is_regular_file(Error) || Error)
-        {
-            Error.clear();
+        std::string Name(FileName.CStr(), static_cast<std::size_t>(FileName.Len()));
+        const std::size_t Dot = Name.find_last_of('.');
+        if (Dot == std::string::npos)
             continue;
-        }
-
-        std::string Extension = Entry.path().extension().string();
+        std::string Extension = Name.substr(Dot);
         for (char& Character : Extension)
-        {
             if (Character >= 'A' && Character <= 'Z')
                 Character = static_cast<char>(Character - 'A' + 'a');
-        }
         if (Extension != ".ini")
             continue;
 
-        const FString Category(Entry.path().stem().string().c_str());
+        Name.resize(Dot);
+        const FString Category(Name.c_str());
         if (NormalizeCategory(Category) == "engine")
             continue;
 
-        if (!LoadCategoryFromFile(Category, FString(Entry.path().string().c_str()), OutError))
+        const FString FilePath = FPaths::Combine(Directory, FileName);
+        if (!LoadCategoryFromFile(Category, FilePath, OutError))
         {
             Reset();
             return false;
@@ -624,11 +619,15 @@ bool FConfigSystem::LoadFromLayeredDirectories(
         if (Directories[DirectoryIndex].IsEmpty())
             continue;
 
-        const std::filesystem::path DirectoryPath(Directories[DirectoryIndex].CStr());
-        std::error_code Error;
-        if (!std::filesystem::exists(DirectoryPath, Error) && !Error)
+        bool bExists = false;
+        if (!FFileSystem::Exists(Directories[DirectoryIndex], bExists, OutError))
+        {
+            Reset();
+            return false;
+        }
+        if (!bExists)
             continue;
-        if (Error || !std::filesystem::is_directory(DirectoryPath, Error) || Error)
+        if (!FFileSystem::IsDirectory(Directories[DirectoryIndex]))
         {
             SetError(OutError, std::format(
                 "Config layer is not a readable directory: '{}'.",
@@ -637,24 +636,9 @@ bool FConfigSystem::LoadFromLayeredDirectories(
             return false;
         }
 
-        std::vector<std::filesystem::path> Files;
-        std::filesystem::directory_iterator Iterator(DirectoryPath, Error);
-        const std::filesystem::directory_iterator End;
-        for (; !Error && Iterator != End; Iterator.increment(Error))
-        {
-            if (Iterator->is_regular_file(Error) && !Error)
-            {
-                std::string Extension = Iterator->path().extension().string();
-                for (char& Character : Extension)
-                    if (Character >= 'A' && Character <= 'Z')
-                        Character = static_cast<char>(Character - 'A' + 'a');
-                if (Extension == ".ini")
-                    Files.push_back(Iterator->path());
-            }
-            if (Error)
-                break;
-        }
-        if (Error)
+        TArray<FString> FileNames;
+        if (!FFileSystem::EnumerateFiles(
+                Directories[DirectoryIndex], FString(".ini"), FileNames, OutError))
         {
             SetError(OutError, std::format(
                 "Could not enumerate config layer '{}'.", Directories[DirectoryIndex].CStr()));
@@ -662,10 +646,25 @@ bool FConfigSystem::LoadFromLayeredDirectories(
             return false;
         }
 
-        std::sort(Files.begin(), Files.end());
-        for (const std::filesystem::path& FilePath : Files)
+        std::vector<std::string> SortedNames;
+        SortedNames.reserve(static_cast<std::size_t>(FileNames.Num()));
+        for (const FString& FileName : FileNames)
+            SortedNames.emplace_back(FileName.CStr(), static_cast<std::size_t>(FileName.Len()));
+        std::sort(SortedNames.begin(), SortedNames.end());
+
+        FString CanonicalDirectory;
+        FString CanonicalWritableDirectory;
+        const bool bIsWritableLayer = !UserConfigDirectory.IsEmpty()
+            && FFileSystem::GetCanonicalPath(Directories[DirectoryIndex], CanonicalDirectory)
+            && FFileSystem::GetCanonicalPath(UserConfigDirectory, CanonicalWritableDirectory)
+            && CanonicalDirectory == CanonicalWritableDirectory;
+
+        for (const std::string& FileName : SortedNames)
         {
-            std::string Name = FilePath.stem().string();
+            const std::size_t Dot = FileName.find_last_of('.');
+            if (Dot == std::string::npos)
+                continue;
+            std::string Name = FileName.substr(0, Dot);
             // BaseEngine.ini, DefaultEngine.ini, WindowsEngine.ini and
             // LinuxEngine.ini all contribute to the Engine category.
             const char* Prefixes[] = { "Base", "Default", "Windows", "Linux", "Mac", "Android" };
@@ -683,34 +682,27 @@ bool FConfigSystem::LoadFromLayeredDirectories(
             if (Name.empty())
                 continue;
             const FString Category(Name.c_str());
-            if (!LoadCategoryFromFile(
-                Category, FString(FilePath.string().c_str()), OutError))
+            const FString FilePath = FPaths::Combine(
+                Directories[DirectoryIndex], FString(FileName.c_str()));
+            if (!LoadCategoryFromFile(Category, FilePath, OutError))
             {
                 Reset();
                 return false;
             }
 
-            if (!UserConfigDirectory.IsEmpty())
+            if (bIsWritableLayer)
             {
-                std::error_code UserPathError;
-                const auto CurrentDirectory = std::filesystem::weakly_canonical(DirectoryPath, UserPathError);
-                const auto WritablePath = std::filesystem::weakly_canonical(
-                    std::filesystem::path(UserConfigDirectory.CStr()), UserPathError);
-                if (!UserPathError && CurrentDirectory == WritablePath)
+                FConfigFile UserLayer;
+                if (!FConfigFile::LoadFromFile(FilePath, UserLayer, OutError))
                 {
-                    FConfigFile UserLayer;
-                    if (!FConfigFile::LoadFromFile(
-                        FString(FilePath.string().c_str()), UserLayer, OutError))
-                    {
-                        Reset();
-                        return false;
-                    }
-                    FConfigFile* ExistingUser = UserCategoryFiles.Find(NormalizeCategory(Category));
-                    if (ExistingUser)
-                        ExistingUser->MergeFrom(UserLayer);
-                    else
-                        UserCategoryFiles.Add(NormalizeCategory(Category), std::move(UserLayer));
+                    Reset();
+                    return false;
                 }
+                FConfigFile* ExistingUser = UserCategoryFiles.Find(NormalizeCategory(Category));
+                if (ExistingUser)
+                    ExistingUser->MergeFrom(UserLayer);
+                else
+                    UserCategoryFiles.Add(NormalizeCategory(Category), std::move(UserLayer));
             }
         }
     }
