@@ -8,6 +8,7 @@
 #include "HAL/Platform.h"
 #include "HAL/PixelFormat.h"
 #include "Misc/Paths.h"
+#include "Misc/FileSystem.h"
 
 // Thread-Safe Categorized Logging
 #include "Logging/Log.h"
