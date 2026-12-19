@@ -189,8 +189,10 @@ bool FAssetRegistry::ScanPackage(
         return SetError(OutError, "The asset package directory is not accessible.");
 
     TMap<FString, FAssetData> DiscoveredAssets;
-    std::filesystem::recursive_directory_iterator Iterator(
-        Root, std::filesystem::directory_options::skip_permission_denied, Error);
+    // A registry scan must be complete or fail. Silently skipping an unreadable
+    // directory would publish a partial index and make valid assets disappear
+    // from discovery until a later refresh.
+    std::filesystem::recursive_directory_iterator Iterator(Root, Error);
     const std::filesystem::recursive_directory_iterator End;
 
     for (; !Error && Iterator != End; Iterator.increment(Error))
