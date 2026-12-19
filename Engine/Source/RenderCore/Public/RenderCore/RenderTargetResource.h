@@ -101,7 +101,6 @@ private:
     FVertexBuffer* CurrentVertexBuffer = nullptr;
     FRHIPipelineState PipelineState;
     FRHIColor ClearColor{0.055f, 0.065f, 0.085f, 1.0f};
-    uint64_t FenceValue = 0;
     bool bRecording = false;
     bool bWindowPass = false;
     const char* DebugName = nullptr;
