@@ -267,3 +267,16 @@ Invariants:
 - Shaders owns Slang compilation/reflection/cache. RHI never launches shader compilers.
 - Capability fallbacks are explicit and queryable; no feature is silently emulated with a performance cliff.
 - Resource lifetime and synchronization are correct under multiple frames in flight and parallel command recording.
+
+
+## Queue submission thread ownership
+
+Queue submission and swap-chain presentation are backend operations with thread-affinity requirements. The RHI device therefore exposes `SupportsDedicatedQueueSubmissionThread()`, which defaults to `false`. A backend must explicitly opt in only when its native API and device implementation permit queue submission and presentation to be serialized on a dedicated host thread.
+
+RenderCore creates an internal RHI submission thread only for opted-in devices. Calls made through `FRenderDevice::ExecuteRHICommand()` are synchronous from the caller's perspective: the command is executed by the RHI owner and its success result is returned before the caller proceeds. This preserves command-list, fence and present-wait lifetimes while ensuring that all submissions for the device use one serialized owner.
+
+The Render Thread remains responsible for scene preparation, command-list recording, pipeline and descriptor setup, and render-pass orchestration. The RHI thread is limited to backend queue submission, presentation, device-idle and shutdown operations; it does not inspect scene or gameplay objects.
+
+Backends that do not opt in execute these operations inline on the Render Thread. In particular, context-bound APIs must keep their context ownership rules rather than being moved to an arbitrary worker thread. The current NRI backend opts in for Vulkan and Direct3D 12; all other backends retain the inline fallback until their threading guarantees are explicitly established.
+
+The RHI submission handoff does not wait for GPU completion. Per-frame command allocators, command lists and fences are still protected by the RenderCore frame-resource rings, which wait only when an individual frame slot is reused. Resource destruction remains separately synchronized through the current conservative retirement path.
