@@ -228,6 +228,16 @@ bool FAssetManager::MountPackage(
     if (MountedPackages.Contains(PackagePath))
         return SetError(OutError, "The package namespace is already mounted.");
 
+    // One mounted root owns each virtual namespace subtree. Overlapping roots
+    // would cause recursive package scans to index the same .tasset file twice
+    // under different package identities, so keep mount namespaces disjoint.
+    for (const auto& Entry : MountedPackages)
+    {
+        if (IsPathWithinPackage(PackagePath, Entry.first) ||
+            IsPathWithinPackage(Entry.first, PackagePath))
+            return SetError(OutError, "Mounted content package namespaces must not overlap.");
+    }
+
     std::error_code Error;
     const std::filesystem::path RequestedDirectory(Directory.CStr());
     std::filesystem::create_directories(RequestedDirectory, Error);
