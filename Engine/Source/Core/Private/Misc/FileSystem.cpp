@@ -273,8 +273,18 @@ bool FFileSystem::EnumerateFiles(
             continue;
         }
         std::string FoundExtension = It->path().extension().string();
-        if (!Extension.IsEmpty() && FoundExtension != Extension.CStr())
-            continue;
+        if (!Extension.IsEmpty())
+        {
+            std::string ExpectedExtension(Extension.CStr(), static_cast<std::size_t>(Extension.Len()));
+            for (char& Character : FoundExtension)
+                if (Character >= 'A' && Character <= 'Z')
+                    Character = static_cast<char>(Character - 'A' + 'a');
+            for (char& Character : ExpectedExtension)
+                if (Character >= 'A' && Character <= 'Z')
+                    Character = static_cast<char>(Character - 'A' + 'a');
+            if (FoundExtension != ExpectedExtension)
+                continue;
+        }
         const std::string Name = It->path().filename().string();
         Discovered.Add(FString(Name.c_str()));
     }
