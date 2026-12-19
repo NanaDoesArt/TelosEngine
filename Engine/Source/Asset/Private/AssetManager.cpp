@@ -5,23 +5,14 @@
 #include "Object/ObjectSerialization.h"
 #include "Object/ObjectVisitation.h"
 #include "Serialization.h"
+#include "Misc/FileSystem.h"
+#include "Misc/Paths.h"
 
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <limits>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <unordered_set>
 #include <vector>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#endif
 
 namespace
 {
@@ -103,27 +94,20 @@ namespace
             AssetPath.CStr()[RootLength] == '/';
     }
 
-    std::filesystem::path MakeAssetFilePath(
-        const FString& Directory,
-        const FString& RelativePath)
+    FString MakeAssetFilePath(const FString& Directory, const FString& RelativePath)
     {
-        std::filesystem::path Result(Directory.CStr());
+        FString Result = Directory;
         const std::string_view Relative(RelativePath.CStr(),
             static_cast<std::size_t>(RelativePath.Len()));
-
-        // Build the path one validated segment at a time. Do not pass the
-        // virtual path directly to filesystem::path, where separators and
-        // traversal components would have platform-specific interpretations.
         std::size_t SegmentStart = 0;
         for (std::size_t Index = 0; Index <= Relative.size(); ++Index)
         {
             if (Index != Relative.size() && Relative[Index] != '/')
                 continue;
-
-            Result /= std::string(Relative.substr(SegmentStart, Index - SegmentStart));
+            Result = FPaths::Combine(Result,
+                FString(std::string(Relative.substr(SegmentStart, Index - SegmentStart)).c_str()));
             SegmentStart = Index + 1;
         }
-
         Result += ".tasset";
         return Result;
     }
@@ -148,56 +132,15 @@ namespace
     }
 
     bool WriteAssetFile(
-        const std::filesystem::path& Destination,
+        const FString& Destination,
         const TArray<uint8_t>& Bytes,
         FString* OutError)
     {
-        std::error_code Error;
-        std::filesystem::create_directories(Destination.parent_path(), Error);
-        if (Error)
-            return SetError(OutError, "Could not create the asset directory.");
-
-        std::filesystem::path Temporary = Destination;
-        Temporary += ".tmp";
-
-        {
-            std::ofstream Output(Temporary, std::ios::binary | std::ios::trunc);
-            if (!Output)
-                return SetError(OutError, "Could not open the temporary asset file for writing.");
-
-            if (Bytes.Num() > 0)
-            {
-                Output.write(
-                    reinterpret_cast<const char*>(Bytes.GetData()),
-                    static_cast<std::streamsize>(Bytes.Num()));
-            }
-            Output.flush();
-            if (!Output)
-            {
-                Output.close();
-                std::filesystem::remove(Temporary, Error);
-                return SetError(OutError, "Failed while writing the asset file.");
-            }
-        }
-
-#ifdef _WIN32
-        if (!MoveFileExW(
-                Temporary.c_str(),
-                Destination.c_str(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        {
-            std::filesystem::remove(Temporary, Error);
-            return SetError(OutError, "Could not atomically publish the asset file.");
-        }
-#else
-        std::filesystem::rename(Temporary, Destination, Error);
-        if (Error)
-        {
-            std::filesystem::remove(Temporary, Error);
-            return SetError(OutError, "Could not atomically publish the asset file.");
-        }
-#endif
-        return true;
+        if (FFileSystem::WriteFileAtomically(Destination, Bytes, OutError))
+            return true;
+        if (OutError && OutError->IsEmpty())
+            *OutError = FString("Could not atomically write the asset file.");
+        return false;
     }
 }
 
@@ -238,15 +181,12 @@ bool FAssetManager::MountPackage(
             return SetError(OutError, "Mounted content package namespaces must not overlap.");
     }
 
-    std::error_code Error;
-    const std::filesystem::path RequestedDirectory(Directory.CStr());
-    std::filesystem::create_directories(RequestedDirectory, Error);
-    if (Error || !std::filesystem::is_directory(RequestedDirectory, Error) || Error)
+    if (!FFileSystem::CreateDirectoryTree(Directory, OutError) ||
+        !FFileSystem::IsDirectory(Directory))
         return SetError(OutError, "The package mount directory could not be created or accessed.");
 
-    const std::filesystem::path CanonicalDirectory =
-        std::filesystem::weakly_canonical(RequestedDirectory, Error);
-    if (Error)
+    FString CanonicalDirectory;
+    if (!FFileSystem::GetCanonicalPath(Directory, CanonicalDirectory, OutError))
         return SetError(OutError, "The package mount directory could not be normalized.");
 
     // Content packages are separate RPackage roots. They must not borrow the
@@ -258,31 +198,24 @@ bool FAssetManager::MountPackage(
     // Object graph records preserve the Outer identity of referenced subobjects.
     // Give the content package a stable identity across process restarts so those
     // records can restore their Outer relationship to this newly-created root.
-    const std::filesystem::path PackageFile = CanonicalDirectory / ".tpackage";
+    const FString PackageFile = FPaths::Combine(CanonicalDirectory, FString(".tpackage"));
     bool bCreatedPackageDescriptor = false;
-    if (std::filesystem::exists(PackageFile, Error) && !Error)
+    bool bDescriptorExists = false;
+    if (!FFileSystem::Exists(PackageFile, bDescriptorExists, OutError))
     {
-        const uint64_t FileSize = std::filesystem::file_size(PackageFile, Error);
-        if (Error || FileSize == 0 || FileSize > 64ull * 1024ull)
-        {
-            Registry.DestroyContentPackage(Package);
-            return SetError(OutError, "The package descriptor is missing, empty, or too large.");
-        }
-
+        Registry.DestroyContentPackage(Package);
+        return SetError(OutError, "Could not inspect the package descriptor.");
+    }
+    if (bDescriptorExists)
+    {
+        uint64_t FileSize = 0;
         TArray<uint8_t> Bytes;
-        Bytes.SetNum(static_cast<int32_t>(FileSize));
-        std::ifstream Input(PackageFile, std::ios::binary);
-        if (!Input)
+        if (!FFileSystem::GetFileSize(PackageFile, FileSize, OutError) ||
+            FileSize == 0 || FileSize > 64ull * 1024ull ||
+            !FFileSystem::ReadFile(PackageFile, Bytes, 64ull * 1024ull, OutError))
         {
             Registry.DestroyContentPackage(Package);
-            return SetError(OutError, "Could not open the package descriptor.");
-        }
-        Input.read(reinterpret_cast<char*>(Bytes.GetData()),
-            static_cast<std::streamsize>(FileSize));
-        if (!Input)
-        {
-            Registry.DestroyContentPackage(Package);
-            return SetError(OutError, "Could not read the complete package descriptor.");
+            return SetError(OutError, "The package descriptor is missing, unreadable, empty, or too large.");
         }
 
         FMemoryReader Archive(Bytes);
@@ -303,11 +236,6 @@ bool FAssetManager::MountPackage(
             Registry.DestroyContentPackage(Package);
             return SetError(OutError, "The package descriptor is invalid or its persistent identity is already in use.");
         }
-    }
-    else if (Error)
-    {
-        Registry.DestroyContentPackage(Package);
-        return SetError(OutError, "Could not inspect the package descriptor.");
     }
     else
     {
@@ -331,13 +259,13 @@ bool FAssetManager::MountPackage(
         bCreatedPackageDescriptor = true;
     }
 
-    const FString CanonicalDirectoryString(CanonicalDirectory.string().c_str());
+    const FString CanonicalDirectoryString = CanonicalDirectory;
     if (!AssetRegistry.ScanPackage(PackagePath, CanonicalDirectoryString, OutError))
     {
         // A failed mount must not leave behind a descriptor that makes a later
         // attempt look like an already-initialized package.
         if (bCreatedPackageDescriptor)
-            std::filesystem::remove(PackageFile, Error);
+            FFileSystem::RemoveFile(PackageFile);
         Registry.DestroyContentPackage(Package);
         return false;
     }
@@ -349,7 +277,7 @@ bool FAssetManager::MountPackage(
 
     TELOS_LOG(LogCore, Info,
         "[Asset] Mounted content package '{}' at '{}'.",
-        PackagePath.CStr(), CanonicalDirectory.string().c_str());
+        PackagePath.CStr(), CanonicalDirectory.CStr());
     return true;
 }
 
@@ -500,16 +428,16 @@ RAsset* FAssetManager::CreateAsset(
         return nullptr;
     }
 
-    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
-    std::error_code Error;
-    if (std::filesystem::exists(FilePath, Error))
-    {
-        SetError(OutError, "An asset file already exists at this path; load it instead.");
-        return nullptr;
-    }
-    if (Error)
+    const FString FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    bool bFileExists = false;
+    if (!FFileSystem::Exists(FilePath, bFileExists, OutError))
     {
         SetError(OutError, "Could not inspect the requested asset file path.");
+        return nullptr;
+    }
+    if (bFileExists)
+    {
+        SetError(OutError, "An asset file already exists at this path; load it instead.");
         return nullptr;
     }
 
@@ -588,14 +516,14 @@ bool FAssetManager::SaveAsset(
     if (PreviousPath.IsEmpty() && AssetRegistry.FindAssetData(AssetPath))
         return SetError(OutError, "An asset is already registered at this path; load it before saving.");
 
-    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    const FString FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
     if (PreviousPath.IsEmpty())
     {
-        std::error_code FileError;
-        if (std::filesystem::exists(FilePath, FileError))
-            return SetError(OutError, "An asset file already exists at this path; load it before saving.");
-        if (FileError)
+        bool bFileExists = false;
+        if (!FFileSystem::Exists(FilePath, bFileExists, OutError))
             return SetError(OutError, "Could not inspect the destination asset file.");
+        if (bFileExists)
+            return SetError(OutError, "An asset file already exists at this path; load it before saving.");
     }
 
     Asset->SetAssetPath(AssetPath);
@@ -630,7 +558,7 @@ bool FAssetManager::SaveAsset(
     AssetData.AssetPath = AssetPath;
     AssetData.PackagePath = PackagePath;
     AssetData.ClassPath = StoredClassPath;
-    AssetData.FilePath = FString(FilePath.string().c_str());
+    AssetData.FilePath = FilePath;
     if (!AssetRegistry.RegisterAssetData(AssetData, OutError))
     {
         TELOS_LOG(LogCore, Error,
@@ -641,7 +569,7 @@ bool FAssetManager::SaveAsset(
 
     IndexLoadedAssetsInMountedPackages();
     TELOS_LOG(LogCore, Verbose, "[Asset] Saved '{}' to '{}'.",
-        AssetPath.CStr(), FilePath.string().c_str());
+        AssetPath.CStr(), FilePath.CStr());
     return true;
 }
 
@@ -711,31 +639,15 @@ RAsset* FAssetManager::LoadAsset(
         return nullptr;
     }
 
-    const std::filesystem::path FilePath(AssetData->FilePath.CStr());
-    std::error_code Error;
-    const uint64_t FileSize = std::filesystem::file_size(FilePath, Error);
-    if (Error || FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
-        FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
-    {
-        SetError(OutError, "The asset file is missing, empty, or exceeds the supported size limit.");
-        return nullptr;
-    }
-
     TArray<uint8_t> Bytes;
-    Bytes.SetNum(static_cast<int32_t>(FileSize));
-    std::ifstream Input(FilePath, std::ios::binary);
-    if (!Input)
+    uint64_t FileSize = 0;
+    if (!FFileSystem::GetFileSize(AssetData->FilePath, FileSize, OutError) ||
+        FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
+        FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize) ||
+        !FFileSystem::ReadFile(AssetData->FilePath, Bytes,
+            AssetFileFormat::MaximumAssetFileBytes, OutError))
     {
-        SetError(OutError, "Could not open the asset file.");
-        return nullptr;
-    }
-
-    Input.read(
-        reinterpret_cast<char*>(Bytes.GetData()),
-        static_cast<std::streamsize>(FileSize));
-    if (!Input)
-    {
-        SetError(OutError, "Could not read the complete asset file.");
+        SetError(OutError, "The asset file is missing, unreadable, empty, or exceeds the supported size limit.");
         return nullptr;
     }
 
@@ -784,7 +696,7 @@ RAsset* FAssetManager::LoadAsset(
 
     IndexLoadedAssetsInMountedPackages();
     TELOS_LOG(LogCore, Verbose, "[Asset] Loaded '{}' from '{}'.",
-        AssetPath.CStr(), FilePath.string().c_str());
+        AssetPath.CStr(), AssetData->FilePath.CStr());
     return Asset;
 }
 
