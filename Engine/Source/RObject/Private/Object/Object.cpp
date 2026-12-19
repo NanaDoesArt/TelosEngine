@@ -1180,6 +1180,21 @@ bool FObjectRegistry::IsRegisteredInstance(const RObject* Instance) const
     return false;
 }
 
+void FObjectRegistry::ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const
+{
+    CheckGameThread("ForEachLiveObject");
+    if (!Visitor)
+        return;
+
+    for (const auto& Pair : LiveInstances)
+    {
+        // Pending-destroy objects remain allocated while shared handles pin them.
+        // Their reflected references are still live and must participate in audits.
+        if (Pair.second.Instance)
+            Visitor(Pair.second.Instance);
+    }
+}
+
 bool FObjectRegistry::IsPendingDestroy(const RObject* Instance) const
 {
     CheckGameThread("IsPendingDestroy");
