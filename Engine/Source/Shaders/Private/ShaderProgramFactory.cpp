@@ -148,7 +148,7 @@ namespace
 
             if (!Desc.bKeepIntermediate)
             {
-                std::filesystem::remove_all(OutputDirectory, Error);
+                FFileSystem::RemoveDirectoryTree(OutputDirectory);
             }
 
             return bCreated;
