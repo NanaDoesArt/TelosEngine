@@ -163,9 +163,12 @@ handle; a raw object pointer does not pin lifetime.
 Version-2 object graphs are self-contained ownership trees. Saving a referenced
 subobject also includes its Outer ancestors up to the graph root. Loading validates
 that every non-root record's Outer chain reaches the root before constructing any
-objects; it does not resolve missing Outer identities against unrelated live
-objects. This prevents an asset from being saved with an incomplete hierarchy or
-loaded with subobjects attached outside its package.
+objects, then constructs records parent-first with their recorded Outer already
+assigned. Constructors and `PostConstruct()` therefore observe the intended
+ownership hierarchy. Reflected object references must resolve inside the graph;
+the loader does not fall back to unrelated live objects for missing version-2
+identities. This prevents process-state-dependent loads and incomplete or
+misattached asset hierarchies.
 
 Asset file paths are checked by Core against the canonical mounted directory.
 Existing symbolic-link components are rejected for descriptor, create, save and
