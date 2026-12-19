@@ -1,11 +1,9 @@
-#include "RenderCore/Renderer.h"
+#include "Render/SurfaceCompositor.h"
 
-void FRenderer::AddLayer(IRenderLayer* Layer)
+void FSurfaceCompositor::AddLayer(ISurfaceRenderLayer* Layer)
 {
     if (!Layer || ContainsLayer(Layer))
-    {
         return;
-    }
 
     int32_t InsertIndex = Layers.Num();
     for (int32_t Index = 0; Index < Layers.Num(); ++Index)
@@ -19,13 +17,11 @@ void FRenderer::AddLayer(IRenderLayer* Layer)
 
     Layers.Emplace(nullptr);
     for (int32_t Index = Layers.Num() - 1; Index > InsertIndex; --Index)
-    {
         Layers[Index] = Layers[Index - 1];
-    }
     Layers[InsertIndex] = Layer;
 }
 
-bool FRenderer::RemoveLayer(IRenderLayer* Layer)
+bool FSurfaceCompositor::RemoveLayer(ISurfaceRenderLayer* Layer)
 {
     for (int32_t Index = 0; Index < Layers.Num(); ++Index)
     {
@@ -35,35 +31,25 @@ bool FRenderer::RemoveLayer(IRenderLayer* Layer)
             return true;
         }
     }
-
     return false;
 }
 
-void FRenderer::RemoveAllLayers()
+void FSurfaceCompositor::RemoveAllLayers()
 {
     Layers.Empty();
 }
 
-bool FRenderer::ContainsLayer(const IRenderLayer* Layer) const
+bool FSurfaceCompositor::ContainsLayer(const ISurfaceRenderLayer* Layer) const
 {
-    for (const IRenderLayer* Existing : Layers)
-    {
+    for (const ISurfaceRenderLayer* Existing : Layers)
         if (Existing == Layer)
-        {
             return true;
-        }
-    }
-
     return false;
 }
 
-void FRenderer::Render(FRenderContext& Context)
+void FSurfaceCompositor::Render(FSurfaceRenderContext& Context)
 {
-    for (IRenderLayer* Layer : Layers)
-    {
+    for (ISurfaceRenderLayer* Layer : Layers)
         if (Layer)
-        {
             Layer->Render(Context);
-        }
-    }
 }

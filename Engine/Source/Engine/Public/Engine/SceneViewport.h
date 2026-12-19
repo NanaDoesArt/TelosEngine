@@ -2,58 +2,78 @@
 
 #include "EngineAPI.h"
 #include "Engine/Viewport.h"
+#include "Containers/String.h"
 #include "Math/Color.h"
-#include "Math/IntPoint.h"
+#include "Math/IntRect.h"
 #include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
-#include "Viewport/SurfaceViewport.h"
 
-class FSceneRenderer;
+class FRenderDevice;
 class FRenderPass;
 class FRenderTargetResource;
+class FSceneRenderer;
+struct FSceneViewFamily;
+class IShaderProgramFactory;
 class RWorld;
+struct FApplicationEvent;
 
-// ==============================================================================
- // A scene viewport is an Engine render target and a Surface drawable/input region.
-// It selects a world; the world's active camera supplies immutable view parameters.
-// Surface remains responsible for window lifetime, composition, and hit testing.
-// ==============================================================================
-class Engine_API FSceneViewport final : public FViewport, public ISurfaceViewport
+// Engine-owned description of a scene view. Window placement is retained here for
+// input mapping and Surface presentation, while rendering uses an independent target.
+struct FSceneViewportDefinition
+{
+    FString DebugName = "SceneViewport";
+    FIntRect Rect;
+    FLinearColor ClearColor{ 0.07f, 0.09f, 0.12f, 1.0f };
+    bool bFillSurface = false;
+};
+
+class Engine_API FSceneViewport : public FViewport
 {
 public:
     FSceneViewport();
     ~FSceneViewport() override;
 
-    bool Create(FRenderTargetResource& InResource, const FSurfaceViewportDefinition& InDefinition);
+    FSceneViewport(const FSceneViewport&) = delete;
+    FSceneViewport& operator=(const FSceneViewport&) = delete;
+
+    bool Create(
+        FRenderDevice& Device,
+        uint32_t TargetWidth,
+        uint32_t TargetHeight,
+        const FSceneViewportDefinition& InDefinition);
     void Destroy();
 
     void SetWorld(RWorld* InWorld) { World = InWorld; }
     RWorld* GetWorld() const { return World; }
 
-    // IRenderLayer
-    const char* GetLayerName() const override { return Definition.DebugName.CStr(); }
-    int32_t GetSortOrder() const override { return Definition.SortOrder; }
-    void Render(FRenderContext& Context) override;
+    // Game Thread: read camera/world state and build the immutable view-family snapshot.
+    void PrepareRenderScene(float DeltaSeconds);
+    // Render Thread: consume the prepared snapshot without dereferencing World or gameplay objects.
+    void RenderPreparedScene(IShaderProgramFactory* ShaderPrograms);
+    bool ResizeTarget(uint32_t Width, uint32_t Height);
+    void OnSurfaceResized(uint32_t Width, uint32_t Height);
 
-    // ISurfaceViewport
-    const FSurfaceViewportDefinition& GetViewportDefinition() const override { return Definition; }
-    FIntRect GetViewportRect() const override { return GetRect(); }
-    bool IsViewportValid() const override;
-    void OnSurfaceResized(const FIntPoint& NewSurfaceSize) override;
-    bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override;
+    bool IsViewportValid() const;
+    const FSceneViewportDefinition& GetDefinition() const { return Definition; }
+    FTexture* GetSceneTexture() const;
 
     void SetFocused(bool bInFocused) { bFocused = bInFocused; }
     bool IsFocused() const { return bFocused; }
+
+    bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint);
 
     DECLARE_EVENT_TwoParams(FSceneViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
     FOnInput OnInput;
 
 private:
     void ClampRectToTarget();
+    void ClearSceneTarget();
 
-    FSurfaceViewportDefinition Definition;
+    FSceneViewportDefinition Definition;
+    TUniquePtr<FRenderTargetResource> OwnedTarget;
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
+    TUniquePtr<FSceneViewFamily> PreparedViewFamily;
     RWorld* World = nullptr; // Non-owning; Engine owns world lifetime.
     bool bFocused = false;
 };

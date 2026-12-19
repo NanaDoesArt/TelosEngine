@@ -51,17 +51,21 @@ void FSurfaceViewport::DestroySurfaceViewport()
     Definition.Rect = FIntRect();
 }
 
-void FSurfaceViewport::Render(FRenderContext& Context)
+void FSurfaceViewport::Render(FSurfaceRenderContext& Context)
 {
     (void)Context;
 
-    if (!IsViewportValid() || !BeginSurfacePass())
+    if (!IsViewportValid())
     {
         return;
     }
 
     Pass->SetClearColor(Definition.ClearColor);
-    Pass->Clear();
+    if (!BeginSurfacePass())
+    {
+        return;
+    }
+
     EndSurfacePass();
 }
 

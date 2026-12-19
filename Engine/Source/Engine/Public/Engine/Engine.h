@@ -4,6 +4,7 @@
 #include "Archive.h"
 #include "Delegates/Delegate.h"
 #include "Engine/FrameTime.h"
+#include "Engine/RenderThread.h"
 #include "RenderCore/RenderDevice.h"
 #include "Subsystems/Subsystem.h"
 #include "Containers/Array.h"
@@ -12,6 +13,7 @@
 
 struct FApplicationEvent;
 class RWorld;
+class IShaderProgramFactory;
 
 enum class EWorldContextType : uint8_t
 {
@@ -43,10 +45,17 @@ public:
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
 
+    // Game-Thread stage: capture immutable frame data from Worlds and components.
+    Engine_API virtual void PrepareRender(float DeltaSeconds);
+    // Called on the Game Thread to create an immutable command for the Render Thread.
+    Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
+
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
 
     RWorld* GetWorld() const;
+    FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }
+    IShaderProgramFactory* GetShaderProgramFactory() const { return ShaderProgramFactory; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     Engine_API RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
@@ -79,5 +88,8 @@ private:
     TArray<FWorldContext> WorldContexts;
     int32_t ActiveWorldContextIndex = -1;
     FSubsystemCollection<REngineSubsystem> Subsystems;
+    TUniquePtr<FRenderDevice> RenderDevice;
+    TUniquePtr<FRenderThread> RenderThread;
+    IShaderProgramFactory* ShaderProgramFactory = nullptr;
 };
 extern Engine_API class REngine* GEngine;

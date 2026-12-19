@@ -2,8 +2,10 @@
 
 #include "Application/SurfaceApplication.h"
 #include "Engine/SceneViewportManager.h"
+#include "Engine/SceneViewport.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/Components/CameraComponent.h"
+#include "GameFramework/Components/PrimitiveComponent.h"
 #include "GameFramework/World.h"
 #include "GameFramework/PlayerUnit.h"
 #include "GameFramework/PlayerController.h"
@@ -12,7 +14,6 @@
 #include "Math/IntRect.h"
 
 #include "RenderCore/ShaderProgramFactory.h"
-#include "Renderer/Scene.h"
 #include "Window/SurfaceWindow.h"
 
 #include <cstddef>
@@ -65,7 +66,7 @@ float4 PSMain(FragmentInput input) : SV_Target0
 )";
 }
 
-bool FDefaultSceneContent::Initialize(FScene& Scene, FRenderDevice& Device)
+bool FDefaultSceneContent::Initialize(WObject& Owner, FRenderDevice& Device)
 {
     const FDefaultTriangleVertex Vertices[] =
     {
@@ -88,54 +89,65 @@ bool FDefaultSceneContent::Initialize(FScene& Scene, FRenderDevice& Device)
         static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
     };
 
-    if (!VertexBuffer.Create(Device, BufferDesc, Vertices))
+    PrimitiveComponent = NewObject<WPrimitiveComponent>(&Owner);
+    if (!PrimitiveComponent)
+        return false;
+
+    if (!PrimitiveComponent->CreateVertexBuffer(Device, BufferDesc, Vertices))
     {
+        Destroy(PrimitiveComponent);
+        PrimitiveComponent = nullptr;
         return false;
     }
 
     FShaderUniformDesc ViewProjectionDesc;
-    // The current Slang lowering flattens cbuffer members into suffixed parameter names.
+    // Current Slang lowering flattens cbuffer members into suffixed parameter names.
     ViewProjectionDesc.Name = "u_viewProjection_0";
     if (!ViewProjectionUniform.Create(ViewProjectionDesc))
     {
-        VertexBuffer.Destroy();
+        Destroy(PrimitiveComponent);
+        PrimitiveComponent = nullptr;
         return false;
     }
 
-    FScenePrimitive Primitive;
-    Primitive.VertexBuffer = &VertexBuffer;
-    Primitive.ViewProjectionUniform = &ViewProjectionUniform;
-    Primitive.VertexCount = 3;
-    Primitive.PipelineState.CullMode = ERHICullMode::None;
-    Primitive.PipelineState.bDepthTest = false;
-    Primitive.PipelineState.bDepthWrite = false;
-    Primitive.ShaderSource.VertexSource = DefaultTriangleShader;
-    Primitive.ShaderSource.FragmentSource = DefaultTriangleShader;
-    Primitive.ShaderSource.VertexEntryPoint = "VSMain";
-    Primitive.ShaderSource.FragmentEntryPoint = "PSMain";
-    Primitive.ShaderSource.DebugName = "DefaultSceneTriangle";
+    PrimitiveComponent->SetViewProjectionUniform(&ViewProjectionUniform);
+    PrimitiveComponent->SetGeometryRange(3);
 
-    PrimitiveId = Scene.AddPrimitive(Primitive);
-    return PrimitiveId != 0;
+    FRHIPipelineState PipelineState;
+    PipelineState.CullMode = ERHICullMode::None;
+    PipelineState.bDepthTest = false;
+    PipelineState.bDepthWrite = false;
+    PrimitiveComponent->SetPipelineState(PipelineState);
+
+    FShaderProgramSourceDesc ShaderSource;
+    ShaderSource.VertexSource = DefaultTriangleShader;
+    ShaderSource.FragmentSource = DefaultTriangleShader;
+    ShaderSource.VertexEntryPoint = "VSMain";
+    ShaderSource.FragmentEntryPoint = "PSMain";
+    ShaderSource.DebugName = "DefaultSceneTriangle";
+    PrimitiveComponent->SetShaderSource(ShaderSource);
+
+    return true;
 }
 
-void FDefaultSceneContent::Shutdown(FScene& Scene)
+void FDefaultSceneContent::Shutdown()
 {
-    if (PrimitiveId != 0)
+    // Destroy() runs BeginDestroy before releasing component-owned GPU buffers,
+    // allowing the component to remove its renderer registration first.
+    if (PrimitiveComponent)
     {
-        Scene.RemovePrimitive(PrimitiveId);
-        PrimitiveId = 0;
+        Destroy(PrimitiveComponent);
+        PrimitiveComponent = nullptr;
     }
 
-    VertexBuffer.Destroy();
     ViewProjectionUniform.Destroy();
 }
 
 RDefaultEngine::~RDefaultEngine()
 {
-    if (DefaultSceneContent && GetWorld())
+    if (DefaultSceneContent)
     {
-        DefaultSceneContent->Shutdown(GetWorld()->GetScene());
+        DefaultSceneContent->Shutdown();
     }
     DefaultSceneContent.Reset();
     SceneViewportManager.Reset();
@@ -152,15 +164,14 @@ void RDefaultEngine::Init()
 
 void RDefaultEngine::Shutdown()
 {
-    // Release the sample scene's non-owning primitive registration and GPU buffers
-    // before the viewport targets and RHI device are torn down.
-    if (DefaultSceneContent && GetWorld())
+    // Release the sample component and its owned buffers before world/device teardown.
+    if (DefaultSceneContent)
     {
-        DefaultSceneContent->Shutdown(GetWorld()->GetScene());
+        DefaultSceneContent->Shutdown();
     }
     DefaultSceneContent.Reset();
 
-    // Scene viewports reference the window render target and the RHI pass; release them
+    // Scene viewports own offscreen targets and Surface texture layers; release them
     // before Surface tears down windows and the render device.
     SceneViewportManager.Reset();
     REngine::Shutdown();
@@ -174,6 +185,26 @@ void RDefaultEngine::Start()
 void RDefaultEngine::Tick(const FFrameTime& FrameTime)
 {
     Super::Tick(FrameTime);
+}
+
+void RDefaultEngine::PrepareRender(float DeltaSeconds)
+{
+    if (SceneViewportManager)
+        SceneViewportManager->PrepareRender(DeltaSeconds);
+}
+
+FRenderThread::FCommand RDefaultEngine::CreateRenderCommand(float)
+{
+    // Capture renderer-owned state on the Game Thread. The Render Thread command
+    // must not call back into REngine or dereference a gameplay object.
+    TSharedPtr<FSceneViewportManager> ViewportManager = SceneViewportManager;
+    IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
+
+    return [ViewportManager = eastl::move(ViewportManager), ShaderPrograms]()
+    {
+        if (ViewportManager)
+            ViewportManager->RenderPrepared(ShaderPrograms);
+    };
 }
 
 void RDefaultEngine::Serialize(FArchive& Ar)
@@ -215,10 +246,10 @@ void RDefaultEngine::CreateDefaultEngineWindow()
 
     // A native window can exist even when its RHI swap chain failed to initialize.
     // Do not continue engine startup with a window that cannot render.
-    if (!MainWindow->GetRenderDevice())
+    if (!GetRenderDevice())
     {
         TELOS_LOG(LogCore, Error,
-            "[DefaultEngine] Main window has no render device; aborting engine startup.");
+            "[DefaultEngine] Engine has no initialized render device; aborting engine startup.");
         RequestExit();
         return;
     }
@@ -234,7 +265,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         FramebufferHeight = WindowHeightValue;
     }
 
-    FSurfaceViewportDefinition MainViewportDefinition;
+    FSceneViewportDefinition MainViewportDefinition;
     MainViewportDefinition.DebugName = "MainSceneViewport";
     MainViewportDefinition.Rect = FIntRect(
         0,
@@ -243,11 +274,16 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         FramebufferHeight);
     MainViewportDefinition.ClearColor = FLinearColor(0.07f, 0.09f, 0.12f, 1.0f);
     MainViewportDefinition.bFillSurface = true;
-    MainViewportDefinition.SortOrder = 10;
 
-    if (!SceneViewportManager->CreateViewport(
+    FRenderDevice* Device = GetRenderDevice();
+    IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
+    if (!Device || !ShaderPrograms
+        || !SceneViewportManager->CreateViewport(
             *MainWindow,
-            MainViewportDefinition).IsValid())
+            MainViewportDefinition,
+            *Device,
+            *ShaderPrograms,
+            GetWorld()).IsValid())
     {
         TELOS_LOG(LogCore, Error,
             "[DefaultEngine] Failed to create the main scene viewport; aborting engine startup.");
@@ -282,7 +318,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     PlayerController->Possess(PlayerUnit);
     PlayerController->SetInputWindowId(MainWindow->GetWindowId());
 
-    FRenderDevice* Device = MainWindow->GetRenderDevice();
+    Device = GetRenderDevice();
     if (!Device)
     {
         TELOS_LOG(LogCore, Warning,
@@ -291,7 +327,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     }
 
     DefaultSceneContent = MakeUnique<FDefaultSceneContent>();
-    if (!DefaultSceneContent->Initialize(World->GetScene(), *Device))
+    if (!DefaultSceneContent->Initialize(*PlayerUnit, *Device))
     {
         TELOS_LOG(LogCore, Warning,
             "[DefaultEngine] Failed to create the default scene triangle.");

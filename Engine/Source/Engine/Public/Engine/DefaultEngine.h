@@ -6,20 +6,20 @@
 
 #include "DefaultEngine.generated.h"
 
-class FScene;
+class WObject;
+class WPrimitiveComponent;
 class FRenderDevice;
 class FSceneViewportManager;
 
 class FDefaultSceneContent
 {
 public:
-    bool Initialize(FScene& Scene, FRenderDevice& Device);
-    void Shutdown(FScene& Scene);
+    bool Initialize(WObject& Owner, FRenderDevice& Device);
+    void Shutdown();
 
 private:
-    FVertexBuffer VertexBuffer;
+    WPrimitiveComponent* PrimitiveComponent = nullptr;
     FShaderUniform ViewProjectionUniform;
-    uint64_t PrimitiveId = 0;
 };
 
 RCLASS(Config=Engine)
@@ -33,6 +33,8 @@ public:
     Engine_API virtual void Shutdown() override;
     Engine_API virtual void Start() override;
     Engine_API virtual void Tick(const FFrameTime& FrameTime) override;
+    Engine_API virtual void PrepareRender(float DeltaSeconds) override;
+    Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds) override;
     Engine_API virtual void Serialize(FArchive& Ar) override;
 
     const FString& GetWindowTitle() const { return WindowTitle; }

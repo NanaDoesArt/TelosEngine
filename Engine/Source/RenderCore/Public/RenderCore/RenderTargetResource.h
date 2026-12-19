@@ -40,7 +40,7 @@ public:
     FRenderPass& operator=(const FRenderPass&) = delete;
 
     bool IsValid() const;
-    void Begin(FRenderTargetResource& Target, const FIntRect& Viewport);
+    void Begin(FRenderTargetResource& Target, const FIntRect& Viewport, bool bClear = true);
     void SetClearColor(const FLinearColor& Color);
     void Clear();
     void SetPipelineState(const FRHIPipelineState& State);

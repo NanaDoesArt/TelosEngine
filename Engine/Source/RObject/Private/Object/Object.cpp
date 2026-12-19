@@ -1,4 +1,5 @@
 ﻿#include "Object/Object.h"
+#include "Async/ThreadContext.h"
 #include "Object/Package.h"
 #include "ReflectionRegistry.h"
 #include "Logging/Log.h"
@@ -116,6 +117,7 @@ FObjectRegistry& FObjectRegistry::Get()
 void FObjectRegistry::BindGameThread()
 {
     GGameThreadID = std::this_thread::get_id();
+    FThreadContext::BindCurrentThread(EThreadRole::Game);
 }
 
 bool FObjectRegistry::IsOnGameThread() const
@@ -1745,6 +1747,7 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
         return;
     }
 
+    Obj->BeginDestroy();
     delete Obj;
 }
 
@@ -1825,6 +1828,7 @@ void RObject::SetOuter(RObject* InOuter)
         }
     }
 
+    RObject* PreviousOuter = Outer;
     if (Outer)
     {
         Outer->RemoveChild(this);
@@ -1834,6 +1838,8 @@ void RObject::SetOuter(RObject* InOuter)
     {
         Outer->AddChild(this);
     }
+
+    OnOuterChanged(PreviousOuter, InOuter);
 }
 
 void RObject::AddChild(RObject* Child)

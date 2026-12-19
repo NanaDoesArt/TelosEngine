@@ -1,10 +1,10 @@
 #include "Viewport/SurfaceViewportManager.h"
 
-#include "RenderCore/Renderer.h"
+#include "Render/SurfaceCompositor.h"
 #include "Viewport/SurfaceViewport.h"
 
-FSurfaceViewportManager::FSurfaceViewportManager(FRenderer& InRenderer)
-    : Renderer(InRenderer)
+FSurfaceViewportManager::FSurfaceViewportManager(FSurfaceCompositor& InCompositor)
+    : Compositor(InCompositor)
 {
 }
 
@@ -28,7 +28,7 @@ void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
     }
     Viewports[InsertIndex] = &Viewport;
 
-    Renderer.AddLayer(&Viewport);
+    Compositor.AddLayer(&Viewport);
 }
 
 bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
@@ -40,7 +40,7 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
             continue;
         }
 
-        Renderer.RemoveLayer(&Viewport);
+        Compositor.RemoveLayer(&Viewport);
         Viewports.RemoveAt(Index);
         return true;
     }
@@ -54,7 +54,7 @@ void FSurfaceViewportManager::RemoveAllViewports()
     {
         if (Viewport)
         {
-            Renderer.RemoveLayer(Viewport);
+            Compositor.RemoveLayer(Viewport);
         }
     }
 

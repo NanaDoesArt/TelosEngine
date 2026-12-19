@@ -1,10 +1,13 @@
 #include "Engine/SceneViewportManager.h"
 
 #include "Core.h"
+#include "Async/ThreadContext.h"
 #include "Engine/SceneViewport.h"
-#include "Engine/Engine.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
+#include "Render/SurfaceTextureViewport.h"
+#include "RenderCore/RenderDevice.h"
+#include "RenderCore/ShaderProgramFactory.h"
 #include "Viewport/SurfaceViewportManager.h"
 #include "Window/SurfaceWindow.h"
 
@@ -15,21 +18,45 @@ FSceneViewportManager::~FSceneViewportManager()
 
 TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     SurfaceWindow& Window,
-    const FSurfaceViewportDefinition& Definition,
+    const FSceneViewportDefinition& Definition,
+    FRenderDevice& Device,
+    IShaderProgramFactory& ShaderPrograms,
     RWorld* InWorld)
 {
     FSurfaceRenderTarget* SurfaceTarget = Window.GetRenderTarget();
     FSurfaceViewportManager* SurfaceViewports = Window.GetViewportManager();
-    if (!SurfaceTarget || !SurfaceTarget->IsValid() || !SurfaceViewports)
+    if (!SurfaceTarget || !SurfaceTarget->IsValid() || !SurfaceViewports
+        || !Device.IsInitialized())
     {
         TELOS_LOG(LogCore, Error,
-            "[Engine] Cannot create a scene viewport for a window without render objects.");
+            "[Engine] Cannot create a scene viewport without a valid window surface and render device.");
         return TSharedPtr<FSceneViewport>();
     }
 
+    const uint32_t Width = SurfaceTarget->GetWidth();
+    const uint32_t Height = SurfaceTarget->GetHeight();
     TSharedRef<FSceneViewport> Viewport = MakeSharedRef<FSceneViewport>();
-    if (!Viewport->Create(SurfaceTarget->GetResource(), Definition))
+    if (!Viewport->Create(Device, Width, Height, Definition))
+        return TSharedPtr<FSceneViewport>();
+
+    FSurfaceViewportDefinition SurfaceDefinition;
+    SurfaceDefinition.DebugName = Definition.DebugName;
+    SurfaceDefinition.Rect = Viewport->GetRect();
+    SurfaceDefinition.ClearColor = Definition.ClearColor;
+    SurfaceDefinition.bFillSurface = Definition.bFillSurface;
+    SurfaceDefinition.SortOrder = 10;
+
+    TUniquePtr<FSurfaceTextureViewport> SurfaceLayer = MakeUnique<FSurfaceTextureViewport>();
+    FTexture* SceneTexture = Viewport->GetSceneTexture();
+    if (!SceneTexture
+        || !SurfaceLayer->Create(
+            SurfaceTarget->GetResource(),
+            *SceneTexture,
+            Device,
+            ShaderPrograms,
+            SurfaceDefinition))
     {
+        Viewport->Destroy();
         return TSharedPtr<FSceneViewport>();
     }
 
@@ -39,19 +66,23 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         {
             HandleViewportInput(*ViewportPtr, Event, LocalPoint);
         });
-    Viewport->SetWorld(InWorld ? InWorld : (GEngine ? GEngine->GetWorld() : nullptr));
 
-    Entries.Emplace(FViewportEntry{ Viewport, &Window, InputHandle });
+    Viewport->SetWorld(InWorld);
+    SurfaceViewports->AddViewport(*SurfaceLayer.Get());
+
+    Entries.Emplace(FViewportEntry{
+        Viewport,
+        eastl::move(SurfaceLayer),
+        &Window,
+        InputHandle
+    });
     Viewports.Add(Viewport);
-    SurfaceViewports->AddViewport(*Viewport.Get());
 
     if (!Window.GetInputHandler())
-    {
         Window.SetInputHandler(this);
-    }
 
     TELOS_LOG(LogCore, Info,
-        "[Engine] Created scene viewport {}x{} on window '{}'.",
+        "[Engine] Created offscreen scene viewport {}x{} for window '{}'.",
         Viewport->GetRect().Width(),
         Viewport->GetRect().Height(),
         Window.GetTitle().CStr());
@@ -63,24 +94,28 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
 {
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
-        if (Entries[Index].Viewport.Get() != &Viewport)
-        {
+        FViewportEntry& Entry = Entries[Index];
+        if (Entry.Viewport.Get() != &Viewport)
             continue;
-        }
 
-        SurfaceWindow* Window = Entries[Index].Window;
-        if (Window && Window->GetViewportManager())
+        SurfaceWindow* Window = Entry.Window;
+        if (Window && Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
+            Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
+        Entry.SurfaceLayer.Reset();
+
+        bool bHasOtherViewportsForWindow = false;
+        for (int32_t OtherIndex = 0; OtherIndex < Entries.Num(); ++OtherIndex)
         {
-            Window->GetViewportManager()->RemoveViewport(Viewport);
+            if (OtherIndex != Index && Entries[OtherIndex].Window == Window)
+            {
+                bHasOtherViewportsForWindow = true;
+                break;
+            }
         }
-        if (Window && Window->GetInputHandler() == this && Entries.Num() == 1)
-        {
+        if (Window && !bHasOtherViewportsForWindow && Window->GetInputHandler() == this)
             Window->SetInputHandler(nullptr);
-        }
 
-        // Detach the manager's subscription before releasing the viewport. The shared
-        // viewport may remain alive after it is removed from this manager.
-        Viewport.OnInput.Remove(Entries[Index].InputHandle);
+        Viewport.OnInput.Remove(Entry.InputHandle);
         Viewport.Destroy();
         Entries.RemoveAt(Index);
 
@@ -103,22 +138,35 @@ void FSceneViewportManager::DestroyAllViewports()
 {
     for (FViewportEntry& Entry : Entries)
     {
-        if (Entry.Window && Entry.Window->GetViewportManager())
-        {
-            Entry.Window->GetViewportManager()->RemoveViewport(*Entry.Viewport.Get());
-        }
-        if (Entry.Window && Entry.Window->GetInputHandler() == this)
-        {
-            Entry.Window->SetInputHandler(nullptr);
-        }
+        if (Entry.Window && Entry.Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
+            Entry.Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
+        Entry.SurfaceLayer.Reset();
 
-        // Remove the callback while both the event source and listener are alive.
+        if (Entry.Window && Entry.Window->GetInputHandler() == this)
+            Entry.Window->SetInputHandler(nullptr);
+
         Entry.Viewport->OnInput.Remove(Entry.InputHandle);
         Entry.Viewport->Destroy();
     }
 
     Entries.Empty();
     Viewports.Empty();
+}
+
+void FSceneViewportManager::PrepareRender(float DeltaSeconds)
+{
+    FThreadContext::CheckGameThread("FSceneViewportManager::PrepareRender");
+    for (FViewportEntry& Entry : Entries)
+        if (Entry.Viewport.Get() != nullptr)
+            Entry.Viewport->PrepareRenderScene(DeltaSeconds);
+}
+
+void FSceneViewportManager::RenderPrepared(IShaderProgramFactory* ShaderPrograms)
+{
+    FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
+    for (FViewportEntry& Entry : Entries)
+        if (Entry.Viewport.Get() != nullptr)
+            Entry.Viewport->RenderPreparedScene(ShaderPrograms);
 }
 
 bool FSceneViewportManager::OnSurfaceInput(
@@ -132,9 +180,7 @@ bool FSceneViewportManager::OnSurfaceInput(
     }
 
     if (!Event.IsMouse() && !Event.IsKeyboard())
-    {
         return false;
-    }
 
     FSceneViewport* Viewport = nullptr;
     FIntPoint LocalPoint;
@@ -180,16 +226,21 @@ bool FSceneViewportManager::OnSurfaceInput(
     return Viewport->OnSurfaceInput(Event, bHasLocalPoint ? LocalPoint : FIntPoint());
 }
 
+void FSceneViewportManager::OnSurfaceResize(
+    SurfaceWindow& Window,
+    uint32_t Width,
+    uint32_t Height)
+{
+    for (FViewportEntry& Entry : Entries)
+        if (Entry.Window == &Window && Entry.Viewport.Get() != nullptr)
+            Entry.Viewport->OnSurfaceResized(Width, Height);
+}
+
 void FSceneViewportManager::OnSurfaceWindowDestroyed(SurfaceWindow& Window)
 {
-    // Iterating backwards keeps indexes valid while DestroyViewport removes entries.
     for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
-    {
         if (Entries[Index].Window == &Window)
-        {
             DestroyViewport(*Entries[Index].Viewport.Get());
-        }
-    }
 }
 
 void FSceneViewportManager::HandleViewportInput(
@@ -217,18 +268,13 @@ FSceneViewport* FSceneViewportManager::GetViewportUnderPoint(
     int32 WindowHeight = 0;
     Window.GetFramebufferSize(WindowWidth, WindowHeight);
     if (WindowWidth <= 0 || WindowHeight <= 0)
-    {
         return nullptr;
-    }
 
-    // Later viewports sit above earlier ones, so hit-test from the top down.
     for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
     {
         const FViewportEntry& Entry = Entries[Index];
         if (Entry.Window != &Window)
-        {
             continue;
-        }
 
         FVector2D LocalPoint;
         if (Entry.Viewport->MapWindowPoint(
@@ -248,28 +294,19 @@ FSceneViewport* FSceneViewportManager::GetViewportUnderPoint(
 FSceneViewport* FSceneViewportManager::GetFocusedViewport() const
 {
     for (const TSharedRef<FSceneViewport>& Viewport : Viewports)
-    {
         if (Viewport->IsFocused())
-        {
             return Viewport.Get();
-        }
-    }
-
     return nullptr;
 }
 
 void FSceneViewportManager::ClearFocus()
 {
     for (const TSharedRef<FSceneViewport>& Viewport : Viewports)
-    {
         Viewport->SetFocused(false);
-    }
 }
 
 void FSceneViewportManager::SetFocusedViewport(FSceneViewport* Viewport)
 {
     for (const TSharedRef<FSceneViewport>& Existing : Viewports)
-    {
         Existing->SetFocused(Existing.Get() == Viewport);
-    }
 }

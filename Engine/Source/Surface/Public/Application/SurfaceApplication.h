@@ -9,7 +9,6 @@
 class FSurfaceRenderer;
 class FSurfaceWindowManager;
 class FRenderDevice;
-class IShaderProgramFactory;
 
 class Surface_API FSurfaceApplication
 {
@@ -23,9 +22,8 @@ public:
     FSurfaceApplication(FSurfaceApplication&&) = delete;
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-    // Engine supplies the RenderCore device and shader-program provider. Surface borrows
-    // both for window targets and composition; they must outlive this application.
-    void Initialize(FRenderDevice* InDevice, IShaderProgramFactory* InShaderPrograms);
+    // Engine supplies the RenderCore device; Surface borrows it for window targets.
+    void Initialize(FRenderDevice* InDevice);
     void Shutdown();
 
     // Pumps platform events, updates render-target sizes, and routes input.

@@ -1,4 +1,5 @@
 #include "Async/ThreadPool.h"
+#include "Async/ThreadContext.h"
 #include "Logging/Log.h"
 #include <BS_thread_pool.hpp>
 #include <algorithm>
@@ -13,7 +14,11 @@ struct FThreadPool::FImpl
     BS::thread_pool Pool;
 
     explicit FImpl(uint32_t ThreadCount)
-        : Pool(ThreadCount, []() { GIsPoolWorkerThread = true; })
+        : Pool(ThreadCount, []()
+        {
+            GIsPoolWorkerThread = true;
+            FThreadContext::BindCurrentThread(EThreadRole::Worker);
+        })
     {
     }
 };

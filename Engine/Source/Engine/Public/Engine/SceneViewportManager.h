@@ -6,23 +6,15 @@
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
-#include "Viewport/SurfaceViewport.h"
+#include "Render/SurfaceTextureViewport.h"
 
 class FSceneViewport;
+class FRenderDevice;
 class SurfaceWindow;
 class RWorld;
+class IShaderProgramFactory;
+struct FSceneViewportDefinition;
 
-// ==============================================================================
-// Scene-side viewport manager.
-//
-// This is the complex manager behind a Surface window's input handler. It owns the
-// window's scene viewports, creates them over the window's renderer target,
-// registers each viewport with the window's Surface viewport manager, and applies
-// scene-specific input policy (focus, selection, future camera input).
-//
-// Surface does the window-level routing and rect hit-testing; this manager decides
-// what a hit viewport does with the event.
-// ==============================================================================
 class Engine_API FSceneViewportManager final : public ISurfaceInputHandler
 {
 public:
@@ -32,21 +24,22 @@ public:
     FSceneViewportManager(const FSceneViewportManager&) = delete;
     FSceneViewportManager& operator=(const FSceneViewportManager&) = delete;
 
-    // Creates a viewport over the window's render target, registers it as a Surface
-    // viewport, and makes this manager the window's input handler when it has none.
     TSharedPtr<FSceneViewport> CreateViewport(
         SurfaceWindow& Window,
-        const FSurfaceViewportDefinition& Definition,
+        const FSceneViewportDefinition& Definition,
+        FRenderDevice& Device,
+        IShaderProgramFactory& ShaderPrograms,
         RWorld* InWorld = nullptr);
 
     bool DestroyViewport(FSceneViewport& Viewport);
     void DestroyAllViewports();
+    void PrepareRender(float DeltaSeconds);
+    void RenderPrepared(IShaderProgramFactory* ShaderPrograms);
 
-    // ISurfaceInputHandler
     bool OnSurfaceInput(const FApplicationEvent& Event, SurfaceWindow& Window) override;
+    void OnSurfaceResize(SurfaceWindow& Window, uint32_t Width, uint32_t Height) override;
     void OnSurfaceWindowDestroyed(SurfaceWindow& Window) override;
 
-    // Called by a scene viewport after Surface routed an event to it.
     void HandleViewportInput(
         FSceneViewport& Viewport,
         const FApplicationEvent& Event,
@@ -61,15 +54,16 @@ public:
     const TArray<TSharedRef<FSceneViewport>>& GetViewports() const { return Viewports; }
 
 private:
+    void ClearFocus();
+    void SetFocusedViewport(FSceneViewport* Viewport);
+
     struct FViewportEntry
     {
         TSharedRef<FSceneViewport> Viewport;
+        TUniquePtr<FSurfaceTextureViewport> SurfaceLayer;
         SurfaceWindow* Window = nullptr;
         FDelegateHandle InputHandle;
     };
-
-    void ClearFocus();
-    void SetFocusedViewport(FSceneViewport* Viewport);
 
     TArray<FViewportEntry> Entries;
     TArray<TSharedRef<FSceneViewport>> Viewports;

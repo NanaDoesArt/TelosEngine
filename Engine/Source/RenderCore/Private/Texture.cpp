@@ -27,7 +27,7 @@ FTexture::~FTexture()
 
 bool FTexture::Create(const FTextureDesc& InDesc)
 {
-    if (!Device.IsInitialized() || !InDesc.IsValid())
+    if (!InDesc.IsValid())
     {
         return false;
     }

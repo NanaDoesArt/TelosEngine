@@ -105,7 +105,20 @@ public:
     
     virtual void Serialize(FArchive& Ar);
 
+    // Called by NewObject after the complete most-derived object has been constructed.
+    // The base RObject constructor cannot dispatch lifecycle callbacks to the final type.
+    virtual void PostConstruct() {}
+
 protected:
+    // Registry-driven lifecycle callbacks. BeginDestroy executes before the most-derived
+    // destructor releases component-owned resources. Outer notifications run after reparenting.
+    virtual void BeginDestroy() {}
+    virtual void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
+    {
+        (void)PreviousOuter;
+        (void)NewOuter;
+    }
+
     // Protected so that game code cannot construct an RObject anywhere but through the registry.
     // A class that needs a hand-written factory (or a test) exposes its own static MakeInstance(),
     // because a member of a derived class is allowed to call these.
@@ -265,7 +278,10 @@ T* NewObject()
     }
 
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
-    return static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Owner, RequiredClass));
+    T* Object = static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Owner, RequiredClass));
+    if (Object)
+        Object->PostConstruct();
+    return Object;
 }
 
 template <typename T>
@@ -273,7 +289,10 @@ T* NewObject(RObject* Outer)
 {
     FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
-    return static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Outer, RequiredClass));
+    T* Object = static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Outer, RequiredClass));
+    if (Object)
+        Object->PostConstruct();
+    return Object;
 }
 
 // Typed construction from a resolved class handle. The template argument supplies the
@@ -288,7 +307,10 @@ T* NewObject(RObject* Outer, const FClassInfo* Class)
 
     FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
-    return static_cast<T*>(Registry.ConstructObjectOfClass(Class, Outer, RequiredClass));
+    T* Object = static_cast<T*>(Registry.ConstructObjectOfClass(Class, Outer, RequiredClass));
+    if (Object)
+        Object->PostConstruct();
+    return Object;
 }
 
 // LoadStaticClass() equivalent: resolves a configured identity (canonical reflected path or

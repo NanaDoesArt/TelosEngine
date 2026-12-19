@@ -1,18 +1,14 @@
 #include "Render/SurfaceRenderer.h"
 
 #include "Core.h"
+#include "Async/ThreadContext.h"
 #include "RenderCore/RenderDevice.h"
 #include "Render/SurfaceRenderTarget.h"
-#include "RenderCore/Renderer.h"
 #include "RenderCore/RenderTargetResource.h"
-#include "RenderCore/ShaderProgramFactory.h"
 #include "Window/SurfaceWindow.h"
 
-FSurfaceRenderer::FSurfaceRenderer(
-    FRenderDevice* InDevice,
-    IShaderProgramFactory* InShaderPrograms)
+FSurfaceRenderer::FSurfaceRenderer(FRenderDevice* InDevice)
     : Device(InDevice)
-    , ShaderPrograms(InShaderPrograms)
 {
 }
 
@@ -30,27 +26,19 @@ bool FSurfaceRenderer::Initialize()
         return false;
     }
 
-    if (!ShaderPrograms)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[Surface] Cannot initialize the compositor without an engine shader-program provider.");
-        return false;
-    }
-
     return true;
 }
 
 void FSurfaceRenderer::Shutdown()
 {
-    // Both dependencies are borrowed. Engine controls their lifetime and keeps
-    // them alive until Surface has released all windows and render targets.
-    ShaderPrograms = nullptr;
+    // The device is borrowed. Engine keeps it alive until Surface has released
+    // all windows and render targets.
     Device = nullptr;
 }
 
 bool FSurfaceRenderer::IsInitialized() const
 {
-    return Device != nullptr && Device->IsInitialized() && ShaderPrograms != nullptr;
+    return Device != nullptr && Device->IsInitialized();
 }
 
 bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
@@ -70,10 +58,11 @@ void FSurfaceRenderer::ShutdownWindow(SurfaceWindow& Window)
 
 void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
 {
+    FThreadContext::CheckRenderThread("FSurfaceRenderer::RenderWindow");
     FSurfaceRenderTarget* Target = Window.GetRenderTarget();
-    FRenderer* Renderer = Window.GetRenderer();
+    FSurfaceCompositor* Compositor = Window.GetCompositor();
 
-    if (!IsInitialized() || !Target || !Target->IsValid() || !Renderer)
+    if (!IsInitialized() || !Target || !Target->IsValid() || !Compositor)
     {
         return;
     }
@@ -86,8 +75,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     }
 
     // One target-scoped frame owns the acquired swapchain image. The background
-    // pass and scene viewport command lists all render to that image; presentation
-    // occurs only after every layer has submitted its work.
+    // pass and compositor layers render to that image; presentation occurs only
+    // after every layer has submitted its work.
     if (!Resource.BeginFrame())
         return;
     BackgroundPass->SetClearColor(Target->GetClearColor());
@@ -95,14 +84,8 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     BackgroundPass->Clear();
     BackgroundPass->End();
 
-    FRenderContext Context{
-        Resource,
-        Resource.GetRect(),
-        *BackgroundPass,
-        DeltaSeconds,
-        ShaderPrograms
-    };
-    Renderer->Render(Context);
+    FSurfaceRenderContext Context{ Resource, DeltaSeconds };
+    Compositor->Render(Context);
     if (!Resource.EndFrame())
     {
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");

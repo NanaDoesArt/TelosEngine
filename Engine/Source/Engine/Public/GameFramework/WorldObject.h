@@ -16,5 +16,7 @@ public:
     virtual void BeginPlay();
     virtual void Tick(float DeltaTime);
 
+protected:
+    void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
 };
 

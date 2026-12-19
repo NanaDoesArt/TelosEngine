@@ -1,0 +1,55 @@
+#pragma once
+
+#include "SurfaceAPI.h"
+#include "Viewport/SurfaceViewport.h"
+#include "RenderCore/GPUResources.h"
+#include "RenderCore/ShaderProgramFactory.h"
+
+class Surface_API FSurfaceTextureViewport : public ISurfaceViewport
+{
+public:
+    FSurfaceTextureViewport() = default;
+    ~FSurfaceTextureViewport() override;
+
+    FSurfaceTextureViewport(const FSurfaceTextureViewport&) = delete;
+    FSurfaceTextureViewport& operator=(const FSurfaceTextureViewport&) = delete;
+
+    bool Create(
+        FRenderTargetResource& InTarget,
+        FTexture& InTexture,
+        FRenderDevice& Device,
+        IShaderProgramFactory& ShaderPrograms,
+        const FSurfaceViewportDefinition& InDefinition);
+    void Destroy();
+
+    const char* GetLayerName() const override { return Definition.DebugName.CStr(); }
+    int32_t GetSortOrder() const override { return Definition.SortOrder; }
+    void Render(FSurfaceRenderContext& Context) override;
+
+    const FSurfaceViewportDefinition& GetViewportDefinition() const override { return Definition; }
+    FIntRect GetViewportRect() const override { return Definition.Rect; }
+    bool IsViewportValid() const override;
+    void OnSurfaceResized(const FIntPoint& NewSurfaceSize) override;
+    bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override
+    {
+        (void)Event;
+        (void)LocalPoint;
+        return false;
+    }
+
+    void SetRect(const FIntRect& InRect) { Definition.Rect = InRect; }
+    FTexture* GetTexture() const { return Texture; }
+
+private:
+    void ClampRectToTarget();
+    bool CreateQuad(uint32_t TextureWidth, uint32_t TextureHeight);
+
+    FRenderTargetResource* Target = nullptr;
+    FRenderDevice* Device = nullptr;
+    FTexture* Texture = nullptr;
+    FSurfaceViewportDefinition Definition;
+    TUniquePtr<FRenderPass> Pass;
+    FVertexBuffer Quad;
+    FShaderProgram Program;
+    FShaderUniform* TextureBinding = nullptr;
+};
