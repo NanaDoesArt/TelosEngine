@@ -28,8 +28,8 @@ void RWorld::BeginDestroy()
     DeinitializeSubsystems();
 
     // RObject destroys children in its base destructor, which runs only after
-    // RWorld members have been destroyed. Destroy them here while the World scene
-    // and registration arrays are still alive, so components can unregister safely.
+    // RWorld members have been destroyed. Destroy them here while the World's lifetime
+    // and Engine association are still intact, so components can unregister safely.
     DestroyChildren();
 
     RObject::BeginDestroy();
@@ -204,18 +204,6 @@ WCameraComponent* RWorld::GetActiveCameraComponent() const
     return nullptr;
 }
 
-void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
-{
-    TArray<uint64_t> ObjectIDs;
-    for (RObject* Child : GetChildren())
-        ObjectIDs.Add(Child->GetUniqueID());
-
-    for (uint64_t ObjectID : ObjectIDs)
-        if (WPlayerController* Controller =
-                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectID)))
-            Controller->ProcessInputEvent(Event);
-}
-
 void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
 {
     FThreadContext::CheckGameThread("RWorld::RegisterPrimitiveComponent");
@@ -235,88 +223,4 @@ void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
     FThreadContext::CheckGameThread("RWorld::UnregisterPrimitiveComponent");
     if (REngine* Engine = GetTypedOuter<REngine>())
         Engine->UnregisterWorldPrimitive(GetUniqueID(), ComponentId);
-}
-void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
-{
-    FThreadContext::CheckGameThread("RWorld::RegisterPrimitiveComponent");
-    if (!Scene.IsValid())
-        return;
-
-    const uint64_t ComponentId = Component.GetUniqueID();
-    for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
-    {
-        if (RegisteredPrimitiveComponentIds[Index] == ComponentId)
-        {
-            UpdatePrimitiveComponent(Component);
-            return;
-        }
-    }
-
-    const uint64_t PrimitiveId = Scene->AddPrimitive(MakeScenePrimitive(Component.GetRenderData()));
-    if (PrimitiveId == 0)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[World] Failed to register primitive component {} with the renderer scene.",
-            ComponentId);
-        return;
-    }
-
-    RegisteredPrimitiveComponentIds.Add(ComponentId);
-    RegisteredPrimitiveIds.Add(PrimitiveId);
-}
-
-void RWorld::UpdatePrimitiveComponent(WPrimitiveComponent& Component)
-{
-    FThreadContext::CheckGameThread("RWorld::UpdatePrimitiveComponent");
-    if (!Scene.IsValid())
-        return;
-
-    const uint64_t ComponentId = Component.GetUniqueID();
-    for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
-    {
-        if (RegisteredPrimitiveComponentIds[Index] != ComponentId)
-            continue;
-
-        Scene->UpdatePrimitive(
-            RegisteredPrimitiveIds[Index],
-            MakeScenePrimitive(Component.GetRenderData()));
-        return;
-    }
-
-    // A state change can arrive before registration when a component is still
-    // finishing setup. Registering here is idempotent.
-    RegisterPrimitiveComponent(Component);
-}
-
-void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
-{
-    FThreadContext::CheckGameThread("RWorld::UnregisterPrimitiveComponent");
-    if (!Scene.IsValid())
-        return;
-
-    for (int32_t Index = RegisteredPrimitiveComponentIds.Num() - 1; Index >= 0; --Index)
-    {
-        if (RegisteredPrimitiveComponentIds[Index] != ComponentId)
-            continue;
-
-        Scene->RemovePrimitive(RegisteredPrimitiveIds[Index]);
-        RegisteredPrimitiveComponentIds.RemoveAt(Index);
-        RegisteredPrimitiveIds.RemoveAt(Index);
-        return;
-    }
-}
-
-void RWorld::ClearScenePrimitives()
-{
-    if (Scene.IsValid())
-        for (uint64_t PrimitiveId : RegisteredPrimitiveIds)
-            Scene->RemovePrimitive(PrimitiveId);
-
-    RegisteredPrimitiveComponentIds.Empty();
-    RegisteredPrimitiveIds.Empty();
-}
-
-FScene& RWorld::GetScene() const
-{
-    return *Scene.Get();
 }
