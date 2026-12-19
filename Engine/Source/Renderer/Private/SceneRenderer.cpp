@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <atomic>
 #include <latch>
 
 namespace
@@ -46,16 +47,16 @@ namespace
     // mutations are serialized through FRenderThread. Workers therefore read the same
     // scene concurrently but write to independent result arrays. RHI recording remains
     // exclusively on the Render Thread after this barrier.
+    // Scene data is immutable for the duration of RenderViewFamily: all Game-to-Render
+    // mutations are serialized through FRenderThread. Workers therefore read the same
+    // scene concurrently but write to independent result arrays. RHI recording remains
+    // exclusively on the Render Thread after this barrier.
     void GatherVisiblePrimitivesParallel(
         const FScene& Scene,
         const FSceneView& View,
         TArray<const FScenePrimitive*>& OutPrimitives)
     {
-        constexpr uint32_t ParallelPrimitiveThreshold = 64;
-        const uint32_t PrimitiveCount = Scene.GetPrimitiveCount();
-        const uint32_t WorkerCount = FThreadPool::Get().GetThreadCount();
-
-        if (PrimitiveCount < ParallelPrimitiveThreshold || WorkerCount < 2)
+        auto GatherSerial = [&]()
         {
             Scene.GatherVisiblePrimitives(View.VisibilityMask, OutPrimitives);
             for (int32_t Index = OutPrimitives.Num() - 1; Index >= 0; --Index)
@@ -67,6 +68,15 @@ namespace
                     OutPrimitives.RemoveAt(Index);
                 }
             }
+        };
+
+        constexpr uint32_t ParallelPrimitiveThreshold = 64;
+        const uint32_t PrimitiveCount = Scene.GetPrimitiveCount();
+        const uint32_t WorkerCount = FThreadPool::Get().GetThreadCount();
+
+        if (PrimitiveCount < ParallelPrimitiveThreshold || WorkerCount < 2)
+        {
+            GatherSerial();
             return;
         }
 
@@ -80,6 +90,8 @@ namespace
             TaskResults.Emplace();
 
         std::latch Completion(static_cast<std::ptrdiff_t>(TaskCount));
+        std::atomic<bool> bTaskFailed{false};
+
         for (uint32_t TaskIndex = 0; TaskIndex < TaskCount; ++TaskIndex)
         {
             const uint32_t FirstPrimitive = TaskIndex * ChunkSize;
@@ -88,39 +100,64 @@ namespace
             const FScene* ScenePtr = &Scene;
             const FSceneView* ViewPtr = &View;
 
-            auto GatherChunk = [ScenePtr, ViewPtr, LocalResults, FirstPrimitive, EndPrimitive, &Completion]()
+            auto GatherChunk = [ScenePtr, ViewPtr, LocalResults, FirstPrimitive, EndPrimitive,
+                                &Completion, &bTaskFailed]()
             {
-                for (uint32_t PrimitiveIndex = FirstPrimitive; PrimitiveIndex < EndPrimitive; ++PrimitiveIndex)
+                try
                 {
-                    const FScenePrimitive* Primitive = ScenePtr->GetPrimitiveAt(PrimitiveIndex);
-                    if (!Primitive || !Primitive->IsRenderable()
-                        || (Primitive->VisibilityMask & ViewPtr->VisibilityMask) == 0
-                        || (Primitive->bHasBounds
-                            && !ViewPtr->IntersectsSphere(Primitive->BoundsCenter, Primitive->BoundsRadius)))
+                    for (uint32_t PrimitiveIndex = FirstPrimitive; PrimitiveIndex < EndPrimitive; ++PrimitiveIndex)
                     {
-                        continue;
-                    }
+                        const FScenePrimitive* Primitive = ScenePtr->GetPrimitiveAt(PrimitiveIndex);
+                        if (!Primitive || !Primitive->IsRenderable()
+                            || (Primitive->VisibilityMask & ViewPtr->VisibilityMask) == 0
+                            || (Primitive->bHasBounds
+                                && !ViewPtr->IntersectsSphere(Primitive->BoundsCenter, Primitive->BoundsRadius)))
+                        {
+                            continue;
+                        }
 
-                    LocalResults->Add(Primitive);
+                        LocalResults->Add(Primitive);
+                    }
+                }
+                catch (...)
+                {
+                    // Never allow a worker exception to bypass the latch countdown.
+                    // The Render Thread will discard partial results and retry serially.
+                    bTaskFailed.store(true, std::memory_order_relaxed);
                 }
 
                 Completion.count_down();
             };
 
             // When the pool is unavailable or shutting down, execute this chunk on
-            // the Render Thread so the result is still complete and deterministic.
-            if (!FThreadPool::Get().SubmitLambda(GatherChunk))
+            // the Render Thread so the result remains complete and deterministic.
+            bool bSubmitted = false;
+            try
+            {
+                bSubmitted = FThreadPool::Get().SubmitLambda(GatherChunk);
+            }
+            catch (...)
+            {
+                bTaskFailed.store(true, std::memory_order_relaxed);
+            }
+
+            if (!bSubmitted)
                 GatherChunk();
         }
 
         Completion.wait();
+
+        if (bTaskFailed.load(std::memory_order_relaxed))
+        {
+            GatherSerial();
+            return;
+        }
 
         OutPrimitives.Empty();
         for (const TArray<const FScenePrimitive*>& LocalResults : TaskResults)
             for (const FScenePrimitive* Primitive : LocalResults)
                 OutPrimitives.Add(Primitive);
     }
-}
 
 FSceneRenderer::~FSceneRenderer() = default;
 
