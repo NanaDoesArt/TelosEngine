@@ -172,7 +172,7 @@ bool FAssetRegistry::ScanPackage(
         // Only the bounded envelope prefix is needed to build the metadata index.
         // Do not deserialize the object graph or read a potentially multi-gigabyte payload.
         TArray<uint8_t> HeaderBytes;
-        if (!FFileSystem::ReadFilePrefix(FullPath, HeaderBytes, 128ull * 1024ull, OutError))
+        if (!FFileSystem::ReadFilePrefix(FullPath, HeaderBytes, 256ull * 1024ull, OutError))
             return SetError(OutError, "Could not read the asset file header.");
 
         FMemoryReader Archive(HeaderBytes);
