@@ -273,6 +273,12 @@ public:
     RObject* GetModulePackage(const FString& ModuleName) const;
     RPackage* FindPackageByPath(const FString& PackagePath) const;
 
+    // Content packages are independent package roots created by runtime services
+    // such as the Asset module. Unlike module packages, their lifetime is explicit
+    // and is not tied to the module that contributed any contained asset classes.
+    RPackage* CreateContentPackage(const FString& PackagePath);
+    bool DestroyContentPackage(RPackage* Package);
+
     // Preflights every instance of the module's classes before mutation. If an instance is
     // owned outside the module's package, returns false and leaves the package untouched. Otherwise
     // destroys the package hierarchy and returns true. Foreign CDO subobjects are checked here as well.
@@ -656,6 +662,7 @@ private:
     TMap<FString, RObject*> PersistentInstances;
     TMap<const void*, uint64_t> FunctionInstances;
     TMap<FString, RPackage*> ModulePackages;
+    TMap<FString, RPackage*> ContentPackagesByPath;
     TMap<FString, RPackage*> PackagesByPath;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
