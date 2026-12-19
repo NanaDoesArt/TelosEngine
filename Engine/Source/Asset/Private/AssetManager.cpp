@@ -552,6 +552,13 @@ bool FAssetManager::SaveAsset(
         Existing && Existing != Asset)
         return SetError(OutError, "A different live asset already uses this asset path.");
 
+    if (const FAssetData* ExistingData = AssetRegistry.FindAssetData(AssetPath);
+        ExistingData && ExistingData->PackagePath != PackagePath)
+        return SetError(OutError, "Another mounted package already owns this asset path.");
+
+    if (PreviousPath.IsEmpty() && AssetRegistry.FindAssetData(AssetPath))
+        return SetError(OutError, "An asset is already registered at this path; load it before saving.");
+
     const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
     if (PreviousPath.IsEmpty())
     {
@@ -569,9 +576,11 @@ bool FAssetManager::SaveAsset(
     uint32_t Tag = AssetFileFormat::AssetTag;
     uint32_t Version = AssetFileFormat::AssetVersion;
     FString StoredPath = AssetPath;
+    FString StoredClassPath = Asset->GetClass()->GetPath();
     Archive << Tag;
     Archive << Version;
     Archive << StoredPath;
+    Archive << StoredClassPath;
 
     if (!Archive.IsError() && !SaveObjectGraph(Archive, Asset))
         Archive.SetError();
@@ -585,6 +594,19 @@ bool FAssetManager::SaveAsset(
     if (!WriteAssetFile(FilePath, Bytes, OutError))
     {
         Asset->SetAssetPath(PreviousPath);
+        return false;
+    }
+
+    FAssetData AssetData;
+    AssetData.AssetPath = AssetPath;
+    AssetData.PackagePath = PackagePath;
+    AssetData.ClassPath = StoredClassPath;
+    AssetData.FilePath = FString(FilePath.string().c_str());
+    if (!AssetRegistry.RegisterAssetData(AssetData, OutError))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Asset] Saved '{}' but could not update its metadata registry entry: {}",
+            AssetPath.CStr(), OutError ? OutError->CStr() : "unknown error");
         return false;
     }
 
