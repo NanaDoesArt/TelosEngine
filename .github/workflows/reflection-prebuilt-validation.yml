@@ -102,6 +102,25 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-ninja-msvc-prebuilt-
 
+      - name: Invalidate restored outputs for changed sources
+        shell: pwsh
+        run: |
+          $stamp = "build/prebuilt-validation/.telos-source-revision"
+          $cachedRevision = if (Test-Path -LiteralPath $stamp) { (Get-Content -Raw $stamp).Trim() } else { "" }
+          if ($cachedRevision -and (git cat-file -e "$cachedRevision^{commit}" 2>$null)) {
+              $changedPaths = git diff --name-only "$cachedRevision...HEAD"
+          } else {
+              $changedPaths = git ls-files
+          }
+
+          $now = [DateTime]::UtcNow
+          foreach ($relativePath in $changedPaths) {
+              if (Test-Path -LiteralPath $relativePath -PathType Leaf) {
+                  $absolutePath = (Resolve-Path -LiteralPath $relativePath).Path
+                  [System.IO.File]::SetLastWriteTimeUtc($absolutePath, $now)
+              }
+          }
+
       - name: Configure against checked-in BuildTools
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
@@ -112,6 +131,10 @@ jobs:
 
       - name: Build Game integration target
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+      - name: Record validated source revision
+        if: success()
+        shell: pwsh
+        run: Set-Content -NoNewline -Path build/prebuilt-validation/.telos-source-revision -Value "$env:GITHUB_SHA"
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
@@ -168,6 +191,27 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-ninja-clang-prebuilt-
 
+      - name: Invalidate restored outputs for changed sources
+        shell: bash
+        run: |
+          stamp="build/prebuilt-validation/.telos-source-revision"
+          cached_revision=""
+          if [ -f "$stamp" ]; then
+              cached_revision="$(cat "$stamp")"
+          fi
+
+          if [ -n "$cached_revision" ] && git cat-file -e "${cached_revision}^{commit}" 2>/dev/null; then
+              mapfile -t changed_paths < <(git diff --name-only "${cached_revision}...HEAD")
+          else
+              mapfile -t changed_paths < <(git ls-files)
+          fi
+
+          for relative_path in "${changed_paths[@]}"; do
+              if [ -f "$relative_path" ]; then
+                  touch "$relative_path"
+              fi
+          done
+
       - name: Configure against checked-in BuildTools
         run: >
           cmake -S . -B build/prebuilt-validation -G Ninja
@@ -178,6 +222,10 @@ jobs:
 
       - name: Build Game integration target
         run: cmake --build build/prebuilt-validation --target Game --parallel 2
+      - name: Record validated source revision
+        if: success()
+        shell: bash
+        run: printf '%s' "$GITHUB_SHA" > build/prebuilt-validation/.telos-source-revision
       - name: Show compiler cache statistics
         if: always()
         run: sccache --show-stats
