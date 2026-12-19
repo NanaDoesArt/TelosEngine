@@ -82,6 +82,8 @@ private:
         const FString& AssetPath,
         FString& OutPackagePath,
         FString& OutRelativePath) const;
+    bool HasAssetsInPackage(const RPackage* Package) const;
+    void IndexLoadedAssetsInPackage(RPackage* Package);
 
     TMap<FString, FMountedPackage> MountedPackages;
     TMap<FString, TWeakObjectPtr<RAsset>> LoadedAssets;
