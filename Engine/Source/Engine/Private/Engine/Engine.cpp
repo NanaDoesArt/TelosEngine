@@ -122,6 +122,15 @@ void REngine::Serialize(FArchive& Ar)
 
 void REngine::Init()
 {
+    RenderThread = MakeUnique<FRenderThread>();
+    if (!RenderThread->Start())
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] Failed to start the dedicated Render Thread.");
+        RenderThread.Reset();
+        RequestExit();
+        return;
+    }
+
     FSurfaceApplication::Create();
 
     FRenderDeviceDesc DeviceDesc;
@@ -187,12 +196,21 @@ void REngine::Shutdown()
     GWorld = nullptr;
     ActiveWorldContextIndex = -1;
 
+    if (RenderThread.IsValid())
+        RenderThread->Flush();
+
     FSurfaceApplication::Destroy();
 
     if (RenderDevice.IsValid())
     {
         RenderDevice->Shutdown();
         RenderDevice.Reset();
+    }
+
+    if (RenderThread.IsValid())
+    {
+        RenderThread->Stop();
+        RenderThread.Reset();
     }
     ShaderProgramFactory = nullptr;
 }
@@ -221,10 +239,22 @@ void REngine::Tick(const FFrameTime& FrameTime)
 
     // Engine coordinates scene rendering before Surface opens its window frames.
     // Scene outputs are therefore ready for Surface to composite and present.
-    if (RenderDevice.IsValid() && RenderDevice->IsInitialized())
+    if (RenderDevice.IsValid() && RenderDevice->IsInitialized()
+        && RenderThread.IsValid() && RenderThread->IsRunning())
     {
-        Render(DeltaSeconds);
-        Application.Render(DeltaSeconds);
+        // PrepareRender is the only rendering stage allowed to inspect World/gameplay
+        // state. The Render Thread only consumes the resulting view snapshots.
+        PrepareRender(DeltaSeconds);
+
+        if (!RenderThread->ExecuteSync([this, &Application, DeltaSeconds]()
+        {
+            Render(DeltaSeconds);
+            Application.Render(DeltaSeconds);
+        }))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Engine] Failed to dispatch the frame to the Render Thread.");
+        }
     }
 
     if (Application.IsExitRequested())
@@ -235,6 +265,10 @@ void REngine::OnApplicationEvent(const FApplicationEvent& Event)
 {
     if (RWorld* World = GetWorld())
         World->DispatchInputEvent(Event);
+}
+
+void REngine::PrepareRender(float)
+{
 }
 
 void REngine::Render(float)

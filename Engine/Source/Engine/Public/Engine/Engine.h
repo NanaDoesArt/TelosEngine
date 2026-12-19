@@ -4,6 +4,7 @@
 #include "Archive.h"
 #include "Delegates/Delegate.h"
 #include "Engine/FrameTime.h"
+#include "Engine/RenderThread.h"
 #include "RenderCore/RenderDevice.h"
 #include "Subsystems/Subsystem.h"
 #include "Containers/Array.h"
@@ -43,6 +44,10 @@ public:
     Engine_API virtual void Start();
     Engine_API virtual void Shutdown();
     Engine_API virtual void Tick(const FFrameTime& FrameTime);
+
+    // Game-Thread stage: capture immutable frame data from Worlds and components.
+    Engine_API virtual void PrepareRender(float DeltaSeconds);
+    // Render-Thread stage: consume prepared data and record/submit rendering work.
     Engine_API virtual void Render(float DeltaSeconds);
 
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
@@ -84,6 +89,7 @@ private:
     int32_t ActiveWorldContextIndex = -1;
     FSubsystemCollection<REngineSubsystem> Subsystems;
     TUniquePtr<FRenderDevice> RenderDevice;
+    TUniquePtr<FRenderThread> RenderThread;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
 };
 extern Engine_API class REngine* GEngine;
