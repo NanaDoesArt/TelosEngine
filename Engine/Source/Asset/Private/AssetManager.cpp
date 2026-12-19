@@ -773,45 +773,36 @@ bool FAssetManager::HasExternalReferencesToPackage(
     std::unordered_set<const RObject*> PackageObjects(
         PackageTree.begin(), PackageTree.end());
 
-    struct FPackageReferenceCheck
+    struct FReferenceCheck
     {
-        const std::unordered_set<const RObject*>* PackageObjects = nullptr;
+        const std::unordered_set<const RObject*>* TargetObjects = nullptr;
         bool bReferenced = false;
     } Check{ &PackageObjects, false };
 
     const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
     {
-        auto* State = static_cast<FPackageReferenceCheck*>(Context);
-        if (Referenced && State->PackageObjects->contains(Referenced))
+        auto* State = static_cast<FReferenceCheck*>(Context);
+        if (Referenced && State->TargetObjects->contains(Referenced))
             State->bReferenced = true;
     };
 
-    for (const auto& Entry : LoadedAssets)
+    FObjectRegistry::Get().ForEachLiveObject([&](RObject* Owner)
     {
-        RAsset* Owner = Entry.second.Get();
-        if (!Owner || Owner->GetPackage() == Package)
-            continue;
+        if (!Owner || PackageObjects.contains(Owner) || Check.bReferenced)
+            return;
 
-        std::vector<RObject*> OwnerTree;
-        CollectOwnedObjectTree(Owner, OwnerTree);
-        for (RObject* Object : OwnerTree)
+        const FClassInfo* Class = Owner->GetClass();
+        if (Class && Class->GetTypeInfo())
         {
-            const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
-            if (Class && Class->GetTypeInfo())
-            {
-                ObjectVisitation::VisitEngineReferencesWithContext(
-                    *Class->GetTypeInfo(),
-                    Object->GetReflectionAddress(),
-                    VisitReference,
-                    &Check);
-            }
-
-            if (Check.bReferenced)
-                return true;
+            ObjectVisitation::VisitEngineReferencesWithContext(
+                *Class->GetTypeInfo(),
+                Owner->GetReflectionAddress(),
+                VisitReference,
+                &Check);
         }
-    }
+    });
 
-    return false;
+    return Check.bReferenced;
 }
 
 void FAssetManager::IndexLoadedAssetsInMountedPackages()
@@ -888,15 +879,15 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         }
     }
 
-    // A live asset must not be destroyed while another loaded asset has a
-    // reflected object reference to the asset or one of its owned subobjects.
-    // Path-backed FAssetReference values do not count: they remain resolvable
-    // after the target is unloaded.
+    // Every registered runtime object is a potential hard-reference owner:
+    // worlds, components, editor state, CDOs and pending-destroy objects all count.
+    // Only objects in the target asset's own Outer tree are excluded.
     struct FReferenceCheck
     {
         const std::unordered_set<const RObject*>* TargetObjects = nullptr;
         bool bReferenced = false;
-    } Check{ &AssetObjects, false };
+        RObject* ReferencingObject = nullptr;
+    } Check{ &AssetObjects, false, nullptr };
 
     const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
     {
@@ -905,37 +896,31 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
             State->bReferenced = true;
     };
 
-    for (const auto& Entry : LoadedAssets)
+    Registry.ForEachLiveObject([&](RObject* Owner)
     {
-        if (Entry.first == AssetPath)
-            continue;
+        if (!Owner || AssetObjects.contains(Owner) || Check.bReferenced)
+            return;
 
-        RAsset* Owner = Entry.second.Get();
-        if (!Owner)
-            continue;
-
-        std::vector<RObject*> OwnerTree;
-        CollectOwnedObjectTree(Owner, OwnerTree);
-        for (RObject* Object : OwnerTree)
+        const FClassInfo* Class = Owner->GetClass();
+        if (Class && Class->GetTypeInfo())
         {
-            const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
-            if (Class && Class->GetTypeInfo())
-            {
-                ObjectVisitation::VisitEngineReferencesWithContext(
-                    *Class->GetTypeInfo(),
-                    Object->GetReflectionAddress(),
-                    VisitReference,
-                    &Check);
-            }
-
+            ObjectVisitation::VisitEngineReferencesWithContext(
+                *Class->GetTypeInfo(),
+                Owner->GetReflectionAddress(),
+                VisitReference,
+                &Check);
             if (Check.bReferenced)
-            {
-                TELOS_LOG(LogCore, Warning,
-                    "[Asset] Refusing to unload '{}': loaded asset '{}' or one of its subobjects still references its object tree.",
-                    AssetPath.CStr(), Entry.first.CStr());
-                return false;
-            }
+                Check.ReferencingObject = Owner;
         }
+    });
+
+    if (Check.bReferenced)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Asset] Refusing to unload '{}': live object '{}' still has a reflected hard reference into its object tree.",
+            AssetPath.CStr(),
+            Check.ReferencingObject ? Check.ReferencingObject->GetClassName() : "<unknown>");
+        return false;
     }
 
     LoadedAssets.Remove(AssetPath);
