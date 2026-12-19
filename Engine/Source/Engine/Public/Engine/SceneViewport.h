@@ -12,7 +12,8 @@ class FRenderDevice;
 class FRenderPass;
 class FRenderTargetResource;
 class FSceneRenderer;
-struct FSceneViewFamily;
+class FRendererSceneManager;
+struct FSceneView;
 class IShaderProgramFactory;
 class RWorld;
 struct FApplicationEvent;
@@ -43,13 +44,13 @@ public:
         const FSceneViewportDefinition& InDefinition);
     void Destroy();
 
-    void SetWorld(RWorld* InWorld) { World = InWorld; }
-    RWorld* GetWorld() const { return World; }
+    void SetWorld(RWorld* InWorld);
+    RWorld* GetWorld() const;
 
-    // Game Thread: read camera/world state and build the immutable view-family snapshot.
+    // Game Thread: read camera/world state and build an immutable view snapshot.
     void PrepareRenderScene(float DeltaSeconds);
-    // Render Thread: consume the prepared snapshot without dereferencing World or gameplay objects.
-    void RenderPreparedScene(IShaderProgramFactory* ShaderPrograms);
+    // Render Thread: resolve the Renderer-owned scene and consume the prepared view.
+    void RenderPreparedScene(FRendererSceneManager& Scenes, IShaderProgramFactory* ShaderPrograms);
     bool ResizeTarget(uint32_t Width, uint32_t Height);
     void OnSurfaceResized(uint32_t Width, uint32_t Height);
 
@@ -73,7 +74,10 @@ private:
     TUniquePtr<FRenderTargetResource> OwnedTarget;
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
-    TUniquePtr<FSceneViewFamily> PreparedViewFamily;
-    RWorld* World = nullptr; // Non-owning; Engine owns world lifetime.
+    TUniquePtr<FSceneView> PreparedView;
+    uint64_t WorldId = 0;
+    uint64_t PreparedSceneId = 0;
+    float PreparedDeltaSeconds = 0.0f;
+    bool bHasPreparedView = false;
     bool bFocused = false;
 };

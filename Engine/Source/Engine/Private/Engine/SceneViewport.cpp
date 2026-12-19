@@ -4,12 +4,14 @@
 #include "Async/ThreadContext.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/World.h"
+#include "Object/Object.h"
 
 #include <cmath>
 #include <GameFramework/Components/CameraComponent.h>
 #include "RenderCore/RenderTargetResource.h"
 #include "Renderer/SceneRenderer.h"
 #include "Renderer/SceneViewFamily.h"
+#include "Renderer/RendererSceneManager.h"
 
 FSceneViewport::FSceneViewport() = default;
 
@@ -80,11 +82,14 @@ bool FSceneViewport::Create(
 
 void FSceneViewport::Destroy()
 {
-    PreparedViewFamily.Reset();
+    PreparedView.Reset();
+    WorldId = 0;
+    PreparedSceneId = 0;
+    PreparedDeltaSeconds = 0.0f;
+    bHasPreparedView = false;
     SceneRenderer.Reset();
     Pass.Reset();
     bFocused = false;
-    World = nullptr;
     SetRenderTargetResource(nullptr);
     OwnedTarget.Reset();
     Definition.Rect = FIntRect();
@@ -100,11 +105,29 @@ void FSceneViewport::ClearSceneTarget()
     Pass->End();
 }
 
+void FSceneViewport::SetWorld(RWorld* InWorld)
+{
+    FThreadContext::CheckGameThread("FSceneViewport::SetWorld");
+    WorldId = InWorld ? InWorld->GetUniqueID() : 0;
+}
+
+RWorld* FSceneViewport::GetWorld() const
+{
+    FThreadContext::CheckGameThread("FSceneViewport::GetWorld");
+    return WorldId != 0
+        ? Cast<RWorld>(FObjectRegistry::Get().FindInstance(WorldId))
+        : nullptr;
+}
+
 void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
 {
     FThreadContext::CheckGameThread("FSceneViewport::PrepareRenderScene");
-    PreparedViewFamily.Reset();
+    PreparedView.Reset();
+    PreparedSceneId = 0;
+    PreparedDeltaSeconds = 0.0f;
+    bHasPreparedView = false;
 
+    RWorld* World = GetWorld();
     if (!IsViewportValid() || !World)
         return;
 
@@ -169,50 +192,64 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
     }};
     View.ViewProjectionMatrix = View.ViewMatrix * View.ProjectionMatrix;
 
-    PreparedViewFamily = MakeUnique<FSceneViewFamily>(World->GetScene(), *Resource, DeltaSeconds);
-    PreparedViewFamily->AddView(View);
-    if (!PreparedViewFamily->IsValid())
-        PreparedViewFamily.Reset();
+    PreparedView = MakeUnique<FSceneView>();
+    *PreparedView = View;
+    PreparedSceneId = WorldId;
+    PreparedDeltaSeconds = DeltaSeconds;
+    bHasPreparedView = true;
 }
 
-void FSceneViewport::RenderPreparedScene(IShaderProgramFactory* ShaderPrograms)
+void FSceneViewport::RenderPreparedScene(
+    FRendererSceneManager& Scenes,
+    IShaderProgramFactory* ShaderPrograms)
 {
     FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
 
     if (!IsViewportValid())
     {
-        PreparedViewFamily.Reset();
+        PreparedView.Reset();
+        bHasPreparedView = false;
         return;
     }
 
-    // A missing camera or invalid projection produces an intentionally cleared
-    // scene target. No World or camera pointer is read on this thread.
-    if (!PreparedViewFamily)
+    // No World or gameplay pointer is read here. Resolve scene state solely through
+    // the Renderer-owned scene manager on the Render Thread.
+    if (!bHasPreparedView || !PreparedView)
     {
         ClearSceneTarget();
         return;
     }
 
+    FScene* Scene = Scenes.FindScene(PreparedSceneId);
     FRenderTargetResource* Resource = OwnedTarget.Get();
-    if (!Resource || !Pass.IsValid())
+    if (!Scene || !Resource || !Pass.IsValid())
     {
-        PreparedViewFamily.Reset();
+        ClearSceneTarget();
+        PreparedView.Reset();
+        PreparedSceneId = 0;
+        PreparedDeltaSeconds = 0.0f;
+        bHasPreparedView = false;
         return;
     }
 
-    const FIntRect Rect = PreparedViewFamily->Views[0].ViewRect;
+    FSceneViewFamily ViewFamily(*Scene, *Resource, PreparedDeltaSeconds);
+    ViewFamily.AddView(*PreparedView);
+
     FSceneRenderContext Context{
         *Resource,
-        Rect,
+        PreparedView->ViewRect,
         *Pass.Get(),
-        PreparedViewFamily->DeltaSeconds,
+        PreparedDeltaSeconds,
         ShaderPrograms
     };
 
     if (SceneRenderer)
-        SceneRenderer->RenderViewFamily(Context, *PreparedViewFamily);
+        SceneRenderer->RenderViewFamily(Context, ViewFamily);
 
-    PreparedViewFamily.Reset();
+    PreparedView.Reset();
+    PreparedSceneId = 0;
+    PreparedDeltaSeconds = 0.0f;
+    bHasPreparedView = false;
 }
 
 bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
