@@ -383,13 +383,13 @@ bool FAssetManager::UnmountPackage(
     // Unmounting with bUnloadAssets tears down the package hierarchy as one
     // operation. Do not unload assets one at a time here: they may reference one
     // another, and package destruction is the correct boundary for this graph.
+    // Mounted namespace roots do not overlap, so the virtual path prefix
+    // identifies every cache entry from this package, including expired weak
+    // entries whose objects were destroyed outside the asset manager.
     TArray<FString> PackageAssets;
     for (const auto& Entry : LoadedAssets)
-    {
-        RAsset* Asset = Entry.second.Get();
-        if (Asset && Asset->GetPackage() == Package)
+        if (IsPathWithinPackage(Entry.first, PackagePath))
             PackageAssets.Add(Entry.first);
-    }
     for (const FString& AssetPath : PackageAssets)
         LoadedAssets.Remove(AssetPath);
 
