@@ -311,6 +311,11 @@ bool LoadObjectGraph(
     {
         if (!ReadRecordHeader(Ar, Record, Version))
             return false;
+        if (Version >= 2 && Record.Version < 2)
+        {
+            Ar.SetError();
+            return false;
+        }
         if (Record.Version >= 2 &&
             !PersistentIDs.insert(Record.PersistentID.CStr()).second)
         {
