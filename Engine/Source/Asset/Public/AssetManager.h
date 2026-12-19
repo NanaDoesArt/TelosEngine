@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AssetAPI.h"
+#include "AssetRegistry.h"
 #include "Containers/Map.h"
 #include "Object/Asset.h"
 #include "Object/Package.h"
@@ -34,6 +35,11 @@ public:
         bool bUnloadAssets = false,
         FString* OutError = nullptr);
     bool IsPackageMounted(const FString& PackagePath) const;
+
+    // Rebuilds the metadata index after external tools add, remove or replace
+    // asset files in a mounted package.
+    bool RefreshPackage(const FString& PackagePath, FString* OutError = nullptr);
+    const FAssetRegistry& GetAssetRegistry() const { return AssetRegistry; }
 
     // Creates an unsaved asset instance under the mounted content package.
     // The asset path is assigned immediately; the caller populates its data and
@@ -113,6 +119,7 @@ private:
     bool HasExternalReferencesToPackage(const RPackage* Package) const;
     void IndexLoadedAssetsInMountedPackages();
 
+    FAssetRegistry AssetRegistry;
     TMap<FString, FMountedPackage> MountedPackages;
     TMap<FString, TWeakObjectPtr<RAsset>> LoadedAssets;
 };
