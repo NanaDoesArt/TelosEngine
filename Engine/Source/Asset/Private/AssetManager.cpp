@@ -1,5 +1,6 @@
 #include "AssetManager.h"
 
+#include "AssetFileFormat.h"
 #include "Logging/Log.h"
 #include "Object/ObjectSerialization.h"
 #include "Object/ObjectVisitation.h"
@@ -24,12 +25,6 @@
 
 namespace
 {
-    constexpr uint32_t AssetFileTag = 0x54535341u; // "ASST" in little-endian byte order.
-    constexpr uint32_t AssetFileVersion = 1u;
-    constexpr uint32_t PackageFileTag = 0x4B505454u; // "TTPK" in little-endian byte order.
-    constexpr uint32_t PackageFileVersion = 1u;
-    constexpr uint64_t MaximumAssetFileBytes = 1ull * 1024ull * 1024ull * 1024ull;
-
     bool SetError(FString* OutError, const char* Message)
     {
         if (OutError)
@@ -290,7 +285,7 @@ bool FAssetManager::MountPackage(
         Archive << PersistentID;
 
         if (Archive.IsError() || !Archive.IsAtEnd() ||
-            Tag != PackageFileTag || Version != PackageFileVersion ||
+            Tag != AssetFileFormat::PackageTag || Version != AssetFileFormat::PackageVersion ||
             StoredPackagePath != PackagePath || PersistentID.IsEmpty() ||
             !Registry.RestorePersistentID(Package, PersistentID))
         {
@@ -307,8 +302,8 @@ bool FAssetManager::MountPackage(
     {
         TArray<uint8_t> Bytes;
         FMemoryWriter Archive(Bytes);
-        uint32_t Tag = PackageFileTag;
-        uint32_t Version = PackageFileVersion;
+        uint32_t Tag = AssetFileFormat::PackageTag;
+        uint32_t Version = AssetFileFormat::PackageVersion;
         FString StoredPackagePath = PackagePath;
         FString PersistentID = Package->GetPersistentID();
         Archive << Tag;
@@ -324,9 +319,16 @@ bool FAssetManager::MountPackage(
         }
     }
 
+    const FString CanonicalDirectoryString(CanonicalDirectory.string().c_str());
+    if (!AssetRegistry.ScanPackage(PackagePath, CanonicalDirectoryString, OutError))
+    {
+        Registry.DestroyContentPackage(Package);
+        return false;
+    }
+
     FMountedPackage Mount;
     Mount.Package = Package;
-    Mount.Directory = FString(CanonicalDirectory.string().c_str());
+    Mount.Directory = CanonicalDirectoryString;
     MountedPackages.Add(PackagePath, std::move(Mount));
 
     TELOS_LOG(LogCore, Info,
@@ -376,6 +378,7 @@ bool FAssetManager::UnmountPackage(
         return SetError(OutError, "The object runtime refused to destroy the content package.");
 
     MountedPackages.Remove(PackagePath);
+    AssetRegistry.UnregisterPackage(PackagePath);
     TELOS_LOG(LogCore, Info, "[Asset] Unmounted content package '{}'.", PackagePath.CStr());
     return true;
 }
@@ -389,6 +392,22 @@ bool FAssetManager::IsPackageMounted(const FString& PackagePath) const
     RPackage* Package = Mount ? Mount->Package.Get() : nullptr;
     return Package && Registry.IsRegisteredInstance(Package) &&
         Registry.FindPackageByPath(PackagePath) == Package;
+}
+
+bool FAssetManager::RefreshPackage(const FString& PackagePath, FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry::Get().CheckGameThread("FAssetManager::RefreshPackage");
+
+    const FMountedPackage* Mount = MountedPackages.Find(PackagePath);
+    if (!Mount || !IsPackageMounted(PackagePath))
+        return SetError(OutError, "The requested content package is not mounted.");
+
+    RPackage* Package = Mount->Package.Get();
+    if (HasAssetsInPackage(Package))
+        return SetError(OutError, "Refresh requires the package's loaded assets to be unloaded first.");
+
+    return AssetRegistry.ScanPackage(PackagePath, Mount->Directory, OutError);
 }
 
 RAsset* FAssetManager::CreateAsset(
@@ -426,6 +445,11 @@ RAsset* FAssetManager::CreateAsset(
     {
         (void)Existing;
         SetError(OutError, "An asset with this path is already loaded.");
+        return nullptr;
+    }
+    if (AssetRegistry.FindAssetData(AssetPath))
+    {
+        SetError(OutError, "An asset is already registered at this path; load it instead.");
         return nullptr;
     }
 
@@ -542,8 +566,8 @@ bool FAssetManager::SaveAsset(
 
     TArray<uint8_t> Bytes;
     FMemoryWriter Archive(Bytes);
-    uint32_t Tag = AssetFileTag;
-    uint32_t Version = AssetFileVersion;
+    uint32_t Tag = AssetFileFormat::AssetTag;
+    uint32_t Version = AssetFileFormat::AssetVersion;
     FString StoredPath = AssetPath;
     Archive << Tag;
     Archive << Version;
@@ -632,7 +656,7 @@ RAsset* FAssetManager::LoadAsset(
     const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
     std::error_code Error;
     const uint64_t FileSize = std::filesystem::file_size(FilePath, Error);
-    if (Error || FileSize == 0 || FileSize > MaximumAssetFileBytes ||
+    if (Error || FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
         FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
     {
         SetError(OutError, "The asset file is missing, empty, or exceeds the supported size limit.");
@@ -665,7 +689,7 @@ RAsset* FAssetManager::LoadAsset(
     Archive << Version;
     Archive << StoredPath;
 
-    if (Archive.IsError() || Tag != AssetFileTag || Version != AssetFileVersion ||
+    if (Archive.IsError() || Tag != AssetFileFormat::AssetTag || Version != AssetFileFormat::AssetVersion ||
         StoredPath != AssetPath)
     {
         SetError(OutError, "The asset file header is invalid or does not match the requested path.");
