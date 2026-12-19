@@ -347,8 +347,9 @@ bool LoadObjectGraph(
         for (size_t Index = 1; Index < Records.size(); ++Index)
         {
             std::string OuterID = Records[Index].OuterPersistentID.CStr();
-            std::unordered_set<std::string> Visited;
             bool bReachedRoot = false;
+            // A valid chain reaches the root in at most Records.size() hops.
+            // The bound also detects cycles without allocating a visited set.
             for (size_t Depth = 0; Depth < Records.size(); ++Depth)
             {
                 if (OuterID == RootID)
@@ -356,7 +357,7 @@ bool LoadObjectGraph(
                     bReachedRoot = true;
                     break;
                 }
-                if (OuterID.empty() || !Visited.insert(OuterID).second)
+                if (OuterID.empty())
                     break;
                 const auto OuterRecord = RecordIndices.find(OuterID);
                 if (OuterRecord == RecordIndices.end() || OuterRecord->second == 0)
