@@ -1,4 +1,5 @@
 ﻿#include "Object/Object.h"
+#include "Async/ThreadContext.h"
 #include "Object/Package.h"
 #include "ReflectionRegistry.h"
 #include "Logging/Log.h"
@@ -116,6 +117,7 @@ FObjectRegistry& FObjectRegistry::Get()
 void FObjectRegistry::BindGameThread()
 {
     GGameThreadID = std::this_thread::get_id();
+    FThreadContext::BindCurrentThread(EThreadRole::Game);
 }
 
 bool FObjectRegistry::IsOnGameThread() const
