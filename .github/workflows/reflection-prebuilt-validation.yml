@@ -107,7 +107,13 @@ jobs:
         run: |
           $stamp = "build/prebuilt-validation/.telos-source-revision"
           $cachedRevision = if (Test-Path -LiteralPath $stamp) { (Get-Content -Raw $stamp).Trim() } else { "" }
-          if ($cachedRevision -and (git cat-file -e "$cachedRevision^{commit}" 2>$null)) {
+          $hasCachedRevision = $false
+          if ($cachedRevision) {
+              git cat-file -e "$cachedRevision^{commit}" 2>$null
+              $hasCachedRevision = ($LASTEXITCODE -eq 0)
+          }
+
+          if ($hasCachedRevision) {
               $changedPaths = git diff --name-only "$cachedRevision...HEAD"
           } else {
               $changedPaths = git ls-files
