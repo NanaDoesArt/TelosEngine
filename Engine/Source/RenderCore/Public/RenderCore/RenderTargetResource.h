@@ -148,11 +148,25 @@ private:
 
     FRenderDevice* RenderDevice = nullptr;
     IRHIDevice* Device = nullptr;
+    struct FWindowFrameResources
+    {
+        TUniquePtr<IRHICommandAllocator> Allocator;
+        TUniquePtr<IRHICommandList> CommandList;
+        TUniquePtr<IRHIFence> Fence;
+        uint64_t FenceValue = 0;
+    };
+
+    static constexpr uint32_t WindowFrameResourceCount = 3;
+    FWindowFrameResources& GetActiveWindowFrameResources()
+    {
+        return WindowFrameResources[static_cast<int32_t>(ActiveWindowFrameIndex)];
+    }
+
     IRHICommandQueue* GraphicsQueue = nullptr;
-    TUniquePtr<IRHICommandAllocator> FrameCommandAllocator;
-    TUniquePtr<IRHICommandList> FrameCommandList;
-    TUniquePtr<IRHIFence> FrameFence;
-    uint64_t FrameFenceValue = 0;
+    TArray<FWindowFrameResources> WindowFrameResources;
+    uint32_t NextWindowFrameIndex = 0;
+    uint32_t ActiveWindowFrameIndex = 0;
+    bool bHasActiveWindowFrame = false;
     IRHITextureView* AcquiredColorImage = nullptr;
     IRHIFence* AcquiredImageFence = nullptr;
     uint32_t AcquiredImageIndex = 0;
