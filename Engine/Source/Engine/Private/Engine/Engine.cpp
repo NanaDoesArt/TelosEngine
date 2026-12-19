@@ -8,8 +8,42 @@
 
 #include "Modules/ModuleManager.h"
 #include "RenderCore/ShaderProgramFactory.h"
+#include "Async/ThreadContext.h"
+#include "GameFramework/Components/PrimitiveComponent.h"
+#include "Renderer/Scene.h"
+#include "Renderer/RendererSceneManager.h"
 
 Engine_API RWorld* GWorld = nullptr;
+
+namespace
+{
+    FScenePrimitive MakeScenePrimitive(const FPrimitiveComponentRenderData& Data)
+    {
+        FScenePrimitive Primitive;
+        Primitive.VertexBuffer = Data.VertexBuffer;
+        Primitive.IndexBuffer = Data.IndexBuffer;
+        Primitive.Program = Data.Program;
+        Primitive.ShaderSource = Data.ShaderSource;
+        Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
+        Primitive.WorldTransformUniform = Data.WorldTransformUniform;
+        Primitive.BaseColorSampler = Data.BaseColorSampler;
+        Primitive.BaseColorTexture = Data.BaseColorTexture;
+        Primitive.PipelineState = Data.PipelineState;
+        for (uint32_t Index = 0; Index < 16; ++Index)
+            Primitive.WorldTransform[Index] = Data.WorldTransform[Index];
+        Primitive.VertexCount = Data.VertexCount;
+        Primitive.IndexCount = Data.IndexCount;
+        Primitive.FirstVertex = Data.FirstVertex;
+        Primitive.FirstIndex = Data.FirstIndex;
+        for (uint32_t Index = 0; Index < 3; ++Index)
+            Primitive.BoundsCenter[Index] = Data.BoundsCenter[Index];
+        Primitive.BoundsRadius = Data.BoundsRadius;
+        Primitive.VisibilityMask = Data.VisibilityMask;
+        Primitive.bHasBounds = Data.bHasBounds;
+        Primitive.bVisible = Data.bVisible;
+        return Primitive;
+    }
+}
 
 REngine::REngine()
     : Subsystems(this)
@@ -30,6 +64,13 @@ RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstan
     if (!NewWorld)
     {
         TELOS_LOG(LogCore, Error, "[Engine] Failed to create a world.");
+        return nullptr;
+    }
+
+    if (RendererScenes.IsValid() && !CreateRendererScene(NewWorld->GetUniqueID()))
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] Failed to create a Renderer scene for the new World.");
+        Destroy(NewWorld);
         return nullptr;
     }
 
@@ -90,7 +131,9 @@ bool REngine::DestroyWorld(RWorld* InWorld)
 
     OnWorldUnloaded.Broadcast(InWorld, ContextType);
     InWorld->DeinitializeSubsystems();
+    const uint64_t SceneId = InWorld->GetUniqueID();
     Destroy(InWorld);
+    DestroyRendererScene(SceneId);
     WorldContexts.RemoveAt(FoundIndex);
 
     if (ActiveWorldContextIndex > FoundIndex)
@@ -130,6 +173,8 @@ void REngine::Init()
         RequestExit();
         return;
     }
+
+    RendererScenes = MakeUnique<FRendererSceneManager>();
 
     FSurfaceApplication::Create();
 
@@ -196,8 +241,13 @@ void REngine::Shutdown()
     GWorld = nullptr;
     ActiveWorldContextIndex = -1;
 
-    if (RenderThread.IsValid())
-        RenderThread->Flush();
+    if (RenderThread.IsValid() && RendererScenes.IsValid())
+    {
+        RenderThread->ExecuteSync([this]()
+        {
+            RendererScenes.Reset();
+        });
+    }
 
     FSurfaceApplication::Destroy();
 
@@ -212,6 +262,7 @@ void REngine::Shutdown()
         RenderThread->Stop();
         RenderThread.Reset();
     }
+    RendererScenes.Reset();
     ShaderProgramFactory = nullptr;
 }
 
@@ -276,4 +327,83 @@ void REngine::PrepareRender(float)
 FRenderThread::FCommand REngine::CreateRenderCommand(float)
 {
     return FRenderThread::FCommand();
+}
+
+
+bool REngine::CreateRendererScene(uint64_t SceneId)
+{
+    FThreadContext::CheckGameThread("REngine::CreateRendererScene");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return false;
+
+    bool bCreated = false;
+    if (!RenderThread->ExecuteSync([this, SceneId, &bCreated]()
+    {
+        bCreated = RendererScenes->CreateScene(SceneId);
+    }))
+        return false;
+
+    return bCreated;
+}
+
+void REngine::DestroyRendererScene(uint64_t SceneId)
+{
+    FThreadContext::CheckGameThread("REngine::DestroyRendererScene");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    RenderThread->ExecuteSync([this, SceneId]()
+    {
+        RendererScenes->DestroyScene(SceneId);
+    });
+}
+
+void REngine::RegisterWorldPrimitive(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FPrimitiveComponentRenderData& Data)
+{
+    FThreadContext::CheckGameThread("REngine::RegisterWorldPrimitive");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    const FScenePrimitive Primitive = MakeScenePrimitive(Data);
+    bool bRegistered = false;
+    if (!RenderThread->ExecuteSync([this, SceneId, ComponentId, Primitive, &bRegistered]()
+    {
+        bRegistered = RendererScenes->RegisterPrimitive(SceneId, ComponentId, Primitive);
+    }) || !bRegistered)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Failed to register component {} in Renderer scene {}.",
+            ComponentId, SceneId);
+    }
+}
+
+void REngine::UpdateWorldPrimitive(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FPrimitiveComponentRenderData& Data)
+{
+    FThreadContext::CheckGameThread("REngine::UpdateWorldPrimitive");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    const FScenePrimitive Primitive = MakeScenePrimitive(Data);
+    RenderThread->ExecuteSync([this, SceneId, ComponentId, Primitive]()
+    {
+        RendererScenes->UpdatePrimitive(SceneId, ComponentId, Primitive);
+    });
+}
+
+void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
+{
+    FThreadContext::CheckGameThread("REngine::UnregisterWorldPrimitive");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    RenderThread->ExecuteSync([this, SceneId, ComponentId]()
+    {
+        RendererScenes->UnregisterPrimitive(SceneId, ComponentId);
+    });
 }

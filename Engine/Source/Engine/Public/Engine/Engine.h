@@ -6,6 +6,7 @@
 #include "Engine/FrameTime.h"
 #include "Engine/RenderThread.h"
 #include "RenderCore/RenderDevice.h"
+#include "Renderer/RendererSceneManager.h"
 #include "Subsystems/Subsystem.h"
 #include "Containers/Array.h"
 #include "Engine.generated.h"
@@ -14,6 +15,7 @@
 struct FApplicationEvent;
 class RWorld;
 class IShaderProgramFactory;
+struct FPrimitiveComponentRenderData;
 
 enum class EWorldContextType : uint8_t
 {
@@ -50,6 +52,9 @@ public:
     // Called on the Game Thread to create an immutable command for the Render Thread.
     Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
 
+protected:
+    FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
+
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
 
@@ -84,12 +89,27 @@ public:
     void RequestExit() { OnExitRequested.Broadcast(); }
 
 private:
+    friend class RWorld;
+
+    bool CreateRendererScene(uint64_t SceneId);
+    void DestroyRendererScene(uint64_t SceneId);
+    void RegisterWorldPrimitive(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FPrimitiveComponentRenderData& Data);
+    void UpdateWorldPrimitive(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FPrimitiveComponentRenderData& Data);
+    void UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId);
+
     RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.
     TArray<FWorldContext> WorldContexts;
     int32_t ActiveWorldContextIndex = -1;
     FSubsystemCollection<REngineSubsystem> Subsystems;
     TUniquePtr<FRenderDevice> RenderDevice;
     TUniquePtr<FRenderThread> RenderThread;
+    TUniquePtr<FRendererSceneManager> RendererScenes;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
 };
 extern Engine_API class REngine* GEngine;
