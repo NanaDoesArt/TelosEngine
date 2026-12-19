@@ -194,8 +194,17 @@ bool FFileSystem::RemoveFile(const FString& Path, FString* OutError)
     if (!IsValidPath(Path, OutError))
         return false;
     std::error_code Error;
-    const bool Removed = std::filesystem::remove(std::filesystem::path(Path.CStr()), Error);
-    return !Error && (Removed || !std::filesystem::exists(std::filesystem::path(Path.CStr())));
+    const std::filesystem::path FilePath(Path.CStr());
+    const bool Removed = std::filesystem::remove(FilePath, Error);
+    if (Error)
+        return SetFileSystemError(OutError, "Could not remove the filesystem entry.");
+    if (Removed)
+        return true;
+
+    const bool StillExists = std::filesystem::exists(FilePath, Error);
+    if (Error)
+        return SetFileSystemError(OutError, "Could not verify filesystem entry removal.");
+    return !StillExists;
 }
 
 bool FFileSystem::EnumerateFilesRecursively(
