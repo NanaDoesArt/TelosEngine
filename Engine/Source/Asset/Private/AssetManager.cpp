@@ -343,6 +343,89 @@ bool FAssetManager::IsPackageMounted(const FString& PackagePath) const
         Registry.FindPackageByPath(PackagePath) == Package;
 }
 
+RAsset* FAssetManager::CreateAsset(
+    const FString& AssetPath,
+    const FClassInfo* AssetClass,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::CreateAsset");
+
+    if (!IsValidVirtualPath(AssetPath))
+    {
+        SetError(OutError, "The asset path is invalid.");
+        return nullptr;
+    }
+
+    const FClassInfo* AssetBaseClass = Registry.FindClass(RAsset::StaticClassName());
+    if (!AssetBaseClass)
+    {
+        SetError(OutError, "RAsset is not registered.");
+        return nullptr;
+    }
+    if (!AssetClass)
+        AssetClass = AssetBaseClass;
+
+    if (!Registry.IsRegisteredClass(AssetClass) ||
+        !AssetClass->IsChildOf(AssetBaseClass))
+    {
+        SetError(OutError, "The requested class is not a registered RAsset subclass.");
+        return nullptr;
+    }
+
+    if (RAsset* Existing = FindLoadedAsset(AssetPath))
+    {
+        (void)Existing;
+        SetError(OutError, "An asset with this path is already loaded.");
+        return nullptr;
+    }
+
+    FString PackagePath;
+    FString RelativePath;
+    const FMountedPackage* Mount =
+        FindMountForAssetPath(AssetPath, PackagePath, RelativePath);
+    if (!Mount || RelativePath.IsEmpty())
+    {
+        SetError(OutError, "No mounted package contains the requested asset path.");
+        return nullptr;
+    }
+
+    RPackage* Package = Mount->Package.Get();
+    if (!Package || !Registry.IsRegisteredInstance(Package) ||
+        Registry.FindPackageByPath(PackagePath) != Package)
+    {
+        SetError(OutError, "The content package is no longer registered.");
+        return nullptr;
+    }
+
+    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    std::error_code Error;
+    if (std::filesystem::exists(FilePath, Error))
+    {
+        SetError(OutError, "An asset file already exists at this path; load it instead.");
+        return nullptr;
+    }
+    if (Error)
+    {
+        SetError(OutError, "Could not inspect the requested asset file path.");
+        return nullptr;
+    }
+
+    // NewObject uses the normal object registry construction path, including
+    // abstract-class rejection and the content package as the ownership root.
+    RAsset* Asset = NewObject<RAsset>(Package, AssetClass);
+    if (!Asset)
+    {
+        SetError(OutError, "The object runtime could not construct the requested asset class.");
+        return nullptr;
+    }
+
+    Asset->SetAssetPath(AssetPath);
+    LoadedAssets.Add(AssetPath, TWeakObjectPtr<RAsset>(Asset));
+    return Asset;
+}
+
 bool FAssetManager::SaveAsset(RAsset* Asset, FString* OutError)
 {
     if (!Asset || !Asset->HasAssetPath())
