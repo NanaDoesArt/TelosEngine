@@ -4,9 +4,7 @@
 #include "Core.h"
 
 #include <limits>
-#include <filesystem>
 #include <system_error>
-#include <fstream>
 
 namespace
 {
