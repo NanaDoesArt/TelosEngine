@@ -26,7 +26,7 @@ struct FPrimitiveComponentRenderData
     FRHIPipelineState PipelineState;
     float WorldTransform[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0.0f,
+        0.0f, 1.0f, 0.0f,
         0.0f, 0.0f, 1.0f, 0.0f,
         0.0f, 0.0f, 0.0f, 1.0f
     };
