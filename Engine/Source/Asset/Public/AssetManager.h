@@ -115,7 +115,7 @@ private:
         FString& OutPackagePath,
         FString& OutRelativePath) const;
     bool HasAssetsInPackage(const RPackage* Package) const;
-    bool HasExternalAssetObjectReferences(const RAsset* Asset) const;
+    bool HasExternalObjectReferences(const RAsset* Asset) const;
     bool HasExternalReferencesToPackage(const RPackage* Package) const;
     void IndexLoadedAssetsInMountedPackages();
 
