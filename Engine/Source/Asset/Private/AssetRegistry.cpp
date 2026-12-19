@@ -8,6 +8,81 @@
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace
+{
+    bool SetError(FString* OutError, const char* Message)
+    {
+        if (OutError)
+            *OutError = FString(Message ? Message : "Unknown asset registry error.");
+        return false;
+    }
+
+    bool IsValidRegistryPath(const FString& Path)
+    {
+        const char* Text = Path.CStr();
+        const std::size_t Length = static_cast<std::size_t>(Path.Len());
+        if (Length < 2 || Text[0] != '/' || Text[Length - 1] == '/')
+            return false;
+
+        std::size_t SegmentStart = 1;
+        for (std::size_t Index = 1; Index <= Length; ++Index)
+        {
+            const char Character = Index < Length ? Text[Index] : '/';
+            if (Character == '\\' || Character == ':' || Character == '?' ||
+                Character == '*' || Character == '"' || Character == '<' ||
+                Character == '>' || Character == '|' || Character == '\0' ||
+                static_cast<unsigned char>(Character) < 0x20u)
+                return false;
+            if (Character != '/')
+                continue;
+
+            const std::size_t SegmentLength = Index - SegmentStart;
+            if (SegmentLength == 0)
+                return false;
+            const std::string_view Segment(Text + SegmentStart, SegmentLength);
+            if (Segment == "." || Segment == ".." ||
+                Segment.back() == '.' || Segment.back() == ' ')
+                return false;
+
+            std::string DeviceName(Segment);
+            const std::size_t Extension = DeviceName.find('.');
+            if (Extension != std::string::npos)
+                DeviceName.resize(Extension);
+            for (char& CharacterValue : DeviceName)
+                if (CharacterValue >= 'a' && CharacterValue <= 'z')
+                    CharacterValue = static_cast<char>(CharacterValue - 'a' + 'A');
+
+            const bool bNumberedCom = DeviceName.size() == 4 &&
+                DeviceName.compare(0, 3, "COM") == 0 &&
+                DeviceName[3] >= '1' && DeviceName[3] <= '9';
+            const bool bNumberedLpt = DeviceName.size() == 4 &&
+                DeviceName.compare(0, 3, "LPT") == 0 &&
+                DeviceName[3] >= '1' && DeviceName[3] <= '9';
+            if (DeviceName == "CON" || DeviceName == "PRN" ||
+                DeviceName == "AUX" || DeviceName == "NUL" ||
+                DeviceName == "CONIN$" || DeviceName == "CONOUT$" ||
+                bNumberedCom || bNumberedLpt)
+                return false;
+
+            SegmentStart = Index + 1;
+        }
+        return true;
+    }
+
+    bool IsWithinPackage(const FString& AssetPath, const FString& PackagePath)
+    {
+        const std::size_t PrefixLength = static_cast<std::size_t>(PackagePath.Len());
+        return AssetPath.Len() > static_cast<int32_t>(PrefixLength) &&
+            AssetPath.CStr()[PrefixLength] == '/' &&
+            std::string_view(AssetPath.CStr(), PrefixLength) ==
+                std::string_view(PackagePath.CStr(), PrefixLength);
+    }
+}
+
 
 const FAssetData* FAssetRegistry::FindAssetData(const FString& AssetPath) const
 {
