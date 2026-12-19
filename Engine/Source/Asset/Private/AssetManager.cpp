@@ -1,0 +1,533 @@
+#include "AssetManager.h"
+
+#include "Logging/Log.h"
+#include "Object/ObjectSerialization.h"
+#include "Serialization.h"
+
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
+
+namespace
+{
+    constexpr uint32_t AssetFileTag = 0x54535341u; // "ASST" in little-endian byte order.
+    constexpr uint32_t AssetFileVersion = 1u;
+    constexpr uint64_t MaximumAssetFileBytes = 1ull * 1024ull * 1024ull * 1024ull;
+
+    bool SetError(FString* OutError, const char* Message)
+    {
+        if (OutError)
+            *OutError = FString(Message ? Message : "Unknown asset error.");
+        return false;
+    }
+
+    void ClearError(FString* OutError)
+    {
+        if (OutError)
+            OutError->Empty();
+    }
+
+    bool IsValidVirtualPath(const FString& Path)
+    {
+        const char* Text = Path.CStr();
+        const std::size_t Length = static_cast<std::size_t>(Path.Len());
+        if (Length < 2 || Text[0] != '/' || Text[Length - 1] == '/')
+            return false;
+
+        std::size_t SegmentStart = 1;
+        for (std::size_t Index = 1; Index <= Length; ++Index)
+        {
+            const char Character = Index < Length ? Text[Index] : '/';
+            if (Character == '\\' || Character == ':' || Character == '?' ||
+                Character == '*' || Character == '"' || Character == '<' ||
+                Character == '>' || Character == '|')
+                return false;
+
+            if (Character != '/')
+                continue;
+
+            const std::size_t SegmentLength = Index - SegmentStart;
+            if (SegmentLength == 0)
+                return false;
+
+            const std::string_view Segment(Text + SegmentStart, SegmentLength);
+            if (Segment == "." || Segment == "..")
+                return false;
+
+            SegmentStart = Index + 1;
+        }
+
+        return true;
+    }
+
+    bool IsPathWithinPackage(const FString& AssetPath, const FString& PackagePath)
+    {
+        const std::size_t RootLength = static_cast<std::size_t>(PackagePath.Len());
+        return AssetPath.Len() > static_cast<int32_t>(RootLength) &&
+            std::strncmp(AssetPath.CStr(), PackagePath.CStr(), RootLength) == 0 &&
+            AssetPath.CStr()[RootLength] == '/';
+    }
+
+    std::filesystem::path MakeAssetFilePath(
+        const FString& Directory,
+        const FString& RelativePath)
+    {
+        std::filesystem::path Result(Directory.CStr());
+        const std::string_view Relative(RelativePath.CStr(),
+            static_cast<std::size_t>(RelativePath.Len()));
+
+        // Build the path one validated segment at a time. Do not pass the
+        // virtual path directly to filesystem::path, where separators and
+        // traversal components would have platform-specific interpretations.
+        std::size_t SegmentStart = 0;
+        for (std::size_t Index = 0; Index <= Relative.size(); ++Index)
+        {
+            if (Index != Relative.size() && Relative[Index] != '/')
+                continue;
+
+            Result /= std::string(Relative.substr(SegmentStart, Index - SegmentStart));
+            SegmentStart = Index + 1;
+        }
+
+        Result += ".tasset";
+        return Result;
+    }
+
+    bool WriteAssetFile(
+        const std::filesystem::path& Destination,
+        const TArray<uint8_t>& Bytes,
+        FString* OutError)
+    {
+        std::error_code Error;
+        std::filesystem::create_directories(Destination.parent_path(), Error);
+        if (Error)
+            return SetError(OutError, "Could not create the asset directory.");
+
+        std::filesystem::path Temporary = Destination;
+        Temporary += ".tmp";
+
+        {
+            std::ofstream Output(Temporary, std::ios::binary | std::ios::trunc);
+            if (!Output)
+                return SetError(OutError, "Could not open the temporary asset file for writing.");
+
+            if (Bytes.Num() > 0)
+            {
+                Output.write(
+                    reinterpret_cast<const char*>(Bytes.GetData()),
+                    static_cast<std::streamsize>(Bytes.Num()));
+            }
+            Output.flush();
+            if (!Output)
+            {
+                Output.close();
+                std::filesystem::remove(Temporary, Error);
+                return SetError(OutError, "Failed while writing the asset file.");
+            }
+        }
+
+#ifdef _WIN32
+        if (!MoveFileExW(
+                Temporary.c_str(),
+                Destination.c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            std::filesystem::remove(Temporary, Error);
+            return SetError(OutError, "Could not atomically publish the asset file.");
+        }
+#else
+        std::filesystem::rename(Temporary, Destination, Error);
+        if (Error)
+        {
+            std::filesystem::remove(Temporary, Error);
+            return SetError(OutError, "Could not atomically publish the asset file.");
+        }
+#endif
+        return true;
+    }
+}
+
+FAssetManager& FAssetManager::Get()
+{
+    // Like the object registry, keep the service alive until process termination.
+    // Its weak handles are harmless during static destruction, and this avoids a
+    // cross-module static-destruction-order dependency.
+    static FAssetManager* Instance = new FAssetManager();
+    return *Instance;
+}
+
+bool FAssetManager::MountPackage(
+    RPackage* Package,
+    const FString& Directory,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::MountPackage");
+
+    if (!Package || !Registry.IsRegisteredInstance(Package))
+        return SetError(OutError, "Cannot mount a null or unregistered package.");
+
+    const FString PackagePath = Package->GetPackagePath();
+    if (!IsValidVirtualPath(PackagePath))
+        return SetError(OutError, "The package has an invalid virtual path.");
+
+    if (Directory.IsEmpty())
+        return SetError(OutError, "The package mount directory is empty.");
+
+    if (const FMountedPackage* Existing = MountedPackages.Find(PackagePath))
+    {
+        if (Existing->Package.Get() == Package)
+            return SetError(OutError, "The package is already mounted.");
+        MountedPackages.Remove(PackagePath);
+    }
+
+    std::error_code Error;
+    const std::filesystem::path RequestedDirectory(Directory.CStr());
+    std::filesystem::create_directories(RequestedDirectory, Error);
+    if (Error || !std::filesystem::is_directory(RequestedDirectory, Error) || Error)
+        return SetError(OutError, "The package mount directory could not be created or accessed.");
+
+    const std::filesystem::path CanonicalDirectory =
+        std::filesystem::weakly_canonical(RequestedDirectory, Error);
+    if (Error)
+        return SetError(OutError, "The package mount directory could not be normalized.");
+
+    FMountedPackage Mount;
+    Mount.Package = Package;
+    Mount.Directory = FString(CanonicalDirectory.string().c_str());
+    MountedPackages.Add(PackagePath, std::move(Mount));
+
+    TELOS_LOG(LogCore, Info,
+        "[Asset] Mounted package '{}' at '{}'.",
+        PackagePath.CStr(), CanonicalDirectory.string().c_str());
+    return true;
+}
+
+bool FAssetManager::UnmountPackage(
+    RPackage* Package,
+    bool bUnloadAssets,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::UnmountPackage");
+
+    if (!Package || !Registry.IsRegisteredInstance(Package))
+        return SetError(OutError, "Cannot unmount a null or unregistered package.");
+
+    const FString PackagePath = Package->GetPackagePath();
+    const FMountedPackage* Mount = MountedPackages.Find(PackagePath);
+    if (!Mount || Mount->Package.Get() != Package)
+        return SetError(OutError, "The package is not mounted by this asset manager.");
+
+    TArray<FString> PackageAssets;
+    for (const auto& Entry : LoadedAssets)
+    {
+        if (!IsPathWithinPackage(Entry.first, PackagePath))
+            continue;
+
+        if (Entry.second.Get() && !bUnloadAssets)
+            return SetError(OutError, "The package still has loaded assets. Unload them before unmounting.");
+
+        PackageAssets.Add(Entry.first);
+    }
+
+    for (const FString& AssetPath : PackageAssets)
+        UnloadAsset(AssetPath);
+
+    MountedPackages.Remove(PackagePath);
+    TELOS_LOG(LogCore, Info, "[Asset] Unmounted package '{}'.", PackagePath.CStr());
+    return true;
+}
+
+bool FAssetManager::IsPackageMounted(const RPackage* Package) const
+{
+    FObjectRegistry::Get().CheckGameThread("FAssetManager::IsPackageMounted");
+    if (!Package || !FObjectRegistry::Get().IsRegisteredInstance(Package))
+        return false;
+
+    const FMountedPackage* Mount = MountedPackages.Find(Package->GetPackagePath());
+    return Mount && Mount->Package.Get() == Package;
+}
+
+bool FAssetManager::SaveAsset(RAsset* Asset, FString* OutError)
+{
+    if (!Asset || !Asset->HasAssetPath())
+    {
+        ClearError(OutError);
+        return SetError(OutError, "The asset has no assigned asset path.");
+    }
+    return SaveAsset(Asset, Asset->GetAssetPath(), OutError);
+}
+
+bool FAssetManager::SaveAsset(
+    RAsset* Asset,
+    const FString& AssetPath,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::SaveAsset");
+
+    if (!Asset || !Registry.IsRegisteredInstance(Asset) || Registry.IsPendingDestroy(Asset))
+        return SetError(OutError, "Cannot save a null, unregistered or pending-destroy asset.");
+
+    if (!IsValidVirtualPath(AssetPath))
+        return SetError(OutError, "The asset path is invalid.");
+
+    RPackage* Package = Asset->GetPackage();
+    if (!Package)
+        return SetError(OutError, "The asset is not owned by an RPackage.");
+
+    FString PackagePath;
+    FString RelativePath;
+    const FMountedPackage* Mount =
+        FindMountForAssetPath(AssetPath, PackagePath, RelativePath);
+    if (!Mount || Mount->Package.Get() != Package ||
+        Package->GetPackagePath() != PackagePath)
+        return SetError(OutError, "The asset path is not inside its owning mounted package.");
+
+    if (!IsValidVirtualPath(PackagePath) || RelativePath.IsEmpty())
+        return SetError(OutError, "The asset path does not identify an asset within the package.");
+
+    const FString PreviousPath = Asset->AssetPath;
+    if (!PreviousPath.IsEmpty() && PreviousPath != AssetPath)
+        return SetError(OutError, "Changing an existing asset path requires an explicit rename operation.");
+
+    if (RAsset* Existing = FindLoadedAsset(AssetPath);
+        Existing && Existing != Asset)
+        return SetError(OutError, "A different live asset already uses this asset path.");
+
+    Asset->SetAssetPath(AssetPath);
+
+    TArray<uint8_t> Bytes;
+    FMemoryWriter Archive(Bytes);
+    uint32_t Tag = AssetFileTag;
+    uint32_t Version = AssetFileVersion;
+    FString StoredPath = AssetPath;
+    Archive << Tag;
+    Archive << Version;
+    Archive << StoredPath;
+
+    if (!Archive.IsError() && !SaveObjectGraph(Archive, Asset))
+        Archive.SetError();
+
+    if (Archive.IsError())
+    {
+        Asset->SetAssetPath(PreviousPath);
+        return SetError(OutError, "Object graph serialization failed while saving the asset.");
+    }
+
+    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    if (!WriteAssetFile(FilePath, Bytes, OutError))
+    {
+        Asset->SetAssetPath(PreviousPath);
+        return false;
+    }
+
+    LoadedAssets.Add(AssetPath, TWeakObjectPtr<RAsset>(Asset));
+    TELOS_LOG(LogCore, Verbose, "[Asset] Saved '{}' to '{}'.",
+        AssetPath.CStr(), FilePath.string().c_str());
+    return true;
+}
+
+RAsset* FAssetManager::LoadAsset(
+    const FString& AssetPath,
+    const FClassInfo* RequiredBaseClass,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::LoadAsset");
+
+    if (!IsValidVirtualPath(AssetPath))
+    {
+        SetError(OutError, "The requested asset path is invalid.");
+        return nullptr;
+    }
+
+    const FClassInfo* AssetClass = Registry.FindClass(RAsset::StaticClassName());
+    if (!AssetClass)
+    {
+        SetError(OutError, "RAsset is not registered.");
+        return nullptr;
+    }
+
+    if (!RequiredBaseClass)
+        RequiredBaseClass = AssetClass;
+
+    if (!Registry.IsRegisteredClass(RequiredBaseClass) ||
+        !RequiredBaseClass->IsChildOf(AssetClass))
+    {
+        SetError(OutError, "The requested class is not a registered RAsset base class.");
+        return nullptr;
+    }
+
+    if (RAsset* Existing = FindLoadedAsset(AssetPath))
+    {
+        if (!Existing->IsA(RequiredBaseClass))
+        {
+            SetError(OutError, "The loaded asset does not satisfy the requested class.");
+            return nullptr;
+        }
+        return Existing;
+    }
+
+    FString PackagePath;
+    FString RelativePath;
+    const FMountedPackage* Mount =
+        FindMountForAssetPath(AssetPath, PackagePath, RelativePath);
+    if (!Mount || RelativePath.IsEmpty())
+    {
+        SetError(OutError, "No mounted package contains the requested asset path.");
+        return nullptr;
+    }
+
+    RPackage* Package = Mount->Package.Get();
+    if (!Package)
+    {
+        SetError(OutError, "The package owning this mount is no longer alive.");
+        return nullptr;
+    }
+
+    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    std::error_code Error;
+    const uint64_t FileSize = std::filesystem::file_size(FilePath, Error);
+    if (Error || FileSize == 0 || FileSize > MaximumAssetFileBytes ||
+        FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
+    {
+        SetError(OutError, "The asset file is missing, empty, or exceeds the supported size limit.");
+        return nullptr;
+    }
+
+    TArray<uint8_t> Bytes;
+    Bytes.SetNum(static_cast<int32_t>(FileSize));
+    std::ifstream Input(FilePath, std::ios::binary);
+    if (!Input)
+    {
+        SetError(OutError, "Could not open the asset file.");
+        return nullptr;
+    }
+
+    Input.read(
+        reinterpret_cast<char*>(Bytes.GetData()),
+        static_cast<std::streamsize>(FileSize));
+    if (!Input)
+    {
+        SetError(OutError, "Could not read the complete asset file.");
+        return nullptr;
+    }
+
+    FMemoryReader Archive(Bytes);
+    uint32_t Tag = 0;
+    uint32_t Version = 0;
+    FString StoredPath;
+    Archive << Tag;
+    Archive << Version;
+    Archive << StoredPath;
+
+    if (Archive.IsError() || Tag != AssetFileTag || Version != AssetFileVersion ||
+        StoredPath != AssetPath)
+    {
+        SetError(OutError, "The asset file header is invalid or does not match the requested path.");
+        return nullptr;
+    }
+
+    RObject* RootObject = nullptr;
+    if (!LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass) ||
+        Archive.IsError() || !Archive.IsAtEnd())
+    {
+        SetError(OutError, "The asset object graph could not be restored.");
+        return nullptr;
+    }
+
+    RAsset* Asset = Cast<RAsset>(RootObject);
+    if (!Asset || Asset->GetPackage() != Package || Asset->GetAssetPath() != AssetPath)
+    {
+        if (RootObject)
+            Destroy(RootObject);
+        SetError(OutError, "The restored object is not a valid asset at the requested path.");
+        return nullptr;
+    }
+
+    LoadedAssets.Add(AssetPath, TWeakObjectPtr<RAsset>(Asset));
+    TELOS_LOG(LogCore, Verbose, "[Asset] Loaded '{}' from '{}'.",
+        AssetPath.CStr(), FilePath.string().c_str());
+    return Asset;
+}
+
+RAsset* FAssetManager::FindLoadedAsset(const FString& AssetPath) const
+{
+    FObjectRegistry::Get().CheckGameThread("FAssetManager::FindLoadedAsset");
+    const TWeakObjectPtr<RAsset>* Found = LoadedAssets.Find(AssetPath);
+    return Found ? Found->Get() : nullptr;
+}
+
+bool FAssetManager::UnloadAsset(const FString& AssetPath)
+{
+    FObjectRegistry::Get().CheckGameThread("FAssetManager::UnloadAsset");
+    TWeakObjectPtr<RAsset>* Found = LoadedAssets.Find(AssetPath);
+    if (!Found)
+        return false;
+
+    RAsset* Asset = Found->Get();
+    LoadedAssets.Remove(AssetPath);
+    if (Asset)
+        Destroy(Asset);
+    return Asset != nullptr;
+}
+
+void FAssetManager::UnloadAll()
+{
+    FObjectRegistry::Get().CheckGameThread("FAssetManager::UnloadAll");
+
+    TArray<FString> AssetPaths;
+    for (const auto& Entry : LoadedAssets)
+        AssetPaths.Add(Entry.first);
+
+    for (const FString& AssetPath : AssetPaths)
+        UnloadAsset(AssetPath);
+
+    LoadedAssets.Empty();
+    MountedPackages.Empty();
+}
+
+const FAssetManager::FMountedPackage* FAssetManager::FindMountForAssetPath(
+    const FString& AssetPath,
+    FString& OutPackagePath,
+    FString& OutRelativePath) const
+{
+    const FMountedPackage* BestMount = nullptr;
+    std::size_t BestLength = 0;
+
+    for (const auto& Entry : MountedPackages)
+    {
+        const FString& PackagePath = Entry.first;
+        if (!IsPathWithinPackage(AssetPath, PackagePath))
+            continue;
+
+        const std::size_t Length = static_cast<std::size_t>(PackagePath.Len());
+        if (Length > BestLength)
+        {
+            BestLength = Length;
+            BestMount = &Entry.second;
+            OutPackagePath = PackagePath;
+            OutRelativePath = FString(AssetPath.CStr() + Length + 1);
+        }
+    }
+
+    return BestMount;
+}
