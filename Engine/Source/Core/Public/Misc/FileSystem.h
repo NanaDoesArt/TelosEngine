@@ -16,6 +16,12 @@ struct Core_API FFileSystem
     static bool Exists(const FString& Path, bool& OutExists, FString* OutError = nullptr);
     static bool GetFileSize(const FString& Path, uint64_t& OutSize, FString* OutError = nullptr);
     static bool GetCanonicalPath(const FString& Path, FString& OutCanonicalPath, FString* OutError = nullptr);
+    // Validates that a path is lexically beneath RootDirectory and that no
+    // existing component between the root and target is a symbolic link.
+    static bool ValidatePathWithinDirectory(
+        const FString& RootDirectory,
+        const FString& Path,
+        FString* OutError = nullptr);
     static bool ReadFile(const FString& Path, TArray<uint8_t>& OutBytes, uint64_t MaximumBytes, FString* OutError = nullptr);
     static bool ReadFilePrefix(const FString& Path, TArray<uint8_t>& OutBytes, uint64_t MaximumBytes, FString* OutError = nullptr);
     static bool WriteFileAtomically(const FString& Path, const TArray<uint8_t>& Bytes, FString* OutError = nullptr);
