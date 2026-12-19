@@ -1393,6 +1393,22 @@ void FObjectRegistry::Shutdown()
     }
     bShutdownExecuted = true;
 
+    // Content package roots are owned by the object runtime, not by the module
+    // that defines their asset classes. Release them before module packages so
+    // contained asset instances no longer pin those classes during shutdown.
+    TArray<RPackage*> ContentPackages;
+    for (const auto& Pair : ContentPackagesByPath)
+        ContentPackages.Add(Pair.second);
+    for (RPackage* Package : ContentPackages)
+    {
+        if (Package && !DestroyContentPackage(Package))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Could not destroy content package '{}' during shutdown.",
+                Package->GetPackagePath().CStr());
+        }
+    }
+
     // Resident modules intentionally remain mapped until process termination.
     // Their packages remain valid until this final object-runtime shutdown, while
     // nonresident modules must already have released their package roots.
@@ -1569,6 +1585,75 @@ RPackage* FObjectRegistry::FindPackageByPath(const FString& PackagePath) const
     CheckGameThread("FindPackageByPath");
     RPackage* const* Package = PackagesByPath.Find(PackagePath);
     return Package ? *Package : nullptr;
+}
+
+RPackage* FObjectRegistry::CreateContentPackage(const FString& PackagePath)
+{
+    CheckGameThread("CreateContentPackage");
+
+    if (bShutdownExecuted || PackagePath.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Refused to create a content package with an empty path or during shutdown.");
+        return nullptr;
+    }
+
+    if (PackagesByPath.Contains(PackagePath))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] A package is already registered at '{}'.",
+            PackagePath.CStr());
+        return nullptr;
+    }
+
+    EnsureBootstrapClasses();
+
+    FClassInfo* PackageClass = Classes.Find(RPackage::StaticClassName());
+    RPackage* Package = PackageClass
+        ? static_cast<RPackage*>(ConstructInternal(PackageClass, nullptr))
+        : nullptr;
+    if (!Package)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Failed to create content package '{}'.",
+            PackagePath.CStr());
+        return nullptr;
+    }
+
+    Package->SetPackagePath(PackagePath);
+    ContentPackagesByPath.Add(PackagePath, Package);
+    PackagesByPath.Add(PackagePath, Package);
+
+    TELOS_LOG(LogCore, Info,
+        "[ObjectRegistry] Created content package '{}'.",
+        PackagePath.CStr());
+    return Package;
+}
+
+bool FObjectRegistry::DestroyContentPackage(RPackage* Package)
+{
+    CheckGameThread("DestroyContentPackage");
+
+    // Validate the pointer against the live registry before dereferencing it.
+    if (!Package || !IsRegisteredInstance(Package))
+        return false;
+
+    const FString PackagePath = Package->GetPackagePath();
+    RPackage* const* OwnedPackage = ContentPackagesByPath.Find(PackagePath);
+    if (!OwnedPackage || *OwnedPackage != Package)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[ObjectRegistry] Refused to destroy '{}': it is not an independently-owned content package.",
+            PackagePath.CStr());
+        return false;
+    }
+
+    // Remove lookup entries before destroying children so reentrant asset lookups
+    // cannot rediscover a package whose hierarchy is being torn down.
+    ContentPackagesByPath.Remove(PackagePath);
+    PackagesByPath.Remove(PackagePath);
+    DestroyObject(Package);
+    return true;
 }
 
 bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
