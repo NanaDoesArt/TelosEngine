@@ -327,7 +327,7 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     }
 
     CurrentPipeline = CacheEntry->Pipeline.Get();
-    if (!CurrentPipeline || !CommandList->SetGraphicsPipeline(*CurrentPipeline))
+    if (!CurrentPipeline || !GetActiveFrameResources().GetActiveFrameResources().CommandList->SetGraphicsPipeline(*CurrentPipeline))
         return;
 
     CurrentProgram = &Program;
@@ -352,7 +352,7 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     {
         TUniquePtr<IRHIBindingSet>& BindingSet = GetActiveFrameResources().BindingSets[static_cast<int32_t>(SetIndex)];
         if (!BindingSet.IsValid()
-            || !CommandList->SetBindingSet(SetIndex, *BindingSet))
+            || !GetActiveFrameResources().GetActiveFrameResources().CommandList->SetBindingSet(SetIndex, *BindingSet))
         {
             return false;
         }
