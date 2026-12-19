@@ -785,7 +785,7 @@ bool FShaderCompiler::CompileToTarget(
     }
 
     FFileSystem::RemoveFile(OutputPath);
-    const FString ReflectionFilePath = FString(std::string(OutputPath.CStr(), OutputPath.Len()) + ".reflection.json");
+    const FString ReflectionFilePath = FString((std::string(OutputPath.CStr(), static_cast<std::size_t>(OutputPath.Len())) + ".reflection.json").c_str());
     FFileSystem::RemoveFile(ReflectionFilePath);
     const FString CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
     if (CompilerPath.IsEmpty())
