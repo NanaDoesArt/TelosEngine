@@ -311,7 +311,7 @@ bool FAssetManager::UnmountPackage(
         Registry.FindPackageByPath(PackagePath) != Package)
         return SetError(OutError, "The mounted content package is no longer registered.");
 
-    if (HasExternalReferencesToPackage(Package, PackagePath))
+    if (HasExternalReferencesToPackage(Package))
         return SetError(OutError, "Another loaded asset has a hard object reference into this package.");
 
     if (HasAssetsInPackage(Package) && !bUnloadAssets)
@@ -322,8 +322,11 @@ bool FAssetManager::UnmountPackage(
     // another, and package destruction is the correct boundary for this graph.
     TArray<FString> PackageAssets;
     for (const auto& Entry : LoadedAssets)
-        if (IsPathWithinPackage(Entry.first, PackagePath))
+    {
+        RAsset* Asset = Entry.second.Get();
+        if (Asset && Asset->GetPackage() == Package)
             PackageAssets.Add(Entry.first);
+    }
     for (const FString& AssetPath : PackageAssets)
         LoadedAssets.Remove(AssetPath);
 
@@ -727,8 +730,7 @@ bool FAssetManager::HasAssetsInPackage(const RPackage* Package) const
 }
 
 bool FAssetManager::HasExternalReferencesToPackage(
-    const RPackage* Package,
-    const FString& PackagePath) const
+    const RPackage* Package) const
 {
     if (!Package)
         return false;
@@ -763,11 +765,8 @@ bool FAssetManager::HasExternalReferencesToPackage(
 
     for (const auto& Entry : LoadedAssets)
     {
-        if (IsPathWithinPackage(Entry.first, PackagePath))
-            continue;
-
         RAsset* Owner = Entry.second.Get();
-        if (!Owner)
+        if (!Owner || Owner->GetPackage() == Package)
             continue;
 
         const FClassInfo* Class = Owner->GetClass();
