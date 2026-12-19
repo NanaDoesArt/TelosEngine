@@ -5,17 +5,18 @@
 #include "Engine/SceneViewport.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/Components/CameraComponent.h"
-#include "GameFramework/Components/PrimitiveComponent.h"
-#include "GameFramework/World.h"
-#include "GameFramework/PlayerUnit.h"
+#include "GameFramework/Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "Application/Application.h"
+#include "GameFramework/PlayerUnit.h"
+#include "GameFramework/StaticMesh.h"
+#include "GameFramework/World.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
-
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Window/SurfaceWindow.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace
@@ -64,94 +65,115 @@ float4 PSMain(FragmentInput input) : SV_Target0
     return input.Color;
 }
 )";
-}
 
-bool FDefaultSceneContent::Initialize(WObject& Owner, FRenderDevice& Device)
-{
-    const FDefaultTriangleVertex Vertices[] =
+    TSharedPtr<FStaticMesh> CreateDefaultTriangleMesh(
+        FRenderDevice& Device,
+        const FDefaultTriangleVertex* Vertices,
+        uint32_t VertexCount)
     {
-        {{ 5.0f, -2.5f, -1.5f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
-        {{ 5.0f,  2.5f, -1.5f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
-        {{ 5.0f,  0.0f,  2.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
-    };
+        FRenderVertexLayout Layout;
+        Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
+        Layout.AttributeCount = 2;
+        Layout.Attributes[0] = {
+            ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+            static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
+        };
+        Layout.Attributes[1] = {
+            ERenderVertexElement::Color0, ERenderVertexFormat::Float4,
+            static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
+        };
 
-    FRHIVertexBufferDesc BufferDesc;
-    BufferDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
-    BufferDesc.DebugName = "DefaultSceneTriangle";
-    BufferDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FDefaultTriangleVertex));
-    BufferDesc.Layout.AttributeCount = 2;
-    BufferDesc.Layout.Attributes[0] = {
-        ERHIVertexElement::Position, ERHIVertexFormat::Float3,
-        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Position))
-    };
-    BufferDesc.Layout.Attributes[1] = {
-        ERHIVertexElement::Color0, ERHIVertexFormat::Float4,
-        static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
-    };
+        TSharedPtr<FStaticMesh> Mesh = MakeShared<FStaticMesh>();
+        if (!Mesh.IsValid()
+            || !Mesh->CreateVertexBuffer(
+                Device, Layout, Vertices, VertexCount, "DefaultSceneTriangle"))
+        {
+            return TSharedPtr<FStaticMesh>();
+        }
 
-    PrimitiveComponent = NewObject<WPrimitiveComponent>(&Owner);
-    if (!PrimitiveComponent)
-        return false;
+        FVector3f Center(0.0f, 0.0f, 0.0f);
+        for (uint32_t Index = 0; Index < VertexCount; ++Index)
+        {
+            Center.X += Vertices[Index].Position[0];
+            Center.Y += Vertices[Index].Position[1];
+            Center.Z += Vertices[Index].Position[2];
+        }
+        if (VertexCount > 0)
+        {
+            Center.X /= static_cast<float>(VertexCount);
+            Center.Y /= static_cast<float>(VertexCount);
+            Center.Z /= static_cast<float>(VertexCount);
+        }
 
-    if (!PrimitiveComponent->CreateVertexBuffer(Device, BufferDesc, Vertices))
-    {
-        Destroy(PrimitiveComponent);
-        PrimitiveComponent = nullptr;
-        return false;
+        float Radius = 0.0f;
+        for (uint32_t Index = 0; Index < VertexCount; ++Index)
+        {
+            const float DX = Vertices[Index].Position[0] - Center.X;
+            const float DY = Vertices[Index].Position[1] - Center.Y;
+            const float DZ = Vertices[Index].Position[2] - Center.Z;
+            Radius = std::max(Radius, std::sqrt(DX * DX + DY * DY + DZ * DZ));
+        }
+        Mesh->SetBounds(Center, Radius);
+        return Mesh;
     }
 
-    FShaderUniformDesc ViewProjectionDesc;
-    // Current Slang lowering flattens cbuffer members into suffixed parameter names.
-    ViewProjectionDesc.Name = "u_viewProjection_0";
-    if (!ViewProjectionUniform.Create(ViewProjectionDesc))
+    WObject* SpawnDefaultTriangleObject(RWorld& World, FRenderDevice& Device)
     {
-        Destroy(PrimitiveComponent);
-        PrimitiveComponent = nullptr;
-        return false;
+        const FDefaultTriangleVertex Vertices[] =
+        {
+            {{ 5.0f, -2.5f, -1.5f }, { 1.0f, 0.2f, 0.2f, 1.0f }},
+            {{ 5.0f,  2.5f, -1.5f }, { 0.2f, 1.0f, 0.2f, 1.0f }},
+            {{ 5.0f,  0.0f,  2.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
+        };
+
+        TSharedPtr<FStaticMesh> Mesh = CreateDefaultTriangleMesh(
+            Device, Vertices, static_cast<uint32_t>(sizeof(Vertices) / sizeof(Vertices[0])));
+        if (!Mesh.IsValid())
+            return nullptr;
+
+        WObject* TriangleObject = World.SpawnObject<WObject>();
+        if (!TriangleObject)
+            return nullptr;
+
+        WStaticMeshComponent* MeshComponent =
+            NewObject<WStaticMeshComponent>(TriangleObject);
+        if (!MeshComponent)
+        {
+            Destroy(TriangleObject);
+            return nullptr;
+        }
+
+        if (!MeshComponent->SetViewProjectionUniformName("u_viewProjection"))
+        {
+            Destroy(TriangleObject);
+            return nullptr;
+        }
+
+        FShaderProgramSourceDesc ShaderSource;
+        ShaderSource.VertexSource = DefaultTriangleShader;
+        ShaderSource.FragmentSource = DefaultTriangleShader;
+        ShaderSource.VertexEntryPoint = "VSMain";
+        ShaderSource.FragmentEntryPoint = "PSMain";
+        ShaderSource.DebugName = "DefaultSceneTriangle";
+        MeshComponent->SetShaderSource(ShaderSource);
+
+        FRenderPipelineState PipelineState;
+        PipelineState.CullMode = ERenderCullMode::None;
+        PipelineState.bDepthTest = false;
+        PipelineState.bDepthWrite = false;
+        MeshComponent->SetPipelineState(PipelineState);
+
+        if (!MeshComponent->SetStaticMesh(Mesh))
+        {
+            Destroy(TriangleObject);
+            return nullptr;
+        }
+
+        return TriangleObject;
     }
-
-    PrimitiveComponent->SetViewProjectionUniform(&ViewProjectionUniform);
-    PrimitiveComponent->SetGeometryRange(3);
-
-    FRHIPipelineState PipelineState;
-    PipelineState.CullMode = ERHICullMode::None;
-    PipelineState.bDepthTest = false;
-    PipelineState.bDepthWrite = false;
-    PrimitiveComponent->SetPipelineState(PipelineState);
-
-    FShaderProgramSourceDesc ShaderSource;
-    ShaderSource.VertexSource = DefaultTriangleShader;
-    ShaderSource.FragmentSource = DefaultTriangleShader;
-    ShaderSource.VertexEntryPoint = "VSMain";
-    ShaderSource.FragmentEntryPoint = "PSMain";
-    ShaderSource.DebugName = "DefaultSceneTriangle";
-    PrimitiveComponent->SetShaderSource(ShaderSource);
-
-    return true;
 }
 
-void FDefaultSceneContent::Shutdown()
-{
-    // Destroy() runs BeginDestroy before releasing component-owned GPU buffers,
-    // allowing the component to remove its renderer registration first.
-    if (PrimitiveComponent)
-    {
-        Destroy(PrimitiveComponent);
-        PrimitiveComponent = nullptr;
-    }
-
-    ViewProjectionUniform.Destroy();
-}
-
-RDefaultEngine::~RDefaultEngine()
-{
-    if (DefaultSceneContent)
-    {
-        DefaultSceneContent->Shutdown();
-    }
-    DefaultSceneContent.Reset();
-    SceneViewportManager.Reset();
-}
+RDefaultEngine::~RDefaultEngine() = default;
 
 void RDefaultEngine::Init()
 {
@@ -160,57 +182,6 @@ void RDefaultEngine::Init()
     CreateDefaultEngineWindow();
 
     TELOS_LOG(LogCore, Info, "[DefaultEngine] DefaultEngine Class is being initialized!");
-}
-
-void RDefaultEngine::Shutdown()
-{
-    // Release the sample component and its owned buffers before world/device teardown.
-    if (DefaultSceneContent)
-    {
-        DefaultSceneContent->Shutdown();
-    }
-    DefaultSceneContent.Reset();
-
-    // Scene viewports own offscreen targets and Surface texture layers; release them
-    // before Surface tears down windows and the render device.
-    SceneViewportManager.Reset();
-    REngine::Shutdown();
-}
-
-void RDefaultEngine::Start()
-{
-    REngine::Start();
-}
-
-void RDefaultEngine::Tick(const FFrameTime& FrameTime)
-{
-    Super::Tick(FrameTime);
-}
-
-void RDefaultEngine::PrepareRender(float DeltaSeconds)
-{
-    if (SceneViewportManager)
-        SceneViewportManager->PrepareRender(DeltaSeconds);
-}
-
-FRenderThread::FCommand RDefaultEngine::CreateRenderCommand(float)
-{
-    // Capture renderer-owned state on the Game Thread. The Render Thread command
-    // must not call back into REngine or dereference a gameplay object.
-    TSharedPtr<FSceneViewportManager> ViewportManager = SceneViewportManager;
-    FRendererSceneManager* RendererScenes = GetRendererSceneManager();
-    IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
-
-    return [ViewportManager = eastl::move(ViewportManager), RendererScenes, ShaderPrograms]()
-    {
-        if (ViewportManager && RendererScenes)
-            ViewportManager->RenderPrepared(*RendererScenes, ShaderPrograms);
-    };
-}
-
-void RDefaultEngine::Serialize(FArchive& Ar)
-{
-    REngine::Serialize(Ar);
 }
 
 void RDefaultEngine::CreateDefaultEngineWindow()
@@ -247,7 +218,8 @@ void RDefaultEngine::CreateDefaultEngineWindow()
 
     // A native window can exist even when its RHI swap chain failed to initialize.
     // Do not continue engine startup with a window that cannot render.
-    if (!GetRenderDevice())
+    FRenderDevice* Device = GetRenderDevice();
+    if (!Device)
     {
         TELOS_LOG(LogCore, Error,
             "[DefaultEngine] Engine has no initialized render device; aborting engine startup.");
@@ -255,7 +227,14 @@ void RDefaultEngine::CreateDefaultEngineWindow()
         return;
     }
 
-    SceneViewportManager = MakeShared<FSceneViewportManager>();
+    FSceneViewportManager* ViewportManager = GetSceneViewportManager();
+    if (!ViewportManager)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[DefaultEngine] Engine has no scene viewport manager; aborting engine startup.");
+        RequestExit();
+        return;
+    }
 
     int32 FramebufferWidth = 0;
     int32 FramebufferHeight = 0;
@@ -276,10 +255,9 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     MainViewportDefinition.ClearColor = FLinearColor(0.07f, 0.09f, 0.12f, 1.0f);
     MainViewportDefinition.bFillSurface = true;
 
-    FRenderDevice* Device = GetRenderDevice();
     IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
-    if (!Device || !ShaderPrograms
-        || !SceneViewportManager->CreateViewport(
+    if (!ShaderPrograms
+        || !ViewportManager->CreateViewport(
             *MainWindow,
             MainViewportDefinition,
             *Device,
@@ -302,7 +280,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
 
     // Spawn a controllable unit with an attached camera and a player controller.
     // WASD moves, Q/E moves vertically, and mouse movement controls the view.
-    WPlayerUnit* PlayerUnit = NewObject<WPlayerUnit>(World);
+    WPlayerUnit* PlayerUnit = World->SpawnObject<WPlayerUnit>();
     if (!PlayerUnit)
     {
         TELOS_LOG(LogCore, Warning, "[DefaultEngine] Failed to create the default player unit.");
@@ -310,7 +288,7 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     }
 
     WCameraComponent* Camera = NewObject<WCameraComponent>(PlayerUnit);
-    WPlayerController* PlayerController = NewObject<WPlayerController>(World);
+    WPlayerController* PlayerController = World->SpawnObject<WPlayerController>();
     if (!Camera || !PlayerController)
     {
         TELOS_LOG(LogCore, Warning, "[DefaultEngine] Failed to create the default player camera or controller.");
@@ -319,19 +297,10 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     PlayerController->Possess(PlayerUnit);
     PlayerController->SetInputWindowId(MainWindow->GetWindowId());
 
-    Device = GetRenderDevice();
-    if (!Device)
+    // The default triangle is a regular world object with a static mesh component.
+    if (!SpawnDefaultTriangleObject(*World, *Device))
     {
         TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] Cannot create default scene content without an RHI device.");
-        return;
-    }
-
-    DefaultSceneContent = MakeUnique<FDefaultSceneContent>();
-    if (!DefaultSceneContent->Initialize(*PlayerUnit, *Device))
-    {
-        TELOS_LOG(LogCore, Warning,
-            "[DefaultEngine] Failed to create the default scene triangle.");
-        DefaultSceneContent.Reset();
+            "[DefaultEngine] Failed to create the default scene triangle object.");
     }
 }

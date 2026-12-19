@@ -5,7 +5,7 @@
 
 bool WPrimitiveComponent::CreateVertexBuffer(
     FRenderDevice& Device,
-    const FRHIVertexBufferDesc& Desc,
+    const FRenderVertexBufferDesc& Desc,
     const void* InitialData)
 {
     FThreadContext::CheckGameThread("bool WPrimitiveComponent::CreateVertexBuffer");
@@ -22,7 +22,7 @@ bool WPrimitiveComponent::CreateVertexBuffer(
 
 bool WPrimitiveComponent::CreateIndexBuffer(
     FRenderDevice& Device,
-    const FRHIIndexBufferDesc& Desc,
+    const FRenderIndexBufferDesc& Desc,
     const void* InitialData)
 {
     FThreadContext::CheckGameThread("bool WPrimitiveComponent::CreateIndexBuffer");
@@ -78,6 +78,19 @@ void WPrimitiveComponent::SetViewProjectionUniform(FShaderUniform* Uniform)
     MarkRenderStateDirty();
 }
 
+bool WPrimitiveComponent::SetViewProjectionUniformName(const char* UniformName)
+{
+    FThreadContext::CheckGameThread("bool WPrimitiveComponent::SetViewProjectionUniformName");
+    FShaderUniformDesc Desc;
+    Desc.Name = UniformName ? FString(UniformName) : FString();
+    if (!OwnedViewProjectionUniform.Create(Desc))
+        return false;
+
+    RenderData.ViewProjectionUniform = &OwnedViewProjectionUniform;
+    MarkRenderStateDirty();
+    return true;
+}
+
 void WPrimitiveComponent::SetWorldTransformUniform(FShaderUniform* Uniform)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetWorldTransformUniform");
@@ -93,7 +106,7 @@ void WPrimitiveComponent::SetBaseColor(FShaderUniform* Sampler, FTexture* Textur
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetPipelineState(const FRHIPipelineState& State)
+void WPrimitiveComponent::SetPipelineState(const FRenderPipelineState& State)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetPipelineState");
     RenderData.PipelineState = State;
@@ -151,6 +164,27 @@ void WPrimitiveComponent::SetVisible(bool bInVisible)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetVisible");
     RenderData.bVisible = bInVisible;
+    MarkRenderStateDirty();
+}
+
+void WPrimitiveComponent::SetMeshGeometry(
+    const TSharedPtr<FVertexBuffer>& InVertexBuffer,
+    const TSharedPtr<FIndexBuffer>& InIndexBuffer,
+    uint32_t InVertexCount,
+    uint32_t InIndexCount)
+{
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetMeshGeometry");
+
+    OwnedVertexBuffer = InVertexBuffer;
+    OwnedIndexBuffer = InIndexBuffer;
+    RenderData.VertexBufferOwner = OwnedVertexBuffer;
+    RenderData.VertexBuffer = OwnedVertexBuffer.Get();
+    RenderData.IndexBufferOwner = OwnedIndexBuffer;
+    RenderData.IndexBuffer = OwnedIndexBuffer.Get();
+    RenderData.VertexCount = InVertexCount;
+    RenderData.IndexCount = InIndexCount;
+    RenderData.FirstVertex = 0;
+    RenderData.FirstIndex = 0;
     MarkRenderStateDirty();
 }
 

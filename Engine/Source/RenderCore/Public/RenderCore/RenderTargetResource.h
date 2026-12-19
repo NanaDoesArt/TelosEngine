@@ -2,6 +2,7 @@
 
 #include "RenderCoreAPI.h"
 #include "RenderCore/RenderDevice.h"
+#include "RenderCore/RenderState.h"
 #include "RHI/RHIDevice.h"
 #include "HAL/NativeWindowHandle.h"
 #include "HAL/PixelFormat.h"
@@ -44,11 +45,12 @@ public:
     void SetClearColor(const FLinearColor& Color);
     void Clear();
     void SetPipelineState(const FRHIPipelineState& State);
+    void SetPipelineState(const FRenderPipelineState& State);
     void BindProgram(FShaderProgram& Program);
     void BindVertexBuffer(FVertexBuffer& Buffer);
     void BindIndexBuffer(FIndexBuffer& Buffer);
     void BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
-    void SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
+    bool SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
     void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
     void End();

@@ -214,6 +214,9 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
         Primitive.ShaderSource,
         *Cached.Program))
     {
+        TELOS_LOG(LogCore, Warning,
+            "[Renderer] Failed to create shader program '{}' for primitive {}.",
+            Primitive.ShaderSource.DebugName.CStr(), Primitive.Id);
         return nullptr;
     }
 
@@ -252,7 +255,7 @@ void FSceneRenderer::RenderViewFamily(
                 if (!Primitive)
                     continue;
 
-                const FRHIVertexBufferDesc* VertexDesc =
+                const FRenderVertexBufferDesc* VertexDesc =
                     Primitive->VertexBuffer ? &Primitive->VertexBuffer->GetDesc() : nullptr;
                 TELOS_LOG(LogCore, Info,
                     "[Renderer] Primitive {}: renderable={}, vertexBuffer={}, size={}, stride={}, vertices={}, indices={}, viewProjectionUniform='{}'.",
@@ -304,10 +307,19 @@ void FSceneRenderer::RenderViewFamily(
             Context.Pass.BindProgram(*Program);
 
             if (Primitive->ViewProjectionUniform)
-                Context.Pass.SetUniform(
+            {
+                const bool bSet = Context.Pass.SetUniform(
                     *Primitive->ViewProjectionUniform,
                     &View.ViewProjectionMatrix,
                     1);
+                if (!bSet)
+                {
+                    TELOS_LOG(LogCore, Warning,
+                        "[Renderer] Failed to set view-projection uniform '{}' for primitive {}.",
+                        Primitive->ViewProjectionUniform->GetDesc().Name.CStr(),
+                        Primitive->Id);
+                }
+            }
 
             if (Primitive->WorldTransformUniform)
                 Context.Pass.SetUniform(

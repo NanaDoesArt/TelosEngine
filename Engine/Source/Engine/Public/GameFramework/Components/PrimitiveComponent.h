@@ -25,7 +25,7 @@ struct FPrimitiveComponentRenderData
     FShaderUniform* BaseColorSampler = nullptr;
     FTexture* BaseColorTexture = nullptr;
 
-    FRHIPipelineState PipelineState;
+    FRenderPipelineState PipelineState;
     float WorldTransform[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
         0.0f, 1.0f, 0.0f, 0.0f,
@@ -54,11 +54,11 @@ class Engine_API WPrimitiveComponent : public WComponent
 public:
     bool CreateVertexBuffer(
         FRenderDevice& Device,
-        const FRHIVertexBufferDesc& Desc,
+        const FRenderVertexBufferDesc& Desc,
         const void* InitialData);
     bool CreateIndexBuffer(
         FRenderDevice& Device,
-        const FRHIIndexBufferDesc& Desc,
+        const FRenderIndexBufferDesc& Desc,
         const void* InitialData);
 
     void SetVertexBuffer(FVertexBuffer* Buffer);
@@ -66,9 +66,10 @@ public:
     void SetProgram(FShaderProgram* Program);
     void SetShaderSource(const FShaderProgramSourceDesc& Source);
     void SetViewProjectionUniform(FShaderUniform* Uniform);
+    bool SetViewProjectionUniformName(const char* UniformName);
     void SetWorldTransformUniform(FShaderUniform* Uniform);
     void SetBaseColor(FShaderUniform* Sampler, FTexture* Texture);
-    void SetPipelineState(const FRHIPipelineState& State);
+    void SetPipelineState(const FRenderPipelineState& State);
     void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0);
     void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0);
     void SetWorldTransform(const float* Matrix);
@@ -82,11 +83,20 @@ protected:
     void OnRegister() override;
     void OnUnregister() override;
 
-private:
+    // Replaces the component's geometry with buffers owned by a shared mesh
+    // asset. The component keeps the shared owners alive for the render scene.
+    void SetMeshGeometry(
+        const TSharedPtr<FVertexBuffer>& InVertexBuffer,
+        const TSharedPtr<FIndexBuffer>& InIndexBuffer,
+        uint32_t InVertexCount,
+        uint32_t InIndexCount);
+
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();
 
+private:
     FPrimitiveComponentRenderData RenderData;
     TSharedPtr<FVertexBuffer> OwnedVertexBuffer;
     TSharedPtr<FIndexBuffer> OwnedIndexBuffer;
+    FShaderUniform OwnedViewProjectionUniform;
 };

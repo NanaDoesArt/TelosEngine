@@ -6,6 +6,7 @@
 // Add module-wide includes here; put classes in their own headers.
 
 #include "RenderCore/RenderResource.h"
+#include "RenderCore/RenderState.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
 #include "RenderCore/RenderGraphResources.h"

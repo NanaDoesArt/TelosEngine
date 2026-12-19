@@ -16,7 +16,15 @@ public:
     virtual void BeginPlay();
     virtual void Tick(float DeltaTime);
 
+    void PostConstruct() override;
+
 protected:
+    void BeginDestroy() override;
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
+
+private:
+    void RefreshWorldObjectRegistration();
+
+    uint64_t RegisteredWorldId = 0;
 };
 

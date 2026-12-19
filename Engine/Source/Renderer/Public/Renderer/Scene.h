@@ -28,7 +28,7 @@ struct FScenePrimitive
     FShaderUniform* BaseColorSampler = nullptr;
     FTexture* BaseColorTexture = nullptr;
 
-    FRHIPipelineState PipelineState;
+    FRenderPipelineState PipelineState;
     float WorldTransform[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
         0.0f, 1.0f, 0.0f, 0.0f,
@@ -60,7 +60,7 @@ struct FScenePrimitive
             return false;
         }
 
-        const FRHIVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
+        const FRenderVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
         if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
             return false;
 

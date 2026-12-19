@@ -10,6 +10,7 @@
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Async/ThreadContext.h"
 #include "GameFramework/Components/PrimitiveComponent.h"
+#include "Engine/SceneViewportManager.h"
 #include "Renderer/Scene.h"
 #include "Renderer/RendererSceneManager.h"
 
@@ -213,6 +214,7 @@ void REngine::Init()
         TELOS_LOG(LogCore, Error, "[Engine] No shader-program provider is registered.");
 
     FSurfaceApplication::Get().Initialize(RenderDevice.Get());
+    SceneViewportManager = MakeShared<FSceneViewportManager>();
 
     Subsystems.Initialize();
 
@@ -238,6 +240,10 @@ void REngine::Start()
 
 void REngine::Shutdown()
 {
+    // Release scene viewports and their Surface layers before worlds and the
+    // render device are torn down.
+    SceneViewportManager.Reset();
+
     while (!WorldContexts.IsEmpty())
         DestroyWorld(WorldContexts[WorldContexts.Num() - 1].World);
 
@@ -339,13 +345,23 @@ void REngine::OnApplicationEvent(const FApplicationEvent& Event)
         World->DispatchInputEvent(Event);
 }
 
-void REngine::PrepareRender(float)
+void REngine::PrepareRender(float DeltaSeconds)
 {
+    if (SceneViewportManager)
+        SceneViewportManager->PrepareRender(DeltaSeconds);
 }
 
 FRenderThread::FCommand REngine::CreateRenderCommand(float)
 {
-    return FRenderThread::FCommand();
+    // Capture renderer-owned state on the Game Thread. The Render Thread command
+    // must not call back into REngine or dereference a gameplay object.
+    return [ViewportManager = SceneViewportManager,
+            RendererScenesPtr = RendererScenes.Get(),
+            ShaderPrograms = ShaderProgramFactory]()
+    {
+        if (ViewportManager && RendererScenesPtr)
+            ViewportManager->RenderPrepared(*RendererScenesPtr, ShaderPrograms);
+    };
 }
 
 

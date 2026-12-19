@@ -1,6 +1,8 @@
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderStateConversions.h"
+#include "Logging/Log.h"
 
 #include <cstdint>
 #include <limits>
@@ -40,17 +42,17 @@ namespace
     }
 }
 
-bool FVertexBuffer::Create(FRenderDevice& Device, const FRHIVertexBufferDesc& InDesc, const void* InitialData)
+bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!Device.IsInitialized() || !InDesc.IsValid() || !InDesc.Layout.IsValid() || !InitialData)
+    if (!Device.IsInitialized() || !InDesc.IsValid() || !InitialData)
         return false;
 
     IRHIDevice* NativeDevice = Device.GetRHI();
     if (!NativeDevice) return false;
     Desc = InDesc;
-    Desc.Usage = ERHIBufferUsageFlags::Vertex;
-    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
+    const FRHIVertexBufferDesc NativeDesc = RenderCoreStateConversion::ToRHI(Desc);
+    Resource = NativeDevice->CreateBuffer(NativeDesc, InitialData);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
         Destroy();
@@ -62,7 +64,7 @@ bool FVertexBuffer::Create(FRenderDevice& Device, const FRHIVertexBufferDesc& In
 void FVertexBuffer::Destroy()
 {
     Resource.Reset();
-    Desc = FRHIVertexBufferDesc();
+    Desc = FRenderVertexBufferDesc();
 }
 
 bool FVertexBuffer::IsValid() const
@@ -79,17 +81,17 @@ FRHIBufferView FVertexBuffer::GetView() const
     return View;
 }
 
-bool FIndexBuffer::Create(FRenderDevice& Device, const FRHIIndexBufferDesc& InDesc, const void* InitialData)
+bool FIndexBuffer::Create(FRenderDevice& Device, const FRenderIndexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!Device.IsInitialized() || InDesc.Size == 0 || !InitialData)
+    if (!Device.IsInitialized() || !InDesc.IsValid() || !InitialData)
         return false;
 
     IRHIDevice* NativeDevice = Device.GetRHI();
     if (!NativeDevice) return false;
     Desc = InDesc;
-    Desc.Usage = ERHIBufferUsageFlags::Index;
-    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
+    const FRHIIndexBufferDesc NativeDesc = RenderCoreStateConversion::ToRHI(Desc);
+    Resource = NativeDevice->CreateBuffer(NativeDesc, InitialData);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
         Destroy();
@@ -101,7 +103,7 @@ bool FIndexBuffer::Create(FRenderDevice& Device, const FRHIIndexBufferDesc& InDe
 void FIndexBuffer::Destroy()
 {
     Resource.Reset();
-    Desc = FRHIIndexBufferDesc();
+    Desc = FRenderIndexBufferDesc();
 }
 
 bool FIndexBuffer::IsValid() const
@@ -213,7 +215,7 @@ bool FShaderProgram::Create(
     return true;
 }
 
-const FShaderVertexInput* FShaderProgram::FindVertexInput(ERHIVertexElement Element) const
+const FShaderVertexInput* FShaderProgram::FindVertexInput(ERenderVertexElement Element) const
 {
     for (const FShaderVertexInput& Input : VertexInputs)
     {
@@ -574,6 +576,9 @@ bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t
     if (!Parameter || !Parameter->bUsed || Parameter->Kind != ERenderShaderParameterKind::Uniform
         || Count > (Parameter->ArrayCount ? Parameter->ArrayCount : 1))
     {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Cannot set uniform '{}': reflected parameter not found or not a usable uniform.",
+            Name ? Name : "<null>");
         return false;
     }
 
@@ -587,15 +592,30 @@ bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t
         }
     }
     if (!Buffer || !Buffer->Resource.IsValid())
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Cannot set uniform '{}': constant buffer resource is missing.",
+            Name);
         return false;
+    }
 
     uint64_t Size = Parameter->Size;
     if (Parameter->ArrayCount > 1)
         Size = (Size / Parameter->ArrayCount) * Count;
     if (Size == 0 || static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Cannot set uniform '{}': offset={}, size={}, bufferSize={}.",
+            Name, Parameter->Offset, Size, Buffer->Size);
         return false;
+    }
 
-    return Buffer->Resource->Update(Parameter->Offset, Data, Size);
+    if (!Buffer->Resource->Update(Parameter->Offset, Data, Size))
+    {
+        TELOS_LOG(LogCore, Warning, "[RenderCore] Failed to upload uniform '{}'.", Name);
+        return false;
+    }
+    return true;
 }
 
 bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)

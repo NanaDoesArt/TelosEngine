@@ -89,6 +89,7 @@ public:
                     {
                         Completion->set_exception(std::current_exception());
                     }
+                    return true;
                 });
         }
         WakeCondition.notify_one();
@@ -192,6 +193,8 @@ namespace
         }
     }
 }
+
+FRenderDevice::FRenderDevice() = default;
 
 FRenderDevice::~FRenderDevice()
 {

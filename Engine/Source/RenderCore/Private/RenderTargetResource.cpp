@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "RenderCore/GPUResources.h"
+#include "RenderStateConversions.h"
 
 namespace
 {
@@ -20,19 +21,19 @@ namespace
         }
     }
 
-    uint32_t VertexLocation(ERHIVertexElement Element)
+    uint32_t VertexLocation(ERenderVertexElement Element)
     {
         switch (Element)
         {
-        case ERHIVertexElement::Position: return 0;
-        case ERHIVertexElement::Normal: return 1;
-        case ERHIVertexElement::Tangent: return 2;
-        case ERHIVertexElement::Bitangent: return 3;
-        case ERHIVertexElement::TexCoord0: return 4;
-        case ERHIVertexElement::TexCoord1: return 5;
-        case ERHIVertexElement::Color0: return 6;
-        case ERHIVertexElement::BlendIndices: return 7;
-        case ERHIVertexElement::BlendWeights: return 8;
+        case ERenderVertexElement::Position: return 0;
+        case ERenderVertexElement::Normal: return 1;
+        case ERenderVertexElement::Tangent: return 2;
+        case ERenderVertexElement::Bitangent: return 3;
+        case ERenderVertexElement::TexCoord0: return 4;
+        case ERenderVertexElement::TexCoord1: return 5;
+        case ERenderVertexElement::Color0: return 6;
+        case ERenderVertexElement::BlendIndices: return 7;
+        case ERenderVertexElement::BlendWeights: return 8;
         default: return 0;
         }
     }
@@ -190,6 +191,10 @@ void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
     PipelineState = State;
 }
+void FRenderPass::SetPipelineState(const FRenderPipelineState& State)
+{
+    SetPipelineState(RenderCoreStateConversion::ToRHI(State));
+}
 bool FRenderPass::PipelineStateEquals(const FRHIPipelineState& A, const FRHIPipelineState& B) const
 {
     if (A.CullMode != B.CullMode
@@ -270,7 +275,8 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     if (!bRecording || Program.IsCompute() || !Program.IsValid() || !CurrentVertexBuffer)
         return;
 
-    const FRHIVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
+    const FRenderVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
+    const FRHIVertexLayout NativeLayout = RenderCoreStateConversion::ToRHI(Layout);
     FGraphicsPipelineCacheEntry* CacheEntry = nullptr;
     for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
     {
@@ -278,7 +284,7 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
             && Entry.VertexShader == Program.VertexShader.Get()
             && Entry.FragmentShader == Program.FragmentShader.Get()
             && PipelineStateEquals(Entry.State, PipelineState)
-            && VertexLayoutEquals(Entry.VertexLayout, Layout))
+            && VertexLayoutEquals(Entry.VertexLayout, NativeLayout))
         {
             CacheEntry = &Entry;
             break;
@@ -305,36 +311,47 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
         const bool bUseReflectedInputs = !Program.GetVertexInputs().IsEmpty();
         for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
         {
-            const FRHIVertexAttribute& Source = Layout.Attributes[Index];
+            const FRenderVertexAttribute& Source = Layout.Attributes[Index];
             const FShaderVertexInput* Reflected = Program.FindVertexInput(Source.Element);
             if (bUseReflectedInputs && !Reflected)
                 continue; // Not consumed by the compiled vertex shader.
 
             FRHIVertexAttributeDesc Attribute;
-            Attribute.Element = Source.Element;
+            Attribute.Element = RenderCoreStateConversion::ToRHI(Source.Element);
             Attribute.Location = Reflected ? Reflected->Location : VertexLocation(Source.Element);
             Attribute.Binding = 0;
-            Attribute.Format = Source.Format;
+            Attribute.Format = RenderCoreStateConversion::ToRHI(Source.Format);
             Attribute.Offset = Source.Offset;
             Desc.VertexAttributes.Add(Attribute);
         }
 
         TUniquePtr<IRHIGraphicsPipeline> NewPipeline = Device->CreateGraphicsPipeline(Desc);
         if (!NewPipeline.IsValid() || !NewPipeline->IsValid())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Failed to create graphics pipeline '{}' (attributes={}).",
+                Desc.DebugName, Desc.VertexAttributes.Num());
             return;
+        }
 
         CacheEntry = &PipelineCache.Emplace();
         CacheEntry->Program = &Program;
         CacheEntry->VertexShader = Program.VertexShader.Get();
         CacheEntry->FragmentShader = Program.FragmentShader.Get();
         CacheEntry->State = PipelineState;
-        CacheEntry->VertexLayout = Layout;
+        CacheEntry->VertexLayout = NativeLayout;
         CacheEntry->Pipeline = TUniquePtr<IRHIGraphicsPipeline>(NewPipeline.Release());
     }
 
     CurrentPipeline = CacheEntry->Pipeline.Get();
     if (!CurrentPipeline || !GetActiveFrameResources().CommandList->SetGraphicsPipeline(*CurrentPipeline))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Failed to bind graphics pipeline for '{}'.",
+            Program.GetParameters().IsEmpty() ? "<unknown>" : Program.GetParameters()[0].Name.CStr());
+        CurrentPipeline = nullptr;
         return;
+    }
 
     CurrentProgram = &Program;
     RefreshProgramBindings(Program);
@@ -370,10 +387,10 @@ void FRenderPass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Textur
     if (CurrentProgram && Sampler.IsValid())
         CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
 }
-void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
+bool FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
-    if (CurrentProgram && Uniform.IsValid())
-        CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
+    return CurrentProgram && Uniform.IsValid()
+        && CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
 }
 void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
@@ -450,6 +467,12 @@ void FRenderPass::End()
             Target->ColorState = ERHIResourceState::ShaderResource;
         if (Target->DepthTexture.GetRHITextureView())
             Target->DepthState = ERHIResourceState::DepthRead;
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Failed to finish/submit render pass '{}' (barriersRecorded={}).",
+            DebugName ? DebugName : "<unnamed>", bBarriersRecorded);
     }
     bRecording = false;
     CurrentProgram = nullptr;

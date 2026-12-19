@@ -149,7 +149,7 @@ struct FShaderCompileDesc
     // Slang target selected by Engine::Shaders for the active graphics API.
     FString Target = "glsl";
     FString Profile = "glsl_450";
-    bool bColumnMajorMatrices = true;
+    bool bColumnMajorMatrices = false;
     // Only applied to descriptor-based targets (SPIR-V).
     FShaderBindingShifts BindingShifts;
 

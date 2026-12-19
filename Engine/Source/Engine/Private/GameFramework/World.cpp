@@ -31,6 +31,7 @@ void RWorld::BeginDestroy()
     // RWorld members have been destroyed. Destroy them here while the World's lifetime
     // and Engine association are still intact, so components can unregister safely.
     DestroyChildren();
+    WorldObjectIds.Empty();
 
     RObject::BeginDestroy();
 }
@@ -102,35 +103,26 @@ void RWorld::BeginPlay()
     TArray<uint64_t> BegunObjects;
     for (;;)
     {
-        RObject* NextObject = nullptr;
-        for (RObject* Child : GetChildren())
+        uint64_t NextObjectId = 0;
+        for (int32_t Index = 0; Index < WorldObjectIds.Num(); ++Index)
         {
-            const uint64_t ObjectID = Child->GetUniqueID();
-            if (!BegunObjects.Contains(ObjectID))
+            const uint64_t ObjectId = WorldObjectIds[Index];
+            if (!BegunObjects.Contains(ObjectId))
             {
-                BegunObjects.Add(ObjectID);
-                NextObject = FObjectRegistry::Get().FindInstance(ObjectID);
-                if (NextObject)
-                    break;
+                NextObjectId = ObjectId;
+                break;
             }
         }
 
-        if (!NextObject)
-        {
-            bool bHasPendingChild = false;
-            for (RObject* Child : GetChildren())
-                if (!BegunObjects.Contains(Child->GetUniqueID()))
-                {
-                    bHasPendingChild = true;
-                    break;
-                }
-            if (!bHasPendingChild)
-                break;
-            continue;
-        }
+        if (NextObjectId == 0)
+            break;
 
-        if (WObject* WorldObject = Cast<WObject>(NextObject))
+        BegunObjects.Add(NextObjectId);
+        if (WObject* WorldObject =
+                Cast<WObject>(FObjectRegistry::Get().FindInstance(NextObjectId)))
+        {
             WorldObject->BeginPlay();
+        }
     }
 }
 
@@ -141,14 +133,11 @@ void RWorld::Tick(float DeltaSeconds)
     if (!bHasBegunPlay)
         return;
 
-    TArray<uint64_t> ObjectIDs;
-    for (RObject* Child : GetChildren())
-        ObjectIDs.Add(Child->GetUniqueID());
-
+    const TArray<uint64_t> ObjectIDs = WorldObjectIds;
     for (uint64_t ObjectID : ObjectIDs)
     {
-        RObject* Object = FObjectRegistry::Get().FindInstance(ObjectID);
-        if (WObject* WorldObject = Cast<WObject>(Object))
+        if (WObject* WorldObject =
+                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectID)))
             WorldObject->Tick(DeltaSeconds);
     }
 
@@ -158,10 +147,7 @@ void RWorld::Tick(float DeltaSeconds)
 
 void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
 {
-    TArray<uint64_t> ObjectIDs;
-    for (RObject* Child : GetChildren())
-        ObjectIDs.Add(Child->GetUniqueID());
-
+    const TArray<uint64_t> ObjectIDs = WorldObjectIds;
     for (uint64_t ObjectID : ObjectIDs)
         if (WPlayerController* Controller =
                 Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectID)))
@@ -170,8 +156,8 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
 
 WCamera* RWorld::GetActiveCamera() const
 {
-    for (RObject* Object : GetChildren())
-        if (WCamera* Camera = Cast<WCamera>(Object))
+    for (uint64_t ObjectID : WorldObjectIds)
+        if (WCamera* Camera = Cast<WCamera>(FObjectRegistry::Get().FindInstance(ObjectID)))
             if (Camera->IsActive())
                 return Camera;
     return nullptr;
@@ -179,10 +165,7 @@ WCamera* RWorld::GetActiveCamera() const
 
 WCameraComponent* RWorld::GetActiveCameraComponent() const
 {
-    TArray<uint64_t> PendingObjects;
-    for (RObject* Object : GetChildren())
-        if (Cast<WObject>(Object))
-            PendingObjects.Add(Object->GetUniqueID());
+    TArray<uint64_t> PendingObjects = WorldObjectIds;
 
     while (!PendingObjects.IsEmpty())
     {
@@ -202,6 +185,34 @@ WCameraComponent* RWorld::GetActiveCameraComponent() const
         }
     }
     return nullptr;
+}
+
+WObject* RWorld::GetWorldObject(int32_t Index) const
+{
+    if (Index < 0 || Index >= WorldObjectIds.Num())
+        return nullptr;
+    return Cast<WObject>(FObjectRegistry::Get().FindInstance(WorldObjectIds[Index]));
+}
+
+void RWorld::RegisterWorldObject(WObject& WorldObject)
+{
+    FThreadContext::CheckGameThread("RWorld::RegisterWorldObject");
+    const uint64_t ObjectId = WorldObject.GetUniqueID();
+    if (ObjectId != 0 && !WorldObjectIds.Contains(ObjectId))
+        WorldObjectIds.Add(ObjectId);
+}
+
+void RWorld::UnregisterWorldObject(uint64_t ObjectId)
+{
+    FThreadContext::CheckGameThread("RWorld::UnregisterWorldObject");
+    for (int32_t Index = WorldObjectIds.Num() - 1; Index >= 0; --Index)
+    {
+        if (WorldObjectIds[Index] == ObjectId)
+        {
+            WorldObjectIds.RemoveAt(Index);
+            return;
+        }
+    }
 }
 
 void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)

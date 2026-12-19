@@ -15,6 +15,7 @@ struct FApplicationEvent;
 class RWorld;
 class IShaderProgramFactory;
 class FRendererSceneManager;
+class FSceneViewportManager;
 struct FPrimitiveComponentRenderData;
 
 enum class EWorldContextType : uint8_t
@@ -51,6 +52,8 @@ public:
     // Game-Thread stage: capture immutable frame data from Worlds and components.
     Engine_API virtual void PrepareRender(float DeltaSeconds);
     // Called on the Game Thread to create an immutable command for the Render Thread.
+    // The default implementation captures the prepared scene viewports for the
+    // Renderer-owned scenes so Render Thread rendering never reads World state.
     Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
 
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
@@ -75,6 +78,7 @@ public:
 
 protected:
     FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
+    FSceneViewportManager* GetSceneViewportManager() const { return SceneViewportManager.Get(); }
 
 public:
     DECLARE_EVENT(REngine, FOnExitRequested);
@@ -111,6 +115,7 @@ private:
     TUniquePtr<FRenderDevice> RenderDevice;
     TUniquePtr<FRenderThread> RenderThread;
     TUniquePtr<FRendererSceneManager> RendererScenes;
+    TSharedPtr<FSceneViewportManager> SceneViewportManager;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
 };
 extern Engine_API class REngine* GEngine;

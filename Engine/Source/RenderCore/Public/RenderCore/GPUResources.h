@@ -2,6 +2,7 @@
 
 #include "RenderCoreAPI.h"
 #include "RenderCore/RenderDevice.h"
+#include "RenderCore/RenderState.h"
 #include "RHI/RHIDevice.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
@@ -46,7 +47,7 @@ struct FShaderProgramParameter
 // Slang assigns SPIR-V/GLSL locations independently of D3D register semantics.
 struct FShaderVertexInput
 {
-    ERHIVertexElement Element = ERHIVertexElement::Position;
+    ERenderVertexElement Element = ERenderVertexElement::Position;
     uint32_t Location = 0;
 };
 
@@ -60,28 +61,28 @@ struct FShaderUniformDesc
 class RenderCore_API FVertexBuffer
 {
 public:
-    bool Create(FRenderDevice& Device, const FRHIVertexBufferDesc& Desc, const void* InitialData);
+    bool Create(FRenderDevice& Device, const FRenderVertexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
-    const FRHIVertexBufferDesc& GetDesc() const { return Desc; }
+    const FRenderVertexBufferDesc& GetDesc() const { return Desc; }
     FRHIBufferView GetView() const;
 private:
     friend class FRenderPass;
-    FRHIVertexBufferDesc Desc;
+    FRenderVertexBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
 };
 
 class RenderCore_API FIndexBuffer
 {
 public:
-    bool Create(FRenderDevice& Device, const FRHIIndexBufferDesc& Desc, const void* InitialData);
+    bool Create(FRenderDevice& Device, const FRenderIndexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
-    const FRHIIndexBufferDesc& GetDesc() const { return Desc; }
+    const FRenderIndexBufferDesc& GetDesc() const { return Desc; }
     FRHIBufferView GetView() const;
 private:
     friend class FRenderPass;
-    FRHIIndexBufferDesc Desc;
+    FRenderIndexBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
 };
 
@@ -130,7 +131,7 @@ public:
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
     const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
-    const FShaderVertexInput* FindVertexInput(ERHIVertexElement Element) const;
+    const FShaderVertexInput* FindVertexInput(ERenderVertexElement Element) const;
     const FShaderProgramParameter* FindParameter(const char* Name) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
 

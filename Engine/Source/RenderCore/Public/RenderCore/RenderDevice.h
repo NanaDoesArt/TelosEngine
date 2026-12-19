@@ -7,8 +7,8 @@
 #include <cstdint>
 #include <functional>
 
-class IRHIDevice;
 class FRHISubmissionThread;
+class IRHIDevice;
 
 RENUM()
 enum class ERenderGraphicsAPI : uint8_t
@@ -34,7 +34,7 @@ struct FRenderDeviceDesc
 class RenderCore_API FRenderDevice
 {
 public:
-    FRenderDevice() = default;
+    FRenderDevice();
     ~FRenderDevice();
 
     FRenderDevice(const FRenderDevice&) = delete;

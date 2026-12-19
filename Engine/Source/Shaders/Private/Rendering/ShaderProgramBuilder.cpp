@@ -27,47 +27,47 @@ namespace
     }
 
     bool TryMapVertexElement(const FString& Semantic, uint32_t SemanticIndex,
-        ERHIVertexElement& OutElement)
+        ERenderVertexElement& OutElement)
     {
         if (SemanticEquals(Semantic, "POSITION"))
         {
-            OutElement = ERHIVertexElement::Position;
+            OutElement = ERenderVertexElement::Position;
             return true;
         }
         if (SemanticEquals(Semantic, "NORMAL"))
         {
-            OutElement = ERHIVertexElement::Normal;
+            OutElement = ERenderVertexElement::Normal;
             return true;
         }
         if (SemanticEquals(Semantic, "TANGENT"))
         {
-            OutElement = ERHIVertexElement::Tangent;
+            OutElement = ERenderVertexElement::Tangent;
             return true;
         }
         if (SemanticEquals(Semantic, "BINORMAL") || SemanticEquals(Semantic, "BITANGENT"))
         {
-            OutElement = ERHIVertexElement::Bitangent;
+            OutElement = ERenderVertexElement::Bitangent;
             return true;
         }
         if (SemanticEquals(Semantic, "TEXCOORD"))
         {
-            if (SemanticIndex == 0) { OutElement = ERHIVertexElement::TexCoord0; return true; }
-            if (SemanticIndex == 1) { OutElement = ERHIVertexElement::TexCoord1; return true; }
+            if (SemanticIndex == 0) { OutElement = ERenderVertexElement::TexCoord0; return true; }
+            if (SemanticIndex == 1) { OutElement = ERenderVertexElement::TexCoord1; return true; }
             return false;
         }
         if (SemanticEquals(Semantic, "COLOR"))
         {
-            if (SemanticIndex == 0) { OutElement = ERHIVertexElement::Color0; return true; }
+            if (SemanticIndex == 0) { OutElement = ERenderVertexElement::Color0; return true; }
             return false;
         }
         if (SemanticEquals(Semantic, "BLENDINDICES"))
         {
-            OutElement = ERHIVertexElement::BlendIndices;
+            OutElement = ERenderVertexElement::BlendIndices;
             return true;
         }
         if (SemanticEquals(Semantic, "BLENDWEIGHT") || SemanticEquals(Semantic, "BLENDWEIGHTS"))
         {
-            OutElement = ERHIVertexElement::BlendWeights;
+            OutElement = ERenderVertexElement::BlendWeights;
             return true;
         }
         return false;
@@ -348,8 +348,9 @@ namespace
 
         CompileDesc.Target = Target.Target;
         CompileDesc.Profile = Target.Profile;
-        // Keep the engine's established column-major Slang output convention.
-        CompileDesc.bColumnMajorMatrices = true;
+        // FMatrix4x4f uploads row-major, row-vector transforms directly. Compile
+        // shaders with the matching layout so shader math sees the uploaded matrix.
+        CompileDesc.bColumnMajorMatrices = false;
         OutFormat = Target.Format;
         return true;
     }
@@ -493,7 +494,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     {
         if (Input.bSystemValue)
             continue;
-        ERHIVertexElement Element = ERHIVertexElement::Position;
+        ERenderVertexElement Element = ERenderVertexElement::Position;
         if (!TryMapVertexElement(Input.Semantic, Input.SemanticIndex, Element))
             continue;
         FShaderVertexInput Entry;

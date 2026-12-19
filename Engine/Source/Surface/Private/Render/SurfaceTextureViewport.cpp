@@ -153,8 +153,8 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
 
     Pass->Begin(*Target, Definition.Rect, false);
 
-    FRHIPipelineState PipelineState;
-    PipelineState.CullMode = ERHICullMode::None;
+    FRenderPipelineState PipelineState;
+    PipelineState.CullMode = ERenderCullMode::None;
     PipelineState.bDepthTest = false;
     PipelineState.bDepthWrite = false;
     PipelineState.bBlendEnabled = false;
@@ -219,17 +219,17 @@ bool FSurfaceTextureViewport::CreateQuad(uint32_t TextureWidth, uint32_t Texture
         {{ -1.0f, -1.0f }, { U0, V1 }}
     };
 
-    FRHIVertexBufferDesc VertexDesc;
+    FRenderVertexBufferDesc VertexDesc;
     VertexDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
     VertexDesc.DebugName = "SurfaceTextureQuad";
     VertexDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FSurfaceTextureVertex));
     VertexDesc.Layout.AttributeCount = 2;
     VertexDesc.Layout.Attributes[0] = {
-        ERHIVertexElement::Position, ERHIVertexFormat::Float2,
+        ERenderVertexElement::Position, ERenderVertexFormat::Float2,
         static_cast<uint16_t>(offsetof(FSurfaceTextureVertex, Position))
     };
     VertexDesc.Layout.Attributes[1] = {
-        ERHIVertexElement::TexCoord0, ERHIVertexFormat::Float2,
+        ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
         static_cast<uint16_t>(offsetof(FSurfaceTextureVertex, UV))
     };
 

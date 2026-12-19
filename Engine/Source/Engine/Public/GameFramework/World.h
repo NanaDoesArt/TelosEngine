@@ -40,6 +40,20 @@ public:
     bool HasBegunPlay() const { return bHasBegunPlay; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
+    // World objects (actors) are the direct WObject children of the World. Components
+    // live under their owning world object and are not part of this list.
+    const TArray<uint64_t>& GetWorldObjectIds() const { return WorldObjectIds; }
+    int32_t GetWorldObjectCount() const { return WorldObjectIds.Num(); }
+    WObject* GetWorldObject(int32_t Index) const;
+
+    template <typename TObject>
+    TObject* SpawnObject()
+    {
+        static_assert(std::is_base_of_v<WObject, TObject>,
+            "SpawnObject requires a WObject-derived type.");
+        return NewObject<TObject>(this);
+    }
+
     template <typename TSubsystem>
     TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
     WCamera* GetActiveCamera() const;
@@ -52,12 +66,18 @@ private:
     friend class FSceneViewport;
     friend class RDefaultEngine;
     friend class REngine;
+    friend class WObject;
     friend class WPrimitiveComponent;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
+
+    void RegisterWorldObject(WObject& WorldObject);
+    void UnregisterWorldObject(uint64_t ObjectId);
+
     void RegisterPrimitiveComponent(WPrimitiveComponent& Component);
     void UpdatePrimitiveComponent(WPrimitiveComponent& Component);
     void UnregisterPrimitiveComponent(uint64_t ComponentId);
     FSubsystemCollection<RWorldSubsystem> Subsystems;
+    TArray<uint64_t> WorldObjectIds;
     WGameRule* GameRule = nullptr;
     RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;

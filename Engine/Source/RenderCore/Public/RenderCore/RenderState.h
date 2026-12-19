@@ -1,0 +1,224 @@
+#pragma once
+
+#include "RenderCoreAPI.h"
+#include "Containers/Array.h"
+#include "Containers/String.h"
+
+#include <cstdint>
+
+// Backend-neutral resource descriptions and render state. RenderCore consumers
+// (Engine, Renderer, Surface) use these types; RenderCore translates them to
+// the active RHI backend's native vocabulary inside its implementation.
+
+enum class ERenderVertexElement : uint8_t
+{
+    Position,
+    Normal,
+    Tangent,
+    Bitangent,
+    TexCoord0,
+    TexCoord1,
+    Color0,
+    BlendIndices,
+    BlendWeights
+};
+
+enum class ERenderVertexFormat : uint8_t
+{
+    Float1,
+    Float2,
+    Float3,
+    Float4,
+    UInt8x4,
+    UNorm8x4,
+    Int16x2,
+    Int16x4,
+    SNorm16x2,
+    SNorm16x4
+};
+
+struct FRenderVertexAttribute
+{
+    ERenderVertexElement Element = ERenderVertexElement::Position;
+    ERenderVertexFormat Format = ERenderVertexFormat::Float3;
+    uint16_t Offset = 0;
+};
+
+struct FRenderVertexLayout
+{
+    static constexpr uint8_t MaxAttributes = 8;
+    FRenderVertexAttribute Attributes[MaxAttributes]{};
+    uint8_t AttributeCount = 0;
+    uint16_t Stride = 0;
+
+    bool IsValid() const
+    {
+        return Stride > 0 && AttributeCount > 0 && AttributeCount <= MaxAttributes;
+    }
+};
+
+struct FRenderVertexBufferDesc
+{
+    FString DebugName;
+    uint32_t Size = 0;
+    FRenderVertexLayout Layout;
+
+    bool IsValid() const
+    {
+        return Size > 0 && Layout.IsValid();
+    }
+};
+
+struct FRenderIndexBufferDesc
+{
+    FString DebugName;
+    uint32_t Size = 0;
+    bool b32BitIndices = false;
+
+    bool IsValid() const
+    {
+        return Size > 0;
+    }
+};
+
+enum class ERenderCullMode : uint8_t
+{
+    None,
+    Clockwise,
+    CounterClockwise
+};
+
+enum class ERenderDepthCompare : uint8_t
+{
+    Always,
+    Less,
+    LessEqual,
+    Equal,
+    GreaterEqual,
+    Greater,
+    NotEqual,
+    Never
+};
+
+enum class ERenderFrontFace : uint8_t
+{
+    Clockwise,
+    CounterClockwise
+};
+
+enum class ERenderPolygonMode : uint8_t
+{
+    Fill,
+    Line,
+    Point
+};
+
+enum class ERenderStencilOperation : uint8_t
+{
+    Keep,
+    Zero,
+    Replace,
+    IncrementClamp,
+    DecrementClamp,
+    Invert,
+    IncrementWrap,
+    DecrementWrap
+};
+
+enum class ERenderBlendFactor : uint8_t
+{
+    Zero,
+    One,
+    SourceColor,
+    OneMinusSourceColor,
+    DestinationColor,
+    OneMinusDestinationColor,
+    SourceAlpha,
+    OneMinusSourceAlpha,
+    DestinationAlpha,
+    OneMinusDestinationAlpha,
+    ConstantColor,
+    OneMinusConstantColor,
+    ConstantAlpha,
+    OneMinusConstantAlpha
+};
+
+enum class ERenderBlendOperation : uint8_t
+{
+    Add,
+    Subtract,
+    ReverseSubtract,
+    Minimum,
+    Maximum
+};
+
+enum class ERenderColorWriteMask : uint8_t
+{
+    None = 0,
+    Red = 1u << 0,
+    Green = 1u << 1,
+    Blue = 1u << 2,
+    Alpha = 1u << 3,
+    All = 0x0F
+};
+
+constexpr ERenderColorWriteMask operator|(ERenderColorWriteMask A, ERenderColorWriteMask B)
+{
+    return static_cast<ERenderColorWriteMask>(
+        static_cast<uint8_t>(A) | static_cast<uint8_t>(B));
+}
+
+constexpr bool RenderHasFlag(ERenderColorWriteMask Value, ERenderColorWriteMask Flag)
+{
+    return (static_cast<uint8_t>(Value) & static_cast<uint8_t>(Flag))
+        == static_cast<uint8_t>(Flag);
+}
+
+struct FRenderBlendAttachmentState
+{
+    bool bEnabled = false;
+    ERenderBlendFactor SourceColor = ERenderBlendFactor::One;
+    ERenderBlendFactor DestinationColor = ERenderBlendFactor::Zero;
+    ERenderBlendOperation ColorOperation = ERenderBlendOperation::Add;
+    ERenderBlendFactor SourceAlpha = ERenderBlendFactor::One;
+    ERenderBlendFactor DestinationAlpha = ERenderBlendFactor::Zero;
+    ERenderBlendOperation AlphaOperation = ERenderBlendOperation::Add;
+    ERenderColorWriteMask WriteMask = ERenderColorWriteMask::All;
+};
+
+struct FRenderStencilFaceState
+{
+    ERenderDepthCompare Compare = ERenderDepthCompare::Always;
+    ERenderStencilOperation StencilFail = ERenderStencilOperation::Keep;
+    ERenderStencilOperation DepthFail = ERenderStencilOperation::Keep;
+    ERenderStencilOperation Pass = ERenderStencilOperation::Keep;
+};
+
+struct FRenderPipelineState
+{
+    ERenderCullMode CullMode = ERenderCullMode::CounterClockwise;
+    ERenderDepthCompare DepthCompare = ERenderDepthCompare::LessEqual;
+    bool bDepthTest = true;
+    bool bDepthWrite = true;
+    bool bBlendEnabled = false;
+
+    ERenderFrontFace FrontFace = ERenderFrontFace::CounterClockwise;
+    ERenderPolygonMode PolygonMode = ERenderPolygonMode::Fill;
+    bool bDepthClampEnabled = false;
+    bool bDepthBiasEnabled = false;
+    float DepthBiasConstant = 0.0f;
+    float DepthBiasSlope = 0.0f;
+    float DepthBiasClamp = 0.0f;
+
+    bool bStencilTest = false;
+    uint8_t StencilReadMask = 0xFF;
+    uint8_t StencilWriteMask = 0xFF;
+    FRenderStencilFaceState FrontStencil;
+    FRenderStencilFaceState BackStencil;
+
+    bool bAlphaToCoverage = false;
+    uint8_t SampleCount = 1;
+
+    // One state is supplied for each color attachment when the array is non-empty.
+    TArray<FRenderBlendAttachmentState> ColorBlendStates;
+};
