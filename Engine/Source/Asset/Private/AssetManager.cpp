@@ -368,6 +368,15 @@ bool FAssetManager::UnmountPackage(
     if (HasExternalReferencesToPackage(Package))
         return SetError(OutError, "Another loaded asset has a hard object reference into this package.");
 
+    std::vector<RObject*> PackageObjects;
+    CollectOwnedObjectTree(Package, PackageObjects);
+    for (RObject* Object : PackageObjects)
+    {
+        if (Registry.GetSharedReferenceCount(Object) > 0)
+            return SetError(OutError,
+                "The package contains an object pinned by TSharedObjectPtr. Release those handles before unmounting.");
+    }
+
     if (HasAssetsInPackage(Package) && !bUnloadAssets)
         return SetError(OutError, "The package still contains assets. Unload them before unmounting.");
 
@@ -929,7 +938,8 @@ void FAssetManager::IndexLoadedAssetsInMountedPackages()
 
 bool FAssetManager::UnloadAsset(const FString& AssetPath)
 {
-    FObjectRegistry::Get().CheckGameThread("FAssetManager::UnloadAsset");
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::UnloadAsset");
     TWeakObjectPtr<RAsset>* Found = LoadedAssets.Find(AssetPath);
     if (!Found)
         return false;
@@ -938,6 +948,17 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
     if (!Asset)
     {
         LoadedAssets.Remove(AssetPath);
+        return false;
+    }
+
+    // Do not begin deferred destruction while an external shared handle still
+    // pins the asset. Otherwise the path would disappear from the registry while
+    // its PersistentID remained occupied by a pending-destroy object.
+    if (Registry.GetSharedReferenceCount(Asset) > 0)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Asset] Refusing to unload '{}': the asset is pinned by TSharedObjectPtr.",
+            AssetPath.CStr());
         return false;
     }
 
