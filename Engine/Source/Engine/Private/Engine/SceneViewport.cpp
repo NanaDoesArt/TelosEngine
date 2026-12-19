@@ -80,6 +80,7 @@ bool FSceneViewport::Create(
 
 void FSceneViewport::Destroy()
 {
+    PreparedViewFamily.Reset();
     SceneRenderer.Reset();
     Pass.Reset();
     bFocused = false;

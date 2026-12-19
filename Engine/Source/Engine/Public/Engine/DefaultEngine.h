@@ -34,7 +34,7 @@ public:
     Engine_API virtual void Start() override;
     Engine_API virtual void Tick(const FFrameTime& FrameTime) override;
     Engine_API virtual void PrepareRender(float DeltaSeconds) override;
-    Engine_API virtual void Render(float DeltaSeconds) override;
+    Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds) override;
     Engine_API virtual void Serialize(FArchive& Ar) override;
 
     const FString& GetWindowTitle() const { return WindowTitle; }

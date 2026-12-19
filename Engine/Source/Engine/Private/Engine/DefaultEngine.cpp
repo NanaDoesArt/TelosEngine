@@ -197,10 +197,18 @@ void RDefaultEngine::PrepareRender(float DeltaSeconds)
         SceneViewportManager->PrepareRender(DeltaSeconds);
 }
 
-void RDefaultEngine::Render(float)
+FRenderThread::FCommand RDefaultEngine::CreateRenderCommand(float)
 {
-    if (SceneViewportManager)
-        SceneViewportManager->RenderPrepared(GetShaderProgramFactory());
+    // Capture renderer-owned state on the Game Thread. The Render Thread command
+    // must not call back into REngine or dereference a gameplay object.
+    TSharedPtr<FSceneViewportManager> ViewportManager = SceneViewportManager;
+    IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
+
+    return [ViewportManager = eastl::move(ViewportManager), ShaderPrograms]()
+    {
+        if (ViewportManager)
+            ViewportManager->RenderPrepared(ShaderPrograms);
+    };
 }
 
 void RDefaultEngine::Serialize(FArchive& Ar)
