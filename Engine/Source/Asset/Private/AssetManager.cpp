@@ -68,7 +68,30 @@ namespace
                 return false;
 
             const std::string_view Segment(Text + SegmentStart, SegmentLength);
-            if (Segment == "." || Segment == "..")
+            if (Segment == "." || Segment == ".." ||
+                Segment.back() == '.' || Segment.back() == ' ')
+                return false;
+
+            // Reject Windows device names on every platform so the same virtual
+            // asset path maps to one ordinary file on all supported hosts.
+            std::string DeviceName(Segment);
+            const std::size_t Extension = DeviceName.find('.');
+            if (Extension != std::string::npos)
+                DeviceName.resize(Extension);
+            for (char& Character : DeviceName)
+                if (Character >= 'a' && Character <= 'z')
+                    Character = static_cast<char>(Character - 'a' + 'A');
+
+            const bool bNumberedCom =
+                DeviceName.size() == 4 && DeviceName.compare(0, 3, "COM") == 0 &&
+                DeviceName[3] >= '1' && DeviceName[3] <= '9';
+            const bool bNumberedLpt =
+                DeviceName.size() == 4 && DeviceName.compare(0, 3, "LPT") == 0 &&
+                DeviceName[3] >= '1' && DeviceName[3] <= '9';
+            if (DeviceName == "CON" || DeviceName == "PRN" ||
+                DeviceName == "AUX" || DeviceName == "NUL" ||
+                DeviceName == "CONIN$" || DeviceName == "CONOUT$" ||
+                bNumberedCom || bNumberedLpt)
                 return false;
 
             SegmentStart = Index + 1;
