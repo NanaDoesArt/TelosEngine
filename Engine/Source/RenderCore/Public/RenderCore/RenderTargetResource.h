@@ -85,6 +85,10 @@ private:
     };
 
     static constexpr uint32_t FrameResourceCount = 3;
+    FFrameResources& GetActiveFrameResources()
+    {
+        return FrameResources[static_cast<int32_t>(ActiveFrameIndex)];
+    }
     IRHICommandQueue* Queue = nullptr;
     TArray<FFrameResources> FrameResources;
     uint32_t NextFrameIndex = 0;
