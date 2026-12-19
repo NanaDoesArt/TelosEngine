@@ -1,4 +1,5 @@
 #include "Rendering/ShaderProgramBuilder.h"
+#include "Misc/FileSystem.h"
 
 #include "Core.h"
 
@@ -269,16 +270,10 @@ namespace
 
         ~FShaderOutputCleanup()
         {
-            std::error_code Error;
             if (!Vertex.bKeepIntermediate && !Vertex.OutputPath.IsEmpty())
-            {
-                std::filesystem::remove(Vertex.OutputPath.CStr(), Error);
-            }
-            Error.clear();
+                FFileSystem::RemoveFile(Vertex.OutputPath);
             if (!Fragment.bKeepIntermediate && !Fragment.OutputPath.IsEmpty())
-            {
-                std::filesystem::remove(Fragment.OutputPath.CStr(), Error);
-            }
+                FFileSystem::RemoveFile(Fragment.OutputPath);
         }
     };
 
@@ -290,8 +285,7 @@ namespace
         {
             if (!Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
             {
-                std::error_code Error;
-                std::filesystem::remove(Compute.OutputPath.CStr(), Error);
+                FFileSystem::RemoveFile(Compute.OutputPath);
             }
         }
     };
@@ -360,26 +354,11 @@ namespace
         if (OutputPath.IsEmpty())
             return false;
 
-        std::ifstream Input(OutputPath.CStr(), std::ios::binary | std::ios::ate);
-        if (!Input)
+        if (!FFileSystem::ReadFile(
+                OutputPath, OutBinary,
+                static_cast<uint64_t>(TArray<uint8_t>::MaxSize)))
             return false;
-
-        const std::streamoff FileSize = Input.tellg();
-        if (FileSize <= 0
-            || FileSize > static_cast<std::streamoff>(TArray<uint8_t>::MaxSize))
-        {
-            return false;
-        }
-
-        OutBinary.SetNum(static_cast<int32_t>(FileSize));
-        Input.seekg(0, std::ios::beg);
-        Input.read(reinterpret_cast<char*>(OutBinary.GetData()), static_cast<std::streamsize>(FileSize));
-        if (Input.gcount() != static_cast<std::streamsize>(FileSize))
-        {
-            OutBinary.Empty();
-            return false;
-        }
-        return true;
+        return !OutBinary.IsEmpty();
     }
 
     bool CompileComputeProgram(
