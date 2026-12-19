@@ -2,6 +2,41 @@
 
 #include "Async/ThreadContext.h"
 
+bool FRendererSceneManager::Initialize(FRenderDevice& InDevice)
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::Initialize");
+    if (!InDevice.IsInitialized())
+        return false;
+
+    Device = &InDevice;
+    return true;
+}
+
+void FRendererSceneManager::Shutdown()
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::Shutdown");
+    if (Device && Device->IsInitialized())
+        Device->WaitIdle();
+
+    RetiredPrimitives.Empty();
+    Scenes.Empty();
+    Device = nullptr;
+}
+
+void FRendererSceneManager::CollectRetiredResources()
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::CollectRetiredResources");
+    if (RetiredPrimitives.IsEmpty())
+        return;
+
+    // This first implementation is intentionally conservative. Resource replacements
+    // are rare compared with draws; wait for submitted work before releasing old wrappers.
+    if (Device && Device->IsInitialized())
+        Device->WaitIdle();
+
+    RetiredPrimitives.Empty();
+}
+
 FRendererSceneManager::FSceneEntry* FRendererSceneManager::FindEntry(uint64_t SceneId)
 {
     for (FSceneEntry& Entry : Scenes)
@@ -21,7 +56,7 @@ const FRendererSceneManager::FSceneEntry* FRendererSceneManager::FindEntry(uint6
 bool FRendererSceneManager::CreateScene(uint64_t SceneId)
 {
     FThreadContext::CheckRenderThread("FRendererSceneManager::CreateScene");
-    if (SceneId == 0 || FindEntry(SceneId))
+    if (!Device || !Device->IsInitialized() || SceneId == 0 || FindEntry(SceneId))
         return false;
 
     FSceneEntry& Entry = Scenes.Emplace();
@@ -37,6 +72,12 @@ bool FRendererSceneManager::DestroyScene(uint64_t SceneId)
     {
         if (Scenes[Index].SceneId != SceneId)
             continue;
+
+        FSceneEntry& Entry = Scenes[Index];
+        if (Entry.Scene.IsValid())
+            for (uint64_t PrimitiveId : Entry.PrimitiveIds)
+                if (const FScenePrimitive* Primitive = Entry.Scene->FindPrimitive(PrimitiveId))
+                    RetiredPrimitives.Add(*Primitive);
 
         Scenes.RemoveAt(Index);
         return true;
@@ -84,7 +125,20 @@ bool FRendererSceneManager::UpdatePrimitive(
         if (Entry->ComponentIds[Index] != ComponentId)
             continue;
 
-        return Entry->Scene->UpdatePrimitive(Entry->PrimitiveIds[Index], Primitive);
+        const uint64_t PrimitiveId = Entry->PrimitiveIds[Index];
+        const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(PrimitiveId);
+        if (!Existing)
+            return false;
+
+        const bool bResourceBindingsChanged =
+            Existing->VertexBuffer != Primitive.VertexBuffer
+            || Existing->IndexBuffer != Primitive.IndexBuffer
+            || Existing->Program != Primitive.Program
+            || Existing->BaseColorTexture != Primitive.BaseColorTexture;
+        if (bResourceBindingsChanged)
+            RetiredPrimitives.Add(*Existing);
+
+        return Entry->Scene->UpdatePrimitive(PrimitiveId, Primitive);
     }
 
     return RegisterPrimitive(SceneId, ComponentId, Primitive);
@@ -102,7 +156,10 @@ bool FRendererSceneManager::UnregisterPrimitive(uint64_t SceneId, uint64_t Compo
         if (Entry->ComponentIds[Index] != ComponentId)
             continue;
 
-        Entry->Scene->RemovePrimitive(Entry->PrimitiveIds[Index]);
+        const uint64_t PrimitiveId = Entry->PrimitiveIds[Index];
+        if (const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(PrimitiveId))
+            RetiredPrimitives.Add(*Existing);
+        Entry->Scene->RemovePrimitive(PrimitiveId);
         Entry->ComponentIds.RemoveAt(Index);
         Entry->PrimitiveIds.RemoveAt(Index);
         return true;

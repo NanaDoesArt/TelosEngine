@@ -4,6 +4,7 @@
 #include "Renderer/Scene.h"
 #include "Containers/Array.h"
 #include "Templates/SmartPointer.h"
+#include "RenderCore/RenderDevice.h"
 
 #include <cstdint>
 
@@ -17,6 +18,10 @@ public:
 
     FRendererSceneManager(const FRendererSceneManager&) = delete;
     FRendererSceneManager& operator=(const FRendererSceneManager&) = delete;
+
+    bool Initialize(FRenderDevice& Device);
+    void Shutdown();
+    void CollectRetiredResources();
 
     bool CreateScene(uint64_t SceneId);
     bool DestroyScene(uint64_t SceneId);
@@ -47,4 +52,6 @@ private:
     const FSceneEntry* FindEntry(uint64_t SceneId) const;
 
     TArray<FSceneEntry> Scenes;
+    TArray<FScenePrimitive> RetiredPrimitives;
+    FRenderDevice* Device = nullptr;
 };

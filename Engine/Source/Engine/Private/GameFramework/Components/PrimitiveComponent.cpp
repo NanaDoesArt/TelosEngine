@@ -9,11 +9,12 @@ bool WPrimitiveComponent::CreateVertexBuffer(
     const void* InitialData)
 {
     FThreadContext::CheckGameThread("bool WPrimitiveComponent::CreateVertexBuffer");
-    TUniquePtr<FVertexBuffer> Buffer = MakeUnique<FVertexBuffer>();
+    TSharedPtr<FVertexBuffer> Buffer = MakeShared<FVertexBuffer>();
     if (!Buffer->Create(Device, Desc, InitialData))
         return false;
 
     OwnedVertexBuffer = eastl::move(Buffer);
+    RenderData.VertexBufferOwner = OwnedVertexBuffer;
     RenderData.VertexBuffer = OwnedVertexBuffer.Get();
     MarkRenderStateDirty();
     return true;
@@ -25,11 +26,12 @@ bool WPrimitiveComponent::CreateIndexBuffer(
     const void* InitialData)
 {
     FThreadContext::CheckGameThread("bool WPrimitiveComponent::CreateIndexBuffer");
-    TUniquePtr<FIndexBuffer> Buffer = MakeUnique<FIndexBuffer>();
+    TSharedPtr<FIndexBuffer> Buffer = MakeShared<FIndexBuffer>();
     if (!Buffer->Create(Device, Desc, InitialData))
         return false;
 
     OwnedIndexBuffer = eastl::move(Buffer);
+    RenderData.IndexBufferOwner = OwnedIndexBuffer;
     RenderData.IndexBuffer = OwnedIndexBuffer.Get();
     MarkRenderStateDirty();
     return true;
@@ -40,6 +42,7 @@ void WPrimitiveComponent::SetVertexBuffer(FVertexBuffer* Buffer)
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetVertexBuffer");
     if (OwnedVertexBuffer.Get() != Buffer)
         OwnedVertexBuffer.Reset();
+    RenderData.VertexBufferOwner = OwnedVertexBuffer;
     RenderData.VertexBuffer = Buffer;
     MarkRenderStateDirty();
 }
@@ -49,6 +52,7 @@ void WPrimitiveComponent::SetIndexBuffer(FIndexBuffer* Buffer)
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetIndexBuffer");
     if (OwnedIndexBuffer.Get() != Buffer)
         OwnedIndexBuffer.Reset();
+    RenderData.IndexBufferOwner = OwnedIndexBuffer;
     RenderData.IndexBuffer = Buffer;
     MarkRenderStateDirty();
 }

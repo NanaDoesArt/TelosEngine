@@ -13,6 +13,8 @@
 // does not expose Renderer::FScenePrimitive through the public Engine API.
 struct FPrimitiveComponentRenderData
 {
+    TSharedPtr<FVertexBuffer> VertexBufferOwner;
+    TSharedPtr<FIndexBuffer> IndexBufferOwner;
     FVertexBuffer* VertexBuffer = nullptr;
     FIndexBuffer* IndexBuffer = nullptr;
     FShaderProgram* Program = nullptr;
@@ -85,6 +87,6 @@ private:
     void MarkRenderTransformDirty();
 
     FPrimitiveComponentRenderData RenderData;
-    TUniquePtr<FVertexBuffer> OwnedVertexBuffer;
-    TUniquePtr<FIndexBuffer> OwnedIndexBuffer;
+    TSharedPtr<FVertexBuffer> OwnedVertexBuffer;
+    TSharedPtr<FIndexBuffer> OwnedIndexBuffer;
 };

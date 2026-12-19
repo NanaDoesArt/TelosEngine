@@ -20,6 +20,8 @@ namespace
     FScenePrimitive MakeScenePrimitive(const FPrimitiveComponentRenderData& Data)
     {
         FScenePrimitive Primitive;
+        Primitive.VertexBufferOwner = Data.VertexBufferOwner;
+        Primitive.IndexBufferOwner = Data.IndexBufferOwner;
         Primitive.VertexBuffer = Data.VertexBuffer;
         Primitive.IndexBuffer = Data.IndexBuffer;
         Primitive.Program = Data.Program;
@@ -176,8 +178,6 @@ void REngine::Init()
         return;
     }
 
-    RendererScenes = MakeUnique<FRendererSceneManager>();
-
     FSurfaceApplication::Create();
 
     FRenderDeviceDesc DeviceDesc;
@@ -191,6 +191,17 @@ void REngine::Init()
     if (!RenderDevice->Initialize(DeviceDesc))
     {
         TELOS_LOG(LogCore, Error, "[Engine] RenderCore could not initialize a rendering device.");
+    }
+    else if (RenderThread.IsValid())
+    {
+        bool bRendererInitialized = false;
+        RenderThread->ExecuteSync([this, &bRendererInitialized]()
+        {
+            RendererScenes = MakeUnique<FRendererSceneManager>();
+            bRendererInitialized = RendererScenes->Initialize(*RenderDevice);
+        });
+        if (!bRendererInitialized)
+            TELOS_LOG(LogCore, Error, "[Engine] Renderer scene manager initialization failed.");
     }
 
     const TArray<IShaderProgramFactory*> ShaderProviders =
@@ -247,7 +258,11 @@ void REngine::Shutdown()
     {
         RenderThread->ExecuteSync([this]()
         {
-            RendererScenes.Reset();
+            if (RendererScenes)
+            {
+                RendererScenes->Shutdown();
+                RendererScenes.Reset();
+            }
         });
     }
 
@@ -300,11 +315,13 @@ void REngine::Tick(const FFrameTime& FrameTime)
         PrepareRender(DeltaSeconds);
 
         FRenderThread::FCommand RenderCommand = CreateRenderCommand(DeltaSeconds);
-        if (!RenderThread->ExecuteSync([RenderCommand = std::move(RenderCommand), &Application, DeltaSeconds]() mutable
+        if (!RenderThread->ExecuteSync([this, RenderCommand = std::move(RenderCommand), &Application, DeltaSeconds]() mutable
         {
             if (RenderCommand)
                 RenderCommand();
             Application.Render(DeltaSeconds);
+            if (RendererScenes.IsValid())
+                RendererScenes->CollectRetiredResources();
         }))
         {
             TELOS_LOG(LogCore, Error,
