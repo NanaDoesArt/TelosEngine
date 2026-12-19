@@ -1,4 +1,4 @@
-#include "Asset.h"
+#include "Assets/Asset.h"
 
 #include "Core.h"
 #include "Modules/ModuleInterface.h"
