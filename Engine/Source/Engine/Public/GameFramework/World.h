@@ -11,6 +11,7 @@
 #include "World.generated.h"
 
 class WCamera;
+class WPrimitiveComponent;
 class WCameraComponent;
 class WGameRule;
 class FApplicationEvent;
@@ -49,9 +50,12 @@ private:
     friend class FSceneViewport;
     friend class RDefaultEngine;
     friend class REngine;
+    friend class WPrimitiveComponent;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
     FScene& GetScene() const;
-    void SyncScenePrimitives();
+    void RegisterPrimitiveComponent(WPrimitiveComponent& Component);
+    void UpdatePrimitiveComponent(WPrimitiveComponent& Component);
+    void UnregisterPrimitiveComponent(uint64_t ComponentId);
     void ClearScenePrimitives();
 
     TUniquePtr<FScene> Scene;

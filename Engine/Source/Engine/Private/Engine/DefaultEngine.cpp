@@ -132,8 +132,8 @@ bool FDefaultSceneContent::Initialize(WObject& Owner, FRenderDevice& Device)
 
 void FDefaultSceneContent::Shutdown()
 {
-    // The engine asks RWorld to synchronize immediately after this helper destroys
-    // the component, removing its non-owning scene registration before buffer release.
+    // Destroy() runs BeginDestroy before releasing component-owned GPU buffers,
+    // allowing the component to remove its renderer registration first.
     if (PrimitiveComponent)
     {
         Destroy(PrimitiveComponent);
@@ -148,8 +148,6 @@ RDefaultEngine::~RDefaultEngine()
     if (DefaultSceneContent)
     {
         DefaultSceneContent->Shutdown();
-        if (RWorld* World = GetWorld())
-            World->SyncScenePrimitives();
     }
     DefaultSceneContent.Reset();
     SceneViewportManager.Reset();
@@ -170,8 +168,6 @@ void RDefaultEngine::Shutdown()
     if (DefaultSceneContent)
     {
         DefaultSceneContent->Shutdown();
-        if (RWorld* World = GetWorld())
-            World->SyncScenePrimitives();
     }
     DefaultSceneContent.Reset();
 

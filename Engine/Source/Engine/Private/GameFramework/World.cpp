@@ -141,8 +141,8 @@ void RWorld::Tick(float DeltaSeconds)
             WorldObject->Tick(DeltaSeconds);
     }
 
-    // Sync after gameplay ticks, before Engine schedules the scene renderer.
-    SyncScenePrimitives();
+    // Primitive registration and render-state changes are propagated by component
+    // lifecycle callbacks and setters. No discovery pass is required during Tick.
 }
 
 void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
@@ -193,38 +193,10 @@ WCameraComponent* RWorld::GetActiveCameraComponent() const
     return nullptr;
 }
 
-void RWorld::SyncScenePrimitives()
+namespace
 {
-    if (!Scene.IsValid())
-        return;
-
-    TArray<uint64_t> CurrentComponentIds;
-    TArray<WObject*> PendingObjects;
-    for (RObject* Child : GetChildren())
-        if (WObject* Object = Cast<WObject>(Child))
-            PendingObjects.Add(Object);
-
-    while (!PendingObjects.IsEmpty())
+    FScenePrimitive MakeScenePrimitive(const FPrimitiveComponentRenderData& Data)
     {
-        WObject* Object = PendingObjects[PendingObjects.Num() - 1];
-        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
-        if (!Object)
-            continue;
-
-        if (WPrimitiveComponent* PrimitiveComponent = Cast<WPrimitiveComponent>(Object))
-            CurrentComponentIds.Add(PrimitiveComponent->GetUniqueID());
-
-        for (RObject* Child : Object->GetChildren())
-            if (WObject* ChildObject = Cast<WObject>(Child))
-                PendingObjects.Add(ChildObject);
-    }
-
-    for (WPrimitiveComponent* Component : CurrentComponents)
-    {
-        if (!Component)
-            continue;
-
-        const FPrimitiveComponentRenderData& Data = Component->GetRenderData();
         FScenePrimitive Primitive;
         Primitive.VertexBuffer = Data.VertexBuffer;
         Primitive.IndexBuffer = Data.IndexBuffer;
@@ -247,45 +219,74 @@ void RWorld::SyncScenePrimitives()
         Primitive.VisibilityMask = Data.VisibilityMask;
         Primitive.bHasBounds = Data.bHasBounds;
         Primitive.bVisible = Data.bVisible;
+        return Primitive;
+    }
+}
 
-        const uint64_t ComponentId = Component->GetUniqueID();
-        int32_t RegisteredIndex = -1;
-        for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
-        {
-            if (RegisteredPrimitiveComponentIds[Index] == ComponentId)
-            {
-                RegisteredIndex = Index;
-                break;
-            }
-        }
+void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
+{
+    if (!Scene.IsValid())
+        return;
 
-        if (RegisteredIndex >= 0)
+    const uint64_t ComponentId = Component.GetUniqueID();
+    for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
+    {
+        if (RegisteredPrimitiveComponentIds[Index] == ComponentId)
         {
-            Scene->UpdatePrimitive(
-                RegisteredPrimitiveIds[RegisteredIndex],
-                Primitive);
-        }
-        else
-        {
-            const uint64_t PrimitiveId = Scene->AddPrimitive(Primitive);
-            if (PrimitiveId != 0)
-            {
-                RegisteredPrimitiveComponentIds.Add(ComponentId);
-                RegisteredPrimitiveIds.Add(PrimitiveId);
-            }
+            UpdatePrimitiveComponent(Component);
+            return;
         }
     }
 
-    // Remove registrations for components destroyed or detached since the previous
-    // world tick. Stable object IDs keep the registry independent from dead pointers.
+    const uint64_t PrimitiveId = Scene->AddPrimitive(MakeScenePrimitive(Component.GetRenderData()));
+    if (PrimitiveId == 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[World] Failed to register primitive component {} with the renderer scene.",
+            ComponentId);
+        return;
+    }
+
+    RegisteredPrimitiveComponentIds.Add(ComponentId);
+    RegisteredPrimitiveIds.Add(PrimitiveId);
+}
+
+void RWorld::UpdatePrimitiveComponent(WPrimitiveComponent& Component)
+{
+    if (!Scene.IsValid())
+        return;
+
+    const uint64_t ComponentId = Component.GetUniqueID();
+    for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
+    {
+        if (RegisteredPrimitiveComponentIds[Index] != ComponentId)
+            continue;
+
+        Scene->UpdatePrimitive(
+            RegisteredPrimitiveIds[Index],
+            MakeScenePrimitive(Component.GetRenderData()));
+        return;
+    }
+
+    // A state change can arrive before registration when a component is still
+    // finishing setup. Registering here is idempotent.
+    RegisterPrimitiveComponent(Component);
+}
+
+void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
+{
+    if (!Scene.IsValid())
+        return;
+
     for (int32_t Index = RegisteredPrimitiveComponentIds.Num() - 1; Index >= 0; --Index)
     {
-        if (CurrentComponentIds.Contains(RegisteredPrimitiveComponentIds[Index]))
+        if (RegisteredPrimitiveComponentIds[Index] != ComponentId)
             continue;
 
         Scene->RemovePrimitive(RegisteredPrimitiveIds[Index]);
         RegisteredPrimitiveComponentIds.RemoveAt(Index);
         RegisteredPrimitiveIds.RemoveAt(Index);
+        return;
     }
 }
 

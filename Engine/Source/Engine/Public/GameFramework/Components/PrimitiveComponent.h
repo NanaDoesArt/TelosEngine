@@ -26,7 +26,7 @@ struct FPrimitiveComponentRenderData
     FRHIPipelineState PipelineState;
     float WorldTransform[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0.0f,
         0.0f, 0.0f, 1.0f, 0.0f,
         0.0f, 0.0f, 0.0f, 1.0f
     };
@@ -53,95 +53,37 @@ public:
     bool CreateVertexBuffer(
         FRenderDevice& Device,
         const FRHIVertexBufferDesc& Desc,
-        const void* InitialData)
-    {
-        TUniquePtr<FVertexBuffer> Buffer = MakeUnique<FVertexBuffer>();
-        if (!Buffer->Create(Device, Desc, InitialData))
-            return false;
-
-        OwnedVertexBuffer = eastl::move(Buffer);
-        RenderData.VertexBuffer = OwnedVertexBuffer.Get();
-        return true;
-    }
-
+        const void* InitialData);
     bool CreateIndexBuffer(
         FRenderDevice& Device,
         const FRHIIndexBufferDesc& Desc,
-        const void* InitialData)
-    {
-        TUniquePtr<FIndexBuffer> Buffer = MakeUnique<FIndexBuffer>();
-        if (!Buffer->Create(Device, Desc, InitialData))
-            return false;
+        const void* InitialData);
 
-        OwnedIndexBuffer = eastl::move(Buffer);
-        RenderData.IndexBuffer = OwnedIndexBuffer.Get();
-        return true;
-    }
+    void SetVertexBuffer(FVertexBuffer* Buffer);
+    void SetIndexBuffer(FIndexBuffer* Buffer);
+    void SetProgram(FShaderProgram* Program);
+    void SetShaderSource(const FShaderProgramSourceDesc& Source);
+    void SetViewProjectionUniform(FShaderUniform* Uniform);
+    void SetWorldTransformUniform(FShaderUniform* Uniform);
+    void SetBaseColor(FShaderUniform* Sampler, FTexture* Texture);
+    void SetPipelineState(const FRHIPipelineState& State);
+    void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0);
+    void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0);
+    void SetWorldTransform(const float* Matrix);
+    void SetBounds(const FVector3f& Center, float Radius);
+    void SetVisibilityMask(uint32_t Mask);
+    void SetVisible(bool bInVisible);
 
-    void SetVertexBuffer(FVertexBuffer* Buffer)
-    {
-        if (OwnedVertexBuffer.Get() != Buffer)
-            OwnedVertexBuffer.Reset();
-        RenderData.VertexBuffer = Buffer;
-    }
-
-    void SetIndexBuffer(FIndexBuffer* Buffer)
-    {
-        if (OwnedIndexBuffer.Get() != Buffer)
-            OwnedIndexBuffer.Reset();
-        RenderData.IndexBuffer = Buffer;
-    }
-
-    void SetProgram(FShaderProgram* Program) { RenderData.Program = Program; }
-    void SetShaderSource(const FShaderProgramSourceDesc& Source) { RenderData.ShaderSource = Source; }
-    void SetViewProjectionUniform(FShaderUniform* Uniform) { RenderData.ViewProjectionUniform = Uniform; }
-    void SetWorldTransformUniform(FShaderUniform* Uniform) { RenderData.WorldTransformUniform = Uniform; }
-    void SetBaseColor(FShaderUniform* Sampler, FTexture* Texture)
-    {
-        RenderData.BaseColorSampler = Sampler;
-        RenderData.BaseColorTexture = Texture;
-    }
-
-    void SetPipelineState(const FRHIPipelineState& State) { RenderData.PipelineState = State; }
-
-    void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0)
-    {
-        RenderData.VertexCount = InVertexCount;
-        RenderData.FirstVertex = InFirstVertex;
-        RenderData.IndexCount = 0;
-        RenderData.FirstIndex = 0;
-    }
-
-    void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0)
-    {
-        RenderData.IndexCount = InIndexCount;
-        RenderData.FirstIndex = InFirstIndex;
-    }
-
-    void SetWorldTransform(const float* Matrix)
-    {
-        if (!Matrix)
-            return;
-        for (uint32_t Index = 0; Index < 16; ++Index)
-            RenderData.WorldTransform[Index] = Matrix[Index];
-    }
-
-    void SetBounds(const FVector3f& Center, float Radius)
-    {
-        RenderData.BoundsCenter[0] = Center.X;
-        RenderData.BoundsCenter[1] = Center.Y;
-        RenderData.BoundsCenter[2] = Center.Z;
-        RenderData.BoundsRadius = Radius;
-        RenderData.bHasBounds = Radius >= 0.0f;
-    }
-
-    void SetVisibilityMask(uint32_t Mask) { RenderData.VisibilityMask = Mask; }
-    void SetVisible(bool bInVisible) { RenderData.bVisible = bInVisible; }
-
-    FPrimitiveComponentRenderData& GetRenderData() { return RenderData; }
     const FPrimitiveComponentRenderData& GetRenderData() const { return RenderData; }
 
+protected:
+    void OnRegister() override;
+    void OnUnregister() override;
+
 private:
+    void MarkRenderStateDirty();
+    void MarkRenderTransformDirty();
+
     FPrimitiveComponentRenderData RenderData;
     TUniquePtr<FVertexBuffer> OwnedVertexBuffer;
     TUniquePtr<FIndexBuffer> OwnedIndexBuffer;
