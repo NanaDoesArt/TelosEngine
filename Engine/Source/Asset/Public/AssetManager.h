@@ -46,7 +46,7 @@ public:
     // calls SaveAsset() when it is ready.
     RAsset* CreateAsset(
         const FString& AssetPath,
-        const FClassInfo* AssetClass = nullptr,
+        const FClassInfo* AssetClass,
         FString* OutError = nullptr);
 
     template <typename TAsset>
