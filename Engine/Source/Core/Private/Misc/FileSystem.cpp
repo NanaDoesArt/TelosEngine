@@ -312,16 +312,28 @@ bool FFileSystem::RemoveFile(const FString& Path, FString* OutError)
         return false;
     std::error_code Error;
     const std::filesystem::path FilePath(Path.CStr());
+    const std::filesystem::file_status Status =
+        std::filesystem::symlink_status(FilePath, Error);
+    if (Error == std::errc::no_such_file_or_directory)
+        return true;
+    if (Error)
+        return SetFileSystemError(OutError, "Could not inspect the file to remove.");
+    if (std::filesystem::is_directory(Status))
+        return SetFileSystemError(OutError, "RemoveFile cannot remove a directory.");
+
     const bool Removed = std::filesystem::remove(FilePath, Error);
     if (Error)
-        return SetFileSystemError(OutError, "Could not remove the filesystem entry.");
+        return SetFileSystemError(OutError, "Could not remove the file.");
     if (Removed)
         return true;
 
-    const bool StillExists = std::filesystem::exists(FilePath, Error);
+    const std::filesystem::file_status Remaining =
+        std::filesystem::symlink_status(FilePath, Error);
+    if (Error == std::errc::no_such_file_or_directory)
+        return true;
     if (Error)
-        return SetFileSystemError(OutError, "Could not verify filesystem entry removal.");
-    return !StillExists;
+        return SetFileSystemError(OutError, "Could not verify file removal.");
+    return !std::filesystem::exists(Remaining);
 }
 
 bool FFileSystem::RemoveDirectoryTree(const FString& Path, FString* OutError)
