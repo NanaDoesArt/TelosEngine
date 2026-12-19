@@ -103,6 +103,12 @@ TelosEngine. Marking a field with `RPROPERTY` does **not** automatically cause a
 `RObject` subclass's fields to be serialized. An asset subclass must implement
 its payload serialization and call its parent implementation:
 
+Object-graph serialization also discovers referenced objects through reflected
+engine-object reference properties. Merely creating an `RObject` child with the
+asset as its Outer does not, by itself, add that child to the saved graph. A
+subobject that must survive save/load should be reachable through an appropriately
+reflected object-reference property (and must serialize its own payload).
+
 ```cpp
 void RExampleAsset::Serialize(FArchive& Ar)
 {
