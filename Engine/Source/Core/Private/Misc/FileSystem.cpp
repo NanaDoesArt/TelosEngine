@@ -84,6 +84,39 @@ bool FFileSystem::IsDirectory(const FString& Path)
     return !Error && Result;
 }
 
+bool FFileSystem::IsRegularFile(const FString& Path)
+{
+    if (Path.IsEmpty())
+        return false;
+    std::error_code Error;
+    const bool Result = std::filesystem::is_regular_file(std::filesystem::path(Path.CStr()), Error);
+    return !Error && Result;
+}
+
+bool FFileSystem::GetCurrentDirectory(FString& OutDirectory, FString* OutError)
+{
+    OutDirectory.Empty();
+    std::error_code Error;
+    const std::filesystem::path Directory = std::filesystem::current_path(Error);
+    if (Error)
+        return SetFileSystemError(OutError, "Could not determine the current directory.");
+    const std::string Value = Directory.string();
+    OutDirectory = FString(Value.c_str());
+    return true;
+}
+
+bool FFileSystem::GetTemporaryDirectory(FString& OutDirectory, FString* OutError)
+{
+    OutDirectory.Empty();
+    std::error_code Error;
+    const std::filesystem::path Directory = std::filesystem::temp_directory_path(Error);
+    if (Error)
+        return SetFileSystemError(OutError, "Could not determine the temporary directory.");
+    const std::string Value = Directory.string();
+    OutDirectory = FString(Value.c_str());
+    return true;
+}
+
 bool FFileSystem::Exists(const FString& Path, bool& OutExists, FString* OutError)
 {
     OutExists = false;
@@ -205,6 +238,51 @@ bool FFileSystem::RemoveFile(const FString& Path, FString* OutError)
     if (Error)
         return SetFileSystemError(OutError, "Could not verify filesystem entry removal.");
     return !StillExists;
+}
+
+bool FFileSystem::RemoveDirectoryTree(const FString& Path, FString* OutError)
+{
+    if (!IsValidPath(Path, OutError))
+        return false;
+    std::error_code Error;
+    std::filesystem::remove_all(std::filesystem::path(Path.CStr()), Error);
+    return !Error || SetFileSystemError(OutError, "Could not remove the directory tree.");
+}
+
+bool FFileSystem::EnumerateFiles(
+    const FString& Directory,
+    const FString& Extension,
+    TArray<FString>& OutFileNames,
+    FString* OutError)
+{
+    OutFileNames.Empty();
+    if (!IsDirectory(Directory))
+        return SetFileSystemError(OutError, "The directory to enumerate is not accessible.");
+
+    std::error_code Error;
+    const std::filesystem::path Root(Directory.CStr());
+    TArray<FString> Discovered;
+    std::filesystem::directory_iterator It(Root, Error);
+    const std::filesystem::directory_iterator End;
+    for (; !Error && It != End; It.increment(Error))
+    {
+        if (!It->is_regular_file(Error))
+        {
+            if (Error)
+                break;
+            continue;
+        }
+        std::string FoundExtension = It->path().extension().string();
+        if (!Extension.IsEmpty() && FoundExtension != Extension.CStr())
+            continue;
+        const std::string Name = It->path().filename().string();
+        Discovered.Add(FString(Name.c_str()));
+    }
+    if (Error)
+        return SetFileSystemError(OutError, "Directory enumeration failed before completion.");
+
+    OutFileNames = std::move(Discovered);
+    return true;
 }
 
 bool FFileSystem::EnumerateFilesRecursively(
