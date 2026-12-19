@@ -10,9 +10,9 @@
 
 // Synchronous content-asset discovery, persistence and lifetime management.
 //
-// A mounted RPackage supplies the virtual namespace and Outer for assets;
-// each asset is stored as a versioned .tasset file beneath the mounted directory.
-// The manager does not own mounted RPackage objects.
+// A mounted content package supplies the virtual namespace and Outer for assets.
+// Each mount owns an RPackage root independently of module package roots; its
+// assets are stored as versioned .tasset files beneath the mounted directory.
 class Asset_API FAssetManager final
 {
 public:
@@ -21,14 +21,19 @@ public:
     FAssetManager(const FAssetManager&) = delete;
     FAssetManager& operator=(const FAssetManager&) = delete;
 
-    // Maps a registered package namespace to a directory on disk. The directory
-    // is created when it does not exist. Asset paths are relative to PackagePath.
-    bool MountPackage(RPackage* Package, const FString& Directory, FString* OutError = nullptr);
+    // Mounts a virtual content namespace to a directory on disk. The manager
+    // creates and owns an independent RPackage root for this content namespace.
+    // The directory is created when it does not exist. Asset paths are relative
+    // to PackagePath, e.g. /Game/Models/Chair -> <Directory>/Models/Chair.tasset.
+    bool MountPackage(
+        const FString& PackagePath,
+        const FString& Directory,
+        FString* OutError = nullptr);
     bool UnmountPackage(
-        RPackage* Package,
+        const FString& PackagePath,
         bool bUnloadAssets = false,
         FString* OutError = nullptr);
-    bool IsPackageMounted(const RPackage* Package) const;
+    bool IsPackageMounted(const FString& PackagePath) const;
 
     // Saves the asset to its existing path, or assigns AssetPath on first save.
     // Renaming an asset is deliberately a separate operation and is not implicit.
