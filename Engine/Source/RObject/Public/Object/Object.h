@@ -278,10 +278,7 @@ T* NewObject()
     }
 
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
-    T* Object = static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Owner, RequiredClass));
-    if (Object)
-        Object->PostConstruct();
-    return Object;
+    return static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Owner, RequiredClass));
 }
 
 template <typename T>
@@ -289,10 +286,7 @@ T* NewObject(RObject* Outer)
 {
     FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
-    T* Object = static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Outer, RequiredClass));
-    if (Object)
-        Object->PostConstruct();
-    return Object;
+    return static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Outer, RequiredClass));
 }
 
 // Typed construction from a resolved class handle. The template argument supplies the
@@ -307,10 +301,7 @@ T* NewObject(RObject* Outer, const FClassInfo* Class)
 
     FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
-    T* Object = static_cast<T*>(Registry.ConstructObjectOfClass(Class, Outer, RequiredClass));
-    if (Object)
-        Object->PostConstruct();
-    return Object;
+    return static_cast<T*>(Registry.ConstructObjectOfClass(Class, Outer, RequiredClass));
 }
 
 // LoadStaticClass() equivalent: resolves a configured identity (canonical reflected path or

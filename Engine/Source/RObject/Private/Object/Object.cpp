@@ -712,7 +712,15 @@ RObject* FObjectRegistry::ConstructInternal(FClassInfo* Info, RObject* InOuter)
     }
 
     if (Instance)
+    {
         RegisterFunctionInstanceAddresses(Instance);
+
+        // Construction is centralized here, so registry-created and deserialized
+        // objects receive the same callback as objects created through NewObject<T>().
+        // Preserve the default-subobject context for objects created by PostConstruct.
+        TScopedValue<RObject*> PostConstructSite(ActiveConstructionSite, Instance);
+        Instance->PostConstruct();
+    }
 
     return Instance;
 }

@@ -15,7 +15,7 @@ class Engine_API WComponent : public WObject
 public:
     WObject* GetOwner() const { return GetTypedOuter<WObject>(); }
 
-    // Invoked by NewObject once the most-derived component is fully constructed.
+    // Invoked by the object registry after the most-derived component is fully constructed.
     void PostConstruct() override;
     void RefreshRegistration();
     RWorld* GetRegisteredWorld() const { return RegisteredWorld; }
