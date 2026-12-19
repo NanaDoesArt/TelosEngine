@@ -74,15 +74,25 @@ private:
 
     IRHIDevice* Device = nullptr;
     FRenderTargetResource* Target = nullptr;
+    struct FFrameResources
+    {
+        TUniquePtr<IRHICommandAllocator> Allocator;
+        TUniquePtr<IRHICommandList> CommandList;
+        TUniquePtr<IRHIFence> Fence;
+        TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+        TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+        uint64_t FenceValue = 0;
+    };
+
+    static constexpr uint32_t FrameResourceCount = 3;
     IRHICommandQueue* Queue = nullptr;
-    TUniquePtr<IRHICommandAllocator> Allocator;
-    TUniquePtr<IRHICommandList> CommandList;
-    TUniquePtr<IRHIFence> Fence;
-    TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+    TArray<FFrameResources> FrameResources;
+    uint32_t NextFrameIndex = 0;
+    uint32_t ActiveFrameIndex = 0;
+    bool bHasActiveFrame = false;
     IRHITextureView* AcquiredColorImage = nullptr;
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
     IRHIGraphicsPipeline* CurrentPipeline = nullptr;
-    TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     FShaderProgram* CurrentProgram = nullptr;
     FVertexBuffer* CurrentVertexBuffer = nullptr;
     FRHIPipelineState PipelineState;
