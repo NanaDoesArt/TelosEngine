@@ -8,18 +8,21 @@ second object model.
 - `RObject` supplies runtime identity, construction, Outer ownership, reflection
   class identity and object-graph serialization.
 - `RAsset` is the common abstract base for persistent, addressable content. It
-  lives in the `RObject` module and carries the virtual asset path.
+  lives in the `Asset` module and carries the virtual asset path.
 - `RPackage` is the object-hierarchy root for a mounted content namespace.
   Content package roots are created and destroyed independently of module package
   roots, so content ownership does not imply code-module ownership.
 - `FAssetRegistry` indexes asset paths, reflected class paths and package
   membership from asset file headers. It does not construct objects; it scans
-  package files when mounted and can be refreshed after external changes.
+  package files when mounted and can be refreshed after external changes. A scan
+fails rather than silently publishing a partial index when a directory cannot be read.
 - `FAssetManager` owns package mounts, synchronous asset creation, saving,
   loading, loaded-object lookup and unload policy.
 
-The Asset module depends on RObject and Serialization. RObject does not depend on
-the Asset module. Config is not involved in asset construction or loading.
+The Asset module depends on RObject and Serialization. It owns the asset domain,
+including asset identity, package persistence, discovery, references and lifetime
+policy. RObject remains a generic object runtime and does not depend on Asset.
+Config is not involved in asset construction or loading.
 
 ## Identity
 
