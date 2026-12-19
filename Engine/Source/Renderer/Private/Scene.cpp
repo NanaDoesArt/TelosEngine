@@ -55,6 +55,13 @@ bool FScene::RemovePrimitive(uint64_t PrimitiveId)
     return false;
 }
 
+const FScenePrimitive* FScene::GetPrimitiveAt(uint32_t Index) const
+{
+    return Index < static_cast<uint32_t>(Primitives.Num())
+        ? &Primitives[static_cast<int32_t>(Index)]
+        : nullptr;
+}
+
 void FScene::GatherVisiblePrimitives(
     uint32_t ViewMask,
     TArray<const FScenePrimitive*>& OutPrimitives) const

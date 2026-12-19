@@ -97,6 +97,7 @@ public:
     FScenePrimitive* FindPrimitive(uint64_t PrimitiveId);
     const FScenePrimitive* FindPrimitive(uint64_t PrimitiveId) const;
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
+    const FScenePrimitive* GetPrimitiveAt(uint32_t Index) const;
     uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
 
 private:
