@@ -1,6 +1,8 @@
 #include "Misc/FileSystem.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -152,6 +154,54 @@ bool FFileSystem::GetCanonicalPath(const FString& Path, FString& OutCanonicalPat
     return true;
 }
 
+bool FFileSystem::ValidatePathWithinDirectory(
+    const FString& RootDirectory,
+    const FString& Path,
+    FString* OutError)
+{
+    if (!IsValidPath(RootDirectory, OutError) || !IsValidPath(Path, OutError))
+        return false;
+
+    std::error_code Error;
+    const std::filesystem::path Root =
+        std::filesystem::weakly_canonical(std::filesystem::path(RootDirectory.CStr()), Error);
+    if (Error)
+        return SetFileSystemError(OutError, "Could not normalize the allowed directory.");
+
+    const std::filesystem::path Candidate =
+        std::filesystem::absolute(std::filesystem::path(Path.CStr()), Error).lexically_normal();
+    if (Error)
+        return SetFileSystemError(OutError, "Could not normalize the requested path.");
+
+    const std::filesystem::path Relative = Candidate.lexically_relative(Root);
+    const std::string RelativeText = Relative.generic_string();
+    if (Relative.empty() || Relative.is_absolute() || RelativeText == ".." ||
+        RelativeText.starts_with("../"))
+        return SetFileSystemError(OutError, "The requested path is outside the allowed directory.");
+
+    std::filesystem::path Current = Root;
+    for (const auto& Component : Relative)
+    {
+        if (Component == "." || Component.empty())
+            continue;
+        if (Component == "..")
+            return SetFileSystemError(OutError, "The requested path escapes the allowed directory.");
+
+        Current /= Component;
+        const std::filesystem::file_status Status = std::filesystem::symlink_status(Current, Error);
+        if (Error == std::errc::no_such_file_or_directory)
+        {
+            Error.clear();
+            continue;
+        }
+        if (Error)
+            return SetFileSystemError(OutError, "Could not inspect a path component.");
+        if (std::filesystem::is_symlink(Status))
+            return SetFileSystemError(OutError, "Symbolic links are not allowed in mounted content paths.");
+    }
+    return true;
+}
+
 bool FFileSystem::ReadFile(
     const FString& Path, TArray<uint8_t>& OutBytes, uint64_t MaximumBytes, FString* OutError)
 {
@@ -177,17 +227,48 @@ bool FFileSystem::WriteFileAtomically(
 {
     if (!IsValidPath(Path, OutError))
         return false;
-    const FString Parent = FString(std::filesystem::path(Path.CStr()).parent_path().string().c_str());
-    if (!Parent.IsEmpty() && !CreateDirectoryTree(Parent, OutError))
+
+    const std::filesystem::path Destination(Path.CStr());
+    std::filesystem::path Parent = Destination.parent_path();
+    if (Parent.empty())
+        Parent = std::filesystem::current_path();
+    if (!CreateDirectoryTree(FString(Parent.string().c_str()), OutError))
         return false;
 
-    std::filesystem::path Destination(Path.CStr());
-    std::filesystem::path Temporary = Destination;
-    Temporary += ".tmp";
+    // A freshly-created sibling directory gives each writer an exclusive
+    // temporary namespace. Unlike a fixed ".tmp" file, concurrent writers
+    // cannot truncate or publish one another's temporary data.
+    static std::atomic<uint64_t> TemporaryCounter{0};
+    const uint64_t TimeValue = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::path TemporaryDirectory;
+    bool bCreatedTemporaryDirectory = false;
+    for (uint32_t Attempt = 0; Attempt < 64; ++Attempt)
     {
-        std::ofstream Output(Temporary, std::ios::binary | std::ios::trunc);
+        const uint64_t Counter = TemporaryCounter.fetch_add(1, std::memory_order_relaxed);
+        TemporaryDirectory = Parent /
+            (Destination.filename().string() + ".tmp-" +
+             std::to_string(TimeValue) + "-" + std::to_string(Counter));
+        std::error_code CreateError;
+        bCreatedTemporaryDirectory = std::filesystem::create_directory(
+            TemporaryDirectory, CreateError);
+        if (bCreatedTemporaryDirectory)
+            break;
+        if (CreateError)
+            return SetFileSystemError(OutError, "Could not create a unique temporary directory.");
+    }
+    if (!bCreatedTemporaryDirectory)
+        return SetFileSystemError(OutError, "Could not reserve a unique temporary file location.");
+
+    const std::filesystem::path TemporaryFile = TemporaryDirectory / Destination.filename();
+    {
+        std::ofstream Output(TemporaryFile, std::ios::binary | std::ios::trunc);
         if (!Output)
+        {
+            std::error_code CleanupError;
+            std::filesystem::remove_all(TemporaryDirectory, CleanupError);
             return SetFileSystemError(OutError, "Could not open the temporary file for writing.");
+        }
         if (Bytes.Num() > 0)
             Output.write(reinterpret_cast<const char*>(Bytes.GetData()),
                 static_cast<std::streamsize>(Bytes.Num()));
@@ -196,29 +277,32 @@ bool FFileSystem::WriteFileAtomically(
         {
             Output.close();
             std::error_code CleanupError;
-            std::filesystem::remove(Temporary, CleanupError);
+            std::filesystem::remove_all(TemporaryDirectory, CleanupError);
             return SetFileSystemError(OutError, "Failed while writing the temporary file.");
         }
     }
 
 #if defined(_WIN32)
-    if (!MoveFileExW(Temporary.c_str(), Destination.c_str(),
+    if (!MoveFileExW(TemporaryFile.c_str(), Destination.c_str(),
         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     {
         std::error_code CleanupError;
-        std::filesystem::remove(Temporary, CleanupError);
+        std::filesystem::remove_all(TemporaryDirectory, CleanupError);
         return SetFileSystemError(OutError, "Could not atomically publish the file.");
     }
 #else
     std::error_code Error;
-    std::filesystem::rename(Temporary, Destination, Error);
+    std::filesystem::rename(TemporaryFile, Destination, Error);
     if (Error)
     {
         std::error_code CleanupError;
-        std::filesystem::remove(Temporary, CleanupError);
+        std::filesystem::remove_all(TemporaryDirectory, CleanupError);
         return SetFileSystemError(OutError, "Could not atomically publish the file.");
     }
 #endif
+
+    std::error_code CleanupError;
+    std::filesystem::remove_all(TemporaryDirectory, CleanupError);
     return true;
 }
 
