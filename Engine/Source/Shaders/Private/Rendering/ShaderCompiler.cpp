@@ -785,7 +785,6 @@ bool FShaderCompiler::CompileToTarget(
     }
 
     FFileSystem::RemoveFile(OutputPath);
-    const FString ReflectionPath(OutputPath.CStr() + OutputPath.Len());
     const FString ReflectionFilePath = FString(std::string(OutputPath.CStr(), OutputPath.Len()) + ".reflection.json");
     FFileSystem::RemoveFile(ReflectionFilePath);
     const FString CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
@@ -851,8 +850,8 @@ bool FShaderCompiler::CompileToTarget(
         || !FFileSystem::GetFileSize(OutputPath, OutputSize) || OutputSize == 0)
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no target output.");
-        fs::remove(OutputPath, Error);
-        fs::remove(ReflectionPath, Error);
+        FFileSystem::RemoveFile(OutputPath);
+        FFileSystem::RemoveFile(ReflectionFilePath);
         return false;
     }
     if (OutInterface || OutReflection)
@@ -860,8 +859,8 @@ bool FShaderCompiler::CompileToTarget(
         FShaderStageReflection Reflection;
         if (!ReadShaderReflection(ReflectionFilePath, Desc.Stage, Desc.EntryPoint, Reflection))
         {
-            fs::remove(OutputPath, Error);
-            fs::remove(ReflectionPath, Error);
+            FFileSystem::RemoveFile(OutputPath);
+            FFileSystem::RemoveFile(ReflectionFilePath);
             TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang shader reflection.");
             return false;
         }
@@ -869,7 +868,7 @@ bool FShaderCompiler::CompileToTarget(
             *OutInterface = Reflection.Interface;
         if (OutReflection)
             *OutReflection = Reflection;
-        fs::remove(ReflectionPath, Error);
+        FFileSystem::RemoveFile(ReflectionFilePath);
     }
     return true;
 }
