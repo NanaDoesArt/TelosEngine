@@ -634,7 +634,7 @@ RAsset* FAssetManager::LoadAsset(
         return nullptr;
     }
 
-    IndexLoadedAssetsInPackage(Package);
+    IndexLoadedAssetsInMountedPackages();
     TELOS_LOG(LogCore, Verbose, "[Asset] Loaded '{}' from '{}'.",
         AssetPath.CStr(), FilePath.string().c_str());
     return Asset;
@@ -889,13 +889,9 @@ void FAssetManager::UnloadAll()
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::UnloadAll");
 
-    TArray<FString> AssetPaths;
-    for (const auto& Entry : LoadedAssets)
-        AssetPaths.Add(Entry.first);
-
-    for (const FString& AssetPath : AssetPaths)
-        UnloadAsset(AssetPath);
-
+    // Unload at package granularity. Assets in one package can reference one
+    // another, so destroying them one at a time would reject valid package-wide
+    // teardown when the graph contains cycles.
     TArray<FString> PackagePaths;
     for (const auto& Entry : MountedPackages)
         PackagePaths.Add(Entry.first);
@@ -911,7 +907,12 @@ void FAssetManager::UnloadAll()
         }
     }
 
-    LoadedAssets.Empty();
+    TArray<FString> StaleAssets;
+    for (const auto& Entry : LoadedAssets)
+        if (!Entry.second.Get())
+            StaleAssets.Add(Entry.first);
+    for (const FString& AssetPath : StaleAssets)
+        LoadedAssets.Remove(AssetPath);
 }
 
 const FAssetManager::FMountedPackage* FAssetManager::FindMountForAssetPath(
