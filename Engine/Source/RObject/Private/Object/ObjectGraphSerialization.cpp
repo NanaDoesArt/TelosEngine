@@ -79,6 +79,12 @@ namespace
         return true;
     }
 
+    struct FGraphReferenceContext
+    {
+        const std::unordered_map<std::string, RObject*>* ObjectsByPersistentID = nullptr;
+        bool bRequireGraphReferences = false;
+    };
+
     bool SerializeGraphReference(FArchive& Ar, void*& Reference, void* Context)
     {
         FString PersistentID;
@@ -101,14 +107,22 @@ namespace
         if (Ar.IsLoading() && !PersistentID.IsEmpty())
         {
             RObject* Resolved = nullptr;
-            const auto* Objects = static_cast<const std::unordered_map<std::string, RObject*>*>(Context);
+            const auto* ReferenceContext =
+                static_cast<const FGraphReferenceContext*>(Context);
+            const auto* Objects = ReferenceContext
+                ? ReferenceContext->ObjectsByPersistentID
+                : nullptr;
             if (Objects)
             {
                 const auto Found = Objects->find(PersistentID.CStr());
                 if (Found != Objects->end())
                     Resolved = Found->second;
             }
-            if (!Resolved)
+            // Version-two graphs are self-contained. Falling back to the live
+            // registry would make a corrupt/incomplete graph bind to unrelated
+            // process state and would bypass the graph's ownership boundary.
+            if (!Resolved &&
+                !(ReferenceContext && ReferenceContext->bRequireGraphReferences))
                 Resolved = FObjectRegistry::Get().FindObjectByPersistentID(PersistentID);
             if (!Resolved)
             {
@@ -453,7 +467,10 @@ bool LoadObjectGraph(
     }
 
     {
-        FScopedGraphReferenceSerializer ReferenceSerializer(Ar, &ObjectsByPersistentID);
+        FGraphReferenceContext ReferenceContext;
+        ReferenceContext.ObjectsByPersistentID = &ObjectsByPersistentID;
+        ReferenceContext.bRequireGraphReferences = Version >= 2;
+        FScopedGraphReferenceSerializer ReferenceSerializer(Ar, &ReferenceContext);
         for (FGraphRecord& Record : Records)
             if (!SerializeGraphPayload(Ar, Record))
                 break;
