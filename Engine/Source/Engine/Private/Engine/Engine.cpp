@@ -50,6 +50,8 @@ REngine::REngine()
 {
 }
 
+REngine::~REngine() = default;
+
 RWorld* REngine::GetWorld() const
 {
     return ActiveWorldContextIndex >= 0 &&

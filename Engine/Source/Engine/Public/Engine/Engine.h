@@ -6,7 +6,6 @@
 #include "Engine/FrameTime.h"
 #include "Engine/RenderThread.h"
 #include "RenderCore/RenderDevice.h"
-#include "Renderer/RendererSceneManager.h"
 #include "Subsystems/Subsystem.h"
 #include "Containers/Array.h"
 #include "Engine.generated.h"
@@ -15,6 +14,7 @@
 struct FApplicationEvent;
 class RWorld;
 class IShaderProgramFactory;
+class FRendererSceneManager;
 struct FPrimitiveComponentRenderData;
 
 enum class EWorldContextType : uint8_t
@@ -38,6 +38,7 @@ class REngine: public RObject
     GENERATED()
 public:
     Engine_API REngine();
+    Engine_API virtual ~REngine();
     //RObject Interface begin.
     Engine_API virtual void Serialize(FArchive& Ar) override;
     //RObject Interface end.
