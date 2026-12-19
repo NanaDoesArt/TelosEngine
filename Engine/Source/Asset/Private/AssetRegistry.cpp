@@ -3,6 +3,7 @@
 #include "AssetFileFormat.h"
 #include "Archive.h"
 #include "Logging/Log.h"
+#include "Object/ObjectRegistry.h"
 #include "Serialization.h"
 
 #include <filesystem>
@@ -117,12 +118,13 @@ namespace
 
 const FAssetData* FAssetRegistry::FindAssetData(const FString& AssetPath) const
 {
-    const FAssetData* Found = AssetsByPath.Find(AssetPath);
-    return Found;
+    FObjectRegistry::Get().CheckGameThread("FAssetRegistry::FindAssetData");
+    return AssetsByPath.Find(AssetPath);
 }
 
 TArray<FAssetData> FAssetRegistry::GetAssetsInPackage(const FString& PackagePath) const
 {
+    FObjectRegistry::Get().CheckGameThread("FAssetRegistry::GetAssetsInPackage");
     TArray<FAssetData> Result;
     for (const auto& Entry : AssetsByPath)
     {
@@ -130,6 +132,12 @@ TArray<FAssetData> FAssetRegistry::GetAssetsInPackage(const FString& PackagePath
             Result.Add(Entry.second);
     }
     return Result;
+}
+
+int32_t FAssetRegistry::GetAssetCount() const
+{
+    FObjectRegistry::Get().CheckGameThread("FAssetRegistry::GetAssetCount");
+    return AssetsByPath.Num();
 }
 
 bool FAssetRegistry::RegisterAssetData(
