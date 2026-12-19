@@ -2,6 +2,7 @@
 
 #include "Logging/Log.h"
 #include "Object/ObjectSerialization.h"
+#include "Object/ObjectVisitation.h"
 #include "Serialization.h"
 
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _WIN32
@@ -309,20 +311,18 @@ bool FAssetManager::UnmountPackage(
         Registry.FindPackageByPath(PackagePath) != Package)
         return SetError(OutError, "The mounted content package is no longer registered.");
 
+    if (HasAssetsInPackage(Package) && !bUnloadAssets)
+        return SetError(OutError, "The package still contains assets. Unload them before unmounting.");
+
+    // Unmounting with bUnloadAssets tears down the package hierarchy as one
+    // operation. Do not unload assets one at a time here: they may reference one
+    // another, and package destruction is the correct boundary for this graph.
     TArray<FString> PackageAssets;
     for (const auto& Entry : LoadedAssets)
-    {
-        if (!IsPathWithinPackage(Entry.first, PackagePath))
-            continue;
-
-        if (Entry.second.Get() && !bUnloadAssets)
-            return SetError(OutError, "The package still has loaded assets. Unload them before unmounting.");
-
-        PackageAssets.Add(Entry.first);
-    }
-
+        if (IsPathWithinPackage(Entry.first, PackagePath))
+            PackageAssets.Add(Entry.first);
     for (const FString& AssetPath : PackageAssets)
-        UnloadAsset(AssetPath);
+        LoadedAssets.Remove(AssetPath);
 
     if (!Registry.DestroyContentPackage(Package))
         return SetError(OutError, "The object runtime refused to destroy the content package.");
@@ -418,7 +418,7 @@ bool FAssetManager::SaveAsset(
         return false;
     }
 
-    LoadedAssets.Add(AssetPath, TWeakObjectPtr<RAsset>(Asset));
+    IndexLoadedAssetsInPackage(Package);
     TELOS_LOG(LogCore, Verbose, "[Asset] Saved '{}' to '{}'.",
         AssetPath.CStr(), FilePath.string().c_str());
     return true;
@@ -543,7 +543,7 @@ RAsset* FAssetManager::LoadAsset(
         return nullptr;
     }
 
-    LoadedAssets.Add(AssetPath, TWeakObjectPtr<RAsset>(Asset));
+    IndexLoadedAssetsInPackage(Package);
     TELOS_LOG(LogCore, Verbose, "[Asset] Loaded '{}' from '{}'.",
         AssetPath.CStr(), FilePath.string().c_str());
     return Asset;
@@ -556,6 +556,60 @@ RAsset* FAssetManager::FindLoadedAsset(const FString& AssetPath) const
     return Found ? Found->Get() : nullptr;
 }
 
+bool FAssetManager::HasAssetsInPackage(const RPackage* Package) const
+{
+    if (!Package)
+        return false;
+
+    TArray<RObject*> Pending;
+    for (RObject* Child : Package->GetChildren())
+        Pending.Add(Child);
+
+    for (int32_t Index = 0; Index < Pending.Num(); ++Index)
+    {
+        RObject* Object = Pending[Index];
+        if (!Object)
+            continue;
+
+        if (Cast<RAsset>(Object))
+            return true;
+
+        for (RObject* Child : Object->GetChildren())
+            Pending.Add(Child);
+    }
+    return false;
+}
+
+void FAssetManager::IndexLoadedAssetsInPackage(RPackage* Package)
+{
+    if (!Package)
+        return;
+
+    // Asset object graphs can contain references to other assets in the same
+    // package. The graph serializer restores all of them together, so index
+    // every restored asset rather than only the graph root. This prevents a
+    // second load from reconstructing an already-live dependency.
+    TArray<RObject*> Pending;
+    for (RObject* Child : Package->GetChildren())
+        Pending.Add(Child);
+
+    for (int32_t Index = 0; Index < Pending.Num(); ++Index)
+    {
+        RObject* Object = Pending[Index];
+        if (!Object)
+            continue;
+
+        if (RAsset* Asset = Cast<RAsset>(Object))
+        {
+            if (Asset->HasAssetPath())
+                LoadedAssets.Add(Asset->GetAssetPath(), TWeakObjectPtr<RAsset>(Asset));
+        }
+
+        for (RObject* Child : Object->GetChildren())
+            Pending.Add(Child);
+    }
+}
+
 bool FAssetManager::UnloadAsset(const FString& AssetPath)
 {
     FObjectRegistry::Get().CheckGameThread("FAssetManager::UnloadAsset");
@@ -564,10 +618,59 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         return false;
 
     RAsset* Asset = Found->Get();
+    if (!Asset)
+    {
+        LoadedAssets.Remove(AssetPath);
+        return false;
+    }
+
+    // A live asset must not be destroyed while another loaded asset has a
+    // reflected object reference to it. Path-backed FAssetReference values do
+    // not count here: they deliberately remain resolvable after unload.
+    struct FReferenceCheck
+    {
+        RAsset* Target = nullptr;
+        bool bReferenced = false;
+    } Check{ Asset, false };
+
+    const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
+    {
+        auto* State = static_cast<FReferenceCheck*>(Context);
+        if (Referenced == State->Target)
+            State->bReferenced = true;
+    };
+
+    for (const auto& Entry : LoadedAssets)
+    {
+        if (Entry.first == AssetPath)
+            continue;
+
+        RAsset* Owner = Entry.second.Get();
+        if (!Owner)
+            continue;
+
+        const FClassInfo* Class = Owner->GetClass();
+        if (Class && Class->GetTypeInfo())
+        {
+            ObjectVisitation::VisitEngineReferencesWithContext(
+                *Class->GetTypeInfo(),
+                Owner->GetReflectionAddress(),
+                VisitReference,
+                &Check);
+        }
+
+        if (Check.bReferenced)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Asset] Refusing to unload '{}': loaded asset '{}' still references it.",
+                AssetPath.CStr(), Entry.first.CStr());
+            return false;
+        }
+    }
+
     LoadedAssets.Remove(AssetPath);
-    if (Asset)
-        Destroy(Asset);
-    return Asset != nullptr;
+    Destroy(Asset);
+    return true;
 }
 
 void FAssetManager::UnloadAll()
