@@ -108,8 +108,22 @@ bool FRenderThread::ExecuteSync(FCommand Command)
         return false;
     }
 
-    Result.get();
-    return true;
+    try
+    {
+        Result.get();
+        return true;
+    }
+    catch (const std::exception& Error)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderThread] Synchronous command failed: {}.", Error.what());
+    }
+    catch (...)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderThread] Synchronous command failed with an unknown exception.");
+    }
+    return false;
 }
 
 bool FRenderThread::Flush()

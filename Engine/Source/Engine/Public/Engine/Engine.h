@@ -47,8 +47,8 @@ public:
 
     // Game-Thread stage: capture immutable frame data from Worlds and components.
     Engine_API virtual void PrepareRender(float DeltaSeconds);
-    // Render-Thread stage: consume prepared data and record/submit rendering work.
-    Engine_API virtual void Render(float DeltaSeconds);
+    // Called on the Game Thread to create an immutable command for the Render Thread.
+    Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
 
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }

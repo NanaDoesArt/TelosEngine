@@ -246,9 +246,11 @@ void REngine::Tick(const FFrameTime& FrameTime)
         // state. The Render Thread only consumes the resulting view snapshots.
         PrepareRender(DeltaSeconds);
 
-        if (!RenderThread->ExecuteSync([this, &Application, DeltaSeconds]()
+        FRenderThread::FCommand RenderCommand = CreateRenderCommand(DeltaSeconds);
+        if (!RenderThread->ExecuteSync([RenderCommand = std::move(RenderCommand), &Application, DeltaSeconds]() mutable
         {
-            Render(DeltaSeconds);
+            if (RenderCommand)
+                RenderCommand();
             Application.Render(DeltaSeconds);
         }))
         {
@@ -271,6 +273,7 @@ void REngine::PrepareRender(float)
 {
 }
 
-void REngine::Render(float)
+FRenderThread::FCommand REngine::CreateRenderCommand(float)
 {
+    return FRenderThread::FCommand();
 }
