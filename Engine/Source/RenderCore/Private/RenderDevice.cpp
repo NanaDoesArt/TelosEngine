@@ -1,6 +1,164 @@
 #include "RenderCore/RenderDevice.h"
 
+#include "Async/ThreadContext.h"
+#include "Logging/Log.h"
 #include "RHI/RHIDevice.h"
+
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <future>
+#include <mutex>
+#include <thread>
+#include <utility>
+
+class FRHISubmissionThread
+{
+public:
+    using FCommand = std::function<bool()>;
+
+    ~FRHISubmissionThread()
+    {
+        Stop();
+    }
+
+    bool Start()
+    {
+        {
+            std::lock_guard<std::mutex> Lock(Mutex);
+            if (bRunning)
+                return true;
+            if (Thread.joinable())
+                return false;
+            bStopRequested = false;
+            bStartupComplete = false;
+            Thread = std::thread(&FRHISubmissionThread::Run, this);
+        }
+
+        std::unique_lock<std::mutex> Lock(Mutex);
+        StartupCondition.wait(Lock, [this]() { return bStartupComplete; });
+        return bRunning;
+    }
+
+    void Stop()
+    {
+        {
+            std::lock_guard<std::mutex> Lock(Mutex);
+            if (!Thread.joinable())
+                return;
+            if (FThreadContext::IsRHIThread())
+            {
+                TELOS_LOG(LogCore, Fatal, "[RHIThread] Stop() cannot join the RHI Thread from itself.");
+                return;
+            }
+            bStopRequested = true;
+        }
+
+        WakeCondition.notify_all();
+        Thread.join();
+
+        std::lock_guard<std::mutex> Lock(Mutex);
+        PendingCommands.clear();
+        bRunning = false;
+        bStartupComplete = false;
+        bStopRequested = false;
+    }
+
+    bool ExecuteSync(FCommand Command)
+    {
+        if (!Command)
+            return false;
+        if (FThreadContext::IsRHIThread())
+            return Command();
+
+        const auto Completion = std::make_shared<std::promise<bool>>();
+        std::future<bool> Result = Completion->get_future();
+        {
+            std::lock_guard<std::mutex> Lock(Mutex);
+            if (!bRunning || bStopRequested)
+                return false;
+
+            PendingCommands.emplace_back(
+                [Command = std::move(Command), Completion]() mutable
+                {
+                    try
+                    {
+                        Completion->set_value(Command());
+                    }
+                    catch (...)
+                    {
+                        Completion->set_exception(std::current_exception());
+                    }
+                });
+        }
+        WakeCondition.notify_one();
+
+        try
+        {
+            return Result.get();
+        }
+        catch (const std::exception& Error)
+        {
+            TELOS_LOG(LogCore, Error, "[RHIThread] Synchronous submission failed: {}.", Error.what());
+        }
+        catch (...)
+        {
+            TELOS_LOG(LogCore, Error, "[RHIThread] Synchronous submission failed with an unknown exception.");
+        }
+        return false;
+    }
+
+private:
+    void Run()
+    {
+        FThreadContext::BindCurrentThread(EThreadRole::RHI);
+        {
+            std::lock_guard<std::mutex> Lock(Mutex);
+            bRunning = true;
+            bStartupComplete = true;
+        }
+        StartupCondition.notify_one();
+
+        for (;;)
+        {
+            FCommand Command;
+            {
+                std::unique_lock<std::mutex> Lock(Mutex);
+                WakeCondition.wait(Lock, [this]()
+                {
+                    return bStopRequested || !PendingCommands.empty();
+                });
+                if (PendingCommands.empty() && bStopRequested)
+                    break;
+                Command = std::move(PendingCommands.front());
+                PendingCommands.pop_front();
+            }
+
+            try
+            {
+                (void)Command();
+            }
+            catch (const std::exception& Error)
+            {
+                TELOS_LOG(LogCore, Error, "[RHIThread] Submission command raised an exception: {}.", Error.what());
+            }
+            catch (...)
+            {
+                TELOS_LOG(LogCore, Error, "[RHIThread] Submission command raised an unknown exception.");
+            }
+        }
+        FThreadContext::BindCurrentThread(EThreadRole::Unknown);
+    }
+
+    std::mutex Mutex;
+    std::condition_variable WakeCondition;
+    std::condition_variable StartupCondition;
+    std::deque<FCommand> PendingCommands;
+    std::thread Thread;
+    bool bRunning = false;
+    bool bStartupComplete = false;
+    bool bStopRequested = false;
+};
 
 namespace
 {
@@ -50,25 +208,84 @@ bool FRenderDevice::Initialize(const FRenderDeviceDesc& Desc)
     RHIDesc.bVSync = Desc.bVSync;
     RHIDesc.bPreferHighPerformance = Desc.bPreferHighPerformance;
     Device = CreateRHIDevice(RHIDesc);
-    return IsInitialized();
+    if (!IsInitialized())
+        return false;
+
+    if (Device->SupportsDedicatedQueueSubmissionThread())
+    {
+        SubmissionThread = MakeUnique<FRHISubmissionThread>();
+        if (!SubmissionThread->Start())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Backend '{}' advertised dedicated queue submission, "
+                "but the RHI Thread could not start. Falling back to Render Thread submission.",
+                Device->GetBackendName());
+            SubmissionThread.Reset();
+        }
+    }
+    return true;
 }
 
 void FRenderDevice::Shutdown()
 {
     if (!Device.IsValid())
-        return;
-    if (Device->IsInitialized())
     {
-        Device->WaitIdle();
-        Device->Shutdown();
+        if (SubmissionThread.IsValid())
+        {
+            SubmissionThread->Stop();
+            SubmissionThread.Reset();
+        }
+        return;
     }
-    Device.Reset();
+
+    auto ShutdownDevice = [this]()
+    {
+        if (Device.IsValid() && Device->IsInitialized())
+        {
+            Device->WaitIdle();
+            Device->Shutdown();
+        }
+        Device.Reset();
+        return true;
+    };
+
+    if (SubmissionThread.IsValid())
+    {
+        if (!SubmissionThread->ExecuteSync(ShutdownDevice))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore] RHI Thread shutdown dispatch failed; falling back to caller-thread shutdown.");
+            ShutdownDevice();
+        }
+        SubmissionThread->Stop();
+        SubmissionThread.Reset();
+    }
+    else
+    {
+        ShutdownDevice();
+    }
 }
 
 void FRenderDevice::WaitIdle()
 {
-    if (Device.IsValid() && Device->IsInitialized())
-        Device->WaitIdle();
+    if (!Device.IsValid() || !Device->IsInitialized())
+        return;
+
+    ExecuteRHICommand([this]()
+    {
+        if (Device.IsValid() && Device->IsInitialized())
+            Device->WaitIdle();
+        return true;
+    });
+}
+
+bool FRenderDevice::ExecuteRHICommand(std::function<bool()> Command)
+{
+    if (!Command)
+        return false;
+    if (SubmissionThread.IsValid())
+        return SubmissionThread->ExecuteSync(std::move(Command));
+    return Command();
 }
 
 bool FRenderDevice::IsInitialized() const
