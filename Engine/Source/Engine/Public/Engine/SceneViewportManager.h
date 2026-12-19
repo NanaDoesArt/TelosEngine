@@ -33,7 +33,8 @@ public:
 
     bool DestroyViewport(FSceneViewport& Viewport);
     void DestroyAllViewports();
-    void Render(float DeltaSeconds, IShaderProgramFactory* ShaderPrograms);
+    void PrepareRender(float DeltaSeconds);
+    void RenderPrepared(IShaderProgramFactory* ShaderPrograms);
 
     bool OnSurfaceInput(const FApplicationEvent& Event, SurfaceWindow& Window) override;
     void OnSurfaceResize(SurfaceWindow& Window, uint32_t Width, uint32_t Height) override;

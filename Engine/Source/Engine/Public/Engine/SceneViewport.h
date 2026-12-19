@@ -12,6 +12,7 @@ class FRenderDevice;
 class FRenderPass;
 class FRenderTargetResource;
 class FSceneRenderer;
+struct FSceneViewFamily;
 class IShaderProgramFactory;
 class RWorld;
 struct FApplicationEvent;
@@ -45,7 +46,10 @@ public:
     void SetWorld(RWorld* InWorld) { World = InWorld; }
     RWorld* GetWorld() const { return World; }
 
-    void RenderScene(float DeltaSeconds, IShaderProgramFactory* ShaderPrograms);
+    // Game Thread: read camera/world state and build the immutable view-family snapshot.
+    void PrepareRenderScene(float DeltaSeconds);
+    // Render Thread: consume the prepared snapshot without dereferencing World or gameplay objects.
+    void RenderPreparedScene(IShaderProgramFactory* ShaderPrograms);
     bool ResizeTarget(uint32_t Width, uint32_t Height);
     void OnSurfaceResized(uint32_t Width, uint32_t Height);
 
@@ -69,6 +73,7 @@ private:
     TUniquePtr<FRenderTargetResource> OwnedTarget;
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
+    TUniquePtr<FSceneViewFamily> PreparedViewFamily;
     RWorld* World = nullptr; // Non-owning; Engine owns world lifetime.
     bool bFocused = false;
 };

@@ -1,6 +1,7 @@
 #include "Engine/SceneViewportManager.h"
 
 #include "Core.h"
+#include "Async/ThreadContext.h"
 #include "Engine/SceneViewport.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
@@ -152,11 +153,20 @@ void FSceneViewportManager::DestroyAllViewports()
     Viewports.Empty();
 }
 
-void FSceneViewportManager::Render(float DeltaSeconds, IShaderProgramFactory* ShaderPrograms)
+void FSceneViewportManager::PrepareRender(float DeltaSeconds)
 {
+    FThreadContext::CheckGameThread("FSceneViewportManager::PrepareRender");
     for (FViewportEntry& Entry : Entries)
         if (Entry.Viewport.Get() != nullptr)
-            Entry.Viewport->RenderScene(DeltaSeconds, ShaderPrograms);
+            Entry.Viewport->PrepareRenderScene(DeltaSeconds);
+}
+
+void FSceneViewportManager::RenderPrepared(IShaderProgramFactory* ShaderPrograms)
+{
+    FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
+    for (FViewportEntry& Entry : Entries)
+        if (Entry.Viewport.Get() != nullptr)
+            Entry.Viewport->RenderPreparedScene(ShaderPrograms);
 }
 
 bool FSceneViewportManager::OnSurfaceInput(

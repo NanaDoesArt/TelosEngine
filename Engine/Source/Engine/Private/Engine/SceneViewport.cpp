@@ -1,6 +1,7 @@
 #include "Engine/SceneViewport.h"
 
 #include "Core.h"
+#include "Async/ThreadContext.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/World.h"
 
@@ -98,31 +99,25 @@ void FSceneViewport::ClearSceneTarget()
     Pass->End();
 }
 
-void FSceneViewport::RenderScene(float DeltaSeconds, IShaderProgramFactory* ShaderPrograms)
+void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
 {
+    FThreadContext::CheckGameThread("FSceneViewport::PrepareRenderScene");
+    PreparedViewFamily.Reset();
+
     if (!IsViewportValid() || !World)
-    {
-        ClearSceneTarget();
         return;
-    }
 
     FRenderTargetResource* Resource = OwnedTarget.Get();
     WCamera* Camera = World->GetActiveCamera();
     WCameraComponent* CameraComponent = Camera ? nullptr : World->GetActiveCameraComponent();
     if (!Resource || !Pass.IsValid() || (!Camera && !CameraComponent))
-    {
-        ClearSceneTarget();
         return;
-    }
 
     const FIntRect& Rect = GetRect();
     const float Width = static_cast<float>(Rect.Width());
     const float Height = static_cast<float>(Rect.Height());
     if (Width <= 0.0f || Height <= 0.0f)
-    {
-        ClearSceneTarget();
         return;
-    }
 
     const float FieldOfView = Camera ? Camera->GetFieldOfView() : CameraComponent->GetFieldOfView();
     const float NearClip = Camera ? Camera->GetNearClipPlane() : CameraComponent->GetNearClipPlane();
@@ -130,12 +125,11 @@ void FSceneViewport::RenderScene(float DeltaSeconds, IShaderProgramFactory* Shad
     if (!(FieldOfView > 0.0f && FieldOfView < 180.0f
         && NearClip > 0.0f && FarClip > NearClip))
     {
-        ClearSceneTarget();
         return;
     }
 
-    // Canonical engine coordinates are left-handed: +X forward, +Y right,
-    // +Z up. WCameraComponent rotation uses pitch/yaw/roll in degrees.
+    // Camera and World access stays on the Game Thread. Only the completed view
+    // matrices and renderer-owned scene reference cross to the Render Thread.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
     const FVector3f Euler = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
     const FVector3f Forward = FVector3f::RotateVector(
@@ -174,19 +168,50 @@ void FSceneViewport::RenderScene(float DeltaSeconds, IShaderProgramFactory* Shad
     }};
     View.ViewProjectionMatrix = View.ViewMatrix * View.ProjectionMatrix;
 
-    FSceneViewFamily ViewFamily(World->GetScene(), *Resource, DeltaSeconds);
-    ViewFamily.AddView(View);
+    PreparedViewFamily = MakeUnique<FSceneViewFamily>(World->GetScene(), *Resource, DeltaSeconds);
+    PreparedViewFamily->AddView(View);
+    if (!PreparedViewFamily->IsValid())
+        PreparedViewFamily.Reset();
+}
 
+void FSceneViewport::RenderPreparedScene(IShaderProgramFactory* ShaderPrograms)
+{
+    FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
+
+    if (!IsViewportValid())
+    {
+        PreparedViewFamily.Reset();
+        return;
+    }
+
+    // A missing camera or invalid projection produces an intentionally cleared
+    // scene target. No World or camera pointer is read on this thread.
+    if (!PreparedViewFamily)
+    {
+        ClearSceneTarget();
+        return;
+    }
+
+    FRenderTargetResource* Resource = OwnedTarget.Get();
+    if (!Resource || !Pass.IsValid())
+    {
+        PreparedViewFamily.Reset();
+        return;
+    }
+
+    const FIntRect Rect = PreparedViewFamily->Views[0].ViewRect;
     FSceneRenderContext Context{
         *Resource,
         Rect,
         *Pass.Get(),
-        DeltaSeconds,
+        PreparedViewFamily->DeltaSeconds,
         ShaderPrograms
     };
 
     if (SceneRenderer)
-        SceneRenderer->RenderViewFamily(Context, ViewFamily);
+        SceneRenderer->RenderViewFamily(Context, *PreparedViewFamily);
+
+    PreparedViewFamily.Reset();
 }
 
 bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
