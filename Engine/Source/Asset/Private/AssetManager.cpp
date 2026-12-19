@@ -24,6 +24,8 @@ namespace
 {
     constexpr uint32_t AssetFileTag = 0x54535341u; // "ASST" in little-endian byte order.
     constexpr uint32_t AssetFileVersion = 1u;
+    constexpr uint32_t PackageFileTag = 0x4B505454u; // "TTPK" in little-endian byte order.
+    constexpr uint32_t PackageFileVersion = 1u;
     constexpr uint64_t MaximumAssetFileBytes = 1ull * 1024ull * 1024ull * 1024ull;
 
     bool SetError(FString* OutError, const char* Message)
@@ -52,7 +54,8 @@ namespace
             const char Character = Index < Length ? Text[Index] : '/';
             if (Character == '\\' || Character == ':' || Character == '?' ||
                 Character == '*' || Character == '"' || Character == '<' ||
-                Character == '>' || Character == '|')
+                Character == '>' || Character == '|' || Character == '\0' ||
+                static_cast<unsigned char>(Character) < 0x20u)
                 return false;
 
             if (Character != '/')
@@ -202,6 +205,80 @@ bool FAssetManager::MountPackage(
     RPackage* Package = Registry.CreateContentPackage(PackagePath);
     if (!Package)
         return SetError(OutError, "The object runtime could not create the content package.");
+
+    // Object graph records preserve the Outer identity of referenced subobjects.
+    // Give the content package a stable identity across process restarts so those
+    // records can restore their Outer relationship to this newly-created root.
+    const std::filesystem::path PackageFile = CanonicalDirectory / ".tpackage";
+    if (std::filesystem::exists(PackageFile, Error) && !Error)
+    {
+        const uint64_t FileSize = std::filesystem::file_size(PackageFile, Error);
+        if (Error || FileSize == 0 || FileSize > 64ull * 1024ull)
+        {
+            Registry.DestroyContentPackage(Package);
+            return SetError(OutError, "The package descriptor is missing, empty, or too large.");
+        }
+
+        TArray<uint8_t> Bytes;
+        Bytes.SetNum(static_cast<int32_t>(FileSize));
+        std::ifstream Input(PackageFile, std::ios::binary);
+        if (!Input)
+        {
+            Registry.DestroyContentPackage(Package);
+            return SetError(OutError, "Could not open the package descriptor.");
+        }
+        Input.read(reinterpret_cast<char*>(Bytes.GetData()),
+            static_cast<std::streamsize>(FileSize));
+        if (!Input)
+        {
+            Registry.DestroyContentPackage(Package);
+            return SetError(OutError, "Could not read the complete package descriptor.");
+        }
+
+        FMemoryReader Archive(Bytes);
+        uint32_t Tag = 0;
+        uint32_t Version = 0;
+        FString StoredPackagePath;
+        FString PersistentID;
+        Archive << Tag;
+        Archive << Version;
+        Archive << StoredPackagePath;
+        Archive << PersistentID;
+
+        if (Archive.IsError() || !Archive.IsAtEnd() ||
+            Tag != PackageFileTag || Version != PackageFileVersion ||
+            StoredPackagePath != PackagePath || PersistentID.IsEmpty() ||
+            !Registry.RestorePersistentID(Package, PersistentID))
+        {
+            Registry.DestroyContentPackage(Package);
+            return SetError(OutError, "The package descriptor is invalid or its persistent identity is already in use.");
+        }
+    }
+    else if (Error)
+    {
+        Registry.DestroyContentPackage(Package);
+        return SetError(OutError, "Could not inspect the package descriptor.");
+    }
+    else
+    {
+        TArray<uint8_t> Bytes;
+        FMemoryWriter Archive(Bytes);
+        uint32_t Tag = PackageFileTag;
+        uint32_t Version = PackageFileVersion;
+        FString StoredPackagePath = PackagePath;
+        FString PersistentID = Package->GetPersistentID();
+        Archive << Tag;
+        Archive << Version;
+        Archive << StoredPackagePath;
+        Archive << PersistentID;
+        if (Archive.IsError() || !WriteAssetFile(PackageFile, Bytes, OutError))
+        {
+            Registry.DestroyContentPackage(Package);
+            if (OutError && OutError->IsEmpty())
+                *OutError = FString("Could not write the package descriptor.");
+            return false;
+        }
+    }
 
     FMountedPackage Mount;
     Mount.Package = Package;
