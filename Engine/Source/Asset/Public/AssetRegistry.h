@@ -20,7 +20,7 @@ class Asset_API FAssetRegistry final
 public:
     const FAssetData* FindAssetData(const FString& AssetPath) const;
     TArray<FAssetData> GetAssetsInPackage(const FString& PackagePath) const;
-    int32_t GetAssetCount() const { return AssetsByPath.Num(); }
+    int32_t GetAssetCount() const;
 
 private:
     friend class FAssetManager;
