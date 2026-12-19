@@ -13,7 +13,8 @@ second object model.
   Content package roots are created and destroyed independently of module package
   roots, so content ownership does not imply code-module ownership.
 - `FAssetRegistry` indexes asset paths, reflected class paths and package
-  membership from asset file headers. It does not construct objects.
+  membership from asset file headers. It does not construct objects; it scans
+  package files when mounted and can be refreshed after external changes.
 - `FAssetManager` owns package mounts, synchronous asset creation, saving,
   loading, loaded-object lookup and unload policy.
 
@@ -35,8 +36,8 @@ referenced subobjects, so the package root must retain its identity across runs.
 
 ## Package layout
 
-A mounted directory contains one package descriptor and one file per addressable
-asset:
+Mounted virtual package roots must not overlap. A mounted directory contains
+one package descriptor and one file per addressable asset:
 
 ```text
 Content/
@@ -48,10 +49,12 @@ Content/
 ```
 
 The corresponding virtual paths are `/Game/Characters/Hero` and
-`/Game/Materials/HeroMaterial`. The asset file stores a versioned envelope
+`/Game/Materials/HeroMaterial`. The version-2 asset file stores a versioned envelope
 containing its virtual path and reflected class path, followed by the existing
 RObject object-graph record. The registry reads the envelope only; loading then
-uses the object runtime's graph serializer.
+uses the object runtime's graph serializer. Use `RefreshPackage()` after external
+tools add, remove or replace asset files. Refresh currently requires the package's
+asset objects to be unloaded.
 
 Current package and asset envelopes are versioned independently. GPU handles and
 other device-owned resources must not be serialized as asset payload.
@@ -135,11 +138,14 @@ the referring asset's object graph, pin its lifetime or load it implicitly.
 Calling `Material.Load<RMaterialAsset>()` resolves and synchronously loads it.
 This keeps separately addressable assets independently saveable and unloadable.
 
-The first implementation rejects saving an asset whose reflected object-reference
-graph reaches a *different addressable asset*. Use path-backed references for
-cross-asset dependencies. Individual unload also refuses to destroy an asset
-that another loaded asset or one of its owned subobjects still references through
-the object-reference system.
+An asset's serialized object-reference graph must remain within its own
+Outer-owned object tree. Hard references outside that tree are rejected at save
+time; use `FAssetReference` for separately addressable content. Individual
+unload refuses to destroy an asset while another loaded asset or one of its
+owned subobjects references any object in its tree. Unload and unmount also
+refuse while any object in the target tree is pinned by `TSharedObjectPtr`.
+A runtime object that needs to keep an asset alive should hold a shared object
+handle; a raw object pointer does not pin lifetime.
 
 ## Threading and current scope
 
