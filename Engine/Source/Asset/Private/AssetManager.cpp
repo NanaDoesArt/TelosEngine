@@ -169,7 +169,7 @@ FAssetManager& FAssetManager::Get()
 }
 
 bool FAssetManager::MountPackage(
-    RPackage* Package,
+    const FString& PackagePath,
     const FString& Directory,
     FString* OutError)
 {
@@ -177,22 +177,14 @@ bool FAssetManager::MountPackage(
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::MountPackage");
 
-    if (!Package || !Registry.IsRegisteredInstance(Package))
-        return SetError(OutError, "Cannot mount a null or unregistered package.");
-
-    const FString PackagePath = Package->GetPackagePath();
     if (!IsValidVirtualPath(PackagePath))
         return SetError(OutError, "The package has an invalid virtual path.");
 
     if (Directory.IsEmpty())
         return SetError(OutError, "The package mount directory is empty.");
 
-    if (const FMountedPackage* Existing = MountedPackages.Find(PackagePath))
-    {
-        if (Existing->Package.Get() == Package)
-            return SetError(OutError, "The package is already mounted.");
-        MountedPackages.Remove(PackagePath);
-    }
+    if (MountedPackages.Contains(PackagePath))
+        return SetError(OutError, "The package namespace is already mounted.");
 
     std::error_code Error;
     const std::filesystem::path RequestedDirectory(Directory.CStr());
@@ -205,19 +197,25 @@ bool FAssetManager::MountPackage(
     if (Error)
         return SetError(OutError, "The package mount directory could not be normalized.");
 
+    // Content packages are separate RPackage roots. They must not borrow the
+    // module package for the code that happens to implement a given asset type.
+    RPackage* Package = Registry.CreateContentPackage(PackagePath);
+    if (!Package)
+        return SetError(OutError, "The object runtime could not create the content package.");
+
     FMountedPackage Mount;
     Mount.Package = Package;
     Mount.Directory = FString(CanonicalDirectory.string().c_str());
     MountedPackages.Add(PackagePath, std::move(Mount));
 
     TELOS_LOG(LogCore, Info,
-        "[Asset] Mounted package '{}' at '{}'.",
+        "[Asset] Mounted content package '{}' at '{}'.",
         PackagePath.CStr(), CanonicalDirectory.string().c_str());
     return true;
 }
 
 bool FAssetManager::UnmountPackage(
-    RPackage* Package,
+    const FString& PackagePath,
     bool bUnloadAssets,
     FString* OutError)
 {
@@ -225,13 +223,14 @@ bool FAssetManager::UnmountPackage(
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::UnmountPackage");
 
-    if (!Package || !Registry.IsRegisteredInstance(Package))
-        return SetError(OutError, "Cannot unmount a null or unregistered package.");
-
-    const FString PackagePath = Package->GetPackagePath();
     const FMountedPackage* Mount = MountedPackages.Find(PackagePath);
-    if (!Mount || Mount->Package.Get() != Package)
-        return SetError(OutError, "The package is not mounted by this asset manager.");
+    if (!Mount)
+        return SetError(OutError, "The package namespace is not mounted.");
+
+    RPackage* Package = Mount->Package.Get();
+    if (!Package || !Registry.IsRegisteredInstance(Package) ||
+        Registry.FindPackageByPath(PackagePath) != Package)
+        return SetError(OutError, "The mounted content package is no longer registered.");
 
     TArray<FString> PackageAssets;
     for (const auto& Entry : LoadedAssets)
@@ -248,19 +247,23 @@ bool FAssetManager::UnmountPackage(
     for (const FString& AssetPath : PackageAssets)
         UnloadAsset(AssetPath);
 
+    if (!Registry.DestroyContentPackage(Package))
+        return SetError(OutError, "The object runtime refused to destroy the content package.");
+
     MountedPackages.Remove(PackagePath);
-    TELOS_LOG(LogCore, Info, "[Asset] Unmounted package '{}'.", PackagePath.CStr());
+    TELOS_LOG(LogCore, Info, "[Asset] Unmounted content package '{}'.", PackagePath.CStr());
     return true;
 }
 
-bool FAssetManager::IsPackageMounted(const RPackage* Package) const
+bool FAssetManager::IsPackageMounted(const FString& PackagePath) const
 {
-    FObjectRegistry::Get().CheckGameThread("FAssetManager::IsPackageMounted");
-    if (!Package || !FObjectRegistry::Get().IsRegisteredInstance(Package))
-        return false;
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::IsPackageMounted");
 
-    const FMountedPackage* Mount = MountedPackages.Find(Package->GetPackagePath());
-    return Mount && Mount->Package.Get() == Package;
+    const FMountedPackage* Mount = MountedPackages.Find(PackagePath);
+    RPackage* Package = Mount ? Mount->Package.Get() : nullptr;
+    return Package && Registry.IsRegisteredInstance(Package) &&
+        Registry.FindPackageByPath(PackagePath) == Package;
 }
 
 bool FAssetManager::SaveAsset(RAsset* Asset, FString* OutError)
@@ -492,7 +495,8 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
 
 void FAssetManager::UnloadAll()
 {
-    FObjectRegistry::Get().CheckGameThread("FAssetManager::UnloadAll");
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::UnloadAll");
 
     TArray<FString> AssetPaths;
     for (const auto& Entry : LoadedAssets)
@@ -501,8 +505,22 @@ void FAssetManager::UnloadAll()
     for (const FString& AssetPath : AssetPaths)
         UnloadAsset(AssetPath);
 
+    TArray<FString> PackagePaths;
+    for (const auto& Entry : MountedPackages)
+        PackagePaths.Add(Entry.first);
+
+    for (const FString& PackagePath : PackagePaths)
+    {
+        FString Error;
+        if (!UnmountPackage(PackagePath, true, &Error))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Asset] Failed to unmount '{}' during UnloadAll(): {}",
+                PackagePath.CStr(), Error.CStr());
+        }
+    }
+
     LoadedAssets.Empty();
-    MountedPackages.Empty();
 }
 
 const FAssetManager::FMountedPackage* FAssetManager::FindMountForAssetPath(
