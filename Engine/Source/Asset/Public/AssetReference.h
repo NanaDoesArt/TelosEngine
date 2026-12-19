@@ -46,11 +46,7 @@ public:
             FAssetManager::Get().LoadAsset<TAsset>(AssetPath, OutError);
     }
 
-    bool Serialize(FArchive& Ar)
-    {
-        Ar << AssetPath;
-        return !Ar.IsError();
-    }
+    bool Serialize(FArchive& Ar);
 
 private:
     RPROPERTY()
