@@ -49,6 +49,22 @@ namespace
                 {
                     return false;
                 }
+                // A graph record stores its Outer identity. Include the complete
+                // Outer chain so every identity written here can be reconstructed
+                // without depending on an unrelated object already being alive.
+                if (Object != Root)
+                {
+                    RObject* Ancestor = Object->GetOuter();
+                    while (Ancestor && Ancestor != Root)
+                    {
+                        if (Discovery.Seen.insert(Ancestor).second)
+                            Discovery.Pending.push_back(Ancestor);
+                        Ancestor = Ancestor->GetOuter();
+                    }
+                    if (Ancestor != Root)
+                        return false; // The referenced object is outside this graph's ownership tree.
+                }
+
                 Discovery.Objects.push_back(Object);
                 ObjectVisitation::VisitEngineReferencesWithContext(
                     *Class->GetTypeInfo(), Object->GetReflectionAddress(),
@@ -403,18 +419,17 @@ bool LoadObjectGraph(
         if (Version < 2 || Record.OuterPersistentID.IsEmpty())
             continue;
 
-        RObject* ResolvedOuter = nullptr;
+        // Version 2 graph records are self-contained: every non-root
+        // Outer must be another member of this graph. Resolving an arbitrary
+        // live object by PersistentID would make loading depend on process state
+        // and could attach asset subobjects outside the asset's package tree.
         const auto Found = ObjectsByPersistentID.find(Record.OuterPersistentID.CStr());
-        if (Found != ObjectsByPersistentID.end())
-            ResolvedOuter = Found->second;
-        else
-            ResolvedOuter = Registry.FindObjectByPersistentID(Record.OuterPersistentID);
-
-        if (!ResolvedOuter)
+        if (Record.OuterPersistentID.IsEmpty() || Found == ObjectsByPersistentID.end())
         {
             Ar.SetError();
             break;
         }
+        RObject* ResolvedOuter = Found->second;
         Record.Object->SetOuter(ResolvedOuter);
         if (Record.Object->GetOuter() != ResolvedOuter)
         {
