@@ -300,7 +300,7 @@ bool FAssetManager::UnmountPackage(
         return SetError(OutError, "The mounted content package is no longer registered.");
 
     if (HasExternalReferencesToPackage(Package))
-        return SetError(OutError, "Another loaded asset has a hard object reference into this package.");
+        return SetError(OutError, "A live object has a hard object reference into this package.");
 
     std::vector<RObject*> PackageObjects;
     CollectOwnedObjectTree(Package, PackageObjects);
