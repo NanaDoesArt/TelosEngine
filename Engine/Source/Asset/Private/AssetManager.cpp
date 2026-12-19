@@ -311,6 +311,9 @@ bool FAssetManager::UnmountPackage(
         Registry.FindPackageByPath(PackagePath) != Package)
         return SetError(OutError, "The mounted content package is no longer registered.");
 
+    if (HasExternalReferencesToPackage(Package, PackagePath))
+        return SetError(OutError, "Another loaded asset has a hard object reference into this package.");
+
     if (HasAssetsInPackage(Package) && !bUnloadAssets)
         return SetError(OutError, "The package still contains assets. Unload them before unmounting.");
 
@@ -501,7 +504,7 @@ bool FAssetManager::SaveAsset(
         return false;
     }
 
-    IndexLoadedAssetsInPackage(Package);
+    IndexLoadedAssetsInMountedPackages();
     TELOS_LOG(LogCore, Verbose, "[Asset] Saved '{}' to '{}'.",
         AssetPath.CStr(), FilePath.string().c_str());
     return true;
@@ -663,15 +666,14 @@ bool FAssetManager::HasAssetsInPackage(const RPackage* Package) const
     return false;
 }
 
-void FAssetManager::IndexLoadedAssetsInPackage(RPackage* Package)
+bool FAssetManager::HasExternalReferencesToPackage(
+    const RPackage* Package,
+    const FString& PackagePath) const
 {
     if (!Package)
-        return;
+        return false;
 
-    // Asset object graphs can contain references to other assets in the same
-    // package. The graph serializer restores all of them together, so index
-    // every restored asset rather than only the graph root. This prevents a
-    // second load from reconstructing an already-live dependency.
+    std::unordered_set<const RObject*> PackageObjects;
     TArray<RObject*> Pending;
     for (RObject* Child : Package->GetChildren())
         Pending.Add(Child);
@@ -679,17 +681,83 @@ void FAssetManager::IndexLoadedAssetsInPackage(RPackage* Package)
     for (int32_t Index = 0; Index < Pending.Num(); ++Index)
     {
         RObject* Object = Pending[Index];
-        if (!Object)
+        if (!Object || !PackageObjects.insert(Object).second)
             continue;
-
-        if (RAsset* Asset = Cast<RAsset>(Object))
-        {
-            if (Asset->HasAssetPath())
-                LoadedAssets.Add(Asset->GetAssetPath(), TWeakObjectPtr<RAsset>(Asset));
-        }
 
         for (RObject* Child : Object->GetChildren())
             Pending.Add(Child);
+    }
+
+    struct FPackageReferenceCheck
+    {
+        const std::unordered_set<const RObject*>* PackageObjects = nullptr;
+        bool bReferenced = false;
+    } Check{ &PackageObjects, false };
+
+    const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
+    {
+        auto* State = static_cast<FPackageReferenceCheck*>(Context);
+        if (Referenced && State->PackageObjects->contains(Referenced))
+            State->bReferenced = true;
+    };
+
+    for (const auto& Entry : LoadedAssets)
+    {
+        if (IsPathWithinPackage(Entry.first, PackagePath))
+            continue;
+
+        RAsset* Owner = Entry.second.Get();
+        if (!Owner)
+            continue;
+
+        const FClassInfo* Class = Owner->GetClass();
+        if (Class && Class->GetTypeInfo())
+        {
+            ObjectVisitation::VisitEngineReferencesWithContext(
+                *Class->GetTypeInfo(),
+                Owner->GetReflectionAddress(),
+                VisitReference,
+                &Check);
+        }
+
+        if (Check.bReferenced)
+            return true;
+    }
+
+    return false;
+}
+
+void FAssetManager::IndexLoadedAssetsInMountedPackages()
+{
+    // A hard reference can cause ObjectGraphSerialization to restore a referenced
+    // asset into a different mounted package. Index all mounted roots after graph
+    // restoration so later requests resolve that same instance rather than
+    // attempting to restore a duplicate PersistentID.
+    for (const auto& MountEntry : MountedPackages)
+    {
+        RPackage* Package = MountEntry.second.Package.Get();
+        if (!Package)
+            continue;
+
+        TArray<RObject*> Pending;
+        for (RObject* Child : Package->GetChildren())
+            Pending.Add(Child);
+
+        for (int32_t Index = 0; Index < Pending.Num(); ++Index)
+        {
+            RObject* Object = Pending[Index];
+            if (!Object)
+                continue;
+
+            if (RAsset* Asset = Cast<RAsset>(Object))
+            {
+                if (Asset->HasAssetPath())
+                    LoadedAssets.Add(Asset->GetAssetPath(), TWeakObjectPtr<RAsset>(Asset));
+            }
+
+            for (RObject* Child : Object->GetChildren())
+                Pending.Add(Child);
+        }
     }
 }
 
