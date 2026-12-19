@@ -17,7 +17,7 @@ second object model.
   package files when mounted and can be refreshed after external changes. A scan
 fails rather than silently publishing a partial index when a directory cannot be read.
 - `FAssetManager` owns package mounts, synchronous asset creation, saving,
-  loading, loaded-object lookup and unload policy.
+  loading, loaded-object lookup and unload policy. Asset file and directory access goes through Core's `FFileSystem`; native filesystem APIs and platform-specific atomic replacement remain inside Core.
 
 The Asset module depends on RObject and Serialization. It owns the asset domain,
 including asset identity, package persistence, discovery, references and lifetime
@@ -150,8 +150,10 @@ This keeps separately addressable assets independently saveable and unloadable.
 An asset's serialized object-reference graph must remain within its own
 Outer-owned object tree. Hard references outside that tree are rejected at save
 time; use `FAssetReference` for separately addressable content. Individual
-unload refuses to destroy an asset while another loaded asset or one of its
-owned subobjects references any object in its tree. Unload and unmount also
+unload refuses to destroy an asset while any registered live object outside its
+owned tree has a reflected hard reference into that tree. This includes runtime
+world objects, editor objects, class default objects, default subobjects and
+pending-destroy objects that remain allocated behind shared pins. Unload and unmount also
 refuse while any object in the target tree is pinned by `TSharedObjectPtr`.
 A runtime object that needs to keep an asset alive should hold a shared object
 handle; a raw object pointer does not pin lifetime.
