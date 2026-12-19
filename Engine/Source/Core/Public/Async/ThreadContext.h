@@ -34,5 +34,4 @@ public:
     static bool CheckRenderThread(const char* Operation);
 
 private:
-    static thread_local EThreadRole CurrentRole;
 };

@@ -2,36 +2,41 @@
 
 #include "Logging/Log.h"
 
-thread_local EThreadRole FThreadContext::CurrentRole = EThreadRole::Unknown;
+namespace
+{
+    // Keep TLS storage inside Core's implementation. Exporting a thread_local
+    // static data member from a Windows DLL triggers MSVC C2492.
+    thread_local EThreadRole GCurrentThreadRole = EThreadRole::Unknown;
+}
 
 void FThreadContext::BindCurrentThread(EThreadRole Role)
 {
-    CurrentRole = Role;
+    GCurrentThreadRole = Role;
 }
 
 EThreadRole FThreadContext::GetCurrentThreadRole()
 {
-    return CurrentRole;
+    return GCurrentThreadRole;
 }
 
 bool FThreadContext::IsGameThread()
 {
-    return CurrentRole == EThreadRole::Game;
+    return GCurrentThreadRole == EThreadRole::Game;
 }
 
 bool FThreadContext::IsWorkerThread()
 {
-    return CurrentRole == EThreadRole::Worker;
+    return GCurrentThreadRole == EThreadRole::Worker;
 }
 
 bool FThreadContext::IsRenderThread()
 {
-    return CurrentRole == EThreadRole::Render;
+    return GCurrentThreadRole == EThreadRole::Render;
 }
 
 bool FThreadContext::IsRHIThread()
 {
-    return CurrentRole == EThreadRole::RHI;
+    return GCurrentThreadRole == EThreadRole::RHI;
 }
 
 bool FThreadContext::CheckGameThread(const char* Operation)
@@ -42,7 +47,7 @@ bool FThreadContext::CheckGameThread(const char* Operation)
     TELOS_LOG(LogCore, Fatal,
         "[ThreadContext] Thread ownership violation: '{}' must run on the Game Thread (current role: {}).",
         Operation ? Operation : "<unknown>",
-        static_cast<uint32_t>(CurrentRole));
+        static_cast<uint32_t>(GCurrentThreadRole));
     return false;
 }
 
@@ -54,6 +59,6 @@ bool FThreadContext::CheckRenderThread(const char* Operation)
     TELOS_LOG(LogCore, Fatal,
         "[ThreadContext] Thread ownership violation: '{}' must run on the Render Thread (current role: {}).",
         Operation ? Operation : "<unknown>",
-        static_cast<uint32_t>(CurrentRole));
+        static_cast<uint32_t>(GCurrentThreadRole));
     return false;
 }
