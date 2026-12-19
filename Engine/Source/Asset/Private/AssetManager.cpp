@@ -752,10 +752,16 @@ RAsset* FAssetManager::LoadAsset(
     }
 
     RObject* RootObject = nullptr;
-    if (!LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass) ||
-        Archive.IsError() || !Archive.IsAtEnd())
+    const bool bGraphLoaded =
+        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass);
+    if (!bGraphLoaded || Archive.IsError() || !Archive.IsAtEnd())
     {
-        SetError(OutError, "The asset object graph could not be restored.");
+        // LoadObjectGraph rolls back failed reconstructions. A successful graph
+        // followed by trailing/corrupt envelope data is still a failed asset load,
+        // so release its newly-created root and its Outer-owned object tree.
+        if (RootObject && Registry.IsRegisteredInstance(RootObject))
+            Destroy(RootObject);
+        SetError(OutError, "The asset object graph could not be restored cleanly.");
         return nullptr;
     }
 
