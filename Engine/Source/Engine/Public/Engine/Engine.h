@@ -53,9 +53,6 @@ public:
     // Called on the Game Thread to create an immutable command for the Render Thread.
     Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
 
-protected:
-    FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
-
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
 
@@ -75,6 +72,9 @@ protected:
     // Receives platform-agnostic input/window events after the platform queue is pumped.
     // Override in a project engine to route them to input, UI, and gameplay systems.
     Engine_API virtual void OnApplicationEvent(const FApplicationEvent& Event);
+
+protected:
+    FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
 
 public:
     DECLARE_EVENT(REngine, FOnExitRequested);
