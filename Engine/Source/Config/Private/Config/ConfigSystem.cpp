@@ -4,17 +4,16 @@
 #include "Templates/TypeName.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
+#include "Misc/FileSystem.h"
 #include "Logging/Log.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <cstdlib>
-#include <filesystem>
 #include <format>
 #include <functional>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -273,9 +272,9 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         const bool bLoadedExplicit = LoadFromDirectory(Directory, AbsolutePath, OutError);
         if (bLoadedExplicit)
         {
-            const std::filesystem::path UserDirectory =
-                std::filesystem::path(Directory.CStr()).parent_path() / "Saved" / "Config";
-            UserConfigDirectory = FString(UserDirectory.string().c_str());
+            UserConfigDirectory = FPaths::Combine(
+                FPaths::Combine(FPaths::GetDirectoryName(Directory), FString("Saved")),
+                FString("Config"));
         }
         return bLoadedExplicit;
     }
@@ -287,56 +286,48 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         return false;
     }
 
-    std::error_code Error;
-    std::filesystem::path ProjectDirectory;
+    FString ProjectDirectory;
     std::string ProjectArgument = FindArgument("--ProjectDir=");
     if (ProjectArgument.empty())
         ProjectArgument = FindArgument("-ProjectDir=");
     if (!ProjectArgument.empty())
-        ProjectDirectory = std::filesystem::path(ProjectArgument);
+        ProjectDirectory = FPaths::GetAbsolutePath(FString(ProjectArgument.c_str()));
     else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
-        ProjectDirectory = std::filesystem::path(Environment);
+        ProjectDirectory = FPaths::GetAbsolutePath(FString(Environment));
     else
     {
-        const std::filesystem::path WorkingDirectory = std::filesystem::current_path(Error);
-        if (!Error)
+        FString WorkingDirectory;
+        if (!FFileSystem::GetCurrentDirectory(WorkingDirectory, OutError))
+            return false;
+
+        auto FindProjectRoot = [](FString Candidate) -> FString
         {
-            auto FindProjectRoot = [](std::filesystem::path Candidate) -> std::filesystem::path
+            while (!Candidate.IsEmpty())
             {
-                while (!Candidate.empty())
-                {
-                    std::error_code ProbeError;
-                    const bool bHasEngineConfig =
-                        std::filesystem::is_directory(Candidate / "Engine" / "Config", ProbeError) &&
-                        !ProbeError;
-                    ProbeError.clear();
-                    const bool bHasGameConfig =
-                        std::filesystem::is_directory(Candidate / "Game" / "Config", ProbeError) &&
-                        !ProbeError;
-                    ProbeError.clear();
-                    const bool bHasProjectConfig =
-                        std::filesystem::is_directory(Candidate / "Config", ProbeError) &&
-                        !ProbeError;
-                    if (bHasEngineConfig && (bHasGameConfig || bHasProjectConfig))
-                        return Candidate;
+                const FString EngineConfig = FPaths::Combine(
+                    FPaths::Combine(Candidate, FString("Engine")), FString("Config"));
+                const FString GameConfig = FPaths::Combine(
+                    FPaths::Combine(Candidate, FString("Game")), FString("Config"));
+                const FString ProjectConfig = FPaths::Combine(Candidate, FString("Config"));
+                if (FFileSystem::IsDirectory(EngineConfig)
+                    && (FFileSystem::IsDirectory(GameConfig) || FFileSystem::IsDirectory(ProjectConfig)))
+                    return Candidate;
 
-                    const std::filesystem::path Parent = Candidate.parent_path();
-                    if (Parent == Candidate)
-                        break;
-                    Candidate = Parent;
-                }
-                return {};
-            };
+                const FString Parent = FPaths::GetDirectoryName(Candidate);
+                if (Parent.IsEmpty() || Parent == Candidate)
+                    break;
+                Candidate = Parent;
+            }
+            return FString();
+        };
 
-            ProjectDirectory = FindProjectRoot(WorkingDirectory);
-            if (ProjectDirectory.empty())
-                ProjectDirectory = FindProjectRoot(
-                    std::filesystem::path(FPaths::GetDirectoryName(ExecutablePath).CStr()));
-            if (ProjectDirectory.empty())
-                ProjectDirectory = WorkingDirectory;
-        }
+        ProjectDirectory = FindProjectRoot(WorkingDirectory);
+        if (ProjectDirectory.IsEmpty())
+            ProjectDirectory = FindProjectRoot(FPaths::GetDirectoryName(ExecutablePath));
+        if (ProjectDirectory.IsEmpty())
+            ProjectDirectory = WorkingDirectory;
     }
-    if (Error || ProjectDirectory.empty())
+    if (ProjectDirectory.IsEmpty())
     {
         SetError(OutError, "Could not determine the project directory for configuration discovery.");
         return false;
@@ -344,14 +335,14 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
 
     // The repository layout uses Game/ as its sample project root. A real project
     // launched from its own root simply uses that directory directly.
-    if (std::filesystem::is_directory(ProjectDirectory / "Game" / "Config", Error) && !Error)
-        ProjectDirectory /= "Game";
-    Error.clear();
+    const FString GameConfigDirectory = FPaths::Combine(
+        FPaths::Combine(ProjectDirectory, FString("Game")), FString("Config"));
+    if (FFileSystem::IsDirectory(GameConfigDirectory))
+        ProjectDirectory = FPaths::Combine(ProjectDirectory, FString("Game"));
 
-    std::filesystem::path EngineDirectory = ProjectDirectory / "Engine";
-    if (!std::filesystem::is_directory(EngineDirectory / "Config", Error) || Error)
-        EngineDirectory = ProjectDirectory.parent_path() / "Engine";
-    Error.clear();
+    FString EngineDirectory = FPaths::Combine(ProjectDirectory, FString("Engine"));
+    if (!FFileSystem::IsDirectory(FPaths::Combine(EngineDirectory, FString("Config"))))
+        EngineDirectory = FPaths::Combine(FPaths::GetDirectoryName(ProjectDirectory), FString("Engine"));
 
 #if defined(_WIN32)
     const char* PlatformName = "Windows";
@@ -363,37 +354,38 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     const char* PlatformName = "Linux";
 #endif
 
-    const std::filesystem::path EngineConfig = EngineDirectory / "Config";
-    const std::filesystem::path ProjectConfig = ProjectDirectory / "Config";
-    const std::filesystem::path UserConfig = ProjectDirectory / "Saved" / "Config";
-    const std::filesystem::path EnginePlatformConfig = EngineConfig / PlatformName;
-    const std::filesystem::path ProjectPlatformConfig = ProjectConfig / PlatformName;
+    const FString EngineConfig = FPaths::Combine(EngineDirectory, FString("Config"));
+    const FString ProjectConfig = FPaths::Combine(ProjectDirectory, FString("Config"));
+    const FString UserConfig = FPaths::Combine(
+        FPaths::Combine(ProjectDirectory, FString("Saved")), FString("Config"));
+    const FString EnginePlatformConfig = FPaths::Combine(EngineConfig, FString(PlatformName));
+    const FString ProjectPlatformConfig = FPaths::Combine(ProjectConfig, FString(PlatformName));
 
     const FString Layers[] = {
-        FString(EngineConfig.string().c_str()),
-        FString(ProjectConfig.string().c_str()),
-        FString(EnginePlatformConfig.string().c_str()),
-        FString(ProjectPlatformConfig.string().c_str()),
-        FString(UserConfig.string().c_str())
+        EngineConfig,
+        ProjectConfig,
+        EnginePlatformConfig,
+        ProjectPlatformConfig,
+        UserConfig
     };
     // If no source directories exist, keep built-in defaults. Packaged Config/
     // next to the executable remains a compatibility fallback for deployed builds.
     bool bFoundLayer = false;
     for (const FString& Layer : Layers)
-        if (std::filesystem::is_directory(std::filesystem::path(Layer.CStr()), Error) && !Error)
+        if (FFileSystem::IsDirectory(Layer))
             bFoundLayer = true;
     if (!bFoundLayer)
     {
         const FString PackagedConfig = FPaths::Combine(
             FPaths::GetDirectoryName(ExecutablePath), FString("Config"));
-        if (std::filesystem::is_directory(std::filesystem::path(PackagedConfig.CStr()), Error) && !Error)
+        if (FFileSystem::IsDirectory(PackagedConfig))
         {
             const bool bLoadedPackaged = LoadFromDirectory(PackagedConfig, FString(), OutError);
             if (bLoadedPackaged)
             {
-                const std::filesystem::path PackagedUserConfig =
-                    std::filesystem::path(FPaths::GetDirectoryName(ExecutablePath).CStr()) / "Saved" / "Config";
-                UserConfigDirectory = FString(PackagedUserConfig.string().c_str());
+                UserConfigDirectory = FPaths::Combine(
+                    FPaths::Combine(FPaths::GetDirectoryName(ExecutablePath), FString("Saved")),
+                    FString("Config"));
             }
             return bLoadedPackaged;
         }
