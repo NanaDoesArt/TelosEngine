@@ -675,7 +675,14 @@ RAsset* FAssetManager::LoadAsset(
         return nullptr;
     }
 
-    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    const FAssetData* AssetData = AssetRegistry.FindAssetData(AssetPath);
+    if (!AssetData || AssetData->PackagePath != PackagePath)
+    {
+        SetError(OutError, "The asset is not present in the mounted package registry. Refresh the package after external changes.");
+        return nullptr;
+    }
+
+    const std::filesystem::path FilePath(AssetData->FilePath.CStr());
     std::error_code Error;
     const uint64_t FileSize = std::filesystem::file_size(FilePath, Error);
     if (Error || FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
@@ -707,14 +714,17 @@ RAsset* FAssetManager::LoadAsset(
     uint32_t Tag = 0;
     uint32_t Version = 0;
     FString StoredPath;
+    FString StoredClassPath;
     Archive << Tag;
     Archive << Version;
     Archive << StoredPath;
+    Archive << StoredClassPath;
 
-    if (Archive.IsError() || Tag != AssetFileFormat::AssetTag || Version != AssetFileFormat::AssetVersion ||
-        StoredPath != AssetPath)
+    if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
+        Version != AssetFileFormat::AssetVersion || StoredPath != AssetPath ||
+        StoredClassPath.IsEmpty() || StoredClassPath != AssetData->ClassPath)
     {
-        SetError(OutError, "The asset file header is invalid or does not match the requested path.");
+        SetError(OutError, "The asset file header is invalid or does not match its registry metadata.");
         return nullptr;
     }
 
@@ -728,11 +738,12 @@ RAsset* FAssetManager::LoadAsset(
 
     RAsset* Asset = Cast<RAsset>(RootObject);
     if (!Asset || Asset->GetOuter() != Package ||
-        Asset->GetPackage() != Package || Asset->GetAssetPath() != AssetPath)
+        Asset->GetPackage() != Package || Asset->GetAssetPath() != AssetPath ||
+        Asset->GetClass()->GetPath() != StoredClassPath)
     {
         if (RootObject)
             Destroy(RootObject);
-        SetError(OutError, "The restored object is not a top-level asset at the requested path.");
+        SetError(OutError, "The restored object class or ownership does not match the asset header.");
         return nullptr;
     }
 
