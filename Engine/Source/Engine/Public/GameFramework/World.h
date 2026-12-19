@@ -46,6 +46,9 @@ public:
     WCamera* GetActiveCamera() const;
     WCameraComponent* GetActiveCameraComponent() const;
 
+protected:
+    void BeginDestroy() override;
+
 private:
     friend class FSceneViewport;
     friend class RDefaultEngine;

@@ -1,9 +1,11 @@
 #include "GameFramework/Components/Component.h"
 
+#include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
 
 void WComponent::PostConstruct()
 {
+    FThreadContext::CheckGameThread("WComponent::PostConstruct");
     WObject::PostConstruct();
     bPostConstructed = true;
     RefreshRegistration();
@@ -11,6 +13,7 @@ void WComponent::PostConstruct()
 
 void WComponent::RefreshRegistration()
 {
+    FThreadContext::CheckGameThread("WComponent::RefreshRegistration");
     if (!bPostConstructed)
         return;
 
@@ -28,6 +31,7 @@ void WComponent::RefreshRegistration()
 
 void WComponent::UnregisterComponent()
 {
+    FThreadContext::CheckGameThread("WComponent::UnregisterComponent");
     if (!RegisteredWorld)
         return;
 
@@ -39,12 +43,14 @@ void WComponent::UnregisterComponent()
 
 void WComponent::BeginDestroy()
 {
+    FThreadContext::CheckGameThread("WComponent::BeginDestroy");
     UnregisterComponent();
     WObject::BeginDestroy();
 }
 
 void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
+    FThreadContext::CheckGameThread("WComponent::OnOuterChanged");
     WObject::OnOuterChanged(PreviousOuter, NewOuter);
     RefreshRegistration();
 }

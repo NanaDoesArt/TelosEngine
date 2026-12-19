@@ -1,5 +1,6 @@
 #include "GameFramework/World.h"
 
+#include "Async/ThreadContext.h"
 #include <GameFramework/Components/CameraComponent.h>
 #include <GameFramework/Components/PrimitiveComponent.h>
 
@@ -17,11 +18,22 @@ RWorld::RWorld()
 {
 }
 
-RWorld::~RWorld()
+RWorld::~RWorld() = default;
+
+void RWorld::BeginDestroy()
 {
+    FThreadContext::CheckGameThread("RWorld::BeginDestroy");
+
     ClearGameRule();
     DeinitializeSubsystems();
+
+    // RObject destroys children in its base destructor, which runs only after
+    // RWorld members have been destroyed. Destroy them here while the World scene
+    // and registration arrays are still alive, so components can unregister safely.
+    DestroyChildren();
     ClearScenePrimitives();
+
+    RObject::BeginDestroy();
 }
 
 void RWorld::InitializeSubsystems()
@@ -225,6 +237,7 @@ namespace
 
 void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
 {
+    FThreadContext::CheckGameThread("RWorld::RegisterPrimitiveComponent");
     if (!Scene.IsValid())
         return;
 
@@ -253,6 +266,7 @@ void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
 
 void RWorld::UpdatePrimitiveComponent(WPrimitiveComponent& Component)
 {
+    FThreadContext::CheckGameThread("RWorld::UpdatePrimitiveComponent");
     if (!Scene.IsValid())
         return;
 
@@ -275,6 +289,7 @@ void RWorld::UpdatePrimitiveComponent(WPrimitiveComponent& Component)
 
 void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
 {
+    FThreadContext::CheckGameThread("RWorld::UnregisterPrimitiveComponent");
     if (!Scene.IsValid())
         return;
 

@@ -1,5 +1,6 @@
 #include "GameFramework/Components/PrimitiveComponent.h"
 
+#include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
 
 bool WPrimitiveComponent::CreateVertexBuffer(
@@ -7,6 +8,7 @@ bool WPrimitiveComponent::CreateVertexBuffer(
     const FRHIVertexBufferDesc& Desc,
     const void* InitialData)
 {
+    FThreadContext::CheckGameThread("bool WPrimitiveComponent::CreateVertexBuffer");
     TUniquePtr<FVertexBuffer> Buffer = MakeUnique<FVertexBuffer>();
     if (!Buffer->Create(Device, Desc, InitialData))
         return false;
@@ -22,6 +24,7 @@ bool WPrimitiveComponent::CreateIndexBuffer(
     const FRHIIndexBufferDesc& Desc,
     const void* InitialData)
 {
+    FThreadContext::CheckGameThread("bool WPrimitiveComponent::CreateIndexBuffer");
     TUniquePtr<FIndexBuffer> Buffer = MakeUnique<FIndexBuffer>();
     if (!Buffer->Create(Device, Desc, InitialData))
         return false;
@@ -34,6 +37,7 @@ bool WPrimitiveComponent::CreateIndexBuffer(
 
 void WPrimitiveComponent::SetVertexBuffer(FVertexBuffer* Buffer)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetVertexBuffer");
     if (OwnedVertexBuffer.Get() != Buffer)
         OwnedVertexBuffer.Reset();
     RenderData.VertexBuffer = Buffer;
@@ -42,6 +46,7 @@ void WPrimitiveComponent::SetVertexBuffer(FVertexBuffer* Buffer)
 
 void WPrimitiveComponent::SetIndexBuffer(FIndexBuffer* Buffer)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetIndexBuffer");
     if (OwnedIndexBuffer.Get() != Buffer)
         OwnedIndexBuffer.Reset();
     RenderData.IndexBuffer = Buffer;
@@ -50,30 +55,35 @@ void WPrimitiveComponent::SetIndexBuffer(FIndexBuffer* Buffer)
 
 void WPrimitiveComponent::SetProgram(FShaderProgram* Program)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetProgram");
     RenderData.Program = Program;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::SetShaderSource(const FShaderProgramSourceDesc& Source)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetShaderSource");
     RenderData.ShaderSource = Source;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::SetViewProjectionUniform(FShaderUniform* Uniform)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetViewProjectionUniform");
     RenderData.ViewProjectionUniform = Uniform;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::SetWorldTransformUniform(FShaderUniform* Uniform)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetWorldTransformUniform");
     RenderData.WorldTransformUniform = Uniform;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::SetBaseColor(FShaderUniform* Sampler, FTexture* Texture)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetBaseColor");
     RenderData.BaseColorSampler = Sampler;
     RenderData.BaseColorTexture = Texture;
     MarkRenderStateDirty();
@@ -81,12 +91,14 @@ void WPrimitiveComponent::SetBaseColor(FShaderUniform* Sampler, FTexture* Textur
 
 void WPrimitiveComponent::SetPipelineState(const FRHIPipelineState& State)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetPipelineState");
     RenderData.PipelineState = State;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetGeometryRange");
     RenderData.VertexCount = InVertexCount;
     RenderData.FirstVertex = InFirstVertex;
     RenderData.IndexCount = 0;
@@ -96,6 +108,7 @@ void WPrimitiveComponent::SetGeometryRange(uint32_t InVertexCount, uint32_t InFi
 
 void WPrimitiveComponent::SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetIndexedGeometryRange");
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstIndex = InFirstIndex;
     MarkRenderStateDirty();
@@ -103,6 +116,7 @@ void WPrimitiveComponent::SetIndexedGeometryRange(uint32_t InIndexCount, uint32_
 
 void WPrimitiveComponent::SetWorldTransform(const float* Matrix)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetWorldTransform");
     if (!Matrix)
         return;
 
@@ -113,6 +127,7 @@ void WPrimitiveComponent::SetWorldTransform(const float* Matrix)
 
 void WPrimitiveComponent::SetBounds(const FVector3f& Center, float Radius)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetBounds");
     RenderData.BoundsCenter[0] = Center.X;
     RenderData.BoundsCenter[1] = Center.Y;
     RenderData.BoundsCenter[2] = Center.Z;
@@ -123,36 +138,42 @@ void WPrimitiveComponent::SetBounds(const FVector3f& Center, float Radius)
 
 void WPrimitiveComponent::SetVisibilityMask(uint32_t Mask)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetVisibilityMask");
     RenderData.VisibilityMask = Mask;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::SetVisible(bool bInVisible)
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetVisible");
     RenderData.bVisible = bInVisible;
     MarkRenderStateDirty();
 }
 
 void WPrimitiveComponent::OnRegister()
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::OnRegister");
     if (RWorld* World = GetRegisteredWorld())
         World->RegisterPrimitiveComponent(*this);
 }
 
 void WPrimitiveComponent::OnUnregister()
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::OnUnregister");
     if (RWorld* World = GetRegisteredWorld())
         World->UnregisterPrimitiveComponent(GetUniqueID());
 }
 
 void WPrimitiveComponent::MarkRenderStateDirty()
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::MarkRenderStateDirty");
     if (RWorld* World = GetRegisteredWorld())
         World->UpdatePrimitiveComponent(*this);
 }
 
 void WPrimitiveComponent::MarkRenderTransformDirty()
 {
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::MarkRenderTransformDirty");
     // The initial proxy carries transform and bounds together; a later stage can
     // split transform-only updates from material and geometry changes.
     MarkRenderStateDirty();
