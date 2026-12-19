@@ -110,6 +110,25 @@ namespace
         return Result;
     }
 
+    void CollectOwnedObjectTree(RObject* Root, std::vector<RObject*>& OutObjects)
+    {
+        if (!Root)
+            return;
+
+        std::unordered_set<RObject*> Seen;
+        std::vector<RObject*> Pending{ Root };
+        for (size_t Index = 0; Index < Pending.size(); ++Index)
+        {
+            RObject* Object = Pending[Index];
+            if (!Object || !Seen.insert(Object).second)
+                continue;
+
+            OutObjects.push_back(Object);
+            for (RObject* Child : Object->GetChildren())
+                Pending.push_back(Child);
+        }
+    }
+
     bool WriteAssetFile(
         const std::filesystem::path& Destination,
         const TArray<uint8_t>& Bytes,
@@ -657,21 +676,18 @@ bool FAssetManager::HasExternalAssetObjectReferences(const RAsset* Asset) const
     if (!Asset)
         return false;
 
-    struct FAssetGraphCheck
+    std::vector<RObject*> AssetObjects;
+    CollectOwnedObjectTree(const_cast<RAsset*>(Asset), AssetObjects);
+
+    struct FAssetReferenceCheck
     {
         const RAsset* Root = nullptr;
-        std::vector<RObject*> Pending;
-        std::unordered_set<RObject*> Seen;
         bool bHasExternalAsset = false;
-    } Check;
-
-    Check.Root = Asset;
-    Check.Seen.insert(const_cast<RAsset*>(Asset));
-    Check.Pending.push_back(const_cast<RAsset*>(Asset));
+    } Check{ Asset, false };
 
     const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
     {
-        auto* State = static_cast<FAssetGraphCheck*>(Context);
+        auto* State = static_cast<FAssetReferenceCheck*>(Context);
         if (!Referenced || State->bHasExternalAsset)
             return;
 
@@ -681,18 +697,11 @@ bool FAssetManager::HasExternalAssetObjectReferences(const RAsset* Asset) const
 
         if (ReferencedAsset && ReferencedAsset != State->Root &&
             ReferencedAsset->HasAssetPath())
-        {
             State->bHasExternalAsset = true;
-            return;
-        }
-
-        if (State->Seen.insert(Referenced).second)
-            State->Pending.push_back(Referenced);
     };
 
-    for (size_t Index = 0; Index < Check.Pending.size() && !Check.bHasExternalAsset; ++Index)
+    for (RObject* Object : AssetObjects)
     {
-        RObject* Object = Check.Pending[Index];
         const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
         if (!Class || !Class->GetTypeInfo())
             return true;
@@ -702,9 +711,12 @@ bool FAssetManager::HasExternalAssetObjectReferences(const RAsset* Asset) const
             Object->GetReflectionAddress(),
             VisitReference,
             &Check);
+
+        if (Check.bHasExternalAsset)
+            return true;
     }
 
-    return Check.bHasExternalAsset;
+    return false;
 }
 
 bool FAssetManager::HasAssetsInPackage(const RPackage* Package) const
@@ -737,20 +749,10 @@ bool FAssetManager::HasExternalReferencesToPackage(
     if (!Package)
         return false;
 
-    std::unordered_set<const RObject*> PackageObjects;
-    TArray<RObject*> Pending;
-    for (RObject* Child : Package->GetChildren())
-        Pending.Add(Child);
-
-    for (int32_t Index = 0; Index < Pending.Num(); ++Index)
-    {
-        RObject* Object = Pending[Index];
-        if (!Object || !PackageObjects.insert(Object).second)
-            continue;
-
-        for (RObject* Child : Object->GetChildren())
-            Pending.Add(Child);
-    }
+    std::vector<RObject*> PackageTree;
+    CollectOwnedObjectTree(const_cast<RPackage*>(Package), PackageTree);
+    std::unordered_set<const RObject*> PackageObjects(
+        PackageTree.begin(), PackageTree.end());
 
     struct FPackageReferenceCheck
     {
@@ -771,18 +773,23 @@ bool FAssetManager::HasExternalReferencesToPackage(
         if (!Owner || Owner->GetPackage() == Package)
             continue;
 
-        const FClassInfo* Class = Owner->GetClass();
-        if (Class && Class->GetTypeInfo())
+        std::vector<RObject*> OwnerTree;
+        CollectOwnedObjectTree(Owner, OwnerTree);
+        for (RObject* Object : OwnerTree)
         {
-            ObjectVisitation::VisitEngineReferencesWithContext(
-                *Class->GetTypeInfo(),
-                Owner->GetReflectionAddress(),
-                VisitReference,
-                &Check);
-        }
+            const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
+            if (Class && Class->GetTypeInfo())
+            {
+                ObjectVisitation::VisitEngineReferencesWithContext(
+                    *Class->GetTypeInfo(),
+                    Object->GetReflectionAddress(),
+                    VisitReference,
+                    &Check);
+            }
 
-        if (Check.bReferenced)
-            return true;
+            if (Check.bReferenced)
+                return true;
+        }
     }
 
     return false;
@@ -867,22 +874,27 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         if (!Owner)
             continue;
 
-        const FClassInfo* Class = Owner->GetClass();
-        if (Class && Class->GetTypeInfo())
+        std::vector<RObject*> OwnerTree;
+        CollectOwnedObjectTree(Owner, OwnerTree);
+        for (RObject* Object : OwnerTree)
         {
-            ObjectVisitation::VisitEngineReferencesWithContext(
-                *Class->GetTypeInfo(),
-                Owner->GetReflectionAddress(),
-                VisitReference,
-                &Check);
-        }
+            const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
+            if (Class && Class->GetTypeInfo())
+            {
+                ObjectVisitation::VisitEngineReferencesWithContext(
+                    *Class->GetTypeInfo(),
+                    Object->GetReflectionAddress(),
+                    VisitReference,
+                    &Check);
+            }
 
-        if (Check.bReferenced)
-        {
-            TELOS_LOG(LogCore, Warning,
-                "[Asset] Refusing to unload '{}': loaded asset '{}' still references it.",
-                AssetPath.CStr(), Entry.first.CStr());
-            return false;
+            if (Check.bReferenced)
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[Asset] Refusing to unload '{}': loaded asset '{}' or one of its subobjects still references it.",
+                    AssetPath.CStr(), Entry.first.CStr());
+                return false;
+            }
         }
     }
 
