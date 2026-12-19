@@ -42,6 +42,14 @@ struct FShaderProgramParameter
     bool bUsed = false;
 };
 
+// Reflected vertex shader input location for one vertex layout element.
+// Slang assigns SPIR-V/GLSL locations independently of D3D register semantics.
+struct FShaderVertexInput
+{
+    ERHIVertexElement Element = ERHIVertexElement::Position;
+    uint32_t Location = 0;
+};
+
 struct FShaderUniformDesc
 {
     FString Name;
@@ -111,7 +119,8 @@ class RenderCore_API FShaderProgram
 public:
     bool Create(FRenderDevice& Device, const FRHIShaderModuleDesc& VertexShader,
         const FRHIShaderModuleDesc& FragmentShader,
-        const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
+        const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>(),
+        const TArray<FShaderVertexInput>& VertexInputs = TArray<FShaderVertexInput>());
     bool Create(FRenderDevice& Device, const FRHIShaderModuleDesc& ComputeShader,
         const uint32_t ThreadGroupSize[3],
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
@@ -120,6 +129,8 @@ public:
     bool IsCompute() const { return bCompute; }
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
+    const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
+    const FShaderVertexInput* FindVertexInput(ERHIVertexElement Element) const;
     const FShaderProgramParameter* FindParameter(const char* Name) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
 
@@ -168,6 +179,7 @@ private:
     TArray<FResourceBinding> ResourceBindings;
     TArray<FNamedUniform> NamedUniforms;
     TArray<FShaderProgramParameter> Parameters;
+    TArray<FShaderVertexInput> VertexInputs;
     TUniquePtr<IRHIShaderModule> VertexShader;
     TUniquePtr<IRHIShaderModule> FragmentShader;
     TUniquePtr<IRHIShaderModule> ComputeShader;

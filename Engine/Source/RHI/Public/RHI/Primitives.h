@@ -391,6 +391,8 @@ struct FRHIVertexStreamDesc
 
 struct FRHIVertexAttributeDesc
 {
+    ERHIVertexElement Element = ERHIVertexElement::Position;
+    // Target shader input location (e.g. SPIR-V Location or GLSL location).
     uint32_t Location = 0;
     uint32_t Binding = 0;
     ERHIVertexFormat Format = ERHIVertexFormat::Float3;

@@ -186,7 +186,8 @@ bool FShaderProgram::Create(
     FRenderDevice& Device,
     const FRHIShaderModuleDesc& VertexDesc,
     const FRHIShaderModuleDesc& FragmentDesc,
-    const TArray<FShaderProgramParameter>& InParameters)
+    const TArray<FShaderProgramParameter>& InParameters,
+    const TArray<FShaderVertexInput>& InVertexInputs)
 {
     Destroy();
     if (!Device.IsInitialized() || !VertexDesc.IsValid() || !FragmentDesc.IsValid()
@@ -207,8 +208,19 @@ bool FShaderProgram::Create(
         return false;
     }
 
+    VertexInputs = InVertexInputs;
     bCompute = false;
     return true;
+}
+
+const FShaderVertexInput* FShaderProgram::FindVertexInput(ERHIVertexElement Element) const
+{
+    for (const FShaderVertexInput& Input : VertexInputs)
+    {
+        if (Input.Element == Element)
+            return &Input;
+    }
+    return nullptr;
 }
 
 bool FShaderProgram::Create(
@@ -463,6 +475,7 @@ void FShaderProgram::Destroy()
     ResourceBindings.Empty();
     NamedUniforms.Empty();
     Parameters.Empty();
+    VertexInputs.Empty();
     VertexShader.Reset();
     FragmentShader.Reset();
     ComputeShader.Reset();

@@ -9,6 +9,70 @@
 
 namespace
 {
+    bool SemanticEquals(const FString& Semantic, const char* Expected)
+    {
+        const char* Actual = Semantic.CStr();
+        if (!Actual || !Expected)
+            return false;
+        while (*Actual && *Expected)
+        {
+            char A = *Actual++;
+            char B = *Expected++;
+            if (A >= 'a' && A <= 'z')
+                A = static_cast<char>(A - 'a' + 'A');
+            if (A != B)
+                return false;
+        }
+        return *Actual == '\0' && *Expected == '\0';
+    }
+
+    bool TryMapVertexElement(const FString& Semantic, uint32_t SemanticIndex,
+        ERHIVertexElement& OutElement)
+    {
+        if (SemanticEquals(Semantic, "POSITION"))
+        {
+            OutElement = ERHIVertexElement::Position;
+            return true;
+        }
+        if (SemanticEquals(Semantic, "NORMAL"))
+        {
+            OutElement = ERHIVertexElement::Normal;
+            return true;
+        }
+        if (SemanticEquals(Semantic, "TANGENT"))
+        {
+            OutElement = ERHIVertexElement::Tangent;
+            return true;
+        }
+        if (SemanticEquals(Semantic, "BINORMAL") || SemanticEquals(Semantic, "BITANGENT"))
+        {
+            OutElement = ERHIVertexElement::Bitangent;
+            return true;
+        }
+        if (SemanticEquals(Semantic, "TEXCOORD"))
+        {
+            if (SemanticIndex == 0) { OutElement = ERHIVertexElement::TexCoord0; return true; }
+            if (SemanticIndex == 1) { OutElement = ERHIVertexElement::TexCoord1; return true; }
+            return false;
+        }
+        if (SemanticEquals(Semantic, "COLOR"))
+        {
+            if (SemanticIndex == 0) { OutElement = ERHIVertexElement::Color0; return true; }
+            return false;
+        }
+        if (SemanticEquals(Semantic, "BLENDINDICES"))
+        {
+            OutElement = ERHIVertexElement::BlendIndices;
+            return true;
+        }
+        if (SemanticEquals(Semantic, "BLENDWEIGHT") || SemanticEquals(Semantic, "BLENDWEIGHTS"))
+        {
+            OutElement = ERHIVertexElement::BlendWeights;
+            return true;
+        }
+        return false;
+    }
+
     ERHIShaderStage ToRHIStage(EShaderStage Stage)
     {
         switch (Stage)
@@ -424,6 +488,20 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
+    TArray<FShaderVertexInput> VertexInputs;
+    for (const FShaderInterfaceVariable& Input : VertexInterface.Inputs)
+    {
+        if (Input.bSystemValue)
+            continue;
+        ERHIVertexElement Element = ERHIVertexElement::Position;
+        if (!TryMapVertexElement(Input.Semantic, Input.SemanticIndex, Element))
+            continue;
+        FShaderVertexInput Entry;
+        Entry.Element = Element;
+        Entry.Location = Input.Location;
+        VertexInputs.Add(Entry);
+    }
+
     TArray<uint8_t> VertexBinary;
     TArray<uint8_t> FragmentBinary;
     if (!ReadCompiledShader(EffectiveDesc.VertexShader.OutputPath, VertexBinary)
@@ -459,7 +537,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FragmentModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
-    if (!CreatedProgram.Create(Device, VertexModule, FragmentModule, ProgramParameters))
+    if (!CreatedProgram.Create(Device, VertexModule, FragmentModule, ProgramParameters, VertexInputs))
     {
         return false;
     }

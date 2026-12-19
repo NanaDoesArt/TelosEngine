@@ -775,6 +775,12 @@ bool FShaderCompiler::CompileToTarget(
         Arguments.Add("-profile");
         Arguments.Add(Desc.Profile);
     }
+    if (Desc.Target == "spirv")
+    {
+        // Slang names SPIR-V entry points "main" by default. Keep the engine
+        // entry point name so RHI backends can address the compiled stage.
+        Arguments.Add("-fvk-use-entrypoint-name");
+    }
     Arguments.Add(Desc.bColumnMajorMatrices
         ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
     Arguments.Add("-entry");

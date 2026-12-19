@@ -280,11 +280,17 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
         Stream.Binding = 0;
         Stream.Stride = Layout.Stride;
         Desc.VertexStreams.Add(Stream);
+        const bool bUseReflectedInputs = !Program.GetVertexInputs().IsEmpty();
         for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
         {
             const FRHIVertexAttribute& Source = Layout.Attributes[Index];
+            const FShaderVertexInput* Reflected = Program.FindVertexInput(Source.Element);
+            if (bUseReflectedInputs && !Reflected)
+                continue; // Not consumed by the compiled vertex shader.
+
             FRHIVertexAttributeDesc Attribute;
-            Attribute.Location = VertexLocation(Source.Element);
+            Attribute.Element = Source.Element;
+            Attribute.Location = Reflected ? Reflected->Location : VertexLocation(Source.Element);
             Attribute.Binding = 0;
             Attribute.Format = Source.Format;
             Attribute.Offset = Source.Offset;

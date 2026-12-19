@@ -224,6 +224,23 @@ namespace
         }
     }
 
+    uint32_t SemanticSlotForElement(ERHIVertexElement Element)
+    {
+        switch (Element)
+        {
+        case ERHIVertexElement::Position: return 0;
+        case ERHIVertexElement::Normal: return 1;
+        case ERHIVertexElement::Tangent: return 2;
+        case ERHIVertexElement::Bitangent: return 3;
+        case ERHIVertexElement::TexCoord0: return 4;
+        case ERHIVertexElement::TexCoord1: return 5;
+        case ERHIVertexElement::Color0: return 6;
+        case ERHIVertexElement::BlendIndices: return 7;
+        case ERHIVertexElement::BlendWeights: return 8;
+        default: return 0;
+        }
+    }
+
     nri::AccessStage ToNriAccessStage(ERHIResourceState State)
     {
         nri::AccessStage Result{};
@@ -2116,7 +2133,8 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     {
         nri::VertexAttributeDesc NativeAttribute{};
         uint32_t SemanticIndex = 0;
-        NativeAttribute.d3d.semanticName = SemanticForLocation(Attribute.Location, SemanticIndex);
+        NativeAttribute.d3d.semanticName = SemanticForLocation(
+            SemanticSlotForElement(Attribute.Element), SemanticIndex);
         NativeAttribute.d3d.semanticIndex = SemanticIndex;
         NativeAttribute.vk.location = Attribute.Location;
         NativeAttribute.offset = Attribute.Offset;
