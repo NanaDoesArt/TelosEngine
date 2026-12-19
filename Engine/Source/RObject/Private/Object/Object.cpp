@@ -880,7 +880,10 @@ RObject* FObjectRegistry::ConstructObjectByName(const FString& Name, RObject* In
         return nullptr;
     }
 
-    return ConstructInternal(Info, InOuter);
+    // Keep name-based construction on the same validation path as typed
+    // construction. In particular, Abstract metadata must not be bypassable
+    // merely because the caller supplied a class name.
+    return ConstructObjectOfClass(Info, InOuter, Info);
 }
 
 const RObject* FObjectRegistry::GetCDO(const FString& Name) const
