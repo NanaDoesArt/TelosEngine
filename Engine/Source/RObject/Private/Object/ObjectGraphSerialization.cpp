@@ -325,6 +325,52 @@ bool LoadObjectGraph(
         }
     }
 
+    // Version 2 records describe a self-contained ownership tree. Validate
+    // that every non-root record's Outer chain reaches the graph root before
+    // running any constructors or mutating the object registry.
+    if (Version >= 2)
+    {
+        std::unordered_map<std::string, size_t> RecordIndices;
+        try
+        {
+            RecordIndices.reserve(Records.size());
+            for (size_t Index = 0; Index < Records.size(); ++Index)
+                RecordIndices.emplace(Records[Index].PersistentID.CStr(), Index);
+        }
+        catch (...)
+        {
+            Ar.SetError();
+            return false;
+        }
+
+        const std::string RootID = Records.front().PersistentID.CStr();
+        for (size_t Index = 1; Index < Records.size(); ++Index)
+        {
+            std::string OuterID = Records[Index].OuterPersistentID.CStr();
+            std::unordered_set<std::string> Visited;
+            bool bReachedRoot = false;
+            for (size_t Depth = 0; Depth < Records.size(); ++Depth)
+            {
+                if (OuterID == RootID)
+                {
+                    bReachedRoot = true;
+                    break;
+                }
+                if (OuterID.empty() || !Visited.insert(OuterID).second)
+                    break;
+                const auto OuterRecord = RecordIndices.find(OuterID);
+                if (OuterRecord == RecordIndices.end() || OuterRecord->second == 0)
+                    break;
+                OuterID = Records[OuterRecord->second].OuterPersistentID.CStr();
+            }
+            if (!bReachedRoot)
+            {
+                Ar.SetError();
+                return false;
+            }
+        }
+    }
+
     if ((RequiredBaseClass && !Registry.IsRegisteredClass(RequiredBaseClass)) ||
         (RequiredExactClass && !Registry.IsRegisteredClass(RequiredExactClass)))
     {
