@@ -146,11 +146,11 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     if (!BeginBarriers.IsEmpty()
         && !CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
     {
-        CommandList->End();
+        GetActiveFrameResources().CommandList->End();
         return;
     }
     FRHIRenderPassDesc Desc;
-    Desc.Framebuffer = bWindowPass ? TransientFramebuffer.Get() : Target->Framebuffer.Get();
+    Desc.Framebuffer = bWindowPass ? GetActiveFrameResources().TransientFramebuffer.Get() : Target->Framebuffer.Get();
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
     FRHIColorAttachmentOps ColorOps;
@@ -166,7 +166,7 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Desc.DebugName = DebugName;
     if (!CommandList->BeginRenderPass(Desc))
     {
-        CommandList->End();
+        GetActiveFrameResources().CommandList->End();
         return;
     }
 
@@ -175,14 +175,14 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     RHIViewport.Y = static_cast<float>(Viewport.Min.Y);
     RHIViewport.Width = static_cast<float>(Viewport.Width());
     RHIViewport.Height = static_cast<float>(Viewport.Height());
-    CommandList->SetViewport(RHIViewport);
-    CommandList->SetScissor(FRHIRect(Viewport.Min.X, Viewport.Min.Y,
+    GetActiveFrameResources().CommandList->SetViewport(RHIViewport);
+    GetActiveFrameResources().CommandList->SetScissor(FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height())));
     bRecording = true;
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
     CurrentPipeline = nullptr;
-    BindingSets.Empty();
+    GetActiveFrameResources().BindingSets.Empty();
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
@@ -261,7 +261,7 @@ void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
         return;
     CurrentVertexBuffer = &Buffer;
     FRHIBufferView View = Buffer.GetView();
-    CommandList->SetVertexBuffers(0, &View, 1);
+    GetActiveFrameResources().CommandList->SetVertexBuffers(0, &View, 1);
 }
 void FRenderPass::BindProgram(FShaderProgram& Program)
 {
@@ -335,20 +335,20 @@ void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 {
     if (!bRecording || !Buffer.IsValid())
         return;
-    CommandList->SetIndexBuffer(Buffer.GetView(),
+    GetActiveFrameResources().CommandList->SetIndexBuffer(Buffer.GetView(),
         Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16);
 }
 bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
         return false;
-    BindingSets = Program.CreateBindingSets(*Device);
-    if (BindingSets.Num() != Program.ResourceLayouts.Num())
+    GetActiveFrameResources().BindingSets = Program.CreateBindingSets(*Device);
+    if (GetActiveFrameResources().BindingSets.Num() != Program.ResourceLayouts.Num())
         return false;
 
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(BindingSets.Num()); ++SetIndex)
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(GetActiveFrameResources().BindingSets.Num()); ++SetIndex)
     {
-        TUniquePtr<IRHIBindingSet>& BindingSet = BindingSets[static_cast<int32_t>(SetIndex)];
+        TUniquePtr<IRHIBindingSet>& BindingSet = GetActiveFrameResources().BindingSets[static_cast<int32_t>(SetIndex)];
         if (!BindingSet.IsValid()
             || !CommandList->SetBindingSet(SetIndex, *BindingSet))
         {
@@ -370,19 +370,19 @@ void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t
 void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
     if (bRecording && VertexCount)
-        CommandList->Draw(VertexCount, 1, FirstVertex, 0);
+        GetActiveFrameResources().CommandList->Draw(VertexCount, 1, FirstVertex, 0);
 }
 void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
     if (bRecording && IndexCount)
-        CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
+        GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
 }
 bool FRenderPass::Submit()
 {
-    if (!Queue || !CommandList.IsValid() || !Fence.IsValid())
+    if (!Queue || !bHasActiveFrame)
         return false;
     FRHIQueueSubmitDesc Desc;
-    Desc.CommandLists.Add(CommandList.Get());
+    Desc.CommandLists.Add(GetActiveFrameResources().CommandList.Get());
     const bool bNeedsAcquireWait =
         bWindowPass && Target && !Target->bAcquireFenceConsumed;
     if (bNeedsAcquireWait)
@@ -396,21 +396,22 @@ bool FRenderPass::Submit()
         Desc.Waits.Add(AcquireWait);
     }
     FRHIQueueFencePoint Signal;
-    Signal.Fence = Fence.Get();
-    Signal.Value = FenceValue + 1;
+    FFrameResources& Frame = GetActiveFrameResources();
+    Signal.Fence = Frame.Fence.Get();
+    Signal.Value = Frame.FenceValue + 1;
     Desc.Signals.Add(Signal);
     if (!RHIIsSuccess(Queue->Submit(Desc)))
         return false;
     if (bNeedsAcquireWait)
         Target->bAcquireFenceConsumed = true;
-    FenceValue = Signal.Value;
+    Frame.FenceValue = Signal.Value;
     return true;
 }
 void FRenderPass::End()
 {
-    if (!bRecording)
+    if (!bRecording || !bHasActiveFrame)
         return;
-    CommandList->EndRenderPass();
+    GetActiveFrameResources().CommandList->EndRenderPass();
 
     TArray<FRHIResourceBarrierDesc> EndBarriers;
     if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
@@ -446,6 +447,7 @@ void FRenderPass::End()
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
     AcquiredColorImage = nullptr;
+    bHasActiveFrame = false;
 }
 
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
