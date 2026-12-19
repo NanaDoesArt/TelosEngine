@@ -454,6 +454,11 @@ bool FAssetManager::SaveAsset(
     if (!IsValidVirtualPath(AssetPath))
         return SetError(OutError, "The asset path is invalid.");
 
+    if (HasExternalAssetObjectReferences(Asset))
+        return SetError(OutError,
+            "The asset contains a hard object reference to another addressable asset. "
+            "Use FAssetReference for cross-asset dependencies.");
+
     RPackage* Package = Asset->GetPackage();
     if (!Package)
         return SetError(OutError, "The asset is not owned by an RPackage.");
@@ -640,6 +645,61 @@ RAsset* FAssetManager::FindLoadedAsset(const FString& AssetPath) const
     FObjectRegistry::Get().CheckGameThread("FAssetManager::FindLoadedAsset");
     const TWeakObjectPtr<RAsset>* Found = LoadedAssets.Find(AssetPath);
     return Found ? Found->Get() : nullptr;
+}
+
+bool FAssetManager::HasExternalAssetObjectReferences(const RAsset* Asset) const
+{
+    if (!Asset)
+        return false;
+
+    struct FAssetGraphCheck
+    {
+        const RAsset* Root = nullptr;
+        std::vector<RObject*> Pending;
+        std::unordered_set<RObject*> Seen;
+        bool bHasExternalAsset = false;
+    } Check;
+
+    Check.Root = Asset;
+    Check.Seen.insert(const_cast<RAsset*>(Asset));
+    Check.Pending.push_back(const_cast<RAsset*>(Asset));
+
+    const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
+    {
+        auto* State = static_cast<FAssetGraphCheck*>(Context);
+        if (!Referenced || State->bHasExternalAsset)
+            return;
+
+        RAsset* ReferencedAsset = Cast<RAsset>(Referenced);
+        if (!ReferencedAsset)
+            ReferencedAsset = Referenced->GetTypedOuter<RAsset>();
+
+        if (ReferencedAsset && ReferencedAsset != State->Root &&
+            ReferencedAsset->HasAssetPath())
+        {
+            State->bHasExternalAsset = true;
+            return;
+        }
+
+        if (State->Seen.insert(Referenced).second)
+            State->Pending.push_back(Referenced);
+    };
+
+    for (size_t Index = 0; Index < Check.Pending.size() && !Check.bHasExternalAsset; ++Index)
+    {
+        RObject* Object = Check.Pending[Index];
+        const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
+        if (!Class || !Class->GetTypeInfo())
+            return true;
+
+        ObjectVisitation::VisitEngineReferencesWithContext(
+            *Class->GetTypeInfo(),
+            Object->GetReflectionAddress(),
+            VisitReference,
+            &Check);
+    }
+
+    return Check.bHasExternalAsset;
 }
 
 bool FAssetManager::HasAssetsInPackage(const RPackage* Package) const
