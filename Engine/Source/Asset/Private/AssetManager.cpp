@@ -434,11 +434,12 @@ RAsset* FAssetManager::CreateAsset(
 
 bool FAssetManager::SaveAsset(RAsset* Asset, FString* OutError)
 {
+    ClearError(OutError);
+    FObjectRegistry::Get().CheckGameThread("FAssetManager::SaveAsset");
+
     if (!Asset || !Asset->HasAssetPath())
-    {
-        ClearError(OutError);
         return SetError(OutError, "The asset has no assigned asset path.");
-    }
+
     return SaveAsset(Asset, Asset->GetAssetPath(), OutError);
 }
 
@@ -463,8 +464,8 @@ bool FAssetManager::SaveAsset(
             "Use FAssetReference for cross-asset dependencies.");
 
     RPackage* Package = Asset->GetPackage();
-    if (!Package)
-        return SetError(OutError, "The asset is not owned by an RPackage.");
+    if (!Package || Asset->GetOuter() != Package)
+        return SetError(OutError, "An addressable asset must be a direct child of an RPackage.");
 
     FString PackagePath;
     FString RelativePath;
@@ -629,11 +630,12 @@ RAsset* FAssetManager::LoadAsset(
     }
 
     RAsset* Asset = Cast<RAsset>(RootObject);
-    if (!Asset || Asset->GetPackage() != Package || Asset->GetAssetPath() != AssetPath)
+    if (!Asset || Asset->GetOuter() != Package ||
+        Asset->GetPackage() != Package || Asset->GetAssetPath() != AssetPath)
     {
         if (RootObject)
             Destroy(RootObject);
-        SetError(OutError, "The restored object is not a valid asset at the requested path.");
+        SetError(OutError, "The restored object is not a top-level asset at the requested path.");
         return nullptr;
     }
 
@@ -810,8 +812,14 @@ void FAssetManager::IndexLoadedAssetsInMountedPackages()
 
             if (RAsset* Asset = Cast<RAsset>(Object))
             {
-                if (Asset->HasAssetPath())
+                // Only direct children of the mounted package are independently
+                // addressable assets. Nested RAsset-derived objects are asset
+                // subobjects and must not claim their own virtual paths.
+                if (Asset->GetOuter() == Package && Asset->HasAssetPath() &&
+                    IsPathWithinPackage(Asset->GetAssetPath(), Package->GetPackagePath()))
+                {
                     LoadedAssets.Add(Asset->GetAssetPath(), TWeakObjectPtr<RAsset>(Asset));
+                }
             }
 
             for (RObject* Child : Object->GetChildren())
