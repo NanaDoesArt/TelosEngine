@@ -158,6 +158,45 @@ refuse while any object in the target tree is pinned by `TSharedObjectPtr`.
 A runtime object that needs to keep an asset alive should hold a shared object
 handle; a raw object pointer does not pin lifetime.
 
+## Persistence and filesystem invariants
+
+Version-2 object graphs are self-contained ownership trees. Saving a referenced
+subobject also includes its Outer ancestors up to the graph root. Loading validates
+that every non-root record's Outer chain reaches the root before constructing any
+objects; it does not resolve missing Outer identities against unrelated live
+objects. This prevents an asset from being saved with an incomplete hierarchy or
+loaded with subobjects attached outside its package.
+
+Asset file paths are checked by Core against the canonical mounted directory.
+Existing symbolic-link components are rejected for descriptor, create, save and
+load paths. Recursive registry scans also skip symbolic links. Core atomic writes
+reserve a unique sibling temporary directory before writing and publish the
+completed file by rename, avoiding collisions between concurrent writers.
+
+These checks defend against ordinary pre-existing symlink/path mistakes. They are
+not a security boundary against a hostile process concurrently replacing directory
+components between validation and file access; race-free directory-handle-relative
+I/O remains a future hardening task.
+
+## Regression scenarios
+
+The following cases should be covered by automated tests when an engine test
+harness is introduced:
+
+- Save and reload an asset whose reflected reference points to a nested child
+  whose Outer parent is not itself referenced.
+- Save and reload cyclic reflected references between objects in one asset tree.
+- Reject a graph with a hard reference outside the asset-owned tree.
+- Reject a graph whose serialized Outer chain is missing, cyclic or disconnected
+  from its root, without leaving partially constructed objects registered.
+- Reject create, save and load paths that traverse an existing symbolic link
+  outside the mounted directory.
+- Ensure registry scans do not index symbolic-link files or directories.
+- Run concurrent atomic writes to the same destination and verify that the
+  published file is one complete payload, never a mixture or truncated temporary.
+- Verify package remounting preserves the package PersistentID and that malformed
+  or truncated descriptors/assets fail without corrupting the registry.
+
 ## Threading and current scope
 
 The object registry and its handles follow the existing game-thread contract.
