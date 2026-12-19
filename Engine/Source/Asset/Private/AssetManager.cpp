@@ -547,10 +547,10 @@ bool FAssetManager::SaveAsset(
     if (!IsValidVirtualPath(AssetPath))
         return SetError(OutError, "The asset path is invalid.");
 
-    if (HasExternalAssetObjectReferences(Asset))
+    if (HasExternalObjectReferences(Asset))
         return SetError(OutError,
-            "The asset contains a hard object reference to another addressable asset. "
-            "Use FAssetReference for cross-asset dependencies.");
+            "The asset object graph contains a hard reference outside its owned Outer tree. "
+            "Use FAssetReference for independently addressable asset dependencies.");
 
     RPackage* Package = Asset->GetPackage();
     if (!Package || Asset->GetOuter() != Package)
@@ -783,33 +783,27 @@ RAsset* FAssetManager::FindLoadedAsset(const FString& AssetPath) const
     return Found ? Found->Get() : nullptr;
 }
 
-bool FAssetManager::HasExternalAssetObjectReferences(const RAsset* Asset) const
+bool FAssetManager::HasExternalObjectReferences(const RAsset* Asset) const
 {
     if (!Asset)
         return false;
 
     std::vector<RObject*> AssetObjects;
     CollectOwnedObjectTree(const_cast<RAsset*>(Asset), AssetObjects);
+    std::unordered_set<const RObject*> OwnedObjects(
+        AssetObjects.begin(), AssetObjects.end());
 
-    struct FAssetReferenceCheck
+    struct FAssetGraphCheck
     {
-        const RAsset* Root = nullptr;
-        bool bHasExternalAsset = false;
-    } Check{ Asset, false };
+        const std::unordered_set<const RObject*>* OwnedObjects = nullptr;
+        bool bHasExternalReference = false;
+    } Check{ &OwnedObjects, false };
 
     const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
     {
-        auto* State = static_cast<FAssetReferenceCheck*>(Context);
-        if (!Referenced || State->bHasExternalAsset)
-            return;
-
-        RAsset* ReferencedAsset = Cast<RAsset>(Referenced);
-        if (!ReferencedAsset)
-            ReferencedAsset = Referenced->GetTypedOuter<RAsset>();
-
-        if (ReferencedAsset && ReferencedAsset != State->Root &&
-            ReferencedAsset->HasAssetPath())
-            State->bHasExternalAsset = true;
+        auto* State = static_cast<FAssetGraphCheck*>(Context);
+        if (Referenced && !State->OwnedObjects->contains(Referenced))
+            State->bHasExternalReference = true;
     };
 
     for (RObject* Object : AssetObjects)
@@ -824,7 +818,7 @@ bool FAssetManager::HasExternalAssetObjectReferences(const RAsset* Asset) const
             VisitReference,
             &Check);
 
-        if (Check.bHasExternalAsset)
+        if (Check.bHasExternalReference)
             return true;
     }
 
