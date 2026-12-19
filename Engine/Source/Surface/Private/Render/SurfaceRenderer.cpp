@@ -1,6 +1,7 @@
 #include "Render/SurfaceRenderer.h"
 
 #include "Core.h"
+#include "Async/ThreadContext.h"
 #include "RenderCore/RenderDevice.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -57,6 +58,7 @@ void FSurfaceRenderer::ShutdownWindow(SurfaceWindow& Window)
 
 void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
 {
+    FThreadContext::CheckRenderThread("FSurfaceRenderer::RenderWindow");
     FSurfaceRenderTarget* Target = Window.GetRenderTarget();
     FSurfaceCompositor* Compositor = Window.GetCompositor();
 

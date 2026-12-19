@@ -191,10 +191,16 @@ void RDefaultEngine::Tick(const FFrameTime& FrameTime)
     Super::Tick(FrameTime);
 }
 
-void RDefaultEngine::Render(float DeltaSeconds)
+void RDefaultEngine::PrepareRender(float DeltaSeconds)
 {
     if (SceneViewportManager)
-        SceneViewportManager->Render(DeltaSeconds, GetShaderProgramFactory());
+        SceneViewportManager->PrepareRender(DeltaSeconds);
+}
+
+void RDefaultEngine::Render(float)
+{
+    if (SceneViewportManager)
+        SceneViewportManager->RenderPrepared(GetShaderProgramFactory());
 }
 
 void RDefaultEngine::Serialize(FArchive& Ar)

@@ -33,6 +33,7 @@ public:
     Engine_API virtual void Shutdown() override;
     Engine_API virtual void Start() override;
     Engine_API virtual void Tick(const FFrameTime& FrameTime) override;
+    Engine_API virtual void PrepareRender(float DeltaSeconds) override;
     Engine_API virtual void Render(float DeltaSeconds) override;
     Engine_API virtual void Serialize(FArchive& Ar) override;
 

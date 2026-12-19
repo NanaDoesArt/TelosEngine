@@ -1,6 +1,7 @@
 #include "Renderer/SceneRenderer.h"
 
 #include "Logging/Log.h"
+#include "Async/ThreadContext.h"
 
 #include "Renderer/Scene.h"
 
@@ -100,6 +101,8 @@ void FSceneRenderer::RenderViewFamily(
     FSceneRenderContext& Context,
     const FSceneViewFamily& ViewFamily)
 {
+    FThreadContext::CheckRenderThread("FSceneRenderer::RenderViewFamily");
+
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
         return;
 
