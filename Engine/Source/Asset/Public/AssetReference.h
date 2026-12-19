@@ -2,8 +2,10 @@
 
 #include "AssetAPI.h"
 #include "Containers/String.h"
-#include "Archive.h"
 #include "AssetManager.h"
+#include "Serialization.h"
+
+#include <type_traits>
 
 #include "AssetReference.generated.h"
 
