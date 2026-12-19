@@ -144,9 +144,10 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     }
 
     if (!BeginBarriers.IsEmpty()
-        && !CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
+        && !GetActiveFrameResources().CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
     {
         GetActiveFrameResources().CommandList->End();
+        bHasActiveFrame = false;
         return;
     }
     FRHIRenderPassDesc Desc;
@@ -164,9 +165,10 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Desc.DepthStencil.DepthStoreOp = ERHIAttachmentStoreOp::Store;
     Desc.DepthStencil.ClearDepth = 1.0f;
     Desc.DebugName = DebugName;
-    if (!CommandList->BeginRenderPass(Desc))
+    if (!GetActiveFrameResources().CommandList->BeginRenderPass(Desc))
     {
         GetActiveFrameResources().CommandList->End();
+        bHasActiveFrame = false;
         return;
     }
 
@@ -433,8 +435,8 @@ void FRenderPass::End()
     }
 
     const bool bBarriersRecorded = EndBarriers.IsEmpty()
-        || CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
-    if (CommandList->End() && bBarriersRecorded && Submit())
+        || GetActiveFrameResources().CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
+    if (GetActiveFrameResources().CommandList->End() && bBarriersRecorded && Submit())
     {
         if (bWindowPass)
             Target->AcquiredColorState = ERHIResourceState::RenderTarget;
