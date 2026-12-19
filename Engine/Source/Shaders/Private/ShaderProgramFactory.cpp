@@ -5,6 +5,7 @@
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 
+#include <algorithm>
 #include <atomic>
 #include <string>
 
@@ -119,7 +120,7 @@ namespace
                         FPaths::Combine(OutputDirectory, FString("Fragment.slang")),
                         CompileDesc.FragmentShader.SourcePath))
                 {
-                    std::filesystem::remove_all(OutputDirectory, Error);
+                    FFileSystem::RemoveDirectoryTree(OutputDirectory);
                     return false;
                 }
 
@@ -147,7 +148,6 @@ namespace
 
             if (!Desc.bKeepIntermediate)
             {
-                Error.clear();
                 std::filesystem::remove_all(OutputDirectory, Error);
             }
 
