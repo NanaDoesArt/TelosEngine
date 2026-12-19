@@ -233,8 +233,6 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         }
     }
 
-    // TMap is unordered, so sort the flattened keys before writing to keep
-    // serialized files deterministic across runs and platforms.
     std::vector<std::pair<std::string, std::string>> SerializedEntries;
     SerializedEntries.reserve(static_cast<std::size_t>(Entries.Num()));
     for (auto It = Entries.begin(); It != Entries.end(); ++It)
@@ -246,6 +244,7 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
     std::sort(SerializedEntries.begin(), SerializedEntries.end(),
         [](const auto& A, const auto& B) { return A.first < B.first; });
 
+    std::string SerializedText;
     std::string CurrentSection;
     bool bHasSection = false;
     for (const auto& Entry : SerializedEntries)
@@ -257,33 +256,12 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         if (!bHasSection || Section != CurrentSection)
         {
             if (bHasSection)
-                Output << '\n';
-            if (!Section.empty())
-                Output << '[' << Section << "]\n";
-            CurrentSection = Section;
-            bHasSection = true;
-        }
-
-        Output << Key << '=';
-        Output << Entry.second << '\n';
-    }
-
-    std::string SerializedText;
-    for (const auto& Entry : SerializedEntries)
-    {
-        const std::string& Combined = Entry.first;
-        const std::size_t Separator = Combined.find('\\x1f');
-        const std::string Section = Separator == std::string::npos ? std::string() : Combined.substr(0, Separator);
-        const std::string Key = Separator == std::string::npos ? Combined : Combined.substr(Separator + 1);
-        if (!bHasSection || Section != CurrentSection)
-        {
-            if (bHasSection)
-                SerializedText.push_back('\\n');
+                SerializedText.push_back('\n');
             if (!Section.empty())
             {
                 SerializedText.push_back('[');
                 SerializedText += Section;
-                SerializedText += "]\\n";
+                SerializedText += "]\n";
             }
             CurrentSection = Section;
             bHasSection = true;
@@ -291,7 +269,7 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         SerializedText += Key;
         SerializedText.push_back('=');
         SerializedText += Entry.second;
-        SerializedText.push_back('\\n');
+        SerializedText.push_back('\n');
     }
 
     TArray<uint8_t> Bytes;
