@@ -3,7 +3,7 @@
 #include "AssetAPI.h"
 #include "AssetRegistry.h"
 #include "Containers/Map.h"
-#include "Asset.h"
+#include "Assets/Asset.h"
 #include "Object/Package.h"
 #include "Templates/WeakObjectPtr.h"
 
