@@ -1747,6 +1747,7 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
         return;
     }
 
+    Obj->BeginDestroy();
     delete Obj;
 }
 
@@ -1827,6 +1828,7 @@ void RObject::SetOuter(RObject* InOuter)
         }
     }
 
+    RObject* PreviousOuter = Outer;
     if (Outer)
     {
         Outer->RemoveChild(this);
@@ -1836,6 +1838,8 @@ void RObject::SetOuter(RObject* InOuter)
     {
         Outer->AddChild(this);
     }
+
+    OnOuterChanged(PreviousOuter, InOuter);
 }
 
 void RObject::AddChild(RObject* Child)
