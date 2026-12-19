@@ -505,6 +505,16 @@ bool FAssetManager::SaveAsset(
         Existing && Existing != Asset)
         return SetError(OutError, "A different live asset already uses this asset path.");
 
+    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    if (PreviousPath.IsEmpty())
+    {
+        std::error_code FileError;
+        if (std::filesystem::exists(FilePath, FileError))
+            return SetError(OutError, "An asset file already exists at this path; load it before saving.");
+        if (FileError)
+            return SetError(OutError, "Could not inspect the destination asset file.");
+    }
+
     Asset->SetAssetPath(AssetPath);
 
     TArray<uint8_t> Bytes;
@@ -525,7 +535,6 @@ bool FAssetManager::SaveAsset(
         return SetError(OutError, "Object graph serialization failed while saving the asset.");
     }
 
-    const std::filesystem::path FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
     if (!WriteAssetFile(FilePath, Bytes, OutError))
     {
         Asset->SetAssetPath(PreviousPath);
@@ -724,22 +733,11 @@ bool FAssetManager::HasAssetsInPackage(const RPackage* Package) const
     if (!Package)
         return false;
 
-    TArray<RObject*> Pending;
-    for (RObject* Child : Package->GetChildren())
-        Pending.Add(Child);
-
-    for (int32_t Index = 0; Index < Pending.Num(); ++Index)
-    {
-        RObject* Object = Pending[Index];
-        if (!Object)
-            continue;
-
-        if (Cast<RAsset>(Object))
+    std::vector<RObject*> PackageTree;
+    CollectOwnedObjectTree(const_cast<RPackage*>(Package), PackageTree);
+    for (RObject* Object : PackageTree)
+        if (Object != Package && Cast<RAsset>(Object))
             return true;
-
-        for (RObject* Child : Object->GetChildren())
-            Pending.Add(Child);
-    }
     return false;
 }
 
@@ -910,19 +908,39 @@ void FAssetManager::UnloadAll()
 
     // Unload at package granularity. Assets in one package can reference one
     // another, so destroying them one at a time would reject valid package-wide
-    // teardown when the graph contains cycles.
-    TArray<FString> PackagePaths;
-    for (const auto& Entry : MountedPackages)
-        PackagePaths.Add(Entry.first);
-
-    for (const FString& PackagePath : PackagePaths)
+    // teardown when the graph contains cycles. Repeat while progress is made so
+    // a package that was initially referenced by another mount can be released
+    // after that other mount has been destroyed.
+    while (!MountedPackages.IsEmpty())
     {
-        FString Error;
-        if (!UnmountPackage(PackagePath, true, &Error))
+        TArray<FString> PackagePaths;
+        for (const auto& Entry : MountedPackages)
+            PackagePaths.Add(Entry.first);
+
+        bool bMadeProgress = false;
+        for (const FString& PackagePath : PackagePaths)
+        {
+            if (!MountedPackages.Contains(PackagePath))
+                continue;
+
+            FString Error;
+            if (UnmountPackage(PackagePath, true, &Error))
+            {
+                bMadeProgress = true;
+            }
+            else
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[Asset] Could not unmount '{}' during UnloadAll(): {}",
+                    PackagePath.CStr(), Error.CStr());
+            }
+        }
+
+        if (!bMadeProgress)
         {
             TELOS_LOG(LogCore, Error,
-                "[Asset] Failed to unmount '{}' during UnloadAll(): {}",
-                PackagePath.CStr(), Error.CStr());
+                "[Asset] UnloadAll stopped because the remaining mounted packages have external hard references.");
+            break;
         }
     }
 
