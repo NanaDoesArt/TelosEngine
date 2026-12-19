@@ -210,6 +210,7 @@ public:
     void End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 private:
+    FRenderDevice* RenderDevice = nullptr;
     IRHIDevice* Device = nullptr;
     IRHICommandQueue* Queue = nullptr;
     ERHICommandQueueType QueueType = ERHICommandQueueType::Compute;

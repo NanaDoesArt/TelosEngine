@@ -753,6 +753,7 @@ FComputePass::~FComputePass()
 bool FComputePass::Create(FRenderDevice& InDevice, const char*)
 {
     Destroy();
+    RenderDevice = &InDevice;
     if (!InDevice.IsInitialized())
         return false;
 
@@ -801,6 +802,7 @@ void FComputePass::Destroy()
     Allocator.Reset();
     Fence.Reset();
     Device = nullptr;
+    RenderDevice = nullptr;
     Queue = nullptr;
     QueueType = ERHICommandQueueType::Compute;
     Program = nullptr;
@@ -954,6 +956,9 @@ void FComputePass::End()
     Signal.Fence = Fence.Get();
     Signal.Value = FenceValue + 1;
     Desc.Signals.Add(Signal);
-    if (RHIIsSuccess(Queue->Submit(Desc)))
+    if (RenderDevice && RenderDevice->ExecuteRHICommand([SubmitQueue = Queue, SubmitDesc = Desc]() mutable
+        {
+            return RHIIsSuccess(SubmitQueue->Submit(SubmitDesc));
+        }))
         FenceValue = Signal.Value;
 }

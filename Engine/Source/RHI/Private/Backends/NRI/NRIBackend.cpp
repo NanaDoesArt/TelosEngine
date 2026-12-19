@@ -708,6 +708,11 @@ public:
 
     const char* GetBackendName() const override { return "NRI"; }
     ERHIGraphicsAPI GetGraphicsAPI() const override;
+    bool SupportsDedicatedQueueSubmissionThread() const override
+    {
+        const ERHIGraphicsAPI API = GetGraphicsAPI();
+        return API == ERHIGraphicsAPI::Vulkan || API == ERHIGraphicsAPI::Direct3D12;
+    }
     FRHIDeviceCapabilities GetCapabilities() const override;
     FRHIFormatCapabilities GetFormatCapabilities(ERHIFormat Format) const override;
 

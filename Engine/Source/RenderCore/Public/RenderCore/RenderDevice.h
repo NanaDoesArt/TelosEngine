@@ -5,8 +5,10 @@
 #include "TypeRegistration.h"
 
 #include <cstdint>
+#include <functional>
 
 class IRHIDevice;
+class FRHISubmissionThread;
 
 RENUM()
 enum class ERenderGraphicsAPI : uint8_t
@@ -41,6 +43,12 @@ public:
     bool Initialize(const FRenderDeviceDesc& Desc);
     void Shutdown();
     void WaitIdle();
+
+    // Executes one backend queue operation on the device's submission owner.
+    // Backends that do not opt into a dedicated RHI thread execute inline on the
+    // calling Render Thread, preserving context/thread-affinity constraints.
+    bool ExecuteRHICommand(std::function<bool()> Command);
+
     bool IsInitialized() const;
     ERenderGraphicsAPI GetGraphicsAPI() const;
 
@@ -55,4 +63,5 @@ private:
 
     IRHIDevice* GetRHI() const;
     TUniquePtr<IRHIDevice> Device;
+    TUniquePtr<FRHISubmissionThread> SubmissionThread;
 };

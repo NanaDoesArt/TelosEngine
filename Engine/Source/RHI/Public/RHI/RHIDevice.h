@@ -22,6 +22,12 @@ public:
 
     virtual const char* GetBackendName() const = 0;
     virtual ERHIGraphicsAPI GetGraphicsAPI() const = 0;
+
+    // Backends opt in only when queue submission and presentation may be owned by
+    // a dedicated host thread. Context-bound backends keep these operations on the
+    // Render Thread by default.
+    virtual bool SupportsDedicatedQueueSubmissionThread() const { return false; }
+
     virtual FRHIDeviceCapabilities GetCapabilities() const = 0;
     virtual FRHIFormatCapabilities GetFormatCapabilities(ERHIFormat Format) const = 0;
 
