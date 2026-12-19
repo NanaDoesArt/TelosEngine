@@ -199,6 +199,8 @@ bool FAssetManager::MountPackage(
     // Give the content package a stable identity across process restarts so those
     // records can restore their Outer relationship to this newly-created root.
     const FString PackageFile = FPaths::Combine(CanonicalDirectory, FString(".tpackage"));
+    if (!FFileSystem::ValidatePathWithinDirectory(CanonicalDirectory, PackageFile, OutError))
+        return SetError(OutError, "The package descriptor path is not safe.");
     bool bCreatedPackageDescriptor = false;
     bool bDescriptorExists = false;
     if (!FFileSystem::Exists(PackageFile, bDescriptorExists, OutError))
@@ -429,6 +431,11 @@ RAsset* FAssetManager::CreateAsset(
     }
 
     const FString FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, FilePath, OutError))
+    {
+        SetError(OutError, "The asset destination path escapes the package or traverses a symbolic link.");
+        return nullptr;
+    }
     bool bFileExists = false;
     if (!FFileSystem::Exists(FilePath, bFileExists, OutError))
     {
@@ -517,6 +524,8 @@ bool FAssetManager::SaveAsset(
         return SetError(OutError, "An asset is already registered at this path; load it before saving.");
 
     const FString FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+    if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, FilePath, OutError))
+        return SetError(OutError, "The asset destination path escapes the package or traverses a symbolic link.");
     if (PreviousPath.IsEmpty())
     {
         bool bFileExists = false;
@@ -636,6 +645,12 @@ RAsset* FAssetManager::LoadAsset(
     if (!AssetData || AssetData->PackagePath != PackagePath)
     {
         SetError(OutError, "The asset is not present in the mounted package registry. Refresh the package after external changes.");
+        return nullptr;
+    }
+
+    if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, AssetData->FilePath, OutError))
+    {
+        SetError(OutError, "The registered asset path escapes the package or traverses a symbolic link.");
         return nullptr;
     }
 
