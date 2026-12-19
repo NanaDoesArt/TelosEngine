@@ -441,13 +441,17 @@ RAsset* FAssetManager::CreateAsset(
         SetError(OutError, "RAsset is not registered.");
         return nullptr;
     }
-    if (!AssetClass)
-        AssetClass = AssetBaseClass;
 
-    if (!Registry.IsRegisteredClass(AssetClass) ||
+    if (!AssetClass || !Registry.IsRegisteredClass(AssetClass) ||
         !AssetClass->IsChildOf(AssetBaseClass))
     {
         SetError(OutError, "The requested class is not a registered RAsset subclass.");
+        return nullptr;
+    }
+
+    if (AssetClass->GetTypeInfo()->Metadata.Has("Abstract"))
+    {
+        SetError(OutError, "Cannot create an asset instance of an abstract class.");
         return nullptr;
     }
 
