@@ -159,6 +159,8 @@ namespace
                 OutPrimitives.Add(Primitive);
     }
 
+}
+
 FSceneRenderer::~FSceneRenderer() = default;
 
 FShaderProgram* FSceneRenderer::FindOrCreateProgram(
