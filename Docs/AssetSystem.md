@@ -1,0 +1,156 @@
+# Asset System
+
+## Architecture
+
+The asset system builds on the existing object runtime rather than introducing a
+second object model.
+
+- `RObject` supplies runtime identity, construction, Outer ownership, reflection
+  class identity and object-graph serialization.
+- `RAsset` is the common abstract base for persistent, addressable content. It
+  lives in the `RObject` module and carries the virtual asset path.
+- `RPackage` is the object-hierarchy root for a mounted content namespace.
+  Content package roots are created and destroyed independently of module package
+  roots, so content ownership does not imply code-module ownership.
+- `FAssetRegistry` indexes asset paths, reflected class paths and package
+  membership from asset file headers. It does not construct objects.
+- `FAssetManager` owns package mounts, synchronous asset creation, saving,
+  loading, loaded-object lookup and unload policy.
+
+The Asset module depends on RObject and Serialization. RObject does not depend on
+the Asset module. Config is not involved in asset construction or loading.
+
+## Identity
+
+Three identities have different responsibilities:
+
+- `RObject::UniqueID` identifies a live object in the current process.
+- `RObject::PersistentID` identifies a serialized object instance across saves.
+- `RAsset::GetAssetPath()` identifies addressable content, for example
+  `/Game/Characters/Hero`.
+
+A package descriptor (`.tpackage`) persists the content `RPackage` object's
+PersistentID. Object-graph records use Outer PersistentIDs when restoring
+referenced subobjects, so the package root must retain its identity across runs.
+
+## Package layout
+
+A mounted directory contains one package descriptor and one file per addressable
+asset:
+
+```text
+Content/
+  .tpackage
+  Characters/
+    Hero.tasset
+  Materials/
+    HeroMaterial.tasset
+```
+
+The corresponding virtual paths are `/Game/Characters/Hero` and
+`/Game/Materials/HeroMaterial`. The asset file stores a versioned envelope
+containing its virtual path and reflected class path, followed by the existing
+RObject object-graph record. The registry reads the envelope only; loading then
+uses the object runtime's graph serializer.
+
+Current package and asset envelopes are versioned independently. GPU handles and
+other device-owned resources must not be serialized as asset payload.
+
+## Basic usage
+
+Mount a content directory once the object runtime and asset classes are registered:
+
+```cpp
+FString Error;
+if (!FAssetManager::Get().MountPackage("/Game", ContentDirectory, &Error))
+{
+    // Handle Error.
+}
+
+RExampleAsset* Asset =
+    FAssetManager::Get().CreateAsset<RExampleAsset>("/Game/Examples/First", &Error);
+if (!Asset)
+{
+    // Handle Error.
+}
+
+// Populate the asset, then persist it.
+Asset->SetValue(42);
+if (!FAssetManager::Get().SaveAsset(Asset, &Error))
+{
+    // Handle Error.
+}
+
+// The registry can enumerate indexed metadata without loading assets.
+const TArray<FAssetData> Assets =
+    FAssetManager::Get().GetAssetRegistry().GetAssetsInPackage("/Game");
+
+// Loading is synchronous and returns the already-loaded instance when possible.
+RExampleAsset* Loaded =
+    FAssetManager::Get().LoadAsset<RExampleAsset>("/Game/Examples/First", &Error);
+```
+
+The generic `RAsset` class is abstract. Creation requires a concrete reflected
+subclass. The example methods and class above are illustrative.
+
+## Serialization contract
+
+Reflection metadata and serialization are separate responsibilities in
+TelosEngine. Marking a field with `RPROPERTY` does **not** automatically cause an
+`RObject` subclass's fields to be serialized. An asset subclass must implement
+its payload serialization and call its parent implementation:
+
+```cpp
+void RExampleAsset::Serialize(FArchive& Ar)
+{
+    Super::Serialize(Ar);
+    Ar << Value;
+    Ar << Dependency;
+}
+```
+
+Calling `Super::Serialize` preserves the common asset path. Ordinary values use
+the Serialization operators. `FAssetReference` has an explicit
+`Serialize(FArchive&)` implementation and can be serialized the same way.
+
+## Asset references
+
+Use an ordinary RObject reference when another object is part of the same
+serialized object graph and shares the appropriate ownership/lifetime. Use
+`FAssetReference` for a dependency on another independently addressable asset:
+
+```cpp
+RPROPERTY()
+FAssetReference Material;
+
+void RExampleAsset::Serialize(FArchive& Ar)
+{
+    Super::Serialize(Ar);
+    Ar << Material;
+}
+```
+
+An `FAssetReference` stores only a virtual path. It does not add the target to
+the referring asset's object graph, pin its lifetime or load it implicitly.
+Calling `Material.Load<RMaterialAsset>()` resolves and synchronously loads it.
+This keeps separately addressable assets independently saveable and unloadable.
+
+The first implementation rejects saving an asset whose reflected object-reference
+graph reaches a *different addressable asset*. Use path-backed references for
+cross-asset dependencies. Individual unload also refuses to destroy an asset
+that another loaded asset or one of its owned subobjects still references through
+the object-reference system.
+
+## Threading and current scope
+
+The object registry and its handles follow the existing game-thread contract.
+Package mounting, registry refresh, asset creation, save, load and unload must
+currently run on that thread. Loading is synchronous.
+
+The current foundation includes package mounting, persistent package identity,
+metadata scanning, per-asset files, object-graph persistence, path-backed
+references and conservative unload checks. It does not yet include asynchronous
+loading, dependency scheduling, asset import pipelines, editor/content-browser
+integration, asset renaming/deletion, or render-resource streaming. Concrete
+render assets such as static meshes still need their own serializable CPU-side
+asset data before their existing GPU-resource containers can be migrated.
