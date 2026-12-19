@@ -259,6 +259,7 @@ bool FAssetManager::MountPackage(
     // Give the content package a stable identity across process restarts so those
     // records can restore their Outer relationship to this newly-created root.
     const std::filesystem::path PackageFile = CanonicalDirectory / ".tpackage";
+    bool bCreatedPackageDescriptor = false;
     if (std::filesystem::exists(PackageFile, Error) && !Error)
     {
         const uint64_t FileSize = std::filesystem::file_size(PackageFile, Error);
@@ -327,11 +328,16 @@ bool FAssetManager::MountPackage(
                 *OutError = FString("Could not write the package descriptor.");
             return false;
         }
+        bCreatedPackageDescriptor = true;
     }
 
     const FString CanonicalDirectoryString(CanonicalDirectory.string().c_str());
     if (!AssetRegistry.ScanPackage(PackagePath, CanonicalDirectoryString, OutError))
     {
+        // A failed mount must not leave behind a descriptor that makes a later
+        // attempt look like an already-initialized package.
+        if (bCreatedPackageDescriptor)
+            std::filesystem::remove(PackageFile, Error);
         Registry.DestroyContentPackage(Package);
         return false;
     }
