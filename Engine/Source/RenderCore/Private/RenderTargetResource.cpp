@@ -42,19 +42,31 @@ FRenderPass::FRenderPass(IRHIDevice& InDevice, FRenderTargetResource& InTarget, 
     : Device(&InDevice), Target(&InTarget), DebugName(InDebugName)
 {
     Queue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
-    Allocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
-    if (Allocator.IsValid())
-        CommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
-    Fence = Device->CreateFence();
+    for (uint32_t Index = 0; Index < FrameResourceCount; ++Index)
+    {
+        FFrameResources& Frame = FrameResources.Emplace();
+        Frame.Allocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
+        if (Frame.Allocator.IsValid())
+            Frame.CommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *Frame.Allocator);
+        Frame.Fence = Device->CreateFence();
+    }
 }
 bool FRenderPass::IsValid() const
 {
-    return Device && Queue && Allocator.IsValid() && CommandList.IsValid() && Fence.IsValid();
+    if (!Device || !Queue || FrameResources.Num() != static_cast<int32_t>(FrameResourceCount))
+        return false;
+    for (const FFrameResources& Frame : FrameResources)
+        if (!Frame.Allocator.IsValid() || !Frame.CommandList.IsValid() || !Frame.Fence.IsValid())
+            return false;
+    return true;
 }
 FRenderPass::~FRenderPass()
 {
-    if (Fence.IsValid() && FenceValue)
-        Fence->Wait(FenceValue, UINT64_MAX);
+    if (bRecording)
+        End();
+    for (FFrameResources& Frame : FrameResources)
+        if (Frame.Fence.IsValid() && Frame.FenceValue)
+            Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX);
 }
 void FRenderPass::SetClearColor(const FLinearColor& Color)
 {
@@ -68,7 +80,7 @@ bool FRenderPass::CreateFramebufferForPass()
 {
     if (!Target || !Device)
         return false;
-    TransientFramebuffer.Reset();
+    GetActiveFrameResources().TransientFramebuffer.Reset();
     if (!Target->IsWindowTarget())
         return Target->Framebuffer.IsValid();
 
@@ -83,26 +95,34 @@ bool FRenderPass::CreateFramebufferForPass()
     Desc.Width = Target->GetWidth();
     Desc.Height = Target->GetHeight();
     Desc.DebugName = DebugName ? DebugName : "WindowFramebuffer";
-    TransientFramebuffer = Device->CreateFramebuffer(Desc);
-    return TransientFramebuffer.IsValid() && TransientFramebuffer->IsValid();
+    GetActiveFrameResources().TransientFramebuffer = Device->CreateFramebuffer(Desc);
+    return GetActiveFrameResources().TransientFramebuffer.IsValid()
+        && GetActiveFrameResources().TransientFramebuffer->IsValid();
 }
 void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport, bool bClear)
 {
-    if (!Device || !Queue || !Allocator.IsValid() || !CommandList.IsValid() || !Fence.IsValid())
+    if (!IsValid())
         return;
     if (InTarget.IsWindowTarget() && !InTarget.bFrameActive)
         return;
     if (bRecording)
         End();
-    if (FenceValue && !RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)))
+
+    ActiveFrameIndex = NextFrameIndex;
+    NextFrameIndex = (NextFrameIndex + 1) % FrameResourceCount;
+    FFrameResources& Frame = GetActiveFrameResources();
+    if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
         return;
+    Frame.BindingSets.Empty();
+    Frame.TransientFramebuffer.Reset();
+    if (!Frame.Allocator->Reset())
+        return;
+
     Target = &InTarget;
-    TransientFramebuffer.Reset();
-    if (!Allocator->Reset() || !CreateFramebufferForPass())
-        return;
     bWindowPass = Target->IsWindowTarget();
-    if (!CommandList->Begin())
+    if (!CreateFramebufferForPass() || !Frame.CommandList->Begin())
         return;
+    bHasActiveFrame = true;
 
     TArray<FRHIResourceBarrierDesc> BeginBarriers;
     FRHIResourceBarrierDesc ColorBegin;
@@ -124,13 +144,14 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     }
 
     if (!BeginBarriers.IsEmpty()
-        && !CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
+        && !GetActiveFrameResources().CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
     {
-        CommandList->End();
+        GetActiveFrameResources().CommandList->End();
+        bHasActiveFrame = false;
         return;
     }
     FRHIRenderPassDesc Desc;
-    Desc.Framebuffer = bWindowPass ? TransientFramebuffer.Get() : Target->Framebuffer.Get();
+    Desc.Framebuffer = bWindowPass ? GetActiveFrameResources().TransientFramebuffer.Get() : Target->Framebuffer.Get();
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
     FRHIColorAttachmentOps ColorOps;
@@ -144,9 +165,10 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Desc.DepthStencil.DepthStoreOp = ERHIAttachmentStoreOp::Store;
     Desc.DepthStencil.ClearDepth = 1.0f;
     Desc.DebugName = DebugName;
-    if (!CommandList->BeginRenderPass(Desc))
+    if (!GetActiveFrameResources().CommandList->BeginRenderPass(Desc))
     {
-        CommandList->End();
+        GetActiveFrameResources().CommandList->End();
+        bHasActiveFrame = false;
         return;
     }
 
@@ -155,14 +177,14 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     RHIViewport.Y = static_cast<float>(Viewport.Min.Y);
     RHIViewport.Width = static_cast<float>(Viewport.Width());
     RHIViewport.Height = static_cast<float>(Viewport.Height());
-    CommandList->SetViewport(RHIViewport);
-    CommandList->SetScissor(FRHIRect(Viewport.Min.X, Viewport.Min.Y,
+    GetActiveFrameResources().CommandList->SetViewport(RHIViewport);
+    GetActiveFrameResources().CommandList->SetScissor(FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height())));
     bRecording = true;
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
     CurrentPipeline = nullptr;
-    BindingSets.Empty();
+    GetActiveFrameResources().BindingSets.Empty();
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
@@ -241,7 +263,7 @@ void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
         return;
     CurrentVertexBuffer = &Buffer;
     FRHIBufferView View = Buffer.GetView();
-    CommandList->SetVertexBuffers(0, &View, 1);
+    GetActiveFrameResources().CommandList->SetVertexBuffers(0, &View, 1);
 }
 void FRenderPass::BindProgram(FShaderProgram& Program)
 {
@@ -311,7 +333,7 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     }
 
     CurrentPipeline = CacheEntry->Pipeline.Get();
-    if (!CurrentPipeline || !CommandList->SetGraphicsPipeline(*CurrentPipeline))
+    if (!CurrentPipeline || !GetActiveFrameResources().CommandList->SetGraphicsPipeline(*CurrentPipeline))
         return;
 
     CurrentProgram = &Program;
@@ -321,22 +343,22 @@ void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 {
     if (!bRecording || !Buffer.IsValid())
         return;
-    CommandList->SetIndexBuffer(Buffer.GetView(),
+    GetActiveFrameResources().CommandList->SetIndexBuffer(Buffer.GetView(),
         Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16);
 }
 bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
         return false;
-    BindingSets = Program.CreateBindingSets(*Device);
-    if (BindingSets.Num() != Program.ResourceLayouts.Num())
+    GetActiveFrameResources().BindingSets = Program.CreateBindingSets(*Device);
+    if (GetActiveFrameResources().BindingSets.Num() != Program.ResourceLayouts.Num())
         return false;
 
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(BindingSets.Num()); ++SetIndex)
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(GetActiveFrameResources().BindingSets.Num()); ++SetIndex)
     {
-        TUniquePtr<IRHIBindingSet>& BindingSet = BindingSets[static_cast<int32_t>(SetIndex)];
+        TUniquePtr<IRHIBindingSet>& BindingSet = GetActiveFrameResources().BindingSets[static_cast<int32_t>(SetIndex)];
         if (!BindingSet.IsValid()
-            || !CommandList->SetBindingSet(SetIndex, *BindingSet))
+            || !GetActiveFrameResources().CommandList->SetBindingSet(SetIndex, *BindingSet))
         {
             return false;
         }
@@ -356,19 +378,19 @@ void FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t
 void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
     if (bRecording && VertexCount)
-        CommandList->Draw(VertexCount, 1, FirstVertex, 0);
+        GetActiveFrameResources().CommandList->Draw(VertexCount, 1, FirstVertex, 0);
 }
 void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
     if (bRecording && IndexCount)
-        CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
+        GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
 }
 bool FRenderPass::Submit()
 {
-    if (!Queue || !CommandList.IsValid() || !Fence.IsValid())
+    if (!Queue || !bHasActiveFrame)
         return false;
     FRHIQueueSubmitDesc Desc;
-    Desc.CommandLists.Add(CommandList.Get());
+    Desc.CommandLists.Add(GetActiveFrameResources().CommandList.Get());
     const bool bNeedsAcquireWait =
         bWindowPass && Target && !Target->bAcquireFenceConsumed;
     if (bNeedsAcquireWait)
@@ -382,21 +404,22 @@ bool FRenderPass::Submit()
         Desc.Waits.Add(AcquireWait);
     }
     FRHIQueueFencePoint Signal;
-    Signal.Fence = Fence.Get();
-    Signal.Value = FenceValue + 1;
+    FFrameResources& Frame = GetActiveFrameResources();
+    Signal.Fence = Frame.Fence.Get();
+    Signal.Value = Frame.FenceValue + 1;
     Desc.Signals.Add(Signal);
     if (!RHIIsSuccess(Queue->Submit(Desc)))
         return false;
     if (bNeedsAcquireWait)
         Target->bAcquireFenceConsumed = true;
-    FenceValue = Signal.Value;
+    Frame.FenceValue = Signal.Value;
     return true;
 }
 void FRenderPass::End()
 {
-    if (!bRecording)
+    if (!bRecording || !bHasActiveFrame)
         return;
-    CommandList->EndRenderPass();
+    GetActiveFrameResources().CommandList->EndRenderPass();
 
     TArray<FRHIResourceBarrierDesc> EndBarriers;
     if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
@@ -418,8 +441,8 @@ void FRenderPass::End()
     }
 
     const bool bBarriersRecorded = EndBarriers.IsEmpty()
-        || CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
-    if (CommandList->End() && bBarriersRecorded && Submit())
+        || GetActiveFrameResources().CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
+    if (GetActiveFrameResources().CommandList->End() && bBarriersRecorded && Submit())
     {
         if (bWindowPass)
             Target->AcquiredColorState = ERHIResourceState::RenderTarget;
@@ -432,6 +455,7 @@ void FRenderPass::End()
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
     AcquiredColorImage = nullptr;
+    bHasActiveFrame = false;
 }
 
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
@@ -490,15 +514,24 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         ColorFormat = SwapChain->GetDesc().ColorFormat;
 
         GraphicsQueue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
-        FrameCommandAllocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
-        if (GraphicsQueue && FrameCommandAllocator.IsValid())
-            FrameCommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *FrameCommandAllocator);
-        FrameFence = Device->CreateFence();
-        if (!GraphicsQueue || !FrameCommandAllocator.IsValid()
-            || !FrameCommandList.IsValid() || !FrameFence.IsValid())
+        if (!GraphicsQueue)
         {
             Destroy();
             return false;
+        }
+
+        for (uint32_t Index = 0; Index < WindowFrameResourceCount; ++Index)
+        {
+            FWindowFrameResources& Frame = WindowFrameResources.Emplace();
+            Frame.Allocator = Device->CreateCommandAllocator(ERHICommandQueueType::Graphics);
+            if (Frame.Allocator.IsValid())
+                Frame.CommandList = Device->CreateCommandList(ERHICommandQueueType::Graphics, *Frame.Allocator);
+            Frame.Fence = Device->CreateFence();
+            if (!Frame.Allocator.IsValid() || !Frame.CommandList.IsValid() || !Frame.Fence.IsValid())
+            {
+                Destroy();
+                return false;
+            }
         }
 
         for (uint32_t Index = 0; Index < SwapChain->GetDesc().BufferCount; ++Index)
@@ -577,10 +610,13 @@ bool FRenderTargetResource::BeginFrame()
     if (bFrameActive && !EndFrame())
         return false;
     if (!SwapChain.IsValid() || !GraphicsQueue
-        || !FrameCommandAllocator.IsValid() || !FrameCommandList.IsValid() || !FrameFence.IsValid())
+        || WindowFrameResources.Num() != static_cast<int32_t>(WindowFrameResourceCount))
         return false;
 
-    if (FrameFenceValue && !RHIIsSuccess(FrameFence->Wait(FrameFenceValue, UINT64_MAX)))
+    ActiveWindowFrameIndex = NextWindowFrameIndex;
+    NextWindowFrameIndex = (NextWindowFrameIndex + 1) % WindowFrameResourceCount;
+    FWindowFrameResources& Frame = GetActiveWindowFrameResources();
+    if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
         return false;
 
     IRHITextureView* Image = nullptr;
@@ -599,6 +635,7 @@ bool FRenderTargetResource::BeginFrame()
     bAcquireFenceConsumed = false;
     AcquiredImageIndex = ImageIndex;
     AcquiredColorState = SwapChainImageStates[static_cast<int32_t>(ImageIndex)];
+    bHasActiveWindowFrame = true;
     bFrameActive = true;
     return true;
 }
@@ -607,11 +644,11 @@ bool FRenderTargetResource::EndFrame()
 {
     if (!bWindowTarget)
         return true;
-    if (!bFrameActive || !AcquiredColorImage || !GraphicsQueue
-        || !FrameCommandAllocator.IsValid() || !FrameCommandList.IsValid() || !FrameFence.IsValid())
+    if (!bFrameActive || !bHasActiveWindowFrame || !AcquiredColorImage || !GraphicsQueue)
         return false;
 
-    if (!FrameCommandAllocator->Reset() || !FrameCommandList->Begin())
+    FWindowFrameResources& Frame = GetActiveWindowFrameResources();
+    if (!Frame.Allocator->Reset() || !Frame.CommandList->Begin())
         return false;
 
     if (AcquiredColorState != ERHIResourceState::Present)
@@ -620,35 +657,36 @@ bool FRenderTargetResource::EndFrame()
         PresentBarrier.Resource = AcquiredColorImage;
         PresentBarrier.Before = AcquiredColorState;
         PresentBarrier.After = ERHIResourceState::Present;
-        if (!FrameCommandList->ResourceBarrier(&PresentBarrier, 1))
+        if (!Frame.CommandList->ResourceBarrier(&PresentBarrier, 1))
         {
-            FrameCommandList->End();
+            Frame.CommandList->End();
             return false;
         }
     }
 
-    if (!FrameCommandList->End())
+    if (!Frame.CommandList->End())
         return false;
 
     FRHIQueueSubmitDesc SubmitDesc;
-    SubmitDesc.CommandLists.Add(FrameCommandList.Get());
+    SubmitDesc.CommandLists.Add(Frame.CommandList.Get());
     FRHIQueueFencePoint Signal;
-    Signal.Fence = FrameFence.Get();
-    Signal.Value = FrameFenceValue + 1;
+    Signal.Fence = Frame.Fence.Get();
+    Signal.Value = Frame.FenceValue + 1;
     SubmitDesc.Signals.Add(Signal);
     if (!RHIIsSuccess(GraphicsQueue->Submit(SubmitDesc)))
         return false;
 
-    FrameFenceValue = Signal.Value;
+    Frame.FenceValue = Signal.Value;
     SwapChainImageStates[static_cast<int32_t>(AcquiredImageIndex)] = ERHIResourceState::Present;
     AcquiredColorState = ERHIResourceState::Present;
 
     FRHIQueueFencePoint WaitPoint;
-    WaitPoint.Fence = FrameFence.Get();
-    WaitPoint.Value = FrameFenceValue;
+    WaitPoint.Fence = Frame.Fence.Get();
+    WaitPoint.Value = Frame.FenceValue;
     const ERHIResult PresentResult = SwapChain->Present(&WaitPoint, 1);
 
     bFrameActive = false;
+    bHasActiveWindowFrame = false;
     AcquiredColorImage = nullptr;
     AcquiredImageFence = nullptr;
     bAcquireFenceConsumed = false;
@@ -668,11 +706,11 @@ void FRenderTargetResource::Destroy()
     Surface.Reset();
     ColorTexture.Destroy();
     DepthTexture.Destroy();
-    FrameCommandList.Reset();
-    FrameCommandAllocator.Reset();
-    FrameFence.Reset();
+    WindowFrameResources.Empty();
+    NextWindowFrameIndex = 0;
+    ActiveWindowFrameIndex = 0;
+    bHasActiveWindowFrame = false;
     GraphicsQueue = nullptr;
-    FrameFenceValue = 0;
     AcquiredColorImage = nullptr;
     AcquiredImageFence = nullptr;
     bAcquireFenceConsumed = false;

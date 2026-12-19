@@ -1,5 +1,6 @@
 #include "GameFramework/World.h"
 
+#include "Async/ThreadContext.h"
 #include <GameFramework/Components/CameraComponent.h>
 #include <GameFramework/Components/PrimitiveComponent.h>
 
@@ -10,18 +11,28 @@
 #include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/PlayerController.h"
-#include "Renderer/Scene.h"
+#include "Engine/Engine.h"
 
 RWorld::RWorld()
-    : Scene(MakeUnique<FScene>()), Subsystems(this)
+    : Subsystems(this)
 {
 }
 
-RWorld::~RWorld()
+RWorld::~RWorld() = default;
+
+void RWorld::BeginDestroy()
 {
+    FThreadContext::CheckGameThread("RWorld::BeginDestroy");
+
     ClearGameRule();
     DeinitializeSubsystems();
-    ClearScenePrimitives();
+
+    // RObject destroys children in its base destructor, which runs only after
+    // RWorld members have been destroyed. Destroy them here while the World's lifetime
+    // and Engine association are still intact, so components can unregister safely.
+    DestroyChildren();
+
+    RObject::BeginDestroy();
 }
 
 void RWorld::InitializeSubsystems()
@@ -193,114 +204,23 @@ WCameraComponent* RWorld::GetActiveCameraComponent() const
     return nullptr;
 }
 
-namespace
-{
-    FScenePrimitive MakeScenePrimitive(const FPrimitiveComponentRenderData& Data)
-    {
-        FScenePrimitive Primitive;
-        Primitive.VertexBuffer = Data.VertexBuffer;
-        Primitive.IndexBuffer = Data.IndexBuffer;
-        Primitive.Program = Data.Program;
-        Primitive.ShaderSource = Data.ShaderSource;
-        Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
-        Primitive.WorldTransformUniform = Data.WorldTransformUniform;
-        Primitive.BaseColorSampler = Data.BaseColorSampler;
-        Primitive.BaseColorTexture = Data.BaseColorTexture;
-        Primitive.PipelineState = Data.PipelineState;
-        for (uint32_t Index = 0; Index < 16; ++Index)
-            Primitive.WorldTransform[Index] = Data.WorldTransform[Index];
-        Primitive.VertexCount = Data.VertexCount;
-        Primitive.IndexCount = Data.IndexCount;
-        Primitive.FirstVertex = Data.FirstVertex;
-        Primitive.FirstIndex = Data.FirstIndex;
-        for (uint32_t Index = 0; Index < 3; ++Index)
-            Primitive.BoundsCenter[Index] = Data.BoundsCenter[Index];
-        Primitive.BoundsRadius = Data.BoundsRadius;
-        Primitive.VisibilityMask = Data.VisibilityMask;
-        Primitive.bHasBounds = Data.bHasBounds;
-        Primitive.bVisible = Data.bVisible;
-        return Primitive;
-    }
-}
-
 void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
 {
-    if (!Scene.IsValid())
-        return;
-
-    const uint64_t ComponentId = Component.GetUniqueID();
-    for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
-    {
-        if (RegisteredPrimitiveComponentIds[Index] == ComponentId)
-        {
-            UpdatePrimitiveComponent(Component);
-            return;
-        }
-    }
-
-    const uint64_t PrimitiveId = Scene->AddPrimitive(MakeScenePrimitive(Component.GetRenderData()));
-    if (PrimitiveId == 0)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[World] Failed to register primitive component {} with the renderer scene.",
-            ComponentId);
-        return;
-    }
-
-    RegisteredPrimitiveComponentIds.Add(ComponentId);
-    RegisteredPrimitiveIds.Add(PrimitiveId);
+    FThreadContext::CheckGameThread("RWorld::RegisterPrimitiveComponent");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->RegisterWorldPrimitive(GetUniqueID(), Component.GetUniqueID(), Component.GetRenderData());
 }
 
 void RWorld::UpdatePrimitiveComponent(WPrimitiveComponent& Component)
 {
-    if (!Scene.IsValid())
-        return;
-
-    const uint64_t ComponentId = Component.GetUniqueID();
-    for (int32_t Index = 0; Index < RegisteredPrimitiveComponentIds.Num(); ++Index)
-    {
-        if (RegisteredPrimitiveComponentIds[Index] != ComponentId)
-            continue;
-
-        Scene->UpdatePrimitive(
-            RegisteredPrimitiveIds[Index],
-            MakeScenePrimitive(Component.GetRenderData()));
-        return;
-    }
-
-    // A state change can arrive before registration when a component is still
-    // finishing setup. Registering here is idempotent.
-    RegisterPrimitiveComponent(Component);
+    FThreadContext::CheckGameThread("RWorld::UpdatePrimitiveComponent");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->UpdateWorldPrimitive(GetUniqueID(), Component.GetUniqueID(), Component.GetRenderData());
 }
 
 void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
 {
-    if (!Scene.IsValid())
-        return;
-
-    for (int32_t Index = RegisteredPrimitiveComponentIds.Num() - 1; Index >= 0; --Index)
-    {
-        if (RegisteredPrimitiveComponentIds[Index] != ComponentId)
-            continue;
-
-        Scene->RemovePrimitive(RegisteredPrimitiveIds[Index]);
-        RegisteredPrimitiveComponentIds.RemoveAt(Index);
-        RegisteredPrimitiveIds.RemoveAt(Index);
-        return;
-    }
-}
-
-void RWorld::ClearScenePrimitives()
-{
-    if (Scene.IsValid())
-        for (uint64_t PrimitiveId : RegisteredPrimitiveIds)
-            Scene->RemovePrimitive(PrimitiveId);
-
-    RegisteredPrimitiveComponentIds.Empty();
-    RegisteredPrimitiveIds.Empty();
-}
-
-FScene& RWorld::GetScene() const
-{
-    return *Scene.Get();
+    FThreadContext::CheckGameThread("RWorld::UnregisterPrimitiveComponent");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->UnregisterWorldPrimitive(GetUniqueID(), ComponentId);
 }

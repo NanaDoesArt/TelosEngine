@@ -14,6 +14,8 @@
 struct FApplicationEvent;
 class RWorld;
 class IShaderProgramFactory;
+class FRendererSceneManager;
+struct FPrimitiveComponentRenderData;
 
 enum class EWorldContextType : uint8_t
 {
@@ -36,6 +38,7 @@ class REngine: public RObject
     GENERATED()
 public:
     Engine_API REngine();
+    Engine_API virtual ~REngine();
     //RObject Interface begin.
     Engine_API virtual void Serialize(FArchive& Ar) override;
     //RObject Interface end.
@@ -70,6 +73,9 @@ public:
     // Override in a project engine to route them to input, UI, and gameplay systems.
     Engine_API virtual void OnApplicationEvent(const FApplicationEvent& Event);
 
+protected:
+    FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
+
 public:
     DECLARE_EVENT(REngine, FOnExitRequested);
     DECLARE_EVENT_TwoParams(REngine, FOnWorldLoaded, RWorld*, EWorldContextType);
@@ -84,12 +90,27 @@ public:
     void RequestExit() { OnExitRequested.Broadcast(); }
 
 private:
+    friend class RWorld;
+
+    bool CreateRendererScene(uint64_t SceneId);
+    void DestroyRendererScene(uint64_t SceneId);
+    void RegisterWorldPrimitive(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FPrimitiveComponentRenderData& Data);
+    void UpdateWorldPrimitive(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FPrimitiveComponentRenderData& Data);
+    void UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId);
+
     RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.
     TArray<FWorldContext> WorldContexts;
     int32_t ActiveWorldContextIndex = -1;
     FSubsystemCollection<REngineSubsystem> Subsystems;
     TUniquePtr<FRenderDevice> RenderDevice;
     TUniquePtr<FRenderThread> RenderThread;
+    TUniquePtr<FRendererSceneManager> RendererScenes;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
 };
 extern Engine_API class REngine* GEngine;

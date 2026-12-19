@@ -7,6 +7,7 @@
 #include "Render/SurfaceRenderTarget.h"
 #include "Render/SurfaceTextureViewport.h"
 #include "RenderCore/RenderDevice.h"
+#include "Renderer/RendererSceneManager.h"
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Viewport/SurfaceViewportManager.h"
 #include "Window/SurfaceWindow.h"
@@ -161,12 +162,14 @@ void FSceneViewportManager::PrepareRender(float DeltaSeconds)
             Entry.Viewport->PrepareRenderScene(DeltaSeconds);
 }
 
-void FSceneViewportManager::RenderPrepared(IShaderProgramFactory* ShaderPrograms)
+void FSceneViewportManager::RenderPrepared(
+    FRendererSceneManager& Scenes,
+    IShaderProgramFactory* ShaderPrograms)
 {
     FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
     for (FViewportEntry& Entry : Entries)
         if (Entry.Viewport.Get() != nullptr)
-            Entry.Viewport->RenderPreparedScene(ShaderPrograms);
+            Entry.Viewport->RenderPreparedScene(Scenes, ShaderPrograms);
 }
 
 bool FSceneViewportManager::OnSurfaceInput(

@@ -1,0 +1,57 @@
+#pragma once
+
+#include "RendererAPI.h"
+#include "Renderer/Scene.h"
+#include "Containers/Array.h"
+#include "Templates/SmartPointer.h"
+#include "RenderCore/RenderDevice.h"
+
+#include <cstdint>
+
+// Renderer-owned registry of render scenes. World/gameplay objects identify a scene
+// by a stable ID, but never own or directly access its FScene storage.
+class Renderer_API FRendererSceneManager
+{
+public:
+    FRendererSceneManager() = default;
+    ~FRendererSceneManager() = default;
+
+    FRendererSceneManager(const FRendererSceneManager&) = delete;
+    FRendererSceneManager& operator=(const FRendererSceneManager&) = delete;
+
+    bool Initialize(FRenderDevice& Device);
+    void Shutdown();
+    void CollectRetiredResources();
+
+    bool CreateScene(uint64_t SceneId);
+    bool DestroyScene(uint64_t SceneId);
+
+    bool RegisterPrimitive(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FScenePrimitive& Primitive);
+    bool UpdatePrimitive(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FScenePrimitive& Primitive);
+    bool UnregisterPrimitive(uint64_t SceneId, uint64_t ComponentId);
+
+    FScene* FindScene(uint64_t SceneId);
+    const FScene* FindScene(uint64_t SceneId) const;
+
+private:
+    struct FSceneEntry
+    {
+        uint64_t SceneId = 0;
+        TUniquePtr<FScene> Scene;
+        TArray<uint64_t> ComponentIds;
+        TArray<uint64_t> PrimitiveIds;
+    };
+
+    FSceneEntry* FindEntry(uint64_t SceneId);
+    const FSceneEntry* FindEntry(uint64_t SceneId) const;
+
+    TArray<FSceneEntry> Scenes;
+    TArray<FScenePrimitive> RetiredPrimitives;
+    FRenderDevice* Device = nullptr;
+};

@@ -15,7 +15,6 @@ class WPrimitiveComponent;
 class WCameraComponent;
 class WGameRule;
 class FApplicationEvent;
-class FScene;
 class FSceneViewport;
 class RDefaultEngine;
 class RGameInstance;
@@ -46,21 +45,18 @@ public:
     WCamera* GetActiveCamera() const;
     WCameraComponent* GetActiveCameraComponent() const;
 
+protected:
+    void BeginDestroy() override;
+
 private:
     friend class FSceneViewport;
     friend class RDefaultEngine;
     friend class REngine;
     friend class WPrimitiveComponent;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
-    FScene& GetScene() const;
     void RegisterPrimitiveComponent(WPrimitiveComponent& Component);
     void UpdatePrimitiveComponent(WPrimitiveComponent& Component);
     void UnregisterPrimitiveComponent(uint64_t ComponentId);
-    void ClearScenePrimitives();
-
-    TUniquePtr<FScene> Scene;
-    TArray<uint64_t> RegisteredPrimitiveComponentIds;
-    TArray<uint64_t> RegisteredPrimitiveIds;
     FSubsystemCollection<RWorldSubsystem> Subsystems;
     WGameRule* GameRule = nullptr;
     RGameInstance* GameInstance = nullptr;

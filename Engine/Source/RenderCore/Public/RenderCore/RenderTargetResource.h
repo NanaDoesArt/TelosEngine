@@ -74,20 +74,33 @@ private:
 
     IRHIDevice* Device = nullptr;
     FRenderTargetResource* Target = nullptr;
+    struct FFrameResources
+    {
+        TUniquePtr<IRHICommandAllocator> Allocator;
+        TUniquePtr<IRHICommandList> CommandList;
+        TUniquePtr<IRHIFence> Fence;
+        TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+        TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+        uint64_t FenceValue = 0;
+    };
+
+    static constexpr uint32_t FrameResourceCount = 3;
+    FFrameResources& GetActiveFrameResources()
+    {
+        return FrameResources[static_cast<int32_t>(ActiveFrameIndex)];
+    }
     IRHICommandQueue* Queue = nullptr;
-    TUniquePtr<IRHICommandAllocator> Allocator;
-    TUniquePtr<IRHICommandList> CommandList;
-    TUniquePtr<IRHIFence> Fence;
-    TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+    TArray<FFrameResources> FrameResources;
+    uint32_t NextFrameIndex = 0;
+    uint32_t ActiveFrameIndex = 0;
+    bool bHasActiveFrame = false;
     IRHITextureView* AcquiredColorImage = nullptr;
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
     IRHIGraphicsPipeline* CurrentPipeline = nullptr;
-    TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     FShaderProgram* CurrentProgram = nullptr;
     FVertexBuffer* CurrentVertexBuffer = nullptr;
     FRHIPipelineState PipelineState;
     FRHIColor ClearColor{0.055f, 0.065f, 0.085f, 1.0f};
-    uint64_t FenceValue = 0;
     bool bRecording = false;
     bool bWindowPass = false;
     const char* DebugName = nullptr;
@@ -134,11 +147,25 @@ private:
 
     FRenderDevice* RenderDevice = nullptr;
     IRHIDevice* Device = nullptr;
+    struct FWindowFrameResources
+    {
+        TUniquePtr<IRHICommandAllocator> Allocator;
+        TUniquePtr<IRHICommandList> CommandList;
+        TUniquePtr<IRHIFence> Fence;
+        uint64_t FenceValue = 0;
+    };
+
+    static constexpr uint32_t WindowFrameResourceCount = 3;
+    FWindowFrameResources& GetActiveWindowFrameResources()
+    {
+        return WindowFrameResources[static_cast<int32_t>(ActiveWindowFrameIndex)];
+    }
+
     IRHICommandQueue* GraphicsQueue = nullptr;
-    TUniquePtr<IRHICommandAllocator> FrameCommandAllocator;
-    TUniquePtr<IRHICommandList> FrameCommandList;
-    TUniquePtr<IRHIFence> FrameFence;
-    uint64_t FrameFenceValue = 0;
+    TArray<FWindowFrameResources> WindowFrameResources;
+    uint32_t NextWindowFrameIndex = 0;
+    uint32_t ActiveWindowFrameIndex = 0;
+    bool bHasActiveWindowFrame = false;
     IRHITextureView* AcquiredColorImage = nullptr;
     IRHIFence* AcquiredImageFence = nullptr;
     uint32_t AcquiredImageIndex = 0;

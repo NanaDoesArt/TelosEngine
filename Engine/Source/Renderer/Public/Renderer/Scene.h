@@ -13,6 +13,8 @@
 struct FScenePrimitive
 {
     uint64_t Id = 0;
+    TSharedPtr<FVertexBuffer> VertexBufferOwner;
+    TSharedPtr<FIndexBuffer> IndexBufferOwner;
     FVertexBuffer* VertexBuffer = nullptr;
     FIndexBuffer* IndexBuffer = nullptr;
     FShaderProgram* Program = nullptr;
@@ -79,7 +81,7 @@ struct FScenePrimitive
 };
 
 // Renderer-facing representation of a world's renderable state. It is owned by
-// RWorld and deliberately has no RObject or gameplay-module dependencies.
+// Renderer scene storage and deliberately has no RObject/gameplay dependencies.
 class Renderer_API FScene
 {
 public:
@@ -92,7 +94,10 @@ public:
     uint64_t AddPrimitive(const FScenePrimitive& Primitive);
     bool UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& Primitive);
     bool RemovePrimitive(uint64_t PrimitiveId);
+    FScenePrimitive* FindPrimitive(uint64_t PrimitiveId);
+    const FScenePrimitive* FindPrimitive(uint64_t PrimitiveId) const;
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
+    const FScenePrimitive* GetPrimitiveAt(uint32_t Index) const;
     uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
 
 private:

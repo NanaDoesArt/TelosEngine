@@ -198,12 +198,13 @@ FRenderThread::FCommand RDefaultEngine::CreateRenderCommand(float)
     // Capture renderer-owned state on the Game Thread. The Render Thread command
     // must not call back into REngine or dereference a gameplay object.
     TSharedPtr<FSceneViewportManager> ViewportManager = SceneViewportManager;
+    FRendererSceneManager* RendererScenes = GetRendererSceneManager();
     IShaderProgramFactory* ShaderPrograms = GetShaderProgramFactory();
 
-    return [ViewportManager = eastl::move(ViewportManager), ShaderPrograms]()
+    return [ViewportManager = eastl::move(ViewportManager), RendererScenes, ShaderPrograms]()
     {
-        if (ViewportManager)
-            ViewportManager->RenderPrepared(ShaderPrograms);
+        if (ViewportManager && RendererScenes)
+            ViewportManager->RenderPrepared(*RendererScenes, ShaderPrograms);
     };
 }
 
