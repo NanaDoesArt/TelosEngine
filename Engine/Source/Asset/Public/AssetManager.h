@@ -110,7 +110,7 @@ private:
         FString& OutRelativePath) const;
     bool HasAssetsInPackage(const RPackage* Package) const;
     bool HasExternalAssetObjectReferences(const RAsset* Asset) const;
-    bool HasExternalReferencesToPackage(const RPackage* Package, const FString& PackagePath) const;
+    bool HasExternalReferencesToPackage(const RPackage* Package) const;
     void IndexLoadedAssetsInMountedPackages();
 
     TMap<FString, FMountedPackage> MountedPackages;
