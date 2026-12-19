@@ -35,6 +35,32 @@ public:
         FString* OutError = nullptr);
     bool IsPackageMounted(const FString& PackagePath) const;
 
+    // Creates an unsaved asset instance under the mounted content package.
+    // The asset path is assigned immediately; the caller populates its data and
+    // calls SaveAsset() when it is ready.
+    RAsset* CreateAsset(
+        const FString& AssetPath,
+        const FClassInfo* AssetClass = nullptr,
+        FString* OutError = nullptr);
+
+    template <typename TAsset>
+    TAsset* CreateAsset(const FString& AssetPath, FString* OutError = nullptr)
+    {
+        static_assert(std::is_base_of_v<RAsset, TAsset>,
+            "FAssetManager::CreateAsset<T>() requires an RAsset-derived type.");
+
+        const FClassInfo* AssetClass =
+            FObjectRegistry::Get().FindClass(TAsset::StaticClassName());
+        if (!AssetClass)
+        {
+            if (OutError)
+                *OutError = FString("The requested asset class is not registered.");
+            return nullptr;
+        }
+
+        return Cast<TAsset>(CreateAsset(AssetPath, AssetClass, OutError));
+    }
+
     // Saves the asset to its existing path, or assigns AssetPath on first save.
     // Renaming an asset is deliberately a separate operation and is not implicit.
     bool SaveAsset(RAsset* Asset, const FString& AssetPath, FString* OutError = nullptr);
