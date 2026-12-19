@@ -945,30 +945,39 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         return false;
     }
 
-    // Do not begin deferred destruction while an external shared handle still
-    // pins the asset. Otherwise the path would disappear from the registry while
-    // its PersistentID remained occupied by a pending-destroy object.
-    if (Registry.GetSharedReferenceCount(Asset) > 0)
+    std::vector<RObject*> AssetTree;
+    CollectOwnedObjectTree(Asset, AssetTree);
+    std::unordered_set<const RObject*> AssetObjects(
+        AssetTree.begin(), AssetTree.end());
+
+    // Do not begin deferred destruction while any object in the asset's owned
+    // tree is pinned. Otherwise the path would disappear while a pending object
+    // still occupies its PersistentID.
+    for (RObject* Object : AssetTree)
     {
-        TELOS_LOG(LogCore, Warning,
-            "[Asset] Refusing to unload '{}': the asset is pinned by TSharedObjectPtr.",
-            AssetPath.CStr());
-        return false;
+        if (Registry.GetSharedReferenceCount(Object) > 0)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Asset] Refusing to unload '{}': object '{}' in its owned tree is pinned by TSharedObjectPtr.",
+                AssetPath.CStr(), Object->GetClassName());
+            return false;
+        }
     }
 
     // A live asset must not be destroyed while another loaded asset has a
-    // reflected object reference to it. Path-backed FAssetReference values do
-    // not count here: they deliberately remain resolvable after unload.
+    // reflected object reference to the asset or one of its owned subobjects.
+    // Path-backed FAssetReference values do not count: they remain resolvable
+    // after the target is unloaded.
     struct FReferenceCheck
     {
-        RAsset* Target = nullptr;
+        const std::unordered_set<const RObject*>* TargetObjects = nullptr;
         bool bReferenced = false;
-    } Check{ Asset, false };
+    } Check{ &AssetObjects, false };
 
     const auto VisitReference = [](RObject* Referenced, const FPropertyInfo&, void* Context)
     {
         auto* State = static_cast<FReferenceCheck*>(Context);
-        if (Referenced == State->Target)
+        if (Referenced && State->TargetObjects->contains(Referenced))
             State->bReferenced = true;
     };
 
@@ -998,7 +1007,7 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
             if (Check.bReferenced)
             {
                 TELOS_LOG(LogCore, Warning,
-                    "[Asset] Refusing to unload '{}': loaded asset '{}' or one of its subobjects still references it.",
+                    "[Asset] Refusing to unload '{}': loaded asset '{}' or one of its subobjects still references its object tree.",
                     AssetPath.CStr(), Entry.first.CStr());
                 return false;
             }
