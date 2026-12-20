@@ -73,8 +73,8 @@ struct FClassInfo
     // construction). These always block the class (and its module) from being unregistered.
     int32_t LiveInstanceCount = 0;
 
-    // Objects of this class created while some class's default object (CDO) was being constructed.
-    // They are owned by that CDO and are destroyed with it. Until then they keep this class alive.
+    // CDO templates and live instances of named default subobjects of this class. They keep this
+    // class's module loaded while any foreign CDO or live owner still depends on their code.
     int32_t DefaultSubobjectCount = 0;
 
     void* GetSuperAddress(void* Address) const
@@ -641,16 +641,16 @@ private:
 
     enum class EInstanceKind : uint8_t
     {
-        Ordinary,           // created outside a constructor, counted in FClassInfo::LiveInstanceCount
-        DefaultSubobject,   // created inside a CDO constructor, counted in FClassInfo::DefaultSubobjectCount
-        ClassDefaultObject  // the CDO itself, owned by FClassInfo, not counted
+        Ordinary,           // runtime object created through NewObject; counted in LiveInstanceCount
+        DefaultSubobject,   // named template or per-owner instance; counted in DefaultSubobjectCount
+        ClassDefaultObject  // class template root, owned by FClassInfo, not counted
     };
 
     struct FLiveInstanceRecord
     {
         RObject* Instance = nullptr;
         FClassInfo* ClassInfo = nullptr;    // exact class of the object, always set
-        FClassInfo* OwnerClass = nullptr;   // DefaultSubobject only: class whose CDO owns this object
+        FClassInfo* OwnerClass = nullptr;   // DefaultSubobject only: class whose CDO declares this hierarchy
         EInstanceKind Kind = EInstanceKind::Ordinary;
         int32_t SharedReferenceCount = 0;
         bool bPendingDestroy = false;

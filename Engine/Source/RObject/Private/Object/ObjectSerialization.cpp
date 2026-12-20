@@ -219,6 +219,15 @@ bool LoadObject(
     }
 
     FObjectRegistry& Registry = FObjectRegistry::Get();
+    if (!Registry.IsRegisteredInstance(Outer) || Registry.IsPendingDestroy(Outer) ||
+        Outer->IsTemplateObject())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectSerialization] Refusing to load '{}' into an invalid or template Outer.",
+            ClassPath.CStr());
+        Ar.SetError();
+        return false;
+    }
 
     // These are non-owning handles supplied by the caller. Validate their identity
     // against registry-owned records before comparing or dereferencing them: a class

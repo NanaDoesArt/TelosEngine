@@ -222,11 +222,6 @@ namespace
         }
         Ar << Tag;
         Ar << Version;
-        if (bRoot && !DefaultSubobjectName.IsEmpty())
-        {
-            Ar.SetError();
-            return false;
-        }
         Ar << ClassPath;
         Ar << PersistentID;
         Ar << DefaultSubobjectName;
@@ -330,6 +325,12 @@ bool LoadObjectGraph(
     std::vector<FGraphRecord> Records(Count);
     std::unordered_set<std::string> PersistentIDs;
     FObjectRegistry& Registry = FObjectRegistry::Get();
+    if (!Registry.IsRegisteredInstance(Outer) || Registry.IsPendingDestroy(Outer) ||
+        Outer->IsTemplateObject())
+    {
+        Ar.SetError();
+        return false;
+    }
 
     // Validate all record envelopes and class identities before invoking constructors.
     for (FGraphRecord& Record : Records)
@@ -477,13 +478,6 @@ bool LoadObjectGraph(
         }
 
         const FClassInfo* Contract = Index == 0 ? RootContract : Record.Class;
-        if (Index == 0 && !Record.DefaultSubobjectName.IsEmpty())
-        {
-            Ar.SetError();
-            Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
-            return false;
-        }
-
         if (!Record.DefaultSubobjectName.IsEmpty())
         {
             Record.Object = RecordOuter
