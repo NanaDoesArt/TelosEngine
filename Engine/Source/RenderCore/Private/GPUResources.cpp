@@ -501,8 +501,16 @@ bool FShaderProgram::CreateBindings(
     return true;
 }
 
+void FShaderProgram::AdvanceResourceGeneration()
+{
+    ++ResourceGeneration;
+    if (ResourceGeneration == 0)
+        ++ResourceGeneration;
+}
+
 void FShaderProgram::Destroy()
 {
+    AdvanceResourceGeneration();
     UniformBuffers.Empty();
     ResourceBindings.Empty();
     NamedUniforms.Empty();
@@ -657,6 +665,7 @@ bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
         return false;
 
     bool bBound = false;
+    bool bChanged = false;
     if (IsTextureParameter(Parameter->Kind))
     {
         // A sampled texture and its sampler have different target binding
@@ -667,7 +676,11 @@ bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
                 && (Binding.Type == ERHIResourceBindingType::SampledTexture
                     || Binding.Type == ERHIResourceBindingType::Sampler))
             {
-                Binding.Texture = &Texture;
+                if (Binding.Texture != &Texture)
+                {
+                    Binding.Texture = &Texture;
+                    bChanged = true;
+                }
                 bBound = true;
             }
         }
@@ -679,11 +692,17 @@ bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
             if (Binding.Binding == Parameter->BindingIndex
                 && Binding.Type == ERHIResourceBindingType::StorageTexture)
             {
-                Binding.Texture = &Texture;
+                if (Binding.Texture != &Texture)
+                {
+                    Binding.Texture = &Texture;
+                    bChanged = true;
+                }
                 bBound = true;
             }
         }
     }
+    if (bChanged)
+        AdvanceResourceGeneration();
     return bBound;
 }
 
@@ -700,7 +719,11 @@ bool FShaderProgram::SetStorageBufferResource(const char* Name, FStorageBuffer& 
         if (Binding.Binding == Parameter->BindingIndex
             && Binding.Type == ERHIResourceBindingType::StorageBuffer)
         {
-            Binding.StorageBuffer = &Buffer;
+            if (Binding.StorageBuffer != &Buffer)
+            {
+                Binding.StorageBuffer = &Buffer;
+                AdvanceResourceGeneration();
+            }
             return true;
         }
     }
@@ -848,7 +871,7 @@ void FComputePass::Destroy()
         if (!RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)) && Device)
             Device->WaitIdle();
     }
-    BindingSets.Empty();
+    ProgramBindingCaches.Empty();
     Pipeline.Reset();
     CommandList.Reset();
     Allocator.Reset();
@@ -877,7 +900,7 @@ bool FComputePass::Begin()
 
     Program = nullptr;
     Pipeline.Reset();
-    BindingSets.Empty();
+    ProgramBindingCaches.Empty();
     return CommandList->Begin();
 }
 
@@ -921,13 +944,36 @@ bool FComputePass::RefreshProgramBindings(FShaderProgram& InProgram)
     if (!IsValid() || Program != &InProgram)
         return false;
 
-    BindingSets = InProgram.CreateBindingSets(*Device);
-    if (BindingSets.Num() != InProgram.ResourceLayouts.Num())
-        return false;
-
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(BindingSets.Num()); ++SetIndex)
+    const uint64_t ResourceGeneration = InProgram.GetResourceGeneration();
+    FProgramBindingCache* Cache = nullptr;
+    for (FProgramBindingCache& Candidate : ProgramBindingCaches)
     {
-        TUniquePtr<IRHIBindingSet>& BindingSet = BindingSets[static_cast<int32_t>(SetIndex)];
+        if (Candidate.Program == &InProgram
+            && Candidate.ResourceGeneration == ResourceGeneration)
+        {
+            Cache = &Candidate;
+            break;
+        }
+    }
+
+    if (!Cache)
+    {
+        const int32_t CacheIndex = ProgramBindingCaches.Num();
+        FProgramBindingCache& NewCache = ProgramBindingCaches.Emplace();
+        NewCache.Program = &InProgram;
+        NewCache.ResourceGeneration = ResourceGeneration;
+        NewCache.BindingSets = InProgram.CreateBindingSets(*Device);
+        if (NewCache.BindingSets.Num() != InProgram.ResourceLayouts.Num())
+        {
+            ProgramBindingCaches.RemoveAt(CacheIndex);
+            return false;
+        }
+        Cache = &NewCache;
+    }
+
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(Cache->BindingSets.Num()); ++SetIndex)
+    {
+        TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(SetIndex)];
         if (!BindingSet.IsValid()
             || !CommandList->SetBindingSet(SetIndex, *BindingSet))
         {
