@@ -49,6 +49,12 @@ corresponding CDO subobject, constructs an independent live object using the
 template's concrete class, copies reflected defaults, and remaps references
 from template objects to their corresponding live objects.
 
+When one class's CDO declares a subobject of another class, that subobject is
+first initialized from its own class CDO. The owning CDO constructor can then
+customize it. This preserves both the component class's defaults and the
+owning class's defaults. Recursive default-subobject class composition is
+rejected because it cannot produce a finite template hierarchy.
+
 Each live subobject has its own runtime `UniqueID` and `PersistentID`.
 Template subobjects under the CDO have neither an independent persistent
 identity nor a live-object lifetime separate from their owning CDO.

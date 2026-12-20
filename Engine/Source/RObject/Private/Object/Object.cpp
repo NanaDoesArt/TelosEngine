@@ -1054,8 +1054,12 @@ RObject* FObjectRegistry::ConstructInternal(
         return nullptr;
     }
 
+    // Ordinary roots own a fresh context. A default subobject declared while building a CDO
+    // also needs a nested context when it is initialized from its own class CDO; its children
+    // then share that context so references can be remapped across the complete subtree.
     const bool bOwnInstancingContext =
-        !ActiveCdoContext && !ActiveInstancingContext && DefaultSubobjectName.IsEmpty();
+        !ActiveInstancingContext &&
+        (DefaultSubobjectName.IsEmpty() || (ActiveCdoContext && TemplateObject != nullptr));
     FDefaultSubobjectInstancingContext LocalInstancingContext;
     if (bOwnInstancingContext)
     {
@@ -1154,16 +1158,23 @@ RObject* FObjectRegistry::ConstructInternal(
     TScopedValue<FDefaultSubobjectInstancingContext*> DisableContext(
         ActiveInstancingContext, nullptr);
     TScopedValue<FClassInfo*> DisableOwner(ActiveDefaultSubobjectOwnerClass, nullptr);
+
     // Install every instance-specific function address before any callback can invoke a
     // reflected function on a sibling/default subobject.
     for (const auto& Pair : LocalInstancingContext.Pairs)
         RegisterFunctionInstanceAddresses(Pair.Instance);
 
+    // A default subobject being assembled inside a CDO is itself a template object. Its
+    // class CDO has supplied the defaults, but no runtime Outer-change or PostConstruct
+    // callbacks may run anywhere in the template hierarchy.
+    if (ActiveCdoContext)
+        return Instance;
+
     // The pair list is parent-first (the owner is registered before its constructor creates
     // subobjects). Notify and initialize in that order after the complete hierarchy is ready.
     for (const auto& Pair : LocalInstancingContext.Pairs)
     {
-        // Both callbacks may create runtime children. Give them the object whose lifecycle is
+        // Both callbacks may create runtime children. Give the object whose lifecycle is
         // being completed as the implicit NewObject() Outer.
         TScopedValue<RObject*> LifecycleSite(ActiveConstructionSite, Pair.Instance);
         if (Pair.Instance->GetOuter())
@@ -1217,13 +1228,12 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
     FClassInfo* TargetClass = nullptr;
     const RObject* TemplateChild = nullptr;
     FClassInfo* OwnerClass = nullptr;
-    if (ActiveCdoContext)
+
+    if (ActiveInstancingContext)
     {
-        TargetClass = Classes.Find(RequiredBaseClass->GetName());
-        OwnerClass = ActiveCdoContext->OwnerClass;
-    }
-    else
-    {
+        // This owner is itself being instantiated from its class CDO. Its template tells
+        // us the concrete class of this named subobject, including any future derived-class
+        // override, and gives us the exact template object to copy.
         const RObject* TemplateOwner = Owner->GetTemplateObject();
         TemplateChild = TemplateOwner ? TemplateOwner->FindDefaultSubobject(Name) : nullptr;
         if (!TemplateChild || !TemplateChild->GetClass() ||
@@ -1232,12 +1242,37 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
             TELOS_LOG(LogCore, Error,
                 "[ObjectRegistry] Default subobject '{}' is not declared compatibly by the CDO template of '{}'.",
                 Name.CStr(), Owner->GetClassName());
-            if (ActiveInstancingContext)
-                ActiveInstancingContext->bFailed = true;
+            ActiveInstancingContext->bFailed = true;
             return nullptr;
         }
         TargetClass = Classes.Find(TemplateChild->GetClass()->GetName());
         OwnerClass = ActiveDefaultSubobjectOwnerClass;
+    }
+    else if (ActiveCdoContext)
+    {
+        // A CDO's default subobject starts from that subobject class's own CDO. The owning
+        // class's constructor may then customize it; those changes become part of this CDO.
+        TargetClass = Classes.Find(RequiredBaseClass->GetName());
+        OwnerClass = ActiveCdoContext->OwnerClass;
+        if (TargetClass && !TargetClass->ClassDefaultObject &&
+            !CompleteClassRegistration(TargetClass->GetName()))
+        {
+            ActiveCdoContext->bFailed = true;
+            return nullptr;
+        }
+        TemplateChild = TargetClass ? TargetClass->ClassDefaultObject : nullptr;
+        if (!TemplateChild)
+        {
+            ActiveCdoContext->bFailed = true;
+            return nullptr;
+        }
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] CreateDefaultSubobject('{}') has no CDO or template-instancing context.",
+            Name.CStr());
+        return nullptr;
     }
 
     if (!TargetClass || TargetClass->GetTypeInfo()->Metadata.Has("Abstract") || !OwnerClass)
