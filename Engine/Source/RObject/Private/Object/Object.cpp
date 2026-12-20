@@ -433,6 +433,26 @@ namespace
         return true;
     }
 
+    void CollectDefaultSubobjectReplacements(
+        const RObject* Previous,
+        RObject* Replacement,
+        std::unordered_map<const RObject*, RObject*>& Replacements)
+    {
+        if (!Previous)
+            return;
+
+        Replacements.emplace(Previous, Replacement);
+        for (RObject* PreviousChild : Previous->GetChildren())
+        {
+            if (!PreviousChild)
+                continue;
+            RObject* ReplacementChild = Replacement
+                ? Replacement->FindDefaultSubobject(PreviousChild->GetDefaultSubobjectName())
+                : nullptr;
+            CollectDefaultSubobjectReplacements(PreviousChild, ReplacementChild, Replacements);
+        }
+    }
+
     bool RemapDefaultSubobjectReferences(
         RObject* Owner,
         const std::unordered_map<const RObject*, RObject*>& Replacements)
@@ -1347,7 +1367,7 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
             }
 
             std::unordered_map<const RObject*, RObject*> Replacements;
-            Replacements.emplace(ExistingChild, ReplacementObject);
+            CollectDefaultSubobjectReplacements(ExistingChild, ReplacementObject, Replacements);
             if (!RemapDefaultSubobjectReferences(Owner, Replacements))
             {
                 std::unordered_map<const RObject*, RObject*> Restore;
@@ -1444,7 +1464,7 @@ bool FObjectRegistry::DoNotCreateDefaultSubobject(const FString& Name)
     if (RObject* ExistingChild = Owner->FindDefaultSubobject(Name))
     {
         std::unordered_map<const RObject*, RObject*> Replacements;
-        Replacements.emplace(ExistingChild, nullptr);
+        CollectDefaultSubobjectReplacements(ExistingChild, nullptr, Replacements);
         if (!RemapDefaultSubobjectReferences(Owner, Replacements))
         {
             ActiveCdoContext->bFailed = true;
