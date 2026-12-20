@@ -91,8 +91,11 @@ namespace
 
 namespace ReflectionInspection
 {
-    Reflection_API FString Describe(const FTypeInfo& Type)
+    Reflection_API FString Describe(const FTypeInfoHandle& TypeHandle)
     {
+        if (!TypeHandle)
+            return FString("<unavailable reflected type>");
+        const FTypeInfo& Type = *TypeHandle;
         FString Text;
         Text.Append("Type ");
         Text.Append(Type.Name.CStr());

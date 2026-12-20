@@ -186,7 +186,7 @@ void REngine::Init()
 #if !defined(NDEBUG)
     DeviceDesc.bEnableDebug = true;
 #endif
-    DeviceDesc.bVSync = true;
+    DeviceDesc.bVSync = GetVSync();
 
     RenderDevice = MakeUnique<FRenderDevice>();
     if (!RenderDevice->Initialize(DeviceDesc))

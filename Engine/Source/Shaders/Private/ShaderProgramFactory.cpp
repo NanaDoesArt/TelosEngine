@@ -104,7 +104,7 @@ namespace
                 CompileDesc.ComputeShader.EntryPoint = Desc.ComputeEntryPoint;
                 CompileDesc.ComputeShader.Stage = EShaderStage::Compute;
                 CompileDesc.ComputeShader.OutputPath =
-                    FPaths::Combine(OutputDirectory, FString("Compute.glsl"));
+                    FPaths::Combine(OutputDirectory, FString("Compute.shaderbin"));
                 ApplyCompileSettings(CompileDesc.ComputeShader);
             }
             else
@@ -127,7 +127,7 @@ namespace
                 CompileDesc.VertexShader.EntryPoint = Desc.VertexEntryPoint;
                 CompileDesc.VertexShader.Stage = EShaderStage::Vertex;
                 CompileDesc.VertexShader.OutputPath =
-                    FPaths::Combine(OutputDirectory, FString("Vertex.glsl"));
+                    FPaths::Combine(OutputDirectory, FString("Vertex.shaderbin"));
                 CompileDesc.VertexShader.WorkingDirectory = Desc.WorkingDirectory;
                 CompileDesc.VertexShader.IncludeDirectories = Desc.IncludeDirectories;
                 CompileDesc.VertexShader.Definitions = Desc.Definitions;
@@ -136,7 +136,7 @@ namespace
                 CompileDesc.FragmentShader.EntryPoint = Desc.FragmentEntryPoint;
                 CompileDesc.FragmentShader.Stage = EShaderStage::Fragment;
                 CompileDesc.FragmentShader.OutputPath =
-                    FPaths::Combine(OutputDirectory, FString("Fragment.glsl"));
+                    FPaths::Combine(OutputDirectory, FString("Fragment.shaderbin"));
                 CompileDesc.FragmentShader.WorkingDirectory = Desc.WorkingDirectory;
                 CompileDesc.FragmentShader.IncludeDirectories = Desc.IncludeDirectories;
                 CompileDesc.FragmentShader.Definitions = Desc.Definitions;

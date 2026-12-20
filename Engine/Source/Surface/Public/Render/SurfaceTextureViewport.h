@@ -19,7 +19,8 @@ public:
         FTexture& InTexture,
         FRenderDevice& Device,
         IShaderProgramFactory& ShaderPrograms,
-        const FSurfaceViewportDefinition& InDefinition);
+        const FSurfaceViewportDefinition& InDefinition,
+        ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear);
     void Destroy();
 
     const char* GetLayerName() const override { return Definition.DebugName.CStr(); }
@@ -42,6 +43,7 @@ public:
 
 private:
     void ClampRectToTarget();
+    FIntRect GetPresentationRect() const;
     bool CreateQuad(uint32_t TextureWidth, uint32_t TextureHeight);
 
     FRenderTargetResource* Target = nullptr;

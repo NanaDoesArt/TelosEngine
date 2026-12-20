@@ -308,7 +308,7 @@ public:
     // module. Layout disagreement is caught earlier, by FReflectionRegistry::RegisterType(),
     // which owns layout. Rethrows if the default object constructor throws, after rolling back.
     EClassRegistrationResult RegisterClass(
-        const FTypeInfo& TypeInfo,
+        const FTypeInfoHandle& TypeInfoHandle,
         const FString& SuperName,
         const FString& ModuleName,
         TFunction<RObject*()> Factory,
@@ -401,8 +401,8 @@ public:
             return EClassRegistrationResult::Failed;
         }
 
-        const FTypeInfo* TypeInfo = FReflectionRegistry::Get().FindType<TClass>();
-        if (!TypeInfo)
+        const FTypeInfoHandle TypeInfoHandle = FReflectionRegistry::Get().FindTypeHandle<TClass>();
+        if (!TypeInfoHandle)
         {
             TELOS_LOG(
                 LogCore,
@@ -435,7 +435,7 @@ public:
         try
         {
             Result = RegisterClass(
-                *TypeInfo,
+                TypeInfoHandle,
                 SuperName,
                 ModuleName,
                 []() -> RObject* { return new TClass(); },
@@ -534,15 +534,18 @@ public:
     void UnregisterInstance(uint64_t UniqueID);
     RObject* FindInstance(uint64_t UniqueID) const;
     bool IsRegisteredInstance(const RObject* Instance) const;
-    bool IsPendingDestroy(const RObject* Instance) const;
-    // Visits every registered instance, including pending-destroy objects, CDOs and default subobjects.
+    // Visits every registered instance, CDOs and default subobjects.
     // The visitor must not mutate the object registry or destroy instances during enumeration.
     void ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const;
     int32_t GetSharedReferenceCount(const RObject* Instance) const;
     // Resolves an object address without dereferencing it. Returns zero for null,
     // stale, or unregistered addresses; intended for raw-to-handle conversion.
     uint64_t FindUniqueID(const RObject* Instance) const;
-    // Strong handles can still resolve an object after Destroy() has been requested.
+    // Returns false when any object in the owned subtree is pinned. Used before
+    // destructive operations so Outer trees are released as one lifetime unit.
+    bool CanDestroyObjectTree(const RObject* Root, int32_t* OutPinnedCount = nullptr) const;
+    // Resolves a strong handle. Destroy() refuses while any object in its Outer tree is pinned,
+    // so a registered shared target is never in a deferred-destruction state.
     RObject* FindSharedInstance(uint64_t UniqueID) const;
 
     // Persistent IDs are serialized identities, not runtime handles. Restoring an ID is
@@ -550,9 +553,9 @@ public:
     RObject* FindObjectByPersistentID(const FString& PersistentID) const;
     bool RestorePersistentID(RObject* Instance, const FString& PersistentID);
 
-    // Shared object handles pin an instance independently of its Outer. Destroy() marks
-    // a pinned object for destruction and detaches it; the final release performs deletion.
-    bool AddSharedReference(uint64_t UniqueID, bool bAllowPendingDestroy = false);
+    // Shared handles pin an object within its Outer tree. Destruction of any ancestor is
+    // refused while a descendant is pinned; release handles and retry the tree operation.
+    bool AddSharedReference(uint64_t UniqueID);
     void ReleaseSharedReference(uint64_t UniqueID);
 
     // Non-null while a constructor or PostConstruct callback is running. It supplies the
@@ -580,15 +583,16 @@ public:
         return Classes.Num();
     }
 
-    // Deletes an ordinary object. Refuses class default objects. This is the implementation of
-    // Destroy(); the registry is the only thing allowed to call delete on an RObject.
+    // Destroys an ordinary object tree. Returns false without mutation if any member is
+    // pinned or the root is not destroyable. The registry is the only code allowed to delete.
     void DestroyObject(RObject* Obj);
+    bool DestroyObjectTree(RObject* Obj);
 
     // Construction transaction used by graph loading. Every instance registered while
     // active is tracked independently of its Outer; commit keeps them, rollback destroys them.
     bool BeginObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
     void CommitObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
-    void RollbackObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
+    bool RollbackObjectGraphLoad(TArray<uint64_t>& CreatedInstanceIDs);
 
     // Class default objects are owned by their FClassInfo and must never be destroyed by user code
     bool IsClassDefaultObject(uint64_t UniqueID) const;
@@ -635,7 +639,7 @@ private:
 
         const FLiveInstanceRecord* Record = LiveInstances.Find(*UniqueID);
         const FClassInfo* ExpectedClass = Classes.Find(TClass::StaticClassName());
-        return Record && Record->Instance && !Record->bPendingDestroy &&
+        return Record && Record->Instance &&
             ExpectedClass && Record->ClassInfo && Record->ClassInfo->IsChildOf(ExpectedClass);
     }
 
@@ -653,7 +657,6 @@ private:
         FClassInfo* OwnerClass = nullptr;   // DefaultSubobject only: class whose CDO declares this hierarchy
         EInstanceKind Kind = EInstanceKind::Ordinary;
         int32_t SharedReferenceCount = 0;
-        bool bPendingDestroy = false;
         bool bIsTemplateObject = false;
         TArray<const void*> FunctionInstanceAddresses;
     };
@@ -690,6 +693,7 @@ private:
     // every one of those pointers, so update the caches above in the same change if you ever do.
     TMap<FString, FClassInfo> Classes;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
+    TMap<const RObject*, uint64_t> InstanceIDsByAddress;
     TMap<FString, RObject*> PersistentInstances;
     TMap<const void*, uint64_t> FunctionInstances;
     TMap<FString, RPackage*> ModulePackages;
@@ -705,7 +709,6 @@ private:
     FDefaultSubobjectInstancingContext* ActiveInstancingContext = nullptr;
     bool bBootstrapClassesRegistered = false;
     bool bShutdownExecuted = false;
-    bool bForceDestroyingGraph = false;
     TArray<uint64_t>* ActiveGraphLoadInstances = nullptr;
 
     friend class RObject;

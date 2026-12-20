@@ -52,10 +52,10 @@ enum class ETypeKind : uint8_t
 // dangle. The pointers themselves still belong to the module that instantiated
 // TTypeOperationsFor; the registry removes the type before that library is freed.
 //
-// Name, Path, PackagePath, OwningModule and CanonicalModuleName are FString copies
+// Name, Path, PackagePath, OwningModule and PathModuleName are FString copies
 // owned by the registry. OwningModule is the internal loader/lifetime identity;
-// PackagePath is the virtual namespace contributed by the module. CanonicalModuleName
-// remains a compatibility fallback for modules without an explicit package contribution.
+// PackagePath is the virtual namespace contributed by the module. PathModuleName is used
+// only for the default /Script/<module> namespace when no package was contributed.
 // Path is assigned from PackagePath (or that fallback) and the C++ type name.
 //
 // Properties are in declaration order as the registration supplied them. They are
@@ -96,9 +96,9 @@ struct FTypeInfo
     // Internal module identity used by the loader and lifetime system.
     FString OwningModule;
 
-    // Legacy canonical module identity. Retained for source compatibility while
-    // modules migrate to explicit package contributions; it is not package ownership.
-    FString CanonicalModuleName;
+    // Module segment used by the default /Script namespace. This is distinct from
+    // OwningModule, which remains the loader and lifetime identity.
+    FString PathModuleName;
 
     // The C++ token written at the registration site ("FPlayerData", "RegistryTest::FOuter"),
     // captured by the registration macros so a generator can re-emit the declaration.

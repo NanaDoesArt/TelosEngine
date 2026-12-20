@@ -27,10 +27,6 @@ bool FSurfaceViewport::CreateSurfaceViewport(
     {
         Definition.Rect = InTarget.GetRect();
     }
-    else
-    {
-        ClampRectToTarget();
-    }
 
     Pass = Target->CreatePass(Definition.DebugName.CStr());
     if (!Pass.IsValid())
@@ -61,7 +57,7 @@ void FSurfaceViewport::Render(FSurfaceRenderContext& Context)
     }
 
     Pass->SetClearColor(Definition.ClearColor);
-    if (!BeginSurfacePass())
+    if (!BeginSurfacePass(Context))
     {
         return;
     }
@@ -91,17 +87,28 @@ void FSurfaceViewport::OnSurfaceResized(const FIntPoint& NewSurfaceSize)
         return;
     }
 
-    ClampRectToTarget();
+    ClampRectToTarget(NewSurfaceSize);
 }
 
-bool FSurfaceViewport::BeginSurfacePass()
+bool FSurfaceViewport::BeginSurfacePass(const FSurfaceRenderContext& Context)
 {
     if (!Target || !Pass.IsValid())
     {
         return false;
     }
 
-    Pass->Begin(*Target, Definition.Rect);
+    FIntRect PhysicalRect = Definition.Rect;
+    if (Context.LogicalSize.X > 0 && Context.LogicalSize.Y > 0)
+    {
+        const float ScaleX = static_cast<float>(Target->GetWidth()) / Context.LogicalSize.X;
+        const float ScaleY = static_cast<float>(Target->GetHeight()) / Context.LogicalSize.Y;
+        PhysicalRect = FIntRect(
+            static_cast<int32_t>(Definition.Rect.Min.X * ScaleX),
+            static_cast<int32_t>(Definition.Rect.Min.Y * ScaleY),
+            static_cast<int32_t>(Definition.Rect.Max.X * ScaleX),
+            static_cast<int32_t>(Definition.Rect.Max.Y * ScaleY));
+    }
+    Pass->Begin(*Target, PhysicalRect);
     return true;
 }
 
@@ -113,15 +120,15 @@ void FSurfaceViewport::EndSurfacePass()
     }
 }
 
-void FSurfaceViewport::ClampRectToTarget()
+void FSurfaceViewport::ClampRectToTarget(const FIntPoint& LogicalSize)
 {
-    if (!Target)
+    if (LogicalSize.X <= 0 || LogicalSize.Y <= 0)
     {
         Definition.Rect = FIntRect();
         return;
     }
 
-    const FIntRect TargetRect = Target->GetRect();
+    const FIntRect TargetRect(0, 0, LogicalSize.X, LogicalSize.Y);
     if (Definition.Rect.Min.X >= TargetRect.Max.X || Definition.Rect.Min.Y >= TargetRect.Max.Y)
     {
         Definition.Rect = FIntRect();

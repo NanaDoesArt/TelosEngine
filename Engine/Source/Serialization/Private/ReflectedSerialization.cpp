@@ -7,6 +7,7 @@
 namespace
 {
     bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
+    bool SerializeReflectedValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
 
     bool SerializePrimitive(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
@@ -542,10 +543,12 @@ bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfoHandle& T
     }
 
     // Keep the handle alive until all property callbacks and nested type operations finish.
-    return SerializeReflected(Archive, Value, *Type);
+    return SerializeReflectedValue(Archive, Value, *Type);
 }
 
-bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type)
+namespace
+{
+bool SerializeReflectedValue(FArchive& Archive, void* Value, const FTypeInfo& Type)
 {
     if (Archive.IsError() || !Value)
     {
@@ -570,4 +573,5 @@ bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type)
         Archive.SetError();
         return false;
     }
+}
 }

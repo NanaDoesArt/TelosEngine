@@ -91,6 +91,23 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     return true;
 }
 
+bool FTexture::SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc)
+{
+    if (!Device.IsInitialized() || (!OwnedTexture.IsValid() && !ExternalTexture))
+        return false;
+
+    IRHIDevice* NativeDevice = Device.GetRHI();
+    if (!NativeDevice)
+        return false;
+
+    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(InDesc);
+    if (!NewSampler.IsValid() || !NewSampler->IsValid())
+        return false;
+
+    Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    return true;
+}
+
 bool FTexture::CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc, IRHITexture* InTexture)
 {
     if (!Device.IsInitialized() || !InDesc.IsValid() || !InTexture || !InTexture->IsValid())

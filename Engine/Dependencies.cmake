@@ -30,6 +30,23 @@ function(telos_setup_thread_pool_dependency NAME SOURCE_DIR BINARY_DIR)
     endif()
 endfunction()
 
+function(telos_setup_eastl_dependency NAME SOURCE_DIR BINARY_DIR)
+    set(_eastl_string_view "${SOURCE_DIR}/include/EASTL/string_view.h")
+    if(NOT EXISTS "${_eastl_string_view}")
+        message(FATAL_ERROR "[Telos] EASTL source is missing include/EASTL/string_view.h.")
+    endif()
+
+    # GCC 15 deprecates whitespace between the literal-operator quotes and
+    # suffix. Normalize EASTL's five _sv overloads in the fetched dependency
+    # so engine translation units do not emit the same upstream warning.
+    file(READ "${_eastl_string_view}" _eastl_string_view_content)
+    string(REPLACE "operator \"\" _sv" "operator\"\"_sv"
+        _eastl_string_view_fixed "${_eastl_string_view_content}")
+    if(NOT _eastl_string_view_fixed STREQUAL _eastl_string_view_content)
+        file(WRITE "${_eastl_string_view}" "${_eastl_string_view_fixed}")
+    endif()
+endfunction()
+
 function(telos_setup_freetype_dependency NAME SOURCE_DIR BINARY_DIR)
     if(NOT TARGET Freetype::Freetype)
         if(NOT TARGET freetype)
@@ -77,8 +94,16 @@ telos_resolve_dependency(EASTL
     SOURCE_OPTIONS
         EASTL_BUILD_TESTS=OFF
         EASTL_BUILD_BENCHMARK=OFF
+    SOURCE_SETUP telos_setup_eastl_dependency
     TARGETS EASTL
 )
+
+# GCC 15 reports a false positive while inlining an atomic field load in this
+# pinned mimalloc version. Keep the workaround private to mimalloc's C target.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 15
+    AND TARGET mimalloc-static)
+    target_compile_options(mimalloc-static PRIVATE -Wno-stringop-overflow)
+endif()
 
 # 4. Fast thread-safe logging (gabime/spdlog).
 telos_resolve_dependency(spdlog
@@ -317,6 +342,26 @@ else()
 endif()
 ]==])
 
+# LLGL's OpenGL renderer selection depends on the target platform. Do not force
+# OpenGL ES on desktop: the renderer's CMake check then requires EGL/GLESv3 and
+# aborts source builds where those mobile libraries are not installed.
+if(EMSCRIPTEN)
+    set(_telos_llgl_renderer_options
+        LLGL_BUILD_RENDERER_OPENGL=OFF
+        LLGL_BUILD_RENDERER_OPENGLES3=OFF
+        LLGL_BUILD_RENDERER_WEBGL=ON)
+elseif(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_telos_llgl_renderer_options
+        LLGL_BUILD_RENDERER_OPENGL=OFF
+        LLGL_BUILD_RENDERER_OPENGLES3=ON
+        LLGL_BUILD_RENDERER_WEBGL=OFF)
+else()
+    set(_telos_llgl_renderer_options
+        LLGL_BUILD_RENDERER_OPENGL=ON
+        LLGL_BUILD_RENDERER_OPENGLES3=OFF
+        LLGL_BUILD_RENDERER_WEBGL=OFF)
+endif()
+
 telos_resolve_dependency(LLGL
     VERSION 301c10a631b9850ee9a95bed2de8825d06a7aad4
     SOURCE_GIT_REPOSITORY https://github.com/LukasBanana/LLGL.git
@@ -335,11 +380,14 @@ telos_resolve_dependency(LLGL
         LLGL_BUILD_WRAPPER_CSHARP=OFF
         LLGL_BUILD_WRAPPER_GO=OFF
         LLGL_BUILD_RENDERER_NULL=OFF
-        LLGL_BUILD_RENDERER_OPENGL=OFF
         LLGL_BUILD_RENDERER_VULKAN=OFF
         LLGL_BUILD_RENDERER_DIRECT3D11=OFF
         LLGL_BUILD_RENDERER_DIRECT3D12=OFF
-        "LLGL_GL_PROFILES=OpenGL Compatibility"
+        # The Compatibility profile's Linux context references MESA/EXT swap
+        # interval entry points that its extension declarations omit. The Core
+        # profile declares and loads all three GLX variants used by LLGL.
+        "LLGL_GL_PROFILES=OpenGL Core"
+        ${_telos_llgl_renderer_options}
     SOURCE_SETUP telos_setup_llgl_dependency
     TARGETS LLGL::LLGL
 )
@@ -370,6 +418,26 @@ telos_resolve_dependency(NRI
     TARGETS NRI::NRI
 )
 
+# SPIRV-Cross provides the explicit SPIR-V to desktop GLSL lowering stage.
+# Slang's direct GLSL output uses a Vulkan-oriented resource model and is not
+# the source format consumed by the planned OpenGL compatibility backend.
+telos_resolve_dependency(SPIRV-Cross
+    VERSION 00afed5079da75bd8d4ca96f1b8ff2130a96b7f4
+    SOURCE_GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+    SOURCE_GIT_TAG 00afed5079da75bd8d4ca96f1b8ff2130a96b7f4
+    SOURCE_GIT_SHALLOW OFF
+    SOURCE_OPTIONS
+        SPIRV_CROSS_STATIC=ON
+        SPIRV_CROSS_SHARED=OFF
+        SPIRV_CROSS_CLI=OFF
+        SPIRV_CROSS_ENABLE_TESTS=OFF
+        SPIRV_CROSS_ENABLE_HLSL=OFF
+        SPIRV_CROSS_ENABLE_MSL=OFF
+        SPIRV_CROSS_ENABLE_CPP=OFF
+        SPIRV_CROSS_ENABLE_REFLECT=OFF
+    TARGETS spirv-cross-glsl
+)
+
 
 # Package install rules are enabled only by the dependency distribution pipeline.
 option(TELOS_BUILD_DEPENDENCY_PACKAGES
@@ -389,6 +457,7 @@ foreach(_telos_third_party_target
         rmlui_core rmlui_debugger
         LLGL LLGL_OpenGL LLGL_OpenGLES3 LLGL_Metal LLGL_WebGL
         NRI NRI_Shared NRI_NONE NRI_D3D11 NRI_D3D12 NRI_VK NRI_Validation
+        spirv-cross-core spirv-cross-glsl
         Telos_NRI_vulkan_headers Telos_NRI_vma Telos_NRI_d3d12ma)
     if(TARGET ${_telos_third_party_target})
         set_target_properties(${_telos_third_party_target} PROPERTIES FOLDER "ThirdParty")

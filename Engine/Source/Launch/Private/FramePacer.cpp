@@ -13,7 +13,9 @@ FFramePacer::FFramePacer(double InTargetFrameRate)
 
 void FFramePacer::SetTargetFrameRate(double FramesPerSecond)
 {
-    TargetFrameRate = std::max(0.0, FramesPerSecond);
+    TargetFrameRate = std::isfinite(FramesPerSecond)
+        ? std::max(0.0, FramesPerSecond)
+        : 0.0;
     FrameIntervalSeconds = TargetFrameRate > 0.0 ? 1.0 / TargetFrameRate : 0.0;
     NextFrameDeadlineSeconds = 0.0;
 }

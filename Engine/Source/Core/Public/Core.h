@@ -17,6 +17,7 @@
 #include "Containers/String.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Templates/SmartPointer.h"
 
 

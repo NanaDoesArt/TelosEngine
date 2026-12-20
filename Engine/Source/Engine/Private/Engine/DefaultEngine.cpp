@@ -207,6 +207,15 @@ void RDefaultEngine::CreateDefaultEngineWindow()
     WindowDefinition.ClientSize = FVector2D(
         static_cast<float>(WindowWidthValue),
         static_cast<float>(WindowHeightValue));
+    WindowDefinition.GameResolution = GetGameResolution();
+    if (WindowDefinition.GameResolution.X == 0
+        && (GameResolutionWidth != 0 || GameResolutionHeight != 0))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[DefaultEngine] GameResolutionWidth and GameResolutionHeight must both be positive; using the drawable size.");
+    }
+    WindowDefinition.bVSync = VSync;
+    WindowDefinition.UpscalingFilter = UpscalingFilter;
 
     TSharedRef<SurfaceWindow> MainWindow =
         MakeSharedRef<SurfaceWindow>(WindowDefinition);

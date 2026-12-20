@@ -14,8 +14,6 @@ public:
     bool TryLock() { return InternalMutex.try_lock(); }
     void Unlock() { InternalMutex.unlock(); }
 
-    std::mutex& GetInternal() { return InternalMutex; }
-
 private:
     std::mutex InternalMutex;
 };

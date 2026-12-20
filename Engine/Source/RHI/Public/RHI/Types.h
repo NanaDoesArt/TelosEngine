@@ -41,6 +41,28 @@ enum class ERHIFormat : uint8_t
     D32Float
 };
 
+enum class ERHIResolveMode : uint8_t
+{
+    Average,
+    Minimum,
+    Maximum,
+    SampleZero
+};
+
+enum class ERHIFenceType : uint8_t
+{
+    Timeline,
+    Binary
+};
+
+enum class ERHIVendor : uint8_t
+{
+    Unknown,
+    Nvidia,
+    AMD,
+    Intel
+};
+
 
 enum class ERHIShaderBinaryFormat : uint8_t
 {
@@ -92,8 +114,21 @@ struct FRHIDeviceDesc
     ERHIGraphicsAPI GraphicsAPI = ERHIGraphicsAPI::Default;
     uint32_t AdapterIndex = 0;
     bool bEnableDebug = false;
-    bool bVSync = true;
+    bool bVSync = false;
     bool bPreferHighPerformance = true;
+};
+
+struct FRHIAdapterInfo
+{
+    bool bIsKnown = false;
+    FString Name;
+    ERHIVendor Vendor = ERHIVendor::Unknown;
+    uint32_t DeviceID = 0;
+    uint32_t DriverVersion = 0;
+    uint64_t DedicatedVideoMemory = 0;
+    uint64_t SharedSystemMemory = 0;
+    uint64_t UIDHigh = 0;
+    uint64_t UIDLow = 0;
 };
 
 // Capabilities are unknown until the backend has completed native device
@@ -127,14 +162,24 @@ struct FRHIDeviceCapabilities
     bool bGraphicsQueue = false;
     bool bComputeQueue = false;
     bool bCopyQueue = false;
+    bool bGraphicsComputeQueueAliased = false;
+    bool bGraphicsCopyQueueAliased = false;
+    bool bComputeCopyQueueAliased = false;
 
     uint32_t MaxComputeBindings = 0;
+    uint32_t MaxUniformBufferBindings = 0;
+    uint32_t MaxStorageBufferBindings = 0;
+    uint32_t MaxStorageTextureBindings = 0;
+    uint32_t MaxSamplerBindings = 0;
     uint32_t MaxTextureDimension2D = 0;
+    uint32_t MaxTextureDimension3D = 0;
+    uint32_t MaxTextureArrayLayers = 0;
     uint64_t MaxBufferSize = 0;
     uint32_t MaxColorAttachments = 1;
     uint32_t MaxVertexBindings = 1;
     uint32_t MaxVertexAttributes = 8;
-    uint32_t MaxFramesInFlight = 1;
+    uint32_t TextureTransferRowPitchAlignment = 1;
+    uint32_t TextureTransferSlicePitchAlignment = 1;
     // Bit N is set when an attachment sample count of N is supported.
     uint32_t SupportedSampleCounts = 1u << 1;
 };
@@ -148,7 +193,10 @@ struct FRHIFormatCapabilities
     bool bDepthStencil = false;
     bool bStorage = false;
     bool bBlendable = false;
+    bool bResolve = false;
     uint32_t SupportedSampleCounts = 1u << 1;
+    // Bit N is set when ERHIResolveMode N is supported for this format.
+    uint32_t SupportedResolveModes = 0;
 };
 
 enum class ERHITextureDimension : uint8_t
@@ -207,9 +255,31 @@ struct FRHITextureDesc
 
     bool IsValid() const
     {
-        return Width > 0 && Height > 0 && Depth > 0 && NumMips > 0
-            && ArrayLayers > 0 && SampleCount > 0
-            && Format != ERHIFormat::Unknown;
+        if (Width == 0 || Height == 0 || Depth == 0 || NumMips == 0
+            || ArrayLayers == 0 || SampleCount == 0 || Format == ERHIFormat::Unknown
+            || UsageFlags == ERHITextureUsageFlags::None)
+            return false;
+
+        switch (Dimension)
+        {
+        case ERHITextureDimension::Texture1D:
+            if (Height != 1 || Depth != 1) return false;
+            break;
+        case ERHITextureDimension::Texture2D:
+            if (Depth != 1) return false;
+            break;
+        case ERHITextureDimension::Texture3D:
+            if (ArrayLayers != 1) return false;
+            break;
+        case ERHITextureDimension::TextureCube:
+            if (Depth != 1 || Width != Height || ArrayLayers % 6 != 0) return false;
+            break;
+        default:
+            return false;
+        }
+
+        // Multisampled images are 2D render targets and cannot have mip chains.
+        return SampleCount == 1 || (Dimension == ERHITextureDimension::Texture2D && NumMips == 1);
     }
 
     bool IsRenderTarget() const

@@ -2,6 +2,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Metadata.h"
+#include "TypeInfoHandle.h"
 #include <cstdint>
 #include <initializer_list>
 
@@ -99,10 +100,11 @@ enum class EArgumentKind : uint8_t
 // receives a copy, so it accepts const source storage when the pointee contract permits it.
 //
 // Build arguments with MakeArgument(), which takes the type and shape from the C++
-// declaration, or with FArgumentList::Add() for a deliberately raw descriptor.
+// declaration, or with FArgumentList::Add() and a type handle for an explicit descriptor.
 struct FArgument
 {
     const FTypeInfo* Type = nullptr;
+    FTypeInfoHandle TypeLease;
     const void* Data = nullptr;
     EArgumentKind Kind = EArgumentKind::Value;
     bool bIsConst = false;
@@ -118,17 +120,24 @@ struct FArgumentList
     FArgumentList() = default;
     FArgumentList(std::initializer_list<FArgument> Init) : Values(Init) {}
 
-    // Raw form for hand-built descriptors. The default is a value slot; a caller that
-    // passes a pointer or a reference must set Kind and the relevant const flags so the
-    // invoker can validate pointee and pointer-variable constness.
+    // Explicit form for hand-built descriptors. The handle keeps the type module loaded
+    // for the lifetime of this argument. The default is a value slot; pointer/reference
+    // callers must set Kind and the relevant const flags.
     void Add(
-        const FTypeInfo* Type,
+        FTypeInfoHandle Type,
         const void* Data,
         EArgumentKind Kind = EArgumentKind::Value,
         bool bIsConst = false,
         bool bIsPointerConst = false)
     {
-        Values.Add(FArgument{ Type, Data, Kind, bIsConst, bIsPointerConst });
+        FArgument Argument;
+        Argument.TypeLease = std::move(Type);
+        Argument.Type = Argument.TypeLease.Get();
+        Argument.Data = Data;
+        Argument.Kind = Kind;
+        Argument.bIsConst = bIsConst;
+        Argument.bIsPointerConst = bIsPointerConst;
+        Values.Add(std::move(Argument));
     }
 
     void Add(const FArgument& Argument)
@@ -242,41 +251,19 @@ struct FFunctionInfo
 
     bool IsInvokable() const { return Invoke != nullptr; }
 
-    // Compatibility entry point for locally owned descriptors. It validates invokability,
-    // but does not pin the module that contains Invoke. For registry-owned metadata use the
-    // overload taking FTypeInfoHandle; that overload verifies descriptor ownership and holds
-    // the declaring module loaded for the complete call.
-    //
-    // Instance is the address of the type the function was registered on (TOwner), never the
-    // address of one of its bases.
-    bool Call(void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue) const
-    {
-        return Invoke != nullptr &&
-            (!ValidateInstance || ValidateInstance(Instance)) &&
-            Invoke(Instance, Arguments, ReturnValue);
-    }
-
     // Lifetime-safe call for registry-owned descriptors. The handle must be the type
     // that declared this function (for inherited functions, use the declaring base type).
     bool Call(const FTypeInfoHandle& OwnerType, void* Instance,
         const FArgumentList& Arguments, FReturnValue& ReturnValue) const;
 
     // For an instance the caller only holds by const: only const-qualified functions may run.
-    bool CallConst(const void* Instance, const FArgumentList& Arguments, FReturnValue& ReturnValue) const
-    {
-        return bIsConst && Invoke != nullptr &&
-            (!ValidateInstance || ValidateInstance(Instance)) &&
-            Invoke(const_cast<void*>(Instance), Arguments, ReturnValue);
-    }
-
     bool CallConst(const FTypeInfoHandle& OwnerType, const void* Instance,
         const FArgumentList& Arguments, FReturnValue& ReturnValue) const;
 
     // Destroys a constructed value result through its reflected type operations. Returns
     // false without changing the slot if the return type is unresolved or has no destructor.
     // The explicit-type overload also supports a MakeFunction() descriptor not yet registered.
-    bool DestroyReturnValue(FReturnValue& Value) const;
-    bool DestroyReturnValue(FReturnValue& Value, const FTypeInfo& ValueType) const;
+    bool DestroyReturnValue(const FTypeInfoHandle& OwnerType, FReturnValue& Value) const;
 
     const FParameterInfo* FindParameter(const char* ParameterName) const
     {

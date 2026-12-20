@@ -28,6 +28,9 @@ void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
     }
     Viewports[InsertIndex] = &Viewport;
 
+    if (LogicalSize.X > 0 && LogicalSize.Y > 0)
+        Viewport.OnSurfaceResized(LogicalSize);
+
     Compositor.AddLayer(&Viewport);
 }
 
@@ -76,11 +79,17 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
 
 ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& SurfacePoint) const
 {
+    FIntPoint Point = SurfacePoint;
+    if (PhysicalSize.X > 0 && PhysicalSize.Y > 0 && LogicalSize.X > 0 && LogicalSize.Y > 0)
+    {
+        Point.X = Point.X * LogicalSize.X / PhysicalSize.X;
+        Point.Y = Point.Y * LogicalSize.Y / PhysicalSize.Y;
+    }
     // Later entries sit above earlier ones, so hit-test from the top down.
     for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
     {
         ISurfaceViewport* Viewport = Viewports[Index];
-        if (Viewport && Viewport->GetViewportRect().Contains(SurfacePoint))
+        if (Viewport && Viewport->GetViewportRect().Contains(Point))
         {
             return Viewport;
         }
@@ -93,16 +102,22 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     const FApplicationEvent& Event,
     const FIntPoint& SurfacePoint) const
 {
+    FIntPoint Point = SurfacePoint;
+    if (PhysicalSize.X > 0 && PhysicalSize.Y > 0 && LogicalSize.X > 0 && LogicalSize.Y > 0)
+    {
+        Point.X = Point.X * LogicalSize.X / PhysicalSize.X;
+        Point.Y = Point.Y * LogicalSize.Y / PhysicalSize.Y;
+    }
     for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
     {
         ISurfaceViewport* Viewport = Viewports[Index];
-        if (!Viewport || !Viewport->GetViewportRect().Contains(SurfacePoint))
+        if (!Viewport || !Viewport->GetViewportRect().Contains(Point))
         {
             continue;
         }
 
         const FIntRect Rect = Viewport->GetViewportRect();
-        const FIntPoint LocalPoint(SurfacePoint.X - Rect.Min.X, SurfacePoint.Y - Rect.Min.Y);
+        const FIntPoint LocalPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
         if (Viewport->OnSurfaceInput(Event, LocalPoint))
         {
             return true;
@@ -110,6 +125,14 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     }
 
     return false;
+}
+
+void FSurfaceViewportManager::SetCoordinateSpace(
+    const FIntPoint& InPhysicalSize,
+    const FIntPoint& InLogicalSize)
+{
+    PhysicalSize = InPhysicalSize;
+    LogicalSize = InLogicalSize;
 }
 
 void FSurfaceViewportManager::ResizeViewports(const FIntPoint& NewSurfaceSize)

@@ -2,7 +2,6 @@
 #include "Containers/Array.h"
 #include "Templates/SmartPointer.h"
 #include <EASTL/functional.h>
-#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <type_traits>
@@ -17,11 +16,7 @@ struct FDelegateHandle
     bool operator==(const FDelegateHandle& Other) const { return ID == Other.ID; }
     bool operator!=(const FDelegateHandle& Other) const { return ID != Other.ID; }
 
-    static FDelegateHandle Generate()
-    {
-        static std::atomic<uint64_t> NextID{ 1 };
-        return FDelegateHandle{ NextID.fetch_add(1, std::memory_order_relaxed) };
-    }
+    static Core_API FDelegateHandle Generate();
 };
 
 // ==============================================================================
@@ -35,31 +30,100 @@ class TDelegate<RetType(ParamTypes...)>
 {
 public:
     TDelegate() = default;
+    TDelegate(const TDelegate&) = default;
+    TDelegate(TDelegate&&) noexcept = default;
+    TDelegate& operator=(const TDelegate& Other)
+    {
+        if (this != &Other)
+        {
+            Callback = nullptr;
+            Lease.Reset();
+            Lease = Other.Lease;
+            Callback = Other.Callback;
+        }
+        return *this;
+    }
+    TDelegate& operator=(TDelegate&& Other) noexcept
+    {
+        if (this != &Other)
+        {
+            Callback = nullptr;
+            Lease.Reset();
+            Lease = eastl::move(Other.Lease);
+            Callback = eastl::move(Other.Callback);
+        }
+        return *this;
+    }
 
     template <typename Functor>
     void BindLambda(Functor&& InFunctor)
     {
+        FModuleLease NewLease;
+        if (!AcquireOwningModuleLease<TELOS_CURRENT_MODULE_ID>(NewLease))
+        {
+            Unbind();
+            return;
+        }
         Callback = eastl::forward<Functor>(InFunctor);
+        Lease = eastl::move(NewLease);
     }
 
     void BindStatic(RetType (*InFunc)(ParamTypes...))
     {
+        FModuleLease NewLease;
+        if (!AcquireOwningModuleLease<TELOS_CURRENT_MODULE_ID>(NewLease))
+        {
+            Unbind();
+            return;
+        }
         Callback = InFunc;
+        Lease = eastl::move(NewLease);
+    }
+
+    void BindStatic(RetType (*InFunc)(ParamTypes...), const FString& CallbackModule)
+    {
+        FModuleLease NewLease;
+        if (!AcquireModuleLease(CallbackModule, NewLease)) { Unbind(); return; }
+        Callback = InFunc;
+        Lease = eastl::move(NewLease);
     }
 
     template <typename UserClass>
     void BindRaw(UserClass* InObject, RetType (UserClass::*InMethod)(ParamTypes...))
     {
+        FModuleLease NewLease;
+        if (!AcquireOwningModuleLease<TELOS_CURRENT_MODULE_ID>(NewLease))
+        {
+            Unbind();
+            return;
+        }
         Callback = [InObject, InMethod](ParamTypes... Args) -> RetType
         {
             return (InObject->*InMethod)(eastl::forward<ParamTypes>(Args)...);
         };
+        Lease = eastl::move(NewLease);
+    }
+
+    template <typename UserClass>
+    void BindRaw(UserClass* InObject, RetType (UserClass::*InMethod)(ParamTypes...), const FString& CallbackModule)
+    {
+        FModuleLease NewLease;
+        if (!AcquireModuleLease(CallbackModule, NewLease)) { Unbind(); return; }
+        Callback = [InObject, InMethod](ParamTypes... Args) -> RetType
+        { return (InObject->*InMethod)(eastl::forward<ParamTypes>(Args)...); };
+        Lease = eastl::move(NewLease);
     }
 
     template <typename UserClass>
     void BindSP(const TSharedPtr<UserClass>& InObject, RetType (UserClass::*InMethod)(ParamTypes...))
     {
         static_assert(std::is_void_v<RetType>, "BindSP currently supports void-returning delegates only.");
+        FModuleLease NewLease;
+        if (!AcquireOwningModuleLease<TELOS_CURRENT_MODULE_ID>(NewLease))
+        {
+            Unbind();
+            return;
+        }
         TWeakPtr<UserClass> WeakObj = InObject;
         Callback = [WeakObj, InMethod](ParamTypes... Args)
         {
@@ -68,10 +132,15 @@ public:
                 (Pinned.Get()->*InMethod)(eastl::forward<ParamTypes>(Args)...);
             }
         };
+        Lease = eastl::move(NewLease);
     }
 
     bool IsBound() const { return static_cast<bool>(Callback); }
-    void Unbind() { Callback = nullptr; }
+    void Unbind()
+    {
+        Callback = nullptr;
+        Lease.Reset();
+    }
 
     RetType Execute(ParamTypes... Args) const
     {
@@ -92,6 +161,30 @@ public:
     }
 
 private:
+    static bool AcquireModuleLease(const FString& OwnerModule, FModuleLease& OutLease)
+    {
+        if (OwnerModule.IsEmpty() || OwnerModule == FString("UnknownModule")) return true;
+        OutLease = FModuleLease(OwnerModule);
+        return OutLease.IsValid();
+    }
+
+    template <uint64_t ModuleId>
+    static bool AcquireOwningModuleLease(FModuleLease& OutLease)
+    {
+        (void)ModuleId;
+        const FString OwnerModule(TELOS_CURRENT_MODULE_NAME);
+        if (OwnerModule.IsEmpty() || OwnerModule == FString("UnknownModule"))
+            return true;
+#if defined(TELOS_MODULE_LIFETIME_POLICY_VALUE) && TELOS_MODULE_LIFETIME_POLICY_VALUE == 1
+        return true;
+#else
+        OutLease = FModuleLease(OwnerModule);
+        return OutLease.IsValid();
+#endif
+    }
+
+    // Callback is destroyed before Lease, so callable manager/destructor code stays mapped.
+    FModuleLease Lease;
     eastl::function<RetType(ParamTypes...)> Callback;
 };
 

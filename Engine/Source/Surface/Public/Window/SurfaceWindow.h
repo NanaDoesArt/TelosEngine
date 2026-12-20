@@ -3,6 +3,7 @@
 #include "SurfaceAPI.h"
 #include "Application/Window.h"
 #include "Math/Math.h"
+#include "Math/IntPoint.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "Render/SurfaceCompositor.h"
 #include "Templates/SmartPointer.h"
@@ -18,6 +19,11 @@ struct FSurfaceWindowDefinition
 {
     FString Title = "Surface Window";
     FVector2D ClientSize = FVector2D(1280.0f, 720.0f);
+    // Zero selects the drawable size. A non-zero value defines the game's
+    // logical render resolution independently of native window dimensions.
+    FIntPoint GameResolution = FIntPoint(0, 0);
+    bool bVSync = false;
+    ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear;
 
     // The current Application backend exposes resizability as its only portable window
     // capability hint. Maximize/minimize button policies are platform-specific and are not
@@ -38,6 +44,15 @@ public:
 
     const FString& GetTitle() const { return Definition.Title; }
     FVector2D GetClientSize() const { return Definition.ClientSize; }
+    FIntPoint GetGameResolution() const
+    {
+        if (Definition.GameResolution.X > 0 && Definition.GameResolution.Y > 0)
+            return Definition.GameResolution;
+        int32 Width = 0;
+        int32 Height = 0;
+        GetFramebufferSize(Width, Height);
+        return FIntPoint(Width, Height);
+    }
     const FSurfaceWindowDefinition& GetDefinition() const { return Definition; }
 
     bool IsAttached() const { return NativeWindow != nullptr; }
@@ -122,6 +137,24 @@ public:
     TSurfaceBuilder& ClientSize(const FVector2D& InSize)
     {
         Definition.ClientSize = InSize;
+        return *this;
+    }
+
+    TSurfaceBuilder& GameResolution(const FIntPoint& InSize)
+    {
+        Definition.GameResolution = InSize;
+        return *this;
+    }
+
+    TSurfaceBuilder& VSync(bool bEnabled)
+    {
+        Definition.bVSync = bEnabled;
+        return *this;
+    }
+
+    TSurfaceBuilder& UpscalingFilter(ERenderUpscalingFilter Filter)
+    {
+        Definition.UpscalingFilter = Filter;
         return *this;
     }
 

@@ -93,7 +93,7 @@ void FThreadPool::Shutdown()
     TELOS_LOG(LogCore, Info, "[ThreadPool] Drained and shut down cleanly.");
 }
 
-bool FThreadPool::Submit(FAsyncTaskDelegate Task)
+bool FThreadPool::SubmitLeased(FAsyncTaskDelegate Task, FModuleLease Lease)
 {
     FScopeLock Lock(PoolMutex);
     if (State != EPoolState::Running || !Impl)
@@ -102,7 +102,7 @@ bool FThreadPool::Submit(FAsyncTaskDelegate Task)
         return false;
     }
 
-    Impl->Pool.detach_task([MovedTask = eastl::move(Task)]()
+    Impl->Pool.detach_task([MovedTask = eastl::move(Task), TaskModuleLease = eastl::move(Lease)]()
     {
         MovedTask.ExecuteIfBound();
     });

@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine.h"
+#include "Math/IntPoint.h"
 
 #include <cstdint>
 
@@ -17,7 +18,14 @@ public:
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
     int32_t GetWindowHeight() const { return WindowHeight; }
+    FIntPoint GetGameResolution() const
+    {
+        return GameResolutionWidth > 0 && GameResolutionHeight > 0
+            ? FIntPoint(GameResolutionWidth, GameResolutionHeight)
+            : FIntPoint(0, 0);
+    }
     virtual ERenderGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
+    virtual bool GetVSync() const override { return VSync; }
 
 private:
     RPROPERTY(Config)
@@ -28,6 +36,20 @@ private:
 
     RPROPERTY(Config)
     int32_t WindowHeight = 720;
+
+    // Zero selects the native drawable size. Set both dimensions to request an
+    // independent scene and Surface UI resolution.
+    RPROPERTY(Config)
+    int32_t GameResolutionWidth = 0;
+
+    RPROPERTY(Config)
+    int32_t GameResolutionHeight = 0;
+
+    RPROPERTY(Config)
+    bool VSync = false;
+
+    RPROPERTY(Config)
+    ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear;
 
     RPROPERTY(Config)
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;

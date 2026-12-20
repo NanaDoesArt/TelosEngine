@@ -34,8 +34,9 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         return TSharedPtr<FSceneViewport>();
     }
 
-    const uint32_t Width = SurfaceTarget->GetWidth();
-    const uint32_t Height = SurfaceTarget->GetHeight();
+    const FIntPoint GameResolution = Window.GetGameResolution();
+    const uint32_t Width = static_cast<uint32_t>(GameResolution.X);
+    const uint32_t Height = static_cast<uint32_t>(GameResolution.Y);
     TSharedRef<FSceneViewport> Viewport = MakeSharedRef<FSceneViewport>();
     if (!Viewport->Create(Device, Width, Height, Definition))
         return TSharedPtr<FSceneViewport>();
@@ -44,6 +45,8 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     SurfaceDefinition.DebugName = Definition.DebugName;
     SurfaceDefinition.Rect = Viewport->GetRect();
     SurfaceDefinition.ClearColor = Definition.ClearColor;
+    // The scene texture is rendered at game resolution and composed across the
+    // physical drawable. Surface coordinates and the swapchain stay physical.
     SurfaceDefinition.bFillSurface = Definition.bFillSurface;
     SurfaceDefinition.SortOrder = 10;
 
@@ -55,7 +58,8 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
             *SceneTexture,
             Device,
             ShaderPrograms,
-            SurfaceDefinition))
+            SurfaceDefinition,
+            Window.GetDefinition().UpscalingFilter))
     {
         Viewport->Destroy();
         return TSharedPtr<FSceneViewport>();
@@ -234,9 +238,14 @@ void FSceneViewportManager::OnSurfaceResize(
     uint32_t Width,
     uint32_t Height)
 {
+    (void)Width;
+    (void)Height;
+    const FIntPoint GameResolution = Window.GetGameResolution();
     for (FViewportEntry& Entry : Entries)
         if (Entry.Window == &Window && Entry.Viewport.Get() != nullptr)
-            Entry.Viewport->OnSurfaceResized(Width, Height);
+            Entry.Viewport->OnSurfaceResized(
+                static_cast<uint32_t>(GameResolution.X),
+                static_cast<uint32_t>(GameResolution.Y));
 }
 
 void FSceneViewportManager::OnSurfaceWindowDestroyed(SurfaceWindow& Window)

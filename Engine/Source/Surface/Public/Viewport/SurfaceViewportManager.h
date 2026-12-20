@@ -26,10 +26,13 @@ public:
     ISurfaceViewport* FindViewportAt(const FIntPoint& SurfacePoint) const;
     bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint) const;
     void ResizeViewports(const FIntPoint& NewSurfaceSize);
+    void SetCoordinateSpace(const FIntPoint& PhysicalSize, const FIntPoint& LogicalSize);
 
 private:
     int32_t FindInsertIndex(int32_t SortOrder) const;
 
     FSurfaceCompositor& Compositor;
     TArray<ISurfaceViewport*> Viewports;
+    FIntPoint PhysicalSize;
+    FIntPoint LogicalSize;
 };

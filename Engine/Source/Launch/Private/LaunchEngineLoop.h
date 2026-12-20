@@ -29,6 +29,8 @@ public:
         return bExitRequested.load(std::memory_order_relaxed);
     }
 
+    int GetExitCode() const { return ExitCode; }
+
     // Safe from any thread. Platform shutdown handlers only signal; cleanup occurs
     // on the engine thread at the next frame boundary.
     void RequestExit()
@@ -36,7 +38,7 @@ public:
         bExitRequested.store(true, std::memory_order_relaxed);
     }
 
-    double TargetFrameRate = 60.0;
+    double TargetFrameRate = 0.0;
 
 private:
     enum class EState : uint8_t
@@ -58,6 +60,7 @@ private:
 
     uint64_t FrameNumber = 0;
     double LastTickTimeSeconds = 0.0;
+    int ExitCode = 0;
 
     FDelegateHandle EngineExitHandle;
     std::unique_ptr<FEngineDiagnostics> Diagnostics;

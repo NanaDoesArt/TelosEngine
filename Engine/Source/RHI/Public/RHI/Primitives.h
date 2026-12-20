@@ -151,13 +151,15 @@ struct FRHIBufferCreateDesc
 {
     uint64_t Size = 0;
     ERHIBufferUsageFlags Usage = ERHIBufferUsageFlags::None;
+    // Host-visible buffers are upload memory. Readback buffers are a separate
+    // allocation class and can be copied from the GPU then mapped for reading.
     bool bHostVisible = false;
-    bool bHostCoherent = false;
+    bool bHostReadable = false;
     const char* DebugName = nullptr;
 
     bool IsValid() const
     {
-        return Size > 0 && Usage != ERHIBufferUsageFlags::None;
+        return Size > 0 && Usage != ERHIBufferUsageFlags::None && !(bHostVisible && bHostReadable);
     }
 };
 
@@ -246,10 +248,7 @@ struct FRHIBufferView
     uint64_t Size = 0;
     uint32_t Stride = 0;
 
-    bool IsValid() const
-    {
-        return Buffer != nullptr && Size > 0;
-    }
+    bool IsValid() const;
 };
 
 struct FRHITextureViewDesc
@@ -262,10 +261,7 @@ struct FRHITextureViewDesc
     uint32_t ArrayLayerCount = 1;
     const char* DebugName = nullptr;
 
-    bool IsValid() const
-    {
-        return Texture != nullptr && MipLevelCount > 0 && ArrayLayerCount > 0;
-    }
+    bool IsValid() const;
 };
 
 struct FRHITextureRegion
@@ -280,6 +276,13 @@ struct FRHITextureRegion
     uint32_t Depth = 1;
 
     bool IsValid() const { return Width > 0 && Height > 0 && Depth > 0; }
+};
+
+struct FRHITextureDataLayout
+{
+    uint64_t BufferOffset = 0;
+    uint32_t RowPitch = 0;
+    uint32_t SlicePitch = 0;
 };
 
 struct FRHISamplerDesc
@@ -325,6 +328,18 @@ struct FRHIResourceBindingDesc
     uint32_t ArrayCount = 1;
 };
 
+// Backends whose shader language combines image and sampler resources use this
+// reflection mapping to connect the logical pair to the generated shader name.
+// Explicit APIs may ignore it and bind the two descriptor resources separately.
+struct FRHICombinedSamplerDesc
+{
+    FString TextureName;
+    FString SamplerName;
+    FString CombinedName;
+    uint32_t TextureBinding = 0;
+    uint32_t SamplerBinding = 0;
+};
+
 // Layout binding numbers and stage visibility are derived from Slang reflection.
 // A layout is immutable after creation.
 enum class ERHIUniformScalarType : uint8_t
@@ -356,6 +371,7 @@ struct FRHIUniformDesc
 struct FRHIResourceLayoutDesc
 {
     TArray<FRHIResourceBindingDesc> Bindings;
+    TArray<FRHICombinedSamplerDesc> CombinedSamplers;
     TArray<FRHIUniformDesc> Uniforms;
     const char* DebugName = nullptr;
 };
@@ -463,7 +479,7 @@ struct FRHISwapChainDesc
     ERHIFormat ColorFormat = ERHIFormat::BGRA8Unorm;
     ERHIFormat DepthStencilFormat = ERHIFormat::D24S8;
     uint32_t BufferCount = 2;
-    bool bVSync = true;
+    bool bVSync = false;
     const char* DebugName = nullptr;
 
     bool IsValid() const
@@ -508,6 +524,8 @@ struct FRHIResourceBarrierDesc
     IRHIResource* Resource = nullptr;
     ERHIResourceState Before = ERHIResourceState::Undefined;
     ERHIResourceState After = ERHIResourceState::Common;
+    // For textures, a flattened index (layer * NumMips + mip); all subresources
+    // are transitioned when this is 0xFFFFFFFF. Buffers ignore this field.
     uint32_t Subresource = 0xFFFFFFFFu;
 };
 
@@ -676,7 +694,13 @@ public:
         IRHIBuffer& Source, uint64_t SourceOffset, uint64_t Size) = 0;
     virtual bool CopyTexture(IRHITextureView& Destination, const FRHITextureRegion& DestinationRegion,
         IRHITextureView& Source, const FRHITextureRegion& SourceRegion) = 0;
-    virtual bool GenerateMips(IRHITexture& Texture) = 0;
+    virtual bool CopyBufferToTexture(IRHITexture& Destination, const FRHITextureRegion& DestinationRegion,
+        IRHIBuffer& Source, const FRHITextureDataLayout& SourceLayout) = 0;
+    virtual bool CopyTextureToBuffer(IRHIBuffer& Destination, const FRHITextureDataLayout& DestinationLayout,
+        IRHITexture& Source, const FRHITextureRegion& SourceRegion) = 0;
+    virtual bool ResolveTexture(IRHITexture& Destination, const FRHITextureRegion& DestinationRegion,
+        IRHITexture& Source, const FRHITextureRegion& SourceRegion,
+        ERHIResolveMode Mode = ERHIResolveMode::Average) = 0;
     virtual void SetBlendConstants(const FRHIColor& Constants) = 0;
     virtual void SetStencilReference(uint8_t FrontReference, uint8_t BackReference) = 0;
     virtual void PushDebugGroup(const char* Name) = 0;
@@ -698,6 +722,26 @@ class RHI_API IRHIFence
 {
 public:
     virtual ~IRHIFence() = default;
+    virtual ERHIFenceType GetType() const = 0;
     virtual ERHIResult Wait(uint64_t Value, uint64_t TimeoutNanoseconds) = 0;
     virtual uint64_t GetCompletedValue() const = 0;
 };
+
+inline bool FRHIBufferView::IsValid() const
+{
+    if (!Buffer || !Buffer->IsValid() || Size == 0)
+        return false;
+    const uint64_t BufferSize = Buffer->GetDesc().Size;
+    return Offset <= BufferSize && Size <= BufferSize - Offset;
+}
+
+inline bool FRHITextureViewDesc::IsValid() const
+{
+    if (!Texture || !Texture->IsValid() || MipLevelCount == 0 || ArrayLayerCount == 0)
+        return false;
+    const FRHITextureDesc& TextureDesc = Texture->GetDesc();
+    return BaseMipLevel < TextureDesc.NumMips
+        && MipLevelCount <= TextureDesc.NumMips - BaseMipLevel
+        && BaseArrayLayer < TextureDesc.ArrayLayers
+        && ArrayLayerCount <= TextureDesc.ArrayLayers - BaseArrayLayer;
+}

@@ -45,9 +45,13 @@ static int RunEngine(int argc, char* argv[])
     if (ErrorLevel == 0)
     {
         GEngineLoop.Start();
+        if (GEngineLoop.GetExitCode() != 0)
+            ErrorLevel = GEngineLoop.GetExitCode();
     }
 
     GEngineLoop.Shutdown();
+    if (ErrorLevel == 0 && GEngineLoop.GetExitCode() != 0)
+        ErrorLevel = GEngineLoop.GetExitCode();
 
 #if defined(_WIN32)
     SetConsoleCtrlHandler(ConsoleInterruptHandler, FALSE);

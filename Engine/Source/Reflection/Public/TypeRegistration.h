@@ -528,7 +528,7 @@ ETypeRegistrationResult RegisterReflectedTypeWithMetadata(
     Info.Name = QualifiedTypeName<T>();
     Info.SourceTypeName = SourceTypeName;
     Info.OwningModule = ModuleName;
-    Info.CanonicalModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
+    Info.PathModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
     Info.Kind = Kind;
     Info.Metadata = std::move(Metadata);
     ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);

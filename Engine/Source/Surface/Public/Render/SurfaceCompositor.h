@@ -2,6 +2,7 @@
 
 #include "SurfaceAPI.h"
 #include "Containers/Array.h"
+#include "Math/IntPoint.h"
 
 class FRenderTargetResource;
 
@@ -10,6 +11,7 @@ struct FSurfaceRenderContext
 {
     FRenderTargetResource& Target;
     float DeltaSeconds = 0.0f;
+    FIntPoint LogicalSize;
 };
 
 class Surface_API ISurfaceRenderLayer

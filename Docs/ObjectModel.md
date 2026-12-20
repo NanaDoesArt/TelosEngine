@@ -104,6 +104,30 @@ the explicit Outer or the active post-construction owner.
 
 ## Reflection and initialization
 
+## Ownership and destruction
+
+`Outer` is a lifetime-owning relationship. Destroying an object destroys its
+entire owned subtree. Reparenting with `SetOuter()` transfers the object and its
+subtree to the new owner.
+
+`TSharedObjectPtr` pins its target. A destroy request for that target or any
+ancestor is refused while any member of the subtree is pinned. The tree remains
+registered and attached; callers release the handles and retry. `Destroy()`
+returns whether destruction completed. Weak handles do not pin lifetime and
+resolve to null after the object is destroyed.
+
+Object registry and handle operations are game-thread-only, including handle
+copy, resolution, assignment, and destruction. Worker threads must communicate
+through IDs or game-thread-owned messages rather than operating on object
+handles directly.
+
+Graph-load rollback destroys objects created by the load as a unit. If a load
+callback publishes a strong handle to a created object outside the transaction,
+rollback refuses rather than invalidating that handle. Constructors and load
+callbacks should avoid publishing references or performing irreversible external
+side effects before the graph load commits; those effects are outside the
+object registry's rollback boundary.
+
 Reflected properties are identified by their declaring reflected type and
 property name. CDO default copying uses those property descriptors; it does not
 copy unreflected C++ fields. Those fields retain the values established by the

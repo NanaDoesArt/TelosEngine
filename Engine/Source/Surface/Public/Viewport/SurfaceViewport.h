@@ -67,12 +67,12 @@ public:
     FRenderTargetResource* GetRenderTargetResource() const { return Target; }
 
 protected:
-    bool BeginSurfacePass();
+    bool BeginSurfacePass(const FSurfaceRenderContext& Context);
     void EndSurfacePass();
     FRenderPass* GetRenderPass() const { return Pass.Get(); }
 
 private:
-    void ClampRectToTarget();
+    void ClampRectToTarget(const FIntPoint& LogicalSize);
 
     FRenderTargetResource* Target = nullptr;
     FSurfaceViewportDefinition Definition;

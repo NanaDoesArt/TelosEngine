@@ -75,19 +75,36 @@ CMake builds engine code and declared third-party dependencies. Engine::Shaders
 or the asset/cook pipeline invokes the checked-in Slang compiler at the
 appropriate compile/cook stage and reuses cached outputs.
 
-## Current migration status
+## Current implementation status
 
-The current branch is midway through the renderer replacement:
+- The pinned `slangc` host tool compiles shader stages and produces Slang
+  reflection JSON.
+- Vulkan uses Slang SPIR-V output. Direct3D and Metal select their native Slang
+  targets.
+- Desktop OpenGL compiles to SPIR-V first, then Engine::Shaders lowers it with
+  SPIRV-Cross to GLSL 3.30 for graphics stages. Compute translation emits GLSL
+  4.30 and must be rejected unless the device reports OpenGL 4.3 compute
+  support. Separate Slang texture/sampler parameters are combined for GLSL and
+  their generated names are retained with the RenderCore program metadata.
+- Slang output and intermediate reflection are currently created under a
+  temporary program directory and removed after RHI program creation.
+- The compiler records Slang depfile paths, including imported sources, in
+  `FShaderStageReflection::Dependencies`, then carries them into the created
+  RenderCore program as `GetSourceDependencies()` metadata.
+- `FSceneRenderer` caches GPU programs for the lifetime of the renderer, but
+  there is no persistent compiled-stage cache that uses the dependency list for
+  source invalidation.
+- OpenGL ES has no ESSL lowering path yet. Metal shader target selection exists,
+  but an LLGL Metal adapter is not implemented. These APIs must not be advertised
+  as usable until their end-to-end paths are wired and verified.
 
-- The pinned `slangc` host tool and Slang reflection path remain.
-- `FSlangShaderProgramFactory` still creates temporary output directories
-  and invokes `slangc` during program creation.
-- `FSceneRenderer` currently caches programs only for the lifetime of the
-  process; it does not yet reuse compiled artifacts across launches.
-- The previous RHI backend implementation, private shader compiler, host
-  executable, and proprietary shader container have been removed.
-- Backend target translation, the persistent shader cache, and the complete
-  shader-module/resource-layout/pipeline handoff are still migration work.
+The shader module is not feature-complete. The next required pieces are a
+persistent cache keyed by source and imported dependency contents, compiler and
+translator versions, target/profile, defines, and matrix/binding options;
+capability-derived target selection; explicit diagnostics and failure results;
+and precompile/cook support that lets projects detect shader errors before
+runtime. Runtime shader compilation should remain a development fallback rather
+than the only way to prepare programs.
 
 The new RHI depends on LLGL and NRI as implementation libraries. They are
 ordinary third-party dependencies of the existing RHI module, not separate

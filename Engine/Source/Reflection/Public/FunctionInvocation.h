@@ -12,10 +12,20 @@
 #include <type_traits>
 #include <utility>
 
-inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value) const
+inline bool FFunctionInfo::DestroyReturnValue(
+    const FTypeInfoHandle& OwnerType,
+    FReturnValue& Value) const
 {
+    if (!OwnerType)
+        return false;
+    bool bIsOwned = false;
+    for (const FFunctionInfo& Candidate : OwnerType->Functions)
+        if (&Candidate == this) { bIsOwned = true; break; }
+    if (!bIsOwned)
+        return false;
     if (!Value.bConstructed) return true;
-    if (!ReturnTypeName) return false;
+    if (bReturnsVoid || bReturnsPointer || bReturnsReference || !Value.Data || !ReturnTypeName)
+        return false;
 
     // Resolve by the stable name first. Never dereference a caller-supplied ReturnType
     // pointer until the registry has independently established the matching descriptor.
@@ -24,29 +34,9 @@ inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value) const
     {
         return false;
     }
-    return DestroyReturnValue(Value, *ResolvedType);
-}
-
-inline bool FFunctionInfo::DestroyReturnValue(FReturnValue& Value, const FTypeInfo& ValueType) const
-{
-    if (!Value.bConstructed) return true;
-    if (bReturnsVoid || bReturnsPointer || bReturnsReference || !Value.Data ||
-        !ReturnTypeName || !ValueType.Operations.Destruct ||
-        std::strcmp(ReturnTypeName, ValueType.Name.CStr()) != 0)
-    {
+    if (!ResolvedType->Operations.Destruct)
         return false;
-    }
-
-    // Re-resolve by stable name and pin the declaring module before executing the
-    // destructor callback; the caller's raw descriptor pointer alone is not a lease.
-    FTypeInfoHandle TypeHandle = FReflectionRegistry::Get().FindTypeHandle(ReturnTypeName);
-    if (!TypeHandle || TypeHandle.Get() != &ValueType ||
-        (ReturnType && ReturnType != TypeHandle.Get()))
-    {
-        return false;
-    }
-
-    TypeHandle->Operations.Destruct(Value.Data);
+    ResolvedType->Operations.Destruct(Value.Data);
     Value.bConstructed = false;
     return true;
 }
@@ -316,6 +306,8 @@ inline bool FFunctionInfo::CallConst(
     const FArgumentList& Arguments,
     FReturnValue& ReturnValue) const
 {
+    if (!IsReflectedFunctionOwnedBy(OwnerType, *this))
+        return false;
     return bIsConst && InvokeReflectedFunction(
         OwnerType, *this, const_cast<void*>(Instance), Arguments, ReturnValue);
 }
@@ -1098,8 +1090,9 @@ FFunctionInfo MakeOwnedOverloadFunction(
 // Kind is Pointer, and Type is the pointee type. For an object it points at the object, Kind
 // is Reference, and bIsConst records whether the caller's object is const. Pointer arguments
 // also record top-level pointer constness for reference binding. Type is null when the value
-// type is not registered; Invoke refuses such an argument. Temporaries are rejected because
-// the argument storage must outlive the call.
+// type is not registered; Invoke refuses such an argument. A successful lookup is held by a
+// module lease inside the argument. Temporaries are rejected because the argument storage
+// must outlive the call.
 template <typename T>
 FArgument MakeArgument(T&& Value)
 {
@@ -1128,7 +1121,8 @@ FArgument MakeArgument(T&& Value)
 
     if constexpr (FunctionReflectionDetail::IsDescribableValueType<TValue>())
     {
-        Argument.Type = FReflectionRegistry::Get().FindType<TValue>();
+        Argument.TypeLease = FReflectionRegistry::Get().FindTypeHandle<TValue>();
+        Argument.Type = Argument.TypeLease.Get();
     }
     return Argument;
 }

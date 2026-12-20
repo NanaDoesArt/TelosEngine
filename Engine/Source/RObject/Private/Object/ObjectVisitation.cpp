@@ -23,19 +23,6 @@ namespace
 }
 
 int32_t ObjectVisitation::VisitEngineReferences(
-    const FTypeInfo& Type,
-    void* Value,
-    FEngineReferenceVisitor Visitor)
-{
-    FForwardContext Context{ Visitor, nullptr, nullptr };
-    return ReflectionVisitation::VisitReferenceProperties(
-        Type,
-        Value,
-        &ForwardReference,
-        &Context);
-}
-
-int32_t ObjectVisitation::VisitEngineReferences(
     const FTypeInfoHandle& OwnerType,
     void* Value,
     FEngineReferenceVisitor Visitor)
@@ -46,20 +33,6 @@ int32_t ObjectVisitation::VisitEngineReferences(
     FForwardContext Context{ Visitor, nullptr, nullptr };
     return ReflectionVisitation::VisitReferenceProperties(
         OwnerType,
-        Value,
-        &ForwardReference,
-        &Context);
-}
-
-int32_t ObjectVisitation::VisitEngineReferencesWithContext(
-    const FTypeInfo& Type,
-    void* Value,
-    FEngineReferenceVisitorWithContext Visitor,
-    void* UserContext)
-{
-    FForwardContext Context{ nullptr, Visitor, UserContext };
-    return ReflectionVisitation::VisitReferenceProperties(
-        Type,
         Value,
         &ForwardReference,
         &Context);

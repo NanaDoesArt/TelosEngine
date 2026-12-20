@@ -21,6 +21,23 @@ namespace
         }
     }
 
+    EPixelFormat ToPixelFormat(ERHIFormat Format)
+    {
+        switch (Format)
+        {
+        case ERHIFormat::D24S8: return EPixelFormat::D24S8;
+        case ERHIFormat::D32Float: return EPixelFormat::D32Float;
+        default: return EPixelFormat::Unknown;
+        }
+    }
+
+    bool IsUsableDepthFormat(IRHIDevice& Device, ERHIFormat Format)
+    {
+        const FRHIFormatCapabilities Caps = Device.GetFormatCapabilities(Format);
+        return Caps.bIsKnown && Caps.bDepthStencil && Caps.bSampled
+            && (Caps.SupportedSampleCounts & (1u << 1)) != 0;
+    }
+
     uint32_t VertexLocation(ERenderVertexElement Element)
     {
         switch (Element)
@@ -501,6 +518,25 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
     bWindowTarget = Desc.bWindow;
     ColorFormat = ToRHIFormat(Desc.ColorFormat);
     DepthFormat = ToRHIFormat(Desc.DepthFormat);
+    if (DepthFormat != ERHIFormat::Unknown && !IsUsableDepthFormat(*Device, DepthFormat))
+    {
+        const ERHIFormat PreferredDepthFormat = DepthFormat;
+        DepthFormat = IsUsableDepthFormat(*Device, ERHIFormat::D32Float)
+            ? ERHIFormat::D32Float
+            : (IsUsableDepthFormat(*Device, ERHIFormat::D24S8)
+                ? ERHIFormat::D24S8 : ERHIFormat::Unknown);
+        if (DepthFormat == ERHIFormat::Unknown)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Device supports no sampleable depth format; creating target without depth.");
+        }
+        else
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Requested depth format {} is unsupported; using {}.",
+                static_cast<uint32_t>(PreferredDepthFormat), static_cast<uint32_t>(DepthFormat));
+        }
+    }
     ColorState = ERHIResourceState::Undefined;
     DepthState = ERHIResourceState::Undefined;
     ClearColor = FLinearColor(0.055f, 0.065f, 0.085f, 1.0f);
@@ -552,6 +588,9 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
             Frame.Fence = Device->CreateFence();
             if (!Frame.Allocator.IsValid() || !Frame.CommandList.IsValid() || !Frame.Fence.IsValid())
             {
+                TELOS_LOG(LogCore, Error,
+                    "[RenderCore] Failed to allocate window frame resources (index={}, allocator={}, commands={}, fence={}).",
+                    Index, Frame.Allocator.IsValid(), Frame.CommandList.IsValid(), Frame.Fence.IsValid());
                 Destroy();
                 return false;
             }
@@ -563,10 +602,12 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         if (DepthFormat != ERHIFormat::Unknown)
         {
             FTextureDesc DepthDesc;
-            DepthDesc.Width = Width; DepthDesc.Height = Height; DepthDesc.Format = Desc.DepthFormat;
+            DepthDesc.Width = Width; DepthDesc.Height = Height; DepthDesc.Format = ToPixelFormat(DepthFormat);
             DepthDesc.bRenderTarget = true;
             if (!DepthTexture.Create(*RenderDevice, DepthDesc))
             {
+                TELOS_LOG(LogCore, Error, "[RenderCore] Failed to create window depth texture (format={}, extent={}x{}).",
+                    static_cast<uint32_t>(DepthDesc.Format), Width, Height);
                 Destroy();
                 return false;
             }
@@ -581,6 +622,8 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
     PrimaryPass = CreatePass(bWindowTarget ? "SurfaceWindowCommands" : "RenderTargetCommands");
     if (!PrimaryPass.IsValid())
     {
+        TELOS_LOG(LogCore, Error, "[RenderCore] Failed to create primary render pass '{}'.",
+            bWindowTarget ? "SurfaceWindowCommands" : "RenderTargetCommands");
         Destroy();
         return false;
     }

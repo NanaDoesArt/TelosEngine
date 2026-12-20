@@ -8,15 +8,14 @@
 #include <type_traits>
 #include <utility>
 
-// An intrusive lifetime pin for an RObject. The handle is not an Outer and does not
-// participate in the ownership tree: it only keeps the target alive. Destroy(target)
-// becomes a deferred-destruction request while any shared handles remain. The final
-// handle release completes destruction.
+// An intrusive lifetime pin for an RObject. The handle does not change the Outer tree,
+// but it prevents destruction of the target or any ancestor until all pins are released.
 //
 // Shared-reference cycles are not collected. Use TWeakObjectPtr for back-edges and
 // observer relationships; use TSharedObjectPtr for edges that genuinely own lifetime.
 // Handle resolution, copying, assignment and destruction follow the object registry's
-// game-thread contract.
+// game-thread contract. Do not copy, reset, destroy, or resolve these handles on worker
+// threads; use runtime IDs or an explicitly synchronized message owned by the game thread.
 template <typename T>
 class TSharedObjectPtr
 {
@@ -34,7 +33,7 @@ public:
 
     TSharedObjectPtr(const TSharedObjectPtr& Other)
     {
-        AcquireID(Other.ObjectUniqueID, true);
+        AcquireID(Other.ObjectUniqueID);
     }
 
     TSharedObjectPtr(TSharedObjectPtr&& Other) noexcept
@@ -50,7 +49,7 @@ public:
     TSharedObjectPtr& operator=(const TSharedObjectPtr& Other)
     {
         if (this != &Other)
-            AssignID(Other.ObjectUniqueID, true);
+            AssignID(Other.ObjectUniqueID);
         return *this;
     }
 
@@ -127,9 +126,9 @@ private:
         AcquireID(FObjectRegistry::Get().FindUniqueID(Object));
     }
 
-    void AcquireID(uint64_t ID, bool bAllowPendingDestroy = false)
+    void AcquireID(uint64_t ID)
     {
-        if (ID && FObjectRegistry::Get().AddSharedReference(ID, bAllowPendingDestroy))
+        if (ID && FObjectRegistry::Get().AddSharedReference(ID))
             ObjectUniqueID = ID;
     }
 
@@ -138,14 +137,14 @@ private:
         AssignID(FObjectRegistry::Get().FindUniqueID(Object));
     }
 
-    void AssignID(uint64_t ID, bool bAllowPendingDestroy = false)
+    void AssignID(uint64_t ID)
     {
         if (ID == ObjectUniqueID)
             return;
 
         // Acquire first, so assigning another handle to the same target never creates
         // a moment in which the last pin disappears and destroys the object.
-        if (ID && !FObjectRegistry::Get().AddSharedReference(ID, bAllowPendingDestroy))
+        if (ID && !FObjectRegistry::Get().AddSharedReference(ID))
             return;
 
         const uint64_t PreviousID = std::exchange(ObjectUniqueID, ID);

@@ -296,6 +296,11 @@ bool FRenderDevice::IsInitialized() const
     return Device.IsValid() && Device->IsInitialized();
 }
 
+FRHIDeviceCapabilities FRenderDevice::GetCapabilities() const
+{
+    return Device.IsValid() ? Device->GetCapabilities() : FRHIDeviceCapabilities{};
+}
+
 ERenderGraphicsAPI FRenderDevice::GetGraphicsAPI() const
 {
     return IsInitialized() ? FromRHIGraphicsAPI(Device->GetGraphicsAPI())

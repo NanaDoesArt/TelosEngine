@@ -10,6 +10,7 @@ class IRHITexture;
 class IRHITextureView;
 class IRHISampler;
 class IRHIDevice;
+struct FRHISamplerDesc;
 
 #include <cstdint>
 
@@ -63,6 +64,9 @@ protected:
     void ReleaseRHI() override {}
 
 private:
+    friend class FSurfaceTextureViewport;
+    bool SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc);
+
     FTextureDesc Desc;
     IRHITexture* ExternalTexture = nullptr;
     TUniquePtr<IRHITexture> OwnedTexture;
