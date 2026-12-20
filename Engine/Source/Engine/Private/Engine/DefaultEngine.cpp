@@ -66,8 +66,9 @@ float4 PSMain(FragmentInput input) : SV_Target0
 }
 )";
 
-    TSharedPtr<FStaticMesh> CreateDefaultTriangleMesh(
+    RStaticMesh* CreateDefaultTriangleMesh(
         FRenderDevice& Device,
+        RObject* InOuter,
         const FDefaultTriangleVertex* Vertices,
         uint32_t VertexCount)
     {
@@ -83,12 +84,12 @@ float4 PSMain(FragmentInput input) : SV_Target0
             static_cast<uint16_t>(offsetof(FDefaultTriangleVertex, Color))
         };
 
-        TSharedPtr<FStaticMesh> Mesh = MakeShared<FStaticMesh>();
-        if (!Mesh.IsValid()
+        RStaticMesh* Mesh = NewObject<RStaticMesh>(InOuter);
+        if (!Mesh
             || !Mesh->CreateVertexBuffer(
                 Device, Layout, Vertices, VertexCount, "DefaultSceneTriangle"))
         {
-            return TSharedPtr<FStaticMesh>();
+            return nullptr;
         }
 
         FVector3f Center(0.0f, 0.0f, 0.0f);
@@ -126,9 +127,10 @@ float4 PSMain(FragmentInput input) : SV_Target0
             {{ 5.0f,  0.0f,  2.0f }, { 0.2f, 0.4f, 1.0f, 1.0f }}
         };
 
-        TSharedPtr<FStaticMesh> Mesh = CreateDefaultTriangleMesh(
-            Device, Vertices, static_cast<uint32_t>(sizeof(Vertices) / sizeof(Vertices[0])));
-        if (!Mesh.IsValid())
+        RStaticMesh* Mesh = CreateDefaultTriangleMesh(
+            Device, &World,
+            Vertices, static_cast<uint32_t>(sizeof(Vertices) / sizeof(Vertices[0])));
+        if (!Mesh)
             return nullptr;
 
         WObject* TriangleObject = World.SpawnObject<WObject>();

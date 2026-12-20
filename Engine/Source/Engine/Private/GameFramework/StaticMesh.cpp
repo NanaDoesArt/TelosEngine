@@ -4,12 +4,12 @@
 
 #include <limits>
 
-FStaticMesh::~FStaticMesh()
+RStaticMesh::~RStaticMesh()
 {
     ReleaseResources();
 }
 
-bool FStaticMesh::CreateVertexBuffer(
+bool RStaticMesh::CreateVertexBuffer(
     FRenderDevice& Device,
     const FRenderVertexLayout& Layout,
     const void* Vertices,
@@ -30,13 +30,13 @@ bool FStaticMesh::CreateVertexBuffer(
     return CreateVertexBuffer(Device, Desc, Vertices, InVertexCount);
 }
 
-bool FStaticMesh::CreateVertexBuffer(
+bool RStaticMesh::CreateVertexBuffer(
     FRenderDevice& Device,
     const FRenderVertexBufferDesc& Desc,
     const void* InitialData,
     uint32_t InVertexCount)
 {
-    FThreadContext::CheckGameThread("FStaticMesh::CreateVertexBuffer");
+    FThreadContext::CheckGameThread("RStaticMesh::CreateVertexBuffer");
 
     TSharedPtr<FVertexBuffer> Buffer = MakeShared<FVertexBuffer>();
     if (!Buffer->Create(Device, Desc, InitialData))
@@ -47,7 +47,7 @@ bool FStaticMesh::CreateVertexBuffer(
     return true;
 }
 
-bool FStaticMesh::CreateIndexBuffer(
+bool RStaticMesh::CreateIndexBuffer(
     FRenderDevice& Device,
     const void* Indices,
     uint32_t InIndexCount,
@@ -69,13 +69,13 @@ bool FStaticMesh::CreateIndexBuffer(
     return CreateIndexBuffer(Device, Desc, Indices, InIndexCount);
 }
 
-bool FStaticMesh::CreateIndexBuffer(
+bool RStaticMesh::CreateIndexBuffer(
     FRenderDevice& Device,
     const FRenderIndexBufferDesc& Desc,
     const void* InitialData,
     uint32_t InIndexCount)
 {
-    FThreadContext::CheckGameThread("FStaticMesh::CreateIndexBuffer");
+    FThreadContext::CheckGameThread("RStaticMesh::CreateIndexBuffer");
 
     TSharedPtr<FIndexBuffer> Buffer = MakeShared<FIndexBuffer>();
     if (!Buffer->Create(Device, Desc, InitialData))
@@ -86,7 +86,7 @@ bool FStaticMesh::CreateIndexBuffer(
     return true;
 }
 
-void FStaticMesh::ReleaseResources()
+void RStaticMesh::ReleaseResources()
 {
     VertexBuffer.Reset();
     IndexBuffer.Reset();
@@ -94,12 +94,12 @@ void FStaticMesh::ReleaseResources()
     IndexCount = 0;
 }
 
-bool FStaticMesh::IsValid() const
+bool RStaticMesh::IsValid() const
 {
     return HasVertexBuffer() && VertexCount > 0;
 }
 
-void FStaticMesh::SetBounds(const FVector3f& Center, float Radius)
+void RStaticMesh::SetBounds(const FVector3f& Center, float Radius)
 {
     BoundsCenter = Center;
     BoundsRadius = Radius;

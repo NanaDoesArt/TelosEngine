@@ -6,7 +6,7 @@
 
 #include "StaticMeshComponent.generated.h"
 
-// Renders a shared FStaticMesh asset (the engine equivalent of
+// Renders a shared RStaticMesh asset (the engine equivalent of
 // UStaticMeshComponent). Geometry ownership and bounds come from the mesh; the
 // component keeps the shader/pipeline state used by the scene renderer.
 RCLASS()
@@ -15,11 +15,11 @@ class Engine_API WStaticMeshComponent : public WMeshComponent
     GENERATED()
 
 public:
-    bool SetStaticMesh(const TSharedPtr<FStaticMesh>& InMesh);
+    bool SetStaticMesh(const RStaticMesh* InMesh);
     void ClearStaticMesh();
 
-    const TSharedPtr<FStaticMesh>& GetStaticMesh() const { return StaticMesh; }
+    const RStaticMesh* GetStaticMesh() const { return StaticMesh; }
 
 private:
-    TSharedPtr<FStaticMesh> StaticMesh;
+    const RStaticMesh* StaticMesh = nullptr;
 };

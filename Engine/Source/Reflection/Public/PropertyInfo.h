@@ -359,15 +359,6 @@ namespace PropertyAccessorDetail
         using TMemberType = TMember;
     };
 
-    // Turns a value stored in an engine-reference member into the object runtime's canonical
-    // handle. The generic reflection layer cannot name RObject; RObject's public headers
-    // specialize this hook for raw pointers and strong/weak object handles.
-    // The generic reflection layer cannot decide what an engine object is. RObject
-    // specializes this trait for pointers to RObject-derived classes; keeping the
-    // default false makes accidental references to arbitrary C++ pointers a compile error.
-    template <typename TPointer, typename>
-    struct TIsEngineObjectReference : std::false_type {};
-
     template <typename TPointer, typename>
     struct TEngineReferencePointer
     {

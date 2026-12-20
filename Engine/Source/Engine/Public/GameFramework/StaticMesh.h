@@ -1,23 +1,32 @@
 #pragma once
 
 #include "EngineAPI.h"
-#include "Math/Math.h"
+#include "Assets/Asset.h"
+#include "Object/Object.h"
 #include "RenderCore/GPUResources.h"
 #include "Templates/SmartPointer.h"
+
+#include "StaticMesh.generated.h"
 
 #include <cstdint>
 
 // Engine-side static mesh asset. It owns the geometry GPU buffers shared by
 // components that reference it (the equivalent of UStaticMesh's render data)
 // and carries no per-component or scene state.
-class Engine_API FStaticMesh
+// StaticMesh is a reflected RObject so it participates in the object runtime,
+// and it is an RAsset (addressable content base) so it can be registered,
+// serialized and looked up as an asset.
+RCLASS()
+class Engine_API RStaticMesh : public RAsset
 {
-public:
-    FStaticMesh() = default;
-    ~FStaticMesh();
+    GENERATED()
 
-    FStaticMesh(const FStaticMesh&) = delete;
-    FStaticMesh& operator=(const FStaticMesh&) = delete;
+public:
+    RStaticMesh() = default;
+    ~RStaticMesh() override;
+
+    RStaticMesh(const RStaticMesh&) = delete;
+    RStaticMesh& operator=(const RStaticMesh&) = delete;
 
     // Creates the vertex buffer from a contiguous array of InVertexCount
     // vertices matching Layout.Stride.

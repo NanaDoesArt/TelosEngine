@@ -2,15 +2,15 @@
 
 #include "Async/ThreadContext.h"
 
-bool WStaticMeshComponent::SetStaticMesh(const TSharedPtr<FStaticMesh>& InMesh)
+bool WStaticMeshComponent::SetStaticMesh(const RStaticMesh* InMesh)
 {
     FThreadContext::CheckGameThread("bool WStaticMeshComponent::SetStaticMesh");
 
-    if (InMesh.IsValid() && !InMesh->IsValid())
+    if (InMesh && !InMesh->IsValid())
         return false;
 
     StaticMesh = InMesh;
-    if (!StaticMesh.IsValid())
+    if (!StaticMesh)
     {
         SetMeshGeometry(TSharedPtr<FVertexBuffer>(), TSharedPtr<FIndexBuffer>(), 0, 0);
         SetBounds(FVector3f::ZeroVector, -1.0f);
@@ -34,5 +34,5 @@ bool WStaticMeshComponent::SetStaticMesh(const TSharedPtr<FStaticMesh>& InMesh)
 void WStaticMeshComponent::ClearStaticMesh()
 {
     FThreadContext::CheckGameThread("void WStaticMeshComponent::ClearStaticMesh");
-    SetStaticMesh(TSharedPtr<FStaticMesh>());
+    SetStaticMesh(nullptr);
 }
