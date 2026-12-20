@@ -661,7 +661,9 @@ public:
 };
 
 // Command lists are recorded between Begin/End and submitted through a queue.
-// All referenced resources must outlive the last submission that uses the list.
+// The command list, its allocator, and all referenced resources must remain alive
+// until the last submission that uses them has completed. Owners synchronize through
+// fence points; backend destructors do not implicitly wait for queue/device idle.
 class RHI_API IRHICommandList
 {
 public:
