@@ -82,9 +82,21 @@ FRenderPass::~FRenderPass()
 {
     if (bRecording)
         End();
+
+    bool bFenceWaitFailed = false;
     for (FFrameResources& Frame : FrameResources)
-        if (Frame.Fence.IsValid() && Frame.FenceValue)
-            Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX);
+    {
+        if (Frame.Fence.IsValid() && Frame.FenceValue
+            && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
+        {
+            bFenceWaitFailed = true;
+        }
+    }
+
+    // Waiting on the device is an exceptional fallback only. Normal pass
+    // destruction is protected by its per-frame fence values.
+    if (bFenceWaitFailed && Device)
+        Device->WaitIdle();
 }
 void FRenderPass::SetClearColor(const FLinearColor& Color)
 {
