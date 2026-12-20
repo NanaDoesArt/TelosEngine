@@ -1,0 +1,215 @@
+# Asset System
+
+## Architecture
+
+The asset system builds on the existing object runtime rather than introducing a
+second object model.
+
+- `RObject` supplies runtime identity, construction, Outer ownership, reflection
+  class identity and object-graph serialization.
+- `RAsset` is the common abstract base for persistent, addressable content. It
+  lives in the `Asset` module and carries the virtual asset path.
+- `RPackage` is the object-hierarchy root for a mounted content namespace.
+  Content package roots are created and destroyed independently of module package
+  roots, so content ownership does not imply code-module ownership.
+- `FAssetRegistry` indexes asset paths, reflected class paths and package
+  membership from asset file headers. It does not construct objects; it scans
+  package files when mounted and can be refreshed after external changes. A scan
+fails rather than silently publishing a partial index when a directory cannot be read.
+- `FAssetManager` owns package mounts, synchronous asset creation, saving,
+  loading, loaded-object lookup and unload policy. Asset file and directory access goes through Core's `FFileSystem`; native filesystem APIs and platform-specific atomic replacement remain inside Core.
+
+The Asset module depends on RObject and Serialization. It owns the asset domain,
+including asset identity, package persistence, discovery, references and lifetime
+policy. RObject remains a generic object runtime and does not depend on Asset.
+Config is not involved in asset construction or loading.
+
+## Identity
+
+Three identities have different responsibilities:
+
+- `RObject::UniqueID` identifies a live object in the current process.
+- `RObject::PersistentID` identifies a serialized object instance across saves.
+- `RAsset::GetAssetPath()` identifies addressable content, for example
+  `/Game/Characters/Hero`.
+
+A package descriptor (`.tpackage`) persists the content `RPackage` object's
+PersistentID. Object-graph records use Outer PersistentIDs when restoring
+referenced subobjects, so the package root must retain its identity across runs.
+
+## Package layout
+
+Mounted virtual package roots must not overlap. A mounted directory contains
+one package descriptor and one file per addressable asset:
+
+```text
+Content/
+  .tpackage
+  Characters/
+    Hero.tasset
+  Materials/
+    HeroMaterial.tasset
+```
+
+The corresponding virtual paths are `/Game/Characters/Hero` and
+`/Game/Materials/HeroMaterial`. The version-2 asset file stores a versioned envelope
+containing its virtual path and reflected class path, followed by the existing
+RObject object-graph record. The registry reads the envelope only; loading then
+uses the object runtime's graph serializer. Use `RefreshPackage()` after external
+tools add, remove or replace asset files. Refresh currently requires the package's
+asset objects to be unloaded.
+
+Current package and asset envelopes are versioned independently. GPU handles and
+other device-owned resources must not be serialized as asset payload.
+
+## Basic usage
+
+Mount a content directory once the object runtime and asset classes are registered:
+
+```cpp
+FString Error;
+if (!FAssetManager::Get().MountPackage("/Game", ContentDirectory, &Error))
+{
+    // Handle Error.
+}
+
+RExampleAsset* Asset =
+    FAssetManager::Get().CreateAsset<RExampleAsset>("/Game/Examples/First", &Error);
+if (!Asset)
+{
+    // Handle Error.
+}
+
+// Populate the asset, then persist it.
+Asset->SetValue(42);
+if (!FAssetManager::Get().SaveAsset(Asset, &Error))
+{
+    // Handle Error.
+}
+
+// The registry can enumerate indexed metadata without loading assets.
+const TArray<FAssetData> Assets =
+    FAssetManager::Get().GetAssetRegistry().GetAssetsInPackage("/Game");
+
+// Loading is synchronous and returns the already-loaded instance when possible.
+RExampleAsset* Loaded =
+    FAssetManager::Get().LoadAsset<RExampleAsset>("/Game/Examples/First", &Error);
+```
+
+The generic `RAsset` class is abstract. Creation requires a concrete reflected
+subclass. The example methods and class above are illustrative.
+
+## Serialization contract
+
+Reflection metadata and serialization are separate responsibilities in
+TelosEngine. Marking a field with `RPROPERTY` does **not** automatically cause an
+`RObject` subclass's fields to be serialized. An asset subclass must implement
+its payload serialization and call its parent implementation:
+
+Object-graph serialization also discovers referenced objects through reflected
+engine-object reference properties. Merely creating an `RObject` child with the
+asset as its Outer does not, by itself, add that child to the saved graph. A
+subobject that must survive save/load should be reachable through an appropriately
+reflected object-reference property (and must serialize its own payload).
+
+```cpp
+void RExampleAsset::Serialize(FArchive& Ar)
+{
+    Super::Serialize(Ar);
+    Ar << Value;
+    Ar << Dependency;
+}
+```
+
+Calling `Super::Serialize` preserves the common asset path. Ordinary values use
+the Serialization operators. `FAssetReference` has an explicit
+`Serialize(FArchive&)` implementation and can be serialized the same way.
+
+## Asset references
+
+Use an ordinary RObject reference when another object is part of the same
+serialized object graph and shares the appropriate ownership/lifetime. Use
+`FAssetReference` for a dependency on another independently addressable asset:
+
+```cpp
+RPROPERTY()
+FAssetReference Material;
+
+void RExampleAsset::Serialize(FArchive& Ar)
+{
+    Super::Serialize(Ar);
+    Ar << Material;
+}
+```
+
+An `FAssetReference` stores only a virtual path. It does not add the target to
+the referring asset's object graph, pin its lifetime or load it implicitly.
+Calling `Material.Load<RMaterialAsset>()` resolves and synchronously loads it.
+This keeps separately addressable assets independently saveable and unloadable.
+
+An asset's serialized object-reference graph must remain within its own
+Outer-owned object tree. Hard references outside that tree are rejected at save
+time; use `FAssetReference` for separately addressable content. Individual
+unload refuses to destroy an asset while any registered live object outside its
+owned tree has a reflected hard reference into that tree. This includes runtime
+world objects, editor objects, class default objects, default subobjects and
+pending-destroy objects that remain allocated behind shared pins. Unload and unmount also
+refuse while any object in the target tree is pinned by `TSharedObjectPtr`.
+A runtime object that needs to keep an asset alive should hold a shared object
+handle; a raw object pointer does not pin lifetime.
+
+## Persistence and filesystem invariants
+
+Version-2 object graphs are self-contained ownership trees. Saving a referenced
+subobject also includes its Outer ancestors up to the graph root. Loading validates
+that every non-root record's Outer chain reaches the root before constructing any
+objects, then constructs records parent-first with their recorded Outer already
+assigned. Constructors and `PostConstruct()` therefore observe the intended
+ownership hierarchy. Reflected object references must resolve inside the graph;
+the loader does not fall back to unrelated live objects for missing version-2
+identities. This prevents process-state-dependent loads and incomplete or
+misattached asset hierarchies.
+
+Asset file paths are checked by Core against the canonical mounted directory.
+Existing symbolic-link components are rejected for descriptor, create, save and
+load paths. Recursive registry scans also skip symbolic links. Core atomic writes
+reserve a unique sibling temporary directory before writing and publish the
+completed file by rename, avoiding collisions between concurrent writers.
+
+These checks defend against ordinary pre-existing symlink/path mistakes. They are
+not a security boundary against a hostile process concurrently replacing directory
+components between validation and file access; race-free directory-handle-relative
+I/O remains a future hardening task.
+
+## Regression scenarios
+
+The following cases should be covered by automated tests when an engine test
+harness is introduced:
+
+- Save and reload an asset whose reflected reference points to a nested child
+  whose Outer parent is not itself referenced.
+- Save and reload cyclic reflected references between objects in one asset tree.
+- Reject a graph with a hard reference outside the asset-owned tree.
+- Reject a graph whose serialized Outer chain is missing, cyclic or disconnected
+  from its root, without leaving partially constructed objects registered.
+- Reject create, save and load paths that traverse an existing symbolic link
+  outside the mounted directory.
+- Ensure registry scans do not index symbolic-link files or directories.
+- Run concurrent atomic writes to the same destination and verify that the
+  published file is one complete payload, never a mixture or truncated temporary.
+- Verify package remounting preserves the package PersistentID and that malformed
+  or truncated descriptors/assets fail without corrupting the registry.
+
+## Threading and current scope
+
+The object registry and its handles follow the existing game-thread contract.
+Package mounting, registry refresh, asset creation, save, load and unload must
+currently run on that thread. Loading is synchronous.
+
+The current foundation includes package mounting, persistent package identity,
+metadata scanning, per-asset files, object-graph persistence, path-backed
+references and conservative unload checks. It does not yet include asynchronous
+loading, dependency scheduling, asset import pipelines, editor/content-browser
+integration, asset renaming/deletion, or render-resource streaming. Concrete
+render assets such as static meshes still need their own serializable CPU-side
+asset data before their existing GPU-resource containers can be migrated.

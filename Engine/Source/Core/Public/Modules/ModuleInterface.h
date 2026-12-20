@@ -209,11 +209,13 @@ struct FModuleClassRegistry
     // Returns false when the entry cannot be removed yet (another registered class still
     // derives from it). The DLL must stay loaded, and a later retry can finish the job.
     using FUnregisterFn = bool(*)(const FString& ModuleName);
+    using FCompleteFn = bool(*)(const FString& ModuleName);
 
     struct FEntry
     {
         FRegisterFn Register;
         FUnregisterFn Unregister;
+        FCompleteFn Complete = nullptr;
     };
 
     struct FRegistry
@@ -279,6 +281,15 @@ struct FModuleClassRegistry
             {
                 return false;
             }
+        }
+
+        // All class metadata is now present. Complete registrations only after this point so
+        // constructors can declare default subobjects of any class in the same module,
+        // regardless of static initialization or generated registration order.
+        for (const FEntry& Entry : Entries)
+        {
+            if (Entry.Complete && !Entry.Complete(ModuleName))
+                return false;
         }
 
         return true;

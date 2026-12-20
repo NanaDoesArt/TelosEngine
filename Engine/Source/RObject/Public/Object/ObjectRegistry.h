@@ -16,6 +16,7 @@
 
 class RObject;
 class RPackage;
+struct FDefaultSubobjectInstancingContext;
 
 // Result of a class registration.
 //
@@ -72,8 +73,8 @@ struct FClassInfo
     // construction). These always block the class (and its module) from being unregistered.
     int32_t LiveInstanceCount = 0;
 
-    // Objects of this class created while some class's default object (CDO) was being constructed.
-    // They are owned by that CDO and are destroyed with it. Until then they keep this class alive.
+    // CDO templates and live instances of named default subobjects of this class. They keep this
+    // class's module loaded while any foreign CDO or live owner still depends on their code.
     int32_t DefaultSubobjectCount = 0;
 
     void* GetSuperAddress(void* Address) const
@@ -273,6 +274,12 @@ public:
     RObject* GetModulePackage(const FString& ModuleName) const;
     RPackage* FindPackageByPath(const FString& PackagePath) const;
 
+    // Content packages are independent package roots created by runtime services
+    // such as the Asset module. Unlike module packages, their lifetime is explicit
+    // and is not tied to the module that contributed any contained asset classes.
+    RPackage* CreateContentPackage(const FString& PackagePath);
+    bool DestroyContentPackage(RPackage* Package);
+
     // Preflights every instance of the module's classes before mutation. If an instance is
     // owned outside the module's package, returns false and leaves the package untouched. Otherwise
     // destroys the package hierarchy and returns true. Foreign CDO subobjects are checked here as well.
@@ -345,7 +352,15 @@ public:
     template <typename TClass>
     EClassRegistrationResult RegisterIntrinsicClass()
     {
-        return RegisterClass<TClass>(FString(BootstrapModuleName));
+        const EClassRegistrationResult Result =
+            RegisterClass<TClass>(FString(BootstrapModuleName));
+        if ((Result == EClassRegistrationResult::Registered ||
+             Result == EClassRegistrationResult::AlreadyRegistered) &&
+            !CompleteClassRegistration(TClass::StaticClassName()))
+        {
+            return EClassRegistrationResult::Failed;
+        }
+        return Result;
     }
 
     template <typename TClass>
@@ -455,6 +470,17 @@ public:
         return UnregisterClass(TClass::StaticClassName(), ModuleName);
     }
 
+    // Completes a reflected class registration by constructing its CDO. Module class metadata
+    // is registered in a first pass and completed in a second pass, so default-subobject
+    // declarations may refer to any class declared in the same module.
+    bool CompleteClassRegistration(const FString& Name);
+
+    // Declares a named default subobject during a C++ constructor. This is the only
+    // constructor-time object creation path.
+    RObject* CreateDefaultSubobject(const FString& Name, const FClassInfo* RequiredBaseClass);
+    bool DoNotCreateDefaultSubobject(const FString& Name);
+
+
     // Typed construction: rejects a null outer, nullptr RequiredBaseClass or incompatible classes
     // BEFORE constructing. Every object must be owned by something; NewObject<T>() supplies an
     // owner from context, and the registry refuses construction without one.
@@ -509,6 +535,10 @@ public:
     RObject* FindInstance(uint64_t UniqueID) const;
     bool IsRegisteredInstance(const RObject* Instance) const;
     bool IsPendingDestroy(const RObject* Instance) const;
+    // Visits every registered instance, including pending-destroy objects, CDOs and default subobjects.
+    // The visitor must not mutate the object registry or destroy instances during enumeration.
+    void ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const;
+    int32_t GetSharedReferenceCount(const RObject* Instance) const;
     // Resolves an object address without dereferencing it. Returns zero for null,
     // stale, or unregistered addresses; intended for raw-to-handle conversion.
     uint64_t FindUniqueID(const RObject* Instance) const;
@@ -525,9 +555,9 @@ public:
     bool AddSharedReference(uint64_t UniqueID, bool bAllowPendingDestroy = false);
     void ReleaseSharedReference(uint64_t UniqueID);
 
-    // Non-null while an object's constructor is running: the object currently being built.
-    // NewObject<T>() uses it to decide ownership, which is what makes default subobjects work
-    // without a separate creation function. Engine internals; call sites use NewObject<T>(). 
+    // Non-null while a constructor or PostConstruct callback is running. It supplies the
+    // implicit Outer for NewObject() outside constructor execution; constructor-time creation
+    // itself must use CreateDefaultSubobject().
     RObject* GetConstructionSite() const;
 
     // Dashboard/diagnostic count of ordinary live objects. Class default objects and their
@@ -611,19 +641,20 @@ private:
 
     enum class EInstanceKind : uint8_t
     {
-        Ordinary,           // created outside a constructor, counted in FClassInfo::LiveInstanceCount
-        DefaultSubobject,   // created inside a CDO constructor, counted in FClassInfo::DefaultSubobjectCount
-        ClassDefaultObject  // the CDO itself, owned by FClassInfo, not counted
+        Ordinary,           // runtime object created through NewObject; counted in LiveInstanceCount
+        DefaultSubobject,   // named template or per-owner instance; counted in DefaultSubobjectCount
+        ClassDefaultObject  // class template root, owned by FClassInfo, not counted
     };
 
     struct FLiveInstanceRecord
     {
         RObject* Instance = nullptr;
         FClassInfo* ClassInfo = nullptr;    // exact class of the object, always set
-        FClassInfo* OwnerClass = nullptr;   // DefaultSubobject only: class whose CDO owns this object
+        FClassInfo* OwnerClass = nullptr;   // DefaultSubobject only: class whose CDO declares this hierarchy
         EInstanceKind Kind = EInstanceKind::Ordinary;
         int32_t SharedReferenceCount = 0;
         bool bPendingDestroy = false;
+        bool bIsTemplateObject = false;
         TArray<const void*> FunctionInstanceAddresses;
     };
 
@@ -632,7 +663,13 @@ private:
 
     void ResolveSuperClasses();
     void RegisterFunctionInstanceAddresses(RObject* Instance);
-    RObject* ConstructInternal(FClassInfo* Info, RObject* InOuter);
+    RObject* ConstructInternal(
+        FClassInfo* Info,
+        RObject* InOuter,
+        const RObject* TemplateObject = nullptr,
+        const FString& DefaultSubobjectName = FString(),
+        FClassInfo* DefaultSubobjectOwnerClass = nullptr);
+    void DestroyTemplateSubobject(RObject* Object);
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
 
@@ -656,12 +693,20 @@ private:
     TMap<FString, RObject*> PersistentInstances;
     TMap<const void*, uint64_t> FunctionInstances;
     TMap<FString, RPackage*> ModulePackages;
+    TMap<FString, RPackage*> ContentPackagesByPath;
     TMap<FString, RPackage*> PackagesByPath;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
+    const RObject* ActiveConstructionTemplate = nullptr;
+    FClassInfo* ActiveDefaultSubobjectOwnerClass = nullptr;
+    FString ActiveDefaultSubobjectName;
+    int32_t ActiveConstructorDepth = 0;
     FCdoBuildContext* ActiveCdoContext = nullptr;
+    FDefaultSubobjectInstancingContext* ActiveInstancingContext = nullptr;
     bool bBootstrapClassesRegistered = false;
     bool bShutdownExecuted = false;
     bool bForceDestroyingGraph = false;
     TArray<uint64_t>* ActiveGraphLoadInstances = nullptr;
+
+    friend class RObject;
 };

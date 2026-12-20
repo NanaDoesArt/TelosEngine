@@ -8,6 +8,7 @@ set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
         Engine::Application
         Engine::RObject
+        Engine::Asset
         Engine::Surface
         Engine::RenderCore
 )

@@ -1,12 +1,10 @@
 #include "Config/ConfigFile.h"
+#include "Misc/FileSystem.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
-#include <iterator>
-#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,29 +86,13 @@ bool FConfigFile::LoadFromFile(const FString& Path, FConfigFile& Out, FString* O
         return false;
     }
 
-    std::ifstream File(Path.CStr(), std::ios::binary);
-    if (!File)
-    {
-        if (OutError)
-        {
-            *OutError = FString((std::string("Could not open config file: ") + Path.CStr()).c_str());
-        }
+    TArray<uint8_t> Bytes;
+    if (!FFileSystem::ReadFile(Path, Bytes, 16ull * 1024ull * 1024ull, OutError))
         return false;
-    }
 
     const std::string Text(
-        (std::istreambuf_iterator<char>(File)),
-        std::istreambuf_iterator<char>());
-
-    if (File.bad())
-    {
-        if (OutError)
-        {
-            *OutError = FString((std::string("Could not read config file: ") + Path.CStr()).c_str());
-        }
-        return false;
-    }
-
+        reinterpret_cast<const char*>(Bytes.GetData()),
+        static_cast<std::size_t>(Bytes.Num()));
     return Parse(FString(eastl::string(Text.c_str(), Text.size())), Out, OutError);
 }
 
@@ -240,17 +222,6 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         return false;
     }
 
-    const std::filesystem::path FilePath(Path.CStr());
-    std::error_code Error;
-    if (!FilePath.parent_path().empty())
-        std::filesystem::create_directories(FilePath.parent_path(), Error);
-    if (Error)
-    {
-        if (OutError)
-            *OutError = FString((std::string("Could not create config directory: ") + Error.message()).c_str());
-        return false;
-    }
-
     for (auto It = Entries.begin(); It != Entries.end(); ++It)
     {
         const std::string Value(It->second.CStr(), static_cast<std::size_t>(It->second.Len()));
@@ -262,16 +233,6 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         }
     }
 
-    std::ofstream Output(Path.CStr(), std::ios::binary | std::ios::trunc);
-    if (!Output)
-    {
-        if (OutError)
-            *OutError = FString((std::string("Could not write config file: ") + Path.CStr()).c_str());
-        return false;
-    }
-
-    // TMap is unordered, so sort the flattened keys before writing to keep
-    // serialized files deterministic across runs and platforms.
     std::vector<std::pair<std::string, std::string>> SerializedEntries;
     SerializedEntries.reserve(static_cast<std::size_t>(Entries.Num()));
     for (auto It = Entries.begin(); It != Entries.end(); ++It)
@@ -283,6 +244,7 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
     std::sort(SerializedEntries.begin(), SerializedEntries.end(),
         [](const auto& A, const auto& B) { return A.first < B.first; });
 
+    std::string SerializedText;
     std::string CurrentSection;
     bool bHasSection = false;
     for (const auto& Entry : SerializedEntries)
@@ -294,23 +256,25 @@ bool FConfigFile::SaveToFile(const FString& Path, FString* OutError) const
         if (!bHasSection || Section != CurrentSection)
         {
             if (bHasSection)
-                Output << '\n';
+                SerializedText.push_back('\n');
             if (!Section.empty())
-                Output << '[' << Section << "]\n";
+            {
+                SerializedText.push_back('[');
+                SerializedText += Section;
+                SerializedText += "]\n";
+            }
             CurrentSection = Section;
             bHasSection = true;
         }
-
-        Output << Key << '=';
-        Output << Entry.second << '\n';
+        SerializedText += Key;
+        SerializedText.push_back('=');
+        SerializedText += Entry.second;
+        SerializedText.push_back('\n');
     }
 
-    Output.flush();
-    if (!Output)
-    {
-        if (OutError)
-            *OutError = FString((std::string("Failed while writing config file: ") + Path.CStr()).c_str());
-        return false;
-    }
-    return true;
+    TArray<uint8_t> Bytes;
+    Bytes.SetNum(static_cast<int32_t>(SerializedText.size()));
+    if (!SerializedText.empty())
+        std::copy(SerializedText.begin(), SerializedText.end(), reinterpret_cast<char*>(Bytes.GetData()));
+    return FFileSystem::WriteFileAtomically(Path, Bytes, OutError);
 }

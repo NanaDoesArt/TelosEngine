@@ -1,13 +1,12 @@
 #include "Rendering/ShaderCompiler.h"
 
 #include "Core.h"
+#include "Misc/FileSystem.h"
+#include "Misc/Paths.h"
 #include "HAL/PlatformProcess.h"
 
 #include <algorithm>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <system_error>
 #include <string>
 #include <utility>
 #include <vector>
@@ -391,18 +390,18 @@ namespace
     }
 
     bool ReadShaderReflection(
-        const std::filesystem::path& ReflectionPath,
+        const FString& ReflectionPath,
         EShaderStage Stage,
         const FString& EntryPoint,
         FShaderStageReflection& OutReflection)
     {
-        std::ifstream Input(ReflectionPath, std::ios::binary);
-        if (!Input) return false;
-        std::ostringstream Contents;
-        Contents << Input.rdbuf();
-        if (Input.bad()) return false;
-
-        const std::string ReflectionText = Contents.str();
+        TArray<uint8_t> ReflectionBytes;
+        if (!FFileSystem::ReadFile(
+                ReflectionPath, ReflectionBytes, 64ull * 1024ull * 1024ull))
+            return false;
+        const std::string ReflectionText(
+            reinterpret_cast<const char*>(ReflectionBytes.GetData()),
+            static_cast<std::size_t>(ReflectionBytes.Num()));
         FJsonValue Root;
         FJsonParser Parser(ReflectionText);
         if (!Parser.Parse(Root)) return false;
@@ -625,21 +624,14 @@ namespace
 #endif
     }
 
-    std::filesystem::path ResolveSlangCompiler(const FString& OverridePath)
+    FString ResolveSlangCompiler(const FString& OverridePath)
     {
-        namespace fs = std::filesystem;
         if (!OverridePath.IsEmpty())
-        {
-            std::error_code Error;
-            const fs::path AbsolutePath = fs::absolute(fs::path(OverridePath.CStr()), Error);
-            return Error ? fs::path{} : AbsolutePath;
-        }
+            return FPaths::GetAbsolutePath(OverridePath);
 
         const char* PlatformDirectory = GetHostToolDirectory();
         if (!PlatformDirectory)
-        {
-            return {};
-        }
+            return FString();
 
 #if defined(_WIN32)
         constexpr const char* ToolName = "slangc.exe";
@@ -647,33 +639,32 @@ namespace
         constexpr const char* ToolName = "slangc";
 #endif
 
-        std::vector<fs::path> Roots;
+        TArray<FString> Roots;
         const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
         if (!ExecutablePath.IsEmpty())
-        {
-            Roots.emplace_back(fs::path(ExecutablePath.CStr()).parent_path());
-        }
+            Roots.Add(FPaths::GetDirectoryName(ExecutablePath));
         const FString WorkingDirectory = FPlatformProcess::GetWorkingDirectory();
         if (!WorkingDirectory.IsEmpty())
-        {
-            Roots.emplace_back(WorkingDirectory.CStr());
-        }
+            Roots.Add(WorkingDirectory);
 
-        for (const fs::path& Root : Roots)
+        for (const FString& Root : Roots)
         {
-            fs::path CandidateRoot = Root;
-            for (int32_t Depth = 0; Depth < 8 && !CandidateRoot.empty(); ++Depth)
+            FString CandidateRoot = Root;
+            for (int32_t Depth = 0; Depth < 8 && !CandidateRoot.IsEmpty(); ++Depth)
             {
-                const fs::path Candidate = CandidateRoot / "BuildTools" / PlatformDirectory / ToolName;
-                std::error_code Error;
-                if (fs::is_regular_file(Candidate, Error) && !Error)
-                {
-                    return fs::absolute(Candidate, Error);
-                }
-                CandidateRoot = CandidateRoot.parent_path();
+                const FString BuildTools = FPaths::Combine(
+                    FPaths::Combine(CandidateRoot, FString("BuildTools")), FString(PlatformDirectory));
+                const FString Candidate = FPaths::Combine(BuildTools, FString(ToolName));
+                if (FFileSystem::IsRegularFile(Candidate))
+                    return FPaths::GetAbsolutePath(Candidate);
+
+                const FString Parent = FPaths::GetDirectoryName(CandidateRoot);
+                if (Parent.IsEmpty() || Parent == CandidateRoot)
+                    break;
+                CandidateRoot = Parent;
             }
         }
-        return {};
+        return FString();
     }
 
     const char* GetStageName(EShaderStage Stage)
@@ -691,9 +682,9 @@ namespace
     // glslang, pthread) from the tool directory. Child processes inherit the
     // parent environment, so make sure the tool directory is on
     // LD_LIBRARY_PATH before spawning.
-    static void EnsureToolLibraryPath(const std::filesystem::path& Executable)
+    static void EnsureToolLibraryPath(const FString& Executable)
     {
-        std::string ExecutableString = Executable.string();
+        std::string ExecutableString(Executable.CStr(), static_cast<std::size_t>(Executable.Len()));
         const size_t LastSlash = ExecutableString.find_last_of("/\\");
         if (LastSlash == std::string::npos || LastSlash == 0)
             return;
@@ -724,17 +715,17 @@ namespace
     }
 
     bool RunSlang(
-        const std::filesystem::path& Executable,
+        const FString& Executable,
         const TArray<FString>& Arguments,
         const FString& WorkingDirectory)
     {
         EnsureToolLibraryPath(Executable);
         int32_t ReturnCode = -1;
         if (!FPlatformProcess::ExecProcess(
-            FString(Executable.string().c_str()), Arguments, WorkingDirectory, ReturnCode))
+            Executable, Arguments, WorkingDirectory, ReturnCode))
         {
             TELOS_LOG(LogCore, Error, "[Shaders] Failed to start Slang compiler '{}'.",
-                Executable.string().c_str());
+                Executable.CStr());
             return false;
         }
         if (ReturnCode != 0)
@@ -753,7 +744,12 @@ bool FShaderCompileDesc::IsValid() const
         && !EntryPoint.IsEmpty()
         && !OutputPath.IsEmpty()
         && !Target.IsEmpty()
-        && std::filesystem::path(SourcePath.CStr()).extension() == ".slang";
+        && [&]()
+        {
+            const std::string Path(SourcePath.CStr(), static_cast<std::size_t>(SourcePath.Len()));
+            const std::size_t Dot = Path.find_last_of('.');
+            return Dot != std::string::npos && Path.substr(Dot) == ".slang";
+        }();
 }
 
 bool FShaderCompiler::CompileToTarget(
@@ -761,43 +757,38 @@ bool FShaderCompiler::CompileToTarget(
     FShaderStageInterface* OutInterface,
     FShaderStageReflection* OutReflection)
 {
-    namespace fs = std::filesystem;
     if (!Desc.IsValid())
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Invalid Slang compilation description.");
         return false;
     }
 
-    std::error_code Error;
-    const fs::path SourcePath = fs::absolute(Desc.SourcePath.CStr(), Error);
-    if (Error || !fs::is_regular_file(SourcePath, Error) || Error)
+    const FString SourcePath = FPaths::GetAbsolutePath(Desc.SourcePath);
+    if (SourcePath.IsEmpty() || !FFileSystem::IsRegularFile(SourcePath))
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Slang source does not exist: '{}'.", Desc.SourcePath.CStr());
         return false;
     }
 
-    const fs::path OutputPath = fs::absolute(Desc.OutputPath.CStr(), Error);
-    if (Error)
+    const FString OutputPath = FPaths::GetAbsolutePath(Desc.OutputPath);
+    if (OutputPath.IsEmpty())
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Could not resolve target output path.");
         return false;
     }
 
-    if (!OutputPath.parent_path().empty())
+    const FString OutputDirectory = FPaths::GetDirectoryName(OutputPath);
+    if (!OutputDirectory.IsEmpty() && !FFileSystem::CreateDirectoryTree(OutputDirectory))
     {
-        fs::create_directories(OutputPath.parent_path(), Error);
-        if (Error)
-        {
-            TELOS_LOG(LogCore, Error, "[Shaders] Could not create shader target directory.");
-            return false;
-        }
+        TELOS_LOG(LogCore, Error, "[Shaders] Could not create shader target directory.");
+        return false;
     }
 
-    fs::remove(OutputPath, Error);
-    const fs::path ReflectionPath(OutputPath.string() + ".reflection.json");
-    fs::remove(ReflectionPath, Error);
-    const fs::path CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
-    if (CompilerPath.empty())
+    FFileSystem::RemoveFile(OutputPath);
+    const FString ReflectionFilePath = FString((std::string(OutputPath.CStr(), static_cast<std::size_t>(OutputPath.Len())) + ".reflection.json").c_str());
+    FFileSystem::RemoveFile(ReflectionFilePath);
+    const FString CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
+    if (CompilerPath.IsEmpty())
     {
         TELOS_LOG(LogCore, Error,
             "[Shaders] Could not locate slangc. Expected BuildTools/<platform>/slangc.");
@@ -805,7 +796,7 @@ bool FShaderCompiler::CompileToTarget(
     }
 
     TArray<FString> Arguments;
-    Arguments.Add(FString(SourcePath.string().c_str()));
+    Arguments.Add(SourcePath);
     Arguments.Add("-target");
     Arguments.Add(Desc.Target);
     if (!Desc.Profile.IsEmpty())
@@ -826,11 +817,11 @@ bool FShaderCompiler::CompileToTarget(
     Arguments.Add("-stage");
     Arguments.Add(GetStageName(Desc.Stage));
     Arguments.Add("-o");
-    Arguments.Add(FString(OutputPath.string().c_str()));
+    Arguments.Add(OutputPath);
     if (OutInterface || OutReflection)
     {
         Arguments.Add("-reflection-json");
-        Arguments.Add(FString(ReflectionPath.string().c_str()));
+        Arguments.Add(ReflectionFilePath);
     }
 
     for (const FString& IncludeDirectory : Desc.IncludeDirectories)
@@ -848,28 +839,28 @@ bool FShaderCompiler::CompileToTarget(
     {
         if (!Desc.bKeepIntermediate)
         {
-            fs::remove(OutputPath, Error);
+            FFileSystem::RemoveFile(OutputPath);
         }
-        fs::remove(ReflectionPath, Error);
+        FFileSystem::RemoveFile(ReflectionFilePath);
         return false;
     }
 
-    Error.clear();
-    if (!fs::is_regular_file(OutputPath, Error) || Error
-        || fs::file_size(OutputPath, Error) == 0 || Error)
+    uint64_t OutputSize = 0;
+    if (!FFileSystem::IsRegularFile(OutputPath)
+        || !FFileSystem::GetFileSize(OutputPath, OutputSize) || OutputSize == 0)
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no target output.");
-        fs::remove(OutputPath, Error);
-        fs::remove(ReflectionPath, Error);
+        FFileSystem::RemoveFile(OutputPath);
+        FFileSystem::RemoveFile(ReflectionFilePath);
         return false;
     }
     if (OutInterface || OutReflection)
     {
         FShaderStageReflection Reflection;
-        if (!ReadShaderReflection(ReflectionPath, Desc.Stage, Desc.EntryPoint, Reflection))
+        if (!ReadShaderReflection(ReflectionFilePath, Desc.Stage, Desc.EntryPoint, Reflection))
         {
-            fs::remove(OutputPath, Error);
-            fs::remove(ReflectionPath, Error);
+            FFileSystem::RemoveFile(OutputPath);
+            FFileSystem::RemoveFile(ReflectionFilePath);
             TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang shader reflection.");
             return false;
         }
@@ -877,7 +868,7 @@ bool FShaderCompiler::CompileToTarget(
             *OutInterface = Reflection.Interface;
         if (OutReflection)
             *OutReflection = Reflection;
-        fs::remove(ReflectionPath, Error);
+        FFileSystem::RemoveFile(ReflectionFilePath);
     }
     return true;
 }
@@ -909,8 +900,7 @@ bool FShaderCompiler::CompileProgramToTarget(
     }
     if (!CompileToTarget(FragmentDesc, OutFragmentInterface, OutFragmentReflection))
     {
-        std::error_code Error;
-        std::filesystem::remove(VertexDesc.OutputPath.CStr(), Error);
+        FFileSystem::RemoveFile(VertexDesc.OutputPath);
         return false;
     }
     return true;

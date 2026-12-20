@@ -2,20 +2,19 @@
 
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Rendering/ShaderProgramBuilder.h"
+#include "Misc/FileSystem.h"
+#include "Misc/Paths.h"
 
+#include <algorithm>
 #include <atomic>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <system_error>
 
 namespace
 {
     bool MaterializeShaderSource(
         const FString& SourcePath,
         const FString& SourceText,
-        const std::filesystem::path& GeneratedPath,
+        const FString& GeneratedPath,
         FString& OutPath)
     {
         if (!SourcePath.IsEmpty())
@@ -25,24 +24,17 @@ namespace
         }
 
         if (SourceText.IsEmpty())
-        {
             return false;
-        }
 
-        std::ofstream File(GeneratedPath, std::ios::binary | std::ios::trunc);
-        if (!File)
-        {
+        const std::string Text(SourceText.CStr(), static_cast<std::size_t>(SourceText.Len()));
+        TArray<uint8_t> Bytes;
+        Bytes.SetNum(static_cast<int32_t>(Text.size()));
+        if (!Text.empty())
+            std::copy(Text.begin(), Text.end(), reinterpret_cast<char*>(Bytes.GetData()));
+        if (!FFileSystem::WriteFileAtomically(GeneratedPath, Bytes))
             return false;
-        }
 
-        const char* Text = SourceText.CStr();
-        File.write(Text, static_cast<std::streamsize>(std::strlen(Text)));
-        if (!File.good())
-        {
-            return false;
-        }
-
-        OutPath = FString(GeneratedPath.string().c_str());
+        OutPath = GeneratedPath;
         return true;
     }
 
@@ -73,25 +65,18 @@ namespace
 
             static std::atomic<uint64_t> NextBuildId{0};
 
-            std::error_code Error;
-            const std::filesystem::path TemporaryRoot =
-                std::filesystem::temp_directory_path(Error);
-            if (Error)
-            {
+            FString TemporaryRoot;
+            if (!FFileSystem::GetTemporaryDirectory(TemporaryRoot))
                 return false;
-            }
 
-            const std::filesystem::path OutputDirectory =
-                TemporaryRoot
-                / "TelosEngine"
-                / "Shaders"
-                / ("Program_" + std::to_string(NextBuildId.fetch_add(1)));
+            const FString OutputDirectory = FPaths::Combine(
+                FPaths::Combine(
+                    FPaths::Combine(TemporaryRoot, FString("TelosEngine")),
+                    FString("Shaders")),
+                FString(("Program_" + std::to_string(NextBuildId.fetch_add(1))).c_str()));
 
-            std::filesystem::create_directories(OutputDirectory, Error);
-            if (Error)
-            {
+            if (!FFileSystem::CreateDirectoryTree(OutputDirectory))
                 return false;
-            }
 
             FShaderProgramCompileDesc CompileDesc;
             CompileDesc.DebugName = Desc.DebugName;
@@ -109,17 +94,17 @@ namespace
                 if (!MaterializeShaderSource(
                         Desc.ComputeSourcePath,
                         Desc.ComputeSource,
-                        OutputDirectory / "Compute.slang",
+                        FPaths::Combine(OutputDirectory, FString("Compute.slang")),
                         CompileDesc.ComputeShader.SourcePath))
                 {
-                    std::filesystem::remove_all(OutputDirectory, Error);
+                    FFileSystem::RemoveDirectoryTree(OutputDirectory);
                     return false;
                 }
 
                 CompileDesc.ComputeShader.EntryPoint = Desc.ComputeEntryPoint;
                 CompileDesc.ComputeShader.Stage = EShaderStage::Compute;
                 CompileDesc.ComputeShader.OutputPath =
-                    FString((OutputDirectory / "Compute.glsl").string().c_str());
+                    FPaths::Combine(OutputDirectory, FString("Compute.glsl"));
                 ApplyCompileSettings(CompileDesc.ComputeShader);
             }
             else
@@ -127,22 +112,22 @@ namespace
                 if (!MaterializeShaderSource(
                         Desc.VertexSourcePath,
                         Desc.VertexSource,
-                        OutputDirectory / "Vertex.slang",
+                        FPaths::Combine(OutputDirectory, FString("Vertex.slang")),
                         CompileDesc.VertexShader.SourcePath)
                     || !MaterializeShaderSource(
                         Desc.FragmentSourcePath,
                         Desc.FragmentSource,
-                        OutputDirectory / "Fragment.slang",
+                        FPaths::Combine(OutputDirectory, FString("Fragment.slang")),
                         CompileDesc.FragmentShader.SourcePath))
                 {
-                    std::filesystem::remove_all(OutputDirectory, Error);
+                    FFileSystem::RemoveDirectoryTree(OutputDirectory);
                     return false;
                 }
 
                 CompileDesc.VertexShader.EntryPoint = Desc.VertexEntryPoint;
                 CompileDesc.VertexShader.Stage = EShaderStage::Vertex;
                 CompileDesc.VertexShader.OutputPath =
-                    FString((OutputDirectory / "Vertex.glsl").string().c_str());
+                    FPaths::Combine(OutputDirectory, FString("Vertex.glsl"));
                 CompileDesc.VertexShader.WorkingDirectory = Desc.WorkingDirectory;
                 CompileDesc.VertexShader.IncludeDirectories = Desc.IncludeDirectories;
                 CompileDesc.VertexShader.Definitions = Desc.Definitions;
@@ -151,7 +136,7 @@ namespace
                 CompileDesc.FragmentShader.EntryPoint = Desc.FragmentEntryPoint;
                 CompileDesc.FragmentShader.Stage = EShaderStage::Fragment;
                 CompileDesc.FragmentShader.OutputPath =
-                    FString((OutputDirectory / "Fragment.glsl").string().c_str());
+                    FPaths::Combine(OutputDirectory, FString("Fragment.glsl"));
                 CompileDesc.FragmentShader.WorkingDirectory = Desc.WorkingDirectory;
                 CompileDesc.FragmentShader.IncludeDirectories = Desc.IncludeDirectories;
                 CompileDesc.FragmentShader.Definitions = Desc.Definitions;
@@ -163,8 +148,7 @@ namespace
 
             if (!Desc.bKeepIntermediate)
             {
-                Error.clear();
-                std::filesystem::remove_all(OutputDirectory, Error);
+                FFileSystem::RemoveDirectoryTree(OutputDirectory);
             }
 
             return bCreated;

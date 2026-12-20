@@ -1,0 +1,130 @@
+# Object construction and identity
+
+## Classes, CDOs and instances
+
+A reflected class is identified by its canonical reflected path
+(`FClassInfo::GetPath()`). Its class default object (CDO) is the template owned
+by that `FClassInfo`; it is not an ordinary runtime instance and has no
+independent `PersistentID`.
+
+The CDO contains the reflected default property values for the class and the
+templates for its named default subobjects. The CDO is constructed when module
+class registration is completed, after the module's reflected class metadata
+has been registered.
+
+## Default subobjects
+
+A constructor declares structural objects with `CreateDefaultSubobject`:
+
+```cpp
+RCLASS()
+class RCharacter : public RObject
+{
+    GENERATED()
+
+public:
+    RCharacter()
+    {
+        Mesh = CreateDefaultSubobject<RMeshComponent>("Mesh");
+        Collision = CreateDefaultSubobject<RCollisionComponent>("Collision");
+    }
+
+private:
+    RPROPERTY()
+    RMeshComponent* Mesh = nullptr;
+
+    RPROPERTY()
+    RCollisionComponent* Collision = nullptr;
+};
+```
+
+The name is unique among the immediate owner's default subobjects. It is an
+owner-local identity, not a globally unique identifier and not the component's
+class identity. The complete template identity is the owning CDO/class path
+plus the names along the Outer hierarchy.
+
+A derived constructor can redeclare an inherited name with a compatible subclass
+to replace the base subobject:
+
+```cpp
+RDerivedCharacter()
+{
+    Mesh = CreateDefaultSubobject<RAdvancedMeshComponent>("Mesh");
+}
+```
+
+The derived CDO contains only the replacement. During live construction, the
+base constructor's declaration resolves directly to that final concrete object,
+and the derived declaration resolves to the same object rather than creating a
+duplicate. Replacement requires the new component class to derive from the
+original component class.
+
+A derived constructor can instead suppress an inherited declaration:
+
+```cpp
+RDerivedCharacter()
+{
+    DoNotCreateDefaultSubobject("Mesh");
+}
+```
+
+Suppression removes the inherited template object and clears reflected references
+to it. During live construction, the base constructor's declaration returns
+null, and the suppression call confirms the final CDO decision. A still-more-
+derived class can reintroduce the name by declaring it again. The final CDO
+hierarchy is authoritative for every live instance.
+
+When an ordinary object is constructed, its constructor declares the same
+named structure. The object runtime matches each declaration against the
+corresponding CDO subobject, constructs an independent live object using the
+template's concrete class, copies reflected defaults, and remaps references
+from template objects to their corresponding live objects.
+
+When one class's CDO declares a subobject of another class, that subobject is
+first initialized from its own class CDO. The owning CDO constructor can then
+customize it. This preserves both the component class's defaults and the
+owning class's defaults. Recursive default-subobject class composition is
+rejected because it cannot produce a finite template hierarchy.
+
+Each live subobject has its own runtime `UniqueID` and `PersistentID`.
+Template subobjects under the CDO have neither an independent persistent
+identity nor a live-object lifetime separate from their owning CDO.
+
+## Dynamic objects and constructor restrictions
+
+`NewObject` creates a runtime object and is prohibited while a C++ constructor
+is executing. It remains available during later lifecycle callbacks such as
+`PostConstruct`. Constructor-time structural declarations must use
+`CreateDefaultSubobject<T>(Name)`.
+
+This restriction prevents an arbitrary dynamic allocation from being confused
+with part of the CDO template. A default subobject is always owned by the
+object whose constructor declared it; an ordinary dynamic object is owned by
+the explicit Outer or the active post-construction owner.
+
+## Reflection and initialization
+
+Reflected properties are identified by their declaring reflected type and
+property name. CDO default copying uses those property descriptors; it does not
+copy unreflected C++ fields. Those fields retain the values established by the
+constructor.
+
+Engine-object properties are recognized through the existing object-reference
+traits. During CDO instancing, references to the CDO or its default subobjects
+are remapped to the new object hierarchy. References to external class-default
+templates remain references to those templates.
+
+The runtime completes the full default-subobject tree, attaches the root to its
+requested Outer, copies reflected defaults and remaps references before calling
+`PostConstruct` on the live root and its default subobjects. CDO templates do
+not receive runtime `PostConstruct` callbacks.
+
+## Serialization
+
+Object record version 3 stores the default-subobject name. During graph loading,
+a named record reuses the matching subobject already created from its owner's
+CDO; it is not constructed a second time. Graph discovery includes named default subobjects automatically because they are part of
+the owning object's declared structure; ordinary Outer-owned dynamic children still
+need to be reached through reflected references. The graph envelope remains version 2.
+Ordinary objects and live default subobjects retain their own `PersistentID`
+for graph reference resolution.
