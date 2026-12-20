@@ -79,7 +79,7 @@ struct FMapPropertyInfo
 namespace PropertyAccessorDetail
 {
     template <typename TPointer, typename = void>
-    struct TIsEngineObjectReference;
+    struct TIsEngineObjectReference : std::false_type {};
     template <typename TPointer, typename = void>
     struct TEngineReferencePointer;
 

@@ -164,6 +164,7 @@ namespace
         uint32_t Version = 0;
         FString ClassPath;
         FString PersistentID;
+        FString DefaultSubobjectName;
         FString OuterPersistentID;
         const FClassInfo* Class = nullptr;
         RObject* Object = nullptr;
@@ -183,6 +184,8 @@ namespace
         Ar << Record.ClassPath;
         if (Record.Version >= 2)
             Ar << Record.PersistentID;
+        if (Record.Version >= 3)
+            Ar << Record.DefaultSubobjectName;
         if (GraphVersion >= 2)
             Ar << Record.OuterPersistentID;
         if (Ar.IsError() || Record.ClassPath.IsEmpty() ||
@@ -206,6 +209,7 @@ namespace
         uint32_t Version = ObjectRecordVersion;
         FString ClassPath = Class->GetPath();
         FString PersistentID = Object->GetPersistentID();
+        FString DefaultSubobjectName = Object->GetDefaultSubobjectName();
         FString OuterPersistentID;
         if (!bRoot && Object->GetOuter())
         {
@@ -218,8 +222,14 @@ namespace
         }
         Ar << Tag;
         Ar << Version;
+        if (bRoot && !DefaultSubobjectName.IsEmpty())
+        {
+            Ar.SetError();
+            return false;
+        }
         Ar << ClassPath;
         Ar << PersistentID;
+        Ar << DefaultSubobjectName;
         Ar << OuterPersistentID;
         return !Ar.IsError();
     }
@@ -467,14 +477,33 @@ bool LoadObjectGraph(
         }
 
         const FClassInfo* Contract = Index == 0 ? RootContract : Record.Class;
-        try
-        {
-            Record.Object = Registry.ConstructObjectOfClass(
-                Record.Class, RecordOuter, Contract);
-        }
-        catch (...)
+        if (Index == 0 && !Record.DefaultSubobjectName.IsEmpty())
         {
             Ar.SetError();
+            Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
+            return false;
+        }
+
+        if (!Record.DefaultSubobjectName.IsEmpty())
+        {
+            Record.Object = RecordOuter
+                ? RecordOuter->FindDefaultSubobject(Record.DefaultSubobjectName)
+                : nullptr;
+            if (!Record.Object || Record.Object->GetClass() != Record.Class ||
+                Record.Object->GetOuter() != RecordOuter)
+                Ar.SetError();
+        }
+        else
+        {
+            try
+            {
+                Record.Object = Registry.ConstructObjectOfClass(
+                    Record.Class, RecordOuter, Contract);
+            }
+            catch (...)
+            {
+                Ar.SetError();
+            }
         }
         if (Ar.IsError() || !Record.Object)
         {

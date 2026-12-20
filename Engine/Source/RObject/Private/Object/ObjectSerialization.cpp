@@ -97,6 +97,7 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     uint32_t Version = ObjectRecordVersion;
     FString ClassPath = Class->GetPath();
     FString PersistentID = Object->GetPersistentID();
+    FString DefaultSubobjectName = Object->GetDefaultSubobjectName();
     if (PersistentID.IsEmpty())
     {
         TELOS_LOG(LogCore, Error, "[ObjectSerialization] Refusing to save '{}' without a persistent identity.", ClassPath.CStr());
@@ -109,6 +110,8 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     Ar << ClassPath;
     if (Version >= 2u)
         Ar << PersistentID;
+    if (Version >= 3u)
+        Ar << DefaultSubobjectName;
     if (Ar.IsError())
     {
         return false;
@@ -153,6 +156,7 @@ bool LoadObject(
     uint32_t Version = 0;
     FString ClassPath;
     FString PersistentID;
+    FString DefaultSubobjectName;
 
     Ar << Tag;
     Ar << Version;
@@ -190,6 +194,8 @@ bool LoadObject(
     Ar << ClassPath;
     if (!Ar.IsError() && Version >= 2u)
         Ar << PersistentID;
+    if (!Ar.IsError() && Version >= 3u)
+        Ar << DefaultSubobjectName;
     if (Ar.IsError())
         return false;
 
@@ -266,26 +272,40 @@ bool LoadObject(
         return false;
     }
 
-    // ConstructObjectOfClass() requires a base contract. With no caller-supplied base the
-    // class is its own contract, which keeps the unrestricted form explicit instead of
-    // routing around the typed construction path.
+    // A named default-subobject record describes an object already constructed as part
+    // of the owner's CDO template. Reuse it instead of invoking its constructor a second time.
     const FClassInfo* ConstructionContract = RequiredBaseClass ? RequiredBaseClass : Class;
-
+    const bool bReusingDefaultSubobject = !DefaultSubobjectName.IsEmpty();
     RObject* Object = nullptr;
-    try
+    if (bReusingDefaultSubobject)
     {
-        Object = Registry.ConstructObjectOfClass(Class, Outer, ConstructionContract);
+        Object = Outer->FindDefaultSubobject(DefaultSubobjectName);
+        if (!Object || Object->GetClass() != Class || Object->GetOuter() != Outer)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ObjectSerialization] Cannot find default subobject '{}' of class '{}' under the supplied Outer.",
+                DefaultSubobjectName.CStr(), ClassPath.CStr());
+            Ar.SetError();
+            return false;
+        }
     }
-    catch (...)
+    else
     {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectSerialization] Constructing '{}' threw during load.",
-            ClassPath.CStr()
-        );
-        Ar.SetError();
-        return false;
+        try
+        {
+            Object = Registry.ConstructObjectOfClass(Class, Outer, ConstructionContract);
+        }
+        catch (...)
+        {
+            TELOS_LOG(
+                LogCore,
+                Error,
+                "[ObjectSerialization] Constructing '{}' threw during load.",
+                ClassPath.CStr()
+            );
+            Ar.SetError();
+            return false;
+        }
     }
 
     if (!Object)
@@ -299,7 +319,8 @@ bool LoadObject(
         TELOS_LOG(LogCore, Error,
             "[ObjectSerialization] Could not restore persistent identity '{}' for '{}'; it may already be in use.",
             PersistentID.CStr(), ClassPath.CStr());
-        Destroy(Object);
+        if (!bReusingDefaultSubobject)
+            Destroy(Object);
         Ar.SetError();
         return false;
     }
@@ -323,7 +344,8 @@ bool LoadObject(
     if (Ar.IsError())
     {
         // A partially initialized object is never handed to the caller.
-        Destroy(Object);
+        if (!bReusingDefaultSubobject)
+            Destroy(Object);
         return false;
     }
 

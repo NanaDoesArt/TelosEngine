@@ -140,7 +140,10 @@ namespace
         if (Found != InstancesByTemplate.end())
             return bCanWrite && Assign && Assign(Found->second);
 
-        return !Target->IsTemplateObject();
+        // This construction context maps every template object owned by the class being
+        // instantiated. An unmatched template is an external immutable class-default object
+        // and remains a valid reference to that template.
+        return true;
     }
 
     bool RemapReflectedValue(
@@ -935,18 +938,27 @@ void FObjectRegistry::DestroyClassDefaultObject(FClassInfo& Info)
         delete CDO;
     }
 
-    // A default subobject that was moved out of its default object (SetOuter) survives the CDO.
-    // From now on it is an ordinary instance: it keeps blocking its class and no longer points at this owner.
+    // Only explicitly reparented non-template children may survive a CDO teardown.
+    // A template subobject has immutable ownership and must have been destroyed with the CDO.
     for (auto& Pair : LiveInstances)
     {
         FLiveInstanceRecord& Record = Pair.second;
-        if (Record.Kind == EInstanceKind::DefaultSubobject && Record.OwnerClass == &Info)
+        if (Record.Kind != EInstanceKind::DefaultSubobject || Record.OwnerClass != &Info)
+            continue;
+
+        if (Record.bIsTemplateObject)
         {
-            Record.Kind = EInstanceKind::Ordinary;
-            Record.OwnerClass = nullptr;
-            --Record.ClassInfo->DefaultSubobjectCount;
-            ++Record.ClassInfo->LiveInstanceCount;
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Template subobject '{}' survived destruction of CDO '{}'.",
+                Record.Instance ? Record.Instance->GetDefaultSubobjectName().CStr() : "<missing>",
+                Info.GetPath().CStr());
+            continue;
         }
+
+        Record.Kind = EInstanceKind::Ordinary;
+        Record.OwnerClass = nullptr;
+        --Record.ClassInfo->DefaultSubobjectCount;
+        ++Record.ClassInfo->LiveInstanceCount;
     }
 }
 

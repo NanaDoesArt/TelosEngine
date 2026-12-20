@@ -319,9 +319,34 @@ FPropertyInfo MakeProperty(const char* PropertyName)
 
     FPropertyInfo Property;
     Property.Name = PropertyName;
-    Property.TypeName = TProperty::TypeName();
     Property.GetConst = &TProperty::GetConst;
 
+    using TMemberType = std::remove_cv_t<typename TProperty::TMemberType>;
+    if constexpr (PropertyAccessorDetail::TIsEngineObjectReference<TMemberType>::value)
+    {
+        // RPROPERTY handles engine-object pointers and handles automatically. The generated
+        // HeaderTool descriptor need not guess pointer semantics from C++ spelling or require
+        // a second annotation that can disagree with the actual member type.
+        Property.Reference = EPropertyReference::EngineObject;
+        Property.ResolveReference = &TProperty::ResolveReferenceValue;
+        if constexpr (!TProperty::bIsReadOnly)
+        {
+            Property.GetMutable = &TProperty::GetMutable;
+            if constexpr (std::is_copy_assignable_v<typename TProperty::TMemberType>)
+                Property.CopyValue = &TProperty::CopyValue;
+            Property.AssignReference = [](void* Instance, void* Object) -> bool
+            {
+                if (!Instance) return false;
+                auto* Member = static_cast<TMemberType*>(TProperty::GetMutable(Instance));
+                if (!Member) return false;
+                PropertyAccessorDetail::TEngineReferencePointer<TMemberType>::FromObject(*Member, Object);
+                return true;
+            };
+        }
+        return Property;
+    }
+
+    Property.TypeName = TProperty::TypeName();
     using TValueType = typename TProperty::TValueType;
     using TArrayTraits = PropertyAccessorDetail::TArrayTraits<TValueType>;
     if constexpr (TArrayTraits::bIsArray)
