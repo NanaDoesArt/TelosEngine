@@ -3124,7 +3124,7 @@ bool FNRISwapChain::CreateNative()
     }
 
     AcquireConsumptionFence = Device->CreateFence();
-    if (!AcquireConsumptionFence.IsValid() || !AcquireConsumptionFence->IsValid())
+    if (!AcquireConsumptionFence.IsValid())
     {
         TELOS_LOG(LogCore, Error, "[RHI] Failed to create NRI acquire-semaphore retirement fence.");
         DestroyNative();
