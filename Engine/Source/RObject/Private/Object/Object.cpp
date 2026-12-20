@@ -449,6 +449,18 @@ namespace
             RObject* ReplacementChild = Replacement
                 ? Replacement->FindDefaultSubobject(PreviousChild->GetDefaultSubobjectName())
                 : nullptr;
+
+            // A matching name is not sufficient for replacement: reflected properties
+            // may hold a typed pointer to the previous child. Only map to a class that
+            // preserves that pointer's inheritance contract. An incompatible reintroduced
+            // child is a different object, so references to the previous child are cleared.
+            if (ReplacementChild &&
+                (!PreviousChild->GetClass() || !ReplacementChild->GetClass() ||
+                 !ReplacementChild->GetClass()->IsChildOf(PreviousChild->GetClass())))
+            {
+                ReplacementChild = nullptr;
+            }
+
             CollectDefaultSubobjectReplacements(PreviousChild, ReplacementChild, Replacements);
         }
     }
@@ -1353,6 +1365,7 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
                 return nullptr;
             }
 
+            const FString PreviousName = ExistingChild->DefaultSubobjectName;
             ExistingChild->DefaultSubobjectName = FString();
             Owner->SuppressedDefaultSubobjectNames.Remove(Name);
 
