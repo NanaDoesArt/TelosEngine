@@ -16,6 +16,7 @@
 
 class RObject;
 class RPackage;
+struct FDefaultSubobjectInstancingContext;
 
 // Result of a class registration.
 //
@@ -653,12 +654,12 @@ private:
         EInstanceKind Kind = EInstanceKind::Ordinary;
         int32_t SharedReferenceCount = 0;
         bool bPendingDestroy = false;
+        bool bIsTemplateObject = false;
         TArray<const void*> FunctionInstanceAddresses;
     };
 
     // Bookkeeping for one class default object construction (defined in Object.cpp)
     struct FCdoBuildContext;
-    struct FDefaultSubobjectInstancingContext;
 
     void ResolveSuperClasses();
     void RegisterFunctionInstanceAddresses(RObject* Instance);

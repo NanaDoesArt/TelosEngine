@@ -12,6 +12,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -98,10 +99,323 @@ void RObject::Serialize(FArchive& Ar)
 // Everything the registry needs to know while one class default object is being constructed
 struct FObjectRegistry::FCdoBuildContext
 {
-    FClassInfo* OwnerClass = nullptr;       // class whose CDO is being built
-    RObject* Root = nullptr;                // the CDO itself (the first object registered during the build)
-    std::vector<uint64_t> CreatedIDs;       // every other object created during the build, in creation order
+    FClassInfo* OwnerClass = nullptr;
+    RObject* Root = nullptr;
+    std::vector<uint64_t> CreatedIDs;
+    bool bFailed = false;
 };
+
+struct FDefaultSubobjectInstancingContext
+{
+    struct FPair
+    {
+        const RObject* Template = nullptr;
+        RObject* Instance = nullptr;
+    };
+
+    FClassInfo* OwnerClass = nullptr;
+    std::vector<FPair> Pairs;
+    std::unordered_map<const RObject*, RObject*> InstancesByTemplate;
+    bool bFailed = false;
+};
+
+namespace
+{
+    bool IsCompositeReflectedType(const FTypeInfo* Type)
+    {
+        return Type && (Type->Kind == ETypeKind::Struct || Type->Kind == ETypeKind::Class);
+    }
+
+    bool RemapReference(
+        void* Reference,
+        bool bCanWrite,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        const TFunction<bool(void*)>& Assign)
+    {
+        RObject* Target = static_cast<RObject*>(Reference);
+        if (!Target)
+            return true;
+
+        const auto Found = InstancesByTemplate.find(Target);
+        if (Found != InstancesByTemplate.end())
+            return bCanWrite && Assign && Assign(Found->second);
+
+        return !Target->IsTemplateObject();
+    }
+
+    bool RemapReflectedValue(
+        const FTypeInfo& Type,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite);
+
+    struct FMapRemapContext
+    {
+        const FMapPropertyInfo* Map = nullptr;
+        const std::unordered_map<const RObject*, RObject*>* InstancesByTemplate = nullptr;
+        bool bCanWrite = false;
+        bool bSuccess = true;
+    };
+
+    bool RemapReflectedValue(
+        const FTypeInfo& Type,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite)
+    {
+        if (!Value)
+            return true;
+
+        for (const FPropertyInfo& Property : Type.Properties)
+        {
+            if (Property.Reference == EPropertyReference::EngineObject)
+            {
+                if (!Property.ResolveReference)
+                    return false;
+                void* Reference = Property.ResolveReference(Value);
+                if (!RemapReference(
+                    Reference,
+                    bCanWrite && Property.GetMutable && Property.AssignReference,
+                    InstancesByTemplate,
+                    [&](void* Replacement)
+                    {
+                        return Property.AssignReference &&
+                            Property.AssignReference(Value, Replacement);
+                    }))
+                    return false;
+                continue;
+            }
+
+            if (Property.Array.IsArray())
+            {
+                const void* ConstAddress = Property.GetConst ? Property.GetConst(Value) : nullptr;
+                if (!ConstAddress)
+                    continue;
+                void* Address = bCanWrite && Property.GetMutable
+                    ? Property.GetMutable(Value)
+                    : const_cast<void*>(ConstAddress);
+                const bool bArrayWritable = bCanWrite && Property.GetMutable &&
+                    Property.Array.GetMutable;
+                const int32_t Count = Property.Array.Num ? Property.Array.Num(Address) : 0;
+                for (int32_t Index = 0; Index < Count; ++Index)
+                {
+                    const void* ConstElement = Property.Array.GetConst
+                        ? Property.Array.GetConst(Address, Index) : nullptr;
+                    if (!ConstElement)
+                        continue;
+                    void* Element = bArrayWritable
+                        ? Property.Array.GetMutable(Address, Index)
+                        : const_cast<void*>(ConstElement);
+                    if (Property.Array.bElementsAreReferences)
+                    {
+                        if (!Property.Array.ResolveReference)
+                            return false;
+                        void* Reference = Property.Array.ResolveReference(Element);
+                        if (!RemapReference(
+                            Reference,
+                            bArrayWritable && Property.Array.AssignReference,
+                            InstancesByTemplate,
+                            [&](void* Replacement)
+                            {
+                                return Property.Array.AssignReference &&
+                                    Property.Array.AssignReference(Element, Replacement);
+                            }))
+                            return false;
+                    }
+                    else if (IsCompositeReflectedType(Property.Array.ElementType) &&
+                        !RemapReflectedValue(
+                            *Property.Array.ElementType, Element, InstancesByTemplate, bArrayWritable))
+                        return false;
+                }
+                continue;
+            }
+
+            if (Property.Map.IsMap())
+            {
+                const void* ConstAddress = Property.GetConst ? Property.GetConst(Value) : nullptr;
+                if (!ConstAddress)
+                    continue;
+                void* Address = bCanWrite && Property.GetMutable
+                    ? Property.GetMutable(Value)
+                    : const_cast<void*>(ConstAddress);
+
+                FMapRemapContext Context;
+                Context.Map = &Property.Map;
+                Context.InstancesByTemplate = &InstancesByTemplate;
+                Context.bCanWrite = bCanWrite && Property.GetMutable;
+                Property.Map.ForEach(
+                    Address,
+                    [](const void* Key, const void* MapValue, void* RawContext)
+                    {
+                        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
+                        if (!Context.bSuccess || !Context.Map || !Context.InstancesByTemplate)
+                            return;
+
+                        if (Key && Context.Map->bKeysAreReferences &&
+                            Context.Map->ResolveKeyReference)
+                        {
+                            RObject* Target = static_cast<RObject*>(
+                                Context.Map->ResolveKeyReference(Key));
+                            if (Target && (Context.InstancesByTemplate->find(Target) !=
+                                Context.InstancesByTemplate->end() || Target->IsTemplateObject()))
+                                Context.bSuccess = false;
+                        }
+                        else if (Key && IsCompositeReflectedType(Context.Map->KeyType))
+                        {
+                            Context.bSuccess = RemapReflectedValue(
+                                *Context.Map->KeyType,
+                                const_cast<void*>(Key),
+                                *Context.InstancesByTemplate,
+                                false);
+                        }
+
+                        if (!Context.bSuccess || !MapValue)
+                            return;
+
+                        if (Context.Map->bValuesAreReferences)
+                        {
+                            if (!Context.Map->ResolveValueReference)
+                            {
+                                Context.bSuccess = false;
+                                return;
+                            }
+                            void* Reference = Context.Map->ResolveValueReference(MapValue);
+                            Context.bSuccess = RemapReference(
+                                Reference,
+                                Context.bCanWrite && Context.Map->AssignValueReference,
+                                *Context.InstancesByTemplate,
+                                [&](void* Replacement)
+                                {
+                                    return Context.Map->AssignValueReference &&
+                                        Context.Map->AssignValueReference(
+                                            const_cast<void*>(MapValue), Replacement);
+                                });
+                        }
+                        else if (IsCompositeReflectedType(Context.Map->ValueType))
+                        {
+                            Context.bSuccess = RemapReflectedValue(
+                                *Context.Map->ValueType,
+                                const_cast<void*>(MapValue),
+                                *Context.InstancesByTemplate,
+                                Context.bCanWrite);
+                        }
+                    },
+                    &Context);
+
+                if (!Context.bSuccess)
+                    return false;
+                continue;
+            }
+
+            if (IsCompositeReflectedType(Property.Type) && Property.GetConst)
+            {
+                const void* ConstMember = Property.GetConst(Value);
+                if (!ConstMember)
+                    continue;
+                void* Member = bCanWrite && Property.GetMutable
+                    ? Property.GetMutable(Value)
+                    : const_cast<void*>(ConstMember);
+                if (!RemapReflectedValue(
+                    *Property.Type, Member, InstancesByTemplate,
+                    bCanWrite && Property.GetMutable))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    bool ValidateDefaultSubobjectTree(const RObject* Template, const RObject* Instance)
+    {
+        if (!Template || !Instance)
+            return false;
+
+        for (RObject* TemplateChild : Template->GetChildren())
+        {
+            if (!TemplateChild || !TemplateChild->IsDefaultSubobject())
+                return false;
+            RObject* InstanceChild =
+                Instance->FindDefaultSubobject(TemplateChild->GetDefaultSubobjectName());
+            if (!InstanceChild || InstanceChild->GetClass() != TemplateChild->GetClass())
+                return false;
+            if (!ValidateDefaultSubobjectTree(TemplateChild, InstanceChild))
+                return false;
+        }
+
+        for (RObject* InstanceChild : Instance->GetChildren())
+        {
+            if (!InstanceChild || !InstanceChild->IsDefaultSubobject())
+                return false;
+            if (!Template->FindDefaultSubobject(InstanceChild->GetDefaultSubobjectName()))
+                return false;
+        }
+        return true;
+    }
+
+    bool CopyClassDefaults(const RObject* Template, RObject* Instance)
+    {
+        if (!Template || !Instance || Template->GetClass() != Instance->GetClass())
+            return false;
+
+        const FClassInfo* CurrentClass = Template->GetClass();
+        const void* TemplateAddress = Template->GetReflectionAddress();
+        void* InstanceAddress = Instance->GetReflectionAddress();
+
+        while (CurrentClass && TemplateAddress && InstanceAddress)
+        {
+            for (const FPropertyInfo& Property : CurrentClass->GetProperties())
+            {
+                if (!Property.GetMutable)
+                    continue;
+                if (!Property.CopyValue || !Property.CopyValue(InstanceAddress, TemplateAddress))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[ObjectRegistry] Cannot instantiate default property '{}.{}': the reflected member is not copy-assignable.",
+                        CurrentClass->GetPath().CStr(), Property.Name.CStr());
+                    return false;
+                }
+            }
+
+            if (!CurrentClass->SuperClass)
+                break;
+            TemplateAddress = CurrentClass->GetSuperAddress(const_cast<void*>(TemplateAddress));
+            InstanceAddress = CurrentClass->GetSuperAddress(InstanceAddress);
+            CurrentClass = CurrentClass->SuperClass;
+        }
+        return true;
+    }
+
+    bool ApplyTemplateDefaults(FDefaultSubobjectInstancingContext& Context)
+    {
+        if (Context.bFailed || Context.Pairs.empty())
+            return false;
+
+        for (const auto& Pair : Context.Pairs)
+            if (!CopyClassDefaults(Pair.Template, Pair.Instance))
+                return false;
+
+        for (const auto& Pair : Context.Pairs)
+        {
+            const FClassInfo* CurrentClass = Pair.Template->GetClass();
+            const void* TemplateAddress = Pair.Template->GetReflectionAddress();
+            void* InstanceAddress = Pair.Instance->GetReflectionAddress();
+            while (CurrentClass && TemplateAddress && InstanceAddress)
+            {
+                if (!RemapReflectedValue(
+                    *CurrentClass->GetTypeInfo(), InstanceAddress,
+                    Context.InstancesByTemplate, true))
+                    return false;
+
+                if (!CurrentClass->SuperClass)
+                    break;
+                TemplateAddress = CurrentClass->GetSuperAddress(const_cast<void*>(TemplateAddress));
+                InstanceAddress = CurrentClass->GetSuperAddress(InstanceAddress);
+                CurrentClass = CurrentClass->SuperClass;
+            }
+        }
+        return true;
+    }
+}
+
 
 FObjectRegistry& FObjectRegistry::Get()
 {
@@ -288,66 +602,62 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     ResolveSuperClasses();
 
     FClassInfo* ClassInfo = Classes.Find(TypeInfo.Name);
-
-    FCdoBuildContext Context;
-    Context.OwnerClass = ClassInfo;
-
-    try
-    {
-        TScopedValue<FCdoBuildContext*> CdoScope(ActiveCdoContext, &Context);
-        TScopedValue<FClassInfo*> ClassScope(ActiveConstructingClass, ClassInfo);
-
-        // While the default object's constructor runs, RegisterInstance() sets
-        // ActiveConstructionSite to the default object, so NewObject<T>() inside that constructor
-        // parents to it. Restore the previous site here: a default object must never remain the
-        // owner of objects created after registration finishes.
-        TScopedValue<RObject*> SiteScope(ActiveConstructionSite, nullptr);
-        
-        if (AttachInterfaces)
-        {
-            AttachInterfaces(*ClassInfo);
-        }
-
-        ClassInfo->ClassDefaultObject = ClassInfo->Factory();
-        if (ClassInfo->ClassDefaultObject)
-            RegisterFunctionInstanceAddresses(ClassInfo->ClassDefaultObject);
-    }
-    catch (...)
-    {
-        // C++ already destroyed the half-built CDO together with everything parented to it.
-        // Objects it created WITHOUT parenting to it are still alive: destroy them before dropping the class metadata.
-        DestroyUnownedDefaultSubobjects(Context, nullptr);
-        Classes.Remove(TypeInfo.Name);
-        ResolveSuperClasses();
-        throw;
-    }
-
-    // Every object created inside the CDO constructor must be owned by the CDO, otherwise nothing
-    // would ever destroy it. With NewObject<T>() that is automatic; only an explicit foreign
-    // outer can still end up here.
-    if (DestroyUnownedDefaultSubobjects(Context, ClassInfo->ClassDefaultObject) > 0)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] Registration of '{}' rejected: its default object constructor created objects that are not owned by the default object.",
-            TypeInfo.Name.CStr()
-        );
-        DestroyClassDefaultObject(*ClassInfo);
-        Classes.Remove(TypeInfo.Name);
-        ResolveSuperClasses();
-        return EClassRegistrationResult::Failed;
-    }
+    if (AttachInterfaces)
+        AttachInterfaces(*ClassInfo);
 
     TELOS_LOG(
         LogCore,
         Info,
-        "[ObjectRegistry] Registered: {} (Super: {}, Module: {})",
+        "[ObjectRegistry] Registered class metadata: {} (Super: {}, Module: {})",
         TypeInfo.Name.CStr(),
         SuperName.IsEmpty() ? "None" : SuperName.CStr(),
         ModuleName.CStr()
     );
     return EClassRegistrationResult::Registered;
+}
+
+bool FObjectRegistry::CompleteClassRegistration(const FString& Name)
+{
+    CheckGameThread("CompleteClassRegistration");
+    FClassInfo* ClassInfo = Classes.Find(Name);
+    if (!ClassInfo)
+        return false;
+    if (ClassInfo->ClassDefaultObject)
+        return true;
+    if (!ClassInfo->Factory)
+        return false;
+
+    FCdoBuildContext Context;
+    Context.OwnerClass = ClassInfo;
+    try
+    {
+        TScopedValue<FCdoBuildContext*> CdoScope(ActiveCdoContext, &Context);
+        TScopedValue<FClassInfo*> ClassScope(ActiveConstructingClass, ClassInfo);
+        TScopedValue<RObject*> SiteScope(ActiveConstructionSite, nullptr);
+        TScopedValue<const RObject*> TemplateScope(ActiveConstructionTemplate, nullptr);
+        TScopedValue<FClassInfo*> OwnerScope(ActiveDefaultSubobjectOwnerClass, nullptr);
+        TScopedValue<FString> NameScope(ActiveDefaultSubobjectName, FString());
+        TScopedValue<int32_t> ConstructorScope(ActiveConstructorDepth, ActiveConstructorDepth + 1);
+        ClassInfo->ClassDefaultObject = ClassInfo->Factory();
+    }
+    catch (...)
+    {
+        DestroyUnownedDefaultSubobjects(Context, nullptr);
+        throw;
+    }
+
+    if (!ClassInfo->ClassDefaultObject || Context.bFailed ||
+        DestroyUnownedDefaultSubobjects(Context, ClassInfo->ClassDefaultObject) > 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Failed to build the class default object for '{}'.",
+            ClassInfo->GetPath().CStr());
+        DestroyClassDefaultObject(*ClassInfo);
+        return false;
+    }
+
+    RegisterFunctionInstanceAddresses(ClassInfo->ClassDefaultObject);
+    return true;
 }
 
 bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& ModuleName)
@@ -679,55 +989,209 @@ void FObjectRegistry::ResolveSuperClasses()
     }
 }
 
-RObject* FObjectRegistry::ConstructInternal(FClassInfo* Info, RObject* InOuter)
+RObject* FObjectRegistry::ConstructInternal(
+    FClassInfo* Info,
+    RObject* InOuter,
+    const RObject* TemplateObject,
+    const FString& DefaultSubobjectName,
+    FClassInfo* DefaultSubobjectOwnerClass)
 {
-    // A default object constructor that creates an object of its own class would recurse forever
+    if (!Info || !Info->Factory)
+        return nullptr;
+
     if (ActiveCdoContext && ActiveCdoContext->OwnerClass == Info)
     {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectRegistry] The default object constructor of '{}' tried to create another '{}'. This would recurse endlessly.",
-            Info->GetName().CStr(),
-            Info->GetName().CStr()
-        );
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] The default object constructor of '{}' tried to create another '{}'.",
+            Info->GetName().CStr(), Info->GetName().CStr());
+        ActiveCdoContext->bFailed = true;
         return nullptr;
     }
 
+    const bool bOwnInstancingContext =
+        !ActiveCdoContext && !ActiveInstancingContext && DefaultSubobjectName.IsEmpty();
+    FDefaultSubobjectInstancingContext LocalInstancingContext;
+    if (bOwnInstancingContext)
+    {
+        if (!Info->ClassDefaultObject)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Cannot construct '{}': its CDO has not been completed.",
+                Info->GetPath().CStr());
+            return nullptr;
+        }
+        LocalInstancingContext.OwnerClass = Info;
+    }
+
+    FDefaultSubobjectInstancingContext* Context =
+        bOwnInstancingContext ? &LocalInstancingContext : ActiveInstancingContext;
+
     RObject* Instance = nullptr;
     {
+        TScopedValue<FDefaultSubobjectInstancingContext*> ContextScope(ActiveInstancingContext, Context);
+        TScopedValue<FClassInfo*> OwnerScope(
+            ActiveDefaultSubobjectOwnerClass,
+            DefaultSubobjectOwnerClass
+                ? DefaultSubobjectOwnerClass
+                : (bOwnInstancingContext ? Info : ActiveDefaultSubobjectOwnerClass));
+        TScopedValue<const RObject*> TemplateScope(
+            ActiveConstructionTemplate,
+            TemplateObject ? TemplateObject :
+                (bOwnInstancingContext ? Info->ClassDefaultObject : nullptr));
+        TScopedValue<FString> NameScope(ActiveDefaultSubobjectName, DefaultSubobjectName);
         TScopedValue<FClassInfo*> ClassScope(ActiveConstructingClass, Info);
-
-        // RegisterInstance() sets ActiveConstructionSite to the new object while its constructor
-        // body runs, so NewObject<T>() inside that constructor is owned by it. Restore the
-        // enclosing site when construction ends (including when it throws).
         TScopedValue<RObject*> SiteScope(ActiveConstructionSite, nullptr);
-
+        TScopedValue<int32_t> ConstructorScope(
+            ActiveConstructorDepth, ActiveConstructorDepth + 1);
         Instance = Info->Factory();
     }
 
     if (Instance && InOuter)
     {
         Instance->SetOuter(InOuter);
+        if (Instance->GetOuter() != InOuter)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Failed to attach '{}' to its requested Outer.",
+                Info->GetPath().CStr());
+            DestroyObject(Instance);
+            Instance = nullptr;
+        }
     }
 
-    if (Instance)
+    if (!Instance)
     {
-        RegisterFunctionInstanceAddresses(Instance);
-
-        // Construction is centralized here, so registry-created and deserialized
-        // objects receive the same callback as objects created through NewObject<T>().
-        // Preserve the default-subobject context for objects created by PostConstruct.
-        TScopedValue<RObject*> PostConstructSite(ActiveConstructionSite, Instance);
-        Instance->PostConstruct();
+        if (ActiveCdoContext && !DefaultSubobjectName.IsEmpty())
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext && !DefaultSubobjectName.IsEmpty())
+            ActiveInstancingContext->bFailed = true;
+        return nullptr;
     }
 
+    RegisterFunctionInstanceAddresses(Instance);
+    if (!bOwnInstancingContext)
+        return Instance;
+
+    if (LocalInstancingContext.bFailed ||
+        !ValidateDefaultSubobjectTree(Info->ClassDefaultObject, Instance) ||
+        !ApplyTemplateDefaults(LocalInstancingContext))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Failed to instantiate the CDO template for '{}'.",
+            Info->GetPath().CStr());
+        DestroyObject(Instance);
+        return nullptr;
+    }
+
+    TScopedValue<FDefaultSubobjectInstancingContext*> DisableContext(
+        ActiveInstancingContext, nullptr);
+    TScopedValue<FClassInfo*> DisableOwner(ActiveDefaultSubobjectOwnerClass, nullptr);
+    for (const auto& Pair : LocalInstancingContext.Pairs)
+    {
+        RegisterFunctionInstanceAddresses(Pair.Instance);
+        TScopedValue<RObject*> PostConstructSite(ActiveConstructionSite, Pair.Instance);
+        Pair.Instance->PostConstruct();
+    }
     return Instance;
+}
+
+bool FObjectRegistry::IsExecutingConstructor() const
+{
+    return ActiveConstructorDepth > 0;
+}
+
+RObject* FObjectRegistry::CreateDefaultSubobject(
+    const FString& Name,
+    const FClassInfo* RequiredBaseClass)
+{
+    CheckGameThread("CreateDefaultSubobject");
+    if (ActiveConstructorDepth <= 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] CreateDefaultSubobject('{}') is only valid inside a C++ constructor.",
+            Name.CStr());
+        return nullptr;
+    }
+
+    RObject* Owner = ActiveConstructionSite;
+    if (Name.IsEmpty() || !Owner ||
+        !IsRegisteredInstance(Owner) || IsPendingDestroy(Owner) ||
+        !RequiredBaseClass || !IsRegisteredClass(RequiredBaseClass))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Cannot create default subobject '{}': invalid name, owner, or class.",
+            Name.CStr());
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
+        return nullptr;
+    }
+
+    if (Owner->FindDefaultSubobject(Name))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Object '{}' declares duplicate default subobject name '{}'.",
+            Owner->GetClassName(), Name.CStr());
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
+        return nullptr;
+    }
+
+    FClassInfo* TargetClass = nullptr;
+    const RObject* TemplateChild = nullptr;
+    FClassInfo* OwnerClass = nullptr;
+    if (ActiveCdoContext)
+    {
+        TargetClass = Classes.Find(RequiredBaseClass->GetName());
+        OwnerClass = ActiveCdoContext->OwnerClass;
+    }
+    else
+    {
+        const RObject* TemplateOwner = Owner->GetTemplateObject();
+        TemplateChild = TemplateOwner ? TemplateOwner->FindDefaultSubobject(Name) : nullptr;
+        if (!TemplateChild || !TemplateChild->GetClass() ||
+            !TemplateChild->GetClass()->IsChildOf(RequiredBaseClass))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Default subobject '{}' is not declared compatibly by the CDO template of '{}'.",
+                Name.CStr(), Owner->GetClassName());
+            if (ActiveInstancingContext)
+                ActiveInstancingContext->bFailed = true;
+            return nullptr;
+        }
+        TargetClass = Classes.Find(TemplateChild->GetClass()->GetName());
+        OwnerClass = ActiveDefaultSubobjectOwnerClass;
+    }
+
+    if (!TargetClass || TargetClass->GetTypeInfo()->Metadata.Has("Abstract") || !OwnerClass)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Cannot instantiate default subobject '{}' of class '{}'.",
+            Name.CStr(), RequiredBaseClass->GetPath().CStr());
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
+        return nullptr;
+    }
+
+    return ConstructInternal(TargetClass, Owner, TemplateChild, Name, OwnerClass);
 }
 
 RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObject* InOuter, const FClassInfo* RequiredBaseClass)
 {
     CheckGameThread("ConstructObjectOfClass");
+
+    if (ActiveConstructorDepth > 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] NewObject/registry construction is prohibited inside a C++ constructor. "
+            "Use CreateDefaultSubobject() for constructor-declared objects.");
+        return nullptr;
+    }
 
     // Class handles are non-owning registry addresses. Establish membership by address before
     // reading any field: a caller may be holding a stale pointer after module unregistration.
@@ -1013,40 +1477,41 @@ bool FObjectRegistry::HasLiveInstancesForModule(const FString& ModuleName, int32
 void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
 {
     CheckGameThread("RegisterInstance");
-
     FClassInfo* TargetClass = std::exchange(ActiveConstructingClass, nullptr);
 
     if (!TargetClass || UniqueID == 0 || !Instance)
     {
-        TELOS_LOG(
-            LogCore,
-            Fatal,
-            "[ObjectRegistry] Invalid object construction. Objects may only be created through NewObject<T>() or a registry factory."
-        );
+        TELOS_LOG(LogCore, Fatal,
+            "[ObjectRegistry] Invalid object construction. Objects may only be created through the object registry.");
         return;
     }
 
-    Instance->PersistentID = GeneratePersistentObjectID(PersistentInstances);
-    PersistentInstances.Add(Instance->PersistentID, Instance);
-
-    // The object carries its exact class for its whole lifetime, so ~RObject never needs a virtual
-    // call or a name lookup, and the class can never be released while the vtable is still reachable.
     Instance->ClassInfo = TargetClass;
+    Instance->DefaultSubobjectName = ActiveDefaultSubobjectName;
+    Instance->TemplateObject = const_cast<RObject*>(ActiveConstructionTemplate);
+    Instance->bIsTemplateObject = ActiveCdoContext != nullptr;
 
-    // Everything created inside this object's constructor body from now on is owned by it.
-    // ConstructInternal()/RegisterClass() restore the previous site when construction ends.
+    if (ActiveInstancingContext && ActiveConstructionTemplate)
+    {
+        const auto Inserted = ActiveInstancingContext->InstancesByTemplate.emplace(
+            ActiveConstructionTemplate, Instance);
+        if (!Inserted.second)
+            ActiveInstancingContext->bFailed = true;
+        else
+            ActiveInstancingContext->Pairs.push_back({ ActiveConstructionTemplate, Instance });
+    }
+
     ActiveConstructionSite = Instance;
-
     if (ActiveGraphLoadInstances)
         ActiveGraphLoadInstances->Add(UniqueID);
 
     FLiveInstanceRecord Record;
     Record.Instance = Instance;
     Record.ClassInfo = TargetClass;
+    Record.bIsTemplateObject = Instance->bIsTemplateObject;
 
     if (ActiveCdoContext)
     {
-        // The first object registered during a CDO build is the CDO itself. It is owned by FClassInfo and not counted.
         if (!ActiveCdoContext->Root)
         {
             ActiveCdoContext->Root = Instance;
@@ -1055,7 +1520,8 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
             return;
         }
 
-        // Everything else created during the build must end up owned by the CDO (checked after construction)
+        if (Instance->DefaultSubobjectName.IsEmpty())
+            ActiveCdoContext->bFailed = true;
         Record.Kind = EInstanceKind::DefaultSubobject;
         Record.OwnerClass = ActiveCdoContext->OwnerClass;
         LiveInstances.Add(UniqueID, Record);
@@ -1064,9 +1530,27 @@ void FObjectRegistry::RegisterInstance(uint64_t UniqueID, RObject* Instance)
         return;
     }
 
-    Record.Kind = EInstanceKind::Ordinary;
+    if (!Instance->DefaultSubobjectName.IsEmpty())
+    {
+        Record.Kind = EInstanceKind::DefaultSubobject;
+        Record.OwnerClass = ActiveDefaultSubobjectOwnerClass;
+        if (!Record.OwnerClass && ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
+        ++TargetClass->DefaultSubobjectCount;
+    }
+    else
+    {
+        Record.Kind = EInstanceKind::Ordinary;
+        ++TargetClass->LiveInstanceCount;
+    }
+
+    if (!Record.bIsTemplateObject)
+    {
+        Instance->PersistentID = GeneratePersistentObjectID(PersistentInstances);
+        PersistentInstances.Add(Instance->PersistentID, Instance);
+    }
+
     LiveInstances.Add(UniqueID, Record);
-    ++TargetClass->LiveInstanceCount;
 }
 
 void FObjectRegistry::RegisterFunctionInstanceAddresses(RObject* Instance)
@@ -1261,6 +1745,9 @@ bool FObjectRegistry::RestorePersistentID(RObject* Instance, const FString& Pers
     if (!Record || Record->Instance != Instance || Record->bPendingDestroy)
         return false;
 
+    if (Record->bIsTemplateObject || Record->Kind == EInstanceKind::ClassDefaultObject)
+        return false;
+
     if (Instance->PersistentID == PersistentID)
         return true;
 
@@ -1273,6 +1760,22 @@ bool FObjectRegistry::RestorePersistentID(RObject* Instance, const FString& Pers
     Instance->PersistentID = PersistentID;
     PersistentInstances.Add(Instance->PersistentID, Instance);
     return true;
+}
+
+void FObjectRegistry::DestroyTemplateSubobject(RObject* Object)
+{
+    CheckGameThread("DestroyTemplateSubobject");
+    if (!Object)
+        return;
+
+    const uint64_t UniqueID = FindUniqueID(Object);
+    FLiveInstanceRecord* Record = UniqueID ? LiveInstances.Find(UniqueID) : nullptr;
+    if (!Record || Record->Instance != Object ||
+        Record->Kind != EInstanceKind::DefaultSubobject || !Record->bIsTemplateObject)
+        return;
+
+    Object->BeginDestroy();
+    delete Object;
 }
 
 RObject* FObjectRegistry::FindSharedInstance(uint64_t UniqueID) const
@@ -1294,7 +1797,8 @@ bool FObjectRegistry::AddSharedReference(uint64_t UniqueID, bool bAllowPendingDe
 
     FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
     if (!Record || !Record->Instance || (Record->bPendingDestroy && !bAllowPendingDestroy) ||
-        Record->Kind == EInstanceKind::ClassDefaultObject || Record->Instance->IsA<RPackage>())
+        Record->Kind == EInstanceKind::ClassDefaultObject || Record->bIsTemplateObject ||
+        Record->Instance->IsA<RPackage>())
     {
         return false;
     }
@@ -1885,6 +2389,14 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
     if (!Record || Record->Instance != Obj)
         return;
 
+    if (Record->bIsTemplateObject)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Refusing to destroy template default subobject '{}'.",
+            Obj->GetDefaultSubobjectName().CStr());
+        return;
+    }
+
     if (Record->SharedReferenceCount > 0 && !bForceDestroyingGraph)
     {
         // Destruction is requested, not completed, while shared handles exist. Detaching
@@ -1935,6 +2447,17 @@ void RObject::SetOuter(RObject* InOuter)
 {
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("SetOuter");
+
+    // Template objects have a fixed ownership path. Moving one would invalidate its
+    // owner-local name and the matching CDO template relationship.
+    if (bIsTemplateObject &&
+        (Registry.IsClassDefaultObject(UniqueID) || (Outer && Outer != InOuter)))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Rejected SetOuter() on immutable CDO template object '{}'.",
+            DefaultSubobjectName.IsEmpty() ? GetClassName() : DefaultSubobjectName.CStr());
+        return;
+    }
 
     // Validate by address against the registry before dereferencing the proposed outer.
     // A pending-destroy object is no longer eligible to participate in the ownership tree.
@@ -1989,6 +2512,16 @@ void RObject::SetOuter(RObject* InOuter)
     OnOuterChanged(PreviousOuter, InOuter);
 }
 
+RObject* RObject::FindDefaultSubobject(const FString& Name) const
+{
+    if (Name.IsEmpty())
+        return nullptr;
+    for (RObject* Child : OwnedChildren)
+        if (Child && Child->DefaultSubobjectName == Name)
+            return Child;
+    return nullptr;
+}
+
 void RObject::AddChild(RObject* Child)
 {
     if (Child)
@@ -2024,9 +2557,11 @@ void RObject::DestroyChildren()
     while (!OwnedChildren.IsEmpty())
     {
         RObject* Child = OwnedChildren[OwnedChildren.Num() - 1];
-        // Route through the registry so a shared reference can defer child destruction
-        // and detach it from this owner without leaving a dangling hierarchy entry.
-        FObjectRegistry::Get().DestroyObject(Child);
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        if (Child && Child->IsTemplateObject())
+            Registry.DestroyTemplateSubobject(Child);
+        else
+            Registry.DestroyObject(Child);
     }
 }
 
