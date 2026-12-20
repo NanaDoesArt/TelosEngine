@@ -198,9 +198,9 @@ namespace PropertyAccessorDetail
 // Inline on purpose: delete needs access to RObject's protected operator delete, so the real
 // implementation lives in FObjectRegistry. Being inline means there is no exported symbol and
 // no dll-linkage declaration to keep in sync between the class and the free function.
-inline void Destroy(RObject* Obj)
+inline bool Destroy(RObject* Obj)
 {
-    FObjectRegistry::Get().DestroyObject(Obj);
+    return FObjectRegistry::Get().DestroyObjectTree(Obj);
 }
 
 // ==============================================================================

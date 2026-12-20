@@ -1,7 +1,10 @@
 #include "Timers/TimerManager.h"
+#include <cmath>
 
 void FTimerManager::Tick(float DeltaTime)
 {
+    if (!std::isfinite(DeltaTime) || DeltaTime < 0.0f)
+        return;
     if (Timers.IsEmpty())
     {
         return;
@@ -74,7 +77,8 @@ void FTimerManager::SetTimer(FTimerHandle& InOutHandle, FTimerDelegate InDelegat
         ClearTimer(InOutHandle);
     }
 
-    if (Rate <= 0.0f && FirstDelay <= 0.0f)
+    if (!std::isfinite(Rate) || !std::isfinite(FirstDelay) ||
+        (Rate <= 0.0f && FirstDelay <= 0.0f) || !InDelegate.IsBound())
     {
         return;
     }

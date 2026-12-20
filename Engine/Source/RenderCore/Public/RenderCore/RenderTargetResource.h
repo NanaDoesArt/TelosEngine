@@ -27,7 +27,7 @@ struct FRenderTargetResourceDesc
     EPixelFormat ColorFormat = EPixelFormat::BGRA8;
     EPixelFormat DepthFormat = EPixelFormat::D24S8;
     bool bWindow = false;
-    bool bVSync = true;
+    bool bVSync = false;
     FNativeWindowHandle Window;
 };
 

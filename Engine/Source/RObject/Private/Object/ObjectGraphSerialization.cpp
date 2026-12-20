@@ -50,6 +50,10 @@ namespace
                 {
                     return false;
                 }
+                const FTypeInfoHandle OwnerType = FReflectionRegistry::Get().FindTypeHandle(
+                    Class->GetTypeInfo()->Name);
+                if (!OwnerType)
+                    return false;
                 // A graph record stores its Outer identity. Include the complete
                 // Outer chain so every identity written here can be reconstructed
                 // without depending on an unrelated object already being alive.
@@ -68,7 +72,7 @@ namespace
 
                 Discovery.Objects.push_back(Object);
                 ObjectVisitation::VisitEngineReferencesWithContext(
-                    *Class->GetTypeInfo(), Object->GetReflectionAddress(),
+                    OwnerType, Object->GetReflectionAddress(),
                     &CollectGraphReference, &Discovery);
 
                 // Named default subobjects are part of the owner's declared structure, not
@@ -149,28 +153,6 @@ namespace
             Reference = nullptr;
         return !Ar.IsError();
     }
-
-    class FScopedGraphReferenceSerializer
-    {
-    public:
-        FScopedGraphReferenceSerializer(FArchive& InArchive, void* InContext)
-            : Archive(InArchive),
-              PreviousSerializer(InArchive.GetReferenceSerializer()),
-              PreviousContext(InArchive.GetReferenceSerializerContext())
-        {
-            Archive.SetReferenceSerializer(&SerializeGraphReference, InContext);
-        }
-        ~FScopedGraphReferenceSerializer()
-        {
-            Archive.SetReferenceSerializer(PreviousSerializer, PreviousContext);
-        }
-        FScopedGraphReferenceSerializer(const FScopedGraphReferenceSerializer&) = delete;
-        FScopedGraphReferenceSerializer& operator=(const FScopedGraphReferenceSerializer&) = delete;
-    private:
-        FArchive& Archive;
-        FArchive::FReferenceSerializer PreviousSerializer;
-        void* PreviousContext;
-    };
 
     struct FGraphRecord
     {
@@ -292,7 +274,7 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
         if (!WriteRecordHeader(Ar, Objects[Index], Index == 0))
             return false;
 
-    FScopedGraphReferenceSerializer ReferenceSerializer(Ar, nullptr);
+    FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializeGraphReference, nullptr);
     for (RObject* Object : Objects)
     {
         try
@@ -343,7 +325,7 @@ bool LoadObjectGraph(
     std::vector<FGraphRecord> Records(Count);
     std::unordered_set<std::string> PersistentIDs;
     FObjectRegistry& Registry = FObjectRegistry::Get();
-    if (!Registry.IsRegisteredInstance(Outer) || Registry.IsPendingDestroy(Outer) ||
+    if (!Registry.IsRegisteredInstance(Outer) ||
         Outer->IsTemplateObject())
     {
         Ar.SetError();
@@ -555,7 +537,7 @@ bool LoadObjectGraph(
         FGraphReferenceContext ReferenceContext;
         ReferenceContext.ObjectsByPersistentID = &ObjectsByPersistentID;
         ReferenceContext.bRequireGraphReferences = Version >= 2;
-        FScopedGraphReferenceSerializer ReferenceSerializer(Ar, &ReferenceContext);
+        FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializeGraphReference, &ReferenceContext);
         for (FGraphRecord& Record : Records)
             if (!SerializeGraphPayload(Ar, Record))
                 break;

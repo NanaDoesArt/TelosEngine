@@ -3,6 +3,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Logging/Log.h"
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace
@@ -98,7 +99,7 @@ FModuleManager& FModuleManager::Get()
 
 bool FModuleManager::RegisterBootGraph(const FBootGraph& BootGraph)
 {
-    if (GIsDispatchingRuntimeCallbacks || LoadedModules.Num() != 0 || ModuleDependencies.Num() != 0 ||
+    if (GIsDispatchingRuntimeCallbacks || LoadedModules.Num() != 0 || bBootGraphRegistered ||
         BootGraph.AbiVersion != TELOS_BOOT_GRAPH_ABI_VERSION ||
         BootGraph.StructSize < sizeof(FBootGraph) ||
         BootGraph.ModuleCount < 0 ||
@@ -209,6 +210,7 @@ bool FModuleManager::RegisterBootGraph(const FBootGraph& BootGraph)
 
     ModuleDependencies = NewDependencies;
     BuiltInModuleAPIs = NewBuiltInModuleAPIs;
+    bBootGraphRegistered = true;
     return true;
 }
 
@@ -262,6 +264,21 @@ bool FModuleManager::IsModuleDetached(const FString& ModuleName) const
     return Record && Record->State == EModuleState::Detached;
 }
 
+bool FModuleManager::RegisterPermanentModuleLeaseDomain(const FString& DomainName)
+{
+    if (DomainName.IsEmpty() || LoadedModules.Find(DomainName))
+        return false;
+
+    std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+    if (FModuleLeaseRecord* Existing = ModuleLeaseRecords.Find(DomainName))
+        return Existing->bPermanent;
+
+    FModuleLeaseRecord Record{};
+    Record.bPermanent = true;
+    ModuleLeaseRecords.Add(DomainName, Record);
+    return true;
+}
+
 bool FModuleManager::AcquireModuleLease(const FString& ModuleName)
 {
     if (ModuleName.IsEmpty())
@@ -273,6 +290,14 @@ bool FModuleManager::AcquireModuleLease(const FString& ModuleName)
     FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
     if (!Record || !Record->bAccepting)
     {
+        return false;
+    }
+
+    if (Record->Count == std::numeric_limits<int32_t>::max())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ModuleManager] Refused a module lease for '{}': lease count overflow.",
+            ModuleName.CStr());
         return false;
     }
 
@@ -964,7 +989,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     // Once a boot manifest is installed, only its declared module closure may
     // be loaded. The generated boot order handles normal startup sequencing;
     // explicit nested loads remain supported for modules already in that closure.
-    if (ModuleDependencies.Num() > 0 && !ModuleDependencies.Contains(ModuleName))
+    if (bBootGraphRegistered && !ModuleDependencies.Contains(ModuleName))
     {
         TELOS_LOG(LogCore, Error,
             "[ModuleManager] Cannot load '{}': it is not declared in the boot dependency manifest.",
@@ -1006,6 +1031,11 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     auto MarkFailed = [&](bool bStartupWasEntered)
     {
+        {
+            std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+            if (FModuleLeaseRecord* LeaseRecord = ModuleLeaseRecords.Find(ModuleName))
+                LeaseRecord->bAccepting = false;
+        }
         if (FModuleRecord* Record = LoadedModules.Find(ModuleName))
         {
             Record->State = EModuleState::Failed;

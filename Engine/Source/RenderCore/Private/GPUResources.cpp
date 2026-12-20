@@ -189,7 +189,8 @@ bool FShaderProgram::Create(
     const FRHIShaderModuleDesc& VertexDesc,
     const FRHIShaderModuleDesc& FragmentDesc,
     const TArray<FShaderProgramParameter>& InParameters,
-    const TArray<FShaderVertexInput>& InVertexInputs)
+    const TArray<FShaderVertexInput>& InVertexInputs,
+    const TArray<FShaderCombinedSampler>& InCombinedSamplers)
 {
     Destroy();
     if (!Device.IsInitialized() || !VertexDesc.IsValid() || !FragmentDesc.IsValid()
@@ -203,8 +204,14 @@ bool FShaderProgram::Create(
     if (!NativeDevice) return false;
     VertexShader = NativeDevice->CreateShaderModule(VertexDesc);
     FragmentShader = NativeDevice->CreateShaderModule(FragmentDesc);
-    if (!VertexShader.IsValid() || !FragmentShader.IsValid()
-        || !CreateBindings(*NativeDevice, InParameters))
+    if (!VertexShader.IsValid() || !FragmentShader.IsValid())
+    {
+        Destroy();
+        return false;
+    }
+
+    CombinedSamplers = InCombinedSamplers;
+    if (!CreateBindings(*NativeDevice, InParameters))
     {
         Destroy();
         return false;
@@ -229,7 +236,8 @@ bool FShaderProgram::Create(
     FRenderDevice& Device,
     const FRHIShaderModuleDesc& ComputeDesc,
     const uint32_t InThreadGroupSize[3],
-    const TArray<FShaderProgramParameter>& InParameters)
+    const TArray<FShaderProgramParameter>& InParameters,
+    const TArray<FShaderCombinedSampler>& InCombinedSamplers)
 {
     Destroy();
     if (!Device.IsInitialized() || !ComputeDesc.IsValid() || ComputeDesc.Stage != ERHIShaderStage::Compute)
@@ -245,6 +253,7 @@ bool FShaderProgram::Create(
     }
 
     bCompute = true;
+    CombinedSamplers = InCombinedSamplers;
     for (uint32_t Index = 0; Index < 3; ++Index)
         ThreadGroupSize[Index] = InThreadGroupSize && InThreadGroupSize[Index] ? InThreadGroupSize[Index] : 1;
 
@@ -432,6 +441,28 @@ bool FShaderProgram::CreateBindings(
         }
     }
 
+    for (const FShaderCombinedSampler& Combined : CombinedSamplers)
+    {
+        const FShaderProgramParameter* TextureParameter = FindParameter(Combined.TextureName.CStr());
+        const FShaderProgramParameter* SamplerParameter = FindParameter(Combined.SamplerName.CStr());
+        if (!TextureParameter || !SamplerParameter
+            || TextureParameter->Kind != ERenderShaderParameterKind::Texture
+            || SamplerParameter->Kind != ERenderShaderParameterKind::Sampler)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore] Invalid combined sampler mapping '{}'.", Combined.CombinedName.CStr());
+            return false;
+        }
+
+        FRHICombinedSamplerDesc Mapping;
+        Mapping.TextureName = Combined.TextureName;
+        Mapping.SamplerName = Combined.SamplerName;
+        Mapping.CombinedName = Combined.CombinedName;
+        Mapping.TextureBinding = TextureParameter->BindingIndex;
+        Mapping.SamplerBinding = SamplerParameter->BindingIndex;
+        LayoutDesc.CombinedSamplers.Add(Mapping);
+    }
+
     if (!LayoutDesc.Bindings.IsEmpty())
     {
         TUniquePtr<IRHIResourceLayout> Layout = Device.CreateResourceLayout(LayoutDesc);
@@ -446,7 +477,6 @@ bool FShaderProgram::CreateBindings(
         Desc.Size = Buffer.Size;
         Desc.Usage = ERHIBufferUsageFlags::Constant | ERHIBufferUsageFlags::TransferDestination;
         Desc.bHostVisible = true;
-        Desc.bHostCoherent = true;
         Desc.DebugName = "ShaderConstants";
 
         // TArray intentionally exposes the engine container API rather than
@@ -478,6 +508,8 @@ void FShaderProgram::Destroy()
     NamedUniforms.Empty();
     Parameters.Empty();
     VertexInputs.Empty();
+    SourceDependencies.Empty();
+    CombinedSamplers.Empty();
     VertexShader.Reset();
     FragmentShader.Reset();
     ComputeShader.Reset();

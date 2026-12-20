@@ -16,4 +16,5 @@ set(PUBLIC_THIRD_PARTY_DEPENDENCIES
 )
 
 set(THIRD_PARTY_DEPENDENCIES
+        spirv-cross-glsl
 )

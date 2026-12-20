@@ -5,6 +5,12 @@
 
 #include <limits>
 #include <system_error>
+#include <cstring>
+#include <exception>
+#include <utility>
+#include <vector>
+#include <spirv_cross.hpp>
+#include <spirv_glsl.hpp>
 
 namespace
 {
@@ -261,6 +267,69 @@ namespace
         return true;
     }
 
+    bool ValidateProgramCapabilities(
+        const FRenderDevice& Device,
+        const TArray<FShaderProgramParameter>& Parameters,
+        bool bCompute)
+    {
+        const FRHIDeviceCapabilities Capabilities = Device.GetCapabilities();
+        if (!Capabilities.bIsKnown)
+            return true;
+        if (bCompute && !Capabilities.bComputeShaders)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] The selected graphics device does not support compute shaders.");
+            return false;
+        }
+
+        for (const FShaderProgramParameter& Parameter : Parameters)
+        {
+            if (!Parameter.bUsed)
+                continue;
+            if (Parameter.Kind == ERenderShaderParameterKind::UniformBuffer
+                && !Capabilities.bUniformBuffers)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Shader '{}' requires uniform buffers, which the selected device does not support.",
+                    Parameter.Name.CStr());
+                return false;
+            }
+            if (Parameter.Kind == ERenderShaderParameterKind::StorageBuffer
+                && !Capabilities.bStorageBuffers)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Shader '{}' requires storage buffers, which the selected device does not support.",
+                    Parameter.Name.CStr());
+                return false;
+            }
+            if (Parameter.Kind == ERenderShaderParameterKind::StorageTexture
+                && !Capabilities.bStorageTextures)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Shader '{}' requires storage textures, which the selected device does not support.",
+                    Parameter.Name.CStr());
+                return false;
+            }
+            if (Parameter.Dimension == ERenderShaderResourceDimension::Texture2DArray
+                && !Capabilities.bTextureArrays)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Shader '{}' requires texture arrays, which the selected device does not support.",
+                    Parameter.Name.CStr());
+                return false;
+            }
+            if (Parameter.Dimension == ERenderShaderResourceDimension::Texture3D
+                && !Capabilities.bTexture3D)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Shader '{}' requires 3D textures, which the selected device does not support.",
+                    Parameter.Name.CStr());
+                return false;
+            }
+        }
+        return true;
+    }
+
     struct FShaderOutputCleanup
     {
         const FShaderCompileDesc& Vertex;
@@ -313,9 +382,9 @@ namespace
             OutTarget = { "metal", "", ERHIShaderBinaryFormat::MSL };
             return true;
         case ERenderGraphicsAPI::OpenGL:
-            // Slang emits Vulkan-flavoured GLSL. This path is intended for the
-            // modern desktop GL binding model; it is not an ESSL fallback.
-            OutTarget = { "glsl", "glsl_450", ERHIShaderBinaryFormat::GLSL };
+            // Slang emits SPIR-V first. SPIRV-Cross then lowers the module to
+            // the OpenGL 3.3 GLSL profile and removes Vulkan-only semantics.
+            OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
             return true;
         case ERenderGraphicsAPI::OpenGLES:
             TELOS_LOG(LogCore, Error,
@@ -359,6 +428,107 @@ namespace
         return !OutBinary.IsEmpty();
     }
 
+    bool LowerSpirvToOpenGL(
+        ERenderGraphicsAPI GraphicsAPI,
+        EShaderStage Stage,
+        const FString& EntryPoint,
+        TArray<uint8_t>& InOutBinary,
+        ERHIShaderBinaryFormat& InOutFormat,
+        TArray<FShaderCombinedSampler>& OutCombinedSamplers)
+    {
+        if (GraphicsAPI != ERenderGraphicsAPI::OpenGL)
+            return true;
+        if (InOutFormat != ERHIShaderBinaryFormat::SPIRV
+            || InOutBinary.IsEmpty()
+            || (static_cast<uint64_t>(InOutBinary.Num()) % sizeof(uint32_t)) != 0)
+        {
+            TELOS_LOG(LogCore, Error, "[Shaders] OpenGL lowering received invalid SPIR-V output.");
+            return false;
+        }
+
+        try
+        {
+            std::vector<uint32_t> Words(
+                static_cast<std::size_t>(InOutBinary.Num()) / sizeof(uint32_t));
+            std::memcpy(Words.data(), InOutBinary.GetData(),
+                static_cast<std::size_t>(InOutBinary.Num()));
+            if (Words.empty() || Words.front() != 0x07230203u)
+            {
+                TELOS_LOG(LogCore, Error, "[Shaders] OpenGL lowering received a malformed SPIR-V module.");
+                return false;
+            }
+
+            spirv_cross::CompilerGLSL Compiler(std::move(Words));
+            spv::ExecutionModel Model = spv::ExecutionModelVertex;
+            switch (Stage)
+            {
+            case EShaderStage::Vertex: Model = spv::ExecutionModelVertex; break;
+            case EShaderStage::Fragment: Model = spv::ExecutionModelFragment; break;
+            case EShaderStage::Compute: Model = spv::ExecutionModelGLCompute; break;
+            }
+
+            bool bFoundEntryPoint = false;
+            for (const auto& Candidate : Compiler.get_entry_points_and_stages())
+            {
+                if (Candidate.name == EntryPoint.CStr() && Candidate.execution_model == Model)
+                {
+                    Compiler.set_entry_point(Candidate.name, Candidate.execution_model);
+                    bFoundEntryPoint = true;
+                    break;
+                }
+            }
+            if (!bFoundEntryPoint)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] SPIR-V does not contain requested {} entry point '{}'.",
+                    static_cast<uint32_t>(Stage), EntryPoint.CStr());
+                return false;
+            }
+
+            Compiler.build_combined_image_samplers();
+            for (const auto& Remap : Compiler.get_combined_image_samplers())
+            {
+                const std::string TextureName = Compiler.get_name(Remap.image_id);
+                const std::string SamplerName = Compiler.get_name(Remap.sampler_id);
+                const std::string CombinedName = "SPIRV_Cross_Combined_"
+                    + TextureName + "_" + SamplerName;
+                Compiler.set_name(Remap.combined_id, CombinedName);
+                OutCombinedSamplers.Add(FShaderCombinedSampler{
+                    FString(TextureName.c_str()),
+                    FString(SamplerName.c_str()),
+                    FString(CombinedName.c_str())
+                });
+            }
+
+            spirv_cross::CompilerGLSL::Options Options;
+            // Graphics uses the OpenGL 3.3 baseline; compute requires 4.3.
+            // The RHI must still capability-gate compute before module creation.
+            Options.version = Stage == EShaderStage::Compute ? 430 : 330;
+            Options.es = false;
+            Options.enable_420pack_extension = false;
+            Compiler.set_common_options(Options);
+            const std::string Source = Compiler.compile();
+            if (Source.empty()
+                || Source.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
+                return false;
+
+            InOutBinary.SetNum(static_cast<int32_t>(Source.size()));
+            std::memcpy(InOutBinary.GetData(), Source.data(), Source.size());
+            InOutFormat = ERHIShaderBinaryFormat::GLSL;
+            return true;
+        }
+        catch (const std::exception& Exception)
+        {
+            TELOS_LOG(LogCore, Error, "[Shaders] SPIR-V to OpenGL GLSL lowering failed: {}", Exception.what());
+            return false;
+        }
+        catch (...)
+        {
+            TELOS_LOG(LogCore, Error, "[Shaders] SPIR-V to OpenGL GLSL lowering failed.");
+            return false;
+        }
+    }
+
     bool CompileComputeProgram(
         FRenderDevice& Device,
         const FShaderProgramCompileDesc& Desc,
@@ -386,9 +556,17 @@ namespace
         TArray<FShaderProgramParameter> ProgramParameters;
         if (!MergeStageParameters(Reflection, ERHIShaderStage::Compute, ProgramParameters))
             return false;
+        if (!ValidateProgramCapabilities(Device, ProgramParameters, true))
+            return false;
 
         TArray<uint8_t> ComputeBinary;
         if (!ReadCompiledShader(EffectiveDesc.ComputeShader.OutputPath, ComputeBinary))
+            return false;
+        TArray<FShaderCombinedSampler> CombinedSamplers;
+        if (!LowerSpirvToOpenGL(
+                Device.GetGraphicsAPI(), EShaderStage::Compute,
+                EffectiveDesc.ComputeShader.EntryPoint, ComputeBinary, ShaderFormat,
+                CombinedSamplers))
             return false;
 
         FRHIShaderModuleDesc RHIDesc;
@@ -396,13 +574,17 @@ namespace
         RHIDesc.Format = ShaderFormat;
         RHIDesc.Code = ComputeBinary.GetData();
         RHIDesc.CodeSize = static_cast<uint64_t>(ComputeBinary.Num());
-        RHIDesc.EntryPoint = EffectiveDesc.ComputeShader.EntryPoint.CStr();
+        RHIDesc.EntryPoint = Device.GetGraphicsAPI() == ERenderGraphicsAPI::OpenGL
+            ? "main" : EffectiveDesc.ComputeShader.EntryPoint.CStr();
         RHIDesc.DebugName = EffectiveDesc.DebugName.IsEmpty()
             ? nullptr : EffectiveDesc.DebugName.CStr();
 
         FShaderProgram CreatedProgram;
-        if (!CreatedProgram.Create(Device, RHIDesc, Reflection.ThreadGroupSize, ProgramParameters))
+        if (!CreatedProgram.Create(
+                Device, RHIDesc, Reflection.ThreadGroupSize,
+                ProgramParameters, CombinedSamplers))
             return false;
+        CreatedProgram.SetSourceDependencies(Reflection.Dependencies);
 
         OutProgram = eastl::move(CreatedProgram);
         return true;
@@ -460,6 +642,8 @@ bool FShaderProgramBuilder::CompileAndCreate(
     {
         return false;
     }
+    if (!ValidateProgramCapabilities(Device, ProgramParameters, false))
+        return false;
 
     if (!AreStageInterfacesCompatible(VertexInterface, FragmentInterface))
     {
@@ -488,6 +672,17 @@ bool FShaderProgramBuilder::CompileAndCreate(
         return false;
     }
 
+    TArray<FShaderCombinedSampler> CombinedSamplers;
+    if (!LowerSpirvToOpenGL(
+            Device.GetGraphicsAPI(), EShaderStage::Vertex,
+            EffectiveDesc.VertexShader.EntryPoint, VertexBinary, ShaderFormat,
+            CombinedSamplers)
+        || !LowerSpirvToOpenGL(
+            Device.GetGraphicsAPI(), EShaderStage::Fragment,
+            EffectiveDesc.FragmentShader.EntryPoint, FragmentBinary, FragmentShaderFormat,
+            CombinedSamplers))
+        return false;
+
     if (VertexBinary.IsEmpty()
         || FragmentBinary.IsEmpty()
         || static_cast<uint64_t>(VertexBinary.Num())
@@ -503,7 +698,8 @@ bool FShaderProgramBuilder::CompileAndCreate(
     VertexModule.Format = ShaderFormat;
     VertexModule.Code = VertexBinary.GetData();
     VertexModule.CodeSize = static_cast<uint64_t>(VertexBinary.Num());
-    VertexModule.EntryPoint = EffectiveDesc.VertexShader.EntryPoint.CStr();
+    VertexModule.EntryPoint = Device.GetGraphicsAPI() == ERenderGraphicsAPI::OpenGL
+        ? "main" : EffectiveDesc.VertexShader.EntryPoint.CStr();
     VertexModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FRHIShaderModuleDesc FragmentModule;
@@ -511,14 +707,34 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FragmentModule.Format = FragmentShaderFormat;
     FragmentModule.Code = FragmentBinary.GetData();
     FragmentModule.CodeSize = static_cast<uint64_t>(FragmentBinary.Num());
-    FragmentModule.EntryPoint = EffectiveDesc.FragmentShader.EntryPoint.CStr();
+    FragmentModule.EntryPoint = Device.GetGraphicsAPI() == ERenderGraphicsAPI::OpenGL
+        ? "main" : EffectiveDesc.FragmentShader.EntryPoint.CStr();
     FragmentModule.DebugName = EffectiveDesc.DebugName.IsEmpty() ? nullptr : EffectiveDesc.DebugName.CStr();
 
     FShaderProgram CreatedProgram;
-    if (!CreatedProgram.Create(Device, VertexModule, FragmentModule, ProgramParameters, VertexInputs))
+    if (!CreatedProgram.Create(
+            Device, VertexModule, FragmentModule, ProgramParameters,
+            VertexInputs, CombinedSamplers))
     {
         return false;
     }
+
+    TArray<FString> SourceDependencies = VertexReflection.Dependencies;
+    for (const FString& Dependency : FragmentReflection.Dependencies)
+    {
+        bool bAlreadyAdded = false;
+        for (const FString& Existing : SourceDependencies)
+        {
+            if (Existing == Dependency)
+            {
+                bAlreadyAdded = true;
+                break;
+            }
+        }
+        if (!bAlreadyAdded)
+            SourceDependencies.Add(Dependency);
+    }
+    CreatedProgram.SetSourceDependencies(SourceDependencies);
 
     OutProgram = eastl::move(CreatedProgram);
     return true;

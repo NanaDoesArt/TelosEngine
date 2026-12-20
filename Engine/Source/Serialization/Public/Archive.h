@@ -11,6 +11,8 @@ enum class EArchiveMode : uint8_t
     Loading
 };
 
+class FScopedReferenceSerializer;
+
 // A format-independent stream of serialized bytes.
 // Archives transport values; callers decide which values belong in a record.
 class Serialization_API FArchive
@@ -31,23 +33,22 @@ public:
     // modules do not assign meaning to a reference; a consumer such as RObject supplies
     // the policy and wire representation.
     using FReferenceSerializer = bool (*)(FArchive&, void*&, void*);
-    void SetReferenceSerializer(FReferenceSerializer Serializer, void* Context)
-    {
-        ReferenceSerializer = Serializer;
-        ReferenceSerializerContext = Context;
-    }
     bool SerializeReference(void*& Reference)
     {
+        if (IsError())
+            return false;
         if (!ReferenceSerializer)
         {
             SetError();
             return false;
         }
-        return ReferenceSerializer(*this, Reference, ReferenceSerializerContext) && !IsError();
+        if (!ReferenceSerializer(*this, Reference, ReferenceSerializerContext))
+        {
+            SetError();
+            return false;
+        }
+        return !IsError();
     }
-    FReferenceSerializer GetReferenceSerializer() const { return ReferenceSerializer; }
-    void* GetReferenceSerializerContext() const { return ReferenceSerializerContext; }
-
     uint64_t GetMaxStringBytes() const { return MaxStringBytes; }
     void SetMaxStringBytes(uint64_t MaxBytes) { MaxStringBytes = MaxBytes; }
 
@@ -64,4 +65,44 @@ protected:
     uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
     FReferenceSerializer ReferenceSerializer = nullptr;
     void* ReferenceSerializerContext = nullptr;
+
+private:
+    friend class FScopedReferenceSerializer;
+    void SetReferenceSerializer(FReferenceSerializer Serializer, void* Context)
+    {
+        ReferenceSerializer = Serializer;
+        ReferenceSerializerContext = Context;
+    }
+    FReferenceSerializer GetReferenceSerializer() const { return ReferenceSerializer; }
+    void* GetReferenceSerializerContext() const { return ReferenceSerializerContext; }
+};
+
+// Temporarily installs a reference policy on an archive and restores the previous
+// callback and context even when serialization exits early or throws.
+class Serialization_API FScopedReferenceSerializer
+{
+public:
+    FScopedReferenceSerializer(
+        FArchive& InArchive,
+        FArchive::FReferenceSerializer Serializer,
+        void* Context = nullptr)
+        : Archive(InArchive),
+          PreviousSerializer(InArchive.GetReferenceSerializer()),
+          PreviousContext(InArchive.GetReferenceSerializerContext())
+    {
+        Archive.SetReferenceSerializer(Serializer, Context);
+    }
+
+    ~FScopedReferenceSerializer()
+    {
+        Archive.SetReferenceSerializer(PreviousSerializer, PreviousContext);
+    }
+
+    FScopedReferenceSerializer(const FScopedReferenceSerializer&) = delete;
+    FScopedReferenceSerializer& operator=(const FScopedReferenceSerializer&) = delete;
+
+private:
+    FArchive& Archive;
+    FArchive::FReferenceSerializer PreviousSerializer;
+    void* PreviousContext;
 };

@@ -219,8 +219,11 @@ namespace
 
 namespace ReflectionCodegen
 {
-    Reflection_API FString EmitRegistration(const FTypeInfo& Type)
+    Reflection_API FString EmitRegistration(const FTypeInfoHandle& TypeHandle)
     {
+        if (!TypeHandle)
+            return FString();
+        const FTypeInfo& Type = *TypeHandle;
         if (Type.SourceTypeName.IsEmpty())
         {
             TELOS_LOG(

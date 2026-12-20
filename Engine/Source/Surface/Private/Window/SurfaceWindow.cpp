@@ -38,7 +38,7 @@ bool SurfaceWindow::CreateRenderObjects(FRenderDevice& Device, uint32_t Width, u
     Desc.ColorFormat = EPixelFormat::BGRA8;
     Desc.DepthFormat = EPixelFormat::D24S8;
     Desc.bWindow = true;
-    Desc.bVSync = true;
+    Desc.bVSync = Definition.bVSync;
     Desc.Window = GetNativeWindowHandle();
 
     RenderTarget = TUniquePtr<FSurfaceRenderTarget>(new FSurfaceRenderTarget());
@@ -55,6 +55,10 @@ bool SurfaceWindow::CreateRenderObjects(FRenderDevice& Device, uint32_t Width, u
 
     Compositor = TUniquePtr<FSurfaceCompositor>(new FSurfaceCompositor());
     ViewportManager = TUniquePtr<FSurfaceViewportManager>(new FSurfaceViewportManager(*Compositor));
+    const FIntPoint GameSize = GetGameResolution();
+    ViewportManager->SetCoordinateSpace(
+        FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
+    ViewportManager->ResizeViewports(GameSize);
     return true;
 }
 
@@ -78,8 +82,9 @@ bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
         return false;
     }
 
-    ViewportManager->ResizeViewports(FIntPoint(
-        static_cast<int32_t>(Width),
-        static_cast<int32_t>(Height)));
+    const FIntPoint GameSize = GetGameResolution();
+    ViewportManager->SetCoordinateSpace(
+        FIntPoint(static_cast<int32_t>(Width), static_cast<int32_t>(Height)), GameSize);
+    ViewportManager->ResizeViewports(GameSize);
     return true;
 }

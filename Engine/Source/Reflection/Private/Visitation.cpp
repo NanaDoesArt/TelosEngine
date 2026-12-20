@@ -4,16 +4,24 @@
 #include <mutex>
 #include <string>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace ReflectionVisitation
 {
     namespace
     {
+        struct FVisitContext
+        {
+            std::vector<std::pair<const FTypeInfo*, const void*>> ActiveValues;
+        };
+
         int32_t VisitValue(
             const FTypeInfo& Type,
             void* Value,
             FReferenceVisitor Visitor,
-            void* Context);
+            void* Context,
+            FVisitContext& VisitState);
 
         bool IsComposite(const FTypeInfo* Type)
         {
@@ -57,7 +65,8 @@ namespace ReflectionVisitation
             const FPropertyInfo& Property,
             const void* Value,
             FReferenceVisitor Visitor,
-            void* Context)
+            void* Context,
+            FVisitContext& VisitState)
         {
             if (!Property.GetConst || !Property.Array.IsArray())
                 return 0;
@@ -95,7 +104,8 @@ namespace ReflectionVisitation
                         *Property.Array.ElementType,
                         const_cast<void*>(Element),
                         Visitor,
-                        Context);
+                        Context,
+                        VisitState);
                 }
             }
             return Visited;
@@ -113,13 +123,15 @@ namespace ReflectionVisitation
             FReferenceVisitor Visitor;
             void* Context;
             int32_t Count;
+            FVisitContext* VisitState;
         };
 
         int32_t VisitMap(
             const FPropertyInfo& Property,
             const void* Value,
             FReferenceVisitor Visitor,
-            void* Context)
+            void* Context,
+            FVisitContext& VisitState)
         {
             // ForEach is enough to enumerate; the write-side operations are not needed to
             // traverse. CanSave() checks the read capability without implying load support.
@@ -160,7 +172,8 @@ namespace ReflectionVisitation
                 &Property,
                 Visitor,
                 Context,
-                0
+                0,
+                &VisitState
             };
 
             Property.Map.ForEach(
@@ -175,7 +188,7 @@ namespace ReflectionVisitation
                     }
                     else if (Key && IsComposite(Visit.KeyType))
                     {
-                        Visit.Count += VisitValue(*Visit.KeyType, const_cast<void*>(Key), Visit.Visitor, Visit.Context);
+                        Visit.Count += VisitValue(*Visit.KeyType, const_cast<void*>(Key), Visit.Visitor, Visit.Context, *Visit.VisitState);
                     }
                     if (MapValue && Visit.bValuesAreReferences && Visit.ResolveValueReference)
                     {
@@ -184,7 +197,7 @@ namespace ReflectionVisitation
                     }
                     else if (MapValue && IsComposite(Visit.ValueType))
                     {
-                        Visit.Count += VisitValue(*Visit.ValueType, const_cast<void*>(MapValue), Visit.Visitor, Visit.Context);
+                        Visit.Count += VisitValue(*Visit.ValueType, const_cast<void*>(MapValue), Visit.Visitor, Visit.Context, *Visit.VisitState);
                     }
                 },
                 &MapContext);
@@ -196,12 +209,31 @@ namespace ReflectionVisitation
             const FTypeInfo& Type,
             void* Value,
             FReferenceVisitor Visitor,
-            void* Context)
+            void* Context,
+            FVisitContext& VisitState)
         {
             if (!Value)
             {
                 return 0;
             }
+
+            constexpr std::size_t MaxVisitDepth = 256;
+            if (VisitState.ActiveValues.size() >= MaxVisitDepth)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ReflectionVisitation] Stopped traversal of '{}': maximum composite depth {} exceeded.",
+                    Type.Name.CStr(), MaxVisitDepth);
+                return 0;
+            }
+
+            // Malformed descriptors/accessors can create a recursive value graph. Guard
+            // the active (type,address) path so genuine nested values of the same type at
+            // different addresses still visit, while a callback returning an ancestor
+            // address cannot recurse forever.
+            for (const auto& Active : VisitState.ActiveValues)
+                if (Active.first == &Type && Active.second == Value)
+                    return 0;
+            VisitState.ActiveValues.emplace_back(&Type, Value);
 
             int32_t Visited = 0;
             for (const FPropertyInfo& Property : Type.Properties)
@@ -229,13 +261,13 @@ namespace ReflectionVisitation
 
                 if (Property.Array.IsArray())
                 {
-                    Visited += VisitArray(Property, Value, Visitor, Context);
+                    Visited += VisitArray(Property, Value, Visitor, Context, VisitState);
                     continue;
                 }
 
                 if (Property.Map.IsMap())
                 {
-                    Visited += VisitMap(Property, Value, Visitor, Context);
+                    Visited += VisitMap(Property, Value, Visitor, Context, VisitState);
                     continue;
                 }
 
@@ -265,21 +297,13 @@ namespace ReflectionVisitation
                     // Value members compose: descend into the member value with its own metadata,
                     // so nested structures are walked depth-first without the caller having to
                     // know the shape by hand.
-                    Visited += VisitValue(MemberType, Address, Visitor, Context);
+                    Visited += VisitValue(MemberType, Address, Visitor, Context, VisitState);
                 }
             }
 
+            VisitState.ActiveValues.pop_back();
             return Visited;
         }
-    }
-
-    Reflection_API int32_t VisitReferenceProperties(
-        const FTypeInfo& Type,
-        void* Value,
-        FReferenceVisitor Visitor,
-        void* Context)
-    {
-        return VisitValue(Type, Value, Visitor, Context);
     }
 
     Reflection_API int32_t VisitReferenceProperties(
@@ -288,8 +312,9 @@ namespace ReflectionVisitation
         FReferenceVisitor Visitor,
         void* Context)
     {
-        return OwnerType
-            ? VisitValue(*OwnerType, Value, Visitor, Context)
-            : 0;
+        if (!OwnerType)
+            return 0;
+        FVisitContext VisitState;
+        return VisitValue(*OwnerType, Value, Visitor, Context, VisitState);
     }
 }

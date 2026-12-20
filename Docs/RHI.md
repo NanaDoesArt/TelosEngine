@@ -19,9 +19,9 @@ This is a target contract, not a claim that the interfaces described below have 
 
 Backend selection must not use the first provider returned by the modular-feature registry. The RHI factory must match the requested graphics API and adapter/device requirements against each provider's declared support, then apply a deterministic preference policy when the request is `Default`. For the intended initial mapping, NRI owns the selected modern explicit APIs and LLGL owns the legacy OpenGL / OpenGL ES path. If a backend cannot create the requested API/device, the failure or permitted fallback is explicit.
 
-## Implementation status: public RHI scaffold and backend migration in progress
+## Implementation status: NRI foundation active, LLGL adapter pending
 
-The branch contains a substantial backend-neutral API declaration layer, but it does **not** yet contain working NRI or LLGL providers. The declarations describe the intended contract; they must not be read as a claim that both backends implement all of those operations.
+The branch contains a substantial backend-neutral API declaration layer and an active NRI provider. The declarations describe the common contract; they must not be read as a claim that either backend implements every operation listed here.
 
 Present in the branch:
 
@@ -31,13 +31,17 @@ Present in the branch:
 - `IRHIBackend` provides API support queries, deterministic priority, and device construction. `CreateRHIDevice` orders providers by priority and backend name, then tries eligible providers for the requested API.
 - Engine::Shaders currently invokes the pinned Slang compiler and reads its reflection output. Slang is the user-facing shader language; the RHI contract accepts compiled shader modules and does not own shader compilation.
 
-Still missing / currently incorrect:
+Current status:
 
-- Concrete NRI and LLGL `IRHIBackend` / `IRHIDevice` implementations are still missing, so the RHI factory currently has no provider that can create a rendering device.
-- `IRHIBackend` is an internal interface under `RHI/Private`; it is not part of the public RHI API and does not expose NRI or LLGL types.
-- `Engine::RHI` privately links `NRI::NRI`, `LLGL::LLGL`, and whichever LLGL renderer targets were enabled by the dependency configuration. No separate backend modules or Engine boot dependencies are needed.
-- Buffer/texture creation, binding layouts, shader modules, pipeline creation, command recording/submission, swap-chain acquire/present, barriers, and real fence/wait semantics have not been implemented by either backend.
-- Slang reflection is available, but target translation, reflection-driven RHI layout generation, and backend-ready shader-module creation are not yet integrated end to end.
+- The NRI provider is registered and implements device/adapter selection, buffers and textures, shader modules, resource and binding layouts, graphics and compute pipelines, command recording, barriers, copies, queues, fences, and swap-chain acquire/present for its supported APIs.
+- NRI currently selects Vulkan on non-Windows and D3D12 on Windows for `Default`. Explicit D3D11, D3D12, and Vulkan requests are mapped where available. There is no LLGL provider yet; linking LLGL alone does not make OpenGL work.
+- NRI exposes graphics, compute, and copy queues when the selected adapter supplies them. Queue roles can be absent, and the current capabilities do not say whether present queues are physically distinct or alias the same native queue.
+- Texture upload is a synchronous tightly packed host transfer for textures created with transfer-destination usage. Command lists also expose aligned buffer↔texture transfers and a standalone color/depth resolve operation. These commands require callers to provide the appropriate resource usages and state transitions.
+- Mip generation is not part of the common command-list contract because NRI had no general native mip-generation command and the earlier declaration was a permanent failure stub. Use a compute pipeline for mip generation until a concrete utility is designed.
+- The public command model has draw/dispatch indirect and buffer-to-buffer and texture-to-texture copies. It still has no render-pass resolve attachments, query/timestamp API, descriptor indexing/bindless model, or push constants.
+- Device info now exposes adapter name and vendor, device ID, driver version, memory totals, and UID. Capabilities expose observed queue aliasing, individual binding limits, dimension limits, and texture-transfer pitch alignments. Timeline and binary fences are separate types; timeline signals must increase monotonically, while binary fences are used only as queue wait/signal points. These are the NRI adapter's current values, not a promise that every future adapter can provide all details.
+- Slang compilation and reflection exist in Shaders. End-to-end reflection-driven layout generation and target-specific shader packaging remain separate integration work.
+- `IRHIBackend` remains private to RHI. `Engine::RHI` privately links NRI and LLGL dependencies, but only NRI currently provides a device.
 
 The pinned LLGL source unconditionally enables the CSharp project language on MSVC, even when its managed wrappers are disabled. The dependency acquisition step removes that unused language declaration before configuring LLGL, so the engine still builds LLGL as a C/C++ dependency without requiring a C# compiler. The adjustment is generated in the build tree; it does not add a patch directory or backend module to the source layout. Its desktop OpenGL renderer is configured with `LLGL_GL_PROFILES=OpenGL Compatibility`.
 
@@ -56,6 +60,18 @@ Replacing BGFX means replacing more than `createShader`, `submit`, and resource 
 - Debug mode, VSync, renderer selection, and basic capability discovery are configured at initialization.
 
 **Replacement requirement:** device creation and surface/swap-chain creation must be distinct operations. A device must not need a window just to exist, and a window must not secretly initialize the entire device. API/adapter selection must be explicit and capability-checked.
+
+### Project startup settings
+
+`Game/Config/Engine.ini` exposes the main-window settings through the reflected
+`RDefaultEngine` config section. `WindowWidth` and `WindowHeight` size the native
+window. `GameResolutionWidth` and `GameResolutionHeight` set the logical scene
+and Surface UI resolution independently; zero for both follows the drawable
+size. `VSync` controls swap-chain presentation synchronization. It is separate
+from `[Engine] FrameRate`, where zero means uncapped software frame pacing.
+`UpscalingFilter` selects `Nearest` or `Bilinear` filtering when game resolution
+is scaled to the window. The compositor clamps sampling to the scene texture
+edge so filtering cannot wrap the last row onto the first.
 
 ### Frame submission and ordering
 
@@ -192,23 +208,22 @@ The common command model is supported by the actual upstream APIs, not just by a
 
 Relevant upstream interfaces inspected: NRI `Include/NRI.h` / `Include/NRIDescs.h`, and LLGL `CommandBuffer.h`, `CommandQueue.h`, `RenderPass.h`, and `SwapChain.h`.
 
-## Legacy OpenGL compatibility profile
+## Desktop OpenGL profile
 
-The LLGL OpenGL path must not force modern-only concepts onto old devices.
+The current dependency configuration enables LLGL's OpenGL Core renderer. It
+does not claim OpenGL 2.x compatibility or OpenGL ES support. Desktop graphics
+shaders target GLSL 3.30 through Slang SPIR-V and SPIRV-Cross. Compute lowering
+targets GLSL 4.30 and must be capability-gated against the created context.
 
-For the intended OpenGL 2.x compatibility profile:
-
-- LLGL's CMake default is `LLGL_GL_PROFILES=OpenGL Core`. The dependency integration must explicitly set `LLGL_GL_PROFILES=OpenGL Compatibility` (or `OpenGL Core + Compatibility` to build both separate renderer modules); the compatibility build enables `LLGL_GL_ENABLE_OPENGL2X`. Merely enabling LLGL's OpenGL renderer is not enough.
-- LLGL's OpenGL ES renderer configuration currently exposes GLES 3.0, 3.1, and 3.2 selections. Do not claim GLES 2 support from that option.
-
-- Support the traditional vertex/fragment shader and fixed-function raster/depth/blend capabilities available on the selected driver.
-- Use Slang -> SPIR-V -> SPIRV-Cross to generate a compatible GLSL profile (GLSL 1.10/1.20 as required by the actual context and translator support). Reflection remains the engine-side source of binding metadata.
-- Lower logical resource bindings to ordinary uniforms and texture units. GLSL 1.x does not provide modern descriptor sets, binding qualifiers, UBOs, or SSBOs.
-- Report compute, storage buffers, storage images, and hardware ray tracing as unsupported unless the actual context exposes the necessary extension/version.
-- Do not make the common renderer assume compute, descriptor sets, uniform buffers, sampler objects, instancing, or multiple render targets are universally available.
-- CPU command recording may be parallel, but GL driver calls must respect the context's thread ownership and serialized execution rules.
-
-This compatibility path is intended to keep conventional rendering viable on older GPUs, not to emulate modern compute/RT features at equal cost or pretend those features exist.
+- Keep shader language/profile selection tied to actual device capabilities.
+- Reflection provides logical binding metadata; the LLGL adapter must lower
+  those bindings to GL uniforms, texture units, and supported buffer interfaces.
+- Report compute, storage buffers, and storage images as unavailable when the
+  context lacks the required version or extensions.
+- CPU command recording may be parallel, but GL driver calls must respect the
+  context's thread ownership and serialized execution rules.
+- Add a separate ESSL target and translator configuration before advertising
+  OpenGL ES support. Do not route GLES through the desktop GLSL 3.30 path.
 
 ## Shader pipeline target
 
@@ -225,17 +240,19 @@ The target flow is:
         target selection
        from active RHI API
                 |
-        +-------+---------+
-        |                 |
-        v                 v
-  Native output       SPIR-V output
-  (DXIL/MSL/WGSL)          |
-                          v
-                    SPIRV-Cross
-                          |
-                          v
-                legacy GLSL profile
-                for LLGL / OpenGL
+        +-------+-----------------+
+        |       |         |       |
+        v       v         v       v
+    DXIL/DXBC  MSL     SPIR-V   SPIR-V
+                         |        |
+                         |        v
+                         |   SPIRV-Cross
+                         |        |
+                         |        v
+                         |   GLSL 3.30
+                         |  desktop OpenGL
+                         v
+                      Vulkan RHI
         +-------+---------+
                 |
                 v

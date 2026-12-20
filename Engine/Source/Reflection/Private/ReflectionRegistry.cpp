@@ -1,5 +1,6 @@
 ﻿#include "ReflectionRegistry.h"
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Logging/Log.h"
 #include "Modules/ModuleInterface.h"
 #include <cstring>
@@ -7,13 +8,13 @@
 #include <thread>
 #include <mutex>
 #include <cstdlib>
+#include <limits>
 
 namespace
 {
-    // The registry deliberately exposes stable raw descriptor pointers. A mutex around
-    // individual lookups would not protect those pointers after the lock was released.
-    // Until callers use scoped read handles, serialize the entire registry contract onto
-    // the startup/game thread and fail immediately on an accidental worker-thread call.
+    // Registry access is serialized on the startup/game thread. Scoped metadata handles
+    // pin module code, while this contract protects table mutation and internal pointers.
+    // Fail immediately on an accidental worker-thread registry call.
     void CheckReflectionRegistryThread(const char* Operation)
     {
         static std::mutex BindingMutex;
@@ -46,7 +47,7 @@ namespace
     // declaration and the table never crosses the module boundary. TMap is an
     // unordered_map underneath: it is node based, so a pointer to a value stays
     // valid when other types are inserted or erased. That is what makes
-    // FPropertyInfo::Type and every FindType() result safe to hold until the type
+    // FPropertyInfo::Type and registry-internal pointers safe to hold until the type
     // it points at is unregistered.
     // ==========================================================================
     struct FReflectionStorage
@@ -749,15 +750,16 @@ namespace
         }
 
         if (Existing.OwningModule == Incoming.OwningModule &&
-            Existing.PackagePath != Incoming.PackagePath)
+            (Existing.PackagePath != Incoming.PackagePath ||
+             Existing.PathModuleName != Incoming.PathModuleName))
         {
             TELOS_LOG(LogCore, Error,
-                "[ReflectionRegistry] Package identity mismatch for '{}': '{}' registered package '{}', '{}' registered package '{}'. Rebuild every module against the same package contribution.",
+                "[ReflectionRegistry] Path identity mismatch for '{}': '{}' registered package/module '{}', '{}' registered package/module '{}'. Rebuild every module against the same package contribution.",
                 Name,
                 Existing.OwningModule.CStr(),
-                Existing.PackagePath.CStr(),
+                Existing.PackagePath.IsEmpty() ? Existing.PathModuleName.CStr() : Existing.PackagePath.CStr(),
                 Incoming.OwningModule.CStr(),
-                Incoming.PackagePath.CStr());
+                Incoming.PackagePath.IsEmpty() ? Incoming.PathModuleName.CStr() : Incoming.PackagePath.CStr());
             return false;
         }
 
@@ -839,7 +841,8 @@ namespace
             const FEnumValueInfo& A = Existing.EnumValues[Index];
             const FEnumValueInfo& B = Incoming.EnumValues[Index];
             if (A.Name != B.Name || A.ValueBits != B.ValueBits ||
-                A.bIsSigned != B.bIsSigned || !MetadataAgree(A.Metadata, B.Metadata))
+                A.SignedValue != B.SignedValue || A.bIsSigned != B.bIsSigned ||
+                !MetadataAgree(A.Metadata, B.Metadata))
             {
                 TELOS_LOG(LogCore, Error,
                     "[ReflectionRegistry] Enumerator mismatch for '{}' at index {} between '{}' and '{}'.",
@@ -999,8 +1002,8 @@ namespace
     //
     // A module leaves as a unit. Every type it owns is a candidate; a candidate has to stay
     // when a type that is *not* leaving refers to it, because that referrer would keep a
-    // pointer into metadata this call is about to erase. Dropping a candidate can pin the
-    // types it refers to, so the set is shrunk to a fixpoint before anything is removed.
+    // pointer into metadata this call is about to erase. A per-call reverse reference graph
+    // propagates blockers through the candidate set in linear time before anything is removed.
     //
     // References between the module's own types never block: they are removed in the same
     // call, so no referrer outlives its referent.
@@ -1012,71 +1015,109 @@ namespace
     {
         OutRemovable.Empty();
 
+        TSet<FString> Candidates;
+        TMap<FString, TArray<FString>> ReferrersByTarget;
+        TMap<FString, TArray<FString>> TargetsByReferrer;
+
+        auto AddEdge = [&](const FString& Referrer, const FString& Target)
+        {
+            if (Target.IsEmpty()) return;
+            TArray<FString>* Referrers = ReferrersByTarget.Find(Target);
+            if (!Referrers)
+            {
+                ReferrersByTarget.Add(Target, TArray<FString>{});
+                Referrers = ReferrersByTarget.Find(Target);
+            }
+            Referrers->Add(Referrer);
+            TArray<FString>* Targets = TargetsByReferrer.Find(Referrer);
+            if (!Targets)
+            {
+                TargetsByReferrer.Add(Referrer, TArray<FString>{});
+                Targets = TargetsByReferrer.Find(Referrer);
+            }
+            Targets->Add(Target);
+        };
+        auto AddTypeEdge = [&](const FString& Referrer, const FTypeInfo* Pointer, const char* Name)
+        {
+            if (Name && *Name) AddEdge(Referrer, FString(Name));
+            if (Pointer) AddEdge(Referrer, Pointer->Name);
+        };
+
         for (const auto& Pair : Storage().Types)
         {
             if (Pair.second.OwningModule == ModuleName)
             {
                 OutRemovable.Add(Pair.first);
+                Candidates.Add(Pair.first);
+            }
+
+            const FTypeInfo& Referrer = Pair.second;
+            for (const FPropertyInfo& Property : Referrer.Properties)
+            {
+                AddTypeEdge(Pair.first, Property.Type, Property.TypeName);
+                AddTypeEdge(Pair.first, Property.Array.ElementType, Property.Array.ElementTypeName);
+                AddTypeEdge(Pair.first, Property.Map.KeyType, Property.Map.KeyTypeName);
+                AddTypeEdge(Pair.first, Property.Map.ValueType, Property.Map.ValueTypeName);
+            }
+            for (const FFunctionInfo& Function : Referrer.Functions)
+            {
+                AddTypeEdge(Pair.first, Function.ReturnType, Function.ReturnTypeName);
+                for (const FParameterInfo& Parameter : Function.Parameters)
+                    AddTypeEdge(Pair.first, Parameter.Type, Parameter.TypeName);
             }
         }
 
         const int32_t OwnedCount = OutRemovable.Num();
-
-        bool bShrunk = true;
-        while (bShrunk)
+        TSet<FString> Blocked;
+        TMap<FString, FString> BlockerByCandidate;
+        TArray<FString> Pending;
+        for (const FString& Candidate : OutRemovable)
         {
-            bShrunk = false;
-
-            for (int32_t Index = OutRemovable.Num() - 1; Index >= 0; --Index)
+            const TArray<FString>* Referrers = ReferrersByTarget.Find(Candidate);
+            if (!Referrers) continue;
+            for (const FString& Referrer : *Referrers)
             {
-                // Copy: RemoveAt() below invalidates the reference.
-                const FString CandidateName = OutRemovable[Index];
-                const FTypeInfo* Candidate = Storage().Types.Find(CandidateName);
-                if (!Candidate)
+                if (!Candidates.Contains(Referrer))
                 {
-                    // Already gone. Neither removed nor blocked by this call.
-                    OutRemovable.RemoveAt(Index);
-                    bShrunk = true;
-                    continue;
-                }
-
-                const FTypeInfo* Blocker = nullptr;
-                FTypeReference BlockingReference;
-
-                for (const auto& Pair : Storage().Types)
-                {
-                    if (OutRemovable.Contains(Pair.first))
-                    {
-                        continue;
-                    }
-
-                    const FTypeInfo& Referrer = Pair.second;
-                    if (FindTypeReference(Referrer, *Candidate, BlockingReference))
-                    {
-                        Blocker = &Referrer;
-                        break;
-                    }
-                }
-
-                if (Blocker)
-                {
-                    TELOS_LOG(
-                        LogCore,
-                        Warning,
-                        "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: {} '{}'{} of '{}' (module '{}') refers to it. "
-                        "Unregister the referring type first.",
-                        CandidateName.CStr(),
-                        ModuleName.CStr(),
-                        BlockingReference.Kind,
-                        BlockingReference.Name,
-                        BlockingReference.Detail ? " (parameter)" : "",
-                        Blocker->Name.CStr(),
-                        Blocker->OwningModule.CStr()
-                    );
-                    OutRemovable.RemoveAt(Index);
-                    bShrunk = true;
+                    Blocked.Add(Candidate);
+                    BlockerByCandidate.Add(Candidate, Referrer);
+                    Pending.Add(Candidate);
+                    break;
                 }
             }
+        }
+
+        for (int32_t Index = 0; Index < Pending.Num(); ++Index)
+        {
+            const FString& BlockedReferrer = Pending[Index];
+            const TArray<FString>* Targets = TargetsByReferrer.Find(BlockedReferrer);
+            if (!Targets) continue;
+            for (const FString& Target : *Targets)
+            {
+                if (Candidates.Contains(Target) && Blocked.Add(Target))
+                {
+                    BlockerByCandidate.Add(Target, BlockedReferrer);
+                    Pending.Add(Target);
+                }
+            }
+        }
+
+        for (int32_t Index = OutRemovable.Num() - 1; Index >= 0; --Index)
+        {
+            const FString CandidateName = OutRemovable[Index];
+            if (!Blocked.Contains(CandidateName)) continue;
+            const FString* BlockerName = BlockerByCandidate.Find(CandidateName);
+            const FTypeInfo* Blocker = BlockerName ? Storage().Types.Find(*BlockerName) : nullptr;
+            const FTypeInfo* Candidate = Storage().Types.Find(CandidateName);
+            FTypeReference Reference;
+            if (Blocker && Candidate && FindTypeReference(*Blocker, *Candidate, Reference))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[ReflectionRegistry] Type '{}' of module '{}' cannot be unregistered: {} '{}'{} of '{}' (module '{}') refers to it. Unregister the referring type first.",
+                    CandidateName.CStr(), ModuleName.CStr(), Reference.Kind, Reference.Name,
+                    Reference.Detail ? " (parameter)" : "", Blocker->Name.CStr(), Blocker->OwningModule.CStr());
+            }
+            OutRemovable.RemoveAt(Index);
         }
 
         return OutRemovable.Num() == OwnedCount;
@@ -1161,6 +1202,14 @@ bool FReflectionRegistry::RegisterModulePackage(
         return false;
     }
 
+    bool bHasOwnedTypes = false;
+    for (const auto& Type : Storage().Types)
+        if (Type.second.OwningModule == ModuleName)
+        {
+            bHasOwnedTypes = true;
+            break;
+        }
+
     if (FString* Existing = Storage().ModulePackages.Find(ModuleName))
     {
         if (*Existing == PackagePath)
@@ -1171,6 +1220,14 @@ bool FReflectionRegistry::RegisterModulePackage(
         TELOS_LOG(LogCore, Error,
             "[ReflectionRegistry] Module '{}' already contributes package '{}'; it cannot also contribute '{}' as its default package.",
             ModuleName.CStr(), Existing->CStr(), PackagePath.CStr());
+        return false;
+    }
+
+    if (bHasOwnedTypes)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ReflectionRegistry] Cannot add package '{}' to module '{}' after its types have been registered; type paths are immutable for the module lifetime.",
+            PackagePath.CStr(), ModuleName.CStr());
         return false;
     }
 
@@ -1192,6 +1249,16 @@ bool FReflectionRegistry::RegisterModulePackage(
 bool FReflectionRegistry::UnregisterModulePackages(const FString& ModuleName)
 {
     CheckReflectionRegistryThread("UnregisterModulePackages");
+    for (const auto& Type : Storage().Types)
+    {
+        if (Type.second.OwningModule == ModuleName)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[ReflectionRegistry] Cannot remove package identity for module '{}' while type '{}' remains registered.",
+                ModuleName.CStr(), Type.first.CStr());
+            return false;
+        }
+    }
     Storage().ModulePackages.Remove(ModuleName);
     return true;
 }
@@ -1230,12 +1297,12 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         return ETypeRegistrationResult::Failed;
     }
 
-    if (Info.CanonicalModuleName.IsEmpty())
+    if (Info.PathModuleName.IsEmpty())
     {
         // The low-level descriptor API cannot infer the caller's build target.
         // Template registration helpers set this explicitly from that module's
         // compile definitions; hand-built descriptors default to their owner ID.
-        Info.CanonicalModuleName = Info.OwningModule;
+        Info.PathModuleName = Info.OwningModule;
     }
 
     if (Info.PackagePath.IsEmpty())
@@ -1243,7 +1310,7 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
         Info.PackagePath = GetModulePackagePath(Info.OwningModule);
     }
 
-    const FString ExpectedPath = MakeReflectedTypePath(Info.PackagePath, Info.CanonicalModuleName, Info.Name);
+    const FString ExpectedPath = MakeReflectedTypePath(Info.PackagePath, Info.PathModuleName, Info.Name);
     if (!Info.Path.IsEmpty() && Info.Path != ExpectedPath)
     {
         TELOS_LOG(
@@ -1299,6 +1366,41 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                     "[ReflectionRegistry] Refusing enum '{}': enumerator at index {} has an empty name or incompatible signedness.",
                     Info.Name.CStr(), Index);
                 return ETypeRegistrationResult::Failed;
+            }
+            if (Value.bIsSigned)
+            {
+                const int32_t BitCount = static_cast<int32_t>(Info.EnumUnderlyingSize * 8);
+                const int64_t Minimum = BitCount == 64
+                    ? std::numeric_limits<int64_t>::min()
+                    : -(int64_t{1} << (BitCount - 1));
+                const int64_t Maximum = BitCount == 64
+                    ? std::numeric_limits<int64_t>::max()
+                    : (int64_t{1} << (BitCount - 1)) - 1;
+                const uint64_t Mask = BitCount == 64
+                    ? std::numeric_limits<uint64_t>::max()
+                    : (uint64_t{1} << BitCount) - 1;
+                if (Value.SignedValue < Minimum || Value.SignedValue > Maximum ||
+                    Value.ValueBits != (static_cast<uint64_t>(Value.SignedValue) & Mask))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[ReflectionRegistry] Refusing enum '{}': signed enumerator '{}' has inconsistent or out-of-range value bits.",
+                        Info.Name.CStr(), Value.Name.CStr());
+                    return ETypeRegistrationResult::Failed;
+                }
+            }
+            else
+            {
+                const int32_t BitCount = static_cast<int32_t>(Info.EnumUnderlyingSize * 8);
+                const uint64_t Mask = BitCount == 64
+                    ? std::numeric_limits<uint64_t>::max()
+                    : (uint64_t{1} << BitCount) - 1;
+                if (Value.SignedValue != 0 || (Value.ValueBits & ~Mask) != 0)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[ReflectionRegistry] Refusing enum '{}': unsigned enumerator '{}' has inconsistent or out-of-range value bits.",
+                        Info.Name.CStr(), Value.Name.CStr());
+                    return ETypeRegistrationResult::Failed;
+                }
             }
             for (int32_t Previous = 0; Previous < Index; ++Previous)
             {
@@ -1604,43 +1706,10 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
     return ETypeRegistrationResult::Registered;
 }
 
-const FTypeInfo* FReflectionRegistry::FindType(const FString& Name) const
-{
-    CheckReflectionRegistryThread("FindType");
-    return Storage().Types.Find(Name);
-}
-
-const FTypeInfo* FReflectionRegistry::FindType(const char* Name) const
-{
-    CheckReflectionRegistryThread("FindType");
-    if (!Name || !*Name)
-    {
-        return nullptr;
-    }
-    return FindType(FString(Name));
-}
-
-const FTypeInfo* FReflectionRegistry::FindTypeByPath(const FString& Path) const
-{
-    CheckReflectionRegistryThread("FindTypeByPath");
-    const FString* Name = Storage().TypesByPath.Find(Path);
-    return Name ? Storage().Types.Find(*Name) : nullptr;
-}
-
-const FTypeInfo* FReflectionRegistry::FindTypeByPath(const char* Path) const
-{
-    CheckReflectionRegistryThread("FindTypeByPath");
-    if (!Path || !*Path)
-    {
-        return nullptr;
-    }
-    return FindTypeByPath(FString(Path));
-}
-
 FTypeInfoHandle FReflectionRegistry::FindTypeHandle(const FString& Name) const
 {
     CheckReflectionRegistryThread("FindTypeHandle");
-    const FTypeInfo* Type = FindType(Name);
+    const FTypeInfo* Type = Storage().Types.Find(Name);
     if (!Type)
         return {};
 
@@ -1664,7 +1733,8 @@ FTypeInfoHandle FReflectionRegistry::FindTypeHandle(const char* Name) const
 FTypeInfoHandle FReflectionRegistry::FindTypeByPathHandle(const FString& Path) const
 {
     CheckReflectionRegistryThread("FindTypeByPathHandle");
-    const FTypeInfo* Type = FindTypeByPath(Path);
+    const FString* Name = Storage().TypesByPath.Find(Path);
+    const FTypeInfo* Type = Name ? Storage().Types.Find(*Name) : nullptr;
     if (!Type)
         return {};
 

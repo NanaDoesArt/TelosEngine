@@ -14,6 +14,8 @@
 #include "FramePacer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <exception>
 #include <format>
 #include <memory>
 #include <string>
@@ -37,11 +39,14 @@ int FEngineLoop::PreInit(int argc, char* argv[])
 
     bExitRequested.store(false, std::memory_order_relaxed);
     FrameNumber = 0;
+    ExitCode = 0;
     LastTickTimeSeconds = 0.0;
     ConfiguredEngineClass.clear();
     ArgumentCount = argc;
     Arguments = argv;
-    TargetFrameRate = 60.0;
+    // An absent config file must not silently impose a 60 FPS cap. VSync is a
+    // separate presentation setting and can be enabled by the game explicitly.
+    TargetFrameRate = 0.0;
     EngineExitHandle.Reset();
     Diagnostics.reset();
     FramePacer.reset();
@@ -116,7 +121,13 @@ int32 FEngineLoop::Init()
     }
 
     const FString ConfiguredClass = Config.GetString("Engine", "EngineClass");
-    TargetFrameRate = Config.GetValue<double>("Engine", "FrameRate", 60.0);
+    TargetFrameRate = Config.GetValue<double>("Engine", "FrameRate", 0.0);
+    if (!std::isfinite(TargetFrameRate) || TargetFrameRate < 0.0)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Launch] Invalid Engine.FrameRate {}; using uncapped frame pacing.", TargetFrameRate);
+        TargetFrameRate = 0.0;
+    }
     if (!ConfiguredClass.IsEmpty())
         ConfiguredEngineClass = ConfiguredClass.CStr();
 
@@ -186,11 +197,21 @@ int32 FEngineLoop::Init()
 
     // Subscribe before Init(): engine initialization itself is allowed to request shutdown.
     EngineExitHandle = GEngine->OnExitRequested.AddRaw(this, &FEngineLoop::RequestExit);
-    GEngine->Init();
-
-    if (!IsExitRequested())
+    try
     {
-        GEngine->Start();
+        GEngine->Init();
+        if (!IsExitRequested())
+            GEngine->Start();
+    }
+    catch (const std::exception& Exception)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Engine startup hook threw: {}", Exception.what());
+        return 8;
+    }
+    catch (...)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Engine startup hook threw an unknown exception.");
+        return 8;
     }
 
     LastTickTimeSeconds = FPlatformTime::Seconds();
@@ -238,7 +259,22 @@ void FEngineLoop::Tick()
     FrameTime.DeltaSeconds = std::min(FrameTime.RealDeltaSeconds, MaxSimulationDeltaSeconds);
     LastTickTimeSeconds = FrameStartSeconds;
 
-    GEngine->Tick(FrameTime);
+    try
+    {
+        GEngine->Tick(FrameTime);
+    }
+    catch (const std::exception& Exception)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Engine Tick() threw: {}", Exception.what());
+        ExitCode = 9;
+        RequestExit();
+    }
+    catch (...)
+    {
+        TELOS_LOG(LogCore, Error, "[Launch] Engine Tick() threw an unknown exception.");
+        ExitCode = 9;
+        RequestExit();
+    }
 
     if (Diagnostics)
     {
@@ -261,7 +297,20 @@ void FEngineLoop::Shutdown()
 
     if (GEngine)
     {
-        GEngine->Shutdown();
+        try
+        {
+            GEngine->Shutdown();
+        }
+        catch (const std::exception& Exception)
+        {
+            TELOS_LOG(LogCore, Error, "[Launch] Engine Shutdown() threw: {}", Exception.what());
+            ExitCode = ExitCode == 0 ? 10 : ExitCode;
+        }
+        catch (...)
+        {
+            TELOS_LOG(LogCore, Error, "[Launch] Engine Shutdown() threw an unknown exception.");
+            ExitCode = ExitCode == 0 ? 10 : ExitCode;
+        }
         if (EngineExitHandle.IsValid())
         {
             GEngine->OnExitRequested.Remove(EngineExitHandle);

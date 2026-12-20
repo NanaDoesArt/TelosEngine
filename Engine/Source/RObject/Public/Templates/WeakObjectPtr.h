@@ -11,6 +11,8 @@ class TWeakObjectPtr
     static_assert(std::is_base_of_v<RObject, T>, "TWeakObjectPtr<T> requires T to inherit from RObject!");
 
 public:
+    // Weak handles do not pin objects, but their registry resolution and assignment are
+    // still game-thread operations. Worker threads must not resolve or mutate them.
     TWeakObjectPtr() = default;
     TWeakObjectPtr(std::nullptr_t) : ObjectUniqueID(0) {}
     TWeakObjectPtr(const T* InObject)
@@ -20,7 +22,7 @@ public:
 
     TWeakObjectPtr& operator=(const T* InObject)
     {
-        ObjectUniqueID = InObject ? InObject->GetUniqueID() : 0;
+        ObjectUniqueID = FObjectRegistry::Get().FindUniqueID(InObject);
         return *this;
     }
 

@@ -43,30 +43,6 @@ namespace
         return !Ar.IsError();
     }
 
-    class FScopedObjectReferenceSerializer
-    {
-    public:
-        explicit FScopedObjectReferenceSerializer(FArchive& InArchive)
-            : Archive(InArchive),
-              PreviousSerializer(InArchive.GetReferenceSerializer()),
-              PreviousContext(InArchive.GetReferenceSerializerContext())
-        {
-            Archive.SetReferenceSerializer(&SerializePersistentObjectReference, nullptr);
-        }
-
-        ~FScopedObjectReferenceSerializer()
-        {
-            Archive.SetReferenceSerializer(PreviousSerializer, PreviousContext);
-        }
-
-        FScopedObjectReferenceSerializer(const FScopedObjectReferenceSerializer&) = delete;
-        FScopedObjectReferenceSerializer& operator=(const FScopedObjectReferenceSerializer&) = delete;
-
-    private:
-        FArchive& Archive;
-        FArchive::FReferenceSerializer PreviousSerializer;
-        void* PreviousContext;
-    };
 }
 
 bool SaveObject(FArchive& Ar, RObject* Object)
@@ -117,7 +93,7 @@ bool SaveObject(FArchive& Ar, RObject* Object)
         return false;
     }
 
-    FScopedObjectReferenceSerializer ReferenceSerializer(Ar);
+    FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializePersistentObjectReference);
     try
     {
         Object->Serialize(Ar);
@@ -219,7 +195,7 @@ bool LoadObject(
     }
 
     FObjectRegistry& Registry = FObjectRegistry::Get();
-    if (!Registry.IsRegisteredInstance(Outer) || Registry.IsPendingDestroy(Outer) ||
+    if (!Registry.IsRegisteredInstance(Outer) ||
         Outer->IsTemplateObject())
     {
         TELOS_LOG(LogCore, Error,
@@ -334,7 +310,7 @@ bool LoadObject(
         return false;
     }
 
-    FScopedObjectReferenceSerializer ReferenceSerializer(Ar);
+    FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializePersistentObjectReference);
     try
     {
         Object->Serialize(Ar);

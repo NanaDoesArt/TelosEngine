@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <functional>
 
+#include "RHI/Types.h"
+
 class FRHISubmissionThread;
 class IRHIDevice;
 
@@ -22,12 +24,19 @@ enum class ERenderGraphicsAPI : uint8_t
     OpenGLES
 };
 
+RENUM()
+enum class ERenderUpscalingFilter : uint8_t
+{
+    Nearest,
+    Bilinear
+};
+
 struct FRenderDeviceDesc
 {
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;
     uint32_t AdapterIndex = 0;
     bool bEnableDebug = false;
-    bool bVSync = true;
+    bool bVSync = false;
     bool bPreferHighPerformance = true;
 };
 
@@ -51,6 +60,7 @@ public:
 
     bool IsInitialized() const;
     ERenderGraphicsAPI GetGraphicsAPI() const;
+    FRHIDeviceCapabilities GetCapabilities() const;
 
 private:
     friend class FTexture;

@@ -3,8 +3,10 @@
 #include "Config/ConfigFile.h"
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <concepts>
+#include <limits>
 #include <system_error>
 #include <type_traits>
 
@@ -36,10 +38,25 @@ struct TConfigValueParser<T, std::enable_if_t<std::is_integral_v<T> && !std::is_
     {
         const char* Begin = Text.CStr();
         const char* End = Begin + Text.Len();
-        T Parsed{};
-        const auto Result = std::from_chars(Begin, End, Parsed);
-        if (Result.ec != std::errc{} || Result.ptr != End) return false;
-        Out = Parsed;
+        if constexpr (std::is_signed_v<T>)
+        {
+            int64_t Parsed = 0;
+            const auto Result = std::from_chars(Begin, End, Parsed);
+            if (Result.ec != std::errc{} || Result.ptr != End
+                || Parsed < static_cast<int64_t>(std::numeric_limits<T>::min())
+                || Parsed > static_cast<int64_t>(std::numeric_limits<T>::max()))
+                return false;
+            Out = static_cast<T>(Parsed);
+        }
+        else
+        {
+            uint64_t Parsed = 0;
+            const auto Result = std::from_chars(Begin, End, Parsed);
+            if (Result.ec != std::errc{} || Result.ptr != End
+                || Parsed > static_cast<uint64_t>(std::numeric_limits<T>::max()))
+                return false;
+            Out = static_cast<T>(Parsed);
+        }
         return true;
     }
 };

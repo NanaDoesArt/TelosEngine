@@ -101,6 +101,8 @@ template <typename T>
     }
 inline FArchive& operator<<(FArchive& Archive, T& Value)
 {
+    if (Archive.IsError())
+        return Archive;
     if (!Value.Serialize(Archive)) Archive.SetError();
     return Archive;
 }
@@ -116,9 +118,6 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
 // Handle overload pins the declaring module for the complete serialization operation.
 // Prefer this form whenever metadata comes from the live reflection registry.
 Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfoHandle& Type);
-
-// Raw descriptor overload is retained for locally owned, synchronous descriptors only.
-Serialization_API bool SerializeReflected(FArchive& Archive, void* Value, const FTypeInfo& Type);
 
 template <typename T>
 bool SerializeReflected(FArchive& Archive, T& Value)

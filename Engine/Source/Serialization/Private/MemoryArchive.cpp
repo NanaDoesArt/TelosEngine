@@ -1,4 +1,6 @@
 #include "MemoryArchive.h"
+#include <cstring>
+#include <cstdint>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -27,12 +29,34 @@ void FMemoryWriter::SerializeBytes(void* Data, uint64_t Size)
         return;
     }
 
-    const uint8_t* Source = static_cast<const uint8_t*>(Data);
-    uint64_t Appended = 0;
+    const uint64_t OriginalCount = static_cast<uint64_t>(Bytes.Num());
     try
     {
-        for (; Appended < Size; ++Appended)
-            Bytes.Add(Source[Appended]);
+        const uint8_t* Source = static_cast<const uint8_t*>(Data);
+        TArray<uint8_t> Snapshot;
+        const uint8_t* ExistingData = Bytes.GetData();
+        if (ExistingData)
+        {
+            const uintptr_t SourceAddress = reinterpret_cast<uintptr_t>(Source);
+            const uintptr_t ExistingAddress = reinterpret_cast<uintptr_t>(ExistingData);
+            const uintptr_t ExistingEnd = ExistingAddress + OriginalCount;
+            if (SourceAddress >= ExistingAddress && SourceAddress < ExistingEnd)
+            {
+                const uint64_t SourceOffset = static_cast<uint64_t>(SourceAddress - ExistingAddress);
+                if (Size > OriginalCount - SourceOffset)
+                {
+                    SetError();
+                    return;
+                }
+                Snapshot.SetNum(static_cast<int32_t>(Size));
+                std::memcpy(Snapshot.GetData(), Source, static_cast<std::size_t>(Size));
+                Source = Snapshot.GetData();
+            }
+        }
+
+        const uint64_t NewCount = OriginalCount + Size;
+        Bytes.SetNum(static_cast<int32_t>(NewCount));
+        std::memcpy(Bytes.GetData() + OriginalCount, Source, static_cast<std::size_t>(Size));
     }
     catch (const std::bad_alloc&)
     {
@@ -42,7 +66,8 @@ void FMemoryWriter::SerializeBytes(void* Data, uint64_t Size)
     {
         SetError();
     }
-    Position += Appended;
+    if (!IsError())
+        Position += Size;
 }
 
 FMemoryReader::FMemoryReader(const TArray<uint8_t>& InBytes)
@@ -65,10 +90,7 @@ void FMemoryReader::SerializeBytes(void* Data, uint64_t Size)
     }
 
     uint8_t* Destination = static_cast<uint8_t*>(Data);
-    for (uint64_t Index = 0; Index < Size; ++Index)
-    {
-        Destination[Index] = Bytes[static_cast<int32_t>(Position + Index)];
-    }
+    std::memmove(Destination, Bytes.GetData() + Position, static_cast<std::size_t>(Size));
     Position += Size;
 }
 

@@ -736,6 +736,59 @@ namespace
         }
         return true;
     }
+
+    bool ReadSlangDependencies(const FString& Path, TArray<FString>& OutDependencies)
+    {
+        TArray<uint8_t> Bytes;
+        if (Path.IsEmpty() || !FFileSystem::ReadFile(
+                Path, Bytes, static_cast<uint64_t>(TArray<uint8_t>::MaxSize)))
+            return false;
+        if (Bytes.IsEmpty())
+            return false;
+
+        const std::string Text(reinterpret_cast<const char*>(Bytes.GetData()),
+            static_cast<std::size_t>(Bytes.Num()));
+        bool bEscaped = false;
+        bool bAfterTarget = false;
+        std::string Token;
+        for (char Character : Text)
+        {
+            if (bEscaped)
+            {
+                if (Character != '\n')
+                    Token.push_back(Character);
+                bEscaped = false;
+                continue;
+            }
+            if (Character == '\\')
+            {
+                bEscaped = true;
+                continue;
+            }
+            if (!bAfterTarget && Character == ':')
+            {
+                bAfterTarget = true;
+                continue;
+            }
+            if (!bAfterTarget)
+                continue;
+            if (Character == ' ' || Character == '\t' || Character == '\r' || Character == '\n')
+            {
+                if (!Token.empty())
+                {
+                    OutDependencies.Add(FString(Token.c_str()));
+                    Token.clear();
+                }
+                continue;
+            }
+            Token.push_back(Character);
+        }
+        if (bEscaped)
+            Token.push_back('\\');
+        if (!Token.empty())
+            OutDependencies.Add(FString(Token.c_str()));
+        return bAfterTarget && !OutDependencies.IsEmpty();
+    }
 }
 
 bool FShaderCompileDesc::IsValid() const
@@ -785,9 +838,13 @@ bool FShaderCompiler::CompileToTarget(
         return false;
     }
 
-    FFileSystem::RemoveFile(OutputPath);
     const FString ReflectionFilePath = FString((std::string(OutputPath.CStr(), static_cast<std::size_t>(OutputPath.Len())) + ".reflection.json").c_str());
+    const FString DependencyFilePath = Desc.DependencyFilePath.IsEmpty()
+        ? FString((std::string(OutputPath.CStr(), static_cast<std::size_t>(OutputPath.Len())) + ".d").c_str())
+        : FPaths::GetAbsolutePath(Desc.DependencyFilePath);
+    FFileSystem::RemoveFile(OutputPath);
     FFileSystem::RemoveFile(ReflectionFilePath);
+    FFileSystem::RemoveFile(DependencyFilePath);
     const FString CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
     if (CompilerPath.IsEmpty())
     {
@@ -819,6 +876,8 @@ bool FShaderCompiler::CompileToTarget(
     Arguments.Add(GetStageName(Desc.Stage));
     Arguments.Add("-o");
     Arguments.Add(OutputPath);
+    Arguments.Add("-depfile");
+    Arguments.Add(DependencyFilePath);
     if (OutInterface || OutReflection)
     {
         Arguments.Add("-reflection-json");
@@ -843,6 +902,7 @@ bool FShaderCompiler::CompileToTarget(
             FFileSystem::RemoveFile(OutputPath);
         }
         FFileSystem::RemoveFile(ReflectionFilePath);
+        FFileSystem::RemoveFile(DependencyFilePath);
         return false;
     }
 
@@ -853,6 +913,16 @@ bool FShaderCompiler::CompileToTarget(
         TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no target output.");
         FFileSystem::RemoveFile(OutputPath);
         FFileSystem::RemoveFile(ReflectionFilePath);
+        FFileSystem::RemoveFile(DependencyFilePath);
+        return false;
+    }
+    TArray<FString> Dependencies;
+    if (!ReadSlangDependencies(DependencyFilePath, Dependencies))
+    {
+        FFileSystem::RemoveFile(OutputPath);
+        FFileSystem::RemoveFile(ReflectionFilePath);
+        FFileSystem::RemoveFile(DependencyFilePath);
+        TELOS_LOG(LogCore, Error, "[Shaders] Slang did not produce a valid dependency file.");
         return false;
     }
     if (OutInterface || OutReflection)
@@ -862,15 +932,20 @@ bool FShaderCompiler::CompileToTarget(
         {
             FFileSystem::RemoveFile(OutputPath);
             FFileSystem::RemoveFile(ReflectionFilePath);
+            FFileSystem::RemoveFile(DependencyFilePath);
             TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang shader reflection.");
             return false;
         }
         if (OutInterface)
             *OutInterface = Reflection.Interface;
         if (OutReflection)
+        {
+            Reflection.Dependencies = eastl::move(Dependencies);
             *OutReflection = Reflection;
+        }
         FFileSystem::RemoveFile(ReflectionFilePath);
     }
+    FFileSystem::RemoveFile(DependencyFilePath);
     return true;
 }
 

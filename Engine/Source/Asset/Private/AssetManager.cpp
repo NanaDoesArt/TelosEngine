@@ -16,6 +16,13 @@
 
 namespace
 {
+    FTypeInfoHandle GetObjectTypeHandle(const FClassInfo* Class)
+    {
+        if (!Class || !Class->GetTypeInfo())
+            return {};
+        return FReflectionRegistry::Get().FindTypeHandle(Class->GetTypeInfo()->Name);
+    }
+
     bool SetError(FString* OutError, const char* Message)
     {
         if (OutError)
@@ -304,14 +311,10 @@ bool FAssetManager::UnmountPackage(
     if (HasExternalReferencesToPackage(Package))
         return SetError(OutError, "A live object has a hard object reference into this package.");
 
-    std::vector<RObject*> PackageObjects;
-    CollectOwnedObjectTree(Package, PackageObjects);
-    for (RObject* Object : PackageObjects)
-    {
-        if (Registry.GetSharedReferenceCount(Object) > 0)
-            return SetError(OutError,
-                "The package contains an object pinned by TSharedObjectPtr. Release those handles before unmounting.");
-    }
+    int32_t PinnedObjects = 0;
+    if (!Registry.CanDestroyObjectTree(Package, &PinnedObjects))
+        return SetError(OutError,
+            "The package contains pinned objects. Release all TSharedObjectPtr handles before unmounting.");
 
     if (HasAssetsInPackage(Package) && !bUnloadAssets)
         return SetError(OutError, "The package still contains assets. Unload them before unmounting.");
@@ -465,9 +468,13 @@ RAsset* FAssetManager::CreateAsset(
 bool FAssetManager::SaveAsset(RAsset* Asset, FString* OutError)
 {
     ClearError(OutError);
-    FObjectRegistry::Get().CheckGameThread("FAssetManager::SaveAsset");
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::SaveAsset");
 
-    if (!Asset || !Asset->HasAssetPath())
+    if (!Asset || !Registry.IsRegisteredInstance(Asset))
+        return SetError(OutError, "Cannot save a null or unregistered asset.");
+
+    if (!Asset->HasAssetPath())
         return SetError(OutError, "The asset has no assigned asset path.");
 
     return SaveAsset(Asset, Asset->GetAssetPath(), OutError);
@@ -482,8 +489,8 @@ bool FAssetManager::SaveAsset(
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::SaveAsset");
 
-    if (!Asset || !Registry.IsRegisteredInstance(Asset) || Registry.IsPendingDestroy(Asset))
-        return SetError(OutError, "Cannot save a null, unregistered or pending-destroy asset.");
+    if (!Asset || !Registry.IsRegisteredInstance(Asset))
+        return SetError(OutError, "Cannot save a null or unregistered asset.");
 
     if (!IsValidVirtualPath(AssetPath))
         return SetError(OutError, "The asset path is invalid.");
@@ -748,11 +755,12 @@ bool FAssetManager::HasExternalObjectReferences(const RAsset* Asset) const
     for (RObject* Object : AssetObjects)
     {
         const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
-        if (!Class || !Class->GetTypeInfo())
+        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Class);
+        if (!OwnerType)
             return true;
 
         ObjectVisitation::VisitEngineReferencesWithContext(
-            *Class->GetTypeInfo(),
+            OwnerType,
             Object->GetReflectionAddress(),
             VisitReference,
             &Check);
@@ -806,11 +814,11 @@ bool FAssetManager::HasExternalReferencesToPackage(
         if (!Owner || PackageObjects.contains(Owner) || Check.bReferenced)
             return;
 
-        const FClassInfo* Class = Owner->GetClass();
-        if (Class && Class->GetTypeInfo())
+        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Owner->GetClass());
+        if (OwnerType)
         {
             ObjectVisitation::VisitEngineReferencesWithContext(
-                *Class->GetTypeInfo(),
+                OwnerType,
                 Owner->GetReflectionAddress(),
                 VisitReference,
                 &Check);
@@ -880,22 +888,17 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
     std::unordered_set<const RObject*> AssetObjects(
         AssetTree.begin(), AssetTree.end());
 
-    // Do not begin deferred destruction while any object in the asset's owned
-    // tree is pinned. Otherwise the path would disappear while a pending object
-    // still occupies its PersistentID.
-    for (RObject* Object : AssetTree)
+    int32_t PinnedObjects = 0;
+    if (!Registry.CanDestroyObjectTree(Asset, &PinnedObjects))
     {
-        if (Registry.GetSharedReferenceCount(Object) > 0)
-        {
-            TELOS_LOG(LogCore, Warning,
-                "[Asset] Refusing to unload '{}': object '{}' in its owned tree is pinned by TSharedObjectPtr.",
-                AssetPath.CStr(), Object->GetClassName());
-            return false;
-        }
+        TELOS_LOG(LogCore, Warning,
+            "[Asset] Refusing to unload '{}': {} object(s) in its owned tree are pinned by TSharedObjectPtr.",
+            AssetPath.CStr(), PinnedObjects);
+        return false;
     }
 
     // Every registered runtime object is a potential hard-reference owner:
-    // worlds, components, editor state, CDOs and pending-destroy objects all count.
+    // worlds, components, editor state and CDOs all count.
     // Only objects in the target asset's own Outer tree are excluded.
     struct FReferenceCheck
     {
@@ -916,11 +919,11 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         if (!Owner || AssetObjects.contains(Owner) || Check.bReferenced)
             return;
 
-        const FClassInfo* Class = Owner->GetClass();
-        if (Class && Class->GetTypeInfo())
+        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Owner->GetClass());
+        if (OwnerType)
         {
             ObjectVisitation::VisitEngineReferencesWithContext(
-                *Class->GetTypeInfo(),
+                OwnerType,
                 Owner->GetReflectionAddress(),
                 VisitReference,
                 &Check);
@@ -939,8 +942,7 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
     }
 
     LoadedAssets.Remove(AssetPath);
-    Destroy(Asset);
-    return true;
+    return Destroy(Asset);
 }
 
 void FAssetManager::UnloadAll()

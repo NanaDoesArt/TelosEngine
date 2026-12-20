@@ -84,7 +84,7 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     BackgroundPass->Clear();
     BackgroundPass->End();
 
-    FSurfaceRenderContext Context{ Resource, DeltaSeconds };
+    FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window.GetGameResolution() };
     Compositor->Render(Context);
     if (!Resource.EndFrame())
     {

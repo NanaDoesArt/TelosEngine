@@ -60,7 +60,8 @@ bool FSurfaceTextureViewport::Create(
     FTexture& InTexture,
     FRenderDevice& Device,
     IShaderProgramFactory& ShaderPrograms,
-    const FSurfaceViewportDefinition& InDefinition)
+    const FSurfaceViewportDefinition& InDefinition,
+    ERenderUpscalingFilter UpscalingFilter)
 {
     Destroy();
 
@@ -76,6 +77,23 @@ bool FSurfaceTextureViewport::Create(
     Texture = &InTexture;
     this->Device = &Device;
     Definition = InDefinition;
+
+    // Clamp prevents linear filtering at v=0 from wrapping to the final row.
+    FRHISamplerDesc SamplerDesc;
+    const ERHIFilter Filter = UpscalingFilter == ERenderUpscalingFilter::Nearest
+        ? ERHIFilter::Nearest : ERHIFilter::Linear;
+    SamplerDesc.MinFilter = Filter;
+    SamplerDesc.MagFilter = Filter;
+    SamplerDesc.MipFilter = ERHIFilter::Nearest;
+    SamplerDesc.AddressU = ERHIAddressMode::ClampToEdge;
+    SamplerDesc.AddressV = ERHIAddressMode::ClampToEdge;
+    SamplerDesc.AddressW = ERHIAddressMode::ClampToEdge;
+    if (!InTexture.SetSampler(Device, SamplerDesc))
+    {
+        TELOS_LOG(LogCore, Error, "[Surface] Failed to configure the scene-texture sampler.");
+        Destroy();
+        return false;
+    }
 
     if (Definition.Rect.IsEmpty())
         Definition.Rect = Target->GetRect();
@@ -151,7 +169,7 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     if (!IsViewportValid() || &Context.Target != Target)
         return;
 
-    Pass->Begin(*Target, Definition.Rect, false);
+    Pass->Begin(*Target, GetPresentationRect(), false);
 
     FRenderPipelineState PipelineState;
     PipelineState.CullMode = ERenderCullMode::None;
@@ -183,8 +201,10 @@ void FSurfaceTextureViewport::OnSurfaceResized(const FIntPoint& NewSurfaceSize)
         return;
     }
 
-    if (Definition.bFillSurface)
-        Definition.Rect = FIntRect(0, 0, NewSurfaceSize.X, NewSurfaceSize.Y);
+    if (Definition.bFillSurface && Texture)
+        Definition.Rect = FIntRect(0, 0,
+            static_cast<int32_t>(Texture->GetDesc().Width),
+            static_cast<int32_t>(Texture->GetDesc().Height));
     else
         ClampRectToTarget();
 
@@ -196,6 +216,22 @@ void FSurfaceTextureViewport::OnSurfaceResized(const FIntPoint& NewSurfaceSize)
     }
 }
 
+FIntRect FSurfaceTextureViewport::GetPresentationRect() const
+{
+    if (!Target || !Texture || !Texture->GetDesc().Width || !Texture->GetDesc().Height)
+        return FIntRect();
+
+    const float ScaleX = static_cast<float>(Target->GetWidth())
+        / static_cast<float>(Texture->GetDesc().Width);
+    const float ScaleY = static_cast<float>(Target->GetHeight())
+        / static_cast<float>(Texture->GetDesc().Height);
+    return FIntRect(
+        static_cast<int32_t>(Definition.Rect.Min.X * ScaleX),
+        static_cast<int32_t>(Definition.Rect.Min.Y * ScaleY),
+        static_cast<int32_t>(Definition.Rect.Max.X * ScaleX),
+        static_cast<int32_t>(Definition.Rect.Max.Y * ScaleY));
+}
+
 bool FSurfaceTextureViewport::CreateQuad(uint32_t TextureWidth, uint32_t TextureHeight)
 {
     if (!Device || !Device->IsInitialized() || !Texture || !TextureWidth || !TextureHeight
@@ -204,10 +240,15 @@ bool FSurfaceTextureViewport::CreateQuad(uint32_t TextureWidth, uint32_t Texture
         return false;
     }
 
-    const float U0 = static_cast<float>(Definition.Rect.Min.X) / static_cast<float>(TextureWidth);
-    const float V0 = static_cast<float>(Definition.Rect.Min.Y) / static_cast<float>(TextureHeight);
-    const float U1 = static_cast<float>(Definition.Rect.Max.X) / static_cast<float>(TextureWidth);
-    const float V1 = static_cast<float>(Definition.Rect.Max.Y) / static_cast<float>(TextureHeight);
+    // The target rectangle controls where the quad is drawn. The scene texture
+    // itself always spans its complete UV range, even when its resolution differs
+    // from the window's framebuffer size.
+    (void)TextureWidth;
+    (void)TextureHeight;
+    constexpr float U0 = 0.0f;
+    constexpr float V0 = 0.0f;
+    constexpr float U1 = 1.0f;
+    constexpr float V1 = 1.0f;
 
     const FSurfaceTextureVertex Vertices[] =
     {
@@ -238,13 +279,15 @@ bool FSurfaceTextureViewport::CreateQuad(uint32_t TextureWidth, uint32_t Texture
 
 void FSurfaceTextureViewport::ClampRectToTarget()
 {
-    if (!Target)
+    if (!Texture)
     {
         Definition.Rect = FIntRect();
         return;
     }
 
-    const FIntRect TargetRect = Target->GetRect();
+    const FIntRect TargetRect(0, 0,
+        static_cast<int32_t>(Texture->GetDesc().Width),
+        static_cast<int32_t>(Texture->GetDesc().Height));
     if (Definition.Rect.Min.X >= TargetRect.Max.X
         || Definition.Rect.Min.Y >= TargetRect.Max.Y)
     {

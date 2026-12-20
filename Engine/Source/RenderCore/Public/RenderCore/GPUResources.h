@@ -43,6 +43,16 @@ struct FShaderProgramParameter
     bool bUsed = false;
 };
 
+// Desktop GLSL combines separately declared Slang texture and sampler
+// parameters into one sampler uniform. Keep the source-to-generated-name map
+// with the program so the backend can bind the logical pair correctly.
+struct FShaderCombinedSampler
+{
+    FString TextureName;
+    FString SamplerName;
+    FString CombinedName;
+};
+
 // Reflected vertex shader input location for one vertex layout element.
 // Slang assigns SPIR-V/GLSL locations independently of D3D register semantics.
 struct FShaderVertexInput
@@ -121,16 +131,21 @@ public:
     bool Create(FRenderDevice& Device, const FRHIShaderModuleDesc& VertexShader,
         const FRHIShaderModuleDesc& FragmentShader,
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>(),
-        const TArray<FShaderVertexInput>& VertexInputs = TArray<FShaderVertexInput>());
+        const TArray<FShaderVertexInput>& VertexInputs = TArray<FShaderVertexInput>(),
+        const TArray<FShaderCombinedSampler>& CombinedSamplers = TArray<FShaderCombinedSampler>());
     bool Create(FRenderDevice& Device, const FRHIShaderModuleDesc& ComputeShader,
         const uint32_t ThreadGroupSize[3],
-        const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>());
+        const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>(),
+        const TArray<FShaderCombinedSampler>& CombinedSamplers = TArray<FShaderCombinedSampler>());
     void Destroy();
     bool IsValid() const;
     bool IsCompute() const { return bCompute; }
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
     const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
+    const TArray<FString>& GetSourceDependencies() const { return SourceDependencies; }
+    void SetSourceDependencies(const TArray<FString>& InDependencies) { SourceDependencies = InDependencies; }
+    const TArray<FShaderCombinedSampler>& GetCombinedSamplers() const { return CombinedSamplers; }
     const FShaderVertexInput* FindVertexInput(ERenderVertexElement Element) const;
     const FShaderProgramParameter* FindParameter(const char* Name) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
@@ -181,6 +196,8 @@ private:
     TArray<FNamedUniform> NamedUniforms;
     TArray<FShaderProgramParameter> Parameters;
     TArray<FShaderVertexInput> VertexInputs;
+    TArray<FString> SourceDependencies;
+    TArray<FShaderCombinedSampler> CombinedSamplers;
     TUniquePtr<IRHIShaderModule> VertexShader;
     TUniquePtr<IRHIShaderModule> FragmentShader;
     TUniquePtr<IRHIShaderModule> ComputeShader;

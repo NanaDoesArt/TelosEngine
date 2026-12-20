@@ -30,7 +30,22 @@ class Core_API FThreadPool
     void Shutdown();
 
     // Returns false unless State == Running
-    bool Submit(FAsyncTaskDelegate Task);
+    template <typename TaskType>
+    bool Submit(TaskType&& Task)
+    {
+        const FString OwnerModule(TELOS_CURRENT_MODULE_NAME);
+        FModuleLease Lease;
+        const bool bHostOwned = OwnerModule == FString("UnknownModule");
+#if !defined(TELOS_MODULE_LIFETIME_POLICY_VALUE) || TELOS_MODULE_LIFETIME_POLICY_VALUE != 1
+        if (!bHostOwned)
+        {
+            Lease = FModuleLease(OwnerModule);
+            if (!Lease.IsValid())
+                return false;
+        }
+#endif
+        return SubmitLeased(FAsyncTaskDelegate(eastl::forward<TaskType>(Task)), eastl::move(Lease));
+    }
 
     template <typename Functor>
     bool SubmitLambda(Functor&& InFunctor)
@@ -49,6 +64,7 @@ class Core_API FThreadPool
     ~FThreadPool();
 
     struct FImpl;
+    bool SubmitLeased(FAsyncTaskDelegate Task, FModuleLease Lease);
     mutable FMutex PoolMutex;
     TSharedPtr<FImpl> Impl;
     EPoolState State = EPoolState::Stopped;

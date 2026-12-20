@@ -48,6 +48,11 @@ class Core_API FModuleManager
     bool IsModuleUnloading(const FString& ModuleName) const;
     bool IsModuleDetached(const FString& ModuleName) const;
 
+    // Registers an immortal, process-owned lease domain for metadata that has no
+    // loadable module image (for example, intrinsic bootstrap types). It cannot
+    // be unloaded; normal module names must use the records created by LoadModule.
+    bool RegisterPermanentModuleLeaseDomain(const FString& DomainName);
+
     // Shared/weak handles use module leases to keep the originating image mapped
     // until both the managed object and its control block have been destroyed.
     int32_t GetModuleLeaseCount(const FString& ModuleName) const;
@@ -181,6 +186,7 @@ class Core_API FModuleManager
     {
         int32_t Count = 0;
         bool bAccepting = true;
+        bool bPermanent = false;
     };
 
     mutable std::mutex ModuleLeaseMutex;
@@ -188,6 +194,7 @@ class Core_API FModuleManager
     TMap<FString, FModuleRecord> LoadedModules;
     TMap<FString, TArray<FString>> ModuleDependencies;
     TMap<FString, FGetModuleAPIFn> BuiltInModuleAPIs;
+    bool bBootGraphRegistered = false;
     TArray<FRuntimeRecord> Runtimes;
     TArray<FModularFeatureRecord> ModularFeatures;
     TArray<FString> LoadOrder;

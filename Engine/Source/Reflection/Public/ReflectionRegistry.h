@@ -2,6 +2,7 @@
 #include "ReflectionAPI.h"
 #include "Containers/String.h"
 #include "TypeInfo.h"
+#include "TypeInfoHandle.h"
 #include "Templates/TypeName.h"
 #include "Modules/ModuleInterface.h"
 #include <cstdint>
@@ -96,51 +97,9 @@ namespace ReflectionRegistryDetail
 // terminates on a violation; it does not pretend that a mutex makes returned raw metadata
 // pointers safe to use after a concurrent unregister.
 //
-// Lifetime: FindType() returns a pointer into registry-owned storage. The pointer is
-// valid until that type is unregistered. A type cannot be unregistered while another
-// registered type has a property that names it, so a property's Type pointer does not
-// dangle when its module unloads first. Consumers that cache a pointer across a module
-// unload must re-query it afterwards.
+// Lifetime: public lookup returns FTypeInfoHandle, which pins the declaring module.
+// Internal property links remain raw pointers, protected by dependency-aware unregister.
 // ==============================================================================
-
-// Scoped ownership of reflected metadata. The registry stores descriptors in its
-// own table, but their operations/accessors point into the declaring module. Holding
-// this handle pins that module, so every nested property/function pointer remains valid
-// until the handle is released. Do not cache raw FindType() results across a module boundary.
-class FTypeInfoHandle
-{
-public:
-    FTypeInfoHandle() = default;
-    FTypeInfoHandle(const FTypeInfoHandle&) = default;
-    FTypeInfoHandle& operator=(const FTypeInfoHandle&) = default;
-    FTypeInfoHandle(FTypeInfoHandle&&) noexcept = default;
-    FTypeInfoHandle& operator=(FTypeInfoHandle&&) noexcept = default;
-
-    const FTypeInfo* Get() const { return IsValid() ? Type : nullptr; }
-    const FTypeInfo* operator->() const
-    {
-        if (!IsValid())
-            std::abort();
-        return Type;
-    }
-    const FTypeInfo& operator*() const
-    {
-        if (!IsValid())
-            std::abort();
-        return *Type;
-    }
-    bool IsValid() const { return Type != nullptr && Lease.IsValid(); }
-    explicit operator bool() const { return IsValid(); }
-    void Reset() { Type = nullptr; Lease.Reset(); }
-
-private:
-    friend class FReflectionRegistry;
-    FTypeInfoHandle(const FTypeInfo* InType, FModuleLease&& InLease)
-        : Type(InType), Lease(std::move(InLease)) {}
-
-    const FTypeInfo* Type = nullptr;
-    FModuleLease Lease;
-};
 
 class Reflection_API FReflectionRegistry
 {
@@ -161,7 +120,7 @@ public:
     //
     // Taking FTypeInfo by value lets a builder hand over a finished descriptor without
     // a second copy; the registry moves it into its table. Hand-built descriptors may set
-    // CanonicalModuleName explicitly; when empty, OwningModule is used as the path segment.
+    // PathModuleName explicitly; when empty, OwningModule is used as the path segment.
     ETypeRegistrationResult RegisterType(FTypeInfo Info);
 
     // Describes T from its compiler facts and registers it with no properties. Suitable
@@ -179,7 +138,7 @@ public:
         FTypeInfo Info;
         Info.Name = QualifiedTypeName<T>();
         Info.OwningModule = ModuleName;
-        Info.CanonicalModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
+        Info.PathModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
         Info.Kind = Kind;
         ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);
         Info.Size = sizeof(T);
@@ -203,24 +162,6 @@ public:
     FTypeInfoHandle FindTypeHandle(const FString& Name) const;
     FTypeInfoHandle FindTypeByPathHandle(const char* Path) const;
     FTypeInfoHandle FindTypeByPathHandle(const FString& Path) const;
-
-    // Null when the name is not registered. Name is matched exactly; the registry keys
-    // types by the compiler-qualified name interned in Core.
-    const FTypeInfo* FindType(const char* Name) const;
-    const FTypeInfo* FindType(const FString& Name) const;
-
-    // Finds a registered type by its canonical package path, e.g. /Game/Game.Game.Characters.Player.
-    const FTypeInfo* FindTypeByPath(const char* Path) const;
-    const FTypeInfo* FindTypeByPath(const FString& Path) const;
-
-    // cv-qualifiers and references are stripped: 'const int' names the same reflected
-    // value type as 'int'.
-    template <typename T>
-    const FTypeInfo* FindType() const
-    {
-        return FindType(QualifiedTypeName<std::remove_cvref_t<T>>());
-    }
-
     // Removes a type only when ModuleName owns it. Another module's copy of the same
     // descriptor is a no-op and returns true.
     //

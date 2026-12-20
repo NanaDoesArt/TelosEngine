@@ -128,6 +128,9 @@ struct FShaderStageReflection
 {
     FShaderStageInterface Interface;
     TArray<FShaderStageParameter> Parameters;
+    // Source and imported module paths reported by Slang's depfile. Consumers
+    // use these to invalidate persistent stage artifacts when includes change.
+    TArray<FString> Dependencies;
     uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
 };
 
@@ -140,6 +143,7 @@ struct FShaderCompileDesc
     FString EntryPoint;
     EShaderStage Stage = EShaderStage::Vertex;
     FString OutputPath;
+    FString DependencyFilePath;
 
     // Optional override. When empty, the engine resolves its checked-in BuildTools
     // distribution for the current host platform.
