@@ -131,7 +131,7 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     FFrameResources& Frame = GetActiveFrameResources();
     if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
         return;
-    Frame.BindingSets.Empty();
+    Frame.ProgramBindingCaches.Empty();
     Frame.TransientFramebuffer.Reset();
     if (!Frame.Allocator->Reset())
         return;
@@ -202,7 +202,6 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     CurrentProgram = nullptr;
     CurrentVertexBuffer = nullptr;
     CurrentPipeline = nullptr;
-    GetActiveFrameResources().BindingSets.Empty();
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
@@ -384,15 +383,39 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
         return false;
-    GetActiveFrameResources().BindingSets = Program.CreateBindingSets(*Device);
-    if (GetActiveFrameResources().BindingSets.Num() != Program.ResourceLayouts.Num())
-        return false;
-
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(GetActiveFrameResources().BindingSets.Num()); ++SetIndex)
+    FFrameResources& Frame = GetActiveFrameResources();
+    const uint64_t ResourceGeneration = Program.GetResourceGeneration();
+    FFrameResources::FProgramBindingCache* Cache = nullptr;
+    for (FFrameResources::FProgramBindingCache& Candidate : Frame.ProgramBindingCaches)
     {
-        TUniquePtr<IRHIBindingSet>& BindingSet = GetActiveFrameResources().BindingSets[static_cast<int32_t>(SetIndex)];
+        if (Candidate.Program == &Program
+            && Candidate.ResourceGeneration == ResourceGeneration)
+        {
+            Cache = &Candidate;
+            break;
+        }
+    }
+
+    if (!Cache)
+    {
+        const int32_t CacheIndex = Frame.ProgramBindingCaches.Num();
+        FFrameResources::FProgramBindingCache& NewCache = Frame.ProgramBindingCaches.Emplace();
+        NewCache.Program = &Program;
+        NewCache.ResourceGeneration = ResourceGeneration;
+        NewCache.BindingSets = Program.CreateBindingSets(*Device);
+        if (NewCache.BindingSets.Num() != Program.ResourceLayouts.Num())
+        {
+            Frame.ProgramBindingCaches.RemoveAt(CacheIndex);
+            return false;
+        }
+        Cache = &NewCache;
+    }
+
+    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(Cache->BindingSets.Num()); ++SetIndex)
+    {
+        TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(SetIndex)];
         if (!BindingSet.IsValid()
-            || !GetActiveFrameResources().CommandList->SetBindingSet(SetIndex, *BindingSet))
+            || !Frame.CommandList->SetBindingSet(SetIndex, *BindingSet))
         {
             return false;
         }
