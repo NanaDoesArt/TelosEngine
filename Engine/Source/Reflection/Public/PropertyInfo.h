@@ -314,7 +314,11 @@ struct FPropertyInfo
 
     // Instance -> member address. Always present.
     const void* (*GetConst)(const void* Instance) = nullptr;
-    
+
+    // Copies this property from one complete owner instance to another. Null for
+    // read-only or non-copy-assignable members.
+    bool (*CopyValue)(void* DestinationInstance, const void* SourceInstance) = nullptr;
+
     // Present for TArray<T> members. TypeName still identifies the declared container;
     // ElementTypeName/ElementType identify the value stored in each slot.
     FArrayPropertyInfo Array;
@@ -437,7 +441,17 @@ struct TMemberProperty
         const TOwner* Owner = static_cast<const TOwner*>(Instance);
         return &(static_cast<const TDeclaringClass*>(Owner)->*MemberPointer);
     }
-    
+
+    static bool CopyValue(void* DestinationInstance, const void* SourceInstance)
+        requires (!std::is_const_v<TMemberType> && std::is_copy_assignable_v<TMemberType>)
+    {
+        TOwner* Destination = static_cast<TOwner*>(DestinationInstance);
+        const TOwner* Source = static_cast<const TOwner*>(SourceInstance);
+        (static_cast<TDeclaringClass*>(Destination)->*MemberPointer) =
+            (static_cast<const TDeclaringClass*>(Source)->*MemberPointer);
+        return true;
+    }
+
     // Instance -> the pointer held by the member, or null. Only instantiated for properties
     // marked EPropertyReference::EngineObject; reads the member through its real type, so
     // the pointer does not have to sit at any particular offset inside the member. The

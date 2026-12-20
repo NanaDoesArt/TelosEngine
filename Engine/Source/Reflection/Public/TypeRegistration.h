@@ -356,6 +356,8 @@ FPropertyInfo MakeProperty(const char* PropertyName)
     if constexpr (!TProperty::bIsReadOnly)
     {
         Property.GetMutable = &TProperty::GetMutable;
+        if constexpr (std::is_copy_assignable_v<typename TProperty::TMemberType>)
+            Property.CopyValue = &TProperty::CopyValue;
     }
 
     return Property;
@@ -401,6 +403,8 @@ FPropertyInfo MakeEngineReference(const char* PropertyName)
     if constexpr (!TProperty::bIsReadOnly)
     {
         Property.GetMutable = &TProperty::GetMutable;
+        if constexpr (std::is_copy_assignable_v<typename TProperty::TMemberType>)
+            Property.CopyValue = &TProperty::CopyValue;
         Property.AssignReference = [](void* Instance, void* Object) -> bool
         {
             if (!Instance) return false;

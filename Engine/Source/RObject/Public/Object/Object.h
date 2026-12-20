@@ -32,6 +32,15 @@ public:
     const TArray<RObject*>& GetChildren() const { return OwnedChildren; }
     uint64_t GetUniqueID() const { return UniqueID; }
 
+    // Default subobjects have a stable name within their immediate Outer. Ordinary objects
+    // have an empty name. TemplateObject is the matching CDO object used to initialize this
+    // allocation; it is non-owning and never substitutes for this object's runtime identity.
+    const FString& GetDefaultSubobjectName() const { return DefaultSubobjectName; }
+    bool IsDefaultSubobject() const { return !DefaultSubobjectName.IsEmpty(); }
+    bool IsTemplateObject() const { return bIsTemplateObject; }
+    const RObject* GetTemplateObject() const { return TemplateObject; }
+    RObject* FindDefaultSubobject(const FString& Name) const;
+
     // Stable identity persisted by save data. Unlike UniqueID, this survives process restarts.
     const FString& GetPersistentID() const { return PersistentID; }
 
@@ -138,6 +147,9 @@ private:
 
     uint64_t UniqueID = 0;
     FString PersistentID;
+    FString DefaultSubobjectName;
+    RObject* TemplateObject = nullptr; // non-owning CDO/default-subobject counterpart
+    bool bIsTemplateObject = false;
     FClassInfo* ClassInfo = nullptr;   // set by FObjectRegistry::RegisterInstance
 };
 
@@ -246,16 +258,17 @@ const To* Cast(const From* Src)
 }
 
 // ==============================================================================
-// Object creation. This is the only creation function game code needs.
+// Object creation.
 //
-//   NewObject<T>()        outer = whatever is being constructed right now; if nothing is,
-//                                 the calling module's declared package.
-//   NewObject<T>(Outer)   outer = Outer.
+// NewObject creates runtime objects and is rejected while a C++ constructor is executing.
+// Constructor-declared structure uses CreateDefaultSubobject<T>(Name), whose name is
+// stable within the owning object and whose instance is matched to the CDO template.
 //
-// Inside a constructor the object being built owns its default subobjects. Outside a
-// constructor, the module's declared package is the default outer. Package hierarchy
-// and module-code lifetime are tracked independently. NewObject never creates an
-// unowned object; package roots are created internally by the registry.
+//   NewObject<T>()                         module package or active PostConstruct owner
+//   NewObject<T>(Outer)                    explicit runtime owner
+//   CreateDefaultSubobject<T>("Component") constructor-only default subobject
+//
+// Package hierarchy and module-code lifetime are tracked independently.
 // ==============================================================================
 // ModuleId is part of the specialization identity. Different baked modules must not
 // COMDAT-merge NewObject<T>() and inherit another module's package identity.
@@ -287,6 +300,28 @@ T* NewObject(RObject* Outer)
     FObjectRegistry& Registry = FObjectRegistry::Get();
     const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
     return static_cast<T*>(Registry.ConstructObjectOfType(T::StaticClassName(), Outer, RequiredClass));
+}
+
+// Declares a constructor-owned default subobject. The runtime CDO supplies the matching
+// template when constructing ordinary instances; Name is unique among this owner's direct
+// default subobjects. It is intentionally unavailable outside a C++ constructor.
+template <typename T>
+T* CreateDefaultSubobject(const FString& Name)
+{
+    static_assert(std::is_base_of_v<RObject, T>,
+        "CreateDefaultSubobject<T>() requires T to derive from RObject.");
+
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    const FClassInfo* RequiredClass = Registry.FindClass(T::StaticClassName());
+    return static_cast<T*>(Registry.CreateDefaultSubobject(Name, RequiredClass));
+}
+
+template <typename T>
+T* CreateDefaultSubobject(const char* Name)
+{
+    if (!Name)
+        return nullptr;
+    return CreateDefaultSubobject<T>(FString(Name));
 }
 
 // Typed construction from a resolved class handle. The template argument supplies the
@@ -334,6 +369,10 @@ struct TObjectRegistrar
             [](const FString& OwningModule) -> bool
             {
                 return FObjectRegistry::Get().UnregisterClass<TClass>(OwningModule);
+            },
+            [](const FString&) -> bool
+            {
+                return FObjectRegistry::Get().CompleteClassRegistration(TClass::StaticClassName());
             }
         });
     }

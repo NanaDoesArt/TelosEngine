@@ -351,7 +351,15 @@ public:
     template <typename TClass>
     EClassRegistrationResult RegisterIntrinsicClass()
     {
-        return RegisterClass<TClass>(FString(BootstrapModuleName));
+        const EClassRegistrationResult Result =
+            RegisterClass<TClass>(FString(BootstrapModuleName));
+        if ((Result == EClassRegistrationResult::Registered ||
+             Result == EClassRegistrationResult::AlreadyRegistered) &&
+            !CompleteClassRegistration(TClass::StaticClassName()))
+        {
+            return EClassRegistrationResult::Failed;
+        }
+        return Result;
     }
 
     template <typename TClass>
@@ -461,6 +469,17 @@ public:
         return UnregisterClass(TClass::StaticClassName(), ModuleName);
     }
 
+    // Completes a reflected class registration by constructing its CDO. Module class metadata
+    // is registered in a first pass and completed in a second pass, so default-subobject
+    // declarations may refer to any class declared in the same module.
+    bool CompleteClassRegistration(const FString& Name);
+
+    // Declares a named default subobject during a C++ constructor. This is the only
+    // constructor-time object creation path.
+    RObject* CreateDefaultSubobject(const FString& Name, const FClassInfo* RequiredBaseClass);
+
+    bool IsExecutingConstructor() const;
+
     // Typed construction: rejects a null outer, nullptr RequiredBaseClass or incompatible classes
     // BEFORE constructing. Every object must be owned by something; NewObject<T>() supplies an
     // owner from context, and the registry refuses construction without one.
@@ -535,9 +554,9 @@ public:
     bool AddSharedReference(uint64_t UniqueID, bool bAllowPendingDestroy = false);
     void ReleaseSharedReference(uint64_t UniqueID);
 
-    // Non-null while an object's constructor is running: the object currently being built.
-    // NewObject<T>() uses it to decide ownership, which is what makes default subobjects work
-    // without a separate creation function. Engine internals; call sites use NewObject<T>(). 
+    // Non-null while a constructor or PostConstruct callback is running. It supplies the
+    // implicit Outer for NewObject() outside constructor execution; constructor-time creation
+    // itself must use CreateDefaultSubobject().
     RObject* GetConstructionSite() const;
 
     // Dashboard/diagnostic count of ordinary live objects. Class default objects and their
@@ -639,10 +658,17 @@ private:
 
     // Bookkeeping for one class default object construction (defined in Object.cpp)
     struct FCdoBuildContext;
+    struct FDefaultSubobjectInstancingContext;
 
     void ResolveSuperClasses();
     void RegisterFunctionInstanceAddresses(RObject* Instance);
-    RObject* ConstructInternal(FClassInfo* Info, RObject* InOuter);
+    RObject* ConstructInternal(
+        FClassInfo* Info,
+        RObject* InOuter,
+        const RObject* TemplateObject = nullptr,
+        const FString& DefaultSubobjectName = FString(),
+        FClassInfo* DefaultSubobjectOwnerClass = nullptr);
+    void DestroyTemplateSubobject(RObject* Object);
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
 
@@ -670,9 +696,16 @@ private:
     TMap<FString, RPackage*> PackagesByPath;
     FClassInfo* ActiveConstructingClass = nullptr;
     RObject* ActiveConstructionSite = nullptr;
+    const RObject* ActiveConstructionTemplate = nullptr;
+    FClassInfo* ActiveDefaultSubobjectOwnerClass = nullptr;
+    FString ActiveDefaultSubobjectName;
+    int32_t ActiveConstructorDepth = 0;
     FCdoBuildContext* ActiveCdoContext = nullptr;
+    FDefaultSubobjectInstancingContext* ActiveInstancingContext = nullptr;
     bool bBootstrapClassesRegistered = false;
     bool bShutdownExecuted = false;
     bool bForceDestroyingGraph = false;
     TArray<uint64_t>* ActiveGraphLoadInstances = nullptr;
+
+    friend class RObject;
 };
