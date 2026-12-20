@@ -70,6 +70,19 @@ namespace
                 ObjectVisitation::VisitEngineReferencesWithContext(
                     *Class->GetTypeInfo(), Object->GetReflectionAddress(),
                     &CollectGraphReference, &Discovery);
+
+                // Named default subobjects are part of the owner's declared structure, not
+                // arbitrary Outer-owned runtime children. Persist them even when no reflected
+                // pointer property happens to reference them. Ordinary dynamic children remain
+                // graph roots only when reached through reflected references.
+                for (RObject* Child : Object->GetChildren())
+                {
+                    if (Child && Child->IsDefaultSubobject() &&
+                        Discovery.Seen.insert(Child).second)
+                    {
+                        Discovery.Pending.push_back(Child);
+                    }
+                }
             }
         }
         catch (...)
@@ -222,6 +235,11 @@ namespace
         }
         Ar << Tag;
         Ar << Version;
+        if (bRoot && !DefaultSubobjectName.IsEmpty())
+        {
+            Ar.SetError();
+            return false;
+        }
         Ar << ClassPath;
         Ar << PersistentID;
         Ar << DefaultSubobjectName;
@@ -478,7 +496,11 @@ bool LoadObjectGraph(
         }
 
         const FClassInfo* Contract = Index == 0 ? RootContract : Record.Class;
-        if (!Record.DefaultSubobjectName.IsEmpty())
+        if (Index == 0 && !Record.DefaultSubobjectName.IsEmpty())
+        {
+            Ar.SetError();
+        }
+        else if (!Record.DefaultSubobjectName.IsEmpty())
         {
             Record.Object = RecordOuter
                 ? RecordOuter->FindDefaultSubobject(Record.DefaultSubobjectName)

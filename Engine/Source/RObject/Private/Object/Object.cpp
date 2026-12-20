@@ -25,7 +25,22 @@ namespace
     // every module draws from the same sequence. A header-level 'inline static' would give
     // each DLL its own counter and produce colliding ids.
     std::atomic<uint64_t> GNextObjectID{ 1 };
-    
+    std::vector<const FClassInfo*> GActiveConstructorClasses;
+
+    struct FScopedConstructorClass
+    {
+        explicit FScopedConstructorClass(const FClassInfo* Class)
+        {
+            GActiveConstructorClasses.push_back(Class);
+        }
+        ~FScopedConstructorClass()
+        {
+            GActiveConstructorClasses.pop_back();
+        }
+        FScopedConstructorClass(const FScopedConstructorClass&) = delete;
+        FScopedConstructorClass& operator=(const FScopedConstructorClass&) = delete;
+    };
+
     template <typename T>
 class TScopedValue
     {
@@ -630,6 +645,15 @@ bool FObjectRegistry::CompleteClassRegistration(const FString& Name)
     if (!ClassInfo->Factory)
         return false;
 
+    if (std::find(GActiveConstructorClasses.begin(), GActiveConstructorClasses.end(), ClassInfo) !=
+        GActiveConstructorClasses.end())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Recursive constructor cycle detected while building CDO '{}'.",
+            ClassInfo->GetPath().CStr());
+        return false;
+    }
+
     FCdoBuildContext Context;
     Context.OwnerClass = ClassInfo;
     try
@@ -641,6 +665,7 @@ bool FObjectRegistry::CompleteClassRegistration(const FString& Name)
         TScopedValue<FClassInfo*> OwnerScope(ActiveDefaultSubobjectOwnerClass, nullptr);
         TScopedValue<FString> NameScope(ActiveDefaultSubobjectName, FString());
         TScopedValue<int32_t> ConstructorScope(ActiveConstructorDepth, ActiveConstructorDepth + 1);
+        FScopedConstructorClass ConstructorClassScope(ClassInfo);
         ClassInfo->ClassDefaultObject = ClassInfo->Factory();
     }
     catch (...)
@@ -957,6 +982,11 @@ void FObjectRegistry::DestroyClassDefaultObject(FClassInfo& Info)
 
         Record.Kind = EInstanceKind::Ordinary;
         Record.OwnerClass = nullptr;
+        if (Record.Instance)
+        {
+            Record.Instance->DefaultSubobjectName = FString();
+            Record.Instance->TemplateObject = nullptr;
+        }
         --Record.ClassInfo->DefaultSubobjectCount;
         ++Record.ClassInfo->LiveInstanceCount;
     }
@@ -1011,12 +1041,16 @@ RObject* FObjectRegistry::ConstructInternal(
     if (!Info || !Info->Factory)
         return nullptr;
 
-    if (ActiveCdoContext && ActiveCdoContext->OwnerClass == Info)
+    if (std::find(GActiveConstructorClasses.begin(), GActiveConstructorClasses.end(), Info) !=
+        GActiveConstructorClasses.end())
     {
         TELOS_LOG(LogCore, Error,
-            "[ObjectRegistry] The default object constructor of '{}' tried to create another '{}'.",
-            Info->GetName().CStr(), Info->GetName().CStr());
-        ActiveCdoContext->bFailed = true;
+            "[ObjectRegistry] Recursive constructor cycle detected while constructing '{}'.",
+            Info->GetPath().CStr());
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
         return nullptr;
     }
 
@@ -1039,6 +1073,7 @@ RObject* FObjectRegistry::ConstructInternal(
         bOwnInstancingContext ? &LocalInstancingContext : ActiveInstancingContext;
 
     RObject* Instance = nullptr;
+    try
     {
         TScopedValue<FDefaultSubobjectInstancingContext*> ContextScope(ActiveInstancingContext, Context);
         TScopedValue<FClassInfo*> OwnerScope(
@@ -1055,8 +1090,23 @@ RObject* FObjectRegistry::ConstructInternal(
         TScopedValue<RObject*> SiteScope(ActiveConstructionSite, nullptr);
         TScopedValue<int32_t> ConstructorScope(
             ActiveConstructorDepth, ActiveConstructorDepth + 1);
+        FScopedConstructorClass ConstructorClassScope(Info);
         Instance = Info->Factory();
     }
+    catch (...)
+    {
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
+        throw;
+    }
+
+    // Keep the instancing context active while the new hierarchy is attached and initialized.
+    // SetOuter uses it to defer externally visible Outer-change callbacks until defaults and
+    // template-reference remapping are complete.
+    TScopedValue<FDefaultSubobjectInstancingContext*> CompletionContextScope(
+        ActiveInstancingContext, Context);
 
     if (Instance && InOuter)
     {
@@ -1080,9 +1130,15 @@ RObject* FObjectRegistry::ConstructInternal(
         return nullptr;
     }
 
-    RegisterFunctionInstanceAddresses(Instance);
     if (!bOwnInstancingContext)
+    {
+        // CDO-owned template children are registered individually while the CDO tree is
+        // built. Live default subobjects are registered together after the complete mapping
+        // has been built, avoiding duplicate function-address entries.
+        if (!ActiveInstancingContext)
+            RegisterFunctionInstanceAddresses(Instance);
         return Instance;
+    }
 
     if (LocalInstancingContext.bFailed ||
         !ValidateDefaultSubobjectTree(Info->ClassDefaultObject, Instance) ||
@@ -1098,18 +1154,24 @@ RObject* FObjectRegistry::ConstructInternal(
     TScopedValue<FDefaultSubobjectInstancingContext*> DisableContext(
         ActiveInstancingContext, nullptr);
     TScopedValue<FClassInfo*> DisableOwner(ActiveDefaultSubobjectOwnerClass, nullptr);
+    // Install every instance-specific function address before any callback can invoke a
+    // reflected function on a sibling/default subobject.
+    for (const auto& Pair : LocalInstancingContext.Pairs)
+        RegisterFunctionInstanceAddresses(Pair.Instance);
+
+    // The pair list is parent-first (the owner is registered before its constructor creates
+    // subobjects). Notify and initialize in that order after the complete hierarchy is ready.
     for (const auto& Pair : LocalInstancingContext.Pairs)
     {
-        RegisterFunctionInstanceAddresses(Pair.Instance);
-        TScopedValue<RObject*> PostConstructSite(ActiveConstructionSite, Pair.Instance);
+        // Both callbacks may create runtime children. Give them the object whose lifecycle is
+        // being completed as the implicit NewObject() Outer.
+        TScopedValue<RObject*> LifecycleSite(ActiveConstructionSite, Pair.Instance);
+        if (Pair.Instance->GetOuter())
+            Pair.Instance->OnOuterChanged(nullptr, Pair.Instance->GetOuter());
+
         Pair.Instance->PostConstruct();
     }
     return Instance;
-}
-
-bool FObjectRegistry::IsExecutingConstructor() const
-{
-    return ActiveConstructorDepth > 0;
 }
 
 RObject* FObjectRegistry::CreateDefaultSubobject(
@@ -1202,6 +1264,10 @@ RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObjec
         TELOS_LOG(LogCore, Error,
             "[ObjectRegistry] NewObject/registry construction is prohibited inside a C++ constructor. "
             "Use CreateDefaultSubobject() for constructor-declared objects.");
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
         return nullptr;
     }
 
@@ -2460,25 +2526,37 @@ void RObject::SetOuter(RObject* InOuter)
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("SetOuter");
 
-    // Template objects have a fixed ownership path. Moving one would invalidate its
-    // owner-local name and the matching CDO template relationship.
-    if (bIsTemplateObject &&
-        (Registry.IsClassDefaultObject(UniqueID) || (Outer && Outer != InOuter)))
+    // Validate this object by address before using registry metadata.
+    if (!Registry.IsRegisteredInstance(this))
     {
         TELOS_LOG(LogCore, Error,
-            "[RObject] Rejected SetOuter() on immutable CDO template object '{}'.",
+            "[RObject] Rejected SetOuter() for an unregistered object.");
+        return;
+    }
+    const bool bPendingDestroy = Registry.IsPendingDestroy(this);
+    if (bPendingDestroy && InOuter != nullptr)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Rejected reparenting a pending-destroy object.");
+        return;
+    }
+
+    // Template objects have a fixed ownership path. Moving one would invalidate its
+    // owner-local name and the matching CDO template relationship. The registry does not
+    // detach templates through DestroyObject; CDO teardown destroys them with their owner.
+    if ((bIsTemplateObject &&
+         (Registry.IsClassDefaultObject(UniqueID) || (Outer && Outer != InOuter))) ||
+        (!DefaultSubobjectName.IsEmpty() && Outer && Outer != InOuter && !bPendingDestroy))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Rejected SetOuter() on object with immutable default-subobject identity '{}'.",
             DefaultSubobjectName.IsEmpty() ? GetClassName() : DefaultSubobjectName.CStr());
         return;
     }
 
-    // Validate by address against the registry before dereferencing the proposed outer.
-    // A pending-destroy object is no longer eligible to participate in the ownership tree.
-    if (!Registry.IsRegisteredInstance(this) || Registry.IsPendingDestroy(this))
-    {
-        TELOS_LOG(LogCore, Error,
-            "[RObject] Rejected SetOuter() for an object that is unregistered or pending destruction.");
-        return;
-    }
+    // A named default subobject's identity includes its immediate Outer. It cannot be moved
+    // to another owner. The one exception is the registry detaching a pinned object after a
+    // destruction request; that object is already pending destruction.
     if (InOuter && (!Registry.IsRegisteredInstance(InOuter) || Registry.IsPendingDestroy(InOuter)))
     {
         TELOS_LOG(LogCore, Error,
@@ -2521,7 +2599,15 @@ void RObject::SetOuter(RObject* InOuter)
         Outer->AddChild(this);
     }
 
-    OnOuterChanged(PreviousOuter, InOuter);
+    // CDO templates and live default-subobject trees are assembled in several nested
+    // constructor calls. Do not expose intermediate ownership changes; the completed live
+    // hierarchy replays one notification per object after template defaults are applied.
+    const bool bDeferOuterChanged =
+        Registry.ActiveCdoContext != nullptr ||
+        Registry.ActiveInstancingContext != nullptr ||
+        Registry.ActiveConstructorDepth > 0;
+    if (!bDeferOuterChanged)
+        OnOuterChanged(PreviousOuter, InOuter);
 }
 
 RObject* RObject::FindDefaultSubobject(const FString& Name) const

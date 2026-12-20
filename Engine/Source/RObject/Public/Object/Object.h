@@ -319,9 +319,9 @@ T* CreateDefaultSubobject(const FString& Name)
 template <typename T>
 T* CreateDefaultSubobject(const char* Name)
 {
-    if (!Name)
-        return nullptr;
-    return CreateDefaultSubobject<T>(FString(Name));
+    // Route null names through the registry's normal validation path so a CDO/template
+    // construction is marked failed instead of silently omitting a declared subobject.
+    return CreateDefaultSubobject<T>(FString(Name ? Name : ""));
 }
 
 // Typed construction from a resolved class handle. The template argument supplies the

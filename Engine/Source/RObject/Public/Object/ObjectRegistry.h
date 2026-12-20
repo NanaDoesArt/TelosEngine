@@ -479,7 +479,6 @@ public:
     // constructor-time object creation path.
     RObject* CreateDefaultSubobject(const FString& Name, const FClassInfo* RequiredBaseClass);
 
-    bool IsExecutingConstructor() const;
 
     // Typed construction: rejects a null outer, nullptr RequiredBaseClass or incompatible classes
     // BEFORE constructing. Every object must be owned by something; NewObject<T>() supplies an
