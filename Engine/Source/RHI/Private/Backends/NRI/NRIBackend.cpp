@@ -755,6 +755,13 @@ private:
     TArray<TUniquePtr<FNRITextureView>> ImageViews;
     TArray<TUniquePtr<FNRIFence>> AcquireSemaphores;
     TArray<TUniquePtr<FNRIFence>> ReleaseSemaphores;
+    // Acquire semaphores are binary; each slot is reusable only after the
+    // graphics queue has consumed its previous wait. Track that completion
+    // with a timeline fence instead of stalling the entire queue.
+    TUniquePtr<IRHIFence> AcquireConsumptionFence;
+    TArray<uint64_t> AcquireSemaphoreRetirementValues;
+    uint64_t AcquireConsumptionFenceValue = 0;
+    uint32_t CurrentAcquireSemaphoreIndex = 0;
     uint32_t CurrentImageIndex = 0;
     uint64_t FrameIndex = 0;
     uint64_t PresentId = 0;
@@ -3116,6 +3123,18 @@ bool FNRISwapChain::CreateNative()
             *Device, Release, true, ERHIFenceType::Binary)));
     }
 
+    AcquireConsumptionFence = Device->CreateFence();
+    if (!AcquireConsumptionFence.IsValid() || !AcquireConsumptionFence->IsValid())
+    {
+        TELOS_LOG(LogCore, Error, "[RHI] Failed to create NRI acquire-semaphore retirement fence.");
+        DestroyNative();
+        return false;
+    }
+
+    AcquireSemaphoreRetirementValues.SetNum(static_cast<int32_t>(TextureCount));
+    AcquireConsumptionFenceValue = 0;
+    CurrentAcquireSemaphoreIndex = 0;
+
     Desc.BufferCount = TextureCount;
     return true;
 }
@@ -3132,6 +3151,12 @@ void FNRISwapChain::DestroyNative()
     Images.Empty();
     AcquireSemaphores.Empty();
     ReleaseSemaphores.Empty();
+    AcquireConsumptionFence.Reset();
+    AcquireSemaphoreRetirementValues.Empty();
+    AcquireConsumptionFenceValue = 0;
+    CurrentAcquireSemaphoreIndex = 0;
+    FrameIndex = 0;
+    PresentId = 0;
     if (Device && Native)
         Device->GetSwapChainInterface().DestroySwapChain(Native);
     Native = nullptr;
@@ -3149,23 +3174,26 @@ ERHIResult FNRISwapChain::Resize(uint32_t Width, uint32_t Height)
 }
 
 ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
-    IRHIFence*& OutAcquireFence, uint64_t)
+    IRHIFence*& OutAcquireFence, uint64_t TimeoutNanoseconds)
 {
     OutImage = nullptr;
     OutAcquireFence = nullptr;
-    if (!IsPresentable() || AcquireSemaphores.IsEmpty())
-        return ERHIResult::SurfaceLost;
-
-    // The NRI acquire semaphore is binary. Reusing one requires the preceding queue
-    // wait to have consumed it, so this small first implementation serializes only
-    // when the frame-latency ring wraps.
-    const uint32_t SemaphoreIndex = static_cast<uint32_t>(FrameIndex % AcquireSemaphores.Num());
-    if (FrameIndex >= static_cast<uint64_t>(AcquireSemaphores.Num()))
+    if (!IsPresentable() || AcquireSemaphores.IsEmpty()
+        || !AcquireConsumptionFence.IsValid())
     {
-        auto* Queue = static_cast<FNRIQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
-        const ERHIResult IdleResult = Queue ? Queue->WaitIdle() : ERHIResult::Failure;
-        if (!RHIIsSuccess(IdleResult))
-            return IdleResult;
+        return ERHIResult::SurfaceLost;
+    }
+
+    const uint32_t SemaphoreIndex = static_cast<uint32_t>(FrameIndex % AcquireSemaphores.Num());
+    const uint64_t RetirementValue =
+        AcquireSemaphoreRetirementValues[static_cast<int32_t>(SemaphoreIndex)];
+    if (RetirementValue > 0
+        && AcquireConsumptionFence->GetCompletedValue() < RetirementValue)
+    {
+        const ERHIResult WaitResult =
+            AcquireConsumptionFence->Wait(RetirementValue, TimeoutNanoseconds);
+        if (!RHIIsSuccess(WaitResult))
+            return WaitResult;
     }
 
     FNRIFence* AcquireFence = AcquireSemaphores[static_cast<int32_t>(SemaphoreIndex)].Get();
@@ -3177,6 +3205,7 @@ ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
     if (ImageIndex >= static_cast<uint32_t>(ImageViews.Num()))
         return ERHIResult::Failure;
 
+    CurrentAcquireSemaphoreIndex = SemaphoreIndex;
     CurrentImageIndex = ImageIndex;
     OutImage = ImageViews[static_cast<int32_t>(ImageIndex)].Get();
     OutAcquireFence = AcquireFence;
@@ -3203,13 +3232,19 @@ ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
     }
 
     FNRIFence* ReleaseFence = ReleaseSemaphores[static_cast<int32_t>(CurrentImageIndex)].Get();
+    const uint64_t RetirementValue = AcquireConsumptionFenceValue + 1;
     FRHIQueueSubmitDesc QueueSubmitDesc{};
     for (uint32_t Index = 0; Index < WaitCount; ++Index)
         QueueSubmitDesc.Waits.Add(Waits[Index]);
     QueueSubmitDesc.Signals.Add(FRHIQueueFencePoint{ ReleaseFence, 0 });
+    QueueSubmitDesc.Signals.Add(FRHIQueueFencePoint{ AcquireConsumptionFence.Get(), RetirementValue });
     const ERHIResult SubmitResult = Queue->Submit(QueueSubmitDesc);
     if (!RHIIsSuccess(SubmitResult))
         return SubmitResult;
+
+    AcquireConsumptionFenceValue = RetirementValue;
+    AcquireSemaphoreRetirementValues[static_cast<int32_t>(CurrentAcquireSemaphoreIndex)] =
+        RetirementValue;
 
     ++PresentId;
     return ToRHIResult(Device->GetSwapChainInterface().QueuePresent(*Native, *ReleaseFence->GetNative(), PresentId));
