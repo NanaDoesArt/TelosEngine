@@ -140,6 +140,7 @@ public:
     void Destroy();
     bool IsValid() const;
     bool IsCompute() const { return bCompute; }
+    uint64_t GetResourceGeneration() const { return ResourceGeneration; }
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
     const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
@@ -186,11 +187,13 @@ private:
     };
 
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
+    void AdvanceResourceGeneration();
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
     bool SetTextureResource(const char* Name, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
     TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(IRHIDevice& Device);
 
+    uint64_t ResourceGeneration = 1;
     TArray<FUniformBuffer> UniformBuffers;
     TArray<FResourceBinding> ResourceBindings;
     TArray<FNamedUniform> NamedUniforms;
@@ -236,7 +239,13 @@ private:
     TUniquePtr<IRHICommandList> CommandList;
     TUniquePtr<IRHIFence> Fence;
     TUniquePtr<IRHIComputePipeline> Pipeline;
-    TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+    struct FProgramBindingCache
+    {
+        const FShaderProgram* Program = nullptr;
+        uint64_t ResourceGeneration = 0;
+        TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+    };
+    TArray<FProgramBindingCache> ProgramBindingCaches;
     FShaderProgram* Program = nullptr;
     uint64_t FenceValue = 0;
 };
