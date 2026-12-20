@@ -37,6 +37,10 @@ public:
     // allocation; it is non-owning and never substitutes for this object's runtime identity.
     const FString& GetDefaultSubobjectName() const { return DefaultSubobjectName; }
     bool IsDefaultSubobject() const { return !DefaultSubobjectName.IsEmpty(); }
+    bool IsDefaultSubobjectSuppressed(const FString& Name) const
+    {
+        return !Name.IsEmpty() && SuppressedDefaultSubobjectNames.Contains(Name);
+    }
     bool IsTemplateObject() const { return bIsTemplateObject; }
     const RObject* GetTemplateObject() const { return TemplateObject; }
     RObject* FindDefaultSubobject(const FString& Name) const;
@@ -148,6 +152,7 @@ private:
     uint64_t UniqueID = 0;
     FString PersistentID;
     FString DefaultSubobjectName;
+    TArray<FString> SuppressedDefaultSubobjectNames; // CDO-only constructor declarations
     RObject* TemplateObject = nullptr; // non-owning CDO/default-subobject counterpart
     bool bIsTemplateObject = false;
     FClassInfo* ClassInfo = nullptr;   // set by FObjectRegistry::RegisterInstance
@@ -322,6 +327,18 @@ T* CreateDefaultSubobject(const char* Name)
     // Route null names through the registry's normal validation path so a CDO/template
     // construction is marked failed instead of silently omitting a declared subobject.
     return CreateDefaultSubobject<T>(FString(Name ? Name : ""));
+}
+
+// Suppresses a named subobject inherited from a base-class constructor. The decision is
+// recorded in the CDO and replayed when ordinary instances are constructed.
+inline bool DoNotCreateDefaultSubobject(const FString& Name)
+{
+    return FObjectRegistry::Get().DoNotCreateDefaultSubobject(Name);
+}
+
+inline bool DoNotCreateDefaultSubobject(const char* Name)
+{
+    return FObjectRegistry::Get().DoNotCreateDefaultSubobject(FString(Name ? Name : ""));
 }
 
 // Typed construction from a resolved class handle. The template argument supplies the

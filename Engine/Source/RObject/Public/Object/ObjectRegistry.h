@@ -478,6 +478,7 @@ public:
     // Declares a named default subobject during a C++ constructor. This is the only
     // constructor-time object creation path.
     RObject* CreateDefaultSubobject(const FString& Name, const FClassInfo* RequiredBaseClass);
+    bool DoNotCreateDefaultSubobject(const FString& Name);
 
 
     // Typed construction: rejects a null outer, nullptr RequiredBaseClass or incompatible classes

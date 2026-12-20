@@ -43,6 +43,37 @@ owner-local identity, not a globally unique identifier and not the component's
 class identity. The complete template identity is the owning CDO/class path
 plus the names along the Outer hierarchy.
 
+A derived constructor can redeclare an inherited name with a compatible subclass
+to replace the base subobject:
+
+```cpp
+RDerivedCharacter()
+{
+    Mesh = CreateDefaultSubobject<RAdvancedMeshComponent>("Mesh");
+}
+```
+
+The derived CDO contains only the replacement. During live construction, the
+base constructor's declaration resolves directly to that final concrete object,
+and the derived declaration resolves to the same object rather than creating a
+duplicate. Replacement requires the new component class to derive from the
+original component class.
+
+A derived constructor can instead suppress an inherited declaration:
+
+```cpp
+RDerivedCharacter()
+{
+    DoNotCreateDefaultSubobject("Mesh");
+}
+```
+
+Suppression removes the inherited template object and clears reflected references
+to it. During live construction, the base constructor's declaration returns
+null, and the suppression call confirms the final CDO decision. A still-more-
+derived class can reintroduce the name by declaring it again. The final CDO
+hierarchy is authoritative for every live instance.
+
 When an ordinary object is constructed, its constructor declares the same
 named structure. The object runtime matches each declaration against the
 corresponding CDO subobject, constructs an independent live object using the

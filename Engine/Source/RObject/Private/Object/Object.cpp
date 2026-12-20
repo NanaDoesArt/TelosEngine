@@ -432,6 +432,40 @@ namespace
         }
         return true;
     }
+
+    bool RemapDefaultSubobjectReferences(
+        RObject* Owner,
+        const std::unordered_map<const RObject*, RObject*>& Replacements)
+    {
+        if (!Owner)
+            return false;
+
+        std::vector<RObject*> Pending{ Owner };
+        while (!Pending.empty())
+        {
+            RObject* Object = Pending.back();
+            Pending.pop_back();
+            if (!Object || !Object->GetClass())
+                return false;
+
+            const FClassInfo* CurrentClass = Object->GetClass();
+            void* Address = Object->GetReflectionAddress();
+            while (CurrentClass && Address)
+            {
+                if (!RemapReflectedValue(*CurrentClass->GetTypeInfo(), Address, Replacements, true))
+                    return false;
+                if (!CurrentClass->SuperClass)
+                    break;
+                Address = CurrentClass->GetSuperAddress(Address);
+                CurrentClass = CurrentClass->SuperClass;
+            }
+
+            for (RObject* Child : Object->GetChildren())
+                if (Child)
+                    Pending.push_back(Child);
+        }
+        return true;
+    }
 }
 
 
@@ -1213,28 +1247,17 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
         return nullptr;
     }
 
-    if (Owner->FindDefaultSubobject(Name))
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ObjectRegistry] Object '{}' declares duplicate default subobject name '{}'.",
-            Owner->GetClassName(), Name.CStr());
-        if (ActiveCdoContext)
-            ActiveCdoContext->bFailed = true;
-        if (ActiveInstancingContext)
-            ActiveInstancingContext->bFailed = true;
-        return nullptr;
-    }
-
     FClassInfo* TargetClass = nullptr;
     const RObject* TemplateChild = nullptr;
     FClassInfo* OwnerClass = nullptr;
+    RObject* ExistingChild = Owner->FindDefaultSubobject(Name);
 
     if (ActiveInstancingContext)
     {
-        // This owner is itself being instantiated from its class CDO. Its template tells
-        // us the concrete class of this named subobject, including any future derived-class
-        // override, and gives us the exact template object to copy.
         const RObject* TemplateOwner = Owner->GetTemplateObject();
+        if (TemplateOwner && TemplateOwner->IsDefaultSubobjectSuppressed(Name))
+            return nullptr;
+
         TemplateChild = TemplateOwner ? TemplateOwner->FindDefaultSubobject(Name) : nullptr;
         if (!TemplateChild || !TemplateChild->GetClass() ||
             !TemplateChild->GetClass()->IsChildOf(RequiredBaseClass))
@@ -1245,13 +1268,29 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
             ActiveInstancingContext->bFailed = true;
             return nullptr;
         }
+
         TargetClass = Classes.Find(TemplateChild->GetClass()->GetName());
         OwnerClass = ActiveDefaultSubobjectOwnerClass;
+
+        // Base and derived constructors both declare the same inherited name. The base
+        // declaration creates the final template-selected concrete type; the derived
+        // declaration resolves to that same live object rather than allocating a duplicate.
+        if (ExistingChild)
+        {
+            if (ExistingChild->GetTemplateObject() == TemplateChild &&
+                ExistingChild->GetClass() == TemplateChild->GetClass() &&
+                ExistingChild->GetClass()->IsChildOf(RequiredBaseClass))
+                return ExistingChild;
+
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Conflicting live declarations for default subobject '{}'.",
+                Name.CStr());
+            ActiveInstancingContext->bFailed = true;
+            return nullptr;
+        }
     }
     else if (ActiveCdoContext)
     {
-        // A CDO's default subobject starts from that subobject class's own CDO. The owning
-        // class's constructor may then customize it; those changes become part of this CDO.
         TargetClass = Classes.Find(RequiredBaseClass->GetName());
         OwnerClass = ActiveCdoContext->OwnerClass;
         if (TargetClass && !TargetClass->ClassDefaultObject &&
@@ -1266,6 +1305,68 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
             ActiveCdoContext->bFailed = true;
             return nullptr;
         }
+
+        if (ExistingChild)
+        {
+            // A repeated declaration of the same type resolves to the existing template.
+            // A more-derived component type replaces it. This works across the C++ base
+            // constructor chain, whose individual constructor bodies are not separately
+            // observable by the runtime factory.
+            if (RequiredBaseClass == ExistingChild->GetClass())
+                return ExistingChild;
+
+            if (!RequiredBaseClass->IsChildOf(ExistingChild->GetClass()))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ObjectRegistry] Default subobject '{}' can only be replaced by a subclass of '{}'.",
+                    Name.CStr(), ExistingChild->GetClass()->GetPath().CStr());
+                ActiveCdoContext->bFailed = true;
+                return nullptr;
+            }
+
+            if (TargetClass->GetTypeInfo()->Metadata.Has("Abstract"))
+            {
+                ActiveCdoContext->bFailed = true;
+                TELOS_LOG(LogCore, Error,
+                    "[ObjectRegistry] Cannot replace default subobject '{}' with abstract class '{}'.",
+                    Name.CStr(), TargetClass->GetPath().CStr());
+                return nullptr;
+            }
+
+            const FString PreviousName = ExistingChild->DefaultSubobjectName;
+            ExistingChild->DefaultSubobjectName = FString();
+            Owner->SuppressedDefaultSubobjectNames.Remove(Name);
+
+            RObject* ReplacementObject =
+                ConstructInternal(TargetClass, Owner, TemplateChild, Name, OwnerClass);
+            if (!ReplacementObject)
+            {
+                ExistingChild->DefaultSubobjectName = PreviousName;
+                ActiveCdoContext->bFailed = true;
+                return nullptr;
+            }
+
+            std::unordered_map<const RObject*, RObject*> Replacements;
+            Replacements.emplace(ExistingChild, ReplacementObject);
+            if (!RemapDefaultSubobjectReferences(Owner, Replacements))
+            {
+                std::unordered_map<const RObject*, RObject*> Restore;
+                Restore.emplace(ReplacementObject, ExistingChild);
+                RemapDefaultSubobjectReferences(Owner, Restore);
+                DestroyTemplateSubobject(ReplacementObject);
+                ExistingChild->DefaultSubobjectName = PreviousName;
+                ActiveCdoContext->bFailed = true;
+                TELOS_LOG(LogCore, Error,
+                    "[ObjectRegistry] Could not remap reflected references while replacing default subobject '{}'.",
+                    Name.CStr());
+                return nullptr;
+            }
+
+            DestroyTemplateSubobject(ExistingChild);
+            return ReplacementObject;
+        }
+
+        Owner->SuppressedDefaultSubobjectNames.Remove(Name);
     }
     else
     {
@@ -1288,6 +1389,78 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
     }
 
     return ConstructInternal(TargetClass, Owner, TemplateChild, Name, OwnerClass);
+}
+
+bool FObjectRegistry::DoNotCreateDefaultSubobject(const FString& Name)
+{
+    CheckGameThread("DoNotCreateDefaultSubobject");
+    if (ActiveConstructorDepth <= 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] DoNotCreateDefaultSubobject('{}') is only valid inside a C++ constructor.",
+            Name.CStr());
+        return false;
+    }
+
+    RObject* Owner = ActiveConstructionSite;
+    if (Name.IsEmpty() || !Owner ||
+        !IsRegisteredInstance(Owner) || IsPendingDestroy(Owner))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Cannot suppress default subobject '{}': invalid name or owner.",
+            Name.CStr());
+        if (ActiveCdoContext)
+            ActiveCdoContext->bFailed = true;
+        if (ActiveInstancingContext)
+            ActiveInstancingContext->bFailed = true;
+        return false;
+    }
+
+    if (ActiveInstancingContext)
+    {
+        const RObject* TemplateOwner = Owner->GetTemplateObject();
+        // The final derived CDO is authoritative. A base suppression is ignored if a
+        // further-derived class reintroduced the name; otherwise the suppression is replayed.
+        if (TemplateOwner &&
+            (TemplateOwner->FindDefaultSubobject(Name) ||
+             TemplateOwner->IsDefaultSubobjectSuppressed(Name)))
+            return true;
+
+        ActiveInstancingContext->bFailed = true;
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] Suppression of '{}' is not present in the final CDO template of '{}'.",
+            Name.CStr(), Owner->GetClassName());
+        return false;
+    }
+
+    if (!ActiveCdoContext)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectRegistry] DoNotCreateDefaultSubobject('{}') has no CDO or template-instancing context.",
+            Name.CStr());
+        return false;
+    }
+
+    if (RObject* ExistingChild = Owner->FindDefaultSubobject(Name))
+    {
+        std::unordered_map<const RObject*, RObject*> Replacements;
+        Replacements.emplace(ExistingChild, nullptr);
+        if (!RemapDefaultSubobjectReferences(Owner, Replacements))
+        {
+            ActiveCdoContext->bFailed = true;
+            TELOS_LOG(LogCore, Error,
+                "[ObjectRegistry] Could not clear reflected references while suppressing default subobject '{}'.",
+                Name.CStr());
+            return false;
+        }
+
+        ExistingChild->DefaultSubobjectName = FString();
+        DestroyTemplateSubobject(ExistingChild);
+    }
+
+    if (!Owner->SuppressedDefaultSubobjectNames.Contains(Name))
+        Owner->SuppressedDefaultSubobjectNames.Add(Name);
+    return true;
 }
 
 RObject* FObjectRegistry::ConstructObjectOfClass(const FClassInfo* Class, RObject* InOuter, const FClassInfo* RequiredBaseClass)
