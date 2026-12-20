@@ -1342,7 +1342,10 @@ FNRICommandList::~FNRICommandList()
 {
     if (Device)
     {
-        Device->WaitIdle();
+        // The command-list owner must wait for its submission fence before
+        // releasing this object. Do not turn destruction into a device-wide stall:
+        // render and compute passes already own the fence that protects this list.
+        std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
         for (nri::Descriptor* Descriptor : OwnedBufferViews)
             if (Descriptor)
                 Device->GetCore().DestroyDescriptor(Descriptor);
