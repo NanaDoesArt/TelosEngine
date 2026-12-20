@@ -82,7 +82,13 @@ private:
         TUniquePtr<IRHICommandList> CommandList;
         TUniquePtr<IRHIFence> Fence;
         TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
-        TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+        struct FProgramBindingCache
+        {
+            const FShaderProgram* Program = nullptr;
+            uint64_t ResourceGeneration = 0;
+            TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
+        };
+        TArray<FProgramBindingCache> ProgramBindingCaches;
         uint64_t FenceValue = 0;
     };
 
