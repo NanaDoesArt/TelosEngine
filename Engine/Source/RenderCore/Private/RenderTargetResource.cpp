@@ -770,6 +770,21 @@ bool FRenderTargetResource::EndFrame()
 
     FRHIQueueSubmitDesc SubmitDesc;
     SubmitDesc.CommandLists.Add(Frame.CommandList.Get());
+
+    // A frame may end without a render pass (for example, when a viewport has
+    // no drawable content). Ensure the binary acquire semaphore is still waited
+    // exactly once so the swap chain can safely retire and reuse its ring slot.
+    const bool bNeedsAcquireWait = !bAcquireFenceConsumed;
+    if (bNeedsAcquireWait)
+    {
+        if (!AcquiredImageFence)
+            return false;
+        FRHIQueueFencePoint AcquireWait;
+        AcquireWait.Fence = AcquiredImageFence;
+        AcquireWait.Value = 0;
+        SubmitDesc.Waits.Add(AcquireWait);
+    }
+
     FRHIQueueFencePoint Signal;
     Signal.Fence = Frame.Fence.Get();
     Signal.Value = Frame.FenceValue + 1;
@@ -777,6 +792,8 @@ bool FRenderTargetResource::EndFrame()
     if (!RHIIsSuccess(GraphicsQueue->Submit(SubmitDesc)))
         return false;
 
+    if (bNeedsAcquireWait)
+        bAcquireFenceConsumed = true;
     Frame.FenceValue = Signal.Value;
     SwapChainImageStates[static_cast<int32_t>(AcquiredImageIndex)] = ERHIResourceState::Present;
     AcquiredColorState = ERHIResourceState::Present;
