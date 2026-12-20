@@ -1353,7 +1353,6 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
                 return nullptr;
             }
 
-            const FString PreviousName = ExistingChild->DefaultSubobjectName;
             ExistingChild->DefaultSubobjectName = FString();
             Owner->SuppressedDefaultSubobjectNames.Remove(Name);
 
@@ -1370,11 +1369,9 @@ RObject* FObjectRegistry::CreateDefaultSubobject(
             CollectDefaultSubobjectReplacements(ExistingChild, ReplacementObject, Replacements);
             if (!RemapDefaultSubobjectReferences(Owner, Replacements))
             {
-                std::unordered_map<const RObject*, RObject*> Restore;
-                Restore.emplace(ReplacementObject, ExistingChild);
-                RemapDefaultSubobjectReferences(Owner, Restore);
-                DestroyTemplateSubobject(ReplacementObject);
-                ExistingChild->DefaultSubobjectName = PreviousName;
+                // The CDO build is now invalid. Keep both allocations alive until the failed
+                // CDO tree is torn down: remapping may already have updated some reflected
+                // references, so destroying either side here could leave dangling pointers.
                 ActiveCdoContext->bFailed = true;
                 TELOS_LOG(LogCore, Error,
                     "[ObjectRegistry] Could not remap reflected references while replacing default subobject '{}'.",
