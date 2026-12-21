@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RendererAPI.h"
+#include "Math/Math.h"
 #include "Containers/Array.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
@@ -27,12 +28,7 @@ struct FScenePrimitive
     TSharedPtr<FTexture> BaseColorTexture;
 
     FRenderPipelineState PipelineState;
-    float WorldTransform[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f
-    };
+    FTransform3f WorldTransform;
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
     uint32_t FirstVertex = 0;
