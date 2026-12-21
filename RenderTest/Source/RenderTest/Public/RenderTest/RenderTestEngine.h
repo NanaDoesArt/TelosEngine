@@ -36,6 +36,7 @@ private:
     bool CreateTestProgram(FShaderProgram& OutProgram);
     bool CreateTestTexture(FTexture& OutTexture);
     bool RenderOffscreenTarget(FRenderTargetResource& Target, uint32_t DrawCount);
+    bool ValidateOffscreenReadback(FRenderTargetResource& Target);
 
     TSharedPtr<FVertexBuffer> TestVertexBuffer;
     TSharedPtr<FShaderProgram> TestProgram;
@@ -52,4 +53,5 @@ private:
 
     uint64_t TestFrameNumber = 0;
     bool bRenderTestsInitialized = false;
+    bool bOffscreenReadbackValidated = false;
 };
