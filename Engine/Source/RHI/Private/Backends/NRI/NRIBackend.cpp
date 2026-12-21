@@ -857,6 +857,27 @@ public:
 
 private:
     friend class FNRIQueue;
+    struct FQueueRetirementPoint
+    {
+        uint64_t Values[3] = {0, 0, 0};
+    };
+
+    template <typename T>
+    struct FDeferredNativeObject
+    {
+        T* Native = nullptr;
+        FQueueRetirementPoint RetirementPoint;
+    };
+
+    static uint32_t GetQueueIndex(ERHICommandQueueType Type);
+    FNRIFence* GetQueueRetirementFence(ERHICommandQueueType Type) const;
+    uint64_t GetNextQueueRetirementValue(ERHICommandQueueType Type) const;
+    void CommitQueueRetirementValue(ERHICommandQueueType Type, uint64_t Value);
+    FQueueRetirementPoint CaptureRetirementPointLocked() const;
+    bool IsRetirementPointCompleteLocked(const FQueueRetirementPoint& Point) const;
+    void CollectDeferredResourcesLocked();
+    void DestroyDeferredResourcesLocked();
+
     bool LoadInterfaces();
     bool SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API, nri::AdapterDesc& OutAdapter);
 
@@ -865,11 +886,17 @@ private:
     nri::SwapChainInterface SwapChainInterface{};
     nri::DeviceDesc NativeDesc{};
     nri::AdapterDesc SelectedAdapter{};
-    std::vector<nri::Descriptor*> DeferredDescriptors;
-    std::vector<nri::Buffer*> DeferredBuffers;
-    std::vector<nri::Texture*> DeferredTextures;
-    std::vector<nri::Pipeline*> DeferredPipelines;
-    std::vector<nri::PipelineLayout*> DeferredPipelineLayouts;
+    std::vector<FDeferredNativeObject<nri::Descriptor>> DeferredDescriptors;
+    std::vector<FDeferredNativeObject<nri::Buffer>> DeferredBuffers;
+    std::vector<FDeferredNativeObject<nri::Texture>> DeferredTextures;
+    std::vector<FDeferredNativeObject<nri::Pipeline>> DeferredPipelines;
+    std::vector<FDeferredNativeObject<nri::PipelineLayout>> DeferredPipelineLayouts;
+    TUniquePtr<IRHIFence> GraphicsRetirementFence;
+    TUniquePtr<IRHIFence> ComputeRetirementFence;
+    TUniquePtr<IRHIFence> CopyRetirementFence;
+    uint64_t LastGraphicsRetirementValue = 0;
+    uint64_t LastComputeRetirementValue = 0;
+    uint64_t LastCopyRetirementValue = 0;
     nri::Queue* GraphicsQueue = nullptr;
     nri::Queue* ComputeQueue = nullptr;
     nri::Queue* CopyQueue = nullptr;
