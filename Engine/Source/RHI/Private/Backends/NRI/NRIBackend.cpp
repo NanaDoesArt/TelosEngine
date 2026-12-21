@@ -1105,16 +1105,18 @@ bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint
     Upload.srcRowPitch = static_cast<uint32_t>(RowPitch);
     Upload.srcSlicePitch = static_cast<uint32_t>(SlicePitch);
 
-    nri::Result UploadResult = nri::Result::FAILURE;
+    nri::Result UploadResult;
     {
         std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
         UploadResult = Device->GetCore().UploadHostMemoryToTexture(*Queue->GetNative(), &Upload, 1);
     }
 
-    // If upload fails, restore the previous state where possible; otherwise a
-    // failed update would strand an already initialized texture in GENERAL.
+    // A newly populated shader-readable texture should be ready for sampling.
+    // Resources that were already in use return to their prior state.
     const ERHIResourceState FinalState = PreviousState == ERHIResourceState::Undefined
-        ? ERHIResourceState::ShaderResource : PreviousState;
+        ? (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource)
+            ? ERHIResourceState::ShaderResource : ERHIResourceState::Common)
+        : PreviousState;
     if (UploadResult != nri::Result::SUCCESS)
     {
         ExecuteTextureTransitionAndWait(
