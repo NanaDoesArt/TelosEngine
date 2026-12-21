@@ -999,15 +999,17 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
 
     const FGetModuleAPIFn* BuiltInAPI = BuiltInModuleAPIs.Find(ModuleName);
     const bool bBuiltIn = BuiltInAPI != nullptr;
-    void* Handle = bBuiltIn ? nullptr : FPlatformProcess::GetDllHandle(ModuleName);
+    FString DllLoadError;
+    void* Handle = bBuiltIn ? nullptr : FPlatformProcess::GetDllHandle(ModuleName, &DllLoadError);
 
     if (!bBuiltIn && !Handle)
     {
         TELOS_LOG(
             LogCore,
             Error,
-            "[ModuleManager] Failed to load shared library '{}'.",
-            ModuleName.CStr()
+            "[ModuleManager] Failed to load shared library '{}': {}.",
+            ModuleName.CStr(),
+            DllLoadError.IsEmpty() ? "no platform loader diagnostic was available" : DllLoadError.CStr()
         );
         return nullptr;
     }
