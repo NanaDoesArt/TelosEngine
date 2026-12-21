@@ -378,8 +378,8 @@ int32_t CompareDrawPacketState(const FDrawPacketStateView& A, const FDrawPacketS
 
     static const TArray<FDrawTextureBinding> EmptyBindings;
     return CompareTextureBindings(
-        A.GetTextureBindings() ? *A.GetTextureBindings() : EmptyBindings,
-        B.GetTextureBindings() ? *B.GetTextureBindings() : EmptyBindings);
+        A.TextureBindings ? *A.TextureBindings : EmptyBindings,
+        B.TextureBindings ? *B.TextureBindings : EmptyBindings);
 }
 
 void FDrawEmitState::Reset()
