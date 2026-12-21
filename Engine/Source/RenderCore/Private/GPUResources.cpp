@@ -207,6 +207,9 @@ bool FShaderProgram::Create(
     FragmentShader = NativeDevice->CreateShaderModule(FragmentDesc);
     if (!VertexShader.IsValid() || !FragmentShader.IsValid())
     {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Failed to create graphics shader modules (vertex valid={}, fragment valid={}).",
+            VertexShader.IsValid(), FragmentShader.IsValid());
         Destroy();
         return false;
     }
@@ -214,6 +217,8 @@ bool FShaderProgram::Create(
     CombinedSamplers = InCombinedSamplers;
     if (!CreateBindings(*NativeDevice, InParameters))
     {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Failed to create graphics shader resource bindings or constant buffers.");
         Destroy();
         return false;
     }
@@ -249,6 +254,7 @@ bool FShaderProgram::Create(
     ComputeShader = NativeDevice->CreateShaderModule(ComputeDesc);
     if (!ComputeShader.IsValid())
     {
+        TELOS_LOG(LogCore, Error, "[RenderCore] Failed to create compute shader module.");
         Destroy();
         return false;
     }
@@ -260,6 +266,8 @@ bool FShaderProgram::Create(
 
     if (!CreateBindings(*NativeDevice, InParameters))
     {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Failed to create compute shader resource bindings or constant buffers.");
         Destroy();
         return false;
     }
@@ -487,7 +495,14 @@ bool FShaderProgram::CreateBindings(
     {
         TUniquePtr<IRHIResourceLayout> Layout = Device.CreateResourceLayout(LayoutDesc);
         if (!Layout.IsValid() || !Layout->IsValid())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore] RHI rejected shader resource layout '{}' ({} descriptor bindings, {} named uniforms).",
+                LayoutDesc.DebugName.CStr(),
+                LayoutDesc.Bindings.Num(),
+                LayoutDesc.Uniforms.Num());
             return false;
+        }
         ResourceLayouts.Add(TUniquePtr<IRHIResourceLayout>(Layout.Release()));
     }
 
