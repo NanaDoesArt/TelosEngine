@@ -31,17 +31,24 @@ void FRendererSceneManager::RetirePrimitive(const FScenePrimitive& Primitive)
     if (!Device || !Device->IsInitialized())
         return;
 
-    const uint64_t FenceValue = Device->GetLastGraphicsRetirementValue();
-    if (FenceValue == 0)
-        return;
-
     IRHIFence* Fence = Device->GetGraphicsRetirementFence();
-    if (Fence && Fence->GetCompletedValue() >= FenceValue)
+    if (!Fence)
+    {
+        // With no timeline fence, CollectRetiredResources performs the rare
+        // device-idle fallback before releasing these shared resource handles.
+        FRetiredPrimitive& Retired = RetiredPrimitives.Emplace();
+        Retired.Primitive = Primitive;
+        Retired.GraphicsFenceValue = std::numeric_limits<uint64_t>::max();
+        return;
+    }
+
+    const uint64_t FenceValue = Device->GetLastGraphicsRetirementValue();
+    if (FenceValue == 0 || Fence->GetCompletedValue() >= FenceValue)
         return;
 
     FRetiredPrimitive& Retired = RetiredPrimitives.Emplace();
     Retired.Primitive = Primitive;
-    Retired.GraphicsFenceValue = Fence ? FenceValue : std::numeric_limits<uint64_t>::max();
+    Retired.GraphicsFenceValue = FenceValue;
 }
 
 void FRendererSceneManager::CollectRetiredResources()
