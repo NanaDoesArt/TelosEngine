@@ -104,8 +104,8 @@ namespace
 
         const uint32_t Column = Index % 10;
         const uint32_t Row = Index / 10;
-        const float OffsetX = (static_cast<float>(Column) - 4.5f) * 0.15f;
-        const float OffsetY = (static_cast<float>(Row) - 3.5f) * 0.15f;
+        const float OffsetX = (static_cast<float>(Column) - 4.5f) * 0.085f;
+        const float OffsetY = (static_cast<float>(Row) - 3.5f) * 0.085f;
 
         // Keep the matrix symmetric so the diagnostic is independent of whether
         // the shader frontend packs matrices row-major or column-major.
