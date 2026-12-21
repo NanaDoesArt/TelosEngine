@@ -586,8 +586,10 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
                     if (AllocationSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
                         return false;
 
-                    std::vector<uint8_t> Zeroes(static_cast<size_t>(AllocationSize), 0);
-                    if (!Block.Buffer->Update(Slice.Offset, Zeroes.data(), AllocationSize))
+                    if (ScratchZeroBuffer.size() < AllocationSize)
+                        ScratchZeroBuffer.resize(static_cast<size_t>(AllocationSize));
+                    std::fill_n(ScratchZeroBuffer.data(), static_cast<size_t>(AllocationSize), uint8_t{0});
+                    if (!Block.Buffer->Update(Slice.Offset, ScratchZeroBuffer.data(), AllocationSize))
                         return false;
                     Slice.Buffer = Block.Buffer.Get();
                 }
@@ -695,12 +697,12 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     }
 
     FFrameResources& Frame = GetActiveFrameResources();
-    TArray<FRHIBindingOffset> DynamicOffsets;
+    ScratchDynamicOffsets.Empty();
     for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
     {
         if (Slice.Program == &Program)
         {
-            FRHIBindingOffset& Offset = DynamicOffsets.Emplace();
+            FRHIBindingOffset& Offset = ScratchDynamicOffsets.Emplace();
             Offset.RegisterSpace = Slice.RegisterSpace;
             Offset.Binding = Slice.Binding;
             Offset.Offset = Slice.Offset;
@@ -745,8 +747,8 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         const uint32_t RegisterSpace =
             BindingSet->GetDesc().Layout->GetDesc().RegisterSpace;
         if (!Frame.CommandList->SetBindingSet(
-                RegisterSpace, *BindingSet, DynamicOffsets.GetData(),
-                static_cast<uint32_t>(DynamicOffsets.Num())))
+                RegisterSpace, *BindingSet, ScratchDynamicOffsets.GetData(),
+                static_cast<uint32_t>(ScratchDynamicOffsets.Num())))
         {
             return false;
         }
