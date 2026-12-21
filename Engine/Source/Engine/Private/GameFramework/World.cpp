@@ -94,7 +94,12 @@ bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
     ClearGameRule();
     GameRule = NewGameRule;
     if (bHasBegunPlay)
+    {
         GameRule->BeginPlay();
+        // A rule created from inside another object's BeginPlay may already be in the
+        // world's pending queue. Mark the explicit start so that queue entry is skipped.
+        BegunPlayObjectIds.Add(GameRule->GetUniqueID());
+    }
 
     if (GameInstance)
         for (RPlayer* Player : GameInstance->GetPlayers())
