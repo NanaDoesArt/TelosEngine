@@ -1576,7 +1576,9 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     {
         FRHIResourceBarrierDesc PresentEnd;
         PresentEnd.Resource = Target->AcquiredColorImage;
-        PresentEnd.Before = Target->AcquiredColorState;
+        // Begin() transitions the acquired swapchain image to RenderTarget
+        // for this pass, regardless of its state before Begin().
+        PresentEnd.Before = ERHIResourceState::RenderTarget;
         PresentEnd.After = ERHIResourceState::Present;
         EndBarriers.Add(PresentEnd);
     }
