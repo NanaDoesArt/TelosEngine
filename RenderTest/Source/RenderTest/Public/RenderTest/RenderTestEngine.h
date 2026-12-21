@@ -56,5 +56,5 @@ private:
 
     uint64_t TestFrameNumber = 0;
     bool bRenderTestsInitialized = false;
-    bool bOffscreenReadbackValidated = false;
+    bool bOffscreenReadbackAttempted = false;
 };
