@@ -681,7 +681,7 @@ uint64_t FShaderProgram::GetResourceGeneration() const
         }
         if (Binding.StorageBuffer)
         {
-            Mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Binding.StorageBuffer)));
+            Mix(static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(Binding.StorageBuffer)));
             Mix(Binding.StorageBuffer->GetGeneration());
         }
     }
