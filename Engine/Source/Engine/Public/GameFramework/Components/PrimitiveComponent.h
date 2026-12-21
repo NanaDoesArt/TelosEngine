@@ -30,6 +30,7 @@ struct FPrimitiveComponentRenderData
     uint32_t IndexCount = 0;
     uint32_t FirstVertex = 0;
     uint32_t FirstIndex = 0;
+    // Local-space mesh bounds; transformed into world-space in the scene snapshot.
     float BoundsCenter[3] = { 0.0f, 0.0f, 0.0f };
     float BoundsRadius = 0.0f;
     uint32_t VisibilityMask = 0xffffffffu;
