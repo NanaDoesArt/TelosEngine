@@ -121,6 +121,9 @@ struct FShaderStageParameter
     uint32_t BindingSlot = 0;
     EShaderParameterAccess Access = EShaderParameterAccess::None;
     EShaderResourceDimension Dimension = EShaderResourceDimension::Unknown;
+    // Byte stride of one structured-buffer element, as reported/derived from
+    // Slang's reflected element layout. Zero means the layout is unavailable.
+    uint32_t ElementStride = 0;
     bool bUsed = false;
 };
 

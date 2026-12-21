@@ -186,6 +186,8 @@ namespace
         EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;
         EShaderScalarType ScalarType = EShaderScalarType::Unknown;
         EShaderParameterAccess Access = EShaderParameterAccess::None;
+        EShaderResourceDimension Dimension = EShaderResourceDimension::Unknown;
+        uint32_t ElementStride = 0;
         uint8_t ComponentCount = 1;
         uint8_t RowCount = 1;
         uint8_t ColumnCount = 1;
@@ -193,6 +195,96 @@ namespace
         std::string TypeName;
         const FJsonValue* Fields = nullptr;
     };
+
+    uint32_t GetReflectedTypeByteSize(const FJsonValue* Type)
+    {
+        if (!Type || Type->Kind != FJsonValue::EKind::Object)
+            return 0;
+
+        const uint32_t ExplicitSize = GetUnsigned(Type->Find("size"));
+        if (ExplicitSize != 0)
+            return ExplicitSize;
+
+        const std::string* Kind = GetString(Type->Find("kind"));
+        if (!Kind)
+            return 0;
+
+        if (*Kind == "scalar")
+        {
+            const std::string* Scalar = GetString(Type->Find("scalarType"));
+            if (!Scalar)
+                return 0;
+            if (Scalar->find("64") != std::string::npos)
+                return 8;
+            if (Scalar->find("16") != std::string::npos)
+                return 2;
+            if (Scalar->find("8") != std::string::npos)
+                return 1;
+            return 4;
+        }
+
+        if (*Kind == "vector")
+        {
+            const uint32_t ElementSize = GetReflectedTypeByteSize(Type->Find("elementType"));
+            const uint32_t ComponentCount = GetUnsigned(Type->Find("elementCount"), 1);
+            const uint64_t Size = static_cast<uint64_t>(ElementSize) * ComponentCount;
+            return Size <= UINT32_MAX ? static_cast<uint32_t>(Size) : 0;
+        }
+
+        if (*Kind == "matrix")
+        {
+            const uint32_t ElementSize = GetReflectedTypeByteSize(Type->Find("elementType"));
+            const uint32_t Rows = GetUnsigned(Type->Find("rowCount"), 1);
+            const uint32_t Columns = GetUnsigned(Type->Find("columnCount"), 1);
+            const uint64_t Size = static_cast<uint64_t>(ElementSize) * Rows * Columns;
+            return Size <= UINT32_MAX ? static_cast<uint32_t>(Size) : 0;
+        }
+
+        if (*Kind == "array")
+        {
+            const uint32_t ElementSize = GetReflectedTypeByteSize(Type->Find("elementType"));
+            const uint32_t ElementCount = GetUnsigned(Type->Find("elementCount"), 1);
+            const uint64_t Size = static_cast<uint64_t>(ElementSize) * ElementCount;
+            return Size <= UINT32_MAX ? static_cast<uint32_t>(Size) : 0;
+        }
+
+        if (*Kind == "struct")
+        {
+            const FJsonValue* Fields = Type->Find("fields");
+            if (!Fields || Fields->Kind != FJsonValue::EKind::Array)
+                return 0;
+
+            uint64_t EndOffset = 0;
+            for (const FJsonValue& Field : Fields->Elements)
+            {
+                const FJsonValue* Binding = Field.Find("binding");
+                const uint32_t Offset = Binding
+                    ? GetUnsigned(Binding->Find("offset"), static_cast<uint32_t>(EndOffset))
+                    : static_cast<uint32_t>(EndOffset);
+                const uint32_t FieldSize = Binding
+                    ? GetUnsigned(Binding->Find("size"))
+                    : GetReflectedTypeByteSize(Field.Find("type"));
+                const uint64_t FieldEnd = static_cast<uint64_t>(Offset) + FieldSize;
+                EndOffset = std::max(EndOffset, FieldEnd);
+            }
+
+            // Structured-buffer element strides are byte-aligned. Slang's
+            // explicit size is preferred above; this fallback covers reflected
+            // structs whose fields expose offsets and sizes but no aggregate size.
+            EndOffset = (EndOffset + 3u) & ~uint64_t(3u);
+            return EndOffset <= UINT32_MAX ? static_cast<uint32_t>(EndOffset) : 0;
+        }
+
+        if (*Kind == "resource")
+        {
+            const FJsonValue* ElementType = Type->Find("resultType");
+            if (!ElementType)
+                ElementType = Type->Find("elementType");
+            return GetReflectedTypeByteSize(ElementType);
+        }
+
+        return 0;
+    }
 
     FReflectedType ParseReflectedType(const FJsonValue* Type)
     {
@@ -236,13 +328,39 @@ namespace
         if (*Kind == "resource")
         {
             const std::string* Shape = GetString(Type->Find("baseShape"));
-            Result.ValueType = (Shape && Shape->find("texture") == 0)
+            const bool bTexture = Shape && Shape->find("texture") == 0;
+            Result.ValueType = bTexture
                 ? EShaderParameterValueType::Texture
                 : EShaderParameterValueType::Storage;
+
+            if (Shape)
+            {
+                if (Shape->find("structuredBuffer") != std::string::npos)
+                    Result.Dimension = EShaderResourceDimension::StructuredBuffer;
+                else if (Shape->find("byteAddressBuffer") != std::string::npos)
+                    Result.Dimension = EShaderResourceDimension::ByteAddressBuffer;
+                else if (Shape->find("buffer") != std::string::npos)
+                    Result.Dimension = EShaderResourceDimension::TypedBuffer;
+            }
+
             if (const std::string* Access = GetString(Type->Find("access")))
                 Result.Access = ParseAccess(Access);
             if (const std::string* ResourceName = GetString(Type->Find("name")))
                 Result.TypeName = *ResourceName;
+
+            const FJsonValue* ElementType = Type->Find("resultType");
+            if (!ElementType)
+                ElementType = Type->Find("elementType");
+            if (ElementType)
+            {
+                const FReflectedType Element = ParseReflectedType(ElementType);
+                Result.ScalarType = Element.ScalarType;
+                Result.ComponentCount = Element.ComponentCount;
+                Result.RowCount = Element.RowCount;
+                Result.ColumnCount = Element.ColumnCount;
+                if (Result.Dimension == EShaderResourceDimension::StructuredBuffer)
+                    Result.ElementStride = GetReflectedTypeByteSize(ElementType);
+            }
             return Result;
         }
 
@@ -508,6 +626,8 @@ namespace
             Base.BindingSlot = Base.BindingIndex;
             Base.ArrayCount = ParsedType.ArrayCount;
             Base.Access = ParsedType.Access;
+            Base.Dimension = ParsedType.Dimension;
+            Base.ElementStride = ParsedType.ElementStride;
             Base.bUsed = bUsed;
 
             // GLSL reflection reports descriptor-table slots instead of semantic

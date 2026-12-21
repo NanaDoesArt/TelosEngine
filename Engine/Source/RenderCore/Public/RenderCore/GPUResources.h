@@ -39,6 +39,7 @@ struct FShaderProgramParameter
     uint32_t BindingSlot = 0;
     ERenderShaderParameterAccess Access = ERenderShaderParameterAccess::None;
     ERenderShaderResourceDimension Dimension = ERenderShaderResourceDimension::Unknown;
+    uint32_t ElementStride = 0;
     uint8_t StageMask = 0;
     bool bUsed = false;
 };

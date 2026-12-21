@@ -93,6 +93,24 @@ enum class ERHIResourceBindingType : uint8_t
     StorageTexture
 };
 
+// Buffer resources retain the shader-declared view shape. Typed formats are
+// explicit because Vulkan requires a concrete format for typed buffer views.
+enum class ERHIBufferViewType : uint8_t
+{
+    Unknown,
+    Typed,
+    Structured,
+    ByteAddress
+};
+
+enum class ERHIBufferFormat : uint8_t
+{
+    Unknown,
+    R32Float, RG32Float, RGB32Float, RGBA32Float,
+    R32SInt, RG32SInt, RGB32SInt, RGBA32SInt,
+    R32UInt, RG32UInt, RGB32UInt, RGBA32UInt
+};
+
 enum class ERHIAttachmentLoadOp : uint8_t
 {
     Load,
@@ -328,6 +346,12 @@ struct FRHIResourceBindingDesc
     ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
     uint32_t StageMask = 0;
     uint32_t ArrayCount = 1;
+    // Storage-buffer metadata comes from shader reflection and determines the
+    // native descriptor/view type without changing the underlying buffer owner.
+    ERHIBufferViewType BufferViewType = ERHIBufferViewType::Unknown;
+    ERHIBufferFormat BufferFormat = ERHIBufferFormat::Unknown;
+    uint32_t StructureStride = 0;
+    ERHIAccess Access = ERHIAccess::ReadWrite;
     // Dynamic constant-buffer bindings keep the buffer descriptor stable while
     // the command list supplies a per-draw byte offset.
     bool bDynamicOffset = false;

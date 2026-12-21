@@ -207,7 +207,8 @@ namespace
             && A.BindingIndex == B.BindingIndex
             && A.BindingSlot == B.BindingSlot
             && A.Access == B.Access
-            && A.Dimension == B.Dimension;
+            && A.Dimension == B.Dimension
+            && A.ElementStride == B.ElementStride;
     }
 
     bool MergeStageParameters(
@@ -237,6 +238,7 @@ namespace
             Candidate.BindingSlot = Source.BindingSlot;
             Candidate.Access = ToRenderParameterAccess(Source.Access);
             Candidate.Dimension = ToRenderResourceDimension(Source.Dimension);
+            Candidate.ElementStride = Source.ElementStride;
             Candidate.StageMask = StageMask;
             Candidate.bUsed = Source.bUsed;
 

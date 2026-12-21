@@ -195,6 +195,68 @@ namespace
         }
     }
 
+    nri::Format ToNriBufferFormat(ERHIBufferFormat Format)
+    {
+        switch (Format)
+        {
+        case ERHIBufferFormat::R32Float: return nri::Format::R32_SFLOAT;
+        case ERHIBufferFormat::RG32Float: return nri::Format::RG32_SFLOAT;
+        case ERHIBufferFormat::RGB32Float: return nri::Format::RGB32_SFLOAT;
+        case ERHIBufferFormat::RGBA32Float: return nri::Format::RGBA32_SFLOAT;
+        case ERHIBufferFormat::R32SInt: return nri::Format::R32_SINT;
+        case ERHIBufferFormat::RG32SInt: return nri::Format::RG32_SINT;
+        case ERHIBufferFormat::RGB32SInt: return nri::Format::RGB32_SINT;
+        case ERHIBufferFormat::RGBA32SInt: return nri::Format::RGBA32_SINT;
+        case ERHIBufferFormat::R32UInt: return nri::Format::R32_UINT;
+        case ERHIBufferFormat::RG32UInt: return nri::Format::RG32_UINT;
+        case ERHIBufferFormat::RGB32UInt: return nri::Format::RGB32_UINT;
+        case ERHIBufferFormat::RGBA32UInt: return nri::Format::RGBA32_UINT;
+        default: return nri::Format::UNKNOWN;
+        }
+    }
+
+    nri::DescriptorType ToNriDescriptorType(const FRHIResourceBindingDesc& Binding)
+    {
+        if (Binding.Type != ERHIResourceBindingType::StorageBuffer)
+            return ToNriDescriptorType(Binding.Type);
+
+        const bool bWritable = Binding.Access != ERHIAccess::Read;
+        switch (Binding.BufferViewType)
+        {
+        case ERHIBufferViewType::Typed:
+            return bWritable
+                ? nri::DescriptorType::STORAGE_BUFFER
+                : nri::DescriptorType::BUFFER;
+        case ERHIBufferViewType::Structured:
+        case ERHIBufferViewType::ByteAddress:
+            return bWritable
+                ? nri::DescriptorType::STORAGE_STRUCTURED_BUFFER
+                : nri::DescriptorType::STRUCTURED_BUFFER;
+        default:
+            return nri::DescriptorType::MUTABLE;
+        }
+    }
+
+    nri::BufferView ToNriBufferView(const FRHIResourceBindingDesc& Binding)
+    {
+        const bool bWritable = Binding.Access != ERHIAccess::Read;
+        switch (Binding.BufferViewType)
+        {
+        case ERHIBufferViewType::Typed:
+            return bWritable ? nri::BufferView::STORAGE_BUFFER : nri::BufferView::BUFFER;
+        case ERHIBufferViewType::Structured:
+            return bWritable
+                ? nri::BufferView::STORAGE_STRUCTURED_BUFFER
+                : nri::BufferView::STRUCTURED_BUFFER;
+        case ERHIBufferViewType::ByteAddress:
+            return bWritable
+                ? nri::BufferView::STORAGE_BYTE_ADDRESS_BUFFER
+                : nri::BufferView::BYTE_ADDRESS_BUFFER;
+        default:
+            return nri::BufferView::CONSTANT_BUFFER;
+        }
+    }
+
     nri::Topology ToNriTopology(ERHIPrimitiveTopology Topology)
     {
         switch (Topology)
@@ -1291,7 +1353,7 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
             nri::DescriptorRangeDesc Range{};
             Range.baseRegisterIndex = Binding.Binding;
             Range.descriptorNum = Binding.ArrayCount;
-            Range.descriptorType = ToNriDescriptorType(Binding.Type);
+            Range.descriptorType = ToNriDescriptorType(Binding);
             Range.shaderStages = ToNriStageMask(Binding.StageMask);
             Range.flags = nri::DescriptorRangeBits::NONE;
             SetRangeIndices[static_cast<size_t>(BindingIndex)] = static_cast<uint32_t>(SetRanges.size());
@@ -1850,10 +1912,29 @@ bool FNRICommandList::SetBindingSet(
                     nri::BufferViewDesc ViewDesc{};
                     ViewDesc.buffer = Buffer->GetNative();
                     ViewDesc.type = Binding->Type == ERHIResourceBindingType::ConstantBuffer
-                        ? nri::BufferView::CONSTANT_BUFFER : nri::BufferView::STORAGE_BUFFER;
+                        ? nri::BufferView::CONSTANT_BUFFER : ToNriBufferView(*Binding);
                     ViewDesc.offset = Resource.BufferOffset;
                     ViewDesc.size = Resource.BufferSize
                         ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
+                    if (Binding->Type == ERHIResourceBindingType::StorageBuffer)
+                    {
+                        if (Binding->BufferViewType == ERHIBufferViewType::Typed)
+                        {
+                            ViewDesc.format = ToNriBufferFormat(Binding->BufferFormat);
+                            if (ViewDesc.format == nri::Format::UNKNOWN)
+                                return false;
+                        }
+                        else if (Binding->BufferViewType == ERHIBufferViewType::Structured)
+                        {
+                            if (Binding->StructureStride == 0)
+                                return false;
+                            ViewDesc.structureStride = Binding->StructureStride;
+                        }
+                        else if (Binding->BufferViewType != ERHIBufferViewType::ByteAddress)
+                        {
+                            return false;
+                        }
+                    }
                     if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
                         return false;
                     OwnedBufferViews.push_back(Descriptor);
@@ -1890,7 +1971,7 @@ bool FNRICommandList::SetBindingSet(
                     Binding->BindingSlot,
                     static_cast<uint32_t>(Binding->Type),
                     RangeIndex,
-                    static_cast<uint32_t>(ToNriDescriptorType(Binding->Type)));
+                    static_cast<uint32_t>(ToNriDescriptorType(*Binding)));
 
                 nri::UpdateDescriptorRangeDesc Update{};
                 Update.descriptorSet = NativeSet;
@@ -3019,7 +3100,10 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     Result.bMultiDrawIndirect = GraphicsQueue != nullptr
         && NativeDesc.other.drawIndirectMaxNum > 1;
     Result.bUniformBuffers = NativeDesc.descriptorSet.constantBufferMaxNum > 0;
-    Result.bStorageBuffers = NativeDesc.descriptorSet.storageBufferMaxNum > 0;
+    Result.bStorageBuffers = NativeDesc.descriptorSet.bufferMaxNum > 0
+        || NativeDesc.descriptorSet.structuredBufferMaxNum > 0
+        || NativeDesc.descriptorSet.storageBufferMaxNum > 0
+        || NativeDesc.descriptorSet.storageStructuredBufferMaxNum > 0;
     Result.bStorageTextures = NativeDesc.descriptorSet.storageTextureMaxNum > 0;
     Result.bTextureArrays = NativeDesc.dimensions.textureLayerMaxNum > 1;
     Result.bTexture3D = NativeDesc.dimensions.texture3DMaxDim > 1;
@@ -3029,9 +3113,11 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     Result.bIndependentBlend = false;
     Result.bTimelineFences = true;
     Result.MaxComputeBindings = NativeDesc.descriptorSet.storageBufferMaxNum
+        + NativeDesc.descriptorSet.storageStructuredBufferMaxNum
         + NativeDesc.descriptorSet.storageTextureMaxNum;
     Result.MaxUniformBufferBindings = NativeDesc.descriptorSet.constantBufferMaxNum;
-    Result.MaxStorageBufferBindings = NativeDesc.descriptorSet.storageBufferMaxNum;
+    Result.MaxStorageBufferBindings = NativeDesc.descriptorSet.storageBufferMaxNum
+        + NativeDesc.descriptorSet.storageStructuredBufferMaxNum;
     Result.MaxStorageTextureBindings = NativeDesc.descriptorSet.storageTextureMaxNum;
     Result.MaxSamplerBindings = NativeDesc.descriptorSet.samplerMaxNum;
     Result.MaxTextureDimension2D = NativeDesc.dimensions.texture2DMaxDim;
@@ -3094,7 +3180,10 @@ TUniquePtr<IRHIBuffer> FNRIDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc
     nri::BufferDesc NativeDesc{};
     NativeDesc.size = Desc.Size;
     NativeDesc.structureStride = 0;
-    NativeDesc.byteAddress = false;
+    // Storage buffers may be viewed as typed, structured, or byte-address
+    // resources according to their shader binding layout. Keep the native
+    // allocation flexible; each immutable binding selects its exact view type.
+    NativeDesc.byteAddress = RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Storage);
     NativeDesc.usage = nri::BufferUsageBits::NONE;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Vertex))
         NativeDesc.usage |= nri::BufferUsageBits::VERTEX;
@@ -3103,7 +3192,8 @@ TUniquePtr<IRHIBuffer> FNRIDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Constant))
         NativeDesc.usage |= nri::BufferUsageBits::CONSTANT;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Storage))
-        NativeDesc.usage |= nri::BufferUsageBits::SHADER_RESOURCE_STORAGE;
+        NativeDesc.usage |= nri::BufferUsageBits::SHADER_RESOURCE
+            | nri::BufferUsageBits::SHADER_RESOURCE_STORAGE;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Indirect))
         NativeDesc.usage |= nri::BufferUsageBits::ARGUMENT;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::TransferSource)

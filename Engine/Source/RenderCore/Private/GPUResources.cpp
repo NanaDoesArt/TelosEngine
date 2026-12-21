@@ -41,6 +41,73 @@ namespace
         return Kind == ERenderShaderParameterKind::Texture
             || Kind == ERenderShaderParameterKind::Sampler;
     }
+
+    ERHIBufferFormat ToRHIBufferFormat(
+        ERenderShaderScalarType ScalarType,
+        uint8_t ComponentCount)
+    {
+        if (ComponentCount == 0 || ComponentCount > 4)
+            return ERHIBufferFormat::Unknown;
+
+        const uint8_t Index = static_cast<uint8_t>(ComponentCount - 1);
+        switch (ScalarType)
+        {
+        case ERenderShaderScalarType::Float:
+            return static_cast<ERHIBufferFormat>(
+                static_cast<uint8_t>(ERHIBufferFormat::R32Float) + Index);
+        case ERenderShaderScalarType::Int:
+            return static_cast<ERHIBufferFormat>(
+                static_cast<uint8_t>(ERHIBufferFormat::R32SInt) + Index);
+        case ERenderShaderScalarType::UInt:
+            return static_cast<ERHIBufferFormat>(
+                static_cast<uint8_t>(ERHIBufferFormat::R32UInt) + Index);
+        default:
+            return ERHIBufferFormat::Unknown;
+        }
+    }
+
+    bool ConfigureStorageBufferBinding(
+        const FShaderProgramParameter& Parameter,
+        FRHIResourceBindingDesc& Binding)
+    {
+        switch (Parameter.Dimension)
+        {
+        case ERenderShaderResourceDimension::TypedBuffer:
+            Binding.BufferViewType = ERHIBufferViewType::Typed;
+            Binding.BufferFormat = ToRHIBufferFormat(
+                Parameter.ScalarType, Parameter.ComponentCount);
+            if (Binding.BufferFormat == ERHIBufferFormat::Unknown)
+                return false;
+            break;
+        case ERenderShaderResourceDimension::StructuredBuffer:
+            Binding.BufferViewType = ERHIBufferViewType::Structured;
+            Binding.StructureStride = Parameter.ElementStride;
+            if (Binding.StructureStride == 0)
+                return false;
+            break;
+        case ERenderShaderResourceDimension::ByteAddressBuffer:
+            Binding.BufferViewType = ERHIBufferViewType::ByteAddress;
+            break;
+        default:
+            return false;
+        }
+
+        switch (Parameter.Access)
+        {
+        case ERenderShaderParameterAccess::ReadOnly:
+            Binding.Access = ERHIAccess::Read;
+            break;
+        case ERenderShaderParameterAccess::WriteOnly:
+            Binding.Access = ERHIAccess::Write;
+            break;
+        case ERenderShaderParameterAccess::ReadWrite:
+        case ERenderShaderParameterAccess::None:
+        default:
+            Binding.Access = ERHIAccess::ReadWrite;
+            break;
+        }
+        return true;
+    }
 }
 
 bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc& InDesc, const void* InitialData)
@@ -289,6 +356,26 @@ bool FShaderProgram::CreateBindings(
             continue;
 
         const ERHIResourceBindingType Type = ToBindingType(Parameter.Kind);
+        FRHIResourceBindingDesc NewBinding;
+        NewBinding.Name = Parameter.Name;
+        NewBinding.Binding = Parameter.BindingIndex;
+        NewBinding.BindingSlot = Parameter.BindingSlot;
+        NewBinding.Type = Type;
+        NewBinding.StageMask = Parameter.StageMask;
+        if (Type == ERHIResourceBindingType::StorageBuffer
+            && !ConfigureStorageBufferBinding(Parameter, NewBinding))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore] Storage buffer '{}' has unsupported or incomplete reflection "
+                "(dimension={}, scalar={}, components={}, stride={}).",
+                Parameter.Name.CStr(),
+                static_cast<uint32_t>(Parameter.Dimension),
+                static_cast<uint32_t>(Parameter.ScalarType),
+                Parameter.ComponentCount,
+                Parameter.ElementStride);
+            return false;
+        }
+
         // Uniform.ArrayCount describes an array member inside a constant buffer
         // (for example float4 Values[1024]), not an array of descriptors.
         // Descriptor arrays are represented by resource parameters; each
@@ -313,7 +400,12 @@ bool FShaderProgram::CreateBindings(
         {
             if (ExistingBinding->Type != Type
                 || ExistingBinding->ArrayCount != BindingArrayCount
-                || ExistingBinding->BindingSlot != Parameter.BindingSlot)
+                || ExistingBinding->BindingSlot != Parameter.BindingSlot
+                || (Type == ERHIResourceBindingType::StorageBuffer
+                    && (ExistingBinding->BufferViewType != NewBinding.BufferViewType
+                        || ExistingBinding->BufferFormat != NewBinding.BufferFormat
+                        || ExistingBinding->StructureStride != NewBinding.StructureStride
+                        || ExistingBinding->Access != NewBinding.Access)))
             {
                 TELOS_LOG(LogCore, Error,
                     "[RenderCore] Shader parameter '{}' conflicts with descriptor binding {} "
@@ -333,15 +425,9 @@ bool FShaderProgram::CreateBindings(
         }
         else
         {
-            FRHIResourceBindingDesc Binding;
-            Binding.Name = Parameter.Name;
-            Binding.Binding = Parameter.BindingIndex;
-            Binding.BindingSlot = Parameter.BindingSlot;
-            Binding.Type = Type;
-            Binding.StageMask = Parameter.StageMask;
-            Binding.ArrayCount = BindingArrayCount;
-            Binding.bDynamicOffset = !bCompute && Type == ERHIResourceBindingType::ConstantBuffer;
-            LayoutDesc.Bindings.Add(Binding);
+            NewBinding.ArrayCount = BindingArrayCount;
+            NewBinding.bDynamicOffset = !bCompute && Type == ERHIResourceBindingType::ConstantBuffer;
+            LayoutDesc.Bindings.Add(NewBinding);
         }
 
         if (IsUniformParameter(Parameter.Kind))

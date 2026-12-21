@@ -832,10 +832,12 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                 {
                     IRHICommandQueue* CopyQueue =
                         RHI.GetCommandQueue(ERHICommandQueueType::Copy);
-                    if (!CopyQueue)
+                    IRHITexture* TestTextureResource =
+                        TestTexture.IsValid() ? TestTexture->GetRHITexture() : nullptr;
+                    if (!CopyQueue || !TestTextureResource)
                     {
                         TELOS_LOG(LogCore, Error,
-                            "[RenderTest] Copy queue unavailable; required offscreen readback cannot run.");
+                            "[RenderTest] Copy queue or source test texture unavailable; required readback cannot run.");
                         return false;
                     }
 
@@ -869,10 +871,35 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     ReadbackDesc.bHostReadable = true;
                     ReadbackDesc.DebugName = "RenderTestOffscreenReadback";
 
+                    const uint64_t TextureRowPitch =
+                        ((BytesPerPixel + RowAlignment - 1) / RowAlignment) * RowAlignment;
+                    const uint64_t TextureSlicePitch =
+                        ((TextureRowPitch + SliceAlignment - 1) / SliceAlignment) * SliceAlignment;
+                    if (TextureRowPitch > UINT32_MAX || TextureSlicePitch > UINT32_MAX)
+                        return false;
+
+                    FRHITextureDataLayout TestTextureLayout;
+                    TestTextureLayout.RowPitch = static_cast<uint32_t>(TextureRowPitch);
+                    TestTextureLayout.SlicePitch = static_cast<uint32_t>(TextureSlicePitch);
+
+                    FRHITextureRegion TestTextureRegion;
+                    TestTextureRegion.Width = 1;
+                    TestTextureRegion.Height = 1;
+                    TestTextureRegion.Depth = 1;
+
+                    FRHIBufferCreateDesc TestTextureReadbackDesc;
+                    TestTextureReadbackDesc.Size = TextureSlicePitch;
+                    TestTextureReadbackDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
+                    TestTextureReadbackDesc.bHostReadable = true;
+                    TestTextureReadbackDesc.DebugName = "RenderTestSourceTextureReadback";
+
                     TUniquePtr<IRHIBuffer> ReadbackBuffer = RHI.CreateBuffer(ReadbackDesc);
+                    TUniquePtr<IRHIBuffer> TestTextureReadbackBuffer =
+                        RHI.CreateBuffer(TestTextureReadbackDesc);
                     TUniquePtr<IRHICommandAllocator> Allocator =
                         RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
-                    if (!ReadbackBuffer.IsValid() || !Allocator.IsValid())
+                    if (!ReadbackBuffer.IsValid() || !TestTextureReadbackBuffer.IsValid()
+                        || !Allocator.IsValid())
                         return false;
 
                     TUniquePtr<IRHICommandList> CommandList =
@@ -895,10 +922,25 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     BackToShaderResource.Before = ERHIResourceState::CopySource;
                     BackToShaderResource.After = ERHIResourceState::ShaderResource;
 
+                    FRHIResourceBarrierDesc TestTextureToCopySource;
+                    TestTextureToCopySource.Resource = TestTextureResource;
+                    TestTextureToCopySource.Before = ERHIResourceState::ShaderResource;
+                    TestTextureToCopySource.After = ERHIResourceState::CopySource;
+
+                    FRHIResourceBarrierDesc TestTextureBackToShaderResource;
+                    TestTextureBackToShaderResource.Resource = TestTextureResource;
+                    TestTextureBackToShaderResource.Before = ERHIResourceState::CopySource;
+                    TestTextureBackToShaderResource.After = ERHIResourceState::ShaderResource;
+
                     if (!CommandList->ResourceBarrier(&ToCopySource, 1)
+                        || !CommandList->ResourceBarrier(&TestTextureToCopySource, 1)
                         || !CommandList->CopyTextureToBuffer(
                             *ReadbackBuffer, Layout, *SourceTexture, Region)
+                        || !CommandList->CopyTextureToBuffer(
+                            *TestTextureReadbackBuffer, TestTextureLayout,
+                            *TestTextureResource, TestTextureRegion)
                         || !CommandList->ResourceBarrier(&BackToShaderResource, 1)
+                        || !CommandList->ResourceBarrier(&TestTextureBackToShaderResource, 1)
                         || !CommandList->End())
                     {
                         return false;
@@ -938,8 +980,21 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     }
 
                     std::vector<uint8_t> Pixels(static_cast<size_t>(SlicePitch));
-                    if (!ReadbackBuffer->Readback(0, Pixels.data(), SlicePitch))
+                    std::vector<uint8_t> TestTexturePixels(static_cast<size_t>(TextureSlicePitch));
+                    if (!ReadbackBuffer->Readback(0, Pixels.data(), SlicePitch)
+                        || !TestTextureReadbackBuffer->Readback(
+                            0, TestTexturePixels.data(), TextureSlicePitch))
                         return false;
+
+                    const uint8_t SourceR = TestTexturePixels[0];
+                    const uint8_t SourceG = TestTexturePixels[1];
+                    const uint8_t SourceB = TestTexturePixels[2];
+                    const uint8_t SourceA = TestTexturePixels[3];
+                    const bool bSourceTextureIsNeutralGray =
+                        SourceR == 192 && SourceG == 192 && SourceB == 192 && SourceA == 255;
+                    TELOS_LOG(LogCore, Info,
+                        "[RenderTest] Source texture GPU readback: RGBA={} {} {} {}; expected 192 192 192 255 (valid={}).",
+                        SourceR, SourceG, SourceB, SourceA, bSourceTextureIsNeutralGray);
 
                     uint64_t ColoredPixelCount = 0;
                     uint8_t MinColor[3] = { 255, 255, 255 };
@@ -993,7 +1048,8 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     // Every covered fragment must sample the same 1x1 RGBA8 texel.
                     // A wider channel range therefore catches descriptor or shader
                     // interface errors that a simple non-clear-pixel count cannot see.
-                    return ColoredPixelCount >= 100
+                    return bSourceTextureIsNeutralGray
+                        && ColoredPixelCount >= 100
                         && ColoredWidth >= 250
                         && ColoredHeight >= 80
                         && bNeutralGrayOutput;
