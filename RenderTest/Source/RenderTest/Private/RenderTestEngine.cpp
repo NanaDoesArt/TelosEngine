@@ -559,61 +559,64 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
         [this, Device, &Target, DrawCount, &bSubmitted]()
         {
-            bSubmitted = Device->ExecuteRHICommand([this, &Target, DrawCount](IRHIDevice&)
-    {
-        if (!Target.BeginFrame())
-            return false;
+            bSubmitted = Device->ExecuteRHICommand(
+                [this, &Target, DrawCount](IRHIDevice&)
+                {
+                    if (!Target.BeginFrame())
+                        return false;
 
-        FRenderPass* Pass = Target.GetPrimaryPass();
-        if (!Pass)
-        {
-            Target.EndFrame();
-            return false;
-        }
-        Pass->SetClearColor(FLinearColor(0.025f, 0.035f, 0.05f, 1.0f));
-        if (!Pass->Begin(Target, Target.GetRect()))
-        {
-            Target.EndFrame();
-            return false;
-        }
+                    FRenderPass* Pass = Target.GetPrimaryPass();
+                    if (!Pass)
+                    {
+                        Target.EndFrame();
+                        return false;
+                    }
 
-        FRenderPipelineState PipelineState;
-        PipelineState.CullMode = ERenderCullMode::None;
-        PipelineState.bDepthTest = false;
-        PipelineState.bDepthWrite = false;
-        Pass->SetPipelineState(PipelineState);
+                    Pass->SetClearColor(FLinearColor(0.025f, 0.035f, 0.05f, 1.0f));
+                    if (!Pass->Begin(Target, Target.GetRect()))
+                    {
+                        Target.EndFrame();
+                        return false;
+                    }
 
-        bool bDrawsSucceeded = true;
-        for (uint32_t Index = 0; Index < DrawCount; ++Index)
-        {
-            float ViewProjection[16];
-            float WorldTransform[16];
-            MakeTestViewProjection(Index, ViewProjection);
-            MakeWorldTransform(Index, WorldTransform);
+                    FRenderPipelineState PipelineState;
+                    PipelineState.CullMode = ERenderCullMode::None;
+                    PipelineState.bDepthTest = false;
+                    PipelineState.bDepthWrite = false;
+                    Pass->SetPipelineState(PipelineState);
 
-            Pass->BindVertexBuffer(TestVertexBuffer);
-            Pass->BindIndexBuffer(TestIndexBuffer);
-            Pass->BindProgram(TestProgram);
-            if (!Pass->SetUniform(ViewProjectionUniform, ViewProjection, 1)
-                || !Pass->SetUniform(WorldTransformUniform, WorldTransform, 1))
-            {
-                bDrawsSucceeded = false;
-                break;
-            }
+                    bool bDrawsSucceeded = true;
+                    for (uint32_t Index = 0; Index < DrawCount; ++Index)
+                    {
+                        float ViewProjection[16];
+                        float WorldTransform[16];
+                        MakeTestViewProjection(Index, ViewProjection);
+                        MakeWorldTransform(Index, WorldTransform);
 
-            Pass->BindTexture(0, BaseColorSampler, TestTexture);
-            if (!Pass->DrawIndexed(3, 0))
-            {
-                bDrawsSucceeded = false;
-                break;
-            }
-        }
+                        Pass->BindVertexBuffer(TestVertexBuffer);
+                        Pass->BindIndexBuffer(TestIndexBuffer);
+                        Pass->BindProgram(TestProgram);
+                        if (!Pass->SetUniform(ViewProjectionUniform, ViewProjection, 1)
+                            || !Pass->SetUniform(WorldTransformUniform, WorldTransform, 1))
+                        {
+                            bDrawsSucceeded = false;
+                            break;
+                        }
 
-        const bool bPassSubmitted = Pass->End();
-        const bool bFrameEnded = Target.EndFrame();
-        return bDrawsSucceeded && bPassSubmitted && bFrameEnded;
-            });
+                        Pass->BindTexture(0, BaseColorSampler, TestTexture);
+                        if (!Pass->DrawIndexed(3, 0))
+                        {
+                            bDrawsSucceeded = false;
+                            break;
+                        }
+                    }
+
+                    const bool bPassSubmitted = Pass->End();
+                    const bool bFrameEnded = Target.EndFrame();
+                    return bDrawsSucceeded && bPassSubmitted && bFrameEnded;
+                });
         });
+
     return bRenderThreadExecuted && bSubmitted;
 }
 
@@ -630,159 +633,164 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
         {
             bReadbackValid = Device->ExecuteRHICommand(
                 [this, &Target, ColorTexture](IRHIDevice& RHI)
-        {
-            IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
-            if (!CopyQueue)
-            {
-                TELOS_LOG(LogCore, Warning, "[RenderTest] Copy queue unavailable; offscreen readback skipped.");
-                return true;
-            }
-
-            const uint32_t BytesPerPixel = 4; // Test target is RGBA8.
-            const uint64_t MinimumRowPitch =
-                static_cast<uint64_t>(Target.GetWidth()) * BytesPerPixel;
-            const uint32_t RowAlignment = std::max(
-                1u, RHI.GetCapabilities().TextureTransferRowPitchAlignment);
-            const uint64_t RowPitch =
-                ((MinimumRowPitch + RowAlignment - 1) / RowAlignment) * RowAlignment;
-            const uint32_t SliceAlignment = std::max(
-                1u, RHI.GetCapabilities().TextureTransferSlicePitchAlignment);
-            const uint64_t MinimumSlicePitch = RowPitch * Target.GetHeight();
-            const uint64_t SlicePitch =
-                ((MinimumSlicePitch + SliceAlignment - 1) / SliceAlignment) * SliceAlignment;
-            if (RowPitch > UINT32_MAX || SlicePitch > UINT32_MAX)
-                return false;
-
-            FRHITextureDataLayout Layout;
-            Layout.RowPitch = static_cast<uint32_t>(RowPitch);
-            Layout.SlicePitch = static_cast<uint32_t>(SlicePitch);
-
-            FRHITextureRegion Region;
-            Region.Width = Target.GetWidth();
-            Region.Height = Target.GetHeight();
-            Region.Depth = 1;
-
-            FRHIBufferCreateDesc ReadbackDesc;
-            ReadbackDesc.Size = SlicePitch;
-            ReadbackDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
-            ReadbackDesc.bHostReadable = true;
-            ReadbackDesc.DebugName = "RenderTestOffscreenReadback";
-
-            TUniquePtr<IRHIBuffer> ReadbackBuffer = RHI.CreateBuffer(ReadbackDesc);
-            TUniquePtr<IRHICommandAllocator> Allocator =
-                RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
-            TUniquePtr<IRHICommandList> CommandList;
-            TUniquePtr<IRHIFence> Fence;
-            if (!ReadbackBuffer.IsValid() || !Allocator.IsValid())
-                return false;
-
-            CommandList = RHI.CreateCommandList(ERHICommandQueueType::Copy, *Allocator);
-            Fence = RHI.CreateFence();
-            IRHITexture* SourceTexture = ColorTexture->GetRHITexture();
-            if (!CommandList.IsValid() || !Fence.IsValid() || !SourceTexture
-                || !CommandList->Begin())
-            {
-                return false;
-            }
-
-            FRHIResourceBarrierDesc ToCopySource;
-            ToCopySource.Resource = SourceTexture;
-            ToCopySource.Before = ERHIResourceState::ShaderResource;
-            ToCopySource.After = ERHIResourceState::CopySource;
-
-            FRHIResourceBarrierDesc BackToShaderResource;
-            BackToShaderResource.Resource = SourceTexture;
-            BackToShaderResource.Before = ERHIResourceState::CopySource;
-            BackToShaderResource.After = ERHIResourceState::ShaderResource;
-
-            if (!CommandList->ResourceBarrier(&ToCopySource, 1)
-                || !CommandList->CopyTextureToBuffer(
-                    *ReadbackBuffer, Layout, *SourceTexture, Region)
-                || !CommandList->ResourceBarrier(&BackToShaderResource, 1)
-                || !CommandList->End())
-            {
-                return false;
-            }
-
-            FRHIQueueSubmitDesc SubmitDesc;
-            SubmitDesc.CommandLists.Add(CommandList.Get());
-
-            IRHIFence* GraphicsFence = GetRenderDevice()->GetGraphicsRetirementFence();
-            const uint64_t GraphicsValue = GetRenderDevice()->GetLastGraphicsRetirementValue();
-            if (GraphicsFence && GraphicsValue)
-            {
-                FRHIQueueFencePoint GraphicsWait;
-                GraphicsWait.Fence = GraphicsFence;
-                GraphicsWait.Value = GraphicsValue;
-                SubmitDesc.Waits.Add(GraphicsWait);
-            }
-            else
-            {
-                // The global timeline is optional. Preserve correctness with the
-                // device-wide fallback before reading the color attachment.
-                RHI.WaitIdle();
-            }
-
-            FRHIQueueFencePoint Signal;
-            Signal.Fence = Fence.Get();
-            Signal.Value = 1;
-            SubmitDesc.Signals.Add(Signal);
-            if (!RHIIsSuccess(CopyQueue->Submit(SubmitDesc)))
-                return false;
-
-            if (!RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
-            {
-                RHI.WaitIdle();
-                return false;
-            }
-
-            std::vector<uint8_t> Pixels(static_cast<size_t>(SlicePitch));
-            if (!ReadbackBuffer->Readback(0, Pixels.data(), SlicePitch))
-                return false;
-
-            uint64_t ColoredPixelCount = 0;
-            uint32_t MinX = Target.GetWidth();
-            uint32_t MinY = Target.GetHeight();
-            uint32_t MaxX = 0;
-            uint32_t MaxY = 0;
-            for (uint32_t Y = 0; Y < Target.GetHeight(); ++Y)
-            {
-                for (uint32_t X = 0; X < Target.GetWidth(); ++X)
                 {
-                    const size_t Offset = static_cast<size_t>(Y) * Layout.RowPitch
-                        + static_cast<size_t>(X) * BytesPerPixel;
-                    const uint8_t R = Pixels[Offset + 0];
-                    const uint8_t G = Pixels[Offset + 1];
-                    const uint8_t B = Pixels[Offset + 2];
-                    if (R > 32 || G > 32 || B > 32)
+                    IRHICommandQueue* CopyQueue =
+                        RHI.GetCommandQueue(ERHICommandQueueType::Copy);
+                    if (!CopyQueue)
                     {
-                        ++ColoredPixelCount;
-                        MinX = std::min(MinX, X);
-                        MinY = std::min(MinY, Y);
-                        MaxX = std::max(MaxX, X);
-                        MaxY = std::max(MaxY, Y);
+                        TELOS_LOG(LogCore, Warning,
+                            "[RenderTest] Copy queue unavailable; offscreen readback skipped.");
+                        return true;
                     }
-                }
-            }
 
-            const uint32_t ColoredWidth = ColoredPixelCount ? MaxX - MinX + 1 : 0;
-            const uint32_t ColoredHeight = ColoredPixelCount ? MaxY - MinY + 1 : 0;
-            TELOS_LOG(LogCore, Info,
-                "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target; "
-                "colored bounds={}x{}.",
-                ColoredPixelCount, Target.GetWidth(), Target.GetHeight(),
-                ColoredWidth, ColoredHeight);
+                    constexpr uint32_t BytesPerPixel = 4; // Test target is RGBA8.
+                    const uint64_t MinimumRowPitch =
+                        static_cast<uint64_t>(Target.GetWidth()) * BytesPerPixel;
+                    const uint32_t RowAlignment = std::max(
+                        1u, RHI.GetCapabilities().TextureTransferRowPitchAlignment);
+                    const uint64_t RowPitch =
+                        ((MinimumRowPitch + RowAlignment - 1) / RowAlignment) * RowAlignment;
+                    const uint32_t SliceAlignment = std::max(
+                        1u, RHI.GetCapabilities().TextureTransferSlicePitchAlignment);
+                    const uint64_t MinimumSlicePitch = RowPitch * Target.GetHeight();
+                    const uint64_t SlicePitch =
+                        ((MinimumSlicePitch + SliceAlignment - 1) / SliceAlignment) * SliceAlignment;
+                    if (RowPitch > UINT32_MAX || SlicePitch > UINT32_MAX)
+                        return false;
 
-            // The grid spans a broad region only when successive draws observe
-            // their own world transforms instead of one shared overwritten value.
-            return ColoredPixelCount >= 100
-                && ColoredWidth >= 250
-                && ColoredHeight >= 80;
+                    FRHITextureDataLayout Layout;
+                    Layout.RowPitch = static_cast<uint32_t>(RowPitch);
+                    Layout.SlicePitch = static_cast<uint32_t>(SlicePitch);
+
+                    FRHITextureRegion Region;
+                    Region.Width = Target.GetWidth();
+                    Region.Height = Target.GetHeight();
+                    Region.Depth = 1;
+
+                    FRHIBufferCreateDesc ReadbackDesc;
+                    ReadbackDesc.Size = SlicePitch;
+                    ReadbackDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
+                    ReadbackDesc.bHostReadable = true;
+                    ReadbackDesc.DebugName = "RenderTestOffscreenReadback";
+
+                    TUniquePtr<IRHIBuffer> ReadbackBuffer = RHI.CreateBuffer(ReadbackDesc);
+                    TUniquePtr<IRHICommandAllocator> Allocator =
+                        RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
+                    if (!ReadbackBuffer.IsValid() || !Allocator.IsValid())
+                        return false;
+
+                    TUniquePtr<IRHICommandList> CommandList =
+                        RHI.CreateCommandList(ERHICommandQueueType::Copy, *Allocator);
+                    TUniquePtr<IRHIFence> Fence = RHI.CreateFence();
+                    IRHITexture* SourceTexture = ColorTexture->GetRHITexture();
+                    if (!CommandList.IsValid() || !Fence.IsValid() || !SourceTexture
+                        || !CommandList->Begin())
+                    {
+                        return false;
+                    }
+
+                    FRHIResourceBarrierDesc ToCopySource;
+                    ToCopySource.Resource = SourceTexture;
+                    ToCopySource.Before = ERHIResourceState::ShaderResource;
+                    ToCopySource.After = ERHIResourceState::CopySource;
+
+                    FRHIResourceBarrierDesc BackToShaderResource;
+                    BackToShaderResource.Resource = SourceTexture;
+                    BackToShaderResource.Before = ERHIResourceState::CopySource;
+                    BackToShaderResource.After = ERHIResourceState::ShaderResource;
+
+                    if (!CommandList->ResourceBarrier(&ToCopySource, 1)
+                        || !CommandList->CopyTextureToBuffer(
+                            *ReadbackBuffer, Layout, *SourceTexture, Region)
+                        || !CommandList->ResourceBarrier(&BackToShaderResource, 1)
+                        || !CommandList->End())
+                    {
+                        return false;
+                    }
+
+                    FRHIQueueSubmitDesc SubmitDesc;
+                    SubmitDesc.CommandLists.Add(CommandList.Get());
+
+                    IRHFence* GraphicsFence = GetRenderDevice()->GetGraphicsRetirementFence();
+                    const uint64_t GraphicsValue =
+                        GetRenderDevice()->GetLastGraphicsRetirementValue();
+                    if (GraphicsFence && GraphicsValue)
+                    {
+                        FRHIQueueFencePoint GraphicsWait;
+                        GraphicsWait.Fence = GraphicsFence;
+                        GraphicsWait.Value = GraphicsValue;
+                        SubmitDesc.Waits.Add(GraphicsWait);
+                    }
+                    else
+                    {
+                        // The global timeline is optional. Preserve correctness with the
+                        // device-wide fallback before reading the color attachment.
+                        RHI.WaitIdle();
+                    }
+
+                    FRHIQueueFencePoint Signal;
+                    Signal.Fence = Fence.Get();
+                    Signal.Value = 1;
+                    SubmitDesc.Signals.Add(Signal);
+                    if (!RHIIsSuccess(CopyQueue->Submit(SubmitDesc)))
+                        return false;
+
+                    if (!RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
+                    {
+                        RHI.WaitIdle();
+                        return false;
+                    }
+
+                    std::vector<uint8_t> Pixels(static_cast<size_t>(SlicePitch));
+                    if (!ReadbackBuffer->Readback(0, Pixels.data(), SlicePitch))
+                        return false;
+
+                    uint64_t ColoredPixelCount = 0;
+                    uint32_t MinX = Target.GetWidth();
+                    uint32_t MinY = Target.GetHeight();
+                    uint32_t MaxX = 0;
+                    uint32_t MaxY = 0;
+                    for (uint32_t Y = 0; Y < Target.GetHeight(); ++Y)
+                    {
+                        for (uint32_t X = 0; X < Target.GetWidth(); ++X)
+                        {
+                            const size_t Offset = static_cast<size_t>(Y) * Layout.RowPitch
+                                + static_cast<size_t>(X) * BytesPerPixel;
+                            const uint8_t R = Pixels[Offset + 0];
+                            const uint8_t G = Pixels[Offset + 1];
+                            const uint8_t B = Pixels[Offset + 2];
+                            if (R > 32 || G > 32 || B > 32)
+                            {
+                                ++ColoredPixelCount;
+                                MinX = std::min(MinX, X);
+                                MinY = std::min(MinY, Y);
+                                MaxX = std::max(MaxX, X);
+                                MaxY = std::max(MaxY, Y);
+                            }
+                        }
+                    }
+
+                    const uint32_t ColoredWidth =
+                        ColoredPixelCount ? MaxX - MinX + 1 : 0;
+                    const uint32_t ColoredHeight =
+                        ColoredPixelCount ? MaxY - MinY + 1 : 0;
+                    TELOS_LOG(LogCore, Info,
+                        "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target; "
+                        "colored bounds={}x{}.",
+                        ColoredPixelCount, Target.GetWidth(), Target.GetHeight(),
+                        ColoredWidth, ColoredHeight);
+
+                    // The grid spans a broad region only when successive draws observe
+                    // their own world transforms instead of one shared overwritten value.
+                    return ColoredPixelCount >= 100
+                        && ColoredWidth >= 250
+                        && ColoredHeight >= 80;
                 });
         });
 
     if (!bRenderThreadExecuted || !bReadbackValid)
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen pixel readback did not validate the rendered workload.");
+        TELOS_LOG(LogCore, Warning,
+            "[RenderTest] Offscreen pixel readback did not validate the rendered workload.");
     return bReadbackValid;
 }
 
