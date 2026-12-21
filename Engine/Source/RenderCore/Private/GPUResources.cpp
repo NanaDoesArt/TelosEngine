@@ -893,12 +893,6 @@ bool FShaderProgram::BindTexture(FComputePass&, const char* Name, FTexture& Text
     return bCompute && SetTextureResource(Name, Texture);
 }
 
-bool FShaderProgram::BindStorageBuffer(FComputePass& Pass, const char* Name, FStorageBuffer& Buffer)
-{
-    return bCompute && SetStorageBufferResource(Name, Buffer)
-        && Pass.RefreshProgramBindings(*this);
-}
-
 FComputePass::~FComputePass()
 {
     Destroy();
