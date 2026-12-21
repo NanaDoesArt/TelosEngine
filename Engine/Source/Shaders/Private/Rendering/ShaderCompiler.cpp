@@ -6,6 +6,7 @@
 #include "HAL/PlatformProcess.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -328,25 +329,32 @@ namespace
         if (*Kind == "resource")
         {
             const std::string* Shape = GetString(Type->Find("baseShape"));
-            const bool bTexture = Shape && Shape->find("texture") == 0;
+            if (const std::string* ResourceName = GetString(Type->Find("name")))
+                Result.TypeName = *ResourceName;
+
+            // Slang versions and target frontends differ in the capitalization
+            // used for resource base shapes (for example structuredBuffer vs
+            // StructuredBuffer). Normalize before classifying the resource.
+            std::string NormalizedShape = Shape ? *Shape : Result.TypeName;
+            std::transform(NormalizedShape.begin(), NormalizedShape.end(),
+                NormalizedShape.begin(), [](unsigned char Character)
+                {
+                    return static_cast<char>(std::tolower(Character));
+                });
+            const bool bTexture = NormalizedShape.find("texture") == 0;
             Result.ValueType = bTexture
                 ? EShaderParameterValueType::Texture
                 : EShaderParameterValueType::Storage;
 
-            if (Shape)
-            {
-                if (Shape->find("structuredBuffer") != std::string::npos)
-                    Result.Dimension = EShaderResourceDimension::StructuredBuffer;
-                else if (Shape->find("byteAddressBuffer") != std::string::npos)
-                    Result.Dimension = EShaderResourceDimension::ByteAddressBuffer;
-                else if (Shape->find("buffer") != std::string::npos)
-                    Result.Dimension = EShaderResourceDimension::TypedBuffer;
-            }
+            if (NormalizedShape.find("structuredbuffer") != std::string::npos)
+                Result.Dimension = EShaderResourceDimension::StructuredBuffer;
+            else if (NormalizedShape.find("byteaddressbuffer") != std::string::npos)
+                Result.Dimension = EShaderResourceDimension::ByteAddressBuffer;
+            else if (NormalizedShape.find("buffer") != std::string::npos)
+                Result.Dimension = EShaderResourceDimension::TypedBuffer;
 
             if (const std::string* Access = GetString(Type->Find("access")))
                 Result.Access = ParseAccess(Access);
-            if (const std::string* ResourceName = GetString(Type->Find("name")))
-                Result.TypeName = *ResourceName;
 
             const FJsonValue* ElementType = Type->Find("resultType");
             if (!ElementType)

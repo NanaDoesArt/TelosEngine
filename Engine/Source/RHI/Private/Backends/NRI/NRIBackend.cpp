@@ -1325,14 +1325,19 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
         {
             const FRHIResourceBindingDesc& Binding = Bindings[BindingIndex];
             TELOS_LOG(LogCore, Info,
-                "[RHI/NRI] Pipeline layout set={} binding={} slot={} type={} stages={} arrayCount={} dynamic={}.",
+                "[RHI/NRI] Pipeline layout set={} binding={} slot={} type={} stages={} arrayCount={} dynamic={} "
+                "bufferView={} bufferFormat={} structureStride={} access={}.",
                 SetIndex,
                 Binding.Binding,
                 Binding.BindingSlot,
                 static_cast<uint32_t>(Binding.Type),
                 Binding.StageMask,
                 Binding.ArrayCount,
-                Binding.bDynamicOffset);
+                Binding.bDynamicOffset,
+                static_cast<uint32_t>(Binding.BufferViewType),
+                static_cast<uint32_t>(Binding.BufferFormat),
+                Binding.StructureStride,
+                static_cast<uint32_t>(Binding.Access));
             if (Binding.ArrayCount != 1)
                 return false;
 
