@@ -389,7 +389,8 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     }
 
     CurrentProgram = &Program;
-    if (!AllocateUniformSlices(Program) || !RefreshProgramBindings(Program))
+    Program.ResetResourceBindings();
+    if (!AllocateUniformSlices(Program))
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
@@ -609,13 +610,19 @@ bool FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t
 }
 void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
-    if (bRecording && CurrentProgram && CurrentPipeline && VertexCount)
+    if (bRecording && CurrentProgram && CurrentPipeline && VertexCount
+        && RefreshProgramBindings(*CurrentProgram))
+    {
         GetActiveFrameResources().CommandList->Draw(VertexCount, 1, FirstVertex, 0);
+    }
 }
 void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
-    if (bRecording && CurrentProgram && CurrentPipeline && IndexCount)
+    if (bRecording && CurrentProgram && CurrentPipeline && IndexCount
+        && RefreshProgramBindings(*CurrentProgram))
+    {
         GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
+    }
 }
 bool FRenderPass::Submit()
 {
