@@ -405,11 +405,13 @@ bool RRenderTestEngine::RunCopyQueueTest()
     if (!Device)
         return false;
 
-    const bool bCopied = Device->ExecuteRHICommand([](IRHIDevice& RHI)
+    bool bCopyQueueSkipped = false;
+    const bool bCopied = Device->ExecuteRHICommand([&bCopyQueueSkipped](IRHIDevice& RHI)
     {
         IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
         if (!CopyQueue)
         {
+            bCopyQueueSkipped = true;
             TELOS_LOG(LogCore, Warning, "[RenderTest] No copy queue is exposed by this RHI; copy test skipped.");
             return true;
         }
@@ -498,7 +500,7 @@ bool RRenderTestEngine::RunCopyQueueTest()
 
     if (!bCopied)
         TELOS_LOG(LogCore, Warning, "[RenderTest] Copy-queue buffer transfer/readback test failed.");
-    else
+    else if (!bCopyQueueSkipped)
         TELOS_LOG(LogCore, Info, "[RenderTest] Copy-queue transfer and in-flight source retirement passed.");
     return bCopied;
 }
