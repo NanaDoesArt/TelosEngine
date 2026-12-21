@@ -473,15 +473,18 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
         if (Frame.UniformUploadOffset != 0)
             return false;
 
-        uint64_t NewCapacity = 1024ull * 1024ull;
-        while (NewCapacity < Cursor && NewCapacity <= (std::numeric_limits<uint32_t>::max() / 2ull))
+        const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
+        const uint64_t CapacityLimit = MaxBufferSize != 0
+            ? std::min(MaxBufferSize, static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
+            : static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
+        if (Cursor > CapacityLimit)
+            return false;
+
+        uint64_t NewCapacity = std::min(1024ull * 1024ull, CapacityLimit);
+        while (NewCapacity < Cursor && NewCapacity <= (CapacityLimit / 2ull))
             NewCapacity *= 2ull;
         if (NewCapacity < Cursor)
             NewCapacity = Cursor;
-
-        const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
-        if (MaxBufferSize != 0 && NewCapacity > MaxBufferSize)
-            return false;
 
         FRHIBufferCreateDesc Desc;
         Desc.Size = NewCapacity;
