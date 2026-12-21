@@ -23,7 +23,9 @@ namespace
         {
             if (ObjectIds[Index] == ObjectId)
             {
-                ObjectIds.RemoveAtSwap(Index);
+                // Camera selection historically followed registration order. Camera
+                // lists are small, so preserve that order rather than swap-removing.
+                ObjectIds.RemoveAt(Index);
                 return;
             }
         }
