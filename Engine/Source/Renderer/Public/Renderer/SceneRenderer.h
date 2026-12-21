@@ -45,6 +45,7 @@ private:
 
     TArray<FCachedProgram> CachedPrograms;
     uint64_t ProgramCacheClock = 0;
+    float ElapsedTimeSeconds = 0.0f;
     static constexpr uint32_t MaxCachedPrograms = 128;
     bool bLoggedInitialSceneState = false;
 };
