@@ -96,6 +96,10 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     RefreshWorldObjectRegistration();
 
+    // A component must enter its new World before child components update their registration.
+    if (WComponent* Component = Cast<WComponent>(this))
+        Component->RefreshRegistration();
+
     // Reparenting a scene object changes the World inherited by every descendant.
     // Refresh only this subtree on that lifecycle event, never during normal World Tick.
     TArray<WObject*> PendingObjects;
