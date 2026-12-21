@@ -290,8 +290,35 @@ bool RRenderTestEngine::CreateTestProgram(FShaderProgram& OutProgram)
         return false;
 
     const FShaderProgramSourceDesc Source = MakeGraphicsProgramSource();
-    return ShaderFactory->CreateProgram(*Device, Source, OutProgram)
-        && OutProgram.IsValid();
+    if (!ShaderFactory->CreateProgram(*Device, Source, OutProgram)
+        || !OutProgram.IsValid())
+    {
+        return false;
+    }
+
+    for (const FShaderProgramParameter& Parameter : OutProgram.GetParameters())
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest/Shader] Parameter '{}' kind={} binding={} slot={} stages={} used={} type='{}'.",
+            Parameter.Name.CStr(),
+            static_cast<uint32_t>(Parameter.Kind),
+            Parameter.BindingIndex,
+            Parameter.BindingSlot,
+            Parameter.StageMask,
+            Parameter.bUsed,
+            Parameter.TypeName.CStr());
+    }
+
+    for (const FShaderCombinedSampler& Combined : OutProgram.GetCombinedSamplers())
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest/Shader] Combined sampler texture='{}' sampler='{}' combined='{}'.",
+            Combined.TextureName.CStr(),
+            Combined.SamplerName.CStr(),
+            Combined.CombinedName.CStr());
+    }
+
+    return true;
 }
 
 bool RRenderTestEngine::CreateTestTexture(FTexture& OutTexture)
