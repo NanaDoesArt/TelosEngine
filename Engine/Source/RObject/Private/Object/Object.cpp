@@ -692,6 +692,12 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     ResolveSuperClasses();
 
     FClassInfo* ClassInfo = Classes.Find(TypeInfo.Name);
+    if (!ClassInfo)
+        return EClassRegistrationResult::Failed;
+
+    RegisteredClasses.Add(ClassInfo);
+    AdvanceClassRegistryEpoch();
+
     if (AttachInterfaces)
         AttachInterfaces(*ClassInfo);
 
@@ -898,7 +904,10 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
         return false;
     }
 
+    // Invalidate non-owning class handles before the map frees this node.
+    RegisteredClasses.Remove(ClassInfo);
     Classes.Remove(Name);
+    AdvanceClassRegistryEpoch();
     ResolveSuperClasses();
     TELOS_LOG(LogCore, Info, "[ObjectRegistry] Unregistered: {}", Name.CStr());
     return true;
@@ -1714,22 +1723,8 @@ bool FObjectRegistry::IsRegisteredClass(const FClassInfo* Class) const
 {
     CheckGameThread("IsRegisteredClass");
 
-    if (!Class)
-    {
-        return false;
-    }
-
-    // Compare addresses owned by the registry. Never inspect the supplied handle
-    // until its identity has been established.
-    for (const auto& Pair : Classes)
-    {
-        if (&Pair.second == Class)
-        {
-            return true;
-        }
-    }
-
-    return false;
+    // Pointer hashing validates identity without dereferencing a potentially stale handle.
+    return Class && RegisteredClasses.Contains(Class);
 }
 
 const FClassInfo* FObjectRegistry::FindClassByPath(const FString& Path) const
@@ -2563,63 +2558,53 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
         return false;
     }
 
-    // Preflight every live instance of a class owned by this module. Ordinary instances
-    // beneath its package will be destroyed with it; instances in another package must
-    // block unload. Foreign CDO subobjects are checked here too.
-    // This pass is read-only: a failed release leaves the package hierarchy untouched.
-    for (const auto& ClassPair : Classes)
+    // Visit live instances once rather than scanning the full instance registry once
+    // for every class owned by this module. Package ownership and foreign CDO
+    // subobject rules remain exactly the same as the previous preflight.
+    for (const auto& InstancePair : LiveInstances)
     {
-        const FClassInfo& ClassInfo = ClassPair.second;
-        if (ClassInfo.GetOwningModule() != ModuleName)
+        const FLiveInstanceRecord& Record = InstancePair.second;
+        const FClassInfo* ClassInfo = Record.ClassInfo;
+        if (!ClassInfo || ClassInfo->GetOwningModule() != ModuleName
+            || Record.Kind == EInstanceKind::ClassDefaultObject)
         {
             continue;
         }
 
-        for (const auto& InstancePair : LiveInstances)
+        if (Record.SharedReferenceCount > 0)
         {
-            const FLiveInstanceRecord& Record = InstancePair.second;
-            if (Record.ClassInfo != &ClassInfo || Record.Kind == EInstanceKind::ClassDefaultObject)
-            {
-                continue;
-            }
-
-            if (Record.SharedReferenceCount > 0)
-            {
-                TELOS_LOG(
-                    LogCore,
-                    Error,
-                    "[ObjectRegistry] Cannot release module '{}': object '{}' (ID: {}) still has {} shared reference(s).",
-                    ModuleName.CStr(),
-                    ClassInfo.GetName().CStr(),
-                    Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first,
-                    Record.SharedReferenceCount
-                );
-                return false;
-            }
-
-            if (Record.Kind == EInstanceKind::DefaultSubobject)
-            {
-                if (Record.OwnerClass && Record.OwnerClass->GetOwningModule() == ModuleName)
-                {
-                    continue;
-                }
-            }
-            else if (Package && Record.Instance && IsOwnedBy(Record.Instance, Package))
-            {
-                continue;
-            }
-
             TELOS_LOG(
                 LogCore,
                 Error,
-                "[ObjectRegistry] Cannot release objects for '{}': instance of '{}' (ID: {}) "
-                "is not owned by that module's package. The module must remain loaded.",
+                "[ObjectRegistry] Cannot release module '{}': object '{}' (ID: {}) still has {} shared reference(s).",
                 ModuleName.CStr(),
-                ClassInfo.GetName().CStr(),
-                Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first
+                ClassInfo->GetName().CStr(),
+                Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first,
+                Record.SharedReferenceCount
             );
             return false;
         }
+
+        if (Record.Kind == EInstanceKind::DefaultSubobject)
+        {
+            if (Record.OwnerClass && Record.OwnerClass->GetOwningModule() == ModuleName)
+                continue;
+        }
+        else if (Package && Record.Instance && IsOwnedBy(Record.Instance, Package))
+        {
+            continue;
+        }
+
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Cannot release objects for '{}': instance of '{}' (ID: {}) "
+            "is not owned by that module's package. The module must remain loaded.",
+            ModuleName.CStr(),
+            ClassInfo->GetName().CStr(),
+            Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first
+        );
+        return false;
     }
 
     // No externally-owned instances remain. Remove the lookup before destroying
