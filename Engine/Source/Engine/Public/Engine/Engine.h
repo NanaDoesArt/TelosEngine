@@ -34,27 +34,27 @@ struct FWorldContext
 };
 
 RCLASS()
-class REngine: public RObject
+class Engine_API REngine : public RObject
 {
     GENERATED()
 public:
-    Engine_API REngine();
-    Engine_API virtual ~REngine();
+    REngine();
+    virtual ~REngine();
     //RObject Interface begin.
-    Engine_API virtual void Serialize(FArchive& Ar) override;
+    virtual void Serialize(FArchive& Ar) override;
     //RObject Interface end.
-    
-    Engine_API virtual void Init();
-    Engine_API virtual void Start();
-    Engine_API virtual void Shutdown();
-    Engine_API virtual void Tick(const FFrameTime& FrameTime);
+
+    virtual void Init();
+    virtual void Start();
+    virtual void Shutdown();
+    virtual void Tick(const FFrameTime& FrameTime);
 
     // Game-Thread stage: capture immutable frame data from Worlds and components.
-    Engine_API virtual void PrepareRender(float DeltaSeconds);
+    virtual void PrepareRender(float DeltaSeconds);
     // Called on the Game Thread to create an immutable command for the Render Thread.
     // The default implementation captures the prepared scene viewports for the
     // Renderer-owned scenes so Render Thread rendering never reads World state.
-    Engine_API virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
+    virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
 
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
@@ -65,9 +65,9 @@ public:
     IShaderProgramFactory* GetShaderProgramFactory() const { return ShaderProgramFactory; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
-    Engine_API RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
-    Engine_API bool DestroyWorld(RWorld* InWorld);
-    Engine_API bool SetActiveWorld(RWorld* InWorld);
+    RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
+    bool DestroyWorld(RWorld* InWorld);
+    bool SetActiveWorld(RWorld* InWorld);
     const TArray<FWorldContext>& GetWorldContexts() const { return WorldContexts; }
 
     template <typename TSubsystem>
