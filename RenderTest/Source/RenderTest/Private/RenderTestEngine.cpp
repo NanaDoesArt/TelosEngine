@@ -59,6 +59,12 @@ namespace
             float4 u_padding[1024];
         };
 
+        cbuffer AnimationParameters : register(b1)
+        {
+            float u_time;
+            float3 u_animationPadding;
+        };
+
         Texture2D<float4> u_baseColorTexture : register(t0);
         SamplerState u_baseColorSampler : register(s0);
 
@@ -86,7 +92,12 @@ namespace
         VertexOutput VSMain(VertexInput input)
         {
             VertexOutput output;
-            float4 worldPosition = mul(float4(input.Position, 1.0), u_worldTransform);
+            float3 animatedPosition = input.Position;
+            float phase = input.UV1.x * 6.28318
+                + input.UV1.y * 3.2 + u_time * 1.6;
+            animatedPosition.x += sin(phase) * 0.025;
+            animatedPosition.y += cos(phase * 0.73) * 0.025;
+            float4 worldPosition = mul(float4(animatedPosition, 1.0), u_worldTransform);
             output.Position = mul(worldPosition, u_viewProjection);
             output.Position.x += u_padding[1023].x * 0.000001;
             output.WorldPosition = worldPosition.xyz;
@@ -103,10 +114,10 @@ namespace
         Texture2D<float4> u_baseColorTexture : register(t0);
         SamplerState u_baseColorSampler : register(s0);
 
-        cbuffer MaterialParameters : register(b1)
+        cbuffer AnimationParameters : register(b1)
         {
             float u_time;
-            float3 u_materialPadding;
+            float3 u_animationPadding;
         };
 
         struct PixelInput
@@ -2870,10 +2881,10 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         ColoredPixelCount ? MaxX - MinX + 1 : 0;
                     const uint32_t ColoredHeight =
                         ColoredPixelCount ? MaxY - MinY + 1 : 0;
-                    const bool bProceduralColorVariation =
-                        (static_cast<uint32_t>(MaxColor[0]) - MinColor[0] >= 12)
-                        || (static_cast<uint32_t>(MaxColor[1]) - MinColor[1] >= 12)
-                        || (static_cast<uint32_t>(MaxColor[2]) - MinColor[2] >= 12);
+                    const bool bProceduralColorVariation = ColoredPixelCount > 0
+                        && ((static_cast<uint32_t>(MaxColor[0]) - MinColor[0] >= 12)
+                            || (static_cast<uint32_t>(MaxColor[1]) - MinColor[1] >= 12)
+                            || (static_cast<uint32_t>(MaxColor[2]) - MinColor[2] >= 12));
                     TELOS_LOG(LogCore, Info,
                         "[RenderTest] Procedural offscreen readback found {} non-clear pixels in a {}x{} target; "
                         "colored bounds={}x{}, RGB range R={}..{}, G={}..{}, B={}..{} (variation={}).",
