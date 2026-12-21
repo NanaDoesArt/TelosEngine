@@ -12,6 +12,7 @@
 #include "Templates/SmartPointer.h"
 
 #include <cstdint>
+#include <vector>
 
 class FRenderTargetResource;
 class FVertexBuffer;
@@ -150,6 +151,9 @@ private:
     bool bHasActiveFrame = false;
     IRHITextureView* AcquiredColorImage = nullptr;
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
+    // Reused by every draw; Empty() preserves capacity between draws and frames.
+    TArray<FRHIBindingOffset> ScratchDynamicOffsets;
+    std::vector<uint8_t> ScratchZeroBuffer;
     TArray<uint32_t> CurrentBoundTextureSlots;
     IRHIGraphicsPipeline* CurrentPipeline = nullptr;
     FShaderProgram* CurrentProgram = nullptr;
