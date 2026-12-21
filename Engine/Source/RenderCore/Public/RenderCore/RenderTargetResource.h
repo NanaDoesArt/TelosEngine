@@ -78,7 +78,8 @@ private:
     struct FGraphicsPipelineCacheEntry
     {
         const FShaderProgram* Program = nullptr;
-        TSharedPtr<FShaderProgram> ProgramOwner;
+        TWeakPtr<FShaderProgram> ProgramOwner;
+        bool bHasProgramOwner = false;
         IRHIShaderModule* VertexShader = nullptr;
         IRHIShaderModule* FragmentShader = nullptr;
         FRHIPipelineState State;
