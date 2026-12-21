@@ -885,10 +885,11 @@ bool FShaderProgram::SetUniform(FRenderPass& Pass, const char* Name, const void*
     return !bCompute && SetUniformData(Pass, Name, Data, Count);
 }
 
-bool FShaderProgram::BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture)
+bool FShaderProgram::BindTexture(FRenderPass&, const char* Name, FTexture& Texture)
 {
-    return !bCompute && SetTextureResource(Name, Texture)
-        && Pass.RefreshProgramBindings(*this);
+    // Resource bindings are finalized lazily immediately before a draw so
+    // multiple textures can be assigned without creating partial binding sets.
+    return !bCompute && SetTextureResource(Name, Texture);
 }
 
 bool FShaderProgram::SetUniform(FComputePass&, const char* Name, const void* Data, uint16_t Count)
