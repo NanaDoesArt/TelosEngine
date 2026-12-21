@@ -252,16 +252,16 @@ bool FPlatformProcess::AddExecutableDirectoryToLibrarySearchPath(const FString& 
     if (Executable.IsEmpty())
         return false;
 
-    const std::filesystem::path ExecutablePath(Executable.CStr());
-    const std::filesystem::path Directory = ExecutablePath.parent_path();
-    if (Directory.empty())
-        return false;
-
 #if defined(_WIN32)
     // Windows' default DLL search order already includes the directory containing
     // the child process executable. No process-wide environment change is needed.
     return true;
 #else
+    const std::filesystem::path ExecutablePath(Executable.CStr());
+    const std::filesystem::path Directory = ExecutablePath.parent_path();
+    if (Directory.empty())
+        return false;
+
 #if defined(__APPLE__)
     constexpr const char* LibraryPathVariable = "DYLD_LIBRARY_PATH";
 #else
