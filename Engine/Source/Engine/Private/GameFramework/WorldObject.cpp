@@ -13,15 +13,6 @@ void WObject::PostConstruct()
     FThreadContext::CheckGameThread("WObject::PostConstruct");
     RObject::PostConstruct();
     RefreshWorldObjectRegistration();
-
-    // Top-level actors are started by their World registration path. Nested non-component
-    // objects created after BeginPlay has started must begin immediately; components wait
-    // until WComponent has completed its OnRegister callback.
-    if (!Cast<RWorld>(GetOuter()) && !Cast<WComponent>(this))
-    {
-        if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
-            BeginPlay();
-    }
 }
 
 void WObject::BeginDestroy()
@@ -96,10 +87,6 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     RefreshWorldObjectRegistration();
 
-    // A component must enter its new World before child components update their registration.
-    if (WComponent* Component = Cast<WComponent>(this))
-        Component->RefreshRegistration();
-
     // Reparenting a scene object changes the World inherited by every descendant.
     // Refresh only this subtree on that lifecycle event, never during normal World Tick.
     TArray<WObject*> PendingObjects;
@@ -122,11 +109,4 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
                 PendingObjects.Add(ChildObject);
     }
 
-    // Register every component in the moved subtree before starting any nested object.
-    // Root actors are handled by RegisterWorldObject; nested non-component objects begin here.
-    if (!Cast<RWorld>(GetOuter()) && !Cast<WComponent>(this))
-    {
-        if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
-            BeginPlay();
-    }
 }
