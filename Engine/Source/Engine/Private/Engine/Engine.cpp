@@ -14,8 +14,6 @@
 #include "Renderer/Scene.h"
 #include "Renderer/RendererSceneManager.h"
 
-#include <algorithm>
-#include <cmath>
 #include <utility>
 
 Engine_API RWorld* GWorld = nullptr;
@@ -46,11 +44,8 @@ namespace
         Primitive.BoundsCenter[0] = WorldBoundsCenter.X;
         Primitive.BoundsCenter[1] = WorldBoundsCenter.Y;
         Primitive.BoundsCenter[2] = WorldBoundsCenter.Z;
-        const float MaximumAxisScale = std::max(
-            std::abs(Data.WorldTransform.Scale.X),
-            std::max(std::abs(Data.WorldTransform.Scale.Y),
-                std::abs(Data.WorldTransform.Scale.Z)));
-        Primitive.BoundsRadius = Data.BoundsRadius * MaximumAxisScale;
+        Primitive.BoundsRadius =
+            Data.BoundsRadius * Data.WorldTransform.GetMaximumAxisScale();
         Primitive.VisibilityMask = Data.VisibilityMask;
         Primitive.bHasBounds = Data.bHasBounds;
         Primitive.bVisible = Data.bVisible;
