@@ -29,6 +29,6 @@ private:
     // array for every actor on every frame. Each object owns its own scratch storage.
     TArray<uint64_t> ChildObjectSnapshot;
     uint64_t RegisteredWorldId = 0;
-    bool bHasBegunPlay = false;
+    uint64_t BegunPlayWorldId = 0;
 };
 
