@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/DefaultEngine.h"
+#include "RenderTestAPI.h"
 #include "Containers/Array.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -17,11 +18,11 @@ class RenderTest_API RRenderTestEngine : public RDefaultEngine
     GENERATED()
 
 public:
-    RenderTest_API virtual ~RRenderTestEngine() override;
+    virtual ~RRenderTestEngine() override;
 
-    RenderTest_API virtual void Init() override;
-    RenderTest_API virtual void Tick(const FFrameTime& FrameTime) override;
-    RenderTest_API virtual void Shutdown() override;
+    virtual void Init() override;
+    virtual void Tick(const FFrameTime& FrameTime) override;
+    virtual void Shutdown() override;
 
 private:
     bool InitializeRenderTests();
