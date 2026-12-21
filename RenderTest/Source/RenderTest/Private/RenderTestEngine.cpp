@@ -937,12 +937,18 @@ void RRenderTestEngine::Shutdown()
 
     if (GetRenderDevice() && GetRenderDevice()->IsInitialized())
     {
-        GetRenderDevice()->ExecuteRHICommand([this](IRHIDevice&)
+        ExecuteRenderThreadCommand([this]()
         {
-            ComputePass.Reset();
-            OffscreenTargetA.Reset();
-            OffscreenTargetB.Reset();
-            return true;
+            if (FRenderDevice* Device = GetRenderDevice())
+            {
+                Device->ExecuteRHICommand([this](IRHIDevice&)
+                {
+                    ComputePass.Reset();
+                    OffscreenTargetA.Reset();
+                    OffscreenTargetB.Reset();
+                    return true;
+                });
+            }
         });
     }
 
