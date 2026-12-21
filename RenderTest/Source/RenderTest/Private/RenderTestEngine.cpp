@@ -533,7 +533,11 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
         return false;
     }
 
-    return Device->ExecuteRHICommand([this, &Target, DrawCount](IRHIDevice&)
+    bool bSubmitted = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Target, DrawCount, &bSubmitted]()
+        {
+            bSubmitted = Device->ExecuteRHICommand([this, &Target, DrawCount](IRHIDevice&)
     {
         if (!Target.BeginFrame())
             return false;
@@ -586,7 +590,9 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
         const bool bPassSubmitted = Pass->End();
         const bool bFrameEnded = Target.EndFrame();
         return bDrawsSucceeded && bPassSubmitted && bFrameEnded;
-    });
+            });
+        });
+    return bRenderThreadExecuted && bSubmitted;
 }
 
 bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
@@ -596,8 +602,12 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
     if (!Device || !ColorTexture || !ColorTexture->GetRHITexture())
         return false;
 
-    const bool bReadbackValid = Device->ExecuteRHICommand(
-        [this, &Target, ColorTexture](IRHIDevice& RHI)
+    bool bReadbackValid = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Target, ColorTexture, &bReadbackValid]()
+        {
+            bReadbackValid = Device->ExecuteRHICommand(
+                [this, &Target, ColorTexture](IRHIDevice& RHI)
         {
             IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
             if (!CopyQueue)
@@ -727,9 +737,10 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                 "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target.",
                 ColoredPixelCount, Target.GetWidth(), Target.GetHeight());
             return ColoredPixelCount >= 100;
+                });
         });
 
-    if (!bReadbackValid)
+    if (!bRenderThreadExecuted || !bReadbackValid)
         TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen pixel readback did not validate the rendered workload.");
     return bReadbackValid;
 }
