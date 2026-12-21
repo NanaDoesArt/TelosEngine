@@ -6,6 +6,8 @@
 #include <system_error>
 #include <string>
 #include <vector>
+#include <cstdlib>
+#include <mutex>
 
 #if defined(__APPLE__)
     #include <mach-o/dyld.h>
@@ -243,6 +245,64 @@ FString FPlatformProcess::GetWorkingDirectory()
     std::error_code Error;
     const std::filesystem::path Directory = std::filesystem::current_path(Error);
     return Error ? FString() : FString(Directory.string().c_str());
+}
+
+bool FPlatformProcess::AddExecutableDirectoryToLibrarySearchPath(const FString& Executable)
+{
+    if (Executable.IsEmpty())
+        return false;
+
+    const std::filesystem::path ExecutablePath(Executable.CStr());
+    const std::filesystem::path Directory = ExecutablePath.parent_path();
+    if (Directory.empty())
+        return false;
+
+#if defined(_WIN32)
+    // Windows' default DLL search order already includes the directory containing
+    // the child process executable. No process-wide environment change is needed.
+    return true;
+#else
+#if defined(__APPLE__)
+    constexpr const char* LibraryPathVariable = "DYLD_LIBRARY_PATH";
+#else
+    constexpr const char* LibraryPathVariable = "LD_LIBRARY_PATH";
+#endif
+
+    const std::string DirectoryString = Directory.string();
+    if (DirectoryString.empty())
+        return false;
+
+    // Shader compilation can be requested concurrently. Serialize modifications to
+    // the inherited process environment so two tool launches cannot overwrite one
+    // another's directory additions.
+    static std::mutex EnvironmentMutex;
+    const std::lock_guard<std::mutex> Lock(EnvironmentMutex);
+
+    const char* ExistingValuePointer = std::getenv(LibraryPathVariable);
+    const std::string ExistingValue = ExistingValuePointer ? ExistingValuePointer : "";
+
+    size_t EntryStart = 0;
+    while (EntryStart <= ExistingValue.size())
+    {
+        const size_t EntryEnd = ExistingValue.find(':', EntryStart);
+        const size_t EntryLength = EntryEnd == std::string::npos
+            ? ExistingValue.size() - EntryStart
+            : EntryEnd - EntryStart;
+        if (ExistingValue.compare(EntryStart, EntryLength, DirectoryString) == 0)
+            return true;
+        if (EntryEnd == std::string::npos)
+            break;
+        EntryStart = EntryEnd + 1;
+    }
+
+    std::string UpdatedValue = DirectoryString;
+    if (!ExistingValue.empty())
+    {
+        UpdatedValue.push_back(':');
+        UpdatedValue += ExistingValue;
+    }
+    return setenv(LibraryPathVariable, UpdatedValue.c_str(), 1) == 0;
+#endif
 }
 
 bool FPlatformProcess::ExecProcess(
