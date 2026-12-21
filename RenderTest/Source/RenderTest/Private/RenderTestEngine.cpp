@@ -86,10 +86,13 @@ namespace
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            // A single-texel baseline keeps the visual test neutral. Geometry,
-            // per-draw transforms, texture binding, and texture replacement remain
-            // active, without adding checkerboard/tint patterns that mask artifacts.
-            return u_baseColorTexture.Sample(u_baseColorSampler, input.UV);
+            // Keep the sampled resource live, but make RGB independent of its
+            // contents. This isolates descriptor/texture sampling from the
+            // rasterization and per-draw transform path while retaining the
+            // texture binding and replacement stress path.
+            const float4 BaseColor = u_baseColorTexture.Sample(u_baseColorSampler, input.UV);
+            clip(BaseColor.a - 0.5);
+            return float4(0.75, 0.75, 0.75, 1.0);
         }
     )";
 
