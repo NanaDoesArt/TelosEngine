@@ -266,9 +266,8 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     TargetDesc.Width = TestTargetWidth;
     TargetDesc.Height = TestTargetHeight;
     TargetDesc.ColorFormat = EPixelFormat::RGBA8;
-    TargetDesc.DepthFormat = EPixelFormat::Unknown;
 
-    const bool bCreated = Device->ExecuteRHICommand([this, &VertexDesc, Vertices, &TargetDesc](IRHIDevice&)
+    const bool bCreated = Device->ExecuteRHICommand([this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc](IRHIDevice&)
     {
         return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data())
             && TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data())
