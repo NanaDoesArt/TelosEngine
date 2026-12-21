@@ -1,6 +1,9 @@
 #include "Renderer/RendererSceneManager.h"
 
 #include "Async/ThreadContext.h"
+#include "RHI/Primitives.h"
+
+#include <limits>
 
 bool FRendererSceneManager::Initialize(FRenderDevice& InDevice)
 {
@@ -23,18 +26,52 @@ void FRendererSceneManager::Shutdown()
     Device = nullptr;
 }
 
+void FRendererSceneManager::RetirePrimitive(const FScenePrimitive& Primitive)
+{
+    if (!Device || !Device->IsInitialized())
+        return;
+
+    const uint64_t FenceValue = Device->GetLastGraphicsRetirementValue();
+    if (FenceValue == 0)
+        return;
+
+    IRHIFence* Fence = Device->GetGraphicsRetirementFence();
+    if (Fence && Fence->GetCompletedValue() >= FenceValue)
+        return;
+
+    FRetiredPrimitive& Retired = RetiredPrimitives.Emplace();
+    Retired.Primitive = Primitive;
+    Retired.GraphicsFenceValue = Fence ? FenceValue : std::numeric_limits<uint64_t>::max();
+}
+
 void FRendererSceneManager::CollectRetiredResources()
 {
     FThreadContext::CheckRenderThread("FRendererSceneManager::CollectRetiredResources");
     if (RetiredPrimitives.IsEmpty())
         return;
 
-    // This first implementation is intentionally conservative. Resource replacements
-    // are rare compared with draws; wait for submitted work before releasing old wrappers.
-    if (Device && Device->IsInitialized())
-        Device->WaitIdle();
+    if (!Device || !Device->IsInitialized())
+    {
+        RetiredPrimitives.Empty();
+        return;
+    }
 
-    RetiredPrimitives.Empty();
+    IRHIFence* Fence = Device->GetGraphicsRetirementFence();
+    if (!Fence)
+    {
+        // Timeline creation failure is unusual; preserve correctness with a rare
+        // teardown-style wait rather than releasing resources still in use.
+        Device->WaitIdle();
+        RetiredPrimitives.Empty();
+        return;
+    }
+
+    const uint64_t CompletedValue = Fence->GetCompletedValue();
+    for (int32_t Index = RetiredPrimitives.Num() - 1; Index >= 0; --Index)
+    {
+        if (RetiredPrimitives[Index].GraphicsFenceValue <= CompletedValue)
+            RetiredPrimitives.RemoveAt(Index);
+    }
 }
 
 FRendererSceneManager::FSceneEntry* FRendererSceneManager::FindEntry(uint64_t SceneId)
@@ -77,7 +114,7 @@ bool FRendererSceneManager::DestroyScene(uint64_t SceneId)
         if (Entry.Scene.IsValid())
             for (uint64_t PrimitiveId : Entry.PrimitiveIds)
                 if (const FScenePrimitive* Primitive = Entry.Scene->FindPrimitive(PrimitiveId))
-                    RetiredPrimitives.Add(*Primitive);
+                    RetirePrimitive(*Primitive);
 
         Scenes.RemoveAt(Index);
         return true;
@@ -136,7 +173,7 @@ bool FRendererSceneManager::UpdatePrimitive(
             || Existing->Program.Get() != Primitive.Program.Get()
             || Existing->BaseColorTexture.Get() != Primitive.BaseColorTexture.Get();
         if (bResourceBindingsChanged)
-            RetiredPrimitives.Add(*Existing);
+            RetirePrimitive(*Existing);
 
         return Entry->Scene->UpdatePrimitive(PrimitiveId, Primitive);
     }
@@ -158,7 +195,7 @@ bool FRendererSceneManager::UnregisterPrimitive(uint64_t SceneId, uint64_t Compo
 
         const uint64_t PrimitiveId = Entry->PrimitiveIds[Index];
         if (const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(PrimitiveId))
-            RetiredPrimitives.Add(*Existing);
+            RetirePrimitive(*Existing);
         Entry->Scene->RemovePrimitive(PrimitiveId);
         Entry->ComponentIds.RemoveAt(Index);
         Entry->PrimitiveIds.RemoveAt(Index);
