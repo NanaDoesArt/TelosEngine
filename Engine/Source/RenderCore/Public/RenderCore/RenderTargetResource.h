@@ -71,6 +71,7 @@ private:
         uint32_t Offset,
         const void* Data,
         uint64_t Size);
+    void MarkTextureBinding(const FShaderProgram& Program, uint32_t BindingSlot);
     bool PipelineStateEquals(const FRHIPipelineState& A, const FRHIPipelineState& B) const;
     bool VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertexLayout& B) const;
 
@@ -129,6 +130,7 @@ private:
     bool bHasActiveFrame = false;
     IRHITextureView* AcquiredColorImage = nullptr;
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
+    TArray<uint32_t> CurrentBoundTextureSlots;
     IRHIGraphicsPipeline* CurrentPipeline = nullptr;
     FShaderProgram* CurrentProgram = nullptr;
     FVertexBuffer* CurrentVertexBuffer = nullptr;
