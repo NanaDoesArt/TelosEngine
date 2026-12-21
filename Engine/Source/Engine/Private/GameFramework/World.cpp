@@ -254,9 +254,11 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
     {
         PendingBeginPlayObjectIds.Add(ObjectId);
     }
-    else if (bHasBegunPlay && BegunPlayObjectIds.Add(ObjectId))
+    else if (bHasBegunPlay && !Cast<WGameRule>(&WorldObject)
+        && BegunPlayObjectIds.Add(ObjectId))
     {
-        // Objects created after the world's initial BeginPlay pass start immediately.
+        // Ordinary actors created after the initial pass start immediately. WGameRule
+        // is started explicitly by SetGameRuleClass after it becomes the active rule.
         WorldObject.BeginPlay();
     }
 }
