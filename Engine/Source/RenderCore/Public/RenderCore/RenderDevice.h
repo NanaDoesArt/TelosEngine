@@ -11,6 +11,7 @@
 
 class FRHISubmissionThread;
 class IRHIDevice;
+class IRHIFence;
 
 RENUM()
 enum class ERenderGraphicsAPI : uint8_t
@@ -61,6 +62,8 @@ public:
     bool IsInitialized() const;
     ERenderGraphicsAPI GetGraphicsAPI() const;
     FRHIDeviceCapabilities GetCapabilities() const;
+    IRHIFence* GetGraphicsRetirementFence() const { return GraphicsRetirementFence.Get(); }
+    uint64_t GetLastGraphicsRetirementValue() const { return LastGraphicsRetirementValue; }
 
 private:
     friend class FTexture;
@@ -70,8 +73,13 @@ private:
     friend class FShaderProgram;
     friend class FComputePass;
     friend class FRenderTargetResource;
+    friend class FRenderPass;
 
+    uint64_t GetNextGraphicsRetirementValue() const;
+    void CommitGraphicsRetirementValue(uint64_t Value);
     IRHIDevice* GetRHI() const;
     TUniquePtr<IRHIDevice> Device;
+    TUniquePtr<IRHIFence> GraphicsRetirementFence;
+    uint64_t LastGraphicsRetirementValue = 0;
     TUniquePtr<FRHISubmissionThread> SubmissionThread;
 };
