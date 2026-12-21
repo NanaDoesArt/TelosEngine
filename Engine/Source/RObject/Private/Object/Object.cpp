@@ -2029,12 +2029,15 @@ bool FObjectRegistry::CanDestroyObjectTree(const RObject* Root, int32_t* OutPinn
         return false;
     }
 
-    std::vector<const RObject*> Stack{ Root };
+    TArray<const RObject*> Stack;
+    Stack.Reserve(Root->GetChildren().Num() + 1);
+    Stack.Add(Root);
     TSet<const RObject*> Visited;
-    while (!Stack.empty())
+    Visited.Reserve(Root->GetChildren().Num() + 1);
+    while (!Stack.IsEmpty())
     {
-        const RObject* Current = Stack.back();
-        Stack.pop_back();
+        const RObject* Current = Stack[Stack.Num() - 1];
+        Stack.RemoveAtSwap(Stack.Num() - 1);
         if (!Current || !Visited.Add(Current))
             continue;
 
@@ -2049,7 +2052,7 @@ bool FObjectRegistry::CanDestroyObjectTree(const RObject* Root, int32_t* OutPinn
         if (Record->SharedReferenceCount > 0)
             ++Pinned;
         for (RObject* Child : Current->GetChildren())
-            if (Child) Stack.push_back(Child);
+            if (Child) Stack.Add(Child);
     }
     if (OutPinnedCount) *OutPinnedCount = Pinned;
     return Pinned == 0;
