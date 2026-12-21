@@ -13,8 +13,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -220,6 +222,1696 @@ namespace
         Desc.DebugName = "RenderTestSharedGraphicsProgram";
         Desc.bKeepIntermediate = true;
         return Desc;
+    }
+
+    // =========================================================================
+    // Visual test fixtures
+    // =========================================================================
+
+    struct FVisualSolidVertex
+    {
+        float Position[3];
+    };
+
+    struct FVisualColorVertex
+    {
+        float Position[3];
+        uint8_t Color[4];
+    };
+
+    struct FVisualMaterialVertex
+    {
+        float Position[3];
+        float Normal[3];
+        float UV0[2];
+        float UV1[2];
+        uint8_t Color[4];
+    };
+
+    struct FVisualTestImage
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t RowPitch = 0;
+        std::vector<uint8_t> Pixels;
+    };
+
+    constexpr const char* VisualSolidVertexShader = R"(
+        cbuffer SolidParams
+        {
+            float4 u_color;
+            float4 u_rect;
+            float4 u_depth;
+        };
+
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput input)
+        {
+            VertexOutput output;
+            output.Position = float4(
+                input.Position.xy * u_rect.zw + u_rect.xy,
+                u_depth.x,
+                1.0);
+            return output;
+        }
+    )";
+
+    constexpr const char* VisualSolidFragmentShader = R"(
+        cbuffer SolidParams
+        {
+            float4 u_color;
+            float4 u_rect;
+            float4 u_depth;
+        };
+
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput input) : SV_Target0
+        {
+            return u_color;
+        }
+    )";
+
+    constexpr const char* VisualVertexColorVertexShader = R"(
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+            float4 Color : COLOR0;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput input)
+        {
+            VertexOutput output;
+            output.Position = float4(input.Position, 1.0);
+            output.Color = input.Color;
+            return output;
+        }
+    )";
+
+    constexpr const char* VisualVertexColorFragmentShader = R"(
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput input) : SV_Target0
+        {
+            return input.Color;
+        }
+    )";
+
+    constexpr const char* VisualMaterialVertexShader = R"(
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+            float3 Normal : NORMAL;
+            float2 UV0 : TEXCOORD0;
+            float2 UV1 : TEXCOORD1;
+            float4 Color : COLOR0;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+            float3 Normal : NORMAL;
+            float2 UV0 : TEXCOORD0;
+            float2 UV1 : TEXCOORD1;
+            float4 Color : COLOR0;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput input)
+        {
+            VertexOutput output;
+            output.Position = float4(input.Position, 1.0);
+            output.Normal = input.Normal;
+            output.UV0 = input.UV0;
+            output.UV1 = input.UV1;
+            output.Color = input.Color;
+            return output;
+        }
+    )";
+
+    constexpr const char* VisualMaterialFragmentShader = R"(
+        Texture2D<float4> u_albedoTexture;
+        SamplerState u_albedoSampler;
+        Texture2D<float4> u_patternTexture;
+        SamplerState u_patternSampler;
+
+        cbuffer MaterialParams
+        {
+            float4 u_tint;
+        };
+
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+            float3 Normal : NORMAL;
+            float2 UV0 : TEXCOORD0;
+            float2 UV1 : TEXCOORD1;
+            float4 Color : COLOR0;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput input) : SV_Target0
+        {
+            float4 albedo = u_albedoTexture.Sample(u_albedoSampler, input.UV0);
+            float4 pattern = u_patternTexture.Sample(u_patternSampler, input.UV1);
+            float3 normal = normalize(input.Normal);
+            float shade = 0.5 + 0.5 * normal.z;
+            float4 result;
+            result.rgb = albedo.rgb * pattern.rgb * input.Color.rgb * u_tint.rgb * shade;
+            result.a = 1.0;
+            return result;
+        }
+    )";
+
+    constexpr const char* VisualCrossStageVertexShader = R"(
+        Texture2D<float4> u_vertexTexture;
+        SamplerState u_vertexSampler;
+
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+            float2 UV : TEXCOORD0;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+            float2 UV : TEXCOORD0;
+            float4 Tint : COLOR0;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput input)
+        {
+            VertexOutput output;
+            output.Position = float4(input.Position, 1.0);
+            output.UV = input.UV;
+            output.Tint = u_vertexTexture.SampleLevel(u_vertexSampler, input.UV, 0.0);
+            return output;
+        }
+    )";
+
+    constexpr const char* VisualCrossStageFragmentShader = R"(
+        Texture2D<float4> u_fragmentTexture;
+        SamplerState u_fragmentSampler;
+
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+            float2 UV : TEXCOORD0;
+            float4 Tint : COLOR0;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput input) : SV_Target0
+        {
+            float4 baseColor = u_fragmentTexture.Sample(u_fragmentSampler, input.UV);
+            return float4(baseColor.rgb * input.Tint.rgb, 1.0);
+        }
+    )";
+
+    constexpr const char* VisualComputeBufferShader = R"(
+        cbuffer ComputeParams
+        {
+            float4 u_bias;
+        };
+
+        RWStructuredBuffer<float4> u_input;
+        RWStructuredBuffer<float4> u_output;
+
+        [shader("compute")]
+        [numthreads(64, 1, 1)]
+        void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+        {
+            uint index = dispatchThreadId.x;
+            float4 value = u_input[index];
+            u_output[index] = float4(
+                value.x * 2.0 + u_bias.x,
+                value.y * 2.0 + u_bias.y,
+                value.z * 2.0 + u_bias.z,
+                1.0);
+        }
+    )";
+
+    constexpr const char* VisualComputeReadOnlyShader = R"(
+        StructuredBuffer<float4> u_readOnlyInput;
+        RWStructuredBuffer<float4> u_writeOnlyOutput;
+
+        [shader("compute")]
+        [numthreads(64, 1, 1)]
+        void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+        {
+            uint index = dispatchThreadId.x;
+            float4 value = u_readOnlyInput[index];
+            u_writeOnlyOutput[index] = float4(
+                value.x + 1.0,
+                value.y + 2.0,
+                value.z + 3.0,
+                1.0);
+        }
+    )";
+
+    bool CreateVisualGraphicsProgram(
+        IShaderProgramFactory& Factory,
+        FRenderDevice& Device,
+        const char* VertexSource,
+        const char* FragmentSource,
+        const char* DebugName,
+        FShaderProgram& OutProgram)
+    {
+        FShaderProgramSourceDesc Source;
+        Source.VertexSource = VertexSource;
+        Source.FragmentSource = FragmentSource;
+        Source.VertexEntryPoint = "VSMain";
+        Source.FragmentEntryPoint = "PSMain";
+        Source.DebugName = DebugName;
+        Source.bKeepIntermediate = true;
+        return Factory.CreateProgram(Device, Source, OutProgram) && OutProgram.IsValid();
+    }
+
+    bool CreateVisualComputeProgram(
+        IShaderProgramFactory& Factory,
+        FRenderDevice& Device,
+        const char* ComputeSource,
+        const char* DebugName,
+        FShaderProgram& OutProgram)
+    {
+        FShaderProgramSourceDesc Source;
+        Source.ComputeSource = ComputeSource;
+        Source.ComputeEntryPoint = "CSMain";
+        Source.DebugName = DebugName;
+        Source.bKeepIntermediate = true;
+        return Factory.CreateProgram(Device, Source, OutProgram) && OutProgram.IsValid();
+    }
+
+    bool MakeVisualUniform(const char* Name, FShaderUniform& OutUniform)
+    {
+        FShaderUniformDesc Desc;
+        Desc.Name = Name;
+        return OutUniform.Create(Desc);
+    }
+
+    bool GetVisualPixel(
+        const FVisualTestImage& Image,
+        uint32_t X, uint32_t Y,
+        uint8_t OutRGBA[4])
+    {
+        if (X >= Image.Width || Y >= Image.Height
+            || Image.Pixels.empty())
+        {
+            return false;
+        }
+        const size_t Offset = static_cast<size_t>(Y) * Image.RowPitch
+            + static_cast<size_t>(X) * 4u;
+        if (Offset + 4 > Image.Pixels.size())
+            return false;
+        std::memcpy(OutRGBA, Image.Pixels.data() + Offset, 4);
+        return true;
+    }
+
+    bool CheckVisualPixel(
+        const FVisualTestImage& Image,
+        const char* TestName,
+        const char* PointName,
+        uint32_t X, uint32_t Y,
+        uint8_t ExpectedR, uint8_t ExpectedG, uint8_t ExpectedB,
+        int Tolerance)
+    {
+        uint8_t Pixel[4] = {0, 0, 0, 0};
+        if (!GetVisualPixel(Image, X, Y, Pixel))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] {} failed: probe '{}' ({},{}) is outside the readback image.",
+                TestName, PointName, X, Y);
+            return false;
+        }
+
+        const int DiffR = std::abs(static_cast<int>(Pixel[0]) - static_cast<int>(ExpectedR));
+        const int DiffG = std::abs(static_cast<int>(Pixel[1]) - static_cast<int>(ExpectedG));
+        const int DiffB = std::abs(static_cast<int>(Pixel[2]) - static_cast<int>(ExpectedB));
+        if (DiffR <= Tolerance && DiffG <= Tolerance && DiffB <= Tolerance)
+            return true;
+
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Visual] {} failed at '{}' ({},{}): got RGB=({},{},{}), expected ~({},{},{}) tol={}.",
+            TestName, PointName, X, Y,
+            Pixel[0], Pixel[1], Pixel[2],
+            ExpectedR, ExpectedG, ExpectedB, Tolerance);
+        return false;
+    }
+
+    bool ReadbackVisualTarget(
+        IRHIDevice& RHI,
+        FRenderDevice& Device,
+        FTexture& ColorTexture,
+        uint32_t Width,
+        uint32_t Height,
+        FVisualTestImage& OutImage)
+    {
+        IRHITexture* SourceTexture = ColorTexture.GetRHITexture();
+        IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
+        if (!SourceTexture || !CopyQueue)
+            return false;
+
+        constexpr uint32_t BytesPerPixel = 4;
+        const uint32_t RowAlignment = std::max(
+            1u, RHI.GetCapabilities().TextureTransferRowPitchAlignment);
+        const uint64_t MinimumRowPitch = static_cast<uint64_t>(Width) * BytesPerPixel;
+        const uint64_t RowPitch =
+            ((MinimumRowPitch + RowAlignment - 1) / RowAlignment) * RowAlignment;
+        const uint32_t SliceAlignment = std::max(
+            1u, RHI.GetCapabilities().TextureTransferSlicePitchAlignment);
+        const uint64_t MinimumSlicePitch = RowPitch * Height;
+        const uint64_t SlicePitch =
+            ((MinimumSlicePitch + SliceAlignment - 1) / SliceAlignment) * SliceAlignment;
+        if (RowPitch > UINT32_MAX || SlicePitch > UINT32_MAX)
+            return false;
+
+        FRHITextureDataLayout Layout;
+        Layout.RowPitch = static_cast<uint32_t>(RowPitch);
+        Layout.SlicePitch = static_cast<uint32_t>(SlicePitch);
+
+        FRHITextureRegion Region;
+        Region.Width = Width;
+        Region.Height = Height;
+        Region.Depth = 1;
+
+        FRHIBufferCreateDesc BufferDesc;
+        BufferDesc.Size = SlicePitch;
+        BufferDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
+        BufferDesc.bHostReadable = true;
+        BufferDesc.DebugName = "RenderTestVisualReadback";
+
+        TUniquePtr<IRHIBuffer> ReadbackBuffer = RHI.CreateBuffer(BufferDesc);
+        TUniquePtr<IRHICommandAllocator> Allocator =
+            RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
+        if (!ReadbackBuffer.IsValid() || !Allocator.IsValid())
+            return false;
+
+        TUniquePtr<IRHICommandList> CommandList =
+            RHI.CreateCommandList(ERHICommandQueueType::Copy, *Allocator);
+        TUniquePtr<IRHIFence> Fence = RHI.CreateFence();
+        if (!CommandList.IsValid() || !Fence.IsValid() || !CommandList->Begin())
+            return false;
+
+        FRHIResourceBarrierDesc ToCopySource;
+        ToCopySource.Resource = SourceTexture;
+        ToCopySource.Before = ERHIResourceState::ShaderResource;
+        ToCopySource.After = ERHIResourceState::CopySource;
+
+        FRHIResourceBarrierDesc BackToShaderResource;
+        BackToShaderResource.Resource = SourceTexture;
+        BackToShaderResource.Before = ERHIResourceState::CopySource;
+        BackToShaderResource.After = ERHIResourceState::ShaderResource;
+
+        if (!CommandList->ResourceBarrier(&ToCopySource, 1)
+            || !CommandList->CopyTextureToBuffer(
+                *ReadbackBuffer, Layout, *SourceTexture, Region)
+            || !CommandList->ResourceBarrier(&BackToShaderResource, 1)
+            || !CommandList->End())
+        {
+            return false;
+        }
+
+        FRHIQueueSubmitDesc SubmitDesc;
+        SubmitDesc.CommandLists.Add(CommandList.Get());
+
+        IRHIFence* GraphicsFence = Device.GetGraphicsRetirementFence();
+        const uint64_t GraphicsValue = Device.GetLastGraphicsRetirementValue();
+        if (GraphicsFence && GraphicsValue)
+        {
+            FRHIQueueFencePoint GraphicsWait;
+            GraphicsWait.Fence = GraphicsFence;
+            GraphicsWait.Value = GraphicsValue;
+            SubmitDesc.Waits.Add(GraphicsWait);
+        }
+        else
+        {
+            RHI.WaitIdle();
+        }
+
+        FRHIQueueFencePoint Signal;
+        Signal.Fence = Fence.Get();
+        Signal.Value = 1;
+        SubmitDesc.Signals.Add(Signal);
+        if (!RHIIsSuccess(CopyQueue->Submit(SubmitDesc)))
+            return false;
+        if (!RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
+        {
+            RHI.WaitIdle();
+            return false;
+        }
+
+        OutImage.Width = Width;
+        OutImage.Height = Height;
+        OutImage.RowPitch = static_cast<uint32_t>(RowPitch);
+        OutImage.Pixels.resize(static_cast<size_t>(SlicePitch));
+        return ReadbackBuffer->Readback(0, OutImage.Pixels.data(), SlicePitch);
+    }
+
+    constexpr std::array<FVisualSolidVertex, 6> MakeVisualFullscreenQuad()
+    {
+        return {{
+            {{-1.0f,  1.0f, 0.0f}},
+            {{-1.0f, -1.0f, 0.0f}},
+            {{ 1.0f,  1.0f, 0.0f}},
+            {{ 1.0f,  1.0f, 0.0f}},
+            {{-1.0f, -1.0f, 0.0f}},
+            {{ 1.0f, -1.0f, 0.0f}}
+        }};
+    }
+
+    constexpr std::array<FVisualColorVertex, 6> MakeVisualColorQuad()
+    {
+        return {{
+            {{-1.0f,  1.0f, 0.0f}, {255, 0, 0, 255}},
+            {{-1.0f, -1.0f, 0.0f}, {0, 0, 255, 255}},
+            {{ 1.0f,  1.0f, 0.0f}, {0, 255, 0, 255}},
+            {{ 1.0f,  1.0f, 0.0f}, {0, 255, 0, 255}},
+            {{-1.0f, -1.0f, 0.0f}, {0, 0, 255, 255}},
+            {{ 1.0f, -1.0f, 0.0f}, {255, 255, 255, 255}}
+        }};
+    }
+
+    constexpr std::array<FVisualMaterialVertex, 6> MakeVisualMaterialQuad()
+    {
+        auto Vertex = [](float X, float Y, float U, float V) -> FVisualMaterialVertex
+        {
+            FVisualMaterialVertex Result{};
+            Result.Position[0] = X;
+            Result.Position[1] = Y;
+            Result.Position[2] = 0.0f;
+            Result.Normal[0] = 1.0f;
+            Result.Normal[1] = 0.0f;
+            Result.Normal[2] = 0.0f;
+            Result.UV0[0] = U;
+            Result.UV0[1] = V;
+            Result.UV1[0] = U;
+            Result.UV1[1] = V;
+            Result.Color[0] = 128;
+            Result.Color[1] = 128;
+            Result.Color[2] = 128;
+            Result.Color[3] = 255;
+            return Result;
+        };
+        return {{
+            Vertex(-1.0f,  1.0f, 0.0f, 0.0f),
+            Vertex(-1.0f, -1.0f, 0.0f, 1.0f),
+            Vertex( 1.0f,  1.0f, 1.0f, 0.0f),
+            Vertex( 1.0f,  1.0f, 1.0f, 0.0f),
+            Vertex(-1.0f, -1.0f, 0.0f, 1.0f),
+            Vertex( 1.0f, -1.0f, 1.0f, 1.0f)
+        }};
+    }
+
+    constexpr std::array<FVisualColorVertex, 6> MakeVisualCrossStageQuad()
+    {
+        return {{
+            {{-1.0f,  1.0f, 0.0f}, {0, 0, 0, 255}},
+            {{-1.0f, -1.0f, 0.0f}, {0, 0, 0, 255}},
+            {{ 1.0f,  1.0f, 0.0f}, {0, 0, 0, 255}},
+            {{ 1.0f,  1.0f, 0.0f}, {0, 0, 0, 255}},
+            {{-1.0f, -1.0f, 0.0f}, {0, 0, 0, 255}},
+            {{ 1.0f, -1.0f, 0.0f}, {0, 0, 0, 255}}
+        }};
+    }
+
+    // Shared vertex layout helper for the cross-stage quad: Position + UV.
+    struct FVisualCrossStageVertex
+    {
+        float Position[3];
+        float UV[2];
+    };
+
+    constexpr std::array<FVisualCrossStageVertex, 6> MakeVisualCrossStageVertices()
+    {
+        return {{
+            {{-1.0f,  1.0f, 0.0f}, {0.0f, 0.0f}},
+            {{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}},
+            {{ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}},
+            {{ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}},
+            {{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}},
+            {{ 1.0f, -1.0f, 0.0f}, {1.0f, 1.0f}}
+        }};
+    }
+
+    constexpr std::array<FVisualSolidVertex, 6> MakeVisualWindingTriangles()
+    {
+        // Left triangle is counter-clockwise in NDC (positive signed area with
+        // +Y up). Right triangle uses the opposite winding for culling checks.
+        return {{
+            {{-0.9f,  0.9f, 0.0f}},
+            {{-0.9f, -0.9f, 0.0f}},
+            {{-0.1f, -0.9f, 0.0f}},
+            {{ 0.9f,  0.9f, 0.0f}},
+            {{ 0.9f, -0.9f, 0.0f}},
+            {{ 0.1f, -0.9f, 0.0f}}
+        }};
+    }
+
+    constexpr uint32_t VisualTestTargetWidth = 256;
+    constexpr uint32_t VisualTestTargetHeight = 256;
+
+    bool CreateVisualVertexBuffer(
+        FRenderDevice& Device,
+        FVertexBuffer& OutBuffer,
+        const char* DebugName,
+        const void* Data,
+        uint32_t DataSize,
+        uint16_t Stride,
+        std::initializer_list<FRenderVertexAttribute> Attributes)
+    {
+        FRenderVertexBufferDesc Desc;
+        Desc.DebugName = DebugName;
+        Desc.Size = DataSize;
+        Desc.Layout.Stride = Stride;
+        for (const FRenderVertexAttribute& Attribute : Attributes)
+        {
+            if (Desc.Layout.AttributeCount >= FRenderVertexLayout::MaxAttributes)
+                return false;
+            Desc.Layout.Attributes[Desc.Layout.AttributeCount++] = Attribute;
+        }
+        return OutBuffer.Create(Device, Desc, Data);
+    }
+
+    bool CreateVisualColorTexture(
+        FRenderDevice& Device,
+        FTexture& OutTexture,
+        uint8_t R, uint8_t G, uint8_t B, uint8_t A)
+    {
+        FTextureDesc Desc;
+        Desc.Width = 1;
+        Desc.Height = 1;
+        Desc.Depth = 1;
+        Desc.Format = EPixelFormat::RGBA8;
+        if (!OutTexture.Create(Device, Desc))
+            return false;
+        const std::array<uint8_t, 4> Texel{{R, G, B, A}};
+        return OutTexture.Update(0, 0, 0, 1, 1, Texel.data(),
+            static_cast<uint32_t>(Texel.size()));
+    }
+
+    struct FVisualTestRunner
+    {
+        FRenderDevice& Device;
+        IShaderProgramFactory& Factory;
+        IRHIDevice& RHI;
+        FRenderTargetResource Target;
+
+        FShaderProgram SolidProgram;
+        FShaderProgram VertexColorProgram;
+        FShaderProgram MaterialProgram;
+        FShaderProgram CrossStageProgram;
+
+        FVertexBuffer FullscreenSolidVB;
+        FVertexBuffer ColorQuadVB;
+        FVertexBuffer MaterialQuadVB;
+        FVertexBuffer CrossStageVB;
+
+        FShaderUniform ColorUniform;
+        FShaderUniform RectUniform;
+        FShaderUniform DepthUniform;
+        FShaderUniform TintUniform;
+        FShaderUniform AlbedoSamplerUniform;
+        FShaderUniform PatternSamplerUniform;
+        FShaderUniform VertexSamplerUniform;
+        FShaderUniform FragmentSamplerUniform;
+
+        bool bSolidProgramValid = false;
+        bool bVertexColorProgramValid = false;
+        bool bMaterialProgramValid = false;
+        bool bCrossStageProgramValid = false;
+        bool bFullscreenSolidVBValid = false;
+        bool bColorQuadVBValid = false;
+        bool bMaterialQuadVBValid = false;
+        bool bCrossStageVBValid = false;
+        bool bSolidUniformsValid = false;
+        bool bMaterialUniformsValid = false;
+        bool bCrossStageUniformsValid = false;
+
+        int32_t Passed = 0;
+        int32_t Failed = 0;
+
+        FVisualTestRunner(
+            FRenderDevice& InDevice,
+            IShaderProgramFactory& InFactory,
+            IRHIDevice& InRHI)
+            : Device(InDevice), Factory(InFactory), RHI(InRHI)
+        {
+        }
+
+        bool Initialize()
+        {
+            FRenderTargetResourceDesc TargetDesc;
+            TargetDesc.Width = VisualTestTargetWidth;
+            TargetDesc.Height = VisualTestTargetHeight;
+            TargetDesc.ColorFormat = EPixelFormat::RGBA8;
+            if (!Target.Create(Device, TargetDesc))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RenderTest/Visual] Failed to create the {}x{} offscreen visual target.",
+                    VisualTestTargetWidth, VisualTestTargetHeight);
+                return false;
+            }
+
+            bSolidProgramValid = CreateVisualGraphicsProgram(
+                Factory, Device, VisualSolidVertexShader, VisualSolidFragmentShader,
+                "RenderTestVisualSolidProgram", SolidProgram);
+            bVertexColorProgramValid = CreateVisualGraphicsProgram(
+                Factory, Device, VisualVertexColorVertexShader, VisualVertexColorFragmentShader,
+                "RenderTestVisualVertexColorProgram", VertexColorProgram);
+            bMaterialProgramValid = CreateVisualGraphicsProgram(
+                Factory, Device, VisualMaterialVertexShader, VisualMaterialFragmentShader,
+                "RenderTestVisualMaterialProgram", MaterialProgram);
+            bCrossStageProgramValid = CreateVisualGraphicsProgram(
+                Factory, Device, VisualCrossStageVertexShader, VisualCrossStageFragmentShader,
+                "RenderTestVisualCrossStageProgram", CrossStageProgram);
+
+            if (!bSolidProgramValid)
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] Solid fixture program creation failed.");
+            if (!bVertexColorProgramValid)
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] Vertex-color fixture program creation failed.");
+            if (!bMaterialProgramValid)
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] Material fixture program creation failed.");
+            if (!bCrossStageProgramValid)
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] Cross-stage fixture program creation failed.");
+
+            constexpr auto FullscreenVertices = MakeVisualFullscreenQuad();
+            bFullscreenSolidVBValid = CreateVisualVertexBuffer(
+                Device, FullscreenSolidVB, "RenderTestVisualFullscreenSolidVB",
+                FullscreenVertices.data(), static_cast<uint32_t>(sizeof(FullscreenVertices)),
+                static_cast<uint16_t>(sizeof(FVisualSolidVertex)),
+                {{
+                    ERenderVertexElement::Position,
+                    ERenderVertexFormat::Float3,
+                    static_cast<uint16_t>(offsetof(FVisualSolidVertex, Position))
+                }});
+
+            constexpr auto ColorVertices = MakeVisualColorQuad();
+            bColorQuadVBValid = CreateVisualVertexBuffer(
+                Device, ColorQuadVB, "RenderTestVisualColorQuadVB",
+                ColorVertices.data(), static_cast<uint32_t>(sizeof(ColorVertices)),
+                static_cast<uint16_t>(sizeof(FVisualColorVertex)),
+                {{
+                    { ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+                      static_cast<uint16_t>(offsetof(FVisualColorVertex, Position)) },
+                    { ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
+                      static_cast<uint16_t>(offsetof(FVisualColorVertex, Color)) }
+                }});
+
+            constexpr auto MaterialVertices = MakeVisualMaterialQuad();
+            bMaterialQuadVBValid = CreateVisualVertexBuffer(
+                Device, MaterialQuadVB, "RenderTestVisualMaterialQuadVB",
+                MaterialVertices.data(), static_cast<uint32_t>(sizeof(MaterialVertices)),
+                static_cast<uint16_t>(sizeof(FVisualMaterialVertex)),
+                {{
+                    { ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+                      static_cast<uint16_t>(offsetof(FVisualMaterialVertex, Position)) },
+                    { ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
+                      static_cast<uint16_t>(offsetof(FVisualMaterialVertex, Normal)) },
+                    { ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
+                      static_cast<uint16_t>(offsetof(FVisualMaterialVertex, UV0)) },
+                    { ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
+                      static_cast<uint16_t>(offsetof(FVisualMaterialVertex, UV1)) },
+                    { ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
+                      static_cast<uint16_t>(offsetof(FVisualMaterialVertex, Color)) }
+                }});
+
+            constexpr auto CrossStageVertices = MakeVisualCrossStageVertices();
+            bCrossStageVBValid = CreateVisualVertexBuffer(
+                Device, CrossStageVB, "RenderTestVisualCrossStageVB",
+                CrossStageVertices.data(), static_cast<uint32_t>(sizeof(CrossStageVertices)),
+                static_cast<uint16_t>(sizeof(FVisualCrossStageVertex)),
+                {{
+                    { ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+                      static_cast<uint16_t>(offsetof(FVisualCrossStageVertex, Position)) },
+                    { ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
+                      static_cast<uint16_t>(offsetof(FVisualCrossStageVertex, UV)) }
+                }});
+
+            if (!bFullscreenSolidVBValid || !bColorQuadVBValid
+                || !bMaterialQuadVBValid || !bCrossStageVBValid)
+            {
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] Failed to create one or more visual test vertex buffers.");
+            }
+
+            bSolidUniformsValid = MakeVisualUniform("u_color", ColorUniform)
+                && MakeVisualUniform("u_rect", RectUniform)
+                && MakeVisualUniform("u_depth", DepthUniform);
+            bMaterialUniformsValid = MakeVisualUniform("u_tint", TintUniform)
+                && MakeVisualUniform("u_albedoSampler", AlbedoSamplerUniform)
+                && MakeVisualUniform("u_patternSampler", PatternSamplerUniform);
+            bCrossStageUniformsValid = MakeVisualUniform("u_vertexSampler", VertexSamplerUniform)
+                && MakeVisualUniform("u_fragmentSampler", FragmentSamplerUniform);
+            if (!bSolidUniformsValid || !bMaterialUniformsValid || !bCrossStageUniformsValid)
+            {
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] Failed to create one or more visual test uniform bindings.");
+                return false;
+            }
+            return true;
+        }
+
+        bool Readback(FVisualTestImage& OutImage)
+        {
+            FTexture* ColorTexture = Target.GetColorTexture();
+            return ColorTexture
+                && ReadbackVisualTarget(RHI, Device, *ColorTexture,
+                    VisualTestTargetWidth, VisualTestTargetHeight, OutImage);
+        }
+
+        void Report(const char* TestName, bool bPassed)
+        {
+            if (bPassed)
+            {
+                ++Passed;
+                TELOS_LOG(LogCore, Info, "[RenderTest/Visual] {} passed.", TestName);
+            }
+            else
+            {
+                ++Failed;
+                TELOS_LOG(LogCore, Error, "[RenderTest/Visual] {} failed.", TestName);
+            }
+        }
+    };
+
+    bool RunVisualVertexColorTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bVertexColorProgramValid || !Runner.bColorQuadVBValid)
+            return false;
+
+        FVisualTestImage Image;
+        bool bOk = true;
+        if (!Runner.Target.BeginFrame())
+            return false;
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass)
+            return false;
+
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+
+        FRenderPipelineState State;
+        State.CullMode = ERenderCullMode::None;
+        State.bDepthTest = false;
+        State.bDepthWrite = false;
+        Pass->BindVertexBuffer(Runner.ColorQuadVB);
+        Pass->SetPipelineState(State);
+        Pass->BindProgram(Runner.VertexColorProgram);
+        if (!Pass->Draw(6))
+            bOk = false;
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+
+        // Bilinear color quad: red top-left, green top-right, blue bottom-left,
+        // white bottom-right. Probe near each corner plus the center to validate
+        // UNorm8x4 attribute conversion, layout binding and interpolation.
+        if (!CheckVisualPixel(Image, "VertexColor", "top-left", 2, 2, 250, 2, 2, 4)) bOk = false;
+        if (!CheckVisualPixel(Image, "VertexColor", "top-right", 253, 2, 5, 253, 2, 4)) bOk = false;
+        if (!CheckVisualPixel(Image, "VertexColor", "bottom-left", 2, 253, 5, 2, 253, 4)) bOk = false;
+        if (!CheckVisualPixel(Image, "VertexColor", "bottom-right", 253, 253, 250, 253, 253, 4)) bOk = false;
+        if (!CheckVisualPixel(Image, "VertexColor", "center", 128, 128, 128, 128, 128, 4)) bOk = false;
+        return bOk;
+    }
+
+    bool RunVisualDepthTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bSolidProgramValid || !Runner.bFullscreenSolidVBValid
+            || !Runner.bSolidUniformsValid)
+            return false;
+
+        const std::array<float, 4> FullRect{{0.0f, 0.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> Red{{1.0f, 0.0f, 0.0f, 1.0f}};
+        const std::array<float, 4> Green{{0.0f, 1.0f, 0.0f, 1.0f}};
+        const std::array<float, 4> Blue{{0.0f, 0.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> Yellow{{1.0f, 1.0f, 0.0f, 1.0f}};
+        const std::array<float, 4> DepthNear{{0.25f, 0.0f, 0.0f, 0.0f}};
+        const std::array<float, 4> DepthMid{{0.50f, 0.0f, 0.0f, 0.0f}};
+        const std::array<float, 4> DepthMidUpper{{0.55f, 0.0f, 0.0f, 0.0f}};
+        const std::array<float, 4> DepthFar{{0.75f, 0.0f, 0.0f, 0.0f}};
+
+        bool bOk = true;
+        FVisualTestImage Image;
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass || !Runner.Target.BeginFrame())
+            return false;
+
+        // Scene A: LessEqual depth ordering with depth writes.
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = true;
+            State.bDepthWrite = true;
+            State.DepthCompare = ERenderDepthCompare::LessEqual;
+            Pass->SetPipelineState(State);
+
+            const auto DrawSolid = [&](const std::array<float, 4>& Color,
+                                       const std::array<float, 4>& Depth) -> bool
+            {
+                Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+                Pass->BindProgram(Runner.SolidProgram);
+                return Pass->SetUniform(Runner.ColorUniform, Color.data(), 1)
+                    && Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                    && Pass->SetUniform(Runner.DepthUniform, Depth.data(), 1)
+                    && Pass->Draw(6);
+            };
+
+            if (!DrawSolid(Red, DepthFar)) bOk = false;
+            if (!DrawSolid(Green, DepthNear)) bOk = false;
+            if (!DrawSolid(Blue, DepthMid)) bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "DepthOrder", "center", 128, 128, 0, 255, 0, 2))
+            bOk = false;
+
+        // Scene B1: Greater compare rejects the nearer fragment.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = true;
+            Pass->SetPipelineState(State);
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+
+            State.bDepthTest = true;
+            State.bDepthWrite = false;
+            State.DepthCompare = ERenderDepthCompare::Greater;
+            Pass->SetPipelineState(State);
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Green.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthNear.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "DepthGreaterReject", "center", 128, 128, 255, 0, 0, 2))
+            bOk = false;
+
+        // Scene B2: Greater accepts farther fragments and depth writes stay off.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = true;
+            Pass->SetPipelineState(State);
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+
+            State.bDepthTest = true;
+            State.bDepthWrite = false;
+            State.DepthCompare = ERenderDepthCompare::Greater;
+            Pass->SetPipelineState(State);
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Blue.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthFar.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Yellow.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMidUpper.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "DepthGreaterAcceptNoWrite", "center", 128, 128, 255, 255, 0, 2))
+            bOk = false;
+        return bOk;
+    }
+
+    bool RunVisualBlendTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bSolidProgramValid || !Runner.bFullscreenSolidVBValid
+            || !Runner.bSolidUniformsValid)
+            return false;
+
+        const std::array<float, 4> FullRect{{0.0f, 0.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> White{{1.0f, 1.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> RedHalf{{1.0f, 0.0f, 0.0f, 0.5f}};
+        const std::array<float, 4> BlueHalf{{0.0f, 0.0f, 1.0f, 0.5f}};
+        const std::array<float, 4> Source{{0.25f, 0.75f, 0.5f, 1.0f}};
+        const std::array<float, 4> DepthMid{{0.5f, 0.0f, 0.0f, 0.0f}};
+
+        bool bOk = true;
+        FVisualTestImage Image;
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass)
+            return false;
+
+        // Write masks via explicit per-target blend state.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = false;
+            FRenderBlendAttachmentState Blend;
+            Blend.bEnabled = false;
+            Blend.WriteMask = ERenderColorWriteMask::Red | ERenderColorWriteMask::Blue;
+            State.ColorBlendStates.Add(Blend);
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->SetPipelineState(State);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, White.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "BlendWriteMask", "center", 128, 128, 255, 0, 255, 2))
+            bOk = false;
+
+        // Straight-alpha compositing across two draws.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = false;
+            FRenderBlendAttachmentState Blend;
+            Blend.bEnabled = true;
+            Blend.SourceColor = ERenderBlendFactor::SourceAlpha;
+            Blend.DestinationColor = ERenderBlendFactor::OneMinusSourceAlpha;
+            Blend.ColorOperation = ERenderBlendOperation::Add;
+            Blend.SourceAlpha = ERenderBlendFactor::One;
+            Blend.DestinationAlpha = ERenderBlendFactor::OneMinusSourceAlpha;
+            Blend.AlphaOperation = ERenderBlendOperation::Add;
+            Blend.WriteMask = ERenderColorWriteMask::All;
+            State.ColorBlendStates.Add(Blend);
+            Pass->SetPipelineState(State);
+
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, RedHalf.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, BlueHalf.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "BlendAlpha", "center", 128, 128, 64, 0, 128, 4))
+            bOk = false;
+
+        struct FBlendOpCase
+        {
+            const char* Name;
+            ERenderBlendOperation Operation;
+            uint8_t R;
+            uint8_t G;
+            uint8_t B;
+        };
+        const FBlendOpCase OpCases[] = {
+            { "Subtract", ERenderBlendOperation::Subtract, 0, 63, 0 },
+            { "ReverseSubtract", ERenderBlendOperation::ReverseSubtract, 64, 0, 0 },
+            { "Minimum", ERenderBlendOperation::Minimum, 64, 128, 128 },
+            { "Maximum", ERenderBlendOperation::Maximum, 128, 191, 128 }
+        };
+        for (const FBlendOpCase& Case : OpCases)
+        {
+            if (!Runner.Target.BeginFrame())
+                return false;
+            Pass->SetClearColor(FLinearColor(0.5f, 0.5f, 0.5f, 1.0f));
+            if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+                return false;
+            {
+                FRenderPipelineState State;
+                State.CullMode = ERenderCullMode::None;
+                State.bDepthTest = false;
+                State.bDepthWrite = false;
+                FRenderBlendAttachmentState Blend;
+                Blend.bEnabled = true;
+                Blend.SourceColor = ERenderBlendFactor::One;
+                Blend.DestinationColor = ERenderBlendFactor::One;
+                Blend.ColorOperation = Case.Operation;
+                Blend.SourceAlpha = ERenderBlendFactor::One;
+                Blend.DestinationAlpha = ERenderBlendFactor::Zero;
+                Blend.AlphaOperation = ERenderBlendOperation::Add;
+                Blend.WriteMask = ERenderColorWriteMask::All;
+                State.ColorBlendStates.Add(Blend);
+                Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+                Pass->SetPipelineState(State);
+                Pass->BindProgram(Runner.SolidProgram);
+                if (!Pass->SetUniform(Runner.ColorUniform, Source.data(), 1)
+                    || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                    || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                    || !Pass->Draw(6))
+                    bOk = false;
+            }
+            if (!Pass->End() || !Runner.Target.EndFrame())
+                bOk = false;
+            if (!bOk || !Runner.Readback(Image))
+                return false;
+            if (!CheckVisualPixel(Image, "BlendOp", Case.Name, 128, 128,
+                    Case.R, Case.G, Case.B, 3))
+                bOk = false;
+        }
+        return bOk;
+    }
+
+    bool RunVisualCullTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bSolidProgramValid || !Runner.bSolidUniformsValid)
+            return false;
+
+        constexpr auto Vertices = MakeVisualWindingTriangles();
+        FVertexBuffer TriangleVB;
+        if (!CreateVisualVertexBuffer(
+                Runner.Device, TriangleVB, "RenderTestVisualWindingTrianglesVB",
+                Vertices.data(), static_cast<uint32_t>(sizeof(Vertices)),
+                static_cast<uint16_t>(sizeof(FVisualSolidVertex)),
+                {{
+                    ERenderVertexElement::Position,
+                    ERenderVertexFormat::Float3,
+                    static_cast<uint16_t>(offsetof(FVisualSolidVertex, Position))
+                }}))
+            return false;
+
+        const std::array<float, 4> FullRect{{0.0f, 0.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> Red{{1.0f, 0.0f, 0.0f, 1.0f}};
+        const std::array<float, 4> DepthMid{{0.5f, 0.0f, 0.0f, 0.0f}};
+
+        struct FCullCase
+        {
+            const char* Name;
+            ERenderCullMode CullMode;
+            ERenderFrontFace FrontFace;
+            bool bLeftVisible;
+            bool bRightVisible;
+        };
+        const FCullCase Cases[] = {
+            { "NoCull", ERenderCullMode::None,
+              ERenderFrontFace::CounterClockwise, true, true },
+            { "CullCCW", ERenderCullMode::CounterClockwise,
+              ERenderFrontFace::CounterClockwise, false, true },
+            { "CullCW", ERenderCullMode::Clockwise,
+              ERenderFrontFace::CounterClockwise, true, false },
+            { "CullCWFrontCW", ERenderCullMode::Clockwise,
+              ERenderFrontFace::Clockwise, true, false }
+        };
+
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass)
+            return false;
+        bool bOk = true;
+        FVisualTestImage Image;
+        for (const FCullCase& Case : Cases)
+        {
+            if (!Runner.Target.BeginFrame())
+                return false;
+            Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+            if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+                return false;
+            {
+                FRenderPipelineState State;
+                State.CullMode = Case.CullMode;
+                State.FrontFace = Case.FrontFace;
+                State.bDepthTest = false;
+                State.bDepthWrite = false;
+                Pass->BindVertexBuffer(TriangleVB);
+                Pass->SetPipelineState(State);
+                Pass->BindProgram(Runner.SolidProgram);
+                if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+                    || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                    || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                    || !Pass->Draw(6))
+                    bOk = false;
+            }
+            if (!Pass->End() || !Runner.Target.EndFrame())
+                bOk = false;
+            if (!bOk || !Runner.Readback(Image))
+                return false;
+            const uint8_t LeftR = Case.bLeftVisible ? 255 : 0;
+            const uint8_t RightR = Case.bRightVisible ? 255 : 0;
+            if (!CheckVisualPixel(Image, "Cull", Case.Name, 64, 192, LeftR, 0, 0, 2))
+                bOk = false;
+            if (!CheckVisualPixel(Image, "Cull", Case.Name, 192, 192, RightR, 0, 0, 2))
+                bOk = false;
+        }
+        return bOk;
+    }
+
+    bool RunVisualMaterialTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bMaterialProgramValid || !Runner.bMaterialQuadVBValid
+            || !Runner.bMaterialUniformsValid)
+            return false;
+
+        FTexture AlbedoTexture;
+        FTexture PatternTexture;
+        if (!CreateVisualColorTexture(Runner.Device, AlbedoTexture, 255, 255, 128, 255)
+            || !CreateVisualColorTexture(Runner.Device, PatternTexture, 255, 128, 255, 255))
+            return false;
+
+        const std::array<float, 4> Tint{{1.0f, 0.5f, 1.0f, 1.0f}};
+        bool bOk = true;
+        FVisualTestImage Image;
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass || !Runner.Target.BeginFrame())
+            return false;
+
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = false;
+            Pass->BindVertexBuffer(Runner.MaterialQuadVB);
+            Pass->SetPipelineState(State);
+            Pass->BindProgram(Runner.MaterialProgram);
+            if (!Pass->SetUniform(Runner.TintUniform, Tint.data(), 1))
+                bOk = false;
+            Pass->BindTexture(0, Runner.AlbedoSamplerUniform, AlbedoTexture);
+            Pass->BindTexture(0, Runner.PatternSamplerUniform, PatternTexture);
+            if (!Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+
+        // albedo * pattern * vertex color(0.5) * tint(1,0.5,1) * normal shade(0.5)
+        if (!CheckVisualPixel(Image, "Material", "center", 128, 128, 64, 16, 32, 4))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "Material", "top-left", 32, 32, 64, 16, 32, 4))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "Material", "bottom-right", 224, 224, 64, 16, 32, 4))
+            bOk = false;
+        return bOk;
+    }
+
+    bool RunVisualCrossStageTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bCrossStageProgramValid || !Runner.bCrossStageVBValid
+            || !Runner.bCrossStageUniformsValid)
+            return false;
+
+        FTexture VertexTexture;
+        FTexture FragmentTexture;
+        if (!CreateVisualColorTexture(Runner.Device, VertexTexture, 255, 128, 64, 255)
+            || !CreateVisualColorTexture(Runner.Device, FragmentTexture, 128, 255, 128, 255))
+            return false;
+
+        bool bOk = true;
+        FVisualTestImage Image;
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass || !Runner.Target.BeginFrame())
+            return false;
+
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = false;
+            Pass->BindVertexBuffer(Runner.CrossStageVB);
+            Pass->SetPipelineState(State);
+            Pass->BindProgram(Runner.CrossStageProgram);
+            Pass->BindTexture(0, Runner.VertexSamplerUniform, VertexTexture);
+            Pass->BindTexture(0, Runner.FragmentSamplerUniform, FragmentTexture);
+            if (!Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+
+        if (!CheckVisualPixel(Image, "CrossStageTexture", "center", 128, 128, 128, 128, 32, 3))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "CrossStageTexture", "corner", 64, 64, 128, 128, 32, 3))
+            bOk = false;
+        return bOk;
+    }
+
+    bool RunVisualViewportAndLoadTest(FVisualTestRunner& Runner)
+    {
+        if (!Runner.bSolidProgramValid || !Runner.bFullscreenSolidVBValid
+            || !Runner.bSolidUniformsValid)
+            return false;
+
+        const std::array<float, 4> FullRect{{0.0f, 0.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> TopLeftRect{{-0.5f, 0.5f, 0.5f, 0.5f}};
+        const std::array<float, 4> Red{{1.0f, 0.0f, 0.0f, 1.0f}};
+        const std::array<float, 4> Blue{{0.0f, 0.0f, 1.0f, 1.0f}};
+        const std::array<float, 4> DepthMid{{0.5f, 0.0f, 0.0f, 0.0f}};
+
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass)
+            return false;
+        bool bOk = true;
+        FVisualTestImage Image;
+
+        // Viewport sub-rect placement and scissor clipping.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        const FIntRect SubRect(64, 64, 128, 128);
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, SubRect, true))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = false;
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->SetPipelineState(State);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "Viewport", "center", 128, 128, 255, 0, 0, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "Viewport", "left-outside", 32, 128, 0, 0, 0, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "Viewport", "right-outside", 224, 128, 0, 0, 0, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "Viewport", "top-outside", 128, 32, 0, 0, 0, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "Viewport", "bottom-outside", 128, 224, 0, 0, 0, 2))
+            bOk = false;
+
+        // Second pass with LoadOp Load must preserve the previous color.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 1.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true)
+            || !Pass->End())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), false))
+            return false;
+        {
+            FRenderPipelineState State;
+            State.CullMode = ERenderCullMode::None;
+            State.bDepthTest = false;
+            State.bDepthWrite = false;
+            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
+            Pass->SetPipelineState(State);
+            Pass->BindProgram(Runner.SolidProgram);
+            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+                || !Pass->SetUniform(Runner.RectUniform, TopLeftRect.data(), 1)
+                || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
+                || !Pass->Draw(6))
+                bOk = false;
+        }
+        if (!Pass->End() || !Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "LoadPass", "drawn", 64, 64, 255, 0, 0, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "LoadPass", "preserved-top-right", 192, 64, 0, 0, 255, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "LoadPass", "preserved-bottom-left", 64, 192, 0, 0, 255, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "LoadPass", "preserved-bottom-right", 192, 192, 0, 0, 255, 2))
+            bOk = false;
+
+        // A clear scoped to a viewport sub-rect must not clobber pixels outside it.
+        if (!Runner.Target.BeginFrame())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 1.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true)
+            || !Pass->End())
+            return false;
+        Pass->SetClearColor(FLinearColor(0.0f, 1.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, SubRect, true)
+            || !Pass->End())
+            return false;
+        if (!Runner.Target.EndFrame())
+            bOk = false;
+        if (!bOk || !Runner.Readback(Image))
+            return false;
+        if (!CheckVisualPixel(Image, "SubrectClear", "cleared-inside", 128, 128, 0, 255, 0, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "SubrectClear", "preserved-outside", 32, 32, 0, 0, 255, 2))
+            bOk = false;
+        if (!CheckVisualPixel(Image, "SubrectClear", "preserved-far-corner", 224, 224, 0, 0, 255, 2))
+            bOk = false;
+        return bOk;
+    }
+
+    bool RunVisualComputeBuffersTest(FVisualTestRunner& Runner)
+    {
+        bool bComputeSupported = false;
+        const FRHIDeviceCapabilities Caps = Runner.RHI.GetCapabilities();
+        bComputeSupported = Caps.bComputeShaders;
+        if (!bComputeSupported)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderTest/Visual] Compute shaders are unsupported; compute visual tests skipped.");
+            return true;
+        }
+
+        FShaderProgram Program;
+        if (!CreateVisualComputeProgram(
+                Runner.Factory, Runner.Device, VisualComputeBufferShader,
+                "RenderTestVisualComputeBuffersProgram", Program))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Compute multi-buffer fixture program creation failed.");
+            return false;
+        }
+
+        constexpr uint32_t ElementCount = 64;
+        constexpr uint32_t ElementSize = static_cast<uint32_t>(sizeof(float) * 4);
+        constexpr uint32_t BufferSize = ElementCount * ElementSize;
+        std::array<float, ElementCount * 4> InputValues{};
+        for (uint32_t Index = 0; Index < ElementCount; ++Index)
+        {
+            InputValues[Index * 4 + 0] = static_cast<float>(Index);
+            InputValues[Index * 4 + 1] = static_cast<float>(Index + 1);
+            InputValues[Index * 4 + 2] = static_cast<float>(Index + 2);
+            InputValues[Index * 4 + 3] = 0.0f;
+        }
+
+        FRHIStorageBufferDesc InputDesc;
+        InputDesc.Size = BufferSize;
+        InputDesc.bHostVisible = true;
+        InputDesc.DebugName = "RenderTestVisualComputeInput";
+        FRHIStorageBufferDesc OutputDesc;
+        OutputDesc.Size = BufferSize;
+        OutputDesc.bHostReadable = true;
+        OutputDesc.DebugName = "RenderTestVisualComputeOutput";
+
+        FStorageBuffer InputBuffer;
+        FStorageBuffer OutputBuffer;
+        if (!InputBuffer.Create(Runner.Device, InputDesc, InputValues.data())
+            || !OutputBuffer.Create(Runner.Device, OutputDesc))
+            return false;
+
+        FShaderUniform BiasUniform;
+        if (!MakeVisualUniform("u_bias", BiasUniform))
+            return false;
+        const std::array<float, 4> Bias{{0.5f, 1.0f, -0.5f, 0.0f}};
+
+        const FShaderProgramParameter* InputParameter = Program.FindParameter("u_input");
+        const FShaderProgramParameter* OutputParameter = Program.FindParameter("u_output");
+        if (!InputParameter || !OutputParameter)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Compute multi-buffer program is missing storage buffer reflection.");
+            return false;
+        }
+
+        bool bDispatchOk = true;
+        {
+            FComputePass PassObject;
+            if (!PassObject.Create(Runner.Device, "RenderTestVisualComputeBuffersPass")
+                || !PassObject.Begin()
+                || !PassObject.BindProgram(Program))
+                bDispatchOk = false;
+            if (bDispatchOk)
+            {
+                bDispatchOk = PassObject.SetUniform(BiasUniform, Bias.data(), 1)
+                    && PassObject.BindStorageBuffer(
+                        InputParameter->RegisterSpace, InputParameter->BindingIndex,
+                        InputBuffer, ERHIAccess::Read)
+                    && PassObject.BindStorageBuffer(
+                        OutputParameter->RegisterSpace, OutputParameter->BindingIndex,
+                        OutputBuffer, ERHIAccess::ReadWrite)
+                    && PassObject.Dispatch(1, 1, 1)
+                    && PassObject.End();
+            }
+            if (!bDispatchOk)
+                PassObject.Destroy();
+        }
+        if (!bDispatchOk)
+            return false;
+
+        std::array<float, ElementCount * 4> OutputValues{};
+        if (!OutputBuffer.Readback(0, OutputValues.data(), BufferSize))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Compute output storage buffer readback failed.");
+            return false;
+        }
+
+        const auto CheckElement = [&](uint32_t Index) -> bool
+        {
+            const float Expected[4] = {
+                static_cast<float>(Index) * 2.0f + 0.5f,
+                static_cast<float>(Index + 1) * 2.0f + 1.0f,
+                static_cast<float>(Index + 2) * 2.0f - 0.5f,
+                1.0f
+            };
+            for (uint32_t Channel = 0; Channel < 4; ++Channel)
+            {
+                if (std::abs(OutputValues[Index * 4 + Channel] - Expected[Channel]) > 1.0e-4f)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RenderTest/Visual] ComputeBuffers mismatch at element {} channel {}: got {}, expected {}.",
+                        Index, Channel, OutputValues[Index * 4 + Channel], Expected[Channel]);
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        bool bOk = true;
+        for (uint32_t Index : { 0u, 1u, 17u, 63u })
+            if (!CheckElement(Index))
+                bOk = false;
+        return bOk;
+    }
+
+    bool RunVisualComputeReadOnlyBufferTest(FVisualTestRunner& Runner)
+    {
+        const FRHIDeviceCapabilities Caps = Runner.RHI.GetCapabilities();
+        if (!Caps.bComputeShaders)
+            return true;
+
+        FShaderProgram Program;
+        if (!CreateVisualComputeProgram(
+                Runner.Factory, Runner.Device, VisualComputeReadOnlyShader,
+                "RenderTestVisualComputeReadOnlyProgram", Program))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Compute read-only buffer fixture program creation failed.");
+            return false;
+        }
+
+        constexpr uint32_t ElementCount = 64;
+        constexpr uint32_t BufferSize = ElementCount * static_cast<uint32_t>(sizeof(float) * 4);
+        std::array<float, ElementCount * 4> InputValues{};
+        for (uint32_t Index = 0; Index < ElementCount; ++Index)
+        {
+            InputValues[Index * 4 + 0] = static_cast<float>(Index);
+            InputValues[Index * 4 + 1] = static_cast<float>(Index + 10);
+            InputValues[Index * 4 + 2] = static_cast<float>(Index + 20);
+            InputValues[Index * 4 + 3] = 0.0f;
+        }
+
+        FRHIStorageBufferDesc InputDesc;
+        InputDesc.Size = BufferSize;
+        InputDesc.bHostVisible = true;
+        InputDesc.DebugName = "RenderTestVisualReadOnlyInput";
+        FRHIStorageBufferDesc OutputDesc;
+        OutputDesc.Size = BufferSize;
+        OutputDesc.bHostReadable = true;
+        OutputDesc.DebugName = "RenderTestVisualReadOnlyOutput";
+
+        FStorageBuffer InputBuffer;
+        FStorageBuffer OutputBuffer;
+        if (!InputBuffer.Create(Runner.Device, InputDesc, InputValues.data())
+            || !OutputBuffer.Create(Runner.Device, OutputDesc))
+            return false;
+
+        const FShaderProgramParameter* InputParameter = Program.FindParameter("u_readOnlyInput");
+        const FShaderProgramParameter* OutputParameter = Program.FindParameter("u_writeOnlyOutput");
+        if (!InputParameter || !OutputParameter)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Compute read-only program is missing storage buffer reflection.");
+            return false;
+        }
+
+        bool bDispatchOk = true;
+        {
+            FComputePass PassObject;
+            if (!PassObject.Create(Runner.Device, "RenderTestVisualComputeReadOnlyPass")
+                || !PassObject.Begin()
+                || !PassObject.BindProgram(Program))
+                bDispatchOk = false;
+            if (bDispatchOk)
+            {
+                bDispatchOk = PassObject.BindStorageBuffer(
+                        InputParameter->RegisterSpace, InputParameter->BindingIndex,
+                        InputBuffer, ERHIAccess::Read)
+                    && PassObject.BindStorageBuffer(
+                        OutputParameter->RegisterSpace, OutputParameter->BindingIndex,
+                        OutputBuffer, ERHIAccess::ReadWrite)
+                    && PassObject.Dispatch(1, 1, 1)
+                    && PassObject.End();
+            }
+            if (!bDispatchOk)
+                PassObject.Destroy();
+        }
+        if (!bDispatchOk)
+            return false;
+
+        std::array<float, ElementCount * 4> OutputValues{};
+        if (!OutputBuffer.Readback(0, OutputValues.data(), BufferSize))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Compute read-only output buffer readback failed.");
+            return false;
+        }
+
+        bool bOk = true;
+        for (uint32_t Index : { 0u, 5u, 63u })
+        {
+            const float Expected[4] = {
+                static_cast<float>(Index) + 1.0f,
+                static_cast<float>(Index + 10) + 2.0f,
+                static_cast<float>(Index + 20) + 3.0f,
+                1.0f
+            };
+            for (uint32_t Channel = 0; Channel < 4; ++Channel)
+            {
+                if (std::abs(OutputValues[Index * 4 + Channel] - Expected[Channel]) > 1.0e-4f)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RenderTest/Visual] ComputeReadOnly mismatch at element {} channel {}: got {}, expected {}.",
+                        Index, Channel, OutputValues[Index * 4 + Channel], Expected[Channel]);
+                    bOk = false;
+                }
+            }
+        }
+        return bOk;
+    }
+
+    void RunVisualTestsOnRHI(
+        FRenderDevice& Device,
+        IShaderProgramFactory& Factory,
+        IRHIDevice& RHI,
+        int32_t& OutPassed,
+        int32_t& OutFailed)
+    {
+        FVisualTestRunner Runner(Device, Factory, RHI);
+        if (!Runner.Initialize())
+        {
+            OutPassed = 0;
+            OutFailed = 1;
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Visual test setup failed; no visual tests were executed.");
+            return;
+        }
+
+        Runner.Report("VertexColor", RunVisualVertexColorTest(Runner));
+        Runner.Report("Depth", RunVisualDepthTest(Runner));
+        Runner.Report("Blend", RunVisualBlendTest(Runner));
+        Runner.Report("Cull", RunVisualCullTest(Runner));
+        Runner.Report("Material", RunVisualMaterialTest(Runner));
+        Runner.Report("CrossStageTexture", RunVisualCrossStageTest(Runner));
+        Runner.Report("ViewportAndLoad", RunVisualViewportAndLoadTest(Runner));
+        Runner.Report("ComputeBuffers", RunVisualComputeBuffersTest(Runner));
+        Runner.Report("ComputeReadOnlyBuffer", RunVisualComputeReadOnlyBufferTest(Runner));
+
+        OutPassed = Runner.Passed;
+        OutFailed = Runner.Failed;
     }
 }
 

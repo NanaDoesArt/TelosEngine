@@ -30,6 +30,7 @@ private:
     bool CreatePrimitiveGrid();
     bool InitializeComputeTest();
     bool RunCopyQueueTest();
+    void RunVisualTests();
     bool ReplaceVertexBuffer();
     bool ReplaceIndexBuffer();
     bool ReplaceTexture();
