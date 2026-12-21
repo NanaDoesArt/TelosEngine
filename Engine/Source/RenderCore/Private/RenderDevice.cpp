@@ -263,10 +263,10 @@ void FRenderDevice::Shutdown()
         if (Device.IsValid() && Device->IsInitialized())
         {
             Device->WaitIdle();
-            GraphicsRetirementFence.Reset();
-            LastGraphicsRetirementValue = 0;
             Device->Shutdown();
         }
+        GraphicsRetirementFence.Reset();
+        LastGraphicsRetirementValue = 0;
         Device.Reset();
         return true;
     };
