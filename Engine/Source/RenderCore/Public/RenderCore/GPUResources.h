@@ -227,8 +227,8 @@ public:
     bool BindProgram(FShaderProgram& Program);
     bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
     bool BindStorageTexture(uint32_t SetIndex, uint32_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
-    bool SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
-    bool BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
+    bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
+    bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1);
     void End();
     bool RefreshProgramBindings(FShaderProgram& Program);
