@@ -73,7 +73,7 @@ public:
     bool DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
     bool DrawIndexedInstanced(uint32_t IndexCount, uint32_t InstanceCount,
         uint32_t FirstIndex = 0, uint32_t FirstInstance = 0);
-    bool End();
+    bool End(bool bPresentWindowFrame = false);
     bool RefreshProgramBindings(FShaderProgram& Program);
 
 private:
@@ -81,7 +81,7 @@ private:
     friend class FShaderProgram;
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
-    bool Submit();
+    bool Submit(bool bPresentWindowFrame = false);
     bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false);
     void ResetUniformShadow();
     bool FlushUniformShadow();
@@ -224,6 +224,7 @@ public:
     bool IsValid() const;
     bool BeginFrame();
     bool EndFrame();
+    bool IsFrameActive() const { return bFrameActive; }
     bool IsWindowTarget() const { return bWindowTarget; }
     uint32_t GetWidth() const { return Width; }
     uint32_t GetHeight() const { return Height; }
