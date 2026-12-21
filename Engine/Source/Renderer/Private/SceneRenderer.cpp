@@ -9,6 +9,7 @@
 
 #include "Containers/Map.h"
 
+#include <cstdint>
 #include <chrono>
 #include <algorithm>
 #include <atomic>
@@ -231,7 +232,7 @@ namespace
             Hash *= 1099511628211ull;
         };
         Mix(PrimitiveSortKey);
-        Mix(reinterpret_cast<uintptr_t>(Program));
+        Mix(reinterpret_cast<std::uintptr_t>(Program));
         Mix(ProgramGeneration);
         return Hash;
     }
