@@ -1,11 +1,123 @@
 #include "Renderer/Scene.h"
 
+#include <cstdint>
+#include <cstring>
+
+namespace
+{
+    constexpr uint64_t SceneSortHashOffset = 1469598103934665603ull;
+    constexpr uint64_t SceneSortHashPrime = 1099511628211ull;
+
+    void MixSortValue(uint64_t& Hash, uint64_t Value)
+    {
+        Hash ^= Value;
+        Hash *= SceneSortHashPrime;
+    }
+
+    void MixSortString(uint64_t& Hash, const char* Value)
+    {
+        if (!Value)
+        {
+            MixSortValue(Hash, 0);
+            return;
+        }
+
+        while (*Value)
+            MixSortValue(Hash, static_cast<uint8_t>(*Value++));
+        MixSortValue(Hash, 0xffu);
+    }
+
+    void MixSortFloat(uint64_t& Hash, float Value)
+    {
+        uint32_t Bits = 0;
+        std::memcpy(&Bits, &Value, sizeof(Bits));
+        MixSortValue(Hash, Bits);
+    }
+
+    void MixSortUniform(uint64_t& Hash, const FShaderUniform& Uniform)
+    {
+        MixSortValue(Hash, Uniform.IsValid() ? 1u : 0u);
+        if (!Uniform.IsValid())
+            return;
+
+        MixSortString(Hash, Uniform.GetDesc().Name.CStr());
+        MixSortValue(Hash, Uniform.GetDesc().Count);
+    }
+
+    void MixSortStencilFace(uint64_t& Hash, const FRenderStencilFaceState& Face)
+    {
+        MixSortValue(Hash, static_cast<uint64_t>(Face.Compare));
+        MixSortValue(Hash, static_cast<uint64_t>(Face.StencilFail));
+        MixSortValue(Hash, static_cast<uint64_t>(Face.DepthFail));
+        MixSortValue(Hash, static_cast<uint64_t>(Face.Pass));
+    }
+
+    void RefreshScenePrimitiveDerivedData(FScenePrimitive& Primitive)
+    {
+        Primitive.CachedWorldMatrix = Primitive.Transform.ToMatrix();
+
+        uint64_t Hash = SceneSortHashOffset;
+        MixSortValue(Hash, reinterpret_cast<uintptr_t>(Primitive.Program.Get()));
+
+        const FRenderPipelineState& State = Primitive.PipelineState;
+        MixSortValue(Hash, static_cast<uint64_t>(State.CullMode));
+        MixSortValue(Hash, static_cast<uint64_t>(State.DepthCompare));
+        MixSortValue(Hash, State.bDepthTest);
+        MixSortValue(Hash, State.bDepthWrite);
+        MixSortValue(Hash, State.bBlendEnabled);
+        MixSortValue(Hash, static_cast<uint64_t>(State.FrontFace));
+        MixSortValue(Hash, static_cast<uint64_t>(State.PolygonMode));
+        MixSortValue(Hash, State.bDepthClampEnabled);
+        MixSortValue(Hash, State.bDepthBiasEnabled);
+        MixSortFloat(Hash, State.DepthBiasConstant);
+        MixSortFloat(Hash, State.DepthBiasSlope);
+        MixSortFloat(Hash, State.DepthBiasClamp);
+        MixSortValue(Hash, State.bStencilTest);
+        MixSortValue(Hash, State.StencilReadMask);
+        MixSortValue(Hash, State.StencilWriteMask);
+        MixSortStencilFace(Hash, State.FrontStencil);
+        MixSortStencilFace(Hash, State.BackStencil);
+        MixSortValue(Hash, State.bAlphaToCoverage);
+        MixSortValue(Hash, State.SampleCount);
+        MixSortValue(Hash, static_cast<uint64_t>(State.ColorBlendStates.Num()));
+        for (const FRenderBlendAttachmentState& Blend : State.ColorBlendStates)
+        {
+            MixSortValue(Hash, Blend.bEnabled);
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.SourceColor));
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.DestinationColor));
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.ColorOperation));
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.SourceAlpha));
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.DestinationAlpha));
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.AlphaOperation));
+            MixSortValue(Hash, static_cast<uint64_t>(Blend.WriteMask));
+        }
+
+        MixSortValue(Hash, reinterpret_cast<uintptr_t>(Primitive.VertexBuffer.Get()));
+        MixSortValue(Hash, reinterpret_cast<uintptr_t>(Primitive.IndexBuffer.Get()));
+        MixSortValue(Hash, Primitive.IndexCount);
+        MixSortValue(Hash, Primitive.FirstIndex);
+        MixSortValue(Hash, Primitive.VertexCount);
+        MixSortValue(Hash, Primitive.FirstVertex);
+        MixSortUniform(Hash, Primitive.ViewProjectionUniform);
+        MixSortValue(Hash, static_cast<uint64_t>(Primitive.TextureBindings.Num()));
+        for (const FDrawTextureBinding& Binding : Primitive.TextureBindings)
+        {
+            MixSortValue(Hash, Binding.Stage);
+            MixSortUniform(Hash, Binding.SamplerUniform);
+            MixSortValue(Hash, reinterpret_cast<uintptr_t>(Binding.Texture.Get()));
+        }
+
+        Primitive.SortKey = Hash;
+    }
+}
+
 uint64_t FScene::AddPrimitive(const FScenePrimitive& InPrimitive)
 {
     FScenePrimitive Primitive = InPrimitive;
     Primitive.Id = NextPrimitiveId++;
     if (NextPrimitiveId == 0)
         NextPrimitiveId = 1;
+    RefreshScenePrimitiveDerivedData(Primitive);
     const int32_t PrimitiveIndex = Primitives.Num();
     Primitives.Add(Primitive);
     PrimitiveIndices.Add(Primitive.Id, PrimitiveIndex);
@@ -21,6 +133,7 @@ bool FScene::UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& InPrim
     const uint64_t StableId = Primitive.Id;
     Primitive = InPrimitive;
     Primitive.Id = StableId;
+    RefreshScenePrimitiveDerivedData(Primitive);
     return true;
 }
 
