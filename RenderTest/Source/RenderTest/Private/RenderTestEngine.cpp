@@ -426,18 +426,20 @@ bool RRenderTestEngine::InitializeComputeTest()
     {
         // A failed setup may still have created native program/buffer objects.
         // Destroy every partial object on the same Render/RHI owner as creation.
+        bool bCleanupSucceeded = false;
         const bool bCleanupExecuted = ExecuteRenderThreadCommand(
-            [this, Device, &Program, &OutputBuffer]()
+            [this, Device, &Program, &OutputBuffer, &bCleanupSucceeded]()
             {
-                Device->ExecuteRHICommand([this, &Program, &OutputBuffer](IRHIDevice&)
-                {
-                    ComputePass.Reset();
-                    Program.Reset();
-                    OutputBuffer.Reset();
-                    return true;
-                });
+                bCleanupSucceeded = Device->ExecuteRHICommand(
+                    [this, &Program, &OutputBuffer](IRHIDevice&)
+                    {
+                        ComputePass.Reset();
+                        Program.Reset();
+                        OutputBuffer.Reset();
+                        return true;
+                    });
             });
-        if (!bCleanupExecuted)
+        if (!bCleanupExecuted || !bCleanupSucceeded)
         {
             TELOS_LOG(LogCore, Error,
                 "[RenderTest] Failed to marshal partial compute-test cleanup to the Render Thread.");
