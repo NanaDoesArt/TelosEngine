@@ -1024,11 +1024,12 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
 
 bool FComputePass::BindProgram(const TSharedPtr<FShaderProgram>& InProgram)
 {
-    if (!InProgram.IsValid())
+    if (!InProgram.IsValid() || (Program && Program != InProgram.Get()))
         return false;
 
     // Keep the program alive even if pipeline/binding setup reports failure
-    // after storing its raw address in pass state.
+    // after storing its raw address in pass state. Do not replace the retained
+    // owner when this pass already records commands for another program.
     RetainedProgram = InProgram;
     return BindProgram(*InProgram);
 }
