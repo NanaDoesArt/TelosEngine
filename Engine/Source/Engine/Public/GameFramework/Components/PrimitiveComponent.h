@@ -4,6 +4,7 @@
 #include "GameFramework/Components/Component.h"
 #include "Math/Math.h"
 #include "RenderCore/GPUResources.h"
+#include "RenderCore/Texture.h"
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Templates/SmartPointer.h"
 
@@ -13,17 +14,15 @@
 // does not expose Renderer::FScenePrimitive through the public Engine API.
 struct FPrimitiveComponentRenderData
 {
-    TSharedPtr<FVertexBuffer> VertexBufferOwner;
-    TSharedPtr<FIndexBuffer> IndexBufferOwner;
-    FVertexBuffer* VertexBuffer = nullptr;
-    FIndexBuffer* IndexBuffer = nullptr;
-    FShaderProgram* Program = nullptr;
+    TSharedPtr<FVertexBuffer> VertexBuffer;
+    TSharedPtr<FIndexBuffer> IndexBuffer;
+    TSharedPtr<FShaderProgram> Program;
     FShaderProgramSourceDesc ShaderSource;
 
-    FShaderUniform* ViewProjectionUniform = nullptr;
-    FShaderUniform* WorldTransformUniform = nullptr;
-    FShaderUniform* BaseColorSampler = nullptr;
-    FTexture* BaseColorTexture = nullptr;
+    FShaderUniform ViewProjectionUniform;
+    FShaderUniform WorldTransformUniform;
+    FShaderUniform BaseColorSampler;
+    TSharedPtr<FTexture> BaseColorTexture;
 
     FRenderPipelineState PipelineState;
     float WorldTransform[16] = {
@@ -44,8 +43,8 @@ struct FPrimitiveComponentRenderData
 };
 
 // A low-level renderable component for geometry backed by RenderCore resources.
-// The component owns buffers created through its Create* methods; resources passed
-// to Set*Buffer remain externally owned and must outlive this component's use.
+// Shared resource handles remain alive through component state, scene snapshots,
+// render-thread updates, and the corresponding GPU frame fences.
 RCLASS()
 class Engine_API WPrimitiveComponent : public WComponent
 {
@@ -61,14 +60,14 @@ public:
         const FRenderIndexBufferDesc& Desc,
         const void* InitialData);
 
-    void SetVertexBuffer(FVertexBuffer* Buffer);
-    void SetIndexBuffer(FIndexBuffer* Buffer);
-    void SetProgram(FShaderProgram* Program);
+    void SetVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer);
+    void SetIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer);
+    void SetProgram(const TSharedPtr<FShaderProgram>& Program);
     void SetShaderSource(const FShaderProgramSourceDesc& Source);
-    void SetViewProjectionUniform(FShaderUniform* Uniform);
+    void SetViewProjectionUniform(const FShaderUniform& Uniform);
     bool SetViewProjectionUniformName(const char* UniformName);
-    void SetWorldTransformUniform(FShaderUniform* Uniform);
-    void SetBaseColor(FShaderUniform* Sampler, FTexture* Texture);
+    void SetWorldTransformUniform(const FShaderUniform& Uniform);
+    void SetBaseColor(const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     void SetPipelineState(const FRenderPipelineState& State);
     void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0);
     void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0);
@@ -96,7 +95,4 @@ protected:
 
 private:
     FPrimitiveComponentRenderData RenderData;
-    TSharedPtr<FVertexBuffer> OwnedVertexBuffer;
-    TSharedPtr<FIndexBuffer> OwnedIndexBuffer;
-    FShaderUniform OwnedViewProjectionUniform;
 };
