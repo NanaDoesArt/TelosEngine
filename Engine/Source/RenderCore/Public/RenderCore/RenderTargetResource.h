@@ -146,6 +146,8 @@ private:
     }
     IRHICommandQueue* Queue = nullptr;
     TArray<FFrameResources> FrameResources;
+    // Reused while constructing the active draw's uniform slices.
+    TArray<FUniformBindingSlice> ScratchUniformSlices;
     uint32_t NextFrameIndex = 0;
     uint32_t ActiveFrameIndex = 0;
     bool bHasActiveFrame = false;
