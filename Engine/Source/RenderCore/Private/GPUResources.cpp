@@ -516,20 +516,6 @@ void FShaderProgram::AdvanceResourceGeneration()
         ++ResourceGeneration;
 }
 
-void FShaderProgram::ResetTextureBindings()
-{
-    bool bChanged = false;
-    for (FResourceBinding& Binding : ResourceBindings)
-    {
-        if (!Binding.Texture)
-            continue;
-        Binding.Texture = nullptr;
-        bChanged = true;
-    }
-    if (bChanged)
-        AdvanceResourceGeneration();
-}
-
 void FShaderProgram::Destroy()
 {
     AdvanceResourceGeneration();
@@ -879,11 +865,20 @@ bool FShaderProgram::SetUniform(FRenderPass& Pass, const char* Name, const void*
     return !bCompute && SetUniformData(Pass, Name, Data, Count);
 }
 
-bool FShaderProgram::BindTexture(FRenderPass&, const char* Name, FTexture& Texture)
+bool FShaderProgram::BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture)
 {
-    // Resource bindings are finalized lazily immediately before a draw so
-    // multiple textures can be assigned without creating partial binding sets.
-    return !bCompute && SetTextureResource(Name, Texture);
+    if (bCompute || !SetTextureResource(Name, Texture))
+        return false;
+
+    for (const FResourceBinding& Binding : ResourceBindings)
+    {
+        if (Binding.Name == Name)
+        {
+            Pass.MarkTextureBinding(*this, Binding.BindingSlot);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool FShaderProgram::SetUniform(FComputePass&, const char* Name, const void* Data, uint16_t Count)
