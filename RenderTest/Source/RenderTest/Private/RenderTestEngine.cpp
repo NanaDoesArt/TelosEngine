@@ -377,8 +377,7 @@ bool RRenderTestEngine::InitializeComputeTest()
                 return false;
             }
 
-            ComputePass->End();
-            return true;
+            return ComputePass->End();
         });
 
     if (!bSubmitted)
@@ -824,8 +823,7 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         {
             if (!ComputePass->Begin())
                 return false;
-            ComputePass->End();
-            return true;
+            return ComputePass->End();
         });
         if (bComputeFencePassed)
             TELOS_LOG(LogCore, Info, "[RenderTest] Compute resource retention fence completed.");
