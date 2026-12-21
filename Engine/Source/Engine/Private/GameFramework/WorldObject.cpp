@@ -47,23 +47,27 @@ void WObject::RefreshWorldObjectRegistration()
 
 void WObject::BeginPlay()
 {
-    TArray<uint64_t> ChildIDs;
+    // Snapshot IDs before invoking children: callbacks may mutate the ownership tree.
+    // Reuse this object's storage instead of allocating a temporary array per actor.
+    ChildObjectSnapshot.Empty(GetChildren().Num());
     for (RObject* Child : GetChildren())
-        ChildIDs.Add(Child->GetUniqueID());
+        ChildObjectSnapshot.Add(Child->GetUniqueID());
 
-    for (uint64_t ChildID : ChildIDs)
-        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildID)))
+    for (uint64_t ChildId : ChildObjectSnapshot)
+        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
             Child->BeginPlay();
 }
 
 void WObject::Tick(float DeltaTime)
 {
-    TArray<uint64_t> ChildIDs;
+    // The same snapshot contract applies during Tick, but the storage persists across
+    // frames so objects with children do not allocate a fresh ID array every frame.
+    ChildObjectSnapshot.Empty(GetChildren().Num());
     for (RObject* Child : GetChildren())
-        ChildIDs.Add(Child->GetUniqueID());
+        ChildObjectSnapshot.Add(Child->GetUniqueID());
 
-    for (uint64_t ChildID : ChildIDs)
-        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildID)))
+    for (uint64_t ChildId : ChildObjectSnapshot)
+        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
             Child->Tick(DeltaTime);
 }
 
