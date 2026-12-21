@@ -412,6 +412,20 @@ namespace
         // FMatrix4x4f uploads row-major, row-vector transforms directly. Compile
         // shaders with the matching layout so shader math sees the uploaded matrix.
         CompileDesc.bColumnMajorMatrices = false;
+
+        // Vulkan uses one descriptor-binding namespace, while HLSL register
+        // classes (b/t/s/u) are independent. Keep those classes in disjoint
+        // ranges so independently compiled shader stages can share one RHI
+        // descriptor set without colliding (for example b0 vs t0).
+        CompileDesc.BindingShifts = {};
+        if (GraphicsAPI == ERenderGraphicsAPI::Vulkan)
+        {
+            constexpr uint32_t DescriptorBindingClassStride = 1024;
+            CompileDesc.BindingShifts.UniformBuffer = 0;
+            CompileDesc.BindingShifts.Texture = DescriptorBindingClassStride;
+            CompileDesc.BindingShifts.Sampler = DescriptorBindingClassStride * 2;
+            CompileDesc.BindingShifts.Storage = DescriptorBindingClassStride * 3;
+        }
         OutFormat = Target.Format;
         return true;
     }
