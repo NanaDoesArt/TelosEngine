@@ -1301,14 +1301,23 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
         return ERHIResult::Failure;
     if (Type == ERHIFenceType::Binary)
         return ERHIResult::Unsupported;
-    if (GetCompletedValue() >= Value)
+
+    const auto Complete = [this, Value]()
+    {
+        if (GetCompletedValue() < Value)
+            return false;
+        Device->CollectDeferredResources();
+        return true;
+    };
+
+    if (Complete())
         return ERHIResult::Success;
     if (TimeoutNanoseconds == 0)
         return ERHIResult::Timeout;
     if (TimeoutNanoseconds == std::numeric_limits<uint64_t>::max())
     {
         Device->GetCore().Wait(*Native, Value);
-        return GetCompletedValue() >= Value ? ERHIResult::Success : ERHIResult::Failure;
+        return Complete() ? ERHIResult::Success : ERHIResult::Failure;
     }
 
     const auto Start = std::chrono::steady_clock::now();
@@ -1317,11 +1326,11 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
         static_cast<int64_t>(std::min(TimeoutNanoseconds, MaxTimeout)));
     while (std::chrono::steady_clock::now() - Start < Timeout)
     {
-        if (GetCompletedValue() >= Value)
+        if (Complete())
             return ERHIResult::Success;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return GetCompletedValue() >= Value ? ERHIResult::Success : ERHIResult::Timeout;
+    return Complete() ? ERHIResult::Success : ERHIResult::Timeout;
 }
 
 uint64_t FNRIFence::GetCompletedValue() const
@@ -1462,7 +1471,10 @@ ERHIResult FNRIQueue::WaitIdle()
     if (!Device || !Native)
         return ERHIResult::Failure;
     std::lock_guard<std::mutex> Lock(Device->ApiMutex);
-    return ToRHIResult(Device->GetCore().QueueWaitIdle(Native));
+    const ERHIResult Result = ToRHIResult(Device->GetCore().QueueWaitIdle(Native));
+    if (RHIIsSuccess(Result))
+        Device->CollectDeferredResourcesLocked();
+    return Result;
 }
 
 FNRICommandList::FNRICommandList(FNRIDevice& InDevice, nri::CommandBuffer* InNative,
@@ -2445,13 +2457,13 @@ uint64_t FNRIDevice::GetNextQueueRetirementValue(ERHICommandQueueType Type) cons
     switch (Type)
     {
     case ERHICommandQueueType::Graphics:
-        return LastGraphicsRetirementValue == std::numeric_limits<uint64_t>::max()
+        return LastGraphicsRetirementValue >= std::numeric_limits<uint64_t>::max() - 1
             ? 0 : LastGraphicsRetirementValue + 1;
     case ERHICommandQueueType::Compute:
-        return LastComputeRetirementValue == std::numeric_limits<uint64_t>::max()
+        return LastComputeRetirementValue >= std::numeric_limits<uint64_t>::max() - 1
             ? 0 : LastComputeRetirementValue + 1;
     case ERHICommandQueueType::Copy:
-        return LastCopyRetirementValue == std::numeric_limits<uint64_t>::max()
+        return LastCopyRetirementValue >= std::numeric_limits<uint64_t>::max() - 1
             ? 0 : LastCopyRetirementValue + 1;
     default:
         return 0;
