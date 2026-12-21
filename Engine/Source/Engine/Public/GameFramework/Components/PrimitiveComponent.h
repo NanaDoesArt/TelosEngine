@@ -25,12 +25,7 @@ struct FPrimitiveComponentRenderData
     TSharedPtr<FTexture> BaseColorTexture;
 
     FRenderPipelineState PipelineState;
-    float WorldTransform[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f
-    };
+    FTransform3f WorldTransform;
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
     uint32_t FirstVertex = 0;
@@ -71,7 +66,7 @@ public:
     void SetPipelineState(const FRenderPipelineState& State);
     void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0);
     void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0);
-    void SetWorldTransform(const float* Matrix);
+    void SetWorldTransform(const FTransform3f& Transform);
     void SetBounds(const FVector3f& Center, float Radius);
     void SetVisibilityMask(uint32_t Mask);
     void SetVisible(bool bInVisible);
