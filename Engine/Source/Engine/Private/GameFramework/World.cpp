@@ -13,6 +13,23 @@
 #include "GameFramework/PlayerController.h"
 #include "Engine/Engine.h"
 
+#include <chrono>
+
+namespace
+{
+    void RemoveWorldObjectId(TArray<uint64_t>& ObjectIds, uint64_t ObjectId)
+    {
+        for (int32_t Index = ObjectIds.Num() - 1; Index >= 0; --Index)
+        {
+            if (ObjectIds[Index] == ObjectId)
+            {
+                ObjectIds.RemoveAtSwap(Index);
+                return;
+            }
+        }
+    }
+}
+
 RWorld::RWorld()
     : Subsystems(this)
 {
@@ -32,6 +49,13 @@ void RWorld::BeginDestroy()
     // and Engine association are still intact, so components can unregister safely.
     DestroyChildren();
     WorldObjectIds.Empty();
+    WorldObjectIndices.Empty();
+    WorldTickObjectSnapshot.Empty();
+    PendingBeginPlayObjectIds.Empty();
+    BegunPlayObjectIds.Empty();
+    CameraObjectIds.Empty();
+    CameraComponentIds.Empty();
+    bIsBeginningPlay = false;
 
     RObject::BeginDestroy();
 }
@@ -99,31 +123,50 @@ void RWorld::BeginPlay()
     if (!Subsystems.IsInitialized())
         InitializeSubsystems();
 
+    using FClock = std::chrono::steady_clock;
+    const FClock::time_point BeginPlayStart = FClock::now();
+
     bHasBegunPlay = true;
-    TArray<uint64_t> BegunObjects;
-    for (;;)
+    bIsBeginningPlay = true;
+    PendingBeginPlayObjectIds.Empty(WorldObjectIds.Num());
+    BegunPlayObjectIds.Empty();
+    BegunPlayObjectIds.Reserve(WorldObjectIds.Num());
+
+    // This is a work queue, not a repeated search through the complete object list.
+    // RegisterWorldObject appends objects spawned by BeginPlay callbacks to this queue.
+    for (uint64_t ObjectId : WorldObjectIds)
+        PendingBeginPlayObjectIds.Add(ObjectId);
+
+    for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
     {
-        uint64_t NextObjectId = 0;
-        for (int32_t Index = 0; Index < WorldObjectIds.Num(); ++Index)
+        const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
+
+        // A queued object may have been destroyed before its turn.
+        if (!WorldObjectIndices.Contains(ObjectId))
+            continue;
+        if (!BegunPlayObjectIds.Add(ObjectId))
+            continue;
+
+        WObject* WorldObject =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+        if (!WorldObject)
         {
-            const uint64_t ObjectId = WorldObjectIds[Index];
-            if (!BegunObjects.Contains(ObjectId))
-            {
-                NextObjectId = ObjectId;
-                break;
-            }
+            BegunPlayObjectIds.Remove(ObjectId);
+            continue;
         }
 
-        if (NextObjectId == 0)
-            break;
-
-        BegunObjects.Add(NextObjectId);
-        if (WObject* WorldObject =
-                Cast<WObject>(FObjectRegistry::Get().FindInstance(NextObjectId)))
-        {
-            WorldObject->BeginPlay();
-        }
+        WorldObject->BeginPlay();
     }
+
+    bIsBeginningPlay = false;
+    const int32_t BegunObjectCount = BegunPlayObjectIds.Num();
+    PendingBeginPlayObjectIds.Empty();
+
+    const double BeginPlayMs = std::chrono::duration<double, std::milli>(
+        FClock::now() - BeginPlayStart).count();
+    TELOS_LOG(LogCore, Info,
+        "[World] BeginPlay completed for {} world object(s) in {:.3f} ms.",
+        BegunObjectCount, BeginPlayMs);
 }
 
 void RWorld::Tick(float DeltaSeconds)
@@ -133,12 +176,19 @@ void RWorld::Tick(float DeltaSeconds)
     if (!bHasBegunPlay)
         return;
 
-    const TArray<uint64_t> ObjectIDs = WorldObjectIds;
-    for (uint64_t ObjectID : ObjectIDs)
+    // Keep a stable iteration snapshot while callbacks are allowed to add/remove
+    // objects. Reuse its capacity instead of allocating a fresh array every frame.
+    WorldTickObjectSnapshot.Empty(WorldObjectIds.Num());
+    for (uint64_t ObjectId : WorldObjectIds)
+        WorldTickObjectSnapshot.Add(ObjectId);
+
+    for (uint64_t ObjectId : WorldTickObjectSnapshot)
     {
         if (WObject* WorldObject =
-                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectID)))
+                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId)))
+        {
             WorldObject->Tick(DeltaSeconds);
+        }
     }
 
     // Primitive registration and render-state changes are propagated by component
@@ -147,17 +197,21 @@ void RWorld::Tick(float DeltaSeconds)
 
 void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
 {
-    const TArray<uint64_t> ObjectIDs = WorldObjectIds;
-    for (uint64_t ObjectID : ObjectIDs)
+    TArray<uint64_t> ObjectIds;
+    ObjectIds.Reserve(WorldObjectIds.Num());
+    for (uint64_t ObjectId : WorldObjectIds)
+        ObjectIds.Add(ObjectId);
+
+    for (uint64_t ObjectId : ObjectIds)
         if (WPlayerController* Controller =
-                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectID)))
+                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId)))
             Controller->ProcessInputEvent(Event);
 }
 
 WCamera* RWorld::GetActiveCamera() const
 {
-    for (uint64_t ObjectID : WorldObjectIds)
-        if (WCamera* Camera = Cast<WCamera>(FObjectRegistry::Get().FindInstance(ObjectID)))
+    for (uint64_t ObjectId : CameraObjectIds)
+        if (WCamera* Camera = Cast<WCamera>(FObjectRegistry::Get().FindInstance(ObjectId)))
             if (Camera->IsActive())
                 return Camera;
     return nullptr;
@@ -165,25 +219,11 @@ WCamera* RWorld::GetActiveCamera() const
 
 WCameraComponent* RWorld::GetActiveCameraComponent() const
 {
-    TArray<uint64_t> PendingObjects = WorldObjectIds;
-
-    while (!PendingObjects.IsEmpty())
-    {
-        const uint64_t ObjectID = PendingObjects[PendingObjects.Num() - 1];
-        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
-        WObject* Owner = Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectID));
-        if (!Owner)
-            continue;
-
-        for (RObject* Child : Owner->GetChildren())
-        {
-            if (WCameraComponent* Camera = Cast<WCameraComponent>(Child))
-                if (Camera->IsActive())
-                    return Camera;
-            if (Cast<WObject>(Child))
-                PendingObjects.Add(Child->GetUniqueID());
-        }
-    }
+    for (uint64_t ComponentId : CameraComponentIds)
+        if (WCameraComponent* Camera = Cast<WCameraComponent>(
+                FObjectRegistry::Get().FindInstance(ComponentId)))
+            if (Camera->IsActive())
+                return Camera;
     return nullptr;
 }
 
@@ -198,21 +238,61 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
 {
     FThreadContext::CheckGameThread("RWorld::RegisterWorldObject");
     const uint64_t ObjectId = WorldObject.GetUniqueID();
-    if (ObjectId != 0 && !WorldObjectIds.Contains(ObjectId))
-        WorldObjectIds.Add(ObjectId);
+    if (ObjectId == 0 || WorldObjectIndices.Contains(ObjectId))
+        return;
+
+    const int32_t Index = WorldObjectIds.Num();
+    WorldObjectIds.Add(ObjectId);
+    WorldObjectIndices.Add(ObjectId, Index);
+
+    if (Cast<WCamera>(&WorldObject))
+        CameraObjectIds.Add(ObjectId);
+
+    if (bIsBeginningPlay)
+    {
+        PendingBeginPlayObjectIds.Add(ObjectId);
+    }
+    else if (bHasBegunPlay && BegunPlayObjectIds.Add(ObjectId))
+    {
+        // Objects created after the world's initial BeginPlay pass start immediately.
+        WorldObject.BeginPlay();
+    }
 }
 
 void RWorld::UnregisterWorldObject(uint64_t ObjectId)
 {
     FThreadContext::CheckGameThread("RWorld::UnregisterWorldObject");
-    for (int32_t Index = WorldObjectIds.Num() - 1; Index >= 0; --Index)
+
+    const int32_t* FoundIndex = WorldObjectIndices.Find(ObjectId);
+    if (!FoundIndex)
+        return;
+
+    const int32_t Index = *FoundIndex;
+    const int32_t LastIndex = WorldObjectIds.Num() - 1;
+    if (Index != LastIndex)
     {
-        if (WorldObjectIds[Index] == ObjectId)
-        {
-            WorldObjectIds.RemoveAt(Index);
-            return;
-        }
+        const uint64_t MovedObjectId = WorldObjectIds[LastIndex];
+        WorldObjectIds[Index] = MovedObjectId;
+        WorldObjectIndices.Add(MovedObjectId, Index);
     }
+    WorldObjectIds.RemoveAtSwap(Index);
+    WorldObjectIndices.Remove(ObjectId);
+    BegunPlayObjectIds.Remove(ObjectId);
+    RemoveWorldObjectId(CameraObjectIds, ObjectId);
+}
+
+void RWorld::RegisterCameraComponent(WCameraComponent& Component)
+{
+    FThreadContext::CheckGameThread("RWorld::RegisterCameraComponent");
+    const uint64_t ComponentId = Component.GetUniqueID();
+    if (ComponentId != 0 && !CameraComponentIds.Contains(ComponentId))
+        CameraComponentIds.Add(ComponentId);
+}
+
+void RWorld::UnregisterCameraComponent(uint64_t ComponentId)
+{
+    FThreadContext::CheckGameThread("RWorld::UnregisterCameraComponent");
+    RemoveWorldObjectId(CameraComponentIds, ComponentId);
 }
 
 void RWorld::RegisterPrimitiveComponent(WPrimitiveComponent& Component)
