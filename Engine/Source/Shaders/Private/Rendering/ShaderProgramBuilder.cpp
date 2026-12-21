@@ -217,6 +217,30 @@ namespace
         ERHIShaderStage Stage,
         TArray<FShaderProgramParameter>& InOutParameters)
     {
+        struct FBindingSlotMapping
+        {
+            uint32_t StageSlot = 0;
+            uint32_t ProgramSlot = 0;
+        };
+
+        // Reflection assigns sampled texture/sampler pair slots independently
+        // for each compiled stage. Those ordinals are only stage-local: two
+        // unrelated pairs in the vertex and fragment stages can both be slot 0.
+        // RenderCore uses BindingSlot to bind each pair as a unit, so remap each
+        // stage's local slots into one program-wide namespace while preserving
+        // shared resources that have already been merged by parameter name.
+        std::vector<FBindingSlotMapping> BindingSlotMappings;
+        uint32_t NextProgramBindingSlot = 0;
+        for (const FShaderProgramParameter& Parameter : InOutParameters)
+        {
+            if (Parameter.Kind == ERenderShaderParameterKind::Texture
+                || Parameter.Kind == ERenderShaderParameterKind::Sampler)
+            {
+                NextProgramBindingSlot = std::max(
+                    NextProgramBindingSlot, Parameter.BindingSlot + 1);
+            }
+        }
+
         const uint8_t StageMask = RHIShaderStageBit(Stage);
         for (const FShaderStageParameter& Source : StageReflection.Parameters)
         {
@@ -252,6 +276,34 @@ namespace
                     Existing = &Parameter;
                     break;
                 }
+            }
+
+            if (Candidate.Kind == ERenderShaderParameterKind::Texture
+                || Candidate.Kind == ERenderShaderParameterKind::Sampler)
+            {
+                uint32_t ProgramSlot = Existing
+                    ? Existing->BindingSlot : std::numeric_limits<uint32_t>::max();
+                bool bMappedStageSlot = false;
+                for (const FBindingSlotMapping& Mapping : BindingSlotMappings)
+                {
+                    if (Mapping.StageSlot != Source.BindingSlot)
+                        continue;
+                    bMappedStageSlot = true;
+                    if (ProgramSlot == std::numeric_limits<uint32_t>::max())
+                        ProgramSlot = Mapping.ProgramSlot;
+                    else if (ProgramSlot != Mapping.ProgramSlot)
+                        return false;
+                    break;
+                }
+
+                if (!bMappedStageSlot)
+                {
+                    if (ProgramSlot == std::numeric_limits<uint32_t>::max())
+                        ProgramSlot = NextProgramBindingSlot++;
+                    BindingSlotMappings.push_back({ Source.BindingSlot, ProgramSlot });
+                }
+
+                Candidate.BindingSlot = ProgramSlot;
             }
 
             if (!Existing)
