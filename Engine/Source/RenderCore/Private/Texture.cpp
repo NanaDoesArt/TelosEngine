@@ -119,6 +119,9 @@ bool FTexture::SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc)
         return false;
 
     Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
     return true;
 }
 
@@ -195,6 +198,9 @@ void FTexture::Destroy()
     Sampler.Reset();
     OwnedTexture.Reset();
     Desc = FTextureDesc();
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
 }
 
 bool FTexture2D::Create(
