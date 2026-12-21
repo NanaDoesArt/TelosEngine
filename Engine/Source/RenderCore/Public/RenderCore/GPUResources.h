@@ -160,6 +160,9 @@ public:
     const FShaderProgramParameter* FindParameter(const char* Name) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
 
+    // Returns the exact byte count SetUniformData will consume for this reflected uniform and array count.
+    bool GetUniformUploadSize(const char* Name, uint16_t Count, uint32_t& OutSize) const;
+
     FShaderUniform* FindUniformBinding(const char* Name);
     FShaderUniform* FindTextureBinding(const char* Name);
 

@@ -160,19 +160,30 @@ namespace
 
     bool IsScenePacketReorderable(const FDrawPacket& Packet, const void*)
     {
-        // State sorting is only valid for opaque geometry that resolves overlap
-        // through the depth buffer. Depth-disabled draws (UI or compositing)
-        // and blended scene draws remain in exact submission order.
-        return Packet.PipelineState.bDepthTest
-            && Packet.PipelineState.bDepthWrite
-            && !Packet.PipelineState.bBlendEnabled
-            && Packet.PipelineState.ColorBlendStates.Num() == 0;
+        const FRenderPipelineState& State = Packet.PipelineState;
+        const bool bDepthComparisonResolvesVisibility =
+            State.DepthCompare == ERenderDepthCompare::Less
+            || State.DepthCompare == ERenderDepthCompare::LessEqual
+            || State.DepthCompare == ERenderDepthCompare::Greater
+            || State.DepthCompare == ERenderDepthCompare::GreaterEqual;
+
+        // Only conventional depth-resolved opaque draws are reorderable.
+        // Always/Never/Equal/NotEqual comparisons, stencil effects, alpha-to-coverage,
+        // blending, and explicit per-attachment blend state can all be order-dependent.
+        return State.bDepthTest
+            && State.bDepthWrite
+            && bDepthComparisonResolvesVisibility
+            && !State.bStencilTest
+            && !State.bAlphaToCoverage
+            && !State.bBlendEnabled
+            && State.ColorBlendStates.Num() == 0;
     }
 
     FDrawSortPolicy MakeSceneSortPolicy()
     {
         FDrawSortPolicy Policy;
         Policy.IsReorderable = &IsScenePacketReorderable;
+        Policy.PhaseOrder = EDrawSortPhaseOrder::ReorderableBeforeOrdered;
         return Policy;
     }
 

@@ -278,6 +278,35 @@ namespace
         return CompareTextureBindings(A, B);
     }
 
+    bool IsEffectiveUniform(const FDrawPacket& Packet, const FDrawUniformBinding& Binding)
+    {
+        if (!Packet.Program.IsValid() || !Binding.Uniform.IsValid()
+            || Binding.Count == 0 || Binding.Size == 0)
+        {
+            return false;
+        }
+
+        const FShaderUniformDesc& UniformDesc = Binding.Uniform.GetDesc();
+        if (Binding.Count > UniformDesc.Count)
+            return false;
+
+        uint32_t ExpectedSize = 0;
+        return Packet.Program->GetUniformUploadSize(
+                UniformDesc.Name.CStr(), Binding.Count, ExpectedSize)
+            && Binding.Size == ExpectedSize
+            && Packet.GetUniformData(Binding) != nullptr;
+    }
+
+    bool ArePacketUniformsValid(const FDrawPacket& Packet)
+    {
+        for (const FDrawUniformBinding& Binding : Packet.UniformBindings)
+        {
+            if (!IsEffectiveUniform(Packet, Binding))
+                return false;
+        }
+        return true;
+    }
+
     bool IsPacketRenderable(const FDrawPacket& Packet)
     {
         if (!Packet.Program.IsValid() || !Packet.Program->IsValid()
@@ -291,9 +320,8 @@ namespace
         if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
             return false;
 
-        const uint64_t VertexStride = VertexDesc.Layout.Stride;
-        const uint64_t AvailableVertices = VertexDesc.Size / VertexStride;
-
+        const uint64_t AvailableVertices =
+            VertexDesc.Size / static_cast<uint64_t>(VertexDesc.Layout.Stride);
         if (Packet.bIndexed)
         {
             if (!Packet.IndexBuffer.IsValid() || !Packet.IndexBuffer->IsValid()
@@ -307,27 +335,28 @@ namespace
                 ? sizeof(uint32_t) : sizeof(uint16_t);
             if (IndexDesc.Size < IndexStride)
                 return false;
+
             const uint64_t AvailableIndices = IndexDesc.Size / IndexStride;
-            return static_cast<uint64_t>(Packet.FirstIndex) + Packet.IndexCount
-                <= AvailableIndices;
+            if (static_cast<uint64_t>(Packet.FirstIndex) + Packet.IndexCount
+                > AvailableIndices)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            // A packet that carries index geometry must not silently become a
+            // non-indexed draw if its index buffer is missing or invalid.
+            if (Packet.IndexCount != 0 || Packet.VertexCount == 0
+                || static_cast<uint64_t>(Packet.FirstVertex) + Packet.VertexCount
+                    > AvailableVertices)
+            {
+                return false;
+            }
         }
 
-        // A packet that carries index geometry must not silently become a
-        // non-indexed draw if its index buffer is missing or invalid.
-        if (Packet.IndexCount != 0)
-            return false;
-        if (Packet.VertexCount == 0)
-            return false;
-        return static_cast<uint64_t>(Packet.FirstVertex) + Packet.VertexCount
-            <= AvailableVertices;
-    }
-
-    bool IsEffectiveUniform(const FDrawPacket& Packet, const FDrawUniformBinding& Binding)
-    {
-        return Binding.Uniform.IsValid()
-            && Binding.Count > 0
-            && Binding.Size > 0
-            && Packet.GetUniformData(Binding) != nullptr;
+        // Validate all payload sizes before binding anything or recording a draw.
+        return ArePacketUniformsValid(Packet);
     }
 }
 
@@ -361,7 +390,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     const bool bSameVertexBuffer = bValid && VertexBuffer == Packet.VertexBuffer.Get()
         && VertexBufferGeneration == NextVertexGeneration;
     const bool bSameVertexLayout =
-        bSameVertexBuffer && VertexLayout == Packet.VertexBuffer->GetDesc().Layout;
+        bValid && VertexLayout == Packet.VertexBuffer->GetDesc().Layout;
 
     int32_t EffectiveTextureCount = 0;
     for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
@@ -709,7 +738,33 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State)
 
 void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPolicy& Policy)
 {
-    if (Policy.IsReorderable)
+    if (!Policy.IsReorderable)
+    {
+        for (int32_t Index = 0; Index < PacketCount; ++Index)
+        {
+            const FDrawPacket& Packet = Packets[Index];
+            if (IsPacketRenderable(Packet))
+                State.EmitPacket(Pass, Packet);
+        }
+        return;
+    }
+
+    const auto SortReorderable = [this]()
+    {
+        // Sorting indices keeps packet storage stable and avoids per-emit
+        // allocation. The index tie-break preserves submission order for equal
+        // state keys, matching a stable sort without its temporary buffer.
+        std::sort(ScratchReorderable.begin(), ScratchReorderable.end(),
+            [this](int32_t A, int32_t B)
+            {
+                const int Result = CompareDrawPacketState(Packets[A], Packets[B]);
+                if (Result != 0)
+                    return Result < 0;
+                return A < B;
+            });
+    };
+
+    if (Policy.PhaseOrder == EDrawSortPhaseOrder::ReorderableBeforeOrdered)
     {
         ScratchReorderable.Empty();
         ScratchOrdered.Empty();
@@ -724,18 +779,7 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPo
                 ScratchOrdered.Add(Index);
         }
 
-        // Sorting indices keeps packet storage stable and avoids per-emit
-        // allocation. The index tie-break preserves submission order for equal
-        // state keys, matching a stable sort without its temporary buffer.
-        std::sort(ScratchReorderable.begin(), ScratchReorderable.end(),
-            [this](int32_t A, int32_t B)
-            {
-                const int Result = CompareDrawPacketState(Packets[A], Packets[B]);
-                if (Result != 0)
-                    return Result < 0;
-                return A < B;
-            });
-
+        SortReorderable();
         for (int32_t Index : ScratchReorderable)
             State.EmitPacket(Pass, Packets[Index]);
         for (int32_t Index : ScratchOrdered)
@@ -743,13 +787,36 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPo
         return;
     }
 
+    // In the order-preserving mode, every non-reorderable packet is a barrier:
+    // only adjacent reorderable runs may be reordered around it.
+    ScratchReorderable.Empty();
+    ScratchOrdered.Empty();
+    const auto FlushReorderableRun = [&]()
+    {
+        if (ScratchReorderable.IsEmpty())
+            return;
+        SortReorderable();
+        for (int32_t Index : ScratchReorderable)
+            State.EmitPacket(Pass, Packets[Index]);
+        ScratchReorderable.Empty();
+    };
+
     for (int32_t Index = 0; Index < PacketCount; ++Index)
     {
         const FDrawPacket& Packet = Packets[Index];
         if (!IsPacketRenderable(Packet))
             continue;
-        State.EmitPacket(Pass, Packet);
+        if (Policy.IsReorderable(Packet, Policy.UserData))
+        {
+            ScratchReorderable.Add(Index);
+        }
+        else
+        {
+            FlushReorderableRun();
+            State.EmitPacket(Pass, Packet);
+        }
     }
+    FlushReorderableRun();
 }
 
 bool FDrawList::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)

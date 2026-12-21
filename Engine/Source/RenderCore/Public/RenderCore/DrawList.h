@@ -13,12 +13,21 @@ class FRenderPass;
 // A drawing layer that owns depth-tested opaque geometry can opt in by supplying
 // a predicate that classifies only packets where state sorting preserves image
 // correctness.
+enum class EDrawSortPhaseOrder : uint8_t
+{
+    // Reorder only contiguous runs of reorderable packets; ordered packets are barriers.
+    PreserveOrderedPositions,
+    // Emit every reorderable packet first, followed by ordered packets in submission order.
+    ReorderableBeforeOrdered
+};
+
 struct FDrawSortPolicy
 {
     using FReorderablePredicate = bool (*)(const FDrawPacket& Packet, const void* UserData);
 
     FReorderablePredicate IsReorderable = nullptr;
     const void* UserData = nullptr;
+    EDrawSortPhaseOrder PhaseOrder = EDrawSortPhaseOrder::PreserveOrderedPositions;
 };
 
 // Tracks state already recorded into an FRenderPass so consecutive draw packets

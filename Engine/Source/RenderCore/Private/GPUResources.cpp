@@ -800,14 +800,46 @@ FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
     return IsTextureParameter(Parameter->Kind) ? FindUniformBinding(Name) : nullptr;
 }
 
+bool FShaderProgram::GetUniformUploadSize(
+    const char* Name, uint16_t Count, uint32_t& OutSize) const
+{
+    OutSize = 0;
+    if (!Name || !Name[0] || Count == 0)
+        return false;
+
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter || !Parameter->bUsed
+        || Parameter->Kind != ERenderShaderParameterKind::Uniform)
+    {
+        return false;
+    }
+
+    const uint32_t ArrayCount = Parameter->ArrayCount > 0
+        ? Parameter->ArrayCount : 1u;
+    if (Count > ArrayCount || Parameter->Size == 0
+        || Parameter->Size % ArrayCount != 0)
+    {
+        return false;
+    }
+
+    uint64_t Size = Parameter->Size;
+    if (ArrayCount > 1)
+        Size = (Size / ArrayCount) * Count;
+    if (Size == 0 || Size > std::numeric_limits<uint32_t>::max())
+        return false;
+
+    OutSize = static_cast<uint32_t>(Size);
+    return true;
+}
+
 bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t Count)
 {
     if (!Data || Count == 0)
         return false;
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (!Parameter || !Parameter->bUsed || Parameter->Kind != ERenderShaderParameterKind::Uniform
-        || Count > (Parameter->ArrayCount ? Parameter->ArrayCount : 1))
+    uint32_t UploadSize = 0;
+    if (!Parameter || !GetUniformUploadSize(Name, Count, UploadSize))
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': reflected parameter not found or not a usable uniform.",
@@ -833,10 +865,8 @@ bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t
         return false;
     }
 
-    uint64_t Size = Parameter->Size;
-    if (Parameter->ArrayCount > 1)
-        Size = (Size / Parameter->ArrayCount) * Count;
-    if (Size == 0 || static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
+    const uint64_t Size = UploadSize;
+    if (static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': offset={}, size={}, bufferSize={}.",
@@ -859,8 +889,8 @@ bool FShaderProgram::SetUniformData(
         return false;
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (!Parameter || !Parameter->bUsed || Parameter->Kind != ERenderShaderParameterKind::Uniform
-        || Count > (Parameter->ArrayCount ? Parameter->ArrayCount : 1))
+    uint32_t UploadSize = 0;
+    if (!Parameter || !GetUniformUploadSize(Name, Count, UploadSize))
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': reflected parameter not found or not a usable uniform.",
@@ -879,10 +909,8 @@ bool FShaderProgram::SetUniformData(
     if (!Buffer)
         return false;
 
-    uint64_t Size = Parameter->Size;
-    if (Parameter->ArrayCount > 1)
-        Size = (Size / Parameter->ArrayCount) * Count;
-    if (Size == 0 || static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
+    const uint64_t Size = UploadSize;
+    if (static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': offset={}, size={}, bufferSize={}.",
