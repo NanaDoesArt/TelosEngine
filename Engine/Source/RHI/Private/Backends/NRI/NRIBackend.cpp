@@ -2392,49 +2392,224 @@ void FNRIDevice::DestroyCommandDescriptorPool(nri::DescriptorPool* Pool)
         Core.DestroyDescriptorPool(Pool);
 }
 
+uint32_t FNRIDevice::GetQueueIndex(ERHICommandQueueType Type)
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics: return 0;
+    case ERHICommandQueueType::Compute: return 1;
+    case ERHICommandQueueType::Copy: return 2;
+    default: return 3;
+    }
+}
+
+FNRIFence* FNRIDevice::GetQueueRetirementFence(ERHICommandQueueType Type) const
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics:
+        return dynamic_cast<FNRIFence*>(GraphicsRetirementFence.Get());
+    case ERHICommandQueueType::Compute:
+        return dynamic_cast<FNRIFence*>(ComputeRetirementFence.Get());
+    case ERHICommandQueueType::Copy:
+        return dynamic_cast<FNRIFence*>(CopyRetirementFence.Get());
+    default:
+        return nullptr;
+    }
+}
+
+uint64_t FNRIDevice::GetNextQueueRetirementValue(ERHICommandQueueType Type) const
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics:
+        return LastGraphicsRetirementValue == std::numeric_limits<uint64_t>::max()
+            ? 0 : LastGraphicsRetirementValue + 1;
+    case ERHICommandQueueType::Compute:
+        return LastComputeRetirementValue == std::numeric_limits<uint64_t>::max()
+            ? 0 : LastComputeRetirementValue + 1;
+    case ERHICommandQueueType::Copy:
+        return LastCopyRetirementValue == std::numeric_limits<uint64_t>::max()
+            ? 0 : LastCopyRetirementValue + 1;
+    default:
+        return 0;
+    }
+}
+
+void FNRIDevice::CommitQueueRetirementValue(ERHICommandQueueType Type, uint64_t Value)
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics: LastGraphicsRetirementValue = Value; break;
+    case ERHICommandQueueType::Compute: LastComputeRetirementValue = Value; break;
+    case ERHICommandQueueType::Copy: LastCopyRetirementValue = Value; break;
+    default: break;
+    }
+}
+
+FNRIDevice::FQueueRetirementPoint FNRIDevice::CaptureRetirementPointLocked() const
+{
+    FQueueRetirementPoint Point;
+    const nri::Queue* Queues[3] = {GraphicsQueue, ComputeQueue, CopyQueue};
+    const ERHICommandQueueType Types[3] = {
+        ERHICommandQueueType::Graphics,
+        ERHICommandQueueType::Compute,
+        ERHICommandQueueType::Copy
+    };
+
+    for (uint32_t Index = 0; Index < 3; ++Index)
+    {
+        if (!Queues[Index])
+            continue;
+
+        FNRIFence* Fence = GetQueueRetirementFence(Types[Index]);
+        Point.Values[Index] = Fence ? (
+            Index == 0 ? LastGraphicsRetirementValue
+            : Index == 1 ? LastComputeRetirementValue
+            : LastCopyRetirementValue) : std::numeric_limits<uint64_t>::max();
+    }
+    return Point;
+}
+
+bool FNRIDevice::IsRetirementPointCompleteLocked(const FQueueRetirementPoint& Point) const
+{
+    const nri::Queue* Queues[3] = {GraphicsQueue, ComputeQueue, CopyQueue};
+    const ERHICommandQueueType Types[3] = {
+        ERHICommandQueueType::Graphics,
+        ERHICommandQueueType::Compute,
+        ERHICommandQueueType::Copy
+    };
+
+    for (uint32_t Index = 0; Index < 3; ++Index)
+    {
+        const uint64_t RequiredValue = Point.Values[Index];
+        if (RequiredValue == 0)
+            continue;
+        if (RequiredValue == std::numeric_limits<uint64_t>::max() || !Queues[Index])
+            return false;
+
+        FNRIFence* Fence = GetQueueRetirementFence(Types[Index]);
+        if (!Fence || Fence->GetCompletedValue() < RequiredValue)
+            return false;
+    }
+    return true;
+}
+
+void FNRIDevice::CollectDeferredResourcesLocked()
+{
+    for (size_t Index = DeferredPipelines.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Pipeline>& Object = DeferredPipelines[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyPipeline(Object.Native);
+            DeferredPipelines.erase(DeferredPipelines.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredPipelineLayouts.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::PipelineLayout>& Object = DeferredPipelineLayouts[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyPipelineLayout(Object.Native);
+            DeferredPipelineLayouts.erase(DeferredPipelineLayouts.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredDescriptors.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Descriptor>& Object = DeferredDescriptors[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyDescriptor(Object.Native);
+            DeferredDescriptors.erase(DeferredDescriptors.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredBuffers.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Buffer>& Object = DeferredBuffers[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyBuffer(Object.Native);
+            DeferredBuffers.erase(DeferredBuffers.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredTextures.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Texture>& Object = DeferredTextures[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyTexture(Object.Native);
+            DeferredTextures.erase(DeferredTextures.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+}
+
+void FNRIDevice::DestroyDeferredResourcesLocked()
+{
+    for (const auto& Object : DeferredPipelines)
+        if (Object.Native) Core.DestroyPipeline(Object.Native);
+    DeferredPipelines.clear();
+
+    for (const auto& Object : DeferredPipelineLayouts)
+        if (Object.Native) Core.DestroyPipelineLayout(Object.Native);
+    DeferredPipelineLayouts.clear();
+
+    for (const auto& Object : DeferredDescriptors)
+        if (Object.Native) Core.DestroyDescriptor(Object.Native);
+    DeferredDescriptors.clear();
+
+    for (const auto& Object : DeferredBuffers)
+        if (Object.Native) Core.DestroyBuffer(Object.Native);
+    DeferredBuffers.clear();
+
+    for (const auto& Object : DeferredTextures)
+        if (Object.Native) Core.DestroyTexture(Object.Native);
+    DeferredTextures.clear();
+}
+
 void FNRIDevice::DeferDescriptorDestroy(nri::Descriptor* Descriptor)
 {
-    if (Descriptor)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredDescriptors.push_back(Descriptor);
-    }
+    if (!Descriptor)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredDescriptors.push_back({Descriptor, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferBufferDestroy(nri::Buffer* Buffer)
 {
-    if (Buffer)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredBuffers.push_back(Buffer);
-    }
+    if (!Buffer)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredBuffers.push_back({Buffer, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferTextureDestroy(nri::Texture* Texture)
 {
-    if (Texture)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredTextures.push_back(Texture);
-    }
+    if (!Texture)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredTextures.push_back({Texture, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferPipelineDestroy(nri::Pipeline* Pipeline)
 {
-    if (Pipeline)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredPipelines.push_back(Pipeline);
-    }
+    if (!Pipeline)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredPipelines.push_back({Pipeline, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferPipelineLayoutDestroy(nri::PipelineLayout* Layout)
 {
-    if (Layout)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredPipelineLayouts.push_back(Layout);
-    }
+    if (!Layout)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredPipelineLayouts.push_back({Layout, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
