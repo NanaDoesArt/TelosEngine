@@ -47,6 +47,8 @@ public:
     void SetPipelineState(const FRHIPipelineState& State);
     void SetPipelineState(const FRenderPipelineState& State);
     void BindProgram(FShaderProgram& Program);
+    void BindProgram(const TSharedPtr<FShaderProgram>& Program);
+    void RetainProgram(const TSharedPtr<FShaderProgram>& Program);
     void BindVertexBuffer(FVertexBuffer& Buffer);
     void BindIndexBuffer(FIndexBuffer& Buffer);
     void BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
@@ -75,6 +77,7 @@ private:
     struct FGraphicsPipelineCacheEntry
     {
         const FShaderProgram* Program = nullptr;
+        TSharedPtr<FShaderProgram> ProgramOwner;
         IRHIShaderModule* VertexShader = nullptr;
         IRHIShaderModule* FragmentShader = nullptr;
         FRHIPipelineState State;
@@ -103,6 +106,7 @@ private:
         uint64_t UniformUploadCapacity = 0;
         uint64_t UniformUploadOffset = 0;
         TArray<FUniformBindingSlice> ActiveUniformSlices;
+        TArray<TSharedPtr<FShaderProgram>> RetainedPrograms;
         struct FProgramBindingCache
         {
             const FShaderProgram* Program = nullptr;
