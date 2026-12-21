@@ -14,9 +14,7 @@ class IRHISampler;
 class IRHIDevice;
 struct FRHISamplerDesc;
 
-#include <cstdint>
-
-// ==============================================================================
+// ================================================================================
 // Renderer-facing texture description and resource.
 //
 // This is not an RHI texture: it is the renderer-facing description and lifetime
