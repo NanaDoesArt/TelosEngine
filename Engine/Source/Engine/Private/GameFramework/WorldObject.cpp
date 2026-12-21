@@ -60,6 +60,12 @@ void WObject::BeginPlay()
         return;
     bHasBegunPlay = true;
 
+    // Ensure immediate child components have completed OnRegister before any child
+    // receives BeginPlay. This is relevant when the object enters an active World later.
+    for (RObject* Child : GetChildren())
+        if (WComponent* Component = Cast<WComponent>(Child))
+            Component->RefreshRegistration();
+
     // Snapshot IDs before invoking children: callbacks may mutate the ownership tree.
     // Reuse this object's storage instead of allocating a temporary array per actor.
     ChildObjectSnapshot.Empty(GetChildren().Num());
@@ -90,14 +96,6 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     RefreshWorldObjectRegistration();
 
-    // Root actors are started by RegisterWorldObject. A nested non-component object
-    // entering an already-started World begins after its new Outer relationship is active.
-    if (!Cast<RWorld>(GetOuter()) && !Cast<WComponent>(this))
-    {
-        if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
-            BeginPlay();
-    }
-
     // Reparenting a scene object changes the World inherited by every descendant.
     // Refresh only this subtree on that lifecycle event, never during normal World Tick.
     TArray<WObject*> PendingObjects;
@@ -115,16 +113,16 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
         if (WComponent* Component = Cast<WComponent>(Object))
             Component->RefreshRegistration();
 
-        // RefreshRegistration runs OnRegister first. BeginPlay is safe to call for
-        // every descendant because WObject tracks the one-time lifecycle transition.
-        if (RWorld* ObjectWorld = Object->GetWorld();
-            ObjectWorld && ObjectWorld->HasBegunPlay())
-        {
-            Object->BeginPlay();
-        }
-
         for (RObject* Child : Object->GetChildren())
             if (WObject* ChildObject = Cast<WObject>(Child))
                 PendingObjects.Add(ChildObject);
+    }
+
+    // Register every component in the moved subtree before starting any nested object.
+    // Root actors are handled by RegisterWorldObject; nested non-component objects begin here.
+    if (!Cast<RWorld>(GetOuter()) && !Cast<WComponent>(this))
+    {
+        if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+            BeginPlay();
     }
 }
