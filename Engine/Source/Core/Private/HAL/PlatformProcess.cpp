@@ -63,30 +63,77 @@ namespace
 #endif
 }
 
-void* FPlatformProcess::GetDllHandle(const FString& ModuleName)
+void* FPlatformProcess::GetDllHandle(const FString& ModuleName, FString* OutError)
 {
-    // Convert "Engine_Core" or "Engine::Core" -> "Engine-Core"
-    FString FormattedName = ModuleName;
-    // (Or pass "Engine_Core" from manifest and format "Telos-Engine-Core")
-    std::string Raw(FormattedName.CStr());
+    if (OutError)
+        OutError->Empty();
+
+    // Convert "Engine_Core" or "Engine::Core" -> "Engine-Core".
+    std::string Raw(ModuleName.CStr());
     for (size_t pos = 0; (pos = Raw.find("::", pos)) != std::string::npos; )
-    {
         Raw.replace(pos, 2, "-");
-    }
-    for (char& c : Raw)
-    {
-        if (c == '_') c = '-';
-    }
+    for (char& Character : Raw)
+        if (Character == '_')
+            Character = '-';
 
 #if defined(_WIN32)
-    FString FileName = FString("Telos-") + Raw.c_str() + ".dll";
-    return static_cast<void*>(LoadLibraryA(FileName.CStr()));
+    const FString FileName = FString("Telos-") + Raw.c_str() + ".dll";
 #elif defined(__APPLE__)
-    FString FileName = FString("libTelos-") + Raw.c_str() + ".dylib";
-    return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
+    const FString FileName = FString("libTelos-") + Raw.c_str() + ".dylib";
 #else
-    FString FileName = FString("libTelos-") + Raw.c_str() + ".so";
-    return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
+    const FString FileName = FString("libTelos-") + Raw.c_str() + ".so";
+#endif
+
+    // Project packaging stages every dynamic module beside the executable.
+    // Resolve that package-relative path explicitly instead of relying on the
+    // process working directory or platform-specific bare-name search rules.
+    const FString ExecutablePath = GetExecutablePath();
+    const std::filesystem::path LibraryPath = ExecutablePath.IsEmpty()
+        ? std::filesystem::path(FileName.CStr())
+        : std::filesystem::path(ExecutablePath.CStr()).parent_path() / FileName.CStr();
+    const std::string FullLibraryPath = LibraryPath.string();
+
+#if defined(_WIN32)
+    HMODULE Handle = LoadLibraryA(FullLibraryPath.c_str());
+    if (!Handle && OutError)
+    {
+        const DWORD ErrorCode = GetLastError();
+        char ErrorBuffer[1024]{};
+        const DWORD ErrorLength = FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr,
+            ErrorCode,
+            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            ErrorBuffer,
+            static_cast<DWORD>(sizeof(ErrorBuffer)),
+            nullptr);
+
+        std::string Message = "LoadLibraryA('" + FullLibraryPath + "') failed with Win32 error "
+            + std::to_string(ErrorCode);
+        if (ErrorLength > 0)
+        {
+            Message += ": ";
+            Message.append(ErrorBuffer, ErrorLength);
+        }
+        *OutError = FString(Message.c_str());
+    }
+    return static_cast<void*>(Handle);
+#else
+    // Clear any previous loader error so dlerror() below belongs to this attempt.
+    (void)dlerror();
+    void* Handle = dlopen(FullLibraryPath.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (!Handle && OutError)
+    {
+        const char* LoaderError = dlerror();
+        std::string Message = "dlopen('" + FullLibraryPath + "') failed";
+        if (LoaderError)
+        {
+            Message += ": ";
+            Message += LoaderError;
+        }
+        *OutError = FString(Message.c_str());
+    }
+    return Handle;
 #endif
 }
 
