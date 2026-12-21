@@ -168,55 +168,57 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     const FScenePrimitive& Primitive)
 {
     if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
-    {
         return Primitive.Program;
-    }
 
     if (!Context.ShaderPrograms)
-    {
         return TSharedPtr<FShaderProgram>();
-    }
 
     FRenderDevice* Device = Context.Target.GetRenderDevice();
     if (!Device)
-    {
         return TSharedPtr<FShaderProgram>();
-    }
 
-    for (int32_t Index = 0; Index < CachedPrograms.Num(); ++Index)
+    ++ProgramCacheClock;
+    if (ProgramCacheClock == 0)
+        ++ProgramCacheClock;
+
+    for (FCachedProgram& Cached : CachedPrograms)
     {
-        FCachedProgram& Cached = CachedPrograms[Index];
-        if (Cached.PrimitiveId != Primitive.Id)
+        if (!AreShaderSourcesEqual(Cached.SourceDesc, Primitive.ShaderSource))
             continue;
 
-        if (AreShaderSourcesEqual(Cached.SourceDesc, Primitive.ShaderSource))
-        {
-            // A failed compile is retained too, so a broken shader does not spawn
-            // another compiler process every frame. Changing the source retries it.
-            return Cached.Program.IsValid() && Cached.Program->IsValid()
-                ? Cached.Program
-                : TSharedPtr<FShaderProgram>();
-        }
-
-        // Updating a primitive's source invalidates its previous GPU program.
-        CachedPrograms.RemoveAt(Index);
-        break;
+        Cached.LastUsed = ProgramCacheClock;
+        // Retain failed compiles too, so an unchanged broken source does not
+        // repeatedly launch the external compiler every frame.
+        return Cached.Program.IsValid() && Cached.Program->IsValid()
+            ? Cached.Program
+            : TSharedPtr<FShaderProgram>();
     }
 
-    CachedPrograms.Emplace();
-    FCachedProgram& Cached = CachedPrograms[CachedPrograms.Num() - 1];
-    Cached.PrimitiveId = Primitive.Id;
+    // Bound cache growth for tools and long-running sessions that generate or
+    // hot-reload many distinct shader sources. Shared programs already retained
+    // by in-flight render work remain alive after their cache entry is evicted.
+    if (CachedPrograms.Num() >= static_cast<int32_t>(MaxCachedPrograms))
+    {
+        int32_t LeastRecentlyUsed = 0;
+        for (int32_t Index = 1; Index < CachedPrograms.Num(); ++Index)
+        {
+            if (CachedPrograms[Index].LastUsed < CachedPrograms[LeastRecentlyUsed].LastUsed)
+                LeastRecentlyUsed = Index;
+        }
+        CachedPrograms.RemoveAt(LeastRecentlyUsed);
+    }
+
+    FCachedProgram& Cached = CachedPrograms.Emplace();
     Cached.SourceDesc = Primitive.ShaderSource;
+    Cached.LastUsed = ProgramCacheClock;
     Cached.Program = MakeShared<FShaderProgram>();
 
     if (!Context.ShaderPrograms->CreateProgram(
-        *Device,
-        Primitive.ShaderSource,
-        *Cached.Program))
+        *Device, Primitive.ShaderSource, *Cached.Program))
     {
         TELOS_LOG(LogCore, Warning,
-            "[Renderer] Failed to create shader program '{}' for primitive {}.",
-            Primitive.ShaderSource.DebugName.CStr(), Primitive.Id);
+            "[Renderer] Failed to create shader program '{}'.",
+            Primitive.ShaderSource.DebugName.CStr());
         return TSharedPtr<FShaderProgram>();
     }
 
