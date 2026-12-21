@@ -5,11 +5,176 @@
 #include "RenderStateConversions.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <vector>
 
 namespace
 {
+    // Uniform upload blocks track which 16-byte chunks may contain non-zero
+    // data. Chunks that are not marked are guaranteed to be zero, so a fresh
+    // slice only has to clear stale dirty chunks instead of the whole buffer.
+    // The same invariant lets preserved draws copy only the bytes that were
+    // actually written by the previous draw.
+    constexpr uint64_t UniformDirtyChunkSize = 16;
+    constexpr uint64_t UniformDirtyChunksPerWord = 64;
+
+    size_t UniformDirtyWordCount(uint64_t ByteCount)
+    {
+        const uint64_t ChunkCount =
+            (ByteCount + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        return static_cast<size_t>((ChunkCount + UniformDirtyChunksPerWord - 1)
+            / UniformDirtyChunksPerWord);
+    }
+
+    void ClearUniformDirtyBits(std::vector<uint64_t>& Bits)
+    {
+        if (!Bits.empty())
+        {
+            std::memset(Bits.data(), 0, Bits.size() * sizeof(uint64_t));
+        }
+    }
+
+    void ResizeUniformDirtyBits(std::vector<uint64_t>& Bits, uint64_t ByteCount)
+    {
+        Bits.resize(UniformDirtyWordCount(ByteCount));
+    }
+
+    void MarkUniformDirtyRange(
+        std::vector<uint64_t>& Bits,
+        uint64_t ByteLimit,
+        uint64_t Start,
+        uint64_t Size)
+    {
+        if (Size == 0 || Bits.empty() || Start > ByteLimit)
+            return;
+        const uint64_t ClampedSize = std::min(Size, ByteLimit - Start);
+        if (ClampedSize == 0)
+            return;
+
+        const uint64_t FirstChunk = Start / UniformDirtyChunkSize;
+        const uint64_t ChunkLimit =
+            (ByteLimit + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        uint64_t LastChunkExclusive =
+            (Start + ClampedSize + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        if (LastChunkExclusive > ChunkLimit)
+            LastChunkExclusive = ChunkLimit;
+
+        for (uint64_t Chunk = FirstChunk; Chunk < LastChunkExclusive; ++Chunk)
+        {
+            const size_t WordIndex = static_cast<size_t>(Chunk / UniformDirtyChunksPerWord);
+            const uint64_t Bit = Chunk % UniformDirtyChunksPerWord;
+            if (WordIndex < Bits.size())
+                Bits[WordIndex] |= (uint64_t{1} << Bit);
+        }
+    }
+
+    void ClearUniformDirtyBitsInRange(
+        std::vector<uint64_t>& Bits,
+        uint64_t Start,
+        uint64_t Size)
+    {
+        if (Size == 0 || Bits.empty())
+            return;
+        const uint64_t End = Start + Size;
+        const uint64_t FirstChunk = Start / UniformDirtyChunkSize;
+        const uint64_t LastChunkExclusive =
+            (End + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        const size_t FirstWord = static_cast<size_t>(FirstChunk / UniformDirtyChunksPerWord);
+        const size_t LastWord = static_cast<size_t>(
+            (LastChunkExclusive + UniformDirtyChunksPerWord - 1) / UniformDirtyChunksPerWord);
+        for (size_t WordIndex = FirstWord; WordIndex < LastWord && WordIndex < Bits.size(); ++WordIndex)
+        {
+            const uint64_t BaseChunk = static_cast<uint64_t>(WordIndex) * UniformDirtyChunksPerWord;
+            const uint64_t LowChunk = FirstChunk > BaseChunk ? FirstChunk - BaseChunk : 0;
+            const uint64_t HighChunk = LastChunkExclusive > BaseChunk
+                ? std::min<uint64_t>(UniformDirtyChunksPerWord, LastChunkExclusive - BaseChunk)
+                : 0;
+            if (LowChunk >= HighChunk)
+                continue;
+            uint64_t Mask = ~uint64_t{0} << LowChunk;
+            if (HighChunk < UniformDirtyChunksPerWord)
+                Mask &= (uint64_t{1} << HighChunk) - 1;
+            Bits[WordIndex] &= ~Mask;
+        }
+    }
+
+    // Visits contiguous runs of dirty bytes intersecting [ByteStart, ByteEnd).
+    // Returns false if the visitor requests an early stop.
+    template <typename Visitor>
+    bool VisitUniformDirtyRanges(
+        const std::vector<uint64_t>& Bits,
+        uint64_t ByteStart,
+        uint64_t ByteEnd,
+        Visitor&& Visit)
+    {
+        if (ByteEnd <= ByteStart || Bits.empty())
+            return true;
+
+        const uint64_t FirstChunk = ByteStart / UniformDirtyChunkSize;
+        const uint64_t LastChunkExclusive =
+            (ByteEnd + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        const size_t FirstWord = static_cast<size_t>(FirstChunk / UniformDirtyChunksPerWord);
+        const size_t LastWord = static_cast<size_t>(
+            (LastChunkExclusive + UniformDirtyChunksPerWord - 1) / UniformDirtyChunksPerWord);
+
+        bool bInRun = false;
+        uint64_t RunStart = 0;
+        uint64_t RunEnd = 0;
+        const auto FlushRun = [&]() -> bool
+        {
+            if (!bInRun)
+                return true;
+            bInRun = false;
+            return Visit(RunStart, RunEnd - RunStart);
+        };
+
+        for (size_t WordIndex = FirstWord; WordIndex < LastWord && WordIndex < Bits.size(); ++WordIndex)
+        {
+            uint64_t Word = Bits[WordIndex];
+            if (Word == 0)
+                continue;
+
+            const uint64_t BaseChunk = static_cast<uint64_t>(WordIndex) * UniformDirtyChunksPerWord;
+            const uint64_t LowChunk = FirstChunk > BaseChunk ? FirstChunk - BaseChunk : 0;
+            const uint64_t HighChunk = LastChunkExclusive > BaseChunk
+                ? std::min<uint64_t>(UniformDirtyChunksPerWord, LastChunkExclusive - BaseChunk)
+                : 0;
+            if (LowChunk >= HighChunk)
+                continue;
+
+            uint64_t Mask = ~uint64_t{0} << LowChunk;
+            if (HighChunk < UniformDirtyChunksPerWord)
+                Mask &= (uint64_t{1} << HighChunk) - 1;
+            Word &= Mask;
+
+            while (Word != 0)
+            {
+                const unsigned Bit = static_cast<unsigned>(__builtin_ctzll(Word));
+                Word &= Word - 1;
+                const uint64_t Chunk = BaseChunk + static_cast<uint64_t>(Bit);
+                const uint64_t ChunkStart = std::max(ByteStart, Chunk * UniformDirtyChunkSize);
+                const uint64_t ChunkEnd =
+                    std::min(ByteEnd, (Chunk + 1) * UniformDirtyChunkSize);
+                if (ChunkEnd <= ChunkStart)
+                    continue;
+
+                if (bInRun && ChunkStart <= RunEnd)
+                {
+                    RunEnd = std::max(RunEnd, ChunkEnd);
+                }
+                else
+                {
+                    if (!FlushRun())
+                        return false;
+                    bInRun = true;
+                    RunStart = ChunkStart;
+                    RunEnd = ChunkEnd;
+                }
+            }
+        }
+        return FlushRun();
+    }
     ERHIFormat ToRHIFormat(EPixelFormat Format)
     {
         switch (Format)
@@ -150,8 +315,7 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
 
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
-    ActiveUniformShadow.clear();
-    ActiveUniformShadowProgram = nullptr;
+    ResetUniformShadow();
     for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
         Block.Offset = 0;
     Frame.ActiveUniformUploadBlockIndex = 0;
@@ -236,7 +400,13 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     CurrentProgram = nullptr;
     CurrentBoundTextureSlots.Empty();
     CurrentVertexBuffer = nullptr;
+    CurrentVertexBufferGeneration = 0;
+    CurrentIndexBuffer = nullptr;
+    CurrentIndexBufferGeneration = 0;
     CurrentPipeline = nullptr;
+    BoundPipelineProgram = nullptr;
+    BoundPipelineProgramGeneration = 0;
+    bHasBoundPipeline = false;
     return true;
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
@@ -314,114 +484,177 @@ bool FRenderPass::VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertex
     return true;
 }
 
-void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
+void FRenderPass::ResetUniformShadow()
+{
+    // Keep the backing bytes and their dirty-chunk map so a fresh allocation
+    // only has to zero the chunks written since the last clear. ResetUniformShadow
+    // ends the active logical layout; it does not discard physical storage.
+    ActiveUniformShadowOffsets.clear();
+    ActiveUniformShadowSizes.clear();
+    ActiveUniformShadowProgram = nullptr;
+}
+
+bool FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
 {
     if (!bRecording || !Buffer.IsValid())
-        return;
-    CurrentVertexBuffer = &Buffer;
+        return false;
+
+    const uint64_t Generation = Buffer.GetGeneration();
+    if (CurrentVertexBuffer == &Buffer && CurrentVertexBufferGeneration == Generation)
+        return true;
+
     FRHIBufferView View = Buffer.GetView();
-    GetActiveFrameResources().CommandList->SetVertexBuffers(0, &View, 1);
+    if (!GetActiveFrameResources().CommandList->SetVertexBuffers(0, &View, 1))
+    {
+        CurrentVertexBuffer = nullptr;
+        CurrentVertexBufferGeneration = 0;
+        return false;
+    }
+    CurrentVertexBuffer = &Buffer;
+    CurrentVertexBufferGeneration = Generation;
+    return true;
 }
-void FRenderPass::BindProgram(FShaderProgram& Program)
+bool FRenderPass::BindProgram(FShaderProgram& Program)
 {
     if (!bRecording)
-        return;
+        return false;
+
+    const bool bHasVertexBuffer =
+        CurrentVertexBuffer && CurrentVertexBuffer->IsValid();
+    FRHIVertexLayout NativeLayout;
+    if (bHasVertexBuffer)
+        NativeLayout = RenderCoreStateConversion::ToRHI(CurrentVertexBuffer->GetDesc().Layout);
+
+    // Rebinding the same program with an unchanged pipeline state and vertex
+    // layout does not need another pipeline lookup or RHI bind. A fresh uniform
+    // slice is still allocated below so caller-visible uniform semantics stay
+    // identical to a newly bound program.
+    const uint64_t ProgramGeneration = Program.GetResourceGeneration();
+    const bool bReusePipeline =
+        CurrentPipeline && bHasBoundPipeline
+        && BoundPipelineProgram == &Program
+        && BoundPipelineProgramGeneration == ProgramGeneration
+        && PipelineStateEquals(BoundPipelineState, PipelineState)
+        && VertexLayoutEquals(BoundPipelineLayout, NativeLayout);
+    IRHIGraphicsPipeline* ReusedPipeline = bReusePipeline ? CurrentPipeline : nullptr;
 
     CurrentProgram = nullptr;
     CurrentPipeline = nullptr;
     CurrentBoundTextureSlots.Empty();
-    ActiveUniformShadow.clear();
-    ActiveUniformShadowProgram = nullptr;
+    ResetUniformShadow();
     GetActiveFrameResources().ActiveUniformSlices.Empty();
-    if (Program.IsCompute() || !Program.IsValid() || !CurrentVertexBuffer)
-        return;
-
-    // Shared programs are weakly referenced by the pipeline cache. Their frame
-    // owner is released only after its fence, so expired entries can be pruned
-    // without retaining obsolete shader programs for the pass lifetime.
-    for (int32_t Index = PipelineCache.Num() - 1; Index >= 0; --Index)
+    if (Program.IsCompute() || !Program.IsValid() || !bHasVertexBuffer)
     {
-        const FGraphicsPipelineCacheEntry& Entry = PipelineCache[Index];
-        if (Entry.bHasProgramOwner && !Entry.ProgramOwner.IsValid())
-            PipelineCache.RemoveAt(Index);
+        BoundPipelineProgram = nullptr;
+        BoundPipelineProgramGeneration = 0;
+        bHasBoundPipeline = false;
+        return false;
     }
 
-    const FRenderVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
-    const FRHIVertexLayout NativeLayout = RenderCoreStateConversion::ToRHI(Layout);
-    FGraphicsPipelineCacheEntry* CacheEntry = nullptr;
-    for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
+    if (ReusedPipeline)
     {
-        if (Entry.Program == &Program
-            && Entry.VertexShader == Program.VertexShader.Get()
-            && Entry.FragmentShader == Program.FragmentShader.Get()
-            && PipelineStateEquals(Entry.State, PipelineState)
-            && VertexLayoutEquals(Entry.VertexLayout, NativeLayout))
-        {
-            CacheEntry = &Entry;
-            break;
-        }
+        CurrentPipeline = ReusedPipeline;
     }
-
-    if (!CacheEntry)
+    else
     {
-        FRHIGraphicsPipelineDesc Desc;
-        Desc.VertexShader = Program.VertexShader.Get();
-        Desc.FragmentShader = Program.FragmentShader.Get();
-        for (const TUniquePtr<IRHIResourceLayout>& ResourceLayout : Program.ResourceLayouts)
-            Desc.ResourceLayouts.Add(ResourceLayout.Get());
-        Desc.Topology = ERHIPrimitiveTopology::TriangleList;
-        Desc.State = PipelineState;
-        Desc.ColorFormats.Add(Target->GetColorFormat());
-        Desc.DepthStencilFormat = Target->GetDepthFormat();
-        Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
-
-        FRHIVertexStreamDesc Stream;
-        Stream.Binding = 0;
-        Stream.Stride = Layout.Stride;
-        Desc.VertexStreams.Add(Stream);
-        const bool bUseReflectedInputs = !Program.GetVertexInputs().IsEmpty();
-        for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
+        // Shared programs are weakly referenced by the pipeline cache. Their frame
+        // owner is released only after its fence, so expired entries can be pruned
+        // without retaining obsolete shader programs for the pass lifetime.
+        for (int32_t Index = PipelineCache.Num() - 1; Index >= 0; --Index)
         {
-            const FRenderVertexAttribute& Source = Layout.Attributes[Index];
-            const FShaderVertexInput* Reflected = Program.FindVertexInput(Source.Element);
-            if (bUseReflectedInputs && !Reflected)
-                continue; // Not consumed by the compiled vertex shader.
-
-            FRHIVertexAttributeDesc Attribute;
-            Attribute.Element = RenderCoreStateConversion::ToRHI(Source.Element);
-            Attribute.Location = Reflected ? Reflected->Location : VertexLocation(Source.Element);
-            Attribute.Binding = 0;
-            Attribute.Format = RenderCoreStateConversion::ToRHI(Source.Format);
-            Attribute.Offset = Source.Offset;
-            Desc.VertexAttributes.Add(Attribute);
+            const FGraphicsPipelineCacheEntry& Entry = PipelineCache[Index];
+            if (Entry.bHasProgramOwner && !Entry.ProgramOwner.IsValid())
+                PipelineCache.RemoveAt(Index);
         }
 
-        TUniquePtr<IRHIGraphicsPipeline> NewPipeline = Device->CreateGraphicsPipeline(Desc);
-        if (!NewPipeline.IsValid() || !NewPipeline->IsValid())
+        const FRenderVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
+        FGraphicsPipelineCacheEntry* CacheEntry = nullptr;
+        for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
+        {
+            if (Entry.Program == &Program
+                && Entry.VertexShader == Program.VertexShader.Get()
+                && Entry.FragmentShader == Program.FragmentShader.Get()
+                && PipelineStateEquals(Entry.State, PipelineState)
+                && VertexLayoutEquals(Entry.VertexLayout, NativeLayout))
+            {
+                CacheEntry = &Entry;
+                break;
+            }
+        }
+
+        if (!CacheEntry)
+        {
+            FRHIGraphicsPipelineDesc Desc;
+            Desc.VertexShader = Program.VertexShader.Get();
+            Desc.FragmentShader = Program.FragmentShader.Get();
+            for (const TUniquePtr<IRHIResourceLayout>& ResourceLayout : Program.ResourceLayouts)
+                Desc.ResourceLayouts.Add(ResourceLayout.Get());
+            Desc.Topology = ERHIPrimitiveTopology::TriangleList;
+            Desc.State = PipelineState;
+            Desc.ColorFormats.Add(Target->GetColorFormat());
+            Desc.DepthStencilFormat = Target->GetDepthFormat();
+            Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
+
+            FRHIVertexStreamDesc Stream;
+            Stream.Binding = 0;
+            Stream.Stride = Layout.Stride;
+            Desc.VertexStreams.Add(Stream);
+            const bool bUseReflectedInputs = !Program.GetVertexInputs().IsEmpty();
+            for (uint32_t Index = 0; Index < Layout.AttributeCount; ++Index)
+            {
+                const FRenderVertexAttribute& Source = Layout.Attributes[Index];
+                const FShaderVertexInput* Reflected = Program.FindVertexInput(Source.Element);
+                if (bUseReflectedInputs && !Reflected)
+                    continue; // Not consumed by the compiled vertex shader.
+
+                FRHIVertexAttributeDesc Attribute;
+                Attribute.Element = RenderCoreStateConversion::ToRHI(Source.Element);
+                Attribute.Location = Reflected ? Reflected->Location : VertexLocation(Source.Element);
+                Attribute.Binding = 0;
+                Attribute.Format = RenderCoreStateConversion::ToRHI(Source.Format);
+                Attribute.Offset = Source.Offset;
+                Desc.VertexAttributes.Add(Attribute);
+            }
+
+            TUniquePtr<IRHIGraphicsPipeline> NewPipeline = Device->CreateGraphicsPipeline(Desc);
+            if (!NewPipeline.IsValid() || !NewPipeline->IsValid())
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Failed to create graphics pipeline '{}' (attributes={}).",
+                    Desc.DebugName, Desc.VertexAttributes.Num());
+                BoundPipelineProgram = nullptr;
+                BoundPipelineProgramGeneration = 0;
+                bHasBoundPipeline = false;
+                return false;
+            }
+
+            CacheEntry = &PipelineCache.Emplace();
+            CacheEntry->Program = &Program;
+            CacheEntry->VertexShader = Program.VertexShader.Get();
+            CacheEntry->FragmentShader = Program.FragmentShader.Get();
+            CacheEntry->State = PipelineState;
+            CacheEntry->VertexLayout = NativeLayout;
+            CacheEntry->Pipeline = TUniquePtr<IRHIGraphicsPipeline>(NewPipeline.Release());
+        }
+
+        CurrentPipeline = CacheEntry->Pipeline.Get();
+        if (!CurrentPipeline
+            || !GetActiveFrameResources().CommandList->SetGraphicsPipeline(*CurrentPipeline))
         {
             TELOS_LOG(LogCore, Warning,
-                "[RenderCore] Failed to create graphics pipeline '{}' (attributes={}).",
-                Desc.DebugName, Desc.VertexAttributes.Num());
-            return;
+                "[RenderCore] Failed to bind graphics pipeline for '{}'.",
+                Program.GetParameters().IsEmpty() ? "<unknown>" : Program.GetParameters()[0].Name.CStr());
+            CurrentPipeline = nullptr;
+            BoundPipelineProgram = nullptr;
+            BoundPipelineProgramGeneration = 0;
+            bHasBoundPipeline = false;
+            return false;
         }
-
-        CacheEntry = &PipelineCache.Emplace();
-        CacheEntry->Program = &Program;
-        CacheEntry->VertexShader = Program.VertexShader.Get();
-        CacheEntry->FragmentShader = Program.FragmentShader.Get();
-        CacheEntry->State = PipelineState;
-        CacheEntry->VertexLayout = NativeLayout;
-        CacheEntry->Pipeline = TUniquePtr<IRHIGraphicsPipeline>(NewPipeline.Release());
-    }
-
-    CurrentPipeline = CacheEntry->Pipeline.Get();
-    if (!CurrentPipeline || !GetActiveFrameResources().CommandList->SetGraphicsPipeline(*CurrentPipeline))
-    {
-        TELOS_LOG(LogCore, Warning,
-            "[RenderCore] Failed to bind graphics pipeline for '{}'.",
-            Program.GetParameters().IsEmpty() ? "<unknown>" : Program.GetParameters()[0].Name.CStr());
-        CurrentPipeline = nullptr;
-        return;
+        BoundPipelineProgram = &Program;
+        BoundPipelineProgramGeneration = ProgramGeneration;
+        BoundPipelineState = PipelineState;
+        BoundPipelineLayout = NativeLayout;
+        bHasBoundPipeline = true;
     }
 
     CurrentProgram = &Program;
@@ -430,27 +663,35 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
+        BoundPipelineProgram = nullptr;
+        BoundPipelineProgramGeneration = 0;
+        bHasBoundPipeline = false;
+        return false;
     }
+    return true;
 }
-void FRenderPass::BindProgram(const TSharedPtr<FShaderProgram>& Program)
+bool FRenderPass::BindProgram(const TSharedPtr<FShaderProgram>& Program)
 {
     if (!bRecording)
-        return;
+        return false;
     if (!Program.IsValid())
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
+        BoundPipelineProgram = nullptr;
+        BoundPipelineProgramGeneration = 0;
+        bHasBoundPipeline = false;
         CurrentBoundTextureSlots.Empty();
-        ActiveUniformShadow.clear();
-        ActiveUniformShadowProgram = nullptr;
+        ResetUniformShadow();
         if (bHasActiveFrame)
             GetActiveFrameResources().ActiveUniformSlices.Empty();
-        return;
+        return false;
     }
 
-    BindProgram(*Program);
-    if (CurrentProgram == Program.Get())
+    const bool bBound = BindProgram(*Program);
+    if (bBound && CurrentProgram == Program.Get())
         RetainProgram(Program);
+    return bBound;
 }
 
 void FRenderPass::RetainProgram(const TSharedPtr<FShaderProgram>& Program)
@@ -473,54 +714,71 @@ void FRenderPass::RetainProgram(const TSharedPtr<FShaderProgram>& Program)
     Frame.RetainedPrograms.Add(Program);
 }
 
-void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
+bool FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 {
     if (!bRecording || !Buffer.IsValid())
-        return;
-    GetActiveFrameResources().CommandList->SetIndexBuffer(Buffer.GetView(),
-        Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16);
+        return false;
+
+    const uint64_t Generation = Buffer.GetGeneration();
+    if (CurrentIndexBuffer == &Buffer && CurrentIndexBufferGeneration == Generation)
+        return true;
+
+    if (!GetActiveFrameResources().CommandList->SetIndexBuffer(Buffer.GetView(),
+            Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16))
+    {
+        CurrentIndexBuffer = nullptr;
+        CurrentIndexBufferGeneration = 0;
+        return false;
+    }
+    CurrentIndexBuffer = &Buffer;
+    CurrentIndexBufferGeneration = Generation;
+    return true;
 }
 
-void FRenderPass::BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer)
+bool FRenderPass::BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer)
 {
     if (!Buffer.IsValid() || !Buffer->IsValid() || !bRecording)
-        return;
-    BindVertexBuffer(*Buffer);
-    if (CurrentVertexBuffer != Buffer.Get())
-        return;
+        return false;
+    if (!BindVertexBuffer(*Buffer))
+        return false;
 
     FFrameResources& Frame = GetActiveFrameResources();
     for (const TSharedPtr<FVertexBuffer>& Retained : Frame.RetainedVertexBuffers)
         if (Retained.Get() == Buffer.Get())
-            return;
+            return true;
     Frame.RetainedVertexBuffers.Add(Buffer);
+    return true;
 }
 
-void FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
+bool FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
 {
     if (!Buffer.IsValid() || !Buffer->IsValid() || !bRecording)
-        return;
-    BindIndexBuffer(*Buffer);
+        return false;
+    if (!BindIndexBuffer(*Buffer))
+        return false;
 
     FFrameResources& Frame = GetActiveFrameResources();
     for (const TSharedPtr<FIndexBuffer>& Retained : Frame.RetainedIndexBuffers)
         if (Retained.Get() == Buffer.Get())
-            return;
+            return true;
     Frame.RetainedIndexBuffers.Add(Buffer);
+    return true;
 }
 
-void FRenderPass::BindTexture(
+bool FRenderPass::BindTexture(
     uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture)
 {
     if (!Texture.IsValid() || !Texture->IsValid() || !bRecording)
-        return;
+        return false;
+    if (!BindTexture(Stage, Sampler, *Texture))
+        return false;
 
-    BindTexture(Stage, Sampler, *Texture);
     FFrameResources& Frame = GetActiveFrameResources();
     for (const TSharedPtr<FTexture>& Retained : Frame.RetainedTextures)
         if (Retained.Get() == Texture.Get())
-            return;
+            return true;
     Frame.RetainedTextures.Add(Texture);
+    return true;
 }
 
 bool FRenderPass::BeginDrawUniforms(bool bPreservePreviousValues)
@@ -532,8 +790,12 @@ bool FRenderPass::BeginDrawUniforms(bool bPreservePreviousValues)
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
-        ActiveUniformShadow.clear();
-        ActiveUniformShadowProgram = nullptr;
+        BoundPipelineProgram = nullptr;
+        BoundPipelineProgramGeneration = 0;
+        bHasBoundPipeline = false;
+        CurrentBoundTextureSlots.Empty();
+        ResetUniformShadow();
+        GetActiveFrameResources().ActiveUniformSlices.Empty();
         return false;
     }
     return true;
@@ -545,22 +807,59 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
     Frame.ActiveUniformSlices.Empty();
     if (Program.UniformBuffers.IsEmpty())
     {
-        ActiveUniformShadow.clear();
+        ResetUniformShadow();
         ActiveUniformShadowProgram = &Program;
         return true;
     }
 
-    const bool bCanPreserve =
-        bPreservePreviousValues
-        && ActiveUniformShadowProgram == &Program
-        && ActiveUniformShadow.size() == Program.UniformBuffers.Num();
-
-    const uint64_t Alignment = std::max(
-        1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
+    const uint64_t RHICBAlignment = std::max<uint64_t>(
+        1, Device->GetCapabilities().ConstantBufferOffsetAlignment);
+    const uint64_t Alignment = std::max<uint64_t>(
+        RHICBAlignment, UniformDirtyChunkSize);
     const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
     const uint64_t CapacityLimit = MaxBufferSize != 0
         ? std::min(MaxBufferSize, static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
         : static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
+
+    const auto EnsureZeroScratch = [this](uint64_t ByteCount) -> bool
+    {
+        if (ByteCount > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+            return false;
+        if (ScratchZeroBytes.size() < static_cast<size_t>(ByteCount))
+            ScratchZeroBytes.assign(static_cast<size_t>(ByteCount), uint8_t{0});
+        return true;
+    };
+
+    // Clears stale non-zero chunks in a newly assigned slice of an upload
+    // block. Chunks that were never dirtied are known to still be zero.
+    const auto ClearBlockDirtyRange = [&](FFrameResources::FUniformUploadBlock& Block,
+        uint64_t Start, uint64_t Size) -> bool
+    {
+        if (Size == 0)
+            return true;
+        if (Start > Block.Capacity || Size > Block.Capacity - Start)
+            return false;
+
+        ResizeUniformDirtyBits(Block.DirtyChunks, Block.Capacity);
+        if (!EnsureZeroScratch(Size))
+            return false;
+
+        bool bSuccess = true;
+        VisitUniformDirtyRanges(Block.DirtyChunks, Start, Start + Size,
+            [&](uint64_t RunStart, uint64_t RunSize) -> bool
+            {
+                if (!Block.Buffer->Update(RunStart, ScratchZeroBytes.data(), RunSize))
+                {
+                    bSuccess = false;
+                    return false;
+                }
+                return true;
+            });
+        if (!bSuccess)
+            return false;
+        ClearUniformDirtyBitsInRange(Block.DirtyChunks, Start, Size);
+        return true;
+    };
 
     const auto BuildSlices = [&](uint64_t BaseOffset,
         uint64_t& OutEnd,
@@ -595,6 +894,126 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         return true;
     };
 
+    // Populates the reusable flat CPU shadow for the current program and
+    // initializes each buffer's backing slice in the selected upload block.
+    const auto BindSlicesToBlock = [&](FFrameResources::FUniformUploadBlock& Block,
+        uint32_t BlockIndex, uint64_t NewOffset) -> bool
+    {
+        const int32_t SliceCount = ScratchUniformSlices.Num();
+        const size_t SliceCountSize = static_cast<size_t>(SliceCount);
+
+        // Keep the previous values in place when the program layout matches;
+        // this avoids copying or reallocating nested storage for every draw.
+        bool bCanPreserve =
+            bPreservePreviousValues
+            && ActiveUniformShadowProgram == &Program
+            && ActiveUniformShadowOffsets.size() == SliceCountSize
+            && ActiveUniformShadowSizes.size() == SliceCountSize;
+        if (bCanPreserve)
+        {
+            for (int32_t Index = 0; Index < SliceCount; ++Index)
+            {
+                const size_t OffsetIndex = static_cast<size_t>(Index);
+                const uint64_t PreviousOffset = ActiveUniformShadowOffsets[OffsetIndex];
+                const uint64_t PreviousSize = ActiveUniformShadowSizes[OffsetIndex];
+                if (PreviousSize != ScratchUniformSlices[Index].Size
+                    || PreviousOffset > std::numeric_limits<uint64_t>::max() - PreviousSize
+                    || PreviousOffset + PreviousSize > ActiveUniformShadow.size())
+                {
+                    bCanPreserve = false;
+                    break;
+                }
+            }
+        }
+
+        if (!bCanPreserve)
+        {
+            uint64_t TotalSize = 0;
+            ActiveUniformShadowOffsets.resize(SliceCountSize);
+            ActiveUniformShadowSizes.resize(SliceCountSize);
+            for (int32_t Index = 0; Index < SliceCount; ++Index)
+            {
+                const uint64_t SliceSize = ScratchUniformSlices[Index].Size;
+                if (SliceSize > std::numeric_limits<uint64_t>::max() - TotalSize)
+                    return false;
+                ActiveUniformShadowOffsets[static_cast<size_t>(Index)] = TotalSize;
+                ActiveUniformShadowSizes[static_cast<size_t>(Index)] = SliceSize;
+                TotalSize += SliceSize;
+            }
+            if (TotalSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+                return false;
+            ActiveUniformShadow.resize(static_cast<size_t>(TotalSize));
+            ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
+            // Resizing preserves old bytes and zero-initializes only growth.
+            // Clear the physical ranges written since the last fresh shadow so
+            // the whole logical shadow is zero without a full-buffer memset.
+            if (!ActiveUniformShadowDirty.empty())
+            {
+                VisitUniformDirtyRanges(ActiveUniformShadowDirty, 0,
+                    ActiveUniformShadow.size(),
+                    [this](uint64_t RunStart, uint64_t RunSize) -> bool
+                    {
+                        std::memset(ActiveUniformShadow.data() + static_cast<size_t>(RunStart),
+                            0, static_cast<size_t>(RunSize));
+                        return true;
+                    });
+                ClearUniformDirtyBits(ActiveUniformShadowDirty);
+            }
+        }
+        else
+        {
+            ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
+        }
+
+        for (int32_t Index = 0; Index < SliceCount; ++Index)
+        {
+            FUniformBindingSlice& Slice = ScratchUniformSlices[Index];
+            const size_t OffsetIndex = static_cast<size_t>(Index);
+            const uint64_t ShadowOffset = ActiveUniformShadowOffsets[OffsetIndex];
+            if (ShadowOffset > ActiveUniformShadow.size()
+                || Slice.Size > ActiveUniformShadow.size() - ShadowOffset)
+                return false;
+
+            // The grid's new slice region may hold stale values from a previous
+            // frame. Clear only chunks that were dirtied before reusing it.
+            if (!ClearBlockDirtyRange(Block, Slice.Offset, Slice.Size))
+                return false;
+
+            if (bCanPreserve && !ActiveUniformShadowDirty.empty())
+            {
+                const uint64_t ShadowStart = ShadowOffset;
+                const uint64_t ShadowEnd = ShadowOffset + Slice.Size;
+                bool bSuccess = true;
+                VisitUniformDirtyRanges(ActiveUniformShadowDirty, ShadowStart, ShadowEnd,
+                    [&](uint64_t RunStart, uint64_t RunSize) -> bool
+                    {
+                        const uint64_t GPUOffset = Slice.Offset + (RunStart - ShadowStart);
+                        if (!Block.Buffer->Update(GPUOffset,
+                                ActiveUniformShadow.data() + static_cast<size_t>(RunStart),
+                                RunSize))
+                        {
+                            bSuccess = false;
+                            return false;
+                        }
+                        MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
+                            GPUOffset, RunSize);
+                        return true;
+                    });
+                if (!bSuccess)
+                    return false;
+            }
+
+            Slice.Buffer = Block.Buffer.Get();
+            Slice.UploadBlockIndex = BlockIndex;
+        }
+
+        for (const FUniformBindingSlice& Slice : ScratchUniformSlices)
+            Frame.ActiveUniformSlices.Add(Slice);
+        ActiveUniformShadowProgram = &Program;
+        Block.Offset = NewOffset;
+        return true;
+    };
+
     uint32_t BlockIndex = Frame.ActiveUniformUploadBlockIndex;
     for (;;)
     {
@@ -603,43 +1022,21 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             FFrameResources::FUniformUploadBlock& Block =
                 Frame.UniformUploadBlocks[static_cast<int32_t>(BlockIndex)];
             if (!Block.Buffer.IsValid() || !Block.Buffer->IsValid())
+            {
+                ResetUniformShadow();
                 return false;
+            }
 
             uint64_t NewOffset = 0;
             ScratchUniformSlices.Empty();
             if (BuildSlices(Block.Offset, NewOffset, ScratchUniformSlices)
                 && NewOffset <= Block.Capacity)
             {
-                std::vector<std::vector<uint8_t>> NewShadow(
-                    static_cast<size_t>(ScratchUniformSlices.Num()));
-                for (int32_t Index = 0; Index < ScratchUniformSlices.Num(); ++Index)
+                if (!BindSlicesToBlock(Block, BlockIndex, NewOffset))
                 {
-                    FUniformBindingSlice& Slice = ScratchUniformSlices[Index];
-                    const uint64_t AllocationSize =
-                        ((Slice.Size + Alignment - 1) / Alignment) * Alignment;
-                    if (AllocationSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-                        return false;
-
-                    std::vector<uint8_t>& Shadow = NewShadow[static_cast<size_t>(Index)];
-                    Shadow.assign(static_cast<size_t>(AllocationSize), uint8_t{0});
-                    if (bCanPreserve)
-                    {
-                        const std::vector<uint8_t>& Previous =
-                            ActiveUniformShadow[static_cast<size_t>(Index)];
-                        if (Previous.size() == static_cast<size_t>(Slice.Size))
-                            std::copy_n(Previous.data(), Slice.Size, Shadow.data());
-                    }
-                    if (!Block.Buffer->Update(Slice.Offset, Shadow.data(), AllocationSize))
-                        return false;
-                    Shadow.resize(static_cast<size_t>(Slice.Size));
-                    Slice.Buffer = Block.Buffer.Get();
+                    ResetUniformShadow();
+                    return false;
                 }
-
-                for (const FUniformBindingSlice& Slice : ScratchUniformSlices)
-                    Frame.ActiveUniformSlices.Add(Slice);
-                ActiveUniformShadow = std::move(NewShadow);
-                ActiveUniformShadowProgram = &Program;
-                Block.Offset = NewOffset;
                 Frame.ActiveUniformUploadBlockIndex = BlockIndex;
                 return true;
             }
@@ -651,7 +1048,10 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         uint64_t RequiredSize = 0;
         ScratchUniformSlices.Empty();
         if (!BuildSlices(0, RequiredSize, ScratchUniformSlices))
+        {
+            ResetUniformShadow();
             return false;
+        }
 
         const uint64_t DefaultCapacity = 1024ull * 1024ull;
         uint64_t NewCapacity = std::min(DefaultCapacity, CapacityLimit);
@@ -667,14 +1067,25 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         Desc.DebugName = "RenderPassFrameUniformUpload";
         TUniquePtr<IRHIBuffer> NewBuffer = Device->CreateBuffer(Desc);
         if (!NewBuffer.IsValid() || !NewBuffer->IsValid())
+        {
+            ResetUniformShadow();
             return false;
+        }
 
         const uint32_t NewBlockIndex = static_cast<uint32_t>(Frame.UniformUploadBlocks.Num());
         FFrameResources::FUniformUploadBlock& NewBlock = Frame.UniformUploadBlocks.Emplace();
         NewBlock.Buffer = eastl::move(NewBuffer);
         NewBlock.Capacity = NewCapacity;
         NewBlock.Offset = 0;
+        // A newly-created buffer has undefined contents; mark every chunk dirty
+        // so the first slice assignment clears its range before use.
+        ResizeUniformDirtyBits(NewBlock.DirtyChunks, NewCapacity);
+        if (!NewBlock.DirtyChunks.empty())
+        {
+            std::fill(NewBlock.DirtyChunks.begin(), NewBlock.DirtyChunks.end(), ~uint64_t{0});
+        }
         // Retry the just-created block through the same checked allocation path.
+        BlockIndex = NewBlockIndex;
     }
 }
 
@@ -701,13 +1112,34 @@ bool FRenderPass::WriteUniformData(
             return false;
         if (!Slice.Buffer->Update(Slice.Offset + Offset, Data, Size))
             return false;
-        if (ActiveUniformShadowProgram == &Program
-            && Index < static_cast<int32_t>(ActiveUniformShadow.size()))
+        if (Slice.UploadBlockIndex < static_cast<uint32_t>(Frame.UniformUploadBlocks.Num()))
         {
-            std::vector<uint8_t>& Shadow = ActiveUniformShadow[static_cast<size_t>(Index)];
-            if (Offset + Size <= Shadow.size())
+            FFrameResources::FUniformUploadBlock& Block =
+                Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
+            if (Block.Buffer.Get() == Slice.Buffer)
+            {
+                ResizeUniformDirtyBits(Block.DirtyChunks, Block.Capacity);
+                MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
+                    Slice.Offset + Offset, Size);
+            }
+        }
+        if (ActiveUniformShadowProgram == &Program
+            && Index < static_cast<int32_t>(ActiveUniformShadowOffsets.size())
+            && Index < static_cast<int32_t>(ActiveUniformShadowSizes.size())
+            && Offset <= ActiveUniformShadowSizes[static_cast<size_t>(Index)]
+            && Size <= ActiveUniformShadowSizes[static_cast<size_t>(Index)] - Offset)
+        {
+            const uint64_t ShadowOffset =
+                ActiveUniformShadowOffsets[static_cast<size_t>(Index)] + Offset;
+            if (ShadowOffset <= ActiveUniformShadow.size()
+                && Size <= ActiveUniformShadow.size() - ShadowOffset)
+            {
                 std::copy_n(static_cast<const uint8_t*>(Data), static_cast<size_t>(Size),
-                    Shadow.data() + Offset);
+                    ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset));
+                ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
+                MarkUniformDirtyRange(ActiveUniformShadowDirty, ActiveUniformShadow.size(),
+                    ShadowOffset, Size);
+            }
         }
         return true;
     }
@@ -809,10 +1241,11 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     }
     return true;
 }
-void FRenderPass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture& Texture)
+bool FRenderPass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture& Texture)
 {
-    if (CurrentProgram && Sampler.IsValid())
-        CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
+    if (!bRecording || !CurrentProgram || !Sampler.IsValid() || !Texture.IsValid())
+        return false;
+    return CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
 }
 bool FRenderPass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
@@ -934,6 +1367,13 @@ bool FRenderPass::End()
     CurrentPipeline = nullptr;
     CurrentBoundTextureSlots.Empty();
     CurrentVertexBuffer = nullptr;
+    CurrentVertexBufferGeneration = 0;
+    CurrentIndexBuffer = nullptr;
+    CurrentIndexBufferGeneration = 0;
+    BoundPipelineProgram = nullptr;
+    BoundPipelineProgramGeneration = 0;
+    bHasBoundPipeline = false;
+    ResetUniformShadow();
     AcquiredColorImage = nullptr;
     bHasActiveFrame = false;
     return bSubmitted;

@@ -1132,10 +1132,10 @@ namespace
         State.CullMode = ERenderCullMode::None;
         State.bDepthTest = false;
         State.bDepthWrite = false;
-        Pass->BindVertexBuffer(Runner.ColorQuadVB);
         Pass->SetPipelineState(State);
-        Pass->BindProgram(Runner.VertexColorProgram);
-        if (!Pass->Draw(6))
+        if (!Pass->BindVertexBuffer(Runner.ColorQuadVB)
+            || !Pass->BindProgram(Runner.VertexColorProgram)
+            || !Pass->Draw(6))
             bOk = false;
         if (!Pass->End() || !Runner.Target.EndFrame())
             bOk = false;
@@ -1190,9 +1190,9 @@ namespace
             const auto DrawSolid = [&](const std::array<float, 4>& Color,
                                        const std::array<float, 4>& Depth) -> bool
             {
-                Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-                Pass->BindProgram(Runner.SolidProgram);
-                return Pass->SetUniform(Runner.ColorUniform, Color.data(), 1)
+                return Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                    && Pass->BindProgram(Runner.SolidProgram)
+                    && Pass->SetUniform(Runner.ColorUniform, Color.data(), 1)
                     && Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                     && Pass->SetUniform(Runner.DepthUniform, Depth.data(), 1)
                     && Pass->Draw(6);
@@ -1222,9 +1222,9 @@ namespace
             State.bDepthWrite = true;
             State.DepthCompare = ERenderDepthCompare::LessEqual;
             Pass->SetPipelineState(State);
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
@@ -1234,9 +1234,9 @@ namespace
             State.bDepthWrite = false;
             State.DepthCompare = ERenderDepthCompare::Greater;
             Pass->SetPipelineState(State);
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Green.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Green.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthNear.data(), 1)
                 || !Pass->Draw(6))
@@ -1262,9 +1262,9 @@ namespace
             State.bDepthWrite = true;
             State.DepthCompare = ERenderDepthCompare::LessEqual;
             Pass->SetPipelineState(State);
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
@@ -1274,17 +1274,17 @@ namespace
             State.bDepthWrite = false;
             State.DepthCompare = ERenderDepthCompare::Greater;
             Pass->SetPipelineState(State);
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Blue.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Blue.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthFar.data(), 1)
                 || !Pass->Draw(6))
                 bOk = false;
 
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Yellow.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Yellow.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMidUpper.data(), 1)
                 || !Pass->Draw(6))
@@ -1333,10 +1333,10 @@ namespace
             Blend.bEnabled = false;
             Blend.WriteMask = ERenderColorWriteMask::Red | ERenderColorWriteMask::Blue;
             State.ColorBlendStates.Add(Blend);
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
             Pass->SetPipelineState(State);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, White.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, White.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
@@ -1372,17 +1372,17 @@ namespace
             State.ColorBlendStates.Add(Blend);
             Pass->SetPipelineState(State);
 
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, RedHalf.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, RedHalf.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
                 bOk = false;
 
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, BlueHalf.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, BlueHalf.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
@@ -1431,10 +1431,10 @@ namespace
                 Blend.AlphaOperation = ERenderBlendOperation::Add;
                 Blend.WriteMask = ERenderColorWriteMask::All;
                 State.ColorBlendStates.Add(Blend);
-                Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
                 Pass->SetPipelineState(State);
-                Pass->BindProgram(Runner.SolidProgram);
-                if (!Pass->SetUniform(Runner.ColorUniform, Source.data(), 1)
+                if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                    || !Pass->BindProgram(Runner.SolidProgram)
+                    || !Pass->SetUniform(Runner.ColorUniform, Source.data(), 1)
                     || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                     || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                     || !Pass->Draw(6))
@@ -1510,10 +1510,10 @@ namespace
                 State.FrontFace = Case.FrontFace;
                 State.bDepthTest = false;
                 State.bDepthWrite = false;
-                Pass->BindVertexBuffer(TriangleVB);
                 Pass->SetPipelineState(State);
-                Pass->BindProgram(Runner.SolidProgram);
-                if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+                if (!Pass->BindVertexBuffer(TriangleVB)
+                    || !Pass->BindProgram(Runner.SolidProgram)
+                    || !Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
                     || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                     || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                     || !Pass->Draw(6))
@@ -1560,14 +1560,13 @@ namespace
             State.CullMode = ERenderCullMode::None;
             State.bDepthTest = false;
             State.bDepthWrite = false;
-            Pass->BindVertexBuffer(Runner.MaterialQuadVB);
             Pass->SetPipelineState(State);
-            Pass->BindProgram(Runner.MaterialProgram);
-            if (!Pass->SetUniform(Runner.TintUniform, Tint.data(), 1))
-                bOk = false;
-            Pass->BindTexture(0, Runner.AlbedoSamplerUniform, AlbedoTexture);
-            Pass->BindTexture(0, Runner.PatternSamplerUniform, PatternTexture);
-            if (!Pass->Draw(6))
+            if (!Pass->BindVertexBuffer(Runner.MaterialQuadVB)
+                || !Pass->BindProgram(Runner.MaterialProgram)
+                || !Pass->SetUniform(Runner.TintUniform, Tint.data(), 1)
+                || !Pass->BindTexture(0, Runner.AlbedoSamplerUniform, AlbedoTexture)
+                || !Pass->BindTexture(0, Runner.PatternSamplerUniform, PatternTexture)
+                || !Pass->Draw(6))
                 bOk = false;
         }
         if (!Pass->End() || !Runner.Target.EndFrame())
@@ -1611,12 +1610,12 @@ namespace
             State.CullMode = ERenderCullMode::None;
             State.bDepthTest = false;
             State.bDepthWrite = false;
-            Pass->BindVertexBuffer(Runner.CrossStageVB);
             Pass->SetPipelineState(State);
-            Pass->BindProgram(Runner.CrossStageProgram);
-            Pass->BindTexture(0, Runner.VertexSamplerUniform, VertexTexture);
-            Pass->BindTexture(0, Runner.FragmentSamplerUniform, FragmentTexture);
-            if (!Pass->Draw(6))
+            if (!Pass->BindVertexBuffer(Runner.CrossStageVB)
+                || !Pass->BindProgram(Runner.CrossStageProgram)
+                || !Pass->BindTexture(0, Runner.VertexSamplerUniform, VertexTexture)
+                || !Pass->BindTexture(0, Runner.FragmentSamplerUniform, FragmentTexture)
+                || !Pass->Draw(6))
                 bOk = false;
         }
         if (!Pass->End() || !Runner.Target.EndFrame())
@@ -1664,10 +1663,10 @@ namespace
             State.CullMode = ERenderCullMode::None;
             State.bDepthTest = false;
             State.bDepthWrite = false;
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
             Pass->SetPipelineState(State);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, FullRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
@@ -1703,10 +1702,10 @@ namespace
             State.CullMode = ERenderCullMode::None;
             State.bDepthTest = false;
             State.bDepthWrite = false;
-            Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
             Pass->SetPipelineState(State);
-            Pass->BindProgram(Runner.SolidProgram);
-            if (!Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
+            if (!Pass->BindVertexBuffer(Runner.FullscreenSolidVB)
+                || !Pass->BindProgram(Runner.SolidProgram)
+                || !Pass->SetUniform(Runner.ColorUniform, Red.data(), 1)
                 || !Pass->SetUniform(Runner.RectUniform, TopLeftRect.data(), 1)
                 || !Pass->SetUniform(Runner.DepthUniform, DepthMid.data(), 1)
                 || !Pass->Draw(6))
@@ -2635,19 +2634,14 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                         const FMatrix4x4f ViewProjection = MakeTestViewProjection(Index);
                         const FMatrix4x4f WorldTransform = MakeWorldTransform(Index).ToMatrix();
 
-                        Pass->BindVertexBuffer(TestVertexBuffer);
-                        Pass->BindIndexBuffer(TestIndexBuffer);
-                        Pass->BindProgram(TestProgram);
-                        if (!Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
+                        if (!Pass->BindVertexBuffer(TestVertexBuffer)
+                            || !Pass->BindIndexBuffer(TestIndexBuffer)
+                            || !Pass->BindProgram(TestProgram)
+                            || !Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
                             || !Pass->SetUniform(WorldTransformUniform, &WorldTransform, 1)
-                            || !Pass->SetUniform(*TimeUniform, &TimeSeconds, 1))
-                        {
-                            bDrawsSucceeded = false;
-                            break;
-                        }
-
-                        Pass->BindTexture(0, BaseColorSampler, TestTexture);
-                        if (!Pass->DrawIndexed(3, 0))
+                            || !Pass->SetUniform(*TimeUniform, &TimeSeconds, 1)
+                            || !Pass->BindTexture(0, BaseColorSampler, TestTexture)
+                            || !Pass->DrawIndexed(3, 0))
                         {
                             bDrawsSucceeded = false;
                             break;
@@ -3057,7 +3051,8 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
 
     if (OffscreenTargetA.IsValid())
     {
-        if (!RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount))
+        const bool bOffA = RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount);
+        if (!bOffA)
         {
             TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
             RequestExit(1);
@@ -3074,8 +3069,8 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         }
     }
 
-    if (OffscreenTargetB.IsValid()
-        && !RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount))
+    const bool bOffB = OffscreenTargetB.IsValid() && RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount);
+    if (OffscreenTargetB.IsValid() && !bOffB)
     {
         TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
         RequestExit(1);

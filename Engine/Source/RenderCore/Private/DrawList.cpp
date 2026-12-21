@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstring>
 #include <utility>
-#include <vector>
 
 namespace
 {
@@ -212,25 +211,68 @@ namespace
             Result = ComparePointer(Left.Texture.Get(), Right.Texture.Get());
             if (Result != 0)
                 return Result;
+            if (Left.Texture.IsValid() && Right.Texture.IsValid())
+            {
+                Result = CompareU64(Left.Texture->GetGeneration(),
+                    Right.Texture->GetGeneration());
+                if (Result != 0)
+                    return Result;
+            }
         }
         return 0;
     }
 
-    // Exact lexicographic key for opaque state sorting. No hashing means equal
-    // keys always imply equal recorded state, and no bits of the pipeline state
-    // or binding stage are silently omitted.
+    int CompareProgramState(
+        const TSharedPtr<FShaderProgram>& A,
+        const TSharedPtr<FShaderProgram>& B)
+    {
+        int Result = ComparePointer(A.Get(), B.Get());
+        if (Result != 0)
+            return Result;
+        if (A.IsValid() && B.IsValid())
+            Result = CompareU64(A->GetResourceGeneration(), B->GetResourceGeneration());
+        return Result;
+    }
+
+    int CompareVertexBufferState(
+        const TSharedPtr<FVertexBuffer>& A,
+        const TSharedPtr<FVertexBuffer>& B)
+    {
+        int Result = ComparePointer(A.Get(), B.Get());
+        if (Result != 0)
+            return Result;
+        if (A.IsValid() && B.IsValid())
+            Result = CompareU64(A->GetGeneration(), B->GetGeneration());
+        return Result;
+    }
+
+    int CompareIndexBufferState(
+        const TSharedPtr<FIndexBuffer>& A,
+        const TSharedPtr<FIndexBuffer>& B)
+    {
+        int Result = ComparePointer(A.Get(), B.Get());
+        if (Result != 0)
+            return Result;
+        if (A.IsValid() && B.IsValid())
+            Result = CompareU64(A->GetGeneration(), B->GetGeneration());
+        return Result;
+    }
+
+    // Exact lexicographic key for state sorting. No hashing means equal keys
+    // always imply equal recorded state, and no bits of the pipeline state,
+    // buffer generations or binding stage are silently omitted.
     int CompareDrawPacketState(const FDrawPacket& A, const FDrawPacket& B)
     {
-        int Result = ComparePointer(A.Program.Get(), B.Program.Get());
+        int Result = CompareProgramState(A.Program, B.Program);
         if (Result != 0)
             return Result;
         Result = ComparePipelineState(A.PipelineState, B.PipelineState);
         if (Result != 0)
             return Result;
-        Result = ComparePointer(A.VertexBuffer.Get(), B.VertexBuffer.Get());
+        Result = CompareVertexBufferState(A.VertexBuffer, B.VertexBuffer);
         if (Result != 0)
             return Result;
-        Result = ComparePointer(A.IndexBuffer.Get(), B.IndexBuffer.Get());
+        Result = CompareIndexBufferState(A.IndexBuffer, B.IndexBuffer);
         if (Result != 0)
             return Result;
         return CompareTextureBindings(A, B);
@@ -238,22 +280,72 @@ namespace
 
     bool IsPacketRenderable(const FDrawPacket& Packet)
     {
-        return Packet.Program.IsValid() && Packet.Program->IsValid()
-            && Packet.VertexBuffer.IsValid() && Packet.VertexBuffer->IsValid();
+        if (!Packet.Program.IsValid() || !Packet.Program->IsValid()
+            || Packet.Program->IsCompute()
+            || !Packet.VertexBuffer.IsValid() || !Packet.VertexBuffer->IsValid())
+        {
+            return false;
+        }
+
+        const FRenderVertexBufferDesc& VertexDesc = Packet.VertexBuffer->GetDesc();
+        if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
+            return false;
+
+        const uint64_t VertexStride = VertexDesc.Layout.Stride;
+        const uint64_t AvailableVertices = VertexDesc.Size / VertexStride;
+
+        if (Packet.bIndexed)
+        {
+            if (!Packet.IndexBuffer.IsValid() || !Packet.IndexBuffer->IsValid()
+                || Packet.IndexCount == 0)
+            {
+                return false;
+            }
+
+            const FRenderIndexBufferDesc& IndexDesc = Packet.IndexBuffer->GetDesc();
+            const uint64_t IndexStride = IndexDesc.b32BitIndices
+                ? sizeof(uint32_t) : sizeof(uint16_t);
+            if (IndexDesc.Size < IndexStride)
+                return false;
+            const uint64_t AvailableIndices = IndexDesc.Size / IndexStride;
+            return static_cast<uint64_t>(Packet.FirstIndex) + Packet.IndexCount
+                <= AvailableIndices;
+        }
+
+        // A packet that carries index geometry must not silently become a
+        // non-indexed draw if its index buffer is missing or invalid.
+        if (Packet.IndexCount != 0)
+            return false;
+        if (Packet.VertexCount == 0)
+            return false;
+        return static_cast<uint64_t>(Packet.FirstVertex) + Packet.VertexCount
+            <= AvailableVertices;
+    }
+
+    bool IsEffectiveUniform(const FDrawPacket& Packet, const FDrawUniformBinding& Binding)
+    {
+        return Binding.Uniform.IsValid()
+            && Binding.Count > 0
+            && Binding.Size > 0
+            && Packet.GetUniformData(Binding) != nullptr;
     }
 }
 
 void FDrawEmitState::Reset()
 {
     bValid = false;
-    PipelineState = FRenderPipelineState();
+    PipelineState.Reset();
     Program = nullptr;
+    ProgramGeneration = 0;
     VertexBuffer = nullptr;
+    VertexBufferGeneration = 0;
     VertexLayout = FRenderVertexLayout();
     IndexBuffer = nullptr;
+    IndexBufferGeneration = 0;
     bIndexBufferBound = false;
-    TextureBindings.Empty();
-    UniformBindings.Empty();
+    TextureBindingCount = 0;
+    UniformBindingCount = 0;
+    UniformData.Empty();
 }
 
 bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
@@ -261,11 +353,15 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     if (!IsPacketRenderable(Packet))
         return false;
 
-    const bool bSameProgram = bValid && Program == Packet.Program.Get();
+    const uint64_t NextProgramGeneration = Packet.Program->GetResourceGeneration();
+    const uint64_t NextVertexGeneration = Packet.VertexBuffer->GetGeneration();
+    const bool bSameProgram = bValid && Program == Packet.Program.Get()
+        && ProgramGeneration == NextProgramGeneration;
     const bool bSamePipelineState = bValid && PipelineState == Packet.PipelineState;
-    const bool bSameVertexBuffer = bValid && VertexBuffer == Packet.VertexBuffer.Get();
+    const bool bSameVertexBuffer = bValid && VertexBuffer == Packet.VertexBuffer.Get()
+        && VertexBufferGeneration == NextVertexGeneration;
     const bool bSameVertexLayout =
-        bSameProgram && VertexLayout == Packet.VertexBuffer->GetDesc().Layout;
+        bSameVertexBuffer && VertexLayout == Packet.VertexBuffer->GetDesc().Layout;
 
     int32_t EffectiveTextureCount = 0;
     for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
@@ -279,7 +375,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     }
 
     bool bSameTextures =
-        bSameProgram && EffectiveTextureCount == TextureBindings.Num();
+        bSameProgram && EffectiveTextureCount == TextureBindingCount;
     if (bSameTextures)
     {
         int32_t StateIndex = 0;
@@ -292,9 +388,11 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
                 continue;
             }
             const FTextureBindingState& Previous = TextureBindings[StateIndex++];
+            const uint64_t TextureGeneration = Binding.Texture->GetGeneration();
             if (Previous.Stage != Binding.Stage
                 || Previous.SamplerName != Binding.SamplerUniform.GetDesc().Name
-                || Previous.Texture != Binding.Texture.Get())
+                || Previous.Texture != Binding.Texture.Get()
+                || Previous.TextureGeneration != TextureGeneration)
             {
                 bSameTextures = false;
                 break;
@@ -305,32 +403,45 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     int32_t EffectiveUniformCount = 0;
     for (const FDrawUniformBinding& Binding : Packet.UniformBindings)
     {
-        if (Binding.Uniform.IsValid() && !Binding.Data.IsEmpty() && Binding.Count > 0)
+        if (IsEffectiveUniform(Packet, Binding))
             ++EffectiveUniformCount;
     }
 
+    const auto GetCachedUniformData = [this](const FUniformBindingState& State) -> const uint8_t*
+    {
+        if (State.Size == 0
+            || static_cast<uint32_t>(UniformData.Num()) < State.Offset
+            || State.Size > static_cast<uint32_t>(UniformData.Num()) - State.Offset)
+        {
+            return nullptr;
+        }
+        return UniformData.GetData() + State.Offset;
+    };
+
     bool bSameUniformSchema =
-        bSameProgram && EffectiveUniformCount == UniformBindings.Num();
+        bSameProgram && EffectiveUniformCount == UniformBindingCount;
     bool bSameUniforms = bSameUniformSchema;
     if (bSameUniformSchema)
     {
         int32_t StateIndex = 0;
         for (const FDrawUniformBinding& Binding : Packet.UniformBindings)
         {
-            if (!Binding.Uniform.IsValid() || Binding.Data.IsEmpty() || Binding.Count == 0)
+            if (!IsEffectiveUniform(Packet, Binding))
                 continue;
             const FUniformBindingState& Previous = UniformBindings[StateIndex++];
+            const uint8_t* PreviousData = GetCachedUniformData(Previous);
             if (Previous.Name != Binding.Uniform.GetDesc().Name
-                || Previous.Count != Binding.Count)
+                || Previous.Count != Binding.Count
+                || Previous.Size != Binding.Size
+                || PreviousData == nullptr)
             {
                 bSameUniformSchema = false;
                 bSameUniforms = false;
                 break;
             }
             if (bSameUniforms
-                && (Previous.Data.Num() != Binding.Data.Num()
-                    || std::memcmp(Previous.Data.GetData(), Binding.Data.GetData(),
-                        static_cast<size_t>(Binding.Data.Num())) != 0))
+                && std::memcmp(PreviousData, Packet.GetUniformData(Binding),
+                    static_cast<size_t>(Binding.Size)) != 0)
             {
                 bSameUniforms = false;
             }
@@ -342,48 +453,78 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     if (!bSamePipelineState)
         Pass.SetPipelineState(Packet.PipelineState);
+
     if (!bSameVertexBuffer)
-        Pass.BindVertexBuffer(Packet.VertexBuffer);
+    {
+        if (!Pass.BindVertexBuffer(Packet.VertexBuffer))
+        {
+            Reset();
+            return false;
+        }
+    }
 
     const bool bProgramBound = !bCanReuseProgram;
     if (bProgramBound)
-        Pass.BindProgram(Packet.Program);
+    {
+        if (!Pass.BindProgram(Packet.Program))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Failed to bind shader program for draw packet.");
+            Reset();
+            return false;
+        }
+    }
 
-    const auto WriteUniforms = [&Pass, &Packet](bool bOnlyChanged,
-        const TArray<FUniformBindingState>& PreviousBindings)
+    const auto WriteUniforms = [&Pass, &Packet, &GetCachedUniformData, this](
+        bool bOnlyChanged, int32_t PreviousCount) -> bool
     {
         int32_t StateIndex = 0;
         for (const FDrawUniformBinding& Binding : Packet.UniformBindings)
         {
-            if (!Binding.Uniform.IsValid() || Binding.Data.IsEmpty() || Binding.Count == 0)
+            if (!IsEffectiveUniform(Packet, Binding))
                 continue;
 
             bool bWrite = true;
             if (bOnlyChanged)
             {
-                const FUniformBindingState& Previous = PreviousBindings[StateIndex];
-                bWrite = Previous.Count != Binding.Count
-                    || Previous.Data.Num() != Binding.Data.Num()
-                    || std::memcmp(Previous.Data.GetData(), Binding.Data.GetData(),
-                        static_cast<size_t>(Binding.Data.Num())) != 0;
+                if (StateIndex >= PreviousCount)
+                {
+                    bWrite = true;
+                }
+                else
+                {
+                    const FUniformBindingState& Previous = UniformBindings[StateIndex];
+                    const uint8_t* PreviousData = GetCachedUniformData(Previous);
+                    bWrite = Previous.Count != Binding.Count
+                        || Previous.Size != Binding.Size
+                        || PreviousData == nullptr
+                        || std::memcmp(PreviousData, Packet.GetUniformData(Binding),
+                            static_cast<size_t>(Binding.Size)) != 0;
+                }
             }
             ++StateIndex;
             if (!bWrite)
                 continue;
 
-            if (!Pass.SetUniform(Binding.Uniform, Binding.Data.GetData(), Binding.Count))
+            if (!Pass.SetUniform(Binding.Uniform, Packet.GetUniformData(Binding), Binding.Count))
             {
                 TELOS_LOG(LogCore, Warning,
                     "[RenderCore] Failed to set uniform '{}' for draw packet.",
                     Binding.Uniform.GetDesc().Name.CStr());
+                return false;
             }
         }
+        return true;
     };
 
     if (bProgramBound)
     {
         // BindProgram allocated fresh zeroed slices; upload every effective uniform.
-        WriteUniforms(false, UniformBindings);
+        if (!WriteUniforms(false, UniformBindingCount))
+        {
+            Reset();
+            return false;
+        }
     }
     else if (bSameUniforms)
     {
@@ -401,7 +542,11 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
             Reset();
             return false;
         }
-        WriteUniforms(bPreserve, UniformBindings);
+        if (!WriteUniforms(bPreserve, UniformBindingCount))
+        {
+            Reset();
+            return false;
+        }
     }
 
     if (bProgramBound || !bSameTextures)
@@ -412,28 +557,60 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
                 && Binding.Texture.IsValid()
                 && Binding.Texture->IsValid())
             {
-                Pass.BindTexture(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
+                if (!Pass.BindTexture(Binding.Stage, Binding.SamplerUniform, Binding.Texture))
+                {
+                    TELOS_LOG(LogCore, Warning,
+                        "[RenderCore] Failed to bind texture '{}' for draw packet.",
+                        Binding.SamplerUniform.GetDesc().Name.CStr());
+                    Reset();
+                    return false;
+                }
             }
         }
     }
 
-    const bool bIndexed = Packet.bIndexed && Packet.IndexBuffer.IsValid();
-    if (bIndexed && (!bIndexBufferBound || IndexBuffer != Packet.IndexBuffer.Get()))
+    const bool bSameIndexBuffer =
+        bValid && bIndexBufferBound && Packet.bIndexed
+        && IndexBuffer == Packet.IndexBuffer.Get()
+        && IndexBufferGeneration == Packet.IndexBuffer->GetGeneration();
+    const bool bIndexBoundNow = Packet.bIndexed && !bSameIndexBuffer;
+    if (bIndexBoundNow)
     {
-        Pass.BindIndexBuffer(Packet.IndexBuffer);
+        if (!Pass.BindIndexBuffer(Packet.IndexBuffer))
+        {
+            Reset();
+            return false;
+        }
+    }
+
+    const bool bDrawn = Packet.bIndexed
+        ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex)
+        : Pass.Draw(Packet.VertexCount, Packet.FirstVertex);
+    if (!bDrawn)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Failed to record draw command for draw packet.");
+        Reset();
+        return false;
+    }
+
+    // Commit cached state only after setup and submission succeeded.
+    PipelineState = Packet.PipelineState;
+    Program = Packet.Program.Get();
+    // BindTexture may advance the program's resource generation; commit the
+    // final generation so the next packet can actually reuse this bind.
+    ProgramGeneration = Packet.Program->GetResourceGeneration();
+    VertexBuffer = Packet.VertexBuffer.Get();
+    VertexBufferGeneration = NextVertexGeneration;
+    VertexLayout = Packet.VertexBuffer->GetDesc().Layout;
+    if (bIndexBoundNow)
+    {
         IndexBuffer = Packet.IndexBuffer.Get();
+        IndexBufferGeneration = Packet.IndexBuffer->GetGeneration();
         bIndexBufferBound = true;
     }
 
-    const bool bDrawn = bIndexed
-        ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex)
-        : Pass.Draw(Packet.VertexCount, Packet.FirstVertex);
-
-    PipelineState = Packet.PipelineState;
-    Program = Packet.Program.Get();
-    VertexBuffer = Packet.VertexBuffer.Get();
-    VertexLayout = Packet.VertexBuffer->GetDesc().Layout;
-    TextureBindings.Empty();
+    TextureBindingCount = 0;
     for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
     {
         if (!Binding.SamplerUniform.IsValid()
@@ -442,67 +619,146 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         {
             continue;
         }
-        FTextureBindingState& State = TextureBindings.Emplace();
-        State.Stage = Binding.Stage;
-        State.SamplerName = Binding.SamplerUniform.GetDesc().Name;
-        State.Texture = Binding.Texture.Get();
+        const int32_t StateIndex = TextureBindingCount++;
+        FTextureBindingState* State = StateIndex < TextureBindings.Num()
+            ? &TextureBindings[StateIndex]
+            : &TextureBindings.Emplace();
+        State->Stage = Binding.Stage;
+        State->SamplerName = Binding.SamplerUniform.GetDesc().Name;
+        State->Texture = Binding.Texture.Get();
+        State->TextureGeneration = Binding.Texture->GetGeneration();
     }
-    UniformBindings.Empty();
+
+    UniformBindingCount = 0;
+    UniformData.Empty();
     for (const FDrawUniformBinding& Binding : Packet.UniformBindings)
     {
-        if (!Binding.Uniform.IsValid() || Binding.Data.IsEmpty() || Binding.Count == 0)
+        if (!IsEffectiveUniform(Packet, Binding))
             continue;
-        FUniformBindingState& State = UniformBindings.Emplace();
-        State.Name = Binding.Uniform.GetDesc().Name;
-        State.Count = Binding.Count;
-        State.Data = Binding.Data;
+        const uint8_t* BindingData = Packet.GetUniformData(Binding);
+        const int32_t StateIndex = UniformBindingCount++;
+        FUniformBindingState* State = StateIndex < UniformBindings.Num()
+            ? &UniformBindings[StateIndex]
+            : &UniformBindings.Emplace();
+        State->Name = Binding.Uniform.GetDesc().Name;
+        State->Count = Binding.Count;
+        State->Offset = static_cast<uint32_t>(UniformData.Num());
+        State->Size = Binding.Size;
+        UniformData.SetNum(UniformData.Num() + static_cast<int32_t>(Binding.Size));
+        std::memcpy(UniformData.GetData() + State->Offset, BindingData, Binding.Size);
     }
+
     bValid = true;
-    return bDrawn;
+    return true;
 }
 
-void FDrawList::Emit(FRenderPass& Pass) const
+FDrawPacket& FDrawList::AcquirePacketSlot()
+{
+    if (PacketCount < Packets.Num())
+    {
+        FDrawPacket& Packet = Packets[PacketCount++];
+        Packet.ResetForReuse();
+        return Packet;
+    }
+
+    FDrawPacket& Packet = Packets.Emplace();
+    ++PacketCount;
+    return Packet;
+}
+
+void FDrawList::Clear()
+{
+    for (int32_t Index = 0; Index < PacketCount; ++Index)
+        Packets[Index].ResetForReuse();
+    PacketCount = 0;
+}
+
+void FDrawList::Reserve(int32_t Capacity)
+{
+    if (Capacity > 0)
+        Packets.Reserve(Capacity);
+}
+
+FDrawPacket& FDrawList::AddPacket()
+{
+    return AcquirePacketSlot();
+}
+
+void FDrawList::AddPacket(FDrawPacket&& Packet)
+{
+    FDrawPacket& Slot = AcquirePacketSlot();
+    Slot = std::move(Packet);
+}
+
+void FDrawList::Emit(FRenderPass& Pass)
 {
     FDrawEmitState State;
-    Emit(Pass, State);
+    Emit(Pass, State, FDrawSortPolicy{});
 }
 
-void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State) const
+void FDrawList::Emit(FRenderPass& Pass, const FDrawSortPolicy& Policy)
 {
-    std::vector<const FDrawPacket*> OpaquePackets;
-    std::vector<const FDrawPacket*> OrderedPackets;
-    OpaquePackets.reserve(static_cast<size_t>(Packets.Num()));
-    OrderedPackets.reserve(static_cast<size_t>(Packets.Num()));
+    FDrawEmitState State;
+    Emit(Pass, State, Policy);
+}
 
-    for (const FDrawPacket& Packet : Packets)
+void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State)
+{
+    Emit(Pass, State, FDrawSortPolicy{});
+}
+
+void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPolicy& Policy)
+{
+    if (Policy.IsReorderable)
     {
+        ScratchReorderable.Empty();
+        ScratchOrdered.Empty();
+        for (int32_t Index = 0; Index < PacketCount; ++Index)
+        {
+            const FDrawPacket& Packet = Packets[Index];
+            if (!IsPacketRenderable(Packet))
+                continue;
+            if (Policy.IsReorderable(Packet, Policy.UserData))
+                ScratchReorderable.Add(Index);
+            else
+                ScratchOrdered.Add(Index);
+        }
+
+        // Sorting indices keeps packet storage stable and avoids per-emit
+        // allocation. The index tie-break preserves submission order for equal
+        // state keys, matching a stable sort without its temporary buffer.
+        std::sort(ScratchReorderable.begin(), ScratchReorderable.end(),
+            [this](int32_t A, int32_t B)
+            {
+                const int Result = CompareDrawPacketState(Packets[A], Packets[B]);
+                if (Result != 0)
+                    return Result < 0;
+                return A < B;
+            });
+
+        for (int32_t Index : ScratchReorderable)
+            State.EmitPacket(Pass, Packets[Index]);
+        for (int32_t Index : ScratchOrdered)
+            State.EmitPacket(Pass, Packets[Index]);
+        return;
+    }
+
+    for (int32_t Index = 0; Index < PacketCount; ++Index)
+    {
+        const FDrawPacket& Packet = Packets[Index];
         if (!IsPacketRenderable(Packet))
             continue;
-        if (Packet.IsOpaque())
-            OpaquePackets.push_back(&Packet);
-        else
-            OrderedPackets.push_back(&Packet);
+        State.EmitPacket(Pass, Packet);
     }
-
-    std::stable_sort(OpaquePackets.begin(), OpaquePackets.end(),
-        [](const FDrawPacket* A, const FDrawPacket* B)
-        {
-            return CompareDrawPacketState(*A, *B) < 0;
-        });
-
-    for (const FDrawPacket* Packet : OpaquePackets)
-        State.EmitPacket(Pass, *Packet);
-    for (const FDrawPacket* Packet : OrderedPackets)
-        State.EmitPacket(Pass, *Packet);
 }
 
-void FDrawList::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
+bool FDrawList::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 {
     FDrawEmitState State;
-    State.EmitPacket(Pass, Packet);
+    return State.EmitPacket(Pass, Packet);
 }
 
-void FDrawList::EmitPacket(FRenderPass& Pass, FDrawEmitState& State, const FDrawPacket& Packet)
+bool FDrawList::EmitPacket(FRenderPass& Pass, FDrawEmitState& State, const FDrawPacket& Packet)
 {
-    State.EmitPacket(Pass, Packet);
+    return State.EmitPacket(Pass, Packet);
 }

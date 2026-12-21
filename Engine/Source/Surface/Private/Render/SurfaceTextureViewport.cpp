@@ -169,7 +169,11 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     if (!IsViewportValid() || &Context.Target != Target)
         return;
 
-    Pass->Begin(*Target, GetPresentationRect(), false);
+    if (!Pass->Begin(*Target, GetPresentationRect(), false))
+    {
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to begin the scene-texture composition pass.");
+        return;
+    }
 
     FRenderPipelineState PipelineState;
     PipelineState.CullMode = ERenderCullMode::None;
@@ -178,11 +182,15 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     PipelineState.bBlendEnabled = false;
 
     Pass->SetPipelineState(PipelineState);
-    Pass->BindVertexBuffer(Quad);
-    Pass->BindProgram(Program);
-    Pass->BindTexture(0, *TextureBinding, *Texture);
-    Pass->Draw(6);
-    Pass->End();
+    if (!Pass->BindVertexBuffer(Quad)
+        || !Pass->BindProgram(Program)
+        || !Pass->BindTexture(0, *TextureBinding, *Texture)
+        || !Pass->Draw(6))
+    {
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to record the scene-texture composition draw.");
+    }
+    if (!Pass->End())
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to end the scene-texture composition pass.");
 }
 
 bool FSurfaceTextureViewport::IsViewportValid() const

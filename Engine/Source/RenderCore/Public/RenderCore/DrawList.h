@@ -5,9 +5,21 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 
-#include <utility>
-
 class FRenderPass;
+
+// Explicit policy describing which packets in a draw list may be reordered by
+// render state. With no predicate every packet is emitted in submission order,
+// which is the safe default for UI/compositing and other order-dependent draws.
+// A drawing layer that owns depth-tested opaque geometry can opt in by supplying
+// a predicate that classifies only packets where state sorting preserves image
+// correctness.
+struct FDrawSortPolicy
+{
+    using FReorderablePredicate = bool (*)(const FDrawPacket& Packet, const void* UserData);
+
+    FReorderablePredicate IsReorderable = nullptr;
+    const void* UserData = nullptr;
+};
 
 // Tracks state already recorded into an FRenderPass so consecutive draw packets
 // can skip redundant pipeline, buffer, program, texture and uniform work.
@@ -20,6 +32,7 @@ public:
     bool IsValid() const { return bValid; }
 
     // Emits one packet, reusing whatever the previous call already bound.
+    // Cache state is committed only after the draw was recorded successfully.
     // Returns true when the draw command was recorded.
     bool EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet);
 
@@ -29,57 +42,71 @@ private:
         uint8_t Stage = 0;
         FString SamplerName;
         const FTexture* Texture = nullptr;
+        uint64_t TextureGeneration = 0;
     };
 
     struct FUniformBindingState
     {
         FString Name;
         uint16_t Count = 1;
-        TArray<uint8_t> Data;
+        uint32_t Offset = 0;
+        uint32_t Size = 0;
     };
 
     bool bValid = false;
     FRenderPipelineState PipelineState;
     const FShaderProgram* Program = nullptr;
+    uint64_t ProgramGeneration = 0;
     const FVertexBuffer* VertexBuffer = nullptr;
+    uint64_t VertexBufferGeneration = 0;
     FRenderVertexLayout VertexLayout;
     const FIndexBuffer* IndexBuffer = nullptr;
+    uint64_t IndexBufferGeneration = 0;
     bool bIndexBufferBound = false;
     TArray<FTextureBindingState> TextureBindings;
+    int32_t TextureBindingCount = 0;
     TArray<FUniformBindingState> UniformBindings;
+    int32_t UniformBindingCount = 0;
+    TArray<uint8_t> UniformData;
 };
 
 // A submission-ordered list of draw packets shared by scene and UI drawing.
-// Opaque packets (no blending) are stably sorted by an exact structured
-// pipeline/shader/resource state key when emitted; blended packets keep their
-// submission order and are emitted after the opaque packets. Consecutive
-// packets skip state changes and uniform uploads that are already active.
+// Sorting is opt-in through FDrawSortPolicy; the default preserves exact
+// submission order. Consecutive packets skip state changes and uniform uploads
+// that are already active. Packet and sort scratch storage is reused by Clear().
 class RenderCore_API FDrawList
 {
 public:
-    void Clear() { Packets.Empty(); }
-    void Reserve(int32_t Capacity) { Packets.Reserve(Capacity); }
-    bool IsEmpty() const { return Packets.IsEmpty(); }
-    int32_t Num() const { return Packets.Num(); }
+    void Clear();
+    void Reserve(int32_t Capacity);
+    bool IsEmpty() const { return PacketCount == 0; }
+    int32_t Num() const { return PacketCount; }
 
-    FDrawPacket& AddPacket() { return Packets.Emplace(); }
-    void AddPacket(FDrawPacket&& Packet) { Packets.Add(std::move(Packet)); }
+    FDrawPacket& AddPacket();
+    void AddPacket(FDrawPacket&& Packet);
+    FDrawPacket& GetPacket(int32_t Index) { return Packets[Index]; }
+    const FDrawPacket& GetPacket(int32_t Index) const { return Packets[Index]; }
 
-    const TArray<FDrawPacket>& GetPackets() const { return Packets; }
-
-    // Records the list into an active pass: sorted opaque packets first, then
-    // blended packets in original submission order.
-    void Emit(FRenderPass& Pass) const;
+    // Records the list into an active pass using the safe default policy
+    // (submission order is preserved).
+    void Emit(FRenderPass& Pass);
+    void Emit(FRenderPass& Pass, const FDrawSortPolicy& Policy);
 
     // Same as Emit, but reuses a caller-owned state cache across consecutive
     // lists recorded into the same pass.
-    void Emit(FRenderPass& Pass, FDrawEmitState& State) const;
+    void Emit(FRenderPass& Pass, FDrawEmitState& State);
+    void Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPolicy& Policy);
 
     // Records a single packet in its canonical binding order. Exposed so
     // higher layers can emit specialized packets through the same contract.
-    static void EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet);
-    static void EmitPacket(FRenderPass& Pass, FDrawEmitState& State, const FDrawPacket& Packet);
+    static bool EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet);
+    static bool EmitPacket(FRenderPass& Pass, FDrawEmitState& State, const FDrawPacket& Packet);
 
 private:
+    FDrawPacket& AcquirePacketSlot();
+
     TArray<FDrawPacket> Packets;
+    int32_t PacketCount = 0;
+    TArray<int32_t> ScratchReorderable;
+    TArray<int32_t> ScratchOrdered;
 };

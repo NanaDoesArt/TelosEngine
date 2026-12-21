@@ -37,8 +37,14 @@ bool FDrawItem::IsRenderable() const
 bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
 {
     if (VertexBuffer.Get() != Other.VertexBuffer.Get()
+        || (VertexBuffer.IsValid() && Other.VertexBuffer.IsValid()
+            && VertexBuffer->GetGeneration() != Other.VertexBuffer->GetGeneration())
         || IndexBuffer.Get() != Other.IndexBuffer.Get()
-        || Program.Get() != Other.Program.Get())
+        || (IndexBuffer.IsValid() && Other.IndexBuffer.IsValid()
+            && IndexBuffer->GetGeneration() != Other.IndexBuffer->GetGeneration())
+        || Program.Get() != Other.Program.Get()
+        || (Program.IsValid() && Other.Program.IsValid()
+            && Program->GetResourceGeneration() != Other.Program->GetResourceGeneration()))
     {
         return false;
     }
@@ -52,7 +58,9 @@ bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
         const FDrawTextureBinding& B = Other.TextureBindings[Index];
         if (A.Stage != B.Stage
             || A.SamplerUniform.GetDesc().Name != B.SamplerUniform.GetDesc().Name
-            || A.Texture.Get() != B.Texture.Get())
+            || A.Texture.Get() != B.Texture.Get()
+            || (A.Texture.IsValid() && B.Texture.IsValid()
+                && A.Texture->GetGeneration() != B.Texture->GetGeneration()))
         {
             return false;
         }

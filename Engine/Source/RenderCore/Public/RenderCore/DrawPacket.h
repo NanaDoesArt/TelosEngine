@@ -17,18 +17,22 @@ struct FDrawTextureBinding
     TSharedPtr<FTexture> Texture;
 };
 
-// A resolved shader uniform value carried by a draw packet. The packet owns
-// the value bytes so the same contract works for scene, UI and material draws.
+// A resolved shader uniform value carried by a draw packet. The payload bytes
+// live in FDrawPacket::UniformData so a packet can be reused without allocating
+// separate storage for every uniform. Packets are renderer-agnostic: the same
+// contract works for scene, UI and material draws.
 struct FDrawUniformBinding
 {
     FShaderUniform Uniform;
-    TArray<uint8_t> Data;
+    uint32_t Offset = 0;
+    uint32_t Size = 0;
     uint16_t Count = 1;
 };
 
 // Renderer-agnostic draw packet: the resolved rendering inputs for one draw.
 // Packets are populated by any drawing layer (scene renderer, UI renderer or
-// material instances) and consumed by FDrawList.
+// material instances) and consumed by FDrawList. Sorting policy is not implied
+// by the packet; FDrawList callers supply an explicit FDrawSortPolicy.
 struct RenderCore_API FDrawPacket
 {
     TSharedPtr<FShaderProgram> Program;
@@ -44,12 +48,20 @@ struct RenderCore_API FDrawPacket
 
     TArray<FDrawTextureBinding> TextureBindings;
     TArray<FDrawUniformBinding> UniformBindings;
+    TArray<uint8_t> UniformData;
 
-    // Opaque draws (no blending) can be reordered by pipeline, shader and
-    // resource state; blended draws preserve their required ordering.
-    bool IsOpaque() const
+    // Resets the packet while preserving array capacities for reuse by FDrawList.
+    void ResetForReuse();
+
+    const uint8_t* GetUniformData(const FDrawUniformBinding& Binding) const
     {
-        return !PipelineState.bBlendEnabled && PipelineState.ColorBlendStates.Num() == 0;
+        if (Binding.Size == 0
+            || static_cast<uint32_t>(UniformData.Num()) < Binding.Offset
+            || Binding.Size > static_cast<uint32_t>(UniformData.Num()) - Binding.Offset)
+        {
+            return nullptr;
+        }
+        return UniformData.GetData() + Binding.Offset;
     }
 
     void SetUniformData(

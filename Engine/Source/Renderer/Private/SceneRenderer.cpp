@@ -8,9 +8,9 @@
 #include "RenderCore/DrawList.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
-#include <atomic>
 #include <latch>
 #include <utility>
 
@@ -46,10 +46,6 @@ namespace
             && AreStringArraysEqual(A.Definitions, B.Definitions);
     }
 
-    // Scene data is immutable for the duration of RenderViewFamily: all Game-to-Render
-    // mutations are serialized through FRenderThread. Workers therefore read the same
-    // scene concurrently but write to independent result arrays. RHI recording remains
-    // exclusively on the Render Thread after this barrier.
     // Scene data is immutable for the duration of RenderViewFamily: all Game-to-Render
     // mutations are serialized through FRenderThread. Workers therefore read the same
     // scene concurrently but write to independent result arrays. RHI recording remains
@@ -160,6 +156,24 @@ namespace
         for (const TArray<const FScenePrimitive*>& LocalResults : TaskResults)
             for (const FScenePrimitive* Primitive : LocalResults)
                 OutPrimitives.Add(Primitive);
+    }
+
+    bool IsScenePacketReorderable(const FDrawPacket& Packet, const void*)
+    {
+        // State sorting is only valid for opaque geometry that resolves overlap
+        // through the depth buffer. Depth-disabled draws (UI or compositing)
+        // and blended scene draws remain in exact submission order.
+        return Packet.PipelineState.bDepthTest
+            && Packet.PipelineState.bDepthWrite
+            && !Packet.PipelineState.bBlendEnabled
+            && Packet.PipelineState.ColorBlendStates.Num() == 0;
+    }
+
+    FDrawSortPolicy MakeSceneSortPolicy()
+    {
+        FDrawSortPolicy Policy;
+        Policy.IsReorderable = &IsScenePacketReorderable;
+        return Policy;
     }
 
     void BuildSceneDrawPacket(
@@ -311,13 +325,17 @@ void FSceneRenderer::RenderViewFamily(
         }
 
         Context.Pass.SetClearColor(View.BackgroundColor);
-        Context.Pass.Begin(Context.Target, View.ViewRect);
+        if (!Context.Pass.Begin(Context.Target, View.ViewRect))
+        {
+            TELOS_LOG(LogCore, Warning, "[Renderer] Failed to begin the scene render pass.");
+            continue;
+        }
         Context.Pass.Clear();
 
-        // Build generic draw packets in scene order. FDrawList sorts opaque
-        // packets by pipeline, shader and resource state and keeps blended
-        // packets in their required submission order.
-        FDrawList DrawList;
+        // Build generic draw packets in scene order. The scene's explicit sort
+        // policy opts depth-resolved opaque geometry into state sorting while
+        // leaving blended or order-dependent draws in submission order.
+        DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
         for (const FScenePrimitive* Primitive : VisiblePrimitives)
         {
@@ -341,8 +359,8 @@ void FSceneRenderer::RenderViewFamily(
                 DrawList.AddPacket());
         }
 
-        DrawList.Emit(Context.Pass);
-
+        EmitState.Reset();
+        DrawList.Emit(Context.Pass, EmitState, MakeSceneSortPolicy());
         Context.Pass.End();
     }
 }

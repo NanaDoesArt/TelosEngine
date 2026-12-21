@@ -77,12 +77,14 @@ public:
     bool Create(FRenderDevice& Device, const FRenderVertexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
+    uint64_t GetGeneration() const { return Generation; }
     const FRenderVertexBufferDesc& GetDesc() const { return Desc; }
     FRHIBufferView GetView() const;
 private:
     friend class FRenderPass;
     FRenderVertexBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
+    uint64_t Generation = 1;
 };
 
 class RenderCore_API FIndexBuffer
@@ -91,12 +93,14 @@ public:
     bool Create(FRenderDevice& Device, const FRenderIndexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
+    uint64_t GetGeneration() const { return Generation; }
     const FRenderIndexBufferDesc& GetDesc() const { return Desc; }
     FRHIBufferView GetView() const;
 private:
     friend class FRenderPass;
     FRenderIndexBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
+    uint64_t Generation = 1;
 };
 
 class RenderCore_API FStorageBuffer

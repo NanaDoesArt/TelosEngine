@@ -134,6 +134,9 @@ void FVertexBuffer::Destroy()
 {
     Resource.Reset();
     Desc = FRenderVertexBufferDesc();
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
 }
 
 bool FVertexBuffer::IsValid() const
@@ -173,6 +176,9 @@ void FIndexBuffer::Destroy()
 {
     Resource.Reset();
     Desc = FRenderIndexBufferDesc();
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
 }
 
 bool FIndexBuffer::IsValid() const

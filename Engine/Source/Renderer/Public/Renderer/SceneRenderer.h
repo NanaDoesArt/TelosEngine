@@ -4,6 +4,7 @@
 #include "Renderer/SceneViewFamily.h"
 #include "Containers/Array.h"
 #include "Math/IntRect.h"
+#include "RenderCore/DrawList.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderTargetResource.h"
 #include "RenderCore/ShaderProgramFactory.h"
@@ -44,6 +45,9 @@ private:
         const struct FScenePrimitive& Primitive);
 
     TArray<FCachedProgram> CachedPrograms;
+    // Reused across views/frames; Clear() keeps packet and binding storage.
+    FDrawList DrawList;
+    FDrawEmitState EmitState;
     uint64_t ProgramCacheClock = 0;
     // Optional float u_time uniform, accumulated independently per scene renderer.
     float ElapsedTimeSeconds = 0.0f;

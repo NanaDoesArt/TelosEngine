@@ -50,15 +50,17 @@ public:
 
     // Reference overloads borrow resources; callers must keep them alive until
     // the pass's frame fence completes. Shared overloads retain them per frame.
-    void BindProgram(FShaderProgram& Program);
-    void BindProgram(const TSharedPtr<FShaderProgram>& Program);
+    // Binding calls report failure so draw emitters can avoid caching state that
+    // was not actually established.
+    bool BindProgram(FShaderProgram& Program);
+    bool BindProgram(const TSharedPtr<FShaderProgram>& Program);
     void RetainProgram(const TSharedPtr<FShaderProgram>& Program);
-    void BindVertexBuffer(FVertexBuffer& Buffer);
-    void BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer);
-    void BindIndexBuffer(FIndexBuffer& Buffer);
-    void BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer);
-    void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
-    void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
+    bool BindVertexBuffer(FVertexBuffer& Buffer);
+    bool BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer);
+    bool BindIndexBuffer(FIndexBuffer& Buffer);
+    bool BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer);
+    bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
+    bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     // Allocates a fresh frame-scoped uniform slice for the currently bound
     // program without rebinding its pipeline. When bPreservePreviousValues is
@@ -77,6 +79,7 @@ private:
     bool CreateFramebufferForPass();
     bool Submit();
     bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false);
+    void ResetUniformShadow();
     bool WriteUniformData(
         const FShaderProgram& Program,
         uint32_t RegisterSpace,
@@ -110,6 +113,7 @@ private:
         uint32_t Binding = 0;
         uint64_t Offset = 0;
         uint64_t Size = 0;
+        uint32_t UploadBlockIndex = 0;
     };
 
     struct FFrameResources
@@ -119,6 +123,9 @@ private:
             TUniquePtr<IRHIBuffer> Buffer;
             uint64_t Capacity = 0;
             uint64_t Offset = 0;
+            // Marks byte chunks (16-byte granularity) that may contain
+            // non-zero data; all other chunks are guaranteed zero.
+            std::vector<uint64_t> DirtyChunks;
         };
 
         TUniquePtr<IRHICommandAllocator> Allocator;
@@ -161,13 +168,28 @@ private:
     // Reused by every draw; Empty() preserves capacity between draws and frames.
     TArray<FRHIBindingOffset> ScratchDynamicOffsets;
     // CPU shadow of the active program's frame-scoped uniform slices, used to
-    // seed a new draw's slice when consecutive draws share a program.
-    std::vector<std::vector<uint8_t>> ActiveUniformShadow;
+    // seed a new draw's slice when consecutive draws share a program. Stored in
+    // flat reusable storage so per-draw allocation is avoided.
+    std::vector<uint8_t> ActiveUniformShadow;
+    std::vector<uint64_t> ActiveUniformShadowOffsets;
+    std::vector<uint64_t> ActiveUniformShadowSizes;
+    std::vector<uint64_t> ActiveUniformShadowDirty;
     const FShaderProgram* ActiveUniformShadowProgram = nullptr;
+    // Zero-filled scratch reused for initializing upload blocks and clearing
+    // stale dirty uniform ranges. Never written after being zeroed.
+    std::vector<uint8_t> ScratchZeroBytes;
     TArray<uint32_t> CurrentBoundTextureSlots;
     IRHIGraphicsPipeline* CurrentPipeline = nullptr;
     FShaderProgram* CurrentProgram = nullptr;
     FVertexBuffer* CurrentVertexBuffer = nullptr;
+    uint64_t CurrentVertexBufferGeneration = 0;
+    FIndexBuffer* CurrentIndexBuffer = nullptr;
+    uint64_t CurrentIndexBufferGeneration = 0;
+    const FShaderProgram* BoundPipelineProgram = nullptr;
+    uint64_t BoundPipelineProgramGeneration = 0;
+    FRHIPipelineState BoundPipelineState;
+    FRHIVertexLayout BoundPipelineLayout;
+    bool bHasBoundPipeline = false;
     FRHIPipelineState PipelineState;
     FRHIColor ClearColor{0.055f, 0.065f, 0.085f, 1.0f};
     bool bRecording = false;

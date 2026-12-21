@@ -1,6 +1,23 @@
 #include "RenderCore/DrawPacket.h"
 
 #include <cstring>
+#include <limits>
+
+void FDrawPacket::ResetForReuse()
+{
+    Program.Reset();
+    PipelineState.Reset();
+    VertexBuffer.Reset();
+    IndexBuffer.Reset();
+    bIndexed = false;
+    IndexCount = 0;
+    FirstIndex = 0;
+    VertexCount = 0;
+    FirstVertex = 0;
+    TextureBindings.Empty();
+    UniformBindings.Empty();
+    UniformData.Empty();
+}
 
 void FDrawPacket::SetUniformData(
     const FShaderUniform& Uniform,
@@ -11,10 +28,18 @@ void FDrawPacket::SetUniformData(
     if (!Uniform.IsValid() || !Data || Size == 0 || Count == 0)
         return;
 
+    const int32_t CurrentSize = UniformData.Num();
+    if (Size > static_cast<uint32_t>(std::numeric_limits<int32_t>::max() - CurrentSize))
+        return;
+
+    const uint32_t Offset = static_cast<uint32_t>(CurrentSize);
+    UniformData.SetNum(CurrentSize + static_cast<int32_t>(Size));
+    std::memcpy(UniformData.GetData() + Offset, Data, Size);
+
     FDrawUniformBinding& Binding = UniformBindings.Emplace();
     Binding.Uniform = Uniform;
-    Binding.Data.SetNum(static_cast<int32_t>(Size));
-    std::memcpy(Binding.Data.GetData(), Data, Size);
+    Binding.Offset = Offset;
+    Binding.Size = Size;
     Binding.Count = Count;
 }
 

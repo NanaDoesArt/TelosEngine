@@ -221,6 +221,31 @@ struct FRenderPipelineState
 
     // One state is supplied for each color attachment when the array is non-empty.
     TArray<FRenderBlendAttachmentState> ColorBlendStates;
+
+    // Restores defaults without discarding attachment-state capacity.
+    void Reset()
+    {
+        CullMode = ERenderCullMode::CounterClockwise;
+        DepthCompare = ERenderDepthCompare::LessEqual;
+        bDepthTest = true;
+        bDepthWrite = true;
+        bBlendEnabled = false;
+        FrontFace = ERenderFrontFace::CounterClockwise;
+        PolygonMode = ERenderPolygonMode::Fill;
+        bDepthClampEnabled = false;
+        bDepthBiasEnabled = false;
+        DepthBiasConstant = 0.0f;
+        DepthBiasSlope = 0.0f;
+        DepthBiasClamp = 0.0f;
+        bStencilTest = false;
+        StencilReadMask = 0xFF;
+        StencilWriteMask = 0xFF;
+        FrontStencil = FRenderStencilFaceState();
+        BackStencil = FRenderStencilFaceState();
+        bAlphaToCoverage = false;
+        SampleCount = 1;
+        ColorBlendStates.Empty();
+    }
 };
 
 inline bool operator==(const FRenderVertexAttribute& A, const FRenderVertexAttribute& B)
