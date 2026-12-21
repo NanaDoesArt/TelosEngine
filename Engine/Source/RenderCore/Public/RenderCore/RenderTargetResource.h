@@ -41,7 +41,7 @@ public:
     FRenderPass& operator=(const FRenderPass&) = delete;
 
     bool IsValid() const;
-    void Begin(FRenderTargetResource& Target, const FIntRect& Viewport, bool bClear = true);
+    bool Begin(FRenderTargetResource& Target, const FIntRect& Viewport, bool bClear = true);
     void SetClearColor(const FLinearColor& Color);
     void Clear();
     void SetPipelineState(const FRHIPipelineState& State);
@@ -56,9 +56,9 @@ public:
     void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
-    void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
-    void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
-    void End();
+    bool Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
+    bool DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
+    bool End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 
 private:
