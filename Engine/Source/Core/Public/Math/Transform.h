@@ -15,7 +15,7 @@ struct FTransform3f
     FVector3f RotationDegrees{};
     FVector3f Scale{ 1.0f, 1.0f, 1.0f };
 
-    static constexpr FTransform3f Identity()
+    static FTransform3f Identity()
     {
         return FTransform3f{};
     }
