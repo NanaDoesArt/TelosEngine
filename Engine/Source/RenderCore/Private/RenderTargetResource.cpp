@@ -5,6 +5,7 @@
 #include "RenderStateConversions.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -151,7 +152,7 @@ namespace
 
             while (Word != 0)
             {
-                const unsigned Bit = static_cast<unsigned>(__builtin_ctzll(Word));
+                const unsigned Bit = static_cast<unsigned>(std::countr_zero(Word));
                 Word &= Word - 1;
                 const uint64_t Chunk = BaseChunk + static_cast<uint64_t>(Bit);
                 const uint64_t ChunkStart = std::max(ByteStart, Chunk * UniformDirtyChunkSize);
