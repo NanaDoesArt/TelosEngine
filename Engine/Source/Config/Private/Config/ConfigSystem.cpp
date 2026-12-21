@@ -306,7 +306,8 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         ProjectArgument = FindArgument("-ProjectDir=");
     if (!ProjectArgument.empty())
         ProjectDirectory = FPaths::GetAbsolutePath(FString(ProjectArgument.c_str()));
-    else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
+    else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR");
+        Environment && *Environment)
         ProjectDirectory = FPaths::GetAbsolutePath(FString(Environment));
     else
         ProjectDirectory = ExecutableDirectory;
