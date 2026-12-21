@@ -376,7 +376,7 @@ struct FRHIResourceLayoutDesc
     TArray<FRHIResourceBindingDesc> Bindings;
     TArray<FRHICombinedSamplerDesc> CombinedSamplers;
     TArray<FRHIUniformDesc> Uniforms;
-    const char* DebugName = nullptr;
+    FString DebugName;
 };
 
 struct FRHIBindingResource
