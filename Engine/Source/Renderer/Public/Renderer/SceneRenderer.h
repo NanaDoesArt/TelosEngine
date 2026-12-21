@@ -22,6 +22,7 @@ struct FSceneRenderContext
     FRenderPass& Pass;
     float DeltaSeconds = 0.0f;
     IShaderProgramFactory* ShaderPrograms = nullptr;
+    bool bEnableStats = false;
 };
 
 class Renderer_API FSceneRenderer
@@ -62,4 +63,16 @@ private:
     static constexpr uint32_t MaxCachedPrograms = 128;
     bool bLoggedInitialSceneState = false;
     bool bLoggedInstancing = false;
+
+    uint64_t RenderStatsViewCount = 0;
+    uint64_t RenderStatsPrimitiveCount = 0;
+    uint64_t RenderStatsVisiblePrimitiveCount = 0;
+    uint64_t RenderStatsDrawPacketCount = 0;
+    uint64_t RenderStatsInstanceCount = 0;
+    double RenderStatsVisibilityMs = 0.0;
+    double RenderStatsProgramResolveMs = 0.0;
+    double RenderStatsPassSetupMs = 0.0;
+    double RenderStatsPacketBuildMs = 0.0;
+    double RenderStatsDrawEmitMs = 0.0;
+    double RenderStatsPassEndMs = 0.0;
 };

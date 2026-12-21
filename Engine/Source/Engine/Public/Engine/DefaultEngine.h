@@ -27,6 +27,7 @@ public:
     virtual ERenderGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
     virtual bool GetVSync() const override { return VSync; }
     virtual bool GetEnableRHIValidation() const override { return EnableRHIValidation; }
+    virtual bool GetEnableRenderStats() const override { return EnableRenderStats; }
 
 private:
     RPROPERTY(Config)
@@ -55,6 +56,10 @@ private:
     // API validation is independent of the C++ build configuration.
     RPROPERTY(Config)
     bool EnableRHIValidation = false;
+
+    // Logs rolling Game/Render Thread and scene-renderer CPU timings.
+    RPROPERTY(Config)
+    bool EnableRenderStats = false;
 
     RPROPERTY(Config)
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;

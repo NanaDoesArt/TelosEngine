@@ -50,7 +50,10 @@ public:
     // Game Thread: read camera/world state and build an immutable view snapshot.
     void PrepareRenderScene(float DeltaSeconds);
     // Render Thread: resolve the Renderer-owned scene and consume the prepared view.
-    void RenderPreparedScene(FRendererSceneManager& Scenes, IShaderProgramFactory* ShaderPrograms);
+    void RenderPreparedScene(
+        FRendererSceneManager& Scenes,
+        IShaderProgramFactory* ShaderPrograms,
+        bool bEnableRenderStats = false);
     bool ResizeTarget(uint32_t Width, uint32_t Height);
     void OnSurfaceResized(uint32_t Width, uint32_t Height);
 

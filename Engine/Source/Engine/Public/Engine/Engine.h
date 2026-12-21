@@ -60,6 +60,7 @@ public:
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
     virtual bool GetVSync() const { return false; }
     virtual bool GetEnableRHIValidation() const { return false; }
+    virtual bool GetEnableRenderStats() const { return false; }
 
     RWorld* GetWorld() const;
     FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }
@@ -123,5 +124,10 @@ private:
     TUniquePtr<FRendererSceneManager> RendererScenes;
     TSharedPtr<FSceneViewportManager> SceneViewportManager;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
+
+    // Opt-in rolling CPU frame timing window (120 frames).
+    uint64_t RenderStatsFrameCount = 0;
+    double RenderStatsAccumulatedMs[9] = {};
+    double RenderStatsMaximumMs[9] = {};
 };
 extern Engine_API class REngine* GEngine;

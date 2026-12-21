@@ -201,7 +201,8 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
 
 void FSceneViewport::RenderPreparedScene(
     FRendererSceneManager& Scenes,
-    IShaderProgramFactory* ShaderPrograms)
+    IShaderProgramFactory* ShaderPrograms,
+    bool bEnableRenderStats)
 {
     FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
 
@@ -240,7 +241,8 @@ void FSceneViewport::RenderPreparedScene(
         PreparedView->ViewRect,
         *Pass.Get(),
         PreparedDeltaSeconds,
-        ShaderPrograms
+        ShaderPrograms,
+        bEnableRenderStats
     };
 
     if (SceneRenderer)

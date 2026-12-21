@@ -168,12 +168,13 @@ void FSceneViewportManager::PrepareRender(float DeltaSeconds)
 
 void FSceneViewportManager::RenderPrepared(
     FRendererSceneManager& Scenes,
-    IShaderProgramFactory* ShaderPrograms)
+    IShaderProgramFactory* ShaderPrograms,
+    bool bEnableRenderStats)
 {
     FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
     for (FViewportEntry& Entry : Entries)
         if (Entry.Viewport.Get() != nullptr)
-            Entry.Viewport->RenderPreparedScene(Scenes, ShaderPrograms);
+            Entry.Viewport->RenderPreparedScene(Scenes, ShaderPrograms, bEnableRenderStats);
 }
 
 bool FSceneViewportManager::OnSurfaceInput(

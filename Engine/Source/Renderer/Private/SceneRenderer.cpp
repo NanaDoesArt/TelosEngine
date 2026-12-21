@@ -7,6 +7,7 @@
 #include "Renderer/Scene.h"
 #include "RenderCore/DrawList.h"
 
+#include <chrono>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -394,6 +395,14 @@ void FSceneRenderer::RenderViewFamily(
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
         return;
 
+    using FClock = std::chrono::steady_clock;
+    const bool bCollectStats = Context.bEnableStats;
+    const auto ElapsedMs = [](FClock::time_point Start, FClock::time_point End) -> double
+    {
+        return std::chrono::duration<double, std::milli>(End - Start).count();
+    };
+    FClock::time_point StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+
     // u_time is an optional scene-global shader uniform. Programs that declare
     // it receive the same accumulated scene time without requiring per-component
     // animation state or a material-specific setter.
@@ -412,7 +421,10 @@ void FSceneRenderer::RenderViewFamily(
             continue;
 
         VisiblePrimitives.Empty();
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, VisiblePrimitives);
+        const double VisibilityMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
         if (!bLoggedInitialSceneState)
         {
@@ -429,6 +441,7 @@ void FSceneRenderer::RenderViewFamily(
         // invoke external tools and must not hold an active backend pass while doing
         // so. Keep the resolved handles aligned with VisiblePrimitives so packet
         // construction does not repeat the same cache lookup.
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         ResolvedPrograms.SetNum(VisiblePrimitives.Num());
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
@@ -437,7 +450,10 @@ void FSceneRenderer::RenderViewFamily(
                 ? FindOrCreateProgram(Context, *Primitive)
                 : TSharedPtr<FShaderProgram>();
         }
+        const double ProgramResolveMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         Context.Pass.SetClearColor(View.BackgroundColor);
         if (!Context.Pass.Begin(Context.Target, View.ViewRect))
         {
@@ -445,12 +461,16 @@ void FSceneRenderer::RenderViewFamily(
             continue;
         }
         Context.Pass.Clear();
+        const double PassSetupMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
         // Build generic draw packets in scene order. The scene's explicit sort
         // policy opts depth-resolved opaque geometry into state sorting while
         // leaving blended or order-dependent draws in submission order.
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
+        uint64_t InstanceCountForView = 0;
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num();)
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
@@ -516,6 +536,7 @@ void FSceneRenderer::RenderViewFamily(
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
 
+            InstanceCountForView += InstanceCount;
             if (InstanceCount > 1 && !bLoggedInstancing)
             {
                 TELOS_LOG(LogCore, Info,
@@ -538,8 +559,65 @@ void FSceneRenderer::RenderViewFamily(
             PrimitiveIndex += InstanceCount;
         }
 
+        const double PacketBuildMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         EmitState.Reset();
         DrawList.Emit(Context.Pass, EmitState, MakeSceneSortPolicy());
+        const double DrawEmitMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         Context.Pass.End();
+        const double PassEndMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+
+        if (bCollectStats)
+        {
+            ++RenderStatsViewCount;
+            RenderStatsPrimitiveCount += ViewFamily.Scene->GetPrimitiveCount();
+            RenderStatsVisiblePrimitiveCount += static_cast<uint64_t>(VisiblePrimitives.Num());
+            RenderStatsDrawPacketCount += static_cast<uint64_t>(DrawList.Num());
+            RenderStatsInstanceCount += InstanceCountForView;
+            RenderStatsVisibilityMs += VisibilityMs;
+            RenderStatsProgramResolveMs += ProgramResolveMs;
+            RenderStatsPassSetupMs += PassSetupMs;
+            RenderStatsPacketBuildMs += PacketBuildMs;
+            RenderStatsDrawEmitMs += DrawEmitMs;
+            RenderStatsPassEndMs += PassEndMs;
+
+            if (RenderStatsViewCount >= 120)
+            {
+                const double Scale = 1.0 / static_cast<double>(RenderStatsViewCount);
+                TELOS_LOG(LogCore, Info,
+                    "[RendererStats] views={} primitives_avg={} visible_avg={} packets_avg={} "
+                    "instances_avg={} avg_ms: visibility={} program_resolve={} pass_setup={} "
+                    "packet_build={} draw_emit={} pass_end={}.",
+                    RenderStatsViewCount,
+                    static_cast<double>(RenderStatsPrimitiveCount) * Scale,
+                    static_cast<double>(RenderStatsVisiblePrimitiveCount) * Scale,
+                    static_cast<double>(RenderStatsDrawPacketCount) * Scale,
+                    static_cast<double>(RenderStatsInstanceCount) * Scale,
+                    RenderStatsVisibilityMs * Scale,
+                    RenderStatsProgramResolveMs * Scale,
+                    RenderStatsPassSetupMs * Scale,
+                    RenderStatsPacketBuildMs * Scale,
+                    RenderStatsDrawEmitMs * Scale,
+                    RenderStatsPassEndMs * Scale);
+
+                RenderStatsViewCount = 0;
+                RenderStatsPrimitiveCount = 0;
+                RenderStatsVisiblePrimitiveCount = 0;
+                RenderStatsDrawPacketCount = 0;
+                RenderStatsInstanceCount = 0;
+                RenderStatsVisibilityMs = 0.0;
+                RenderStatsProgramResolveMs = 0.0;
+                RenderStatsPassSetupMs = 0.0;
+                RenderStatsPacketBuildMs = 0.0;
+                RenderStatsDrawEmitMs = 0.0;
+                RenderStatsPassEndMs = 0.0;
+            }
+        }
     }
 }
