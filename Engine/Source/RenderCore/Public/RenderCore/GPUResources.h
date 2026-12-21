@@ -185,7 +185,6 @@ private:
     bool BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture);
     bool SetUniform(FComputePass& Pass, const char* Name, const void* Data, uint16_t Count);
     bool BindTexture(FComputePass& Pass, const char* Name, FTexture& Texture);
-    bool BindStorageBuffer(FComputePass& Pass, const char* Name, FStorageBuffer& Buffer);
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     void AdvanceResourceGeneration();
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
