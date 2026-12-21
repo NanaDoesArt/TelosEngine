@@ -498,7 +498,7 @@ bool FShaderProgram::CreateBindings(
         {
             TELOS_LOG(LogCore, Error,
                 "[RenderCore] RHI rejected shader resource layout '{}' ({} descriptor bindings, {} named uniforms).",
-                LayoutDesc.DebugName.CStr(),
+                LayoutDesc.DebugName ? LayoutDesc.DebugName : "<unnamed>",
                 LayoutDesc.Bindings.Num(),
                 LayoutDesc.Uniforms.Num());
             return false;
