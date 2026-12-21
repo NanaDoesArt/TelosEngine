@@ -46,6 +46,9 @@ public:
     void Clear();
     void SetPipelineState(const FRHIPipelineState& State);
     void SetPipelineState(const FRenderPipelineState& State);
+
+    // Reference overloads borrow resources; callers must keep them alive until
+    // the pass's frame fence completes. Shared overloads retain them per frame.
     void BindProgram(FShaderProgram& Program);
     void BindProgram(const TSharedPtr<FShaderProgram>& Program);
     void RetainProgram(const TSharedPtr<FShaderProgram>& Program);
