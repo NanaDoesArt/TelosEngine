@@ -9,6 +9,7 @@
 #include "RHI/RHIDevice.h"
 #include "RHI/Primitives.h"
 #include "Logging/Log.h"
+#include "Math/Math.h"
 
 #include <algorithm>
 #include <array>
@@ -97,37 +98,66 @@ namespace
         }
     )";
 
-    void MakeWorldTransform(uint32_t Index, float OutMatrix[16])
+    FTransform3f MakeWorldTransform(uint32_t Index)
     {
-        for (uint32_t Element = 0; Element < 16; ++Element)
-            OutMatrix[Element] = 0.0f;
-
         const uint32_t Column = Index % 10;
         const uint32_t Row = Index / 10;
-        const float OffsetX = (static_cast<float>(Column) - 4.5f) * 0.085f;
-        const float OffsetY = (static_cast<float>(Row) - 3.5f) * 0.085f;
+        constexpr float GridSpacing = 0.50f;
 
-        // Keep the matrix symmetric so the diagnostic is independent of whether
-        // the shader frontend packs matrices row-major or column-major.
-        OutMatrix[0] = 0.28f;
-        OutMatrix[5] = 0.28f;
-        OutMatrix[10] = 1.0f;
-        OutMatrix[15] = 1.0f;
-        OutMatrix[3] = OutMatrix[12] = OffsetX;
-        OutMatrix[7] = OutMatrix[13] = OffsetY;
+        FTransform3f Transform;
+        // The camera looks along +X, with +Y right and +Z up. The source triangle
+        // lies in local XY, so rotate it onto the camera-facing world YZ plane.
+        Transform.Translation = FVector3f(
+            5.0f,
+            (static_cast<float>(Column) - 4.5f) * GridSpacing,
+            (static_cast<float>(Row) - 3.5f) * GridSpacing);
+        Transform.RotationDegrees = FVector3f(0.0f, 90.0f, 0.0f);
+        Transform.Scale = FVector3f(0.28f, 0.28f, 1.0f);
+        return Transform;
     }
 
-    void MakeTestViewProjection(uint32_t DrawIndex, float OutMatrix[16])
+    FMatrix4x4f MakeTestViewProjection(uint32_t DrawIndex)
     {
-        for (uint32_t Element = 0; Element < 16; ++Element)
-            OutMatrix[Element] = 0.0f;
+        // The offscreen stress target views the same world-space YZ grid head-on.
+        // Row-vector mapping: clip.x <- world.y, clip.y <- world.z.
+        FMatrix4x4f Matrix = FMatrix4x4f::Identity();
+        Matrix.At(0, 0) = 0.0f;
+        Matrix.At(1, 1) = 0.0f;
+        Matrix.At(2, 2) = 0.0f;
+        Matrix.At(1, 0) = 0.40f + static_cast<float>(DrawIndex) * 0.00002f;
+        Matrix.At(2, 1) = 0.40f;
+        Matrix.At(3, 2) = 0.50f;
+        return Matrix;
+    }
 
-        // Identity view-projection with a small per-draw X scale variation. The
-        // symmetric diagonal matrix keeps both data layout conventions equivalent.
-        OutMatrix[0] = 1.0f + static_cast<float>(DrawIndex) * 0.00005f;
-        OutMatrix[5] = 1.0f;
-        OutMatrix[10] = 1.0f;
-        OutMatrix[15] = 1.0f;
+    bool ValidateTransformMath()
+    {
+        FTransform3f Transform;
+        Transform.Translation = FVector3f(5.0f, -2.0f, 3.0f);
+        Transform.RotationDegrees = FVector3f(17.0f, 90.0f, -11.0f);
+        Transform.Scale = FVector3f(2.0f, 3.0f, 4.0f);
+
+        const FMatrix4x4f Matrix = Transform.ToMatrix();
+        if (!Matrix.IsAffine())
+            return false;
+
+        const FVector3f Samples[] = {
+            FVector3f::ZeroVector,
+            FVector3f(1.0f, 0.0f, 0.0f),
+            FVector3f(0.0f, 1.0f, 0.0f),
+            FVector3f(0.25f, -0.75f, 1.5f)
+        };
+        for (const FVector3f& Sample : Samples)
+        {
+            const FVector3f FromTransform = Transform.TransformPosition(Sample);
+            const FVector3f FromMatrix = Matrix.TransformPosition(Sample);
+            if ((FromTransform - FromMatrix).LengthSquared() > 1.0e-5f)
+                return false;
+        }
+
+        const FVector3f Vector(0.5f, -1.0f, 2.0f);
+        return (Transform.TransformVector(Vector) - Matrix.TransformVector(Vector)).LengthSquared()
+            <= 1.0e-5f;
     }
 
     FShaderProgramSourceDesc MakeGraphicsProgramSource()
@@ -165,6 +195,13 @@ void RRenderTestEngine::Init()
 
 bool RRenderTestEngine::InitializeRenderTests()
 {
+    if (!ValidateTransformMath())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Core transform-to-matrix invariants failed.");
+        return false;
+    }
+
     if (!GetRenderDevice() || !GetRenderDevice()->IsInitialized()
         || !GetShaderProgramFactory() || !GetWorld())
     {
@@ -408,8 +445,7 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
             return false;
         }
 
-        float WorldTransform[16];
-        MakeWorldTransform(Index, WorldTransform);
+        const FTransform3f WorldTransform = MakeWorldTransform(Index);
 
         Primitive->SetVertexBuffer(TestVertexBuffer);
         Primitive->SetIndexBuffer(TestIndexBuffer);
@@ -690,16 +726,14 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                     bool bDrawsSucceeded = true;
                     for (uint32_t Index = 0; Index < DrawCount; ++Index)
                     {
-                        float ViewProjection[16];
-                        float WorldTransform[16];
-                        MakeTestViewProjection(Index, ViewProjection);
-                        MakeWorldTransform(Index, WorldTransform);
+                        const FMatrix4x4f ViewProjection = MakeTestViewProjection(Index);
+                        const FMatrix4x4f WorldTransform = MakeWorldTransform(Index).ToMatrix();
 
                         Pass->BindVertexBuffer(TestVertexBuffer);
                         Pass->BindIndexBuffer(TestIndexBuffer);
                         Pass->BindProgram(TestProgram);
-                        if (!Pass->SetUniform(ViewProjectionUniform, ViewProjection, 1)
-                            || !Pass->SetUniform(WorldTransformUniform, WorldTransform, 1))
+                        if (!Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
+                            || !Pass->SetUniform(WorldTransformUniform, &WorldTransform, 1))
                         {
                             bDrawsSucceeded = false;
                             break;
