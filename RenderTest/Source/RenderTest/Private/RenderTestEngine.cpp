@@ -942,13 +942,13 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
             TELOS_LOG(LogCore, Warning, "[RenderTest] Compute resource retention fence failed.");
     }
 
-    if (TestFrameNumber == 20 && !ReplaceVertexBuffer())
+    if (TestFrameNumber == 2 && !ReplaceVertexBuffer())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Vertex buffer replacement failed.");
-    if (TestFrameNumber == 30 && !ReplaceIndexBuffer())
+    if (TestFrameNumber == 3 && !ReplaceIndexBuffer())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Index buffer replacement failed.");
-    if (TestFrameNumber == 40 && !ReplaceTexture())
+    if (TestFrameNumber == 4 && !ReplaceTexture())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Texture replacement failed.");
-    if (TestFrameNumber == 60 && !ReplaceProgram())
+    if (TestFrameNumber == 5 && !ReplaceProgram())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Program replacement failed.");
 }
 
