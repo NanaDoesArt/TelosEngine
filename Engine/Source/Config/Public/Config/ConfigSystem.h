@@ -86,9 +86,10 @@ public:
     static void Destroy();
     static FConfigSystem& Get();
 
-    // Discover engine, project, platform, and user config layers. --ProjectDir or
-    // TELOS_PROJECT_DIR selects the project root; --EngineConfig remains an explicit
-    // single-file override for tools and compatibility.
+    // Discover shared engine, project, platform, and user config layers.
+    // By default the project's Config/ is staged beside the running executable;
+    // --ProjectDir or TELOS_PROJECT_DIR selects a source project directory instead.
+    // --EngineConfig remains an explicit single-file override for tools and compatibility.
     bool Initialize(int argc, char* argv[], FString* OutError = nullptr);
     bool LoadFromFile(const FString& Path, FString* OutError = nullptr);
     bool LoadFromDirectory(
