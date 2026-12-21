@@ -2699,6 +2699,27 @@ bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
         return false;
     }
 
+    // Each active queue signals its own timeline on every submission. Deferred
+    // native resources are released once all queues pass the snapshot captured
+    // when their wrappers were destroyed.
+    GraphicsRetirementFence = CreateFence();
+    if (ComputeQueue)
+        ComputeRetirementFence = CreateFence();
+    if (CopyQueue)
+        CopyRetirementFence = CreateFence();
+    LastGraphicsRetirementValue = 0;
+    LastComputeRetirementValue = 0;
+    LastCopyRetirementValue = 0;
+
+    if (!GraphicsRetirementFence.IsValid()
+        || (ComputeQueue && !ComputeRetirementFence.IsValid())
+        || (CopyQueue && !CopyRetirementFence.IsValid()))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RHI] Failed to create one or more queue retirement timelines; affected deferred resources "
+            "will remain queued until device idle.");
+    }
+
     TELOS_LOG(LogCore, Info, "[RHI] NRI initialized {}.", GetGraphicsAPI() == ERHIGraphicsAPI::Vulkan ? "Vulkan" :
         (GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D12 ? "Direct3D 12" : "Direct3D 11"));
     return true;
@@ -2710,6 +2731,12 @@ void FNRIDevice::Shutdown()
         return;
 
     WaitIdle();
+    GraphicsRetirementFence.Reset();
+    ComputeRetirementFence.Reset();
+    CopyRetirementFence.Reset();
+    LastGraphicsRetirementValue = 0;
+    LastComputeRetirementValue = 0;
+    LastCopyRetirementValue = 0;
     GraphicsQueueWrapper.Reset();
     ComputeQueueWrapper.Reset();
     CopyQueueWrapper.Reset();
@@ -3332,30 +3359,9 @@ void FNRIDevice::WaitIdle()
     if (Core.DeviceWaitIdle)
         Core.DeviceWaitIdle(Native);
 
-    for (nri::Pipeline* Pipeline : DeferredPipelines)
-        if (Pipeline)
-            Core.DestroyPipeline(Pipeline);
-    DeferredPipelines.clear();
-
-    for (nri::PipelineLayout* Layout : DeferredPipelineLayouts)
-        if (Layout)
-            Core.DestroyPipelineLayout(Layout);
-    DeferredPipelineLayouts.clear();
-
-    for (nri::Descriptor* Descriptor : DeferredDescriptors)
-        if (Descriptor)
-            Core.DestroyDescriptor(Descriptor);
-    DeferredDescriptors.clear();
-
-    for (nri::Buffer* Buffer : DeferredBuffers)
-        if (Buffer)
-            Core.DestroyBuffer(Buffer);
-    DeferredBuffers.clear();
-
-    for (nri::Texture* Texture : DeferredTextures)
-        if (Texture)
-            Core.DestroyTexture(Texture);
-    DeferredTextures.clear();
+    // Device idle is reserved for explicit global synchronization and teardown.
+    // It is also the final drain for resources whose queue timeline could not be created.
+    DestroyDeferredResourcesLocked();
 }
 
 FNRISwapChain::FNRISwapChain(FNRIDevice& InDevice, const FRHISwapChainDesc& InDesc,
