@@ -974,7 +974,7 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
         });
 
     if (!bRenderThreadExecuted || !bReadbackValid)
-        TELOS_LOG(LogCore, Warning,
+        TELOS_LOG(LogCore, Error,
             "[RenderTest] Offscreen pixel readback did not validate the rendered workload.");
     return bReadbackValid;
 }
@@ -1124,6 +1124,13 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         else if (TestFrameNumber == 1 && !bOffscreenReadbackValidated)
         {
             bOffscreenReadbackValidated = ValidateOffscreenReadback(*OffscreenTargetA);
+            if (!bOffscreenReadbackValidated)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RenderTest] Offscreen color validation failed; terminating the test run.");
+                RequestExit();
+                return;
+            }
         }
     }
 
