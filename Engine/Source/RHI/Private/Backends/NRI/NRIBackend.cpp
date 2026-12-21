@@ -871,7 +871,6 @@ private:
         FQueueRetirementPoint RetirementPoint;
     };
 
-    static uint32_t GetQueueIndex(ERHICommandQueueType Type);
     FNRIFence* GetQueueRetirementFence(ERHICommandQueueType Type) const;
     uint64_t GetNextQueueRetirementValue(ERHICommandQueueType Type) const;
     void CommitQueueRetirementValue(ERHICommandQueueType Type, uint64_t Value);
