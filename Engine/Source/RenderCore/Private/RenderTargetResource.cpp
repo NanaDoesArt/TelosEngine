@@ -156,7 +156,6 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.RetainedIndexBuffers.Empty();
     Frame.RetainedTextures.Empty();
     Frame.RetainedPrograms.Empty();
-    Frame.UniformUploadOffset = 0;
     Frame.TransientFramebuffer.Reset();
     if (!Frame.Allocator->Reset())
         return;
