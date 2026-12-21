@@ -3,6 +3,7 @@
 
 #include "Core.h"
 
+#include <algorithm>
 #include <limits>
 #include <system_error>
 #include <cstring>
