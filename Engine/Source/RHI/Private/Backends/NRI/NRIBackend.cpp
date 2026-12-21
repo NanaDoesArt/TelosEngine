@@ -1385,9 +1385,11 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
         return ERHIResult::Failure;
 
     std::vector<nri::CommandBuffer*> CommandBuffers;
+    std::vector<FNRICommandList*> RecordedCommandLists;
     std::vector<nri::FenceSubmitDesc> Waits;
     std::vector<nri::FenceSubmitDesc> Signals;
     CommandBuffers.reserve(static_cast<size_t>(Desc.CommandLists.Num()));
+    RecordedCommandLists.reserve(static_cast<size_t>(Desc.CommandLists.Num()));
     Waits.reserve(static_cast<size_t>(Desc.Waits.Num()));
     Signals.reserve(static_cast<size_t>(Desc.Signals.Num()) + 1u);
 
@@ -1476,6 +1478,9 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
     const ERHIResult Result = ToRHIResult(Device->GetCore().QueueSubmit(*Native, SubmitDesc));
     if (RHIIsSuccess(Result))
     {
+        for (FNRICommandList* CommandList : RecordedCommandLists)
+            CommandList->CommitPendingTextureStates();
+
         for (const FRHIQueueFencePoint& Point : Desc.Signals)
         {
             auto* Fence = static_cast<FNRIFence*>(Point.Fence);
@@ -1565,6 +1570,14 @@ bool FNRICommandList::End()
     CurrentLayout = nullptr;
     bExecutable = Result == nri::Result::SUCCESS;
     return Result == nri::Result::SUCCESS;
+}
+
+void FNRICommandList::CommitPendingTextureStates()
+{
+    for (const FPendingTextureState& Pending : PendingTextureStates)
+        if (Pending.Texture)
+            Pending.Texture->SetSubresourceState(Pending.Subresource, Pending.State);
+    PendingTextureStates.clear();
 }
 
 bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
