@@ -1103,13 +1103,13 @@ bool FComputePass::BindStorageTexture(
     return false;
 }
 
-bool FComputePass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
+bool FComputePass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
     return Program && Uniform.IsValid()
         && Program->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
 }
 
-bool FComputePass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Texture)
+bool FComputePass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture& Texture)
 {
     return Program && Sampler.IsValid()
         && Program->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
