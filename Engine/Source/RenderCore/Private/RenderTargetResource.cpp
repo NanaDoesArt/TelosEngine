@@ -133,20 +133,21 @@ bool FRenderPass::CreateFramebufferForPass()
     return GetActiveFrameResources().TransientFramebuffer.IsValid()
         && GetActiveFrameResources().TransientFramebuffer->IsValid();
 }
-void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport, bool bClear)
+bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport, bool bClear)
 {
     if (!IsValid())
-        return;
+        return false;
     if (InTarget.IsWindowTarget() && !InTarget.bFrameActive)
-        return;
-    if (bRecording)
-        End();
+        return false;
+    if (bRecording && !End())
+        return false;
 
     ActiveFrameIndex = NextFrameIndex;
     NextFrameIndex = (NextFrameIndex + 1) % FrameResourceCount;
     FFrameResources& Frame = GetActiveFrameResources();
     if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
-        return;
+        return false;
+
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
     for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
@@ -158,12 +159,12 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.RetainedPrograms.Empty();
     Frame.TransientFramebuffer.Reset();
     if (!Frame.Allocator->Reset())
-        return;
+        return false;
 
     Target = &InTarget;
     bWindowPass = Target->IsWindowTarget();
     if (!CreateFramebufferForPass() || !Frame.CommandList->Begin())
-        return;
+        return false;
     bHasActiveFrame = true;
 
     TArray<FRHIResourceBarrierDesc> BeginBarriers;
@@ -186,14 +187,15 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     }
 
     if (!BeginBarriers.IsEmpty()
-        && !GetActiveFrameResources().CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
+        && !Frame.CommandList->ResourceBarrier(BeginBarriers.GetData(), static_cast<uint32_t>(BeginBarriers.Num())))
     {
-        GetActiveFrameResources().CommandList->End();
+        Frame.CommandList->End();
         bHasActiveFrame = false;
-        return;
+        return false;
     }
+
     FRHIRenderPassDesc Desc;
-    Desc.Framebuffer = bWindowPass ? GetActiveFrameResources().TransientFramebuffer.Get() : Target->Framebuffer.Get();
+    Desc.Framebuffer = bWindowPass ? Frame.TransientFramebuffer.Get() : Target->Framebuffer.Get();
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
     FRHIColorAttachmentOps ColorOps;
@@ -201,17 +203,15 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
     ColorOps.ClearValue = ClearColor;
     Desc.ColorAttachments.Add(ColorOps);
-    // Depth is not part of the sampled surface composition. Clear it for each pass
-    // so the first window pass never attempts to load uninitialized depth contents.
     Desc.DepthStencil.DepthLoadOp = ERHIAttachmentLoadOp::Clear;
     Desc.DepthStencil.DepthStoreOp = ERHIAttachmentStoreOp::Store;
     Desc.DepthStencil.ClearDepth = 1.0f;
     Desc.DebugName = DebugName;
-    if (!GetActiveFrameResources().CommandList->BeginRenderPass(Desc))
+    if (!Frame.CommandList->BeginRenderPass(Desc))
     {
-        GetActiveFrameResources().CommandList->End();
+        Frame.CommandList->End();
         bHasActiveFrame = false;
-        return;
+        return false;
     }
 
     FRHIViewport RHIViewport;
@@ -219,14 +219,23 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     RHIViewport.Y = static_cast<float>(Viewport.Min.Y);
     RHIViewport.Width = static_cast<float>(Viewport.Width());
     RHIViewport.Height = static_cast<float>(Viewport.Height());
-    GetActiveFrameResources().CommandList->SetViewport(RHIViewport);
-    GetActiveFrameResources().CommandList->SetScissor(FRHIRect(Viewport.Min.X, Viewport.Min.Y,
-        static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height())));
+    const FRHIRect Scissor(Viewport.Min.X, Viewport.Min.Y,
+        static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
+    if (!Frame.CommandList->SetViewport(RHIViewport)
+        || !Frame.CommandList->SetScissor(Scissor))
+    {
+        Frame.CommandList->EndRenderPass();
+        Frame.CommandList->End();
+        bHasActiveFrame = false;
+        return false;
+    }
+
     bRecording = true;
     CurrentProgram = nullptr;
     CurrentBoundTextureSlots.Empty();
     CurrentVertexBuffer = nullptr;
     CurrentPipeline = nullptr;
+    return true;
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
 {
@@ -745,21 +754,17 @@ bool FRenderPass::SetUniform(const FShaderUniform& Uniform, const void* Data, ui
     return CurrentProgram && Uniform.IsValid()
         && CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
 }
-void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
+bool FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
-    if (bRecording && CurrentProgram && CurrentPipeline && VertexCount
-        && RefreshProgramBindings(*CurrentProgram))
-    {
-        GetActiveFrameResources().CommandList->Draw(VertexCount, 1, FirstVertex, 0);
-    }
+    return bRecording && CurrentProgram && CurrentPipeline && VertexCount
+        && RefreshProgramBindings(*CurrentProgram)
+        && GetActiveFrameResources().CommandList->Draw(VertexCount, 1, FirstVertex, 0);
 }
-void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
+bool FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
-    if (bRecording && CurrentProgram && CurrentPipeline && IndexCount
-        && RefreshProgramBindings(*CurrentProgram))
-    {
-        GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
-    }
+    return bRecording && CurrentProgram && CurrentPipeline && IndexCount
+        && RefreshProgramBindings(*CurrentProgram)
+        && GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
 }
 bool FRenderPass::Submit()
 {
@@ -809,11 +814,13 @@ bool FRenderPass::Submit()
         RenderDevice->CommitGraphicsRetirementValue(RetirementValue);
     return true;
 }
-void FRenderPass::End()
+bool FRenderPass::End()
 {
     if (!bRecording || !bHasActiveFrame)
-        return;
-    GetActiveFrameResources().CommandList->EndRenderPass();
+        return false;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    const bool bRenderPassEnded = Frame.CommandList->EndRenderPass();
 
     TArray<FRHIResourceBarrierDesc> EndBarriers;
     if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
@@ -834,9 +841,13 @@ void FRenderPass::End()
         EndBarriers.Add(DepthEnd);
     }
 
-    const bool bBarriersRecorded = EndBarriers.IsEmpty()
-        || GetActiveFrameResources().CommandList->ResourceBarrier(EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num()));
-    if (GetActiveFrameResources().CommandList->End() && bBarriersRecorded && Submit())
+    const bool bBarriersRecorded = bRenderPassEnded && (EndBarriers.IsEmpty()
+        || Frame.CommandList->ResourceBarrier(
+            EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num())));
+    const bool bCommandListEnded = Frame.CommandList->End();
+    const bool bSubmitted = bCommandListEnded && bBarriersRecorded && Submit();
+
+    if (bSubmitted)
     {
         if (bWindowPass)
             Target->AcquiredColorState = ERHIResourceState::RenderTarget;
@@ -848,9 +859,11 @@ void FRenderPass::End()
     else
     {
         TELOS_LOG(LogCore, Warning,
-            "[RenderCore] Failed to finish/submit render pass '{}' (barriersRecorded={}).",
-            DebugName ? DebugName : "<unnamed>", bBarriersRecorded);
+            "[RenderCore] Failed to finish/submit render pass '{}' (renderPassEnded={}, barriersRecorded={}, commandListEnded={}).",
+            DebugName ? DebugName : "<unnamed>",
+            bRenderPassEnded, bBarriersRecorded, bCommandListEnded);
     }
+
     bRecording = false;
     CurrentProgram = nullptr;
     CurrentPipeline = nullptr;
@@ -858,8 +871,8 @@ void FRenderPass::End()
     CurrentVertexBuffer = nullptr;
     AcquiredColorImage = nullptr;
     bHasActiveFrame = false;
+    return bSubmitted;
 }
-
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
 
 bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetResourceDesc& Desc)
