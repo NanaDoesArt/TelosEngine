@@ -29,6 +29,7 @@ struct FScenePrimitive
 
     FRenderPipelineState PipelineState;
     FTransform3f WorldTransform;
+    // World-space sphere used by the renderer's view-frustum culling.
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
     uint32_t FirstVertex = 0;
