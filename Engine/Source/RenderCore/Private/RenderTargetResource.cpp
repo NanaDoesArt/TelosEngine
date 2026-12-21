@@ -814,9 +814,11 @@ bool FRenderPass::BeginDrawUniforms(bool bPreservePreviousValues)
 bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues)
 {
     FFrameResources& Frame = GetActiveFrameResources();
-    Frame.ActiveUniformSlices.Empty();
+    if (!bPreservePreviousValues)
+        Frame.ActiveUniformSlices.Empty();
     if (Program.UniformBuffers.IsEmpty())
     {
+        Frame.ActiveUniformSlices.Empty();
         ResetUniformShadow();
         ActiveUniformShadowProgram = &Program;
         return true;
@@ -880,7 +882,26 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         return true;
     };
 
+    bool bCanReuseViewSlices =
+        bPreservePreviousValues
+        && ActiveUniformShadowProgram == &Program
+        && ActiveUniformShadowOffsets.size() == static_cast<size_t>(Program.UniformBuffers.Num())
+        && ActiveUniformShadowSizes.size() == static_cast<size_t>(Program.UniformBuffers.Num());
+    if (bCanReuseViewSlices)
+    {
+        for (int32_t Index = 0; Index < Program.UniformBuffers.Num(); ++Index)
+        {
+            if (ActiveUniformShadowSizes[static_cast<size_t>(Index)]
+                != Program.UniformBuffers[Index].Size)
+            {
+                bCanReuseViewSlices = false;
+                break;
+            }
+        }
+    }
+
     const auto BuildSlices = [&](uint64_t BaseOffset,
+        uint32_t BlockIndex,
         uint64_t& OutEnd,
         TArray<FUniformBindingSlice>& OutSlices)
     {
@@ -888,13 +909,46 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         uint64_t Cursor = BaseOffset;
         for (const FShaderProgram::FUniformBuffer& Buffer : Program.UniformBuffers)
         {
-            if (Buffer.Size == 0
-                || Cursor > std::numeric_limits<uint64_t>::max() - (Alignment - 1))
+            if (Buffer.Size == 0)
                 return false;
 
-            const uint64_t Offset = ((Cursor + Alignment - 1) / Alignment) * Alignment;
             const uint64_t AllocationSize =
                 ((static_cast<uint64_t>(Buffer.Size) + Alignment - 1) / Alignment) * Alignment;
+
+            // View-frequency constant buffers keep the same GPU slice across
+            // draws in this view. All other buffers receive a fresh draw slice.
+            bool bReusedViewSlice = false;
+            if (Buffer.bPerView && bCanReuseViewSlices)
+            {
+                for (const FUniformBindingSlice& Previous : Frame.ActiveUniformSlices)
+                {
+                    if (Previous.Program == &Program
+                        && Previous.RegisterSpace == Buffer.RegisterSpace
+                        && Previous.Binding == Buffer.Binding
+                        && Previous.bPerView
+                        && Previous.UploadBlockIndex == BlockIndex
+                        && Previous.Size == Buffer.Size)
+                    {
+                        if (Previous.Offset > std::numeric_limits<uint64_t>::max() - AllocationSize)
+                            return false;
+
+                        FUniformBindingSlice& Slice = OutSlices.Emplace();
+                        Slice = Previous;
+                        Slice.bPerView = true;
+                        Slice.bPreservedViewSlice = true;
+                        Cursor = std::max(Cursor, Previous.Offset + AllocationSize);
+                        bReusedViewSlice = true;
+                        break;
+                    }
+                }
+            }
+
+            if (bReusedViewSlice)
+                continue;
+
+            if (Cursor > std::numeric_limits<uint64_t>::max() - (Alignment - 1))
+                return false;
+            const uint64_t Offset = ((Cursor + Alignment - 1) / Alignment) * Alignment;
             if (AllocationSize > std::numeric_limits<uint64_t>::max() - Offset)
                 return false;
 
@@ -904,6 +958,8 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             Slice.Binding = Buffer.Binding;
             Slice.Offset = Offset;
             Slice.Size = Buffer.Size;
+            Slice.bPerView = Buffer.bPerView;
+            Slice.bPreservedViewSlice = false;
             Cursor = Offset + AllocationSize;
         }
 
@@ -999,12 +1055,14 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             // Small blocks are fully overwritten at draw time. Larger blocks
             // clear only stale dirty ranges before sparse uploads.
             if (Slice.Size > UniformFullUploadThreshold
+                && !Slice.bPreservedViewSlice
                 && !ClearBlockDirtyRange(Block, Slice.Offset, Slice.Size))
             {
                 return false;
             }
 
-            if (bCanPreserve && !ActiveUniformShadowValid.empty())
+            if (bCanPreserve && !Slice.bPreservedViewSlice
+                && !ActiveUniformShadowValid.empty())
             {
                 const uint64_t ShadowStart = ShadowOffset;
                 const uint64_t ShadowEnd = ShadowOffset + Slice.Size;
@@ -1021,6 +1079,7 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             Slice.UploadBlockIndex = BlockIndex;
         }
 
+        Frame.ActiveUniformSlices.Empty();
         for (const FUniformBindingSlice& Slice : ScratchUniformSlices)
             Frame.ActiveUniformSlices.Add(Slice);
         ActiveUniformShadowProgram = &Program;
@@ -1044,7 +1103,7 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
 
             uint64_t NewOffset = 0;
             ScratchUniformSlices.Empty();
-            if (BuildSlices(Block.Offset, NewOffset, ScratchUniformSlices)
+            if (BuildSlices(Block.Offset, BlockIndex, NewOffset, ScratchUniformSlices)
                 && NewOffset <= Block.Capacity)
             {
                 if (!BindSlicesToBlock(Block, BlockIndex, NewOffset))
@@ -1062,7 +1121,7 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
 
         uint64_t RequiredSize = 0;
         ScratchUniformSlices.Empty();
-        if (!BuildSlices(0, RequiredSize, ScratchUniformSlices))
+        if (!BuildSlices(0, BlockIndex, RequiredSize, ScratchUniformSlices))
         {
             ResetUniformShadow();
             return false;
@@ -1220,6 +1279,20 @@ bool FRenderPass::FlushUniformShadow()
 
         if (Slice.Size <= UniformFullUploadThreshold)
         {
+            if (Slice.bPreservedViewSlice)
+            {
+                bool bHasDirtyViewData = false;
+                VisitUniformDirtyRanges(ActiveUniformShadowDirty,
+                    ShadowOffset, ShadowOffset + Slice.Size,
+                    [&bHasDirtyViewData](uint64_t, uint64_t) -> bool
+                    {
+                        bHasDirtyViewData = true;
+                        return false;
+                    });
+                if (!bHasDirtyViewData)
+                    continue;
+            }
+
             if (!UpdateUniformRange(Slice, Slice.Offset,
                     ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset),
                     Slice.Size))

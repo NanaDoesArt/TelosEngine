@@ -115,6 +115,9 @@ private:
         uint64_t Offset = 0;
         uint64_t Size = 0;
         uint32_t UploadBlockIndex = 0;
+        bool bPerView = false;
+        // True when this allocation reuses the view's existing slice/contents.
+        bool bPreservedViewSlice = false;
     };
 
     struct FFrameResources

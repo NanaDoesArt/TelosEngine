@@ -473,6 +473,17 @@ bool FShaderProgram::CreateBindings(
                 Buffer->Binding = Parameter.BindingIndex;
             }
 
+            if (!Parameter.BufferName.IsEmpty())
+            {
+                if (!Buffer->BufferName.IsEmpty()
+                    && Buffer->BufferName != Parameter.BufferName)
+                {
+                    return false;
+                }
+                Buffer->BufferName = Parameter.BufferName;
+                Buffer->bPerView = Parameter.BufferName == "ViewParameters";
+            }
+
             const uint64_t RequiredSize64 =
                 static_cast<uint64_t>(Parameter.Offset) + Parameter.Size;
             if (RequiredSize64 > std::numeric_limits<uint32_t>::max())

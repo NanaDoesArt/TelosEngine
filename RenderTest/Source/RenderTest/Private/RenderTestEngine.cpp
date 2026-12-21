@@ -51,15 +51,21 @@ namespace
     // texture sampled in both shader stages, procedural flow/noise, lighting,
     // and time-driven color/opacity. Oversized buffer stress is opt-in.
     constexpr const char* TestVertexShader = R"(
-        cbuffer DrawParameters
+        // ViewParameters is uploaded once per view and shared by all draws.
+        cbuffer ViewParameters
         {
             float4x4 u_viewProjection;
+            float u_time;
+            float3 u_animationPadding;
+        };
+
+        // ObjectParameters changes per primitive and receives a fresh draw slice.
+        cbuffer ObjectParameters
+        {
             float4x4 u_worldTransform;
 #if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
             float4 u_padding[1024];
 #endif
-            float u_time;
-            float3 u_animationPadding;
         };
 
         Texture2D<float4> u_baseColorTexture;
@@ -110,13 +116,10 @@ namespace
     )";
 
     constexpr const char* TestFragmentShader = R"(
-        cbuffer DrawParameters
+        // ViewParameters is uploaded once per view and shared by all draws.
+        cbuffer ViewParameters
         {
             float4x4 u_viewProjection;
-            float4x4 u_worldTransform;
-#if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
-            float4 u_padding[1024];
-#endif
             float u_time;
             float3 u_animationPadding;
         };

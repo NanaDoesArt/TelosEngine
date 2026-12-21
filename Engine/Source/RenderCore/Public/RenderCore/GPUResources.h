@@ -25,6 +25,8 @@ enum class ERenderShaderResourceDimension : uint8_t
 struct FShaderProgramParameter
 {
     FString Name;
+    // Containing cbuffer name; ViewParameters is updated once per view.
+    FString BufferName;
     FString TypeName;
     ERenderShaderParameterKind Kind = ERenderShaderParameterKind::Uniform;
     ERenderShaderParameterValueType ValueType = ERenderShaderParameterValueType::Unknown;
@@ -174,6 +176,8 @@ private:
         uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         uint32_t Size = 0;
+        FString BufferName;
+        bool bPerView = false;
         TUniquePtr<IRHIBuffer> Resource;
     };
     struct FResourceBinding

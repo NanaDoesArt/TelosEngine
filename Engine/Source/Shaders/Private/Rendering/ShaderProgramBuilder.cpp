@@ -197,6 +197,7 @@ namespace
         const FShaderProgramParameter& B)
     {
         return A.Name == B.Name
+            && A.BufferName == B.BufferName
             && A.TypeName == B.TypeName
             && A.Kind == B.Kind
             && A.ValueType == B.ValueType
@@ -252,6 +253,7 @@ namespace
 
             FShaderProgramParameter Candidate;
             Candidate.Name = Source.Name;
+            Candidate.BufferName = Source.BufferName;
             Candidate.TypeName = Source.TypeName;
             Candidate.Kind = ToRenderParameterKind(Source.Kind);
             Candidate.ValueType = ToRenderParameterValueType(Source.ValueType);

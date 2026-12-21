@@ -129,6 +129,8 @@ inline FShaderBindingShifts MakeEngineBindingShifts()
 struct FShaderStageParameter
 {
     FString Name;
+    // Name of the containing cbuffer for uniform members (e.g. ViewParameters).
+    FString BufferName;
     FString TypeName;
     EShaderParameterKind Kind = EShaderParameterKind::Uniform;
     EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;

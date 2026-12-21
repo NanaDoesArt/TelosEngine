@@ -676,6 +676,7 @@ namespace
         const FJsonValue& Field,
         uint32_t RegisterSpace,
         uint32_t BindingIndex,
+        const FString& BufferName,
         bool bContainerUsed,
         FShaderStageReflection& Reflection)
     {
@@ -692,7 +693,7 @@ namespace
             // members; renderer-facing uniform names remain leaf names.
             for (const FJsonValue& Nested : ParsedType.Fields->Elements)
                 ReflectUniformField(
-                    Nested, RegisterSpace, BindingIndex, bContainerUsed, Reflection);
+                    Nested, RegisterSpace, BindingIndex, BufferName, bContainerUsed, Reflection);
             return;
         }
 
@@ -705,6 +706,7 @@ namespace
         const FJsonValue* Binding = Field.Find("binding");
         FShaderStageParameter Parameter;
         Parameter.Name = FString(Name->c_str());
+        Parameter.BufferName = BufferName;
         Parameter.TypeName = FString(ParsedType.TypeName.c_str());
         Parameter.Kind = EShaderParameterKind::Uniform;
         Parameter.ValueType = ParsedType.ValueType;
@@ -836,6 +838,7 @@ namespace
             const FReflectedType ParsedType = ParseReflectedType(Type);
             FShaderStageParameter Base;
             Base.Name = FString(Name->c_str());
+            Base.BufferName = Base.Name;
             Base.TypeName = FString(ParsedType.TypeName.c_str());
             const uint32_t ReflectedBinding = GetUnsigned(Binding->Find("index"));
             Base.BindingIndex = ReflectedBinding;
@@ -892,7 +895,7 @@ namespace
                     {
                         ReflectUniformField(
                             Field, Base.RegisterSpace, Base.BindingIndex,
-                            bUsed, OutReflection);
+                            Base.Name, bUsed, OutReflection);
                     }
                 }
                 continue;
