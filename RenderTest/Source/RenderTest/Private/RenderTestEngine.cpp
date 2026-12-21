@@ -11,10 +11,17 @@
 #include "Logging/Log.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace
 {
+    struct FRenderTestVertex
+    {
+        float Position[3];
+        float UV[2];
+    };
+
     constexpr uint32_t TestPrimitiveCount = 80;
     constexpr uint32_t TestTargetWidth = 512;
     constexpr uint32_t TestTargetHeight = 512;
@@ -659,10 +666,10 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
             ComputePass->End();
             return true;
         });
-        TELOS_LOG(LogCore,
-            bComputeFencePassed ? Info : Warning,
-            "[RenderTest] Compute resource retention fence {}.",
-            bComputeFencePassed ? "completed" : "failed");
+        if (bComputeFencePassed)
+            TELOS_LOG(LogCore, Info, "[RenderTest] Compute resource retention fence completed.");
+        else
+            TELOS_LOG(LogCore, Warning, "[RenderTest] Compute resource retention fence failed.");
     }
 
     if (TestFrameNumber == 20 && !ReplaceVertexBuffer())
