@@ -1027,11 +1027,13 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
 
 bool FComputePass::BindProgram(const TSharedPtr<FShaderProgram>& InProgram)
 {
-    if (!InProgram.IsValid() || !BindProgram(*InProgram))
+    if (!InProgram.IsValid())
         return false;
 
+    // Keep the program alive even if pipeline/binding setup reports failure
+    // after storing its raw address in pass state.
     RetainedProgram = InProgram;
-    return true;
+    return BindProgram(*InProgram);
 }
 
 bool FComputePass::AreProgramResourcesBound() const
@@ -1167,14 +1169,22 @@ bool FComputePass::BindStorageBuffer(
     const TSharedPtr<FStorageBuffer>& Buffer,
     ERHIAccess Access)
 {
-    if (!Buffer.IsValid() || !BindStorageBuffer(SetIndex, Binding, *Buffer, Access))
+    if (!Buffer.IsValid())
         return false;
 
+    bool bAlreadyRetained = false;
     for (const TSharedPtr<FStorageBuffer>& Retained : RetainedStorageBuffers)
         if (Retained.Get() == Buffer.Get())
-            return true;
-    RetainedStorageBuffers.Add(Buffer);
-    return true;
+        {
+            bAlreadyRetained = true;
+            break;
+        }
+    if (!bAlreadyRetained)
+        RetainedStorageBuffers.Add(Buffer);
+
+    // Retain before the reference overload can publish the borrowed pointer into
+    // the program's binding table, including on a failed binding-set refresh.
+    return BindStorageBuffer(SetIndex, Binding, *Buffer, Access);
 }
 
 bool FComputePass::BindStorageTexture(
@@ -1206,14 +1216,20 @@ bool FComputePass::BindStorageTexture(
     const TSharedPtr<FTexture>& Texture,
     ERHIAccess Access)
 {
-    if (!Texture.IsValid() || !BindStorageTexture(SetIndex, Binding, *Texture, Access))
+    if (!Texture.IsValid())
         return false;
 
+    bool bAlreadyRetained = false;
     for (const TSharedPtr<FTexture>& Retained : RetainedTextures)
         if (Retained.Get() == Texture.Get())
-            return true;
-    RetainedTextures.Add(Texture);
-    return true;
+        {
+            bAlreadyRetained = true;
+            break;
+        }
+    if (!bAlreadyRetained)
+        RetainedTextures.Add(Texture);
+
+    return BindStorageTexture(SetIndex, Binding, *Texture, Access);
 }
 
 bool FComputePass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)
@@ -1240,14 +1256,20 @@ bool FComputePass::BindTexture(
     const FShaderUniform& Sampler,
     const TSharedPtr<FTexture>& Texture)
 {
-    if (!Texture.IsValid() || !BindTexture(Stage, Sampler, *Texture))
+    if (!Texture.IsValid())
         return false;
 
+    bool bAlreadyRetained = false;
     for (const TSharedPtr<FTexture>& Retained : RetainedTextures)
         if (Retained.Get() == Texture.Get())
-            return true;
-    RetainedTextures.Add(Texture);
-    return true;
+        {
+            bAlreadyRetained = true;
+            break;
+        }
+    if (!bAlreadyRetained)
+        RetainedTextures.Add(Texture);
+
+    return BindTexture(Stage, Sampler, *Texture);
 }
 
 bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
