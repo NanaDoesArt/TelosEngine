@@ -238,7 +238,7 @@ public:
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1);
-    void End();
+    bool End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 private:
     FRenderDevice* RenderDevice = nullptr;
