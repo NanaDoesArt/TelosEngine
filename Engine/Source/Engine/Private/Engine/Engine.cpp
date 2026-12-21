@@ -32,8 +32,7 @@ namespace
         Primitive.BaseColorSampler = Data.BaseColorSampler;
         Primitive.BaseColorTexture = Data.BaseColorTexture;
         Primitive.PipelineState = Data.PipelineState;
-        for (uint32_t Index = 0; Index < 16; ++Index)
-            Primitive.WorldTransform[Index] = Data.WorldTransform[Index];
+        Primitive.WorldTransform = Data.WorldTransform;
         Primitive.VertexCount = Data.VertexCount;
         Primitive.IndexCount = Data.IndexCount;
         Primitive.FirstVertex = Data.FirstVertex;
