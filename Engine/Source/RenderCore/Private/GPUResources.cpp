@@ -303,6 +303,7 @@ bool FShaderProgram::CreateBindings(
                 return false;
             }
             ExistingBinding->StageMask |= Parameter.StageMask;
+            ExistingBinding->bDynamicOffset = !bCompute && Type == ERHIResourceBindingType::ConstantBuffer;
         }
         else
         {
@@ -313,6 +314,7 @@ bool FShaderProgram::CreateBindings(
             Binding.Type = Type;
             Binding.StageMask = Parameter.StageMask;
             Binding.ArrayCount = ArrayCount;
+            Binding.bDynamicOffset = !bCompute && Type == ERHIResourceBindingType::ConstantBuffer;
             LayoutDesc.Bindings.Add(Binding);
         }
 
@@ -493,9 +495,14 @@ bool FShaderProgram::CreateBindings(
         for (uint32_t ByteIndex = 0; ByteIndex < Buffer.Size; ++ByteIndex)
             Zeroes.Add(0);
 
-        Buffer.Resource = Device.CreateBuffer(Desc, Zeroes.GetData());
-        if (!Buffer.Resource.IsValid() || !Buffer.Resource->IsValid())
-            return false;
+        // Graphics uniforms are backed by each render-pass frame slot's dynamic
+        // upload arena. Compute programs retain their pass-local persistent UBOs.
+        if (bCompute)
+        {
+            Buffer.Resource = Device.CreateBuffer(Desc, Zeroes.GetData());
+            if (!Buffer.Resource.IsValid() || !Buffer.Resource->IsValid())
+                return false;
+        }
     }
 
     return true;
@@ -658,6 +665,51 @@ bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t
     return true;
 }
 
+bool FShaderProgram::SetUniformData(
+    FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count)
+{
+    if (!Data || Count == 0)
+        return false;
+
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (!Parameter || !Parameter->bUsed || Parameter->Kind != ERenderShaderParameterKind::Uniform
+        || Count > (Parameter->ArrayCount ? Parameter->ArrayCount : 1))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Cannot set uniform '{}': reflected parameter not found or not a usable uniform.",
+            Name ? Name : "<null>");
+        return false;
+    }
+
+    const FUniformBuffer* Buffer = nullptr;
+    for (const FUniformBuffer& Candidate : UniformBuffers)
+        if (Candidate.Binding == Parameter->BindingIndex)
+        {
+            Buffer = &Candidate;
+            break;
+        }
+    if (!Buffer)
+        return false;
+
+    uint64_t Size = Parameter->Size;
+    if (Parameter->ArrayCount > 1)
+        Size = (Size / Parameter->ArrayCount) * Count;
+    if (Size == 0 || static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Cannot set uniform '{}': offset={}, size={}, bufferSize={}.",
+            Name, Parameter->Offset, Size, Buffer->Size);
+        return false;
+    }
+
+    if (!Pass.WriteUniformData(*this, Buffer->Binding, Parameter->Offset, Data, Size))
+    {
+        TELOS_LOG(LogCore, Warning, "[RenderCore] Failed to upload frame-scoped uniform '{}'.", Name);
+        return false;
+    }
+    return true;
+}
+
 bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
 {
     const FShaderProgramParameter* Parameter = FindParameter(Name);
@@ -730,7 +782,8 @@ bool FShaderProgram::SetStorageBufferResource(const char* Name, FStorageBuffer& 
     return false;
 }
 
-TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(IRHIDevice& Device)
+TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
+    IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer)
 {
     TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(ResourceLayouts.Num()); ++SetIndex)
@@ -752,8 +805,22 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(IRHIDevice&
         {
             FRHIBindingResource Resource;
             Resource.Binding = Buffer.Binding;
-            Resource.Buffer = Buffer.Resource.Get();
-            Resource.BufferSize = Buffer.Size;
+            if (bCompute)
+            {
+                Resource.Buffer = Buffer.Resource.Get();
+                Resource.BufferSize = Buffer.Size;
+            }
+            else
+            {
+                if (!DynamicUniformBuffer)
+                    return TArray<TUniquePtr<IRHIBindingSet>>();
+                const uint64_t Alignment = std::max(
+                    1u, Device.GetCapabilities().ConstantBufferOffsetAlignment);
+                const uint64_t AlignedSize =
+                    ((static_cast<uint64_t>(Buffer.Size) + Alignment - 1) / Alignment) * Alignment;
+                Resource.Buffer = DynamicUniformBuffer;
+                Resource.BufferSize = AlignedSize;
+            }
             Desc.Resources.Add(Resource);
         }
 
@@ -792,9 +859,9 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(IRHIDevice&
     return BindingSets;
 }
 
-bool FShaderProgram::SetUniform(FRenderPass&, const char* Name, const void* Data, uint16_t Count)
+bool FShaderProgram::SetUniform(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count)
 {
-    return !bCompute && SetUniformData(Name, Data, Count);
+    return !bCompute && SetUniformData(Pass, Name, Data, Count);
 }
 
 bool FShaderProgram::BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture)
