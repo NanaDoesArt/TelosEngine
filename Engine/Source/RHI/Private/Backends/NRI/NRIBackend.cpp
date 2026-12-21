@@ -1969,15 +1969,16 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
         }
     }
 
+    if (!RectClears.empty()
+        && (RenderArea.X > std::numeric_limits<int16_t>::max()
+            || RenderArea.Y > std::numeric_limits<int16_t>::max()
+            || RenderArea.Width > std::numeric_limits<nri::Dim_t>::max()
+            || RenderArea.Height > std::numeric_limits<nri::Dim_t>::max()))
+        return false;
+
     Device->GetCore().CmdBeginRendering(*Native, NativeDesc);
     if (!RectClears.empty())
     {
-        if (RenderArea.X > std::numeric_limits<int16_t>::max()
-            || RenderArea.Y > std::numeric_limits<int16_t>::max()
-            || RenderArea.Width > std::numeric_limits<nri::Dim_t>::max()
-            || RenderArea.Height > std::numeric_limits<nri::Dim_t>::max())
-            return false;
-
         nri::Rect ClearRect{};
         ClearRect.x = static_cast<int16_t>(RenderArea.X);
         ClearRect.y = static_cast<int16_t>(RenderArea.Y);
