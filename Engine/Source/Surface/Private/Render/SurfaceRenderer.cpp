@@ -68,25 +68,29 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     }
 
     FRenderTargetResource& Resource = Target->GetResource();
+    FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window.GetGameResolution() };
+    const bool bSkipBackgroundClear = Compositor->HasOpaqueFullscreenBase(Context);
     FRenderPass* BackgroundPass = Resource.GetPrimaryPass();
-    if (!BackgroundPass)
-    {
+    if (!bSkipBackgroundClear && !BackgroundPass)
         return;
-    }
 
-    // One target-scoped frame owns the acquired swapchain image. The background
-    // pass and compositor layers render to that image; presentation occurs only
-    // after every layer has submitted its work.
+    // The first opaque fullscreen layer can replace the separate background
+    // pass. Otherwise retain the clear so partial/transparent layers have a
+    // well-defined destination.
     if (!Resource.BeginFrame())
         return;
-    BackgroundPass->SetClearColor(Target->GetClearColor());
-    BackgroundPass->Begin(Resource, Resource.GetRect());
-    BackgroundPass->Clear();
-    BackgroundPass->End();
+    if (!bSkipBackgroundClear)
+    {
+        BackgroundPass->SetClearColor(Target->GetClearColor());
+        BackgroundPass->Begin(Resource, Resource.GetRect());
+        BackgroundPass->Clear();
+        BackgroundPass->End();
+    }
 
-    FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window.GetGameResolution() };
     Compositor->Render(Context);
-    if (!Resource.EndFrame())
+    // The final render pass may have performed the present transition and
+    // signaled the window-frame fence as part of its own queue submission.
+    if (Resource.IsFrameActive() && !Resource.EndFrame())
     {
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");
     }
