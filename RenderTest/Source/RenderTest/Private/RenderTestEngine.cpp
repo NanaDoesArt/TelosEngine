@@ -496,6 +496,49 @@ namespace
         }
     )";
 
+    // Diagnostic shader for the real stress-test vertex buffer. Its stride is
+    // FRenderTestVertex (44 bytes), with COLOR0 stored at byte offset 40.
+    // Bypassing the procedural material isolates vertex fetch and interpolation.
+    constexpr const char* StressVertexColorVertexShader = R"(
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+            float3 Normal : NORMAL;
+            float2 UV0 : TEXCOORD0;
+            float2 UV1 : TEXCOORD1;
+            float4 Color : COLOR0;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput input)
+        {
+            VertexOutput output;
+            output.Position = float4(input.Position, 1.0);
+            output.Color = input.Color;
+            return output;
+        }
+    )";
+
+    constexpr const char* StressVertexColorFragmentShader = R"(
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput input) : SV_Target0
+        {
+            return input.Color;
+        }
+    )";
+
     constexpr const char* VisualMaterialVertexShader = R"(
         struct VertexInput
         {
@@ -1213,6 +1256,127 @@ namespace
         if (!CheckVisualPixel(Image, "VertexColor", "bottom-right", 253, 253, 250, 253, 253, 4)) bOk = false;
         if (!CheckVisualPixel(Image, "VertexColor", "center", 128, 128, 0, 128, 128, 4)) bOk = false;
         return bOk;
+    }
+
+    bool RunVisualStressVertexColorTest(
+        FVisualTestRunner& Runner,
+        const TSharedPtr<FVertexBuffer>& StressVertexBuffer,
+        const TSharedPtr<FIndexBuffer>& StressIndexBuffer)
+    {
+        if (!StressVertexBuffer.IsValid() || !StressIndexBuffer.IsValid())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Stress vertex-color diagnostic is missing its source buffers.");
+            return false;
+        }
+
+        TSharedPtr<FShaderProgram> Program = MakeShared<FShaderProgram>();
+        if (!CreateVisualGraphicsProgram(
+                Runner.Factory, Runner.Device,
+                StressVertexColorVertexShader, StressVertexColorFragmentShader,
+                "RenderTestStressVertexColorPassthroughProgram", *Program))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Stress vertex-color passthrough program creation failed.");
+            return false;
+        }
+
+        FVisualTestImage Image;
+        if (!Runner.Target.BeginFrame())
+            return false;
+
+        FRenderPass* Pass = Runner.Target.GetPrimaryPass();
+        if (!Pass)
+        {
+            Runner.Target.EndFrame();
+            return false;
+        }
+
+        Pass->SetClearColor(FLinearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        if (!Pass->Begin(Runner.Target, Runner.Target.GetRect(), true))
+        {
+            Runner.Target.EndFrame();
+            return false;
+        }
+
+        FRenderPipelineState State;
+        State.CullMode = ERenderCullMode::None;
+        State.bDepthTest = false;
+        State.bDepthWrite = false;
+        State.bBlendEnabled = false;
+        Pass->SetPipelineState(State);
+
+        // Draw the first indexed triangle from the exact vertex and index
+        // buffers used by the 16,384-primitive scene. This preserves the real
+        // 44-byte vertex stride and COLOR0 byte offset instead of testing a
+        // smaller synthetic vertex structure.
+        const bool bDrawSucceeded =
+            Pass->BindVertexBuffer(StressVertexBuffer)
+            && Pass->BindIndexBuffer(StressIndexBuffer)
+            && Pass->BindProgram(Program)
+            && Pass->DrawIndexed(3, 0);
+        const bool bPassEnded = Pass->End();
+        const bool bFrameEnded = Runner.Target.EndFrame();
+        if (!bDrawSucceeded || !bPassEnded || !bFrameEnded || !Runner.Readback(Image))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] Stress vertex-color passthrough draw/readback failed.");
+            return false;
+        }
+
+        uint32_t ColoredPixels = 0;
+        uint32_t RedDominantPixels = 0;
+        uint32_t GreenDominantPixels = 0;
+        uint32_t BlueDominantPixels = 0;
+        uint8_t MinRGB[3] = {255, 255, 255};
+        uint8_t MaxRGB[3] = {0, 0, 0};
+
+        for (uint32_t Y = 0; Y < Image.Height; ++Y)
+        {
+            for (uint32_t X = 0; X < Image.Width; ++X)
+            {
+                uint8_t Pixel[4] = {};
+                if (!GetVisualPixel(Image, X, Y, Pixel))
+                    return false;
+                if (std::max({Pixel[0], Pixel[1], Pixel[2]}) <= 8)
+                    continue;
+
+                ++ColoredPixels;
+                for (uint32_t Channel = 0; Channel < 3; ++Channel)
+                {
+                    MinRGB[Channel] = std::min(MinRGB[Channel], Pixel[Channel]);
+                    MaxRGB[Channel] = std::max(MaxRGB[Channel], Pixel[Channel]);
+                }
+
+                if (static_cast<uint32_t>(Pixel[0]) > static_cast<uint32_t>(Pixel[1]) + 16
+                    && static_cast<uint32_t>(Pixel[0]) > static_cast<uint32_t>(Pixel[2]) + 16)
+                {
+                    ++RedDominantPixels;
+                }
+                if (static_cast<uint32_t>(Pixel[1]) > static_cast<uint32_t>(Pixel[0]) + 16
+                    && static_cast<uint32_t>(Pixel[1]) > static_cast<uint32_t>(Pixel[2]) + 16)
+                {
+                    ++GreenDominantPixels;
+                }
+                if (static_cast<uint32_t>(Pixel[2]) > static_cast<uint32_t>(Pixel[0]) + 16
+                    && static_cast<uint32_t>(Pixel[2]) > static_cast<uint32_t>(Pixel[1]) + 16)
+                {
+                    ++BlueDominantPixels;
+                }
+            }
+        }
+
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest/Visual] StressVertexColorPassthrough: pixels={}, "
+            "RGB range R={}..{}, G={}..{}, B={}..{}, dominant pixels R={} G={} B={}.",
+            ColoredPixels,
+            MinRGB[0], MaxRGB[0], MinRGB[1], MaxRGB[1], MinRGB[2], MaxRGB[2],
+            RedDominantPixels, GreenDominantPixels, BlueDominantPixels);
+
+        return ColoredPixels >= 1000
+            && RedDominantPixels >= 25
+            && GreenDominantPixels >= 25
+            && BlueDominantPixels >= 25;
     }
 
     bool RunVisualDepthTest(FVisualTestRunner& Runner)
@@ -2046,6 +2210,8 @@ namespace
         FRenderDevice& Device,
         IShaderProgramFactory& Factory,
         IRHIDevice& RHI,
+        const TSharedPtr<FVertexBuffer>& StressVertexBuffer,
+        const TSharedPtr<FIndexBuffer>& StressIndexBuffer,
         int32_t& OutPassed,
         int32_t& OutFailed)
     {
@@ -2060,6 +2226,8 @@ namespace
         }
 
         Runner.Report("VertexColor", RunVisualVertexColorTest(Runner));
+        Runner.Report("StressVertexColorPassthrough",
+            RunVisualStressVertexColorTest(Runner, StressVertexBuffer, StressIndexBuffer));
         Runner.Report("Depth", RunVisualDepthTest(Runner));
         Runner.Report("Blend", RunVisualBlendTest(Runner));
         Runner.Report("Cull", RunVisualCullTest(Runner));
@@ -2087,13 +2255,19 @@ bool RRenderTestEngine::RunVisualTests()
     int32_t Failed = 0;
     bool bRHICommandExecuted = false;
 
+    const TSharedPtr<FVertexBuffer> StressVertexBuffer = TestVertexBuffer;
+    const TSharedPtr<FIndexBuffer> StressIndexBuffer = TestIndexBuffer;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [Device, Factory, &Passed, &Failed, &bRHICommandExecuted]()
+        [Device, Factory, StressVertexBuffer, StressIndexBuffer,
+            &Passed, &Failed, &bRHICommandExecuted]()
         {
             bRHICommandExecuted = Device->ExecuteRHICommand(
-                [Device, Factory, &Passed, &Failed](IRHIDevice& RHI)
+                [Device, Factory, StressVertexBuffer, StressIndexBuffer,
+                    &Passed, &Failed](IRHIDevice& RHI)
                 {
-                    RunVisualTestsOnRHI(*Device, *Factory, RHI, Passed, Failed);
+                    RunVisualTestsOnRHI(
+                        *Device, *Factory, RHI, StressVertexBuffer, StressIndexBuffer,
+                        Passed, Failed);
                     return true;
                 });
         });
