@@ -417,97 +417,105 @@ bool RRenderTestEngine::RunCopyQueueTest()
         return false;
 
     bool bCopyQueueSkipped = false;
-    const bool bCopied = Device->ExecuteRHICommand([&bCopyQueueSkipped](IRHIDevice& RHI)
-    {
-        IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
-        if (!CopyQueue)
+    bool bCopied = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [Device, &bCopyQueueSkipped, &bCopied]()
         {
-            bCopyQueueSkipped = true;
-            TELOS_LOG(LogCore, Warning, "[RenderTest] No copy queue is exposed by this RHI; copy test skipped.");
-            return true;
-        }
+            bCopied = Device->ExecuteRHICommand([&bCopyQueueSkipped](IRHIDevice& RHI)
+            {
+                IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
+                if (!CopyQueue)
+                {
+                    bCopyQueueSkipped = true;
+                    TELOS_LOG(LogCore, Warning, "[RenderTest] No copy queue is exposed by this RHI; copy test skipped.");
+                    return true;
+                }
 
-        constexpr uint64_t ByteCount = 256;
-        std::array<uint8_t, ByteCount> SourceBytes{};
-        std::array<uint8_t, ByteCount> ReadbackBytes{};
-        for (uint32_t Index = 0; Index < ByteCount; ++Index)
-            SourceBytes[Index] = static_cast<uint8_t>((Index * 37u + 11u) & 0xffu);
+                constexpr uint64_t ByteCount = 256;
+                std::array<uint8_t, ByteCount> SourceBytes{};
+                std::array<uint8_t, ByteCount> ReadbackBytes{};
+                for (uint32_t Index = 0; Index < ByteCount; ++Index)
+                    SourceBytes[Index] = static_cast<uint8_t>((Index * 37u + 11u) & 0xffu);
 
-        FRHIBufferCreateDesc SourceDesc;
-        SourceDesc.Size = ByteCount;
-        SourceDesc.Usage = ERHIBufferUsageFlags::TransferSource;
-        SourceDesc.bHostVisible = true;
-        SourceDesc.DebugName = "RenderTestCopySource";
+                FRHIBufferCreateDesc SourceDesc;
+                SourceDesc.Size = ByteCount;
+                SourceDesc.Usage = ERHIBufferUsageFlags::TransferSource;
+                SourceDesc.bHostVisible = true;
+                SourceDesc.DebugName = "RenderTestCopySource";
 
-        FRHIBufferCreateDesc DestinationDesc;
-        DestinationDesc.Size = ByteCount;
-        DestinationDesc.Usage =
-            ERHIBufferUsageFlags::TransferDestination | ERHIBufferUsageFlags::TransferSource;
-        DestinationDesc.bHostReadable = true;
-        DestinationDesc.DebugName = "RenderTestCopyReadback";
+                FRHIBufferCreateDesc DestinationDesc;
+                DestinationDesc.Size = ByteCount;
+                DestinationDesc.Usage =
+                    ERHIBufferUsageFlags::TransferDestination | ERHIBufferUsageFlags::TransferSource;
+                DestinationDesc.bHostReadable = true;
+                DestinationDesc.DebugName = "RenderTestCopyReadback";
 
-        TUniquePtr<IRHIBuffer> Source = RHI.CreateBuffer(SourceDesc, SourceBytes.data());
-        TUniquePtr<IRHIBuffer> Destination = RHI.CreateBuffer(DestinationDesc);
-        TUniquePtr<IRHICommandAllocator> Allocator =
-            RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
-        if (!Source.IsValid() || !Destination.IsValid() || !Allocator.IsValid())
-            return false;
+                TUniquePtr<IRHIBuffer> Source = RHI.CreateBuffer(SourceDesc, SourceBytes.data());
+                TUniquePtr<IRHIBuffer> Destination = RHI.CreateBuffer(DestinationDesc);
+                TUniquePtr<IRHICommandAllocator> Allocator =
+                    RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
+                if (!Source.IsValid() || !Destination.IsValid() || !Allocator.IsValid())
+                    return false;
 
-        TUniquePtr<IRHICommandList> CommandList =
-            RHI.CreateCommandList(ERHICommandQueueType::Copy, *Allocator);
-        TUniquePtr<IRHIFence> Fence = RHI.CreateFence();
-        if (!CommandList.IsValid() || !Fence.IsValid() || !CommandList->Begin())
-            return false;
+                TUniquePtr<IRHICommandList> CommandList =
+                    RHI.CreateCommandList(ERHICommandQueueType::Copy, *Allocator);
+                TUniquePtr<IRHIFence> Fence = RHI.CreateFence();
+                if (!CommandList.IsValid() || !Fence.IsValid() || !CommandList->Begin())
+                    return false;
 
-        FRHIResourceBarrierDesc InitialBarriers[2];
-        InitialBarriers[0].Resource = Source.Get();
-        InitialBarriers[0].Before = ERHIResourceState::Common;
-        InitialBarriers[0].After = ERHIResourceState::CopySource;
-        InitialBarriers[1].Resource = Destination.Get();
-        InitialBarriers[1].Before = ERHIResourceState::Common;
-        InitialBarriers[1].After = ERHIResourceState::CopyDestination;
+                FRHIResourceBarrierDesc InitialBarriers[2];
+                InitialBarriers[0].Resource = Source.Get();
+                InitialBarriers[0].Before = ERHIResourceState::Common;
+                InitialBarriers[0].After = ERHIResourceState::CopySource;
+                InitialBarriers[1].Resource = Destination.Get();
+                InitialBarriers[1].Before = ERHIResourceState::Common;
+                InitialBarriers[1].After = ERHIResourceState::CopyDestination;
 
-        FRHIResourceBarrierDesc ReadbackBarrier;
-        ReadbackBarrier.Resource = Destination.Get();
-        ReadbackBarrier.Before = ERHIResourceState::CopyDestination;
-        ReadbackBarrier.After = ERHIResourceState::CopySource;
+                FRHIResourceBarrierDesc ReadbackBarrier;
+                ReadbackBarrier.Resource = Destination.Get();
+                ReadbackBarrier.Before = ERHIResourceState::CopyDestination;
+                ReadbackBarrier.After = ERHIResourceState::CopySource;
 
-        if (!CommandList->ResourceBarrier(InitialBarriers, 2)
-            || !CommandList->CopyBuffer(*Destination, 0, *Source, 0, ByteCount)
-            || !CommandList->ResourceBarrier(&ReadbackBarrier, 1)
-            || !CommandList->End())
-        {
-            return false;
-        }
+                if (!CommandList->ResourceBarrier(InitialBarriers, 2)
+                    || !CommandList->CopyBuffer(*Destination, 0, *Source, 0, ByteCount)
+                    || !CommandList->ResourceBarrier(&ReadbackBarrier, 1)
+                    || !CommandList->End())
+                {
+                    return false;
+                }
 
-        FRHIQueueSubmitDesc SubmitDesc;
-        SubmitDesc.CommandLists.Add(CommandList.Get());
-        FRHIQueueFencePoint Signal;
-        Signal.Fence = Fence.Get();
-        Signal.Value = 1;
-        SubmitDesc.Signals.Add(Signal);
-        if (!RHIIsSuccess(CopyQueue->Submit(SubmitDesc)))
-            return false;
+                FRHIQueueSubmitDesc SubmitDesc;
+                SubmitDesc.CommandLists.Add(CommandList.Get());
+                FRHIQueueFencePoint Signal;
+                Signal.Fence = Fence.Get();
+                Signal.Value = 1;
+                SubmitDesc.Signals.Add(Signal);
+                if (!RHIIsSuccess(CopyQueue->Submit(SubmitDesc)))
+                    return false;
 
-        // Exercise backend retirement: the source wrapper is released while its
-        // submitted copy still references the native resource.
-        Source.Reset();
+                // Exercise backend retirement: the source wrapper is released while its
+                // submitted copy still references the native resource.
+                Source.Reset();
 
-        if (!RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
-        {
-            RHI.WaitIdle();
-            return false;
-        }
+                if (!RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
+                {
+                    RHI.WaitIdle();
+                    return false;
+                }
 
-        if (!Destination->Readback(0, ReadbackBytes.data(), ByteCount))
-            return false;
+                if (!Destination->Readback(0, ReadbackBytes.data(), ByteCount))
+                    return false;
 
-        for (uint32_t Index = 0; Index < ByteCount; ++Index)
-            if (ReadbackBytes[Index] != SourceBytes[Index])
-                return false;
+                for (uint32_t Index = 0; Index < ByteCount; ++Index)
+                    if (ReadbackBytes[Index] != SourceBytes[Index])
+                        return false;
 
-        return true;
-    });
+                return true;
+            });
+        });
+
+    if (!bRenderThreadExecuted)
+        bCopied = false;
 
     if (!bCopied)
         TELOS_LOG(LogCore, Warning, "[RenderTest] Copy-queue buffer transfer/readback test failed.");
