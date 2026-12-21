@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "RenderCoreAPI.h"
 #include "RenderDevice.h"
 #include "HAL/PixelFormat.h"
