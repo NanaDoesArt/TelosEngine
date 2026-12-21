@@ -482,7 +482,8 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
         if (Cursor > CapacityLimit)
             return false;
 
-        uint64_t NewCapacity = std::min(1024ull * 1024ull, CapacityLimit);
+        const uint64_t DefaultCapacity = 1024ull * 1024ull;
+        uint64_t NewCapacity = std::min(DefaultCapacity, CapacityLimit);
         while (NewCapacity < Cursor && NewCapacity <= (CapacityLimit / 2ull))
             NewCapacity *= 2ull;
         if (NewCapacity < Cursor)
