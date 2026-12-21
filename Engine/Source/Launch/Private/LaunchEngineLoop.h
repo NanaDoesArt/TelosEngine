@@ -29,12 +29,18 @@ public:
         return bExitRequested.load(std::memory_order_relaxed);
     }
 
-    int GetExitCode() const { return ExitCode; }
+    int GetExitCode() const { return ExitCode.load(std::memory_order_relaxed); }
 
-    // Safe from any thread. Platform shutdown handlers only signal; cleanup occurs
-    // on the engine thread at the next frame boundary.
-    void RequestExit()
+    // Safe from any thread. Preserve the first non-zero failure status while
+    // platform shutdown handlers and engine events only signal the loop to stop.
+    void RequestExit(int32 RequestedExitCode = 0)
     {
+        if (RequestedExitCode != 0)
+        {
+            int ExpectedExitCode = 0;
+            ExitCode.compare_exchange_strong(
+                ExpectedExitCode, RequestedExitCode, std::memory_order_relaxed);
+        }
         bExitRequested.store(true, std::memory_order_relaxed);
     }
 
@@ -60,7 +66,7 @@ private:
 
     uint64_t FrameNumber = 0;
     double LastTickTimeSeconds = 0.0;
-    int ExitCode = 0;
+    std::atomic<int> ExitCode{ 0 };
 
     FDelegateHandle EngineExitHandle;
     std::unique_ptr<FEngineDiagnostics> Diagnostics;
