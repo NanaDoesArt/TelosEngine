@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -2414,17 +2415,6 @@ void FNRIDevice::DestroyCommandDescriptorPool(nri::DescriptorPool* Pool)
 {
     if (Native && Pool)
         Core.DestroyDescriptorPool(Pool);
-}
-
-uint32_t FNRIDevice::GetQueueIndex(ERHICommandQueueType Type)
-{
-    switch (Type)
-    {
-    case ERHICommandQueueType::Graphics: return 0;
-    case ERHICommandQueueType::Compute: return 1;
-    case ERHICommandQueueType::Copy: return 2;
-    default: return 3;
-    }
 }
 
 FNRIFence* FNRIDevice::GetQueueRetirementFence(ERHICommandQueueType Type) const
