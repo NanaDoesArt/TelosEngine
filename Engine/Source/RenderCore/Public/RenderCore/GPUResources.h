@@ -189,9 +189,11 @@ private:
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     void AdvanceResourceGeneration();
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
+    bool SetUniformData(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count);
     bool SetTextureResource(const char* Name, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
-    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(IRHIDevice& Device);
+    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(
+        IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer = nullptr);
 
     uint64_t ResourceGeneration = 1;
     TArray<FUniformBuffer> UniformBuffers;
