@@ -53,9 +53,9 @@ public:
     void BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer);
     void BindIndexBuffer(FIndexBuffer& Buffer);
     void BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer);
-    void BindTexture(uint8_t Stage, FShaderUniform& Sampler, FTexture& Texture);
-    void BindTexture(uint8_t Stage, FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
-    bool SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
+    void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
+    void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
+    bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     void Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
     void DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
     void End();
