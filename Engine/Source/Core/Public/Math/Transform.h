@@ -11,9 +11,9 @@
 // FVector3f::RotateVector. Scale is applied before rotation.
 struct FTransform3f
 {
-    FVector3f Translation = FVector3f::ZeroVector;
-    FVector3f RotationDegrees = FVector3f::ZeroVector;
-    FVector3f Scale = FVector3f(1.0f, 1.0f, 1.0f);
+    FVector3f Translation{};
+    FVector3f RotationDegrees{};
+    FVector3f Scale{ 1.0f, 1.0f, 1.0f };
 
     static constexpr FTransform3f Identity()
     {
