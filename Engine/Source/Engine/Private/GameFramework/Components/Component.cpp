@@ -9,10 +9,6 @@ void WComponent::PostConstruct()
     WObject::PostConstruct();
     bPostConstructed = true;
     RefreshRegistration();
-
-    // Components created after their World has begun play start only after OnRegister.
-    if (RegisteredWorld && RegisteredWorld->HasBegunPlay())
-        BeginPlay();
 }
 
 void WComponent::RefreshRegistration()
@@ -57,7 +53,4 @@ void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
     FThreadContext::CheckGameThread("WComponent::OnOuterChanged");
     WObject::OnOuterChanged(PreviousOuter, NewOuter);
     RefreshRegistration();
-
-    if (RegisteredWorld && RegisteredWorld->HasBegunPlay())
-        BeginPlay();
 }
