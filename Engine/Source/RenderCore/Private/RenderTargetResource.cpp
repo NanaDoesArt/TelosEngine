@@ -1572,7 +1572,7 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     const bool bRenderPassEnded = Frame.CommandList->EndRenderPass();
 
     TArray<FRHIResourceBarrierDesc> EndBarriers;
-    if (bFinalizeWindowFrame && Target->AcquiredColorState != ERHIResourceState::Present)
+    if (bFinalizeWindowFrame)
     {
         FRHIResourceBarrierDesc PresentEnd;
         PresentEnd.Resource = Target->AcquiredColorImage;
