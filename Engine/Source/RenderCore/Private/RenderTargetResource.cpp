@@ -1469,10 +1469,27 @@ bool FRenderPass::DrawIndexedInstanced(
         && GetActiveFrameResources().CommandList->DrawIndexed(
             IndexCount, InstanceCount, FirstIndex, 0, FirstInstance);
 }
-bool FRenderPass::Submit()
+bool FRenderPass::Submit(bool bPresentWindowFrame)
 {
     if (!Queue || !bHasActiveFrame)
         return false;
+
+    FRenderTargetResource::FWindowFrameResources* WindowFrame = nullptr;
+    uint64_t WindowFrameSignalValue = 0;
+    if (bPresentWindowFrame)
+    {
+        if (!bWindowPass || !Target || !Target->bFrameActive
+            || !Target->bHasActiveWindowFrame || !Target->SwapChain.IsValid())
+        {
+            return false;
+        }
+
+        WindowFrame = &Target->GetActiveWindowFrameResources();
+        if (!WindowFrame->Fence.IsValid())
+            return false;
+        WindowFrameSignalValue = WindowFrame->FenceValue + 1;
+    }
+
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(GetActiveFrameResources().CommandList.Get());
     const bool bNeedsAcquireWait =
@@ -1492,6 +1509,14 @@ bool FRenderPass::Submit()
     Signal.Fence = Frame.Fence.Get();
     Signal.Value = Frame.FenceValue + 1;
     Desc.Signals.Add(Signal);
+
+    if (bPresentWindowFrame)
+    {
+        FRHIQueueFencePoint WindowSignal;
+        WindowSignal.Fence = WindowFrame->Fence.Get();
+        WindowSignal.Value = WindowFrameSignalValue;
+        Desc.Signals.Add(WindowSignal);
+    }
 
     // One device-wide graphics timeline gives renderer scene retirement a
     // monotonic completion point across all render targets and their frame rings.
@@ -1513,14 +1538,24 @@ bool FRenderPass::Submit()
     if (bNeedsAcquireWait)
         Target->bAcquireFenceConsumed = true;
     Frame.FenceValue = Signal.Value;
+    if (bPresentWindowFrame)
+        WindowFrame->FenceValue = WindowFrameSignalValue;
     if (RetirementFence && RetirementValue != 0)
         RenderDevice->CommitGraphicsRetirementValue(RetirementValue);
     return true;
 }
-bool FRenderPass::End()
+bool FRenderPass::End(bool bPresentWindowFrame)
 {
     if (!bRecording || !bHasActiveFrame)
         return false;
+
+    // Treat finalization as an optimization request. If this pass cannot safely
+    // own presentation, submit it normally and let FRenderTargetResource::EndFrame
+    // perform the final transition using its existing fallback path.
+    const bool bFinalizeWindowFrame = bPresentWindowFrame
+        && bWindowPass && Target && Target->bFrameActive
+        && Target->bHasActiveWindowFrame && Target->AcquiredColorImage
+        && Target->SwapChain.IsValid();
 
     FFrameResources& Frame = GetActiveFrameResources();
     bool bUniformUploadsEnded = true;
@@ -1537,7 +1572,15 @@ bool FRenderPass::End()
     const bool bRenderPassEnded = Frame.CommandList->EndRenderPass();
 
     TArray<FRHIResourceBarrierDesc> EndBarriers;
-    if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
+    if (bFinalizeWindowFrame && Target->AcquiredColorState != ERHIResourceState::Present)
+    {
+        FRHIResourceBarrierDesc PresentEnd;
+        PresentEnd.Resource = Target->AcquiredColorImage;
+        PresentEnd.Before = Target->AcquiredColorState;
+        PresentEnd.After = ERHIResourceState::Present;
+        EndBarriers.Add(PresentEnd);
+    }
+    else if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
     {
         FRHIResourceBarrierDesc ColorEnd;
         ColorEnd.Resource = Target->ColorTexture.GetRHITextureView();
@@ -1560,14 +1603,50 @@ bool FRenderPass::End()
             EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num())));
     const bool bCommandListEnded = Frame.CommandList->End();
     const bool bSubmitted = bCommandListEnded && bBarriersRecorded
-        && bUniformUploadsEnded && Submit();
+        && bUniformUploadsEnded && Submit(bFinalizeWindowFrame);
+    bool bPresented = true;
 
     if (bSubmitted)
     {
-        if (bWindowPass)
+        if (bFinalizeWindowFrame)
+        {
+            FRenderTargetResource::FWindowFrameResources& WindowFrame =
+                Target->GetActiveWindowFrameResources();
+            Target->AcquiredColorState = ERHIResourceState::Present;
+            if (Target->AcquiredImageIndex
+                < static_cast<uint32_t>(Target->SwapChainImageStates.Num()))
+            {
+                Target->SwapChainImageStates[static_cast<int32_t>(Target->AcquiredImageIndex)] =
+                    ERHIResourceState::Present;
+            }
+
+            FRHIQueueFencePoint WaitPoint;
+            WaitPoint.Fence = WindowFrame.Fence.Get();
+            WaitPoint.Value = WindowFrame.FenceValue;
+            const ERHIResult PresentResult = Target->SwapChain->Present(&WaitPoint, 1);
+            bPresented = RHIIsSuccess(PresentResult);
+
+            // The queue submission has consumed the acquire semaphore and
+            // signaled the window fence even if the presentation request fails.
+            Target->bFrameActive = false;
+            Target->bHasActiveWindowFrame = false;
+            Target->AcquiredColorImage = nullptr;
+            Target->AcquiredImageFence = nullptr;
+            Target->bAcquireFenceConsumed = false;
+            Target->AcquiredImageIndex = 0;
+
+            if (!bPresented)
+                TELOS_LOG(LogCore, Warning, "[RenderCore] Failed to present the finalized window frame.");
+        }
+        else if (bWindowPass)
+        {
             Target->AcquiredColorState = ERHIResourceState::RenderTarget;
+        }
         else if (Target->ColorTexture.GetRHITextureView())
+        {
             Target->ColorState = ERHIResourceState::ShaderResource;
+        }
+
         if (Target->DepthTexture.GetRHITextureView())
             Target->DepthState = ERHIResourceState::DepthRead;
     }
@@ -1593,7 +1672,7 @@ bool FRenderPass::End()
     ResetUniformShadow();
     AcquiredColorImage = nullptr;
     bHasActiveFrame = false;
-    return bSubmitted;
+    return bSubmitted && bPresented;
 }
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
 
