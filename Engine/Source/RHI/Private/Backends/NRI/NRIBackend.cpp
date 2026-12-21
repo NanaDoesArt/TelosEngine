@@ -1265,6 +1265,15 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
         for (int32_t BindingIndex = 0; BindingIndex < Bindings.Num(); ++BindingIndex)
         {
             const FRHIResourceBindingDesc& Binding = Bindings[BindingIndex];
+            TELOS_LOG(LogCore, Info,
+                "[RHI/NRI] Pipeline layout set={} binding={} slot={} type={} stages={} arrayCount={} dynamic={}.",
+                SetIndex,
+                Binding.Binding,
+                Binding.BindingSlot,
+                static_cast<uint32_t>(Binding.Type),
+                Binding.StageMask,
+                Binding.ArrayCount,
+                Binding.bDynamicOffset);
             if (Binding.ArrayCount != 1)
                 return false;
 
@@ -1876,6 +1885,15 @@ bool FNRICommandList::SetBindingSet(
                 default:
                     return false;
                 }
+
+                TELOS_LOG(LogCore, Info,
+                    "[RHI/NRI] Descriptor write set={} binding={} slot={} type={} range={} descriptorType={}.",
+                    SetIndex,
+                    Resource.Binding,
+                    Binding->BindingSlot,
+                    static_cast<uint32_t>(Binding->Type),
+                    RangeIndex,
+                    static_cast<uint32_t>(ToNriDescriptorType(Binding->Type)));
 
                 nri::UpdateDescriptorRangeDesc Update{};
                 Update.descriptorSet = NativeSet;
