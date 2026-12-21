@@ -259,5 +259,11 @@ private:
     TSharedPtr<FShaderProgram> RetainedProgram;
     TArray<TSharedPtr<FStorageBuffer>> RetainedStorageBuffers;
     TArray<TSharedPtr<FTexture>> RetainedTextures;
+    TArray<uint32_t> BoundTextureSlots;
+    TArray<uint32_t> BoundStorageBindings;
+
+    bool AreProgramResourcesBound() const;
+    void MarkTextureBinding(uint32_t BindingSlot);
+    void MarkStorageBinding(uint32_t Binding);
     uint64_t FenceValue = 0;
 };
