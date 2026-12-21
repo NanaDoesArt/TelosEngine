@@ -68,8 +68,6 @@ enum class ERHIResourceState : uint8_t
 {
     Undefined,
     Common,
-    // Host writes use a GENERAL-layout texture during NRI's host-memory upload path.
-    HostWrite,
     VertexBuffer,
     IndexBuffer,
     ConstantBuffer,
@@ -81,7 +79,9 @@ enum class ERHIResourceState : uint8_t
     CopySource,
     CopyDestination,
     IndirectArgument,
-    Present
+    Present,
+    // Host writes use a GENERAL-layout texture during NRI's host-memory upload path.
+    HostWrite
 };
 
 enum class ERHIResourceBindingType : uint8_t
