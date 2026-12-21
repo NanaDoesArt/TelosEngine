@@ -1258,10 +1258,10 @@ bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t
         && CommandList->Dispatch(GroupCountX, GroupCountY, GroupCountZ);
 }
 
-void FComputePass::End()
+bool FComputePass::End()
 {
     if (!IsValid() || !CommandList->End())
-        return;
+        return false;
 
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(CommandList.Get());
@@ -1269,9 +1269,15 @@ void FComputePass::End()
     Signal.Fence = Fence.Get();
     Signal.Value = FenceValue + 1;
     Desc.Signals.Add(Signal);
-    if (RenderDevice && RenderDevice->ExecuteRHICommand([SubmitQueue = Queue, SubmitDesc = Desc]() mutable
+    if (!RenderDevice || !RenderDevice->ExecuteRHICommand(
+        [SubmitQueue = Queue, SubmitDesc = Desc]() mutable
         {
             return RHIIsSuccess(SubmitQueue->Submit(SubmitDesc));
         }))
-        FenceValue = Signal.Value;
+    {
+        return false;
+    }
+
+    FenceValue = Signal.Value;
+    return true;
 }
