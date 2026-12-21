@@ -9,12 +9,16 @@ class Engine_API WPlayerUnit : public WObject
 {
     GENERATED()
 public:
-    void SetWorldLocation(const FVector3f& InLocation) { Location = InLocation; }
-    const FVector3f& GetWorldLocation() const { return Location; }
-    void AddWorldOffset(const FVector3f& Offset) { Location += Offset; }
-    void SetWorldRotation(const FVector3f& InRotation) { Rotation = InRotation; }
-    const FVector3f& GetWorldRotation() const { return Rotation; }
+    void SetWorldTransform(const FTransform3f& InTransform) { Transform = InTransform; }
+    const FTransform3f& GetWorldTransform() const { return Transform; }
+
+    void SetWorldLocation(const FVector3f& InLocation) { Transform.Translation = InLocation; }
+    const FVector3f& GetWorldLocation() const { return Transform.Translation; }
+    void AddWorldOffset(const FVector3f& Offset) { Transform.Translation += Offset; }
+
+    void SetWorldRotation(const FVector3f& InRotation) { Transform.RotationDegrees = InRotation; }
+    const FVector3f& GetWorldRotation() const { return Transform.RotationDegrees; }
+
 private:
-    FVector3f Location = FVector3f::ZeroVector;
-    FVector3f Rotation = FVector3f::ZeroVector;
+    FTransform3f Transform;
 };
