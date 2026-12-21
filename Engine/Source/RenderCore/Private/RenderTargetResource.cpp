@@ -4,6 +4,9 @@
 #include "RenderCore/GPUResources.h"
 #include "RenderStateConversions.h"
 
+#include <limits>
+#include <vector>
+
 namespace
 {
     ERHIFormat ToRHIFormat(EPixelFormat Format)
@@ -144,6 +147,8 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
         return;
     Frame.ProgramBindingCaches.Empty();
+    Frame.ActiveUniformSlices.Empty();
+    Frame.UniformUploadOffset = 0;
     Frame.TransientFramebuffer.Reset();
     if (!Frame.Allocator->Reset())
         return;
@@ -382,7 +387,11 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     }
 
     CurrentProgram = &Program;
-    RefreshProgramBindings(Program);
+    if (!AllocateUniformSlices(Program) || !RefreshProgramBindings(Program))
+    {
+        CurrentProgram = nullptr;
+        CurrentPipeline = nullptr;
+    }
 }
 void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 {
@@ -391,11 +400,128 @@ void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
     GetActiveFrameResources().CommandList->SetIndexBuffer(Buffer.GetView(),
         Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16);
 }
+bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
+{
+    FFrameResources& Frame = GetActiveFrameResources();
+    Frame.ActiveUniformSlices.Empty();
+    if (Program.UniformBuffers.IsEmpty())
+        return true;
+
+    const uint64_t Alignment = std::max(
+        1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
+    uint64_t Cursor = Frame.UniformUploadOffset;
+    TArray<FUniformBindingSlice> NewSlices;
+    for (const FShaderProgram::FUniformBuffer& Buffer : Program.UniformBuffers)
+    {
+        if (Buffer.Size == 0)
+            return false;
+        if (Cursor > std::numeric_limits<uint64_t>::max() - (Alignment - 1))
+            return false;
+        const uint64_t Offset = ((Cursor + Alignment - 1) / Alignment) * Alignment;
+        const uint64_t AllocationSize =
+            ((static_cast<uint64_t>(Buffer.Size) + Alignment - 1) / Alignment) * Alignment;
+        if (AllocationSize > std::numeric_limits<uint64_t>::max() - Offset)
+            return false;
+
+        FUniformBindingSlice& Slice = NewSlices.Emplace();
+        Slice.Program = &Program;
+        Slice.Binding = Buffer.Binding;
+        Slice.Offset = Offset;
+        Slice.Size = Buffer.Size;
+        Cursor = Offset + AllocationSize;
+    }
+
+    if (Cursor > std::numeric_limits<uint32_t>::max())
+        return false;
+
+    if (!Frame.UniformUploadBuffer.IsValid() || Cursor > Frame.UniformUploadCapacity)
+    {
+        // A frame slot can grow only before its first allocation. Once command
+        // recording references the current arena, replacing it would invalidate
+        // earlier draws in this same submission.
+        if (Frame.UniformUploadOffset != 0)
+            return false;
+
+        uint64_t NewCapacity = 1024ull * 1024ull;
+        while (NewCapacity < Cursor && NewCapacity <= (std::numeric_limits<uint32_t>::max() / 2ull))
+            NewCapacity *= 2ull;
+        if (NewCapacity < Cursor)
+            NewCapacity = Cursor;
+
+        const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
+        if (MaxBufferSize != 0 && NewCapacity > MaxBufferSize)
+            return false;
+
+        FRHIBufferCreateDesc Desc;
+        Desc.Size = NewCapacity;
+        Desc.Usage = ERHIBufferUsageFlags::Constant | ERHIBufferUsageFlags::TransferDestination;
+        Desc.bHostVisible = true;
+        Desc.DebugName = "RenderPassFrameUniformUpload";
+        TUniquePtr<IRHIBuffer> NewBuffer = Device->CreateBuffer(Desc);
+        if (!NewBuffer.IsValid() || !NewBuffer->IsValid())
+            return false;
+
+        Frame.UniformUploadBuffer = eastl::move(NewBuffer);
+        Frame.UniformUploadCapacity = NewCapacity;
+    }
+
+    for (const FUniformBindingSlice& Slice : NewSlices)
+    {
+        const uint64_t AllocationSize =
+            ((Slice.Size + Alignment - 1) / Alignment) * Alignment;
+        if (AllocationSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+            return false;
+
+        std::vector<uint8_t> Zeroes(static_cast<size_t>(AllocationSize), 0);
+        if (!Frame.UniformUploadBuffer->Update(Slice.Offset, Zeroes.data(), AllocationSize))
+            return false;
+        Frame.ActiveUniformSlices.Add(Slice);
+    }
+
+    Frame.UniformUploadOffset = Cursor;
+    return true;
+}
+
+bool FRenderPass::WriteUniformData(
+    const FShaderProgram& Program,
+    uint32_t Binding,
+    uint32_t Offset,
+    const void* Data,
+    uint64_t Size)
+{
+    if (!Data || Size == 0 || CurrentProgram != &Program)
+        return false;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    if (!Frame.UniformUploadBuffer.IsValid())
+        return false;
+
+    for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
+    {
+        if (Slice.Program != &Program || Slice.Binding != Binding)
+            continue;
+        if (Offset > Slice.Size || Size > Slice.Size - Offset)
+            return false;
+        return Frame.UniformUploadBuffer->Update(Slice.Offset + Offset, Data, Size);
+    }
+    return false;
+}
+
 bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
         return false;
     FFrameResources& Frame = GetActiveFrameResources();
+    TArray<FRHIBindingOffset> DynamicOffsets;
+    for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
+    {
+        if (Slice.Program == &Program)
+        {
+            FRHIBindingOffset& Offset = DynamicOffsets.Emplace();
+            Offset.Binding = Slice.Binding;
+            Offset.Offset = Slice.Offset;
+        }
+    }
     const uint64_t ResourceGeneration = Program.GetResourceGeneration();
     FFrameResources::FProgramBindingCache* Cache = nullptr;
     for (FFrameResources::FProgramBindingCache& Candidate : Frame.ProgramBindingCaches)
@@ -414,7 +540,7 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         FFrameResources::FProgramBindingCache& NewCache = Frame.ProgramBindingCaches.Emplace();
         NewCache.Program = &Program;
         NewCache.ResourceGeneration = ResourceGeneration;
-        NewCache.BindingSets = Program.CreateBindingSets(*Device);
+        NewCache.BindingSets = Program.CreateBindingSets(*Device, Frame.UniformUploadBuffer.Get());
         if (NewCache.BindingSets.Num() != Program.ResourceLayouts.Num())
         {
             Frame.ProgramBindingCaches.RemoveAt(CacheIndex);
@@ -427,7 +553,9 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     {
         TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(SetIndex)];
         if (!BindingSet.IsValid()
-            || !Frame.CommandList->SetBindingSet(SetIndex, *BindingSet))
+            || !Frame.CommandList->SetBindingSet(
+                SetIndex, *BindingSet, DynamicOffsets.GetData(),
+                static_cast<uint32_t>(DynamicOffsets.Num())))
         {
             return false;
         }
@@ -446,12 +574,12 @@ bool FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t
 }
 void FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {
-    if (bRecording && VertexCount)
+    if (bRecording && CurrentProgram && CurrentPipeline && VertexCount)
         GetActiveFrameResources().CommandList->Draw(VertexCount, 1, FirstVertex, 0);
 }
 void FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
 {
-    if (bRecording && IndexCount)
+    if (bRecording && CurrentProgram && CurrentPipeline && IndexCount)
         GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
 }
 bool FRenderPass::Submit()
