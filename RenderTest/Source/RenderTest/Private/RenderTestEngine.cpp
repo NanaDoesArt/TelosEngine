@@ -112,13 +112,15 @@ namespace
         OutMatrix[14] = (static_cast<float>(Row) - 3.5f) * 0.65f + 1.6f;
     }
 
-    void MakeTestViewProjection(float OutMatrix[16])
+    void MakeTestViewProjection(uint32_t DrawIndex, float OutMatrix[16])
     {
         for (uint32_t Element = 0; Element < 16; ++Element)
             OutMatrix[Element] = 0.0f;
 
-        // Row-vector transform: map world Y/Z into the offscreen target's clip XY.
-        OutMatrix[4] = 0.17f;
+        // Each draw receives a distinct view matrix as well as a distinct world
+        // matrix. The small per-draw variation keeps the grid visible while
+        // proving the pass uploads both uniform values independently.
+        OutMatrix[4] = 0.17f + static_cast<float>(DrawIndex) * 0.00005f;
         OutMatrix[9] = 0.30f;
         OutMatrix[14] = 0.5f;
         OutMatrix[15] = 1.0f;
@@ -528,13 +530,12 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
         PipelineState.bDepthWrite = false;
         Pass->SetPipelineState(PipelineState);
 
-        float ViewProjection[16];
-        MakeTestViewProjection(ViewProjection);
-
         bool bDrawsSucceeded = true;
         for (uint32_t Index = 0; Index < DrawCount; ++Index)
         {
+            float ViewProjection[16];
             float WorldTransform[16];
+            MakeTestViewProjection(Index, ViewProjection);
             MakeWorldTransform(Index, WorldTransform);
 
             Pass->BindVertexBuffer(TestVertexBuffer);
