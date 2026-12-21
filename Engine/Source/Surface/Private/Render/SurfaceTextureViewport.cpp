@@ -189,8 +189,26 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     {
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to record the scene-texture composition draw.");
     }
-    if (!Pass->End())
+    if (!Pass->End(Context.bIsFinalLayer))
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to end the scene-texture composition pass.");
+}
+
+bool FSurfaceTextureViewport::CoversSurfaceOpaque(const FSurfaceRenderContext& Context) const
+{
+    if (!Definition.bFillSurface || !IsViewportValid() || !Target
+        || &Context.Target != Target)
+    {
+        return false;
+    }
+
+    // Render() uses bBlendEnabled=false, so coverage is opaque regardless of
+    // sampled alpha. Verify the mapped viewport really reaches every target edge.
+    const FIntRect PresentationRect = GetPresentationRect();
+    const FIntRect TargetRect = Target->GetRect();
+    return PresentationRect.Min.X <= TargetRect.Min.X
+        && PresentationRect.Min.Y <= TargetRect.Min.Y
+        && PresentationRect.Max.X >= TargetRect.Max.X
+        && PresentationRect.Max.Y >= TargetRect.Max.Y;
 }
 
 bool FSurfaceTextureViewport::IsViewportValid() const
