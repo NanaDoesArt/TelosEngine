@@ -6,53 +6,54 @@ uint64_t FScene::AddPrimitive(const FScenePrimitive& InPrimitive)
     Primitive.Id = NextPrimitiveId++;
     if (NextPrimitiveId == 0)
         NextPrimitiveId = 1;
+    const int32_t PrimitiveIndex = Primitives.Num();
     Primitives.Add(Primitive);
+    PrimitiveIndices.Add(Primitive.Id, PrimitiveIndex);
     return Primitive.Id;
 }
 
 bool FScene::UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& InPrimitive)
 {
-    for (FScenePrimitive& Primitive : Primitives)
-    {
-        if (Primitive.Id == PrimitiveId)
-        {
-            const uint64_t StableId = Primitive.Id;
-            Primitive = InPrimitive;
-            Primitive.Id = StableId;
-            return true;
-        }
-    }
-    return false;
+    const int32_t* PrimitiveIndex = PrimitiveIndices.Find(PrimitiveId);
+    if (!PrimitiveIndex || !Primitives.IsValidIndex(*PrimitiveIndex))
+        return false;
+    FScenePrimitive& Primitive = Primitives[*PrimitiveIndex];
+    const uint64_t StableId = Primitive.Id;
+    Primitive = InPrimitive;
+    Primitive.Id = StableId;
+    return true;
 }
 
 
 FScenePrimitive* FScene::FindPrimitive(uint64_t PrimitiveId)
 {
-    for (FScenePrimitive& Primitive : Primitives)
-        if (Primitive.Id == PrimitiveId)
-            return &Primitive;
-    return nullptr;
+    const int32_t* PrimitiveIndex = PrimitiveIndices.Find(PrimitiveId);
+    return PrimitiveIndex && Primitives.IsValidIndex(*PrimitiveIndex)
+        ? &Primitives[*PrimitiveIndex] : nullptr;
 }
 
 const FScenePrimitive* FScene::FindPrimitive(uint64_t PrimitiveId) const
 {
-    for (const FScenePrimitive& Primitive : Primitives)
-        if (Primitive.Id == PrimitiveId)
-            return &Primitive;
-    return nullptr;
+    const int32_t* PrimitiveIndex = PrimitiveIndices.Find(PrimitiveId);
+    return PrimitiveIndex && Primitives.IsValidIndex(*PrimitiveIndex)
+        ? &Primitives[*PrimitiveIndex] : nullptr;
 }
 
 bool FScene::RemovePrimitive(uint64_t PrimitiveId)
 {
-    for (int32_t Index = 0; Index < Primitives.Num(); ++Index)
+    const int32_t* FoundIndex = PrimitiveIndices.Find(PrimitiveId);
+    if (!FoundIndex || !Primitives.IsValidIndex(*FoundIndex))
+        return false;
+    const int32_t Index = *FoundIndex;
+    const int32_t LastIndex = Primitives.Num() - 1;
+    if (Index != LastIndex)
     {
-        if (Primitives[Index].Id == PrimitiveId)
-        {
-            Primitives.RemoveAt(Index);
-            return true;
-        }
+        Primitives[Index] = eastl::move(Primitives[LastIndex]);
+        PrimitiveIndices.Add(Primitives[Index].Id, Index);
     }
-    return false;
+    Primitives.RemoveAt(LastIndex);
+    PrimitiveIndices.Remove(PrimitiveId);
+    return true;
 }
 
 const FScenePrimitive* FScene::GetPrimitiveAt(uint32_t Index) const

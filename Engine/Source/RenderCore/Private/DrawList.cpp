@@ -182,30 +182,33 @@ namespace
         return 0;
     }
 
-    const char* GetSamplerName(const FDrawTextureBinding& Binding)
+    int CompareUniformBindings(const FShaderUniform& A, const FShaderUniform& B)
     {
-        return Binding.SamplerUniform.IsValid()
-            ? Binding.SamplerUniform.GetDesc().Name.CStr()
-            : "";
-    }
-
-    int CompareTextureBindings(const FDrawPacket& A, const FDrawPacket& B)
-    {
-        int Result = CompareU64(
-            static_cast<uint64_t>(A.TextureBindings.Num()),
-            static_cast<uint64_t>(B.TextureBindings.Num()));
+        if (A.IsValid() != B.IsValid())
+            return A.IsValid() ? 1 : -1;
+        if (!A.IsValid())
+            return 0;
+        int Result = CompareCString(A.GetDesc().Name.CStr(), B.GetDesc().Name.CStr());
         if (Result != 0)
             return Result;
+        return CompareU64(A.GetDesc().Count, B.GetDesc().Count);
+    }
 
-        for (int32_t Index = 0; Index < A.TextureBindings.Num(); ++Index)
+    int CompareTextureBindings(
+        const TArray<FDrawTextureBinding>& A,
+        const TArray<FDrawTextureBinding>& B)
+    {
+        int Result = CompareU64(static_cast<uint64_t>(A.Num()), static_cast<uint64_t>(B.Num()));
+        if (Result != 0)
+            return Result;
+        for (int32_t Index = 0; Index < A.Num(); ++Index)
         {
-            const FDrawTextureBinding& Left = A.TextureBindings[Index];
-            const FDrawTextureBinding& Right = B.TextureBindings[Index];
-            Result = CompareU64(static_cast<uint64_t>(Left.Stage),
-                static_cast<uint64_t>(Right.Stage));
+            const FDrawTextureBinding& Left = A[Index];
+            const FDrawTextureBinding& Right = B[Index];
+            Result = CompareU64(static_cast<uint64_t>(Left.Stage), static_cast<uint64_t>(Right.Stage));
             if (Result != 0)
                 return Result;
-            Result = CompareCString(GetSamplerName(Left), GetSamplerName(Right));
+            Result = CompareUniformBindings(Left.SamplerUniform, Right.SamplerUniform);
             if (Result != 0)
                 return Result;
             Result = ComparePointer(Left.Texture.Get(), Right.Texture.Get());
@@ -222,60 +225,42 @@ namespace
         return 0;
     }
 
-    int CompareProgramState(
-        const TSharedPtr<FShaderProgram>& A,
-        const TSharedPtr<FShaderProgram>& B)
+    int CompareProgramState(const FShaderProgram* A, const FShaderProgram* B)
     {
-        int Result = ComparePointer(A.Get(), B.Get());
+        int Result = ComparePointer(A, B);
         if (Result != 0)
             return Result;
-        if (A.IsValid() && B.IsValid())
+        if (A && B)
             Result = CompareU64(A->GetResourceGeneration(), B->GetResourceGeneration());
         return Result;
     }
 
-    int CompareVertexBufferState(
-        const TSharedPtr<FVertexBuffer>& A,
-        const TSharedPtr<FVertexBuffer>& B)
+    int CompareVertexBufferState(const FVertexBuffer* A, const FVertexBuffer* B)
     {
-        int Result = ComparePointer(A.Get(), B.Get());
+        int Result = ComparePointer(A, B);
         if (Result != 0)
             return Result;
-        if (A.IsValid() && B.IsValid())
+        if (A && B)
             Result = CompareU64(A->GetGeneration(), B->GetGeneration());
         return Result;
     }
 
-    int CompareIndexBufferState(
-        const TSharedPtr<FIndexBuffer>& A,
-        const TSharedPtr<FIndexBuffer>& B)
+    int CompareIndexBufferState(const FIndexBuffer* A, const FIndexBuffer* B)
     {
-        int Result = ComparePointer(A.Get(), B.Get());
+        int Result = ComparePointer(A, B);
         if (Result != 0)
             return Result;
-        if (A.IsValid() && B.IsValid())
+        if (A && B)
             Result = CompareU64(A->GetGeneration(), B->GetGeneration());
         return Result;
     }
 
-    // Exact lexicographic key for state sorting. No hashing means equal keys
-    // always imply equal recorded state, and no bits of the pipeline state,
-    // buffer generations or binding stage are silently omitted.
-    int CompareDrawPacketState(const FDrawPacket& A, const FDrawPacket& B)
+    FDrawPacketStateView MakeDrawPacketStateView(const FDrawPacket& Packet)
     {
-        int Result = CompareProgramState(A.Program, B.Program);
-        if (Result != 0)
-            return Result;
-        Result = ComparePipelineState(A.PipelineState, B.PipelineState);
-        if (Result != 0)
-            return Result;
-        Result = CompareVertexBufferState(A.VertexBuffer, B.VertexBuffer);
-        if (Result != 0)
-            return Result;
-        Result = CompareIndexBufferState(A.IndexBuffer, B.IndexBuffer);
-        if (Result != 0)
-            return Result;
-        return CompareTextureBindings(A, B);
+        return {Packet.Program.Get(), &Packet.PipelineState,
+            Packet.VertexBuffer.Get(), Packet.IndexBuffer.Get(),
+            Packet.IndexCount, Packet.FirstIndex, Packet.VertexCount, Packet.FirstVertex,
+            nullptr, &Packet.GetTextureBindings()};
     }
 
     bool IsEffectiveUniform(const FDrawPacket& Packet, const FDrawUniformBinding& Binding)
@@ -364,6 +349,39 @@ namespace
     }
 }
 
+int32_t CompareDrawPacketState(const FDrawPacketStateView& A, const FDrawPacketStateView& B)
+{
+    int Result = CompareProgramState(A.Program, B.Program);
+    if (Result != 0) return Result;
+    if (A.PipelineState && B.PipelineState)
+        Result = ComparePipelineState(*A.PipelineState, *B.PipelineState);
+    else if (A.PipelineState != B.PipelineState)
+        Result = A.PipelineState ? 1 : -1;
+    if (Result != 0) return Result;
+    Result = CompareVertexBufferState(A.VertexBuffer, B.VertexBuffer);
+    if (Result != 0) return Result;
+    Result = CompareIndexBufferState(A.IndexBuffer, B.IndexBuffer);
+    if (Result != 0) return Result;
+
+    const uint32_t AGeometry[] = {A.IndexCount, A.FirstIndex, A.VertexCount, A.FirstVertex};
+    const uint32_t BGeometry[] = {B.IndexCount, B.FirstIndex, B.VertexCount, B.FirstVertex};
+    for (uint32_t Index = 0; Index < 4; ++Index)
+    {
+        Result = CompareU64(AGeometry[Index], BGeometry[Index]);
+        if (Result != 0) return Result;
+    }
+    if (A.ViewProjectionUniform && B.ViewProjectionUniform)
+        Result = CompareUniformBindings(*A.ViewProjectionUniform, *B.ViewProjectionUniform);
+    else if (A.ViewProjectionUniform != B.ViewProjectionUniform)
+        Result = A.ViewProjectionUniform ? 1 : -1;
+    if (Result != 0) return Result;
+
+    static const TArray<FDrawTextureBinding> EmptyBindings;
+    return CompareTextureBindings(
+        A.GetTextureBindings() ? *A.GetTextureBindings() : EmptyBindings,
+        B.GetTextureBindings() ? *B.GetTextureBindings() : EmptyBindings);
+}
+
 void FDrawEmitState::Reset()
 {
     bValid = false;
@@ -401,7 +419,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         bValid && VertexLayout == Packet.VertexBuffer->GetDesc().Layout;
 
     int32_t EffectiveTextureCount = 0;
-    for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
+    for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
     {
         if (Binding.SamplerUniform.IsValid()
             && Binding.Texture.IsValid()
@@ -416,7 +434,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     if (bSameTextures)
     {
         int32_t StateIndex = 0;
-        for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
+        for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
         {
             if (!Binding.SamplerUniform.IsValid()
                 || !Binding.Texture.IsValid()
@@ -580,7 +598,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     if (bProgramBound || !bSameTextures)
     {
-        for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
+        for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
         {
             if (Binding.SamplerUniform.IsValid()
                 && Binding.Texture.IsValid()
@@ -644,7 +662,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     }
 
     TextureBindingCount = 0;
-    for (const FDrawTextureBinding& Binding : Packet.TextureBindings)
+    for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
     {
         if (!Binding.SamplerUniform.IsValid()
             || !Binding.Texture.IsValid()
@@ -760,7 +778,7 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPo
         std::sort(ScratchReorderable.begin(), ScratchReorderable.end(),
             [this](int32_t A, int32_t B)
             {
-                const int Result = CompareDrawPacketState(Packets[A], Packets[B]);
+                const int Result = CompareDrawPacketState(MakeDrawPacketStateView(Packets[A]), MakeDrawPacketStateView(Packets[B]));
                 if (Result != 0)
                     return Result < 0;
                 return A < B;

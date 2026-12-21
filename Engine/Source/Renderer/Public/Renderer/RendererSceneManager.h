@@ -3,6 +3,7 @@
 #include "RendererAPI.h"
 #include "Renderer/Scene.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Templates/SmartPointer.h"
 #include "RenderCore/RenderDevice.h"
 
@@ -44,8 +45,7 @@ private:
     {
         uint64_t SceneId = 0;
         TUniquePtr<FScene> Scene;
-        TArray<uint64_t> ComponentIds;
-        TArray<uint64_t> PrimitiveIds;
+        TMap<uint64_t, uint64_t> PrimitiveIdsByComponent;
     };
 
     struct FRetiredPrimitive
@@ -59,6 +59,7 @@ private:
     void RetirePrimitive(const FScenePrimitive& Primitive);
 
     TArray<FSceneEntry> Scenes;
+    TMap<uint64_t, int32_t> SceneIndices;
     TArray<FRetiredPrimitive> RetiredPrimitives;
     FRenderDevice* Device = nullptr;
 };

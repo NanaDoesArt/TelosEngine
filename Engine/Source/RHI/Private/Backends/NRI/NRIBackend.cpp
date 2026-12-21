@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "HAL/NativeWindowHandle.h"
+#include "Containers/Map.h"
 
 #include <NRI.h>
 #include <NRIDescs.h>
@@ -853,6 +854,7 @@ private:
     std::vector<FNativeBindingSetCache> NativeBindingSets;
     std::vector<FDynamicBindingDescriptor> DynamicBindingDescriptors;
     std::vector<FPendingTextureState> PendingTextureStates;
+    TMap<uint32_t, const FNRIBindingSet*> BoundDescriptorSets;
     FNRIPipelineLayout* CurrentLayout = nullptr;
     nri::BindPoint CurrentBindPoint = nri::BindPoint::GRAPHICS;
     bool bRecording = false;
@@ -1854,6 +1856,7 @@ bool FNRICommandList::Begin()
     NativeBindingSets.clear();
     DynamicBindingDescriptors.clear();
     PendingTextureStates.clear();
+    BoundDescriptorSets.Empty();
     Device->ResetCommandDescriptorPool(DescriptorPool);
 
     if (Device->GetCore().BeginCommandBuffer(*Native, DescriptorPool) != nri::Result::SUCCESS)
@@ -2030,6 +2033,7 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
             *Native, RectClears.data(), static_cast<uint32_t>(RectClears.size()),
             &ClearRect, 1);
     }
+    BoundDescriptorSets.Empty();
     bRenderPass = true;
     return true;
 }
@@ -2050,6 +2054,7 @@ bool FNRICommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
     if (!NriPipeline || NriPipeline->GetDevice() != Device || !NriPipeline->IsValid())
         return false;
 
+    BoundDescriptorSets.Empty();
     CurrentLayout = &NriPipeline->GetLayout();
     CurrentBindPoint = nri::BindPoint::GRAPHICS;
     Device->GetCore().CmdSetPipelineLayout(*Native, CurrentBindPoint, *CurrentLayout->GetNative());
@@ -2065,6 +2070,7 @@ bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
     if (!NriPipeline || NriPipeline->GetDevice() != Device || !NriPipeline->IsValid())
         return false;
 
+    BoundDescriptorSets.Empty();
     CurrentLayout = &NriPipeline->GetLayout();
     CurrentBindPoint = nri::BindPoint::COMPUTE;
     Device->GetCore().CmdSetPipelineLayout(*Native, CurrentBindPoint, *CurrentLayout->GetNative());
@@ -2219,11 +2225,16 @@ bool FNRICommandList::SetBindingSet(
                 {NriSet, CurrentLayout, RegisterSpace, NativeSetIndex, NativeSet});
         }
 
-        nri::SetDescriptorSetDesc SetDesc{};
-        SetDesc.setIndex = NativeSetIndex;
-        SetDesc.descriptorSet = NativeSet;
-        SetDesc.bindPoint = CurrentBindPoint;
-        Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
+        const FNRIBindingSet* const* LastBoundSet = BoundDescriptorSets.Find(RegisterSpace);
+        if (!LastBoundSet || *LastBoundSet != NriSet)
+        {
+            nri::SetDescriptorSetDesc SetDesc{};
+            SetDesc.setIndex = NativeSetIndex;
+            SetDesc.descriptorSet = NativeSet;
+            SetDesc.bindPoint = CurrentBindPoint;
+            Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
+            BoundDescriptorSets.Add(RegisterSpace, NriSet);
+        }
     }
 
     // NRI models dynamic constant-buffer bindings as root descriptors. Keep

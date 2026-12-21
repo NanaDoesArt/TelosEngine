@@ -30,6 +30,24 @@ struct FDrawSortPolicy
     EDrawSortPhaseOrder PhaseOrder = EDrawSortPhaseOrder::PreserveOrderedPositions;
 };
 
+struct FDrawPacketStateView
+{
+    const FShaderProgram* Program = nullptr;
+    const FRenderPipelineState* PipelineState = nullptr;
+    const FVertexBuffer* VertexBuffer = nullptr;
+    const FIndexBuffer* IndexBuffer = nullptr;
+    uint32_t IndexCount = 0;
+    uint32_t FirstIndex = 0;
+    uint32_t VertexCount = 0;
+    uint32_t FirstVertex = 0;
+    const FShaderUniform* ViewProjectionUniform = nullptr;
+    const TArray<FDrawTextureBinding>* TextureBindings = nullptr;
+};
+
+RenderCore_API int32_t CompareDrawPacketState(
+    const FDrawPacketStateView& A,
+    const FDrawPacketStateView& B);
+
 // Tracks state already recorded into an FRenderPass so consecutive draw packets
 // can skip redundant pipeline, buffer, program, texture and uniform work.
 // Call Reset() whenever another code path records into the same pass between

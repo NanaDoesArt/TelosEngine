@@ -3,6 +3,7 @@
 #include "RendererAPI.h"
 #include "Math/Math.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "RenderCore/DrawItem.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
@@ -44,5 +45,6 @@ public:
 
 private:
     TArray<FScenePrimitive> Primitives;
+    TMap<uint64_t, int32_t> PrimitiveIndices;
     uint64_t NextPrimitiveId = 1;
 };

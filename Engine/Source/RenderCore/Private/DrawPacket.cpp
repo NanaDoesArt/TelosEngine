@@ -15,6 +15,7 @@ void FDrawPacket::ResetForReuse()
     VertexCount = 0;
     FirstVertex = 0;
     InstanceCount = 1;
+    BorrowedTextureBindings = nullptr;
     TextureBindings.Empty();
     UniformBindings.Empty();
     UniformData.Empty();
@@ -52,6 +53,7 @@ void FDrawPacket::AddTextureBinding(
     if (!Sampler.IsValid() || !Texture.IsValid())
         return;
 
+    BorrowedTextureBindings = nullptr;
     FDrawTextureBinding& Binding = TextureBindings.Emplace();
     Binding.Stage = Stage;
     Binding.SamplerUniform = Sampler;

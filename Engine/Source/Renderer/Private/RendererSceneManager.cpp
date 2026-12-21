@@ -23,6 +23,7 @@ void FRendererSceneManager::Shutdown()
 
     RetiredPrimitives.Empty();
     Scenes.Empty();
+    SceneIndices.Empty();
     Device = nullptr;
 }
 
@@ -83,50 +84,64 @@ void FRendererSceneManager::CollectRetiredResources()
 
 FRendererSceneManager::FSceneEntry* FRendererSceneManager::FindEntry(uint64_t SceneId)
 {
-    for (FSceneEntry& Entry : Scenes)
-        if (Entry.SceneId == SceneId)
-            return &Entry;
-    return nullptr;
+    const int32_t* Index = SceneIndices.Find(SceneId);
+    return Index && Scenes.IsValidIndex(*Index) ? &Scenes[*Index] : nullptr;
 }
 
 const FRendererSceneManager::FSceneEntry* FRendererSceneManager::FindEntry(uint64_t SceneId) const
 {
-    for (const FSceneEntry& Entry : Scenes)
-        if (Entry.SceneId == SceneId)
-            return &Entry;
-    return nullptr;
+    const int32_t* Index = SceneIndices.Find(SceneId);
+    return Index && Scenes.IsValidIndex(*Index) ? &Scenes[*Index] : nullptr;
 }
 
 bool FRendererSceneManager::CreateScene(uint64_t SceneId)
 {
     FThreadContext::CheckRenderThread("FRendererSceneManager::CreateScene");
-    if (!Device || !Device->IsInitialized() || SceneId == 0 || FindEntry(SceneId))
+    if (!Device || !Device->IsInitialized() || SceneId == 0 || SceneIndices.Contains(SceneId))
         return false;
 
+    const int32_t SceneIndex = Scenes.Num();
     FSceneEntry& Entry = Scenes.Emplace();
     Entry.SceneId = SceneId;
     Entry.Scene = MakeUnique<FScene>();
-    return Entry.Scene.IsValid();
+    if (!Entry.Scene.IsValid())
+    {
+        Scenes.RemoveAt(SceneIndex);
+        return false;
+    }
+
+    SceneIndices.Add(SceneId, SceneIndex);
+    return true;
 }
 
 bool FRendererSceneManager::DestroyScene(uint64_t SceneId)
 {
     FThreadContext::CheckRenderThread("FRendererSceneManager::DestroyScene");
-    for (int32_t Index = 0; Index < Scenes.Num(); ++Index)
+    const int32_t* FoundIndex = SceneIndices.Find(SceneId);
+    if (!FoundIndex || !Scenes.IsValidIndex(*FoundIndex))
+        return false;
+
+    const int32_t Index = *FoundIndex;
+    FSceneEntry& Entry = Scenes[Index];
+    if (Entry.Scene.IsValid())
     {
-        if (Scenes[Index].SceneId != SceneId)
-            continue;
-
-        FSceneEntry& Entry = Scenes[Index];
-        if (Entry.Scene.IsValid())
-            for (uint64_t PrimitiveId : Entry.PrimitiveIds)
-                if (const FScenePrimitive* Primitive = Entry.Scene->FindPrimitive(PrimitiveId))
-                    RetirePrimitive(*Primitive);
-
-        Scenes.RemoveAt(Index);
-        return true;
+        for (uint32_t PrimitiveIndex = 0;
+            PrimitiveIndex < Entry.Scene->GetPrimitiveCount(); ++PrimitiveIndex)
+        {
+            if (const FScenePrimitive* Primitive = Entry.Scene->GetPrimitiveAt(PrimitiveIndex))
+                RetirePrimitive(*Primitive);
+        }
     }
-    return false;
+
+    SceneIndices.Remove(SceneId);
+    const int32_t LastIndex = Scenes.Num() - 1;
+    if (Index != LastIndex)
+    {
+        Scenes[Index] = eastl::move(Scenes[LastIndex]);
+        SceneIndices.Add(Scenes[Index].SceneId, Index);
+    }
+    Scenes.RemoveAt(LastIndex);
+    return true;
 }
 
 bool FRendererSceneManager::RegisterPrimitive(
@@ -139,18 +154,14 @@ bool FRendererSceneManager::RegisterPrimitive(
     if (!Entry || !Entry->Scene.IsValid() || ComponentId == 0)
         return false;
 
-    for (int32_t Index = 0; Index < Entry->ComponentIds.Num(); ++Index)
-    {
-        if (Entry->ComponentIds[Index] == ComponentId)
-            return UpdatePrimitive(SceneId, ComponentId, Primitive);
-    }
+    if (Entry->PrimitiveIdsByComponent.Contains(ComponentId))
+        return UpdatePrimitive(SceneId, ComponentId, Primitive);
 
     const uint64_t PrimitiveId = Entry->Scene->AddPrimitive(Primitive);
     if (PrimitiveId == 0)
         return false;
 
-    Entry->ComponentIds.Add(ComponentId);
-    Entry->PrimitiveIds.Add(PrimitiveId);
+    Entry->PrimitiveIdsByComponent.Add(ComponentId, PrimitiveId);
     return true;
 }
 
@@ -164,24 +175,19 @@ bool FRendererSceneManager::UpdatePrimitive(
     if (!Entry || !Entry->Scene.IsValid())
         return false;
 
-    for (int32_t Index = 0; Index < Entry->ComponentIds.Num(); ++Index)
-    {
-        if (Entry->ComponentIds[Index] != ComponentId)
-            continue;
+    const uint64_t* PrimitiveId = Entry->PrimitiveIdsByComponent.Find(ComponentId);
+    if (!PrimitiveId)
+        return RegisterPrimitive(SceneId, ComponentId, Primitive);
 
-        const uint64_t PrimitiveId = Entry->PrimitiveIds[Index];
-        const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(PrimitiveId);
-        if (!Existing)
-            return false;
+    const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(*PrimitiveId);
+    if (!Existing)
+        return false;
 
-        const bool bResourceBindingsChanged = !Existing->HasSameResourceBindings(Primitive);
-        if (bResourceBindingsChanged)
-            RetirePrimitive(*Existing);
+    const bool bResourceBindingsChanged = !Existing->HasSameResourceBindings(Primitive);
+    if (bResourceBindingsChanged)
+        RetirePrimitive(*Existing);
 
-        return Entry->Scene->UpdatePrimitive(PrimitiveId, Primitive);
-    }
-
-    return RegisterPrimitive(SceneId, ComponentId, Primitive);
+    return Entry->Scene->UpdatePrimitive(*PrimitiveId, Primitive);
 }
 
 bool FRendererSceneManager::UnregisterPrimitive(uint64_t SceneId, uint64_t ComponentId)
@@ -191,20 +197,18 @@ bool FRendererSceneManager::UnregisterPrimitive(uint64_t SceneId, uint64_t Compo
     if (!Entry || !Entry->Scene.IsValid())
         return false;
 
-    for (int32_t Index = Entry->ComponentIds.Num() - 1; Index >= 0; --Index)
-    {
-        if (Entry->ComponentIds[Index] != ComponentId)
-            continue;
+    const uint64_t* PrimitiveId = Entry->PrimitiveIdsByComponent.Find(ComponentId);
+    if (!PrimitiveId)
+        return false;
 
-        const uint64_t PrimitiveId = Entry->PrimitiveIds[Index];
-        if (const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(PrimitiveId))
-            RetirePrimitive(*Existing);
-        Entry->Scene->RemovePrimitive(PrimitiveId);
-        Entry->ComponentIds.RemoveAt(Index);
-        Entry->PrimitiveIds.RemoveAt(Index);
-        return true;
-    }
-    return false;
+    const uint64_t StablePrimitiveId = *PrimitiveId;
+    if (const FScenePrimitive* Existing = Entry->Scene->FindPrimitive(StablePrimitiveId))
+        RetirePrimitive(*Existing);
+    if (!Entry->Scene->RemovePrimitive(StablePrimitiveId))
+        return false;
+
+    Entry->PrimitiveIdsByComponent.Remove(ComponentId);
+    return true;
 }
 
 FScene* FRendererSceneManager::FindScene(uint64_t SceneId)

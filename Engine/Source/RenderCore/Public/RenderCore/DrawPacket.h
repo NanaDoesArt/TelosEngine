@@ -49,6 +49,7 @@ struct RenderCore_API FDrawPacket
     uint32_t InstanceCount = 1;
 
     TArray<FDrawTextureBinding> TextureBindings;
+    const TArray<FDrawTextureBinding>* BorrowedTextureBindings = nullptr;
     TArray<FDrawUniformBinding> UniformBindings;
     TArray<uint8_t> UniformData;
 
@@ -82,4 +83,14 @@ struct RenderCore_API FDrawPacket
         uint8_t Stage,
         const FShaderUniform& Sampler,
         const TSharedPtr<FTexture>& Texture);
+
+    const TArray<FDrawTextureBinding>& GetTextureBindings() const
+    {
+        return BorrowedTextureBindings ? *BorrowedTextureBindings : TextureBindings;
+    }
+
+    void BorrowTextureBindings(const TArray<FDrawTextureBinding>& InTextureBindings)
+    {
+        BorrowedTextureBindings = &InTextureBindings;
+    }
 };

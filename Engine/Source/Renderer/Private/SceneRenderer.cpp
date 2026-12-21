@@ -230,6 +230,16 @@ namespace
         return true;
     }
 
+    FDrawPacketStateView MakeScenePrimitiveStateView(
+        const FScenePrimitive& Primitive,
+        const FShaderProgram* Program)
+    {
+        return {Program, &Primitive.PipelineState,
+            Primitive.VertexBuffer.Get(), Primitive.IndexBuffer.Get(),
+            Primitive.IndexCount, Primitive.FirstIndex, Primitive.VertexCount, Primitive.FirstVertex,
+            &Primitive.ViewProjectionUniform, &Primitive.TextureBindings};
+    }
+
     bool CanInstanceScenePrimitives(
         const FScenePrimitive& A,
         const FScenePrimitive& B,
@@ -292,7 +302,7 @@ namespace
         Packet.VertexCount = Primitive.VertexCount;
         Packet.FirstVertex = Primitive.FirstVertex;
         Packet.InstanceCount = InstanceCount;
-        Packet.TextureBindings = Primitive.TextureBindings;
+        Packet.BorrowTextureBindings(Primitive.TextureBindings);
 
         if (FShaderUniform* TimeUniform = Packet.Program->FindUniformBinding("u_time"))
             Packet.SetUniform(*TimeUniform, ElapsedTime, 1);
@@ -437,10 +447,8 @@ void FSceneRenderer::RenderViewFamily(
             bLoggedInitialSceneState = true;
         }
 
-        // Resolve programs before opening the pass. The first-use compiler may
-        // invoke external tools and must not hold an active backend pass while doing
-        // so. Keep the resolved handles aligned with VisiblePrimitives so packet
-        // construction does not repeat the same cache lookup.
+        // Resolve shader programs before opening the pass, then sort only visible
+        // indices. The packed scene array and its parallel-gather pointers stay intact.
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         ResolvedPrograms.SetNum(VisiblePrimitives.Num());
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
@@ -450,6 +458,33 @@ void FSceneRenderer::RenderViewFamily(
                 ? FindOrCreateProgram(Context, *Primitive)
                 : TSharedPtr<FShaderProgram>();
         }
+
+        ScenePrimitiveOrder.Empty();
+        OrderedPrimitiveIndices.Empty();
+        for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
+        {
+            const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
+            const TSharedPtr<FShaderProgram>& Program = ResolvedPrograms[PrimitiveIndex];
+            if (Primitive && Primitive->IsRenderable()
+                && Program.IsValid() && Program->IsValid()
+                && IsScenePipelineStateReorderable(Primitive->PipelineState))
+                ScenePrimitiveOrder.Add(PrimitiveIndex);
+            else
+                OrderedPrimitiveIndices.Add(PrimitiveIndex);
+        }
+
+        std::sort(ScenePrimitiveOrder.begin(), ScenePrimitiveOrder.end(),
+            [this](int32_t A, int32_t B)
+            {
+                const int Result = CompareDrawPacketState(
+                    MakeScenePrimitiveStateView(*VisiblePrimitives[A], ResolvedPrograms[A].Get()),
+                    MakeScenePrimitiveStateView(*VisiblePrimitives[B], ResolvedPrograms[B].Get()));
+                return Result != 0 ? Result < 0 : A < B;
+            });
+        const int32_t ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
+        for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
+            ScenePrimitiveOrder.Add(PrimitiveIndex);
+
         const double ProgramResolveMs = bCollectStats
             ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
@@ -464,56 +499,45 @@ void FSceneRenderer::RenderViewFamily(
         const double PassSetupMs = bCollectStats
             ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
-        // Build generic draw packets in scene order. The scene's explicit sort
-        // policy opts depth-resolved opaque geometry into state sorting while
-        // leaving blended or order-dependent draws in submission order.
+        // Build packets in the sorted opaque prefix followed by the untouched
+        // submission order for non-reorderable primitives.
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
         uint64_t InstanceCountForView = 0;
-        for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num();)
+        for (int32_t OrderIndex = 0; OrderIndex < ScenePrimitiveOrder.Num();)
         {
-            const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
+            const int32_t VisibleIndex = ScenePrimitiveOrder[OrderIndex];
+            const FScenePrimitive* Primitive = VisiblePrimitives[VisibleIndex];
             if (!Primitive || !Primitive->IsRenderable())
             {
-                ++PrimitiveIndex;
+                ++OrderIndex;
                 continue;
             }
-
-            TSharedPtr<FShaderProgram> Program = ResolvedPrograms[PrimitiveIndex];
+            TSharedPtr<FShaderProgram> Program = ResolvedPrograms[VisibleIndex];
             if (!Program.IsValid() || !Program->IsValid())
             {
                 TELOS_LOG(LogCore, Warning,
-                    "[Renderer] Primitive {} has no valid shader program; draw skipped.",
-                    Primitive->Id);
-                ++PrimitiveIndex;
+                    "[Renderer] Primitive {} has no valid shader program; draw skipped.", Primitive->Id);
+                ++OrderIndex;
                 continue;
             }
 
-            // Shaders opt into scene instancing by declaring a cbuffer array
-            // named u_worldTransforms and indexing it with SV_InstanceID.
-            FShaderUniform* InstanceUniform =
-                Program->FindUniformBinding("u_worldTransforms");
+            FShaderUniform* InstanceUniform = Program->FindUniformBinding("u_worldTransforms");
             const uint16_t InstanceUniformCount = InstanceUniform
                 ? InstanceUniform->GetDesc().Count : 1;
             uint16_t InstanceCount = 1;
-            if (InstanceUniform && InstanceUniformCount > 1
-                && IsScenePipelineStateReorderable(Primitive->PipelineState))
+            if (OrderIndex < ReorderablePrimitiveCount && InstanceUniform && InstanceUniformCount > 1)
             {
-                const uint16_t MaxInstances = InstanceUniform->GetDesc().Count;
-                while (InstanceCount < MaxInstances
-                    && PrimitiveIndex + InstanceCount < VisiblePrimitives.Num())
+                while (InstanceCount < InstanceUniformCount
+                    && OrderIndex + InstanceCount < ReorderablePrimitiveCount)
                 {
-                    const int32_t CandidateIndex = PrimitiveIndex + InstanceCount;
-                    const FScenePrimitive* Candidate = VisiblePrimitives[CandidateIndex];
-                    const TSharedPtr<FShaderProgram>& CandidateProgram =
-                        ResolvedPrograms[CandidateIndex];
+                    const int32_t CandidateVisibleIndex = ScenePrimitiveOrder[OrderIndex + InstanceCount];
+                    const FScenePrimitive* Candidate = VisiblePrimitives[CandidateVisibleIndex];
+                    const TSharedPtr<FShaderProgram>& CandidateProgram = ResolvedPrograms[CandidateVisibleIndex];
                     if (!Candidate || !Candidate->IsRenderable()
-                        || !CanInstanceScenePrimitives(
-                            *Primitive, *Candidate, Program.Get(), CandidateProgram.Get()))
-                    {
+                        || !CanInstanceScenePrimitives(*Primitive, *Candidate, Program.Get(), CandidateProgram.Get()))
                         break;
-                    }
                     ++InstanceCount;
                 }
             }
@@ -525,13 +549,11 @@ void FSceneRenderer::RenderViewFamily(
                 const FMatrix4x4f Identity = FMatrix4x4f::Identity();
                 for (uint16_t InstanceIndex = 0; InstanceIndex < InstanceUniformCount; ++InstanceIndex)
                     InstanceTransformScratch[InstanceIndex] = Identity;
-
                 for (uint16_t InstanceIndex = 0; InstanceIndex < InstanceCount; ++InstanceIndex)
                 {
-                    const FScenePrimitive* InstancePrimitive =
-                        VisiblePrimitives[PrimitiveIndex + InstanceIndex];
+                    const int32_t InstanceVisibleIndex = ScenePrimitiveOrder[OrderIndex + InstanceIndex];
                     InstanceTransformScratch[InstanceIndex] =
-                        InstancePrimitive->Transform.ToMatrix();
+                        VisiblePrimitives[InstanceVisibleIndex]->Transform.ToMatrix();
                 }
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
@@ -540,23 +562,13 @@ void FSceneRenderer::RenderViewFamily(
             if (InstanceCount > 1 && !bLoggedInstancing)
             {
                 TELOS_LOG(LogCore, Info,
-                    "[Renderer] Batched {} compatible opaque instances into one draw.",
-                    InstanceCount);
+                    "[Renderer] Batched {} compatible opaque instances into one draw.", InstanceCount);
                 bLoggedInstancing = true;
             }
-
-            BuildSceneDrawPacket(
-                *Primitive,
-                View,
-                ElapsedTimeSeconds,
-                std::move(Program),
-                InstanceUniform,
-                InstanceTransforms,
-                InstanceCount,
-                InstanceUniformCount,
+            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, std::move(Program),
+                InstanceUniform, InstanceTransforms, InstanceCount, InstanceUniformCount,
                 DrawList.AddPacket());
-
-            PrimitiveIndex += InstanceCount;
+            OrderIndex += InstanceCount;
         }
 
         const double PacketBuildMs = bCollectStats
@@ -619,5 +631,8 @@ void FSceneRenderer::RenderViewFamily(
                 RenderStatsPassEndMs = 0.0;
             }
         }
+
+        // Clear borrowed views after synchronous emission and before scene mutation can occur.
+        DrawList.Clear();
     }
 }

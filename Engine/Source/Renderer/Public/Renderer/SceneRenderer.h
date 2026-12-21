@@ -53,6 +53,8 @@ private:
     // resolution arrays every frame.
     TArray<const FScenePrimitive*> VisiblePrimitives;
     TArray<TSharedPtr<FShaderProgram>> ResolvedPrograms;
+    TArray<int32_t> ScenePrimitiveOrder;
+    TArray<int32_t> OrderedPrimitiveIndices;
     TArray<FMatrix4x4f> InstanceTransformScratch;
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;
