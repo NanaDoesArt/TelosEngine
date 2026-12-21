@@ -58,13 +58,22 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     RHIDesc.Format = ToRHITextureFormat(InDesc.Format);
     const bool bDepthFormat = InDesc.Format == EPixelFormat::D24S8
         || InDesc.Format == EPixelFormat::D32Float;
-    RHIDesc.UsageFlags = bDepthFormat
-        ? ERHITextureUsageFlags::DepthStencil | ERHITextureUsageFlags::ShaderResource
-        : (InDesc.bRenderTarget
-            ? ERHITextureUsageFlags::RenderTarget | ERHITextureUsageFlags::ShaderResource
-            : (InDesc.bStorage
-                ? ERHITextureUsageFlags::Storage | ERHITextureUsageFlags::ShaderResource
-                : ERHITextureUsageFlags::ShaderResource));
+    if (bDepthFormat)
+    {
+        RHIDesc.UsageFlags =
+            ERHITextureUsageFlags::DepthStencil | ERHITextureUsageFlags::ShaderResource;
+    }
+    else
+    {
+        // RenderCore exposes Update() for owned color textures, so these
+        // allocations must support the backend's upload/copy-destination path.
+        RHIDesc.UsageFlags =
+            ERHITextureUsageFlags::ShaderResource | ERHITextureUsageFlags::TransferDestination;
+        if (InDesc.bRenderTarget)
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::RenderTarget;
+        if (InDesc.bStorage)
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::Storage;
+    }
     RHIDesc.DebugName = "RenderCoreTexture";
 
     TUniquePtr<IRHITexture> NewTexture = NativeDevice->CreateTexture(RHIDesc);
