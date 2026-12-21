@@ -83,13 +83,13 @@ enum class EShaderResourceDimension : uint8_t
     ByteAddressBuffer
 };
 
-// Engine-owned descriptor-space assignment. HLSL/Slang register classes
-// (b/t/s/u) are independent namespaces and explicit APIs expose them as
-// register spaces / descriptor sets. Space 0 is reserved for constant buffers:
-// graphics dynamic constant buffers are root descriptors there, while compute
-// constant buffers form a descriptor set there (the two never coexist in one
-// pipeline). Every other class gets a contiguous space so NRI/Vulkan can map
-// spaces 1:1 without large gaps or colliding with the root space.
+// Engine-owned descriptor-space assignment follows HLSL register classes:
+// b = constant buffers, t = all SRVs (textures and read-only buffers),
+// s = samplers, and u = writable storage resources. Space 0 is reserved for
+// constant buffers: graphics dynamic constant buffers are root descriptors
+// there, while compute constant buffers form a descriptor set there (the two
+// never coexist in one pipeline). Each other class gets a contiguous space so
+// NRI/Vulkan can map spaces 1:1 without large gaps or colliding with root space.
 namespace ShaderRegisterSpaces
 {
     constexpr uint32_t UniformBuffer = 0;
