@@ -1738,8 +1738,9 @@ namespace
                     && PassObject.Dispatch(1, 1, 1)
                     && PassObject.End();
             }
-            if (!bDispatchOk)
-                PassObject.Destroy();
+            // Destroy waits for the dispatch fence before releasing the command
+            // list and descriptor sets. Readback below must not race the GPU write.
+            PassObject.Destroy();
         }
         if (!bDispatchOk)
             return false;
@@ -1849,8 +1850,9 @@ namespace
                     && PassObject.Dispatch(1, 1, 1)
                     && PassObject.End();
             }
-            if (!bDispatchOk)
-                PassObject.Destroy();
+            // Destroy waits for the dispatch fence before releasing the command
+            // list and descriptor sets. Readback below must not race the GPU write.
+            PassObject.Destroy();
         }
         if (!bDispatchOk)
             return false;
