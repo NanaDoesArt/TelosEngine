@@ -530,14 +530,25 @@ public:
     bool IsValid() const { return Device && Native; }
     nri::PipelineLayout* GetNative() const { return Native; }
     uint32_t FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const;
+    uint32_t FindRootDescriptorIndex(uint32_t SetIndex, uint32_t Binding) const;
+    bool HasDescriptorRanges(uint32_t SetIndex) const;
     FNRIResourceLayout* GetResourceLayout(uint32_t SetIndex) const;
     uint32_t GetSetCount() const { return static_cast<uint32_t>(Layouts.size()); }
 
 private:
+    struct FRootBinding
+    {
+        uint32_t SetIndex = 0;
+        uint32_t Binding = 0;
+        uint32_t RootDescriptorIndex = 0;
+    };
+
     FNRIDevice* Device = nullptr;
     nri::PipelineLayout* Native = nullptr;
     std::vector<FNRIResourceLayout*> Layouts;
     std::vector<std::vector<nri::DescriptorRangeDesc>> Ranges;
+    std::vector<std::vector<uint32_t>> RangeIndices;
+    std::vector<FRootBinding> RootBindings;
 };
 
 class FNRIGraphicsPipeline final : public IRHIGraphicsPipeline
@@ -682,7 +693,8 @@ public:
     bool EndRenderPass() override;
     bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) override;
     bool SetComputePipeline(IRHIComputePipeline& Pipeline) override;
-    bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet) override;
+    bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet,
+        const FRHIBindingOffset* DynamicOffsets, uint32_t DynamicOffsetCount) override;
     bool SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount) override;
     bool SetIndexBuffer(const FRHIBufferView& Buffer, ERHIIndexFormat Format) override;
     bool SetViewport(const FRHIViewport& Viewport) override;
@@ -718,7 +730,25 @@ private:
     nri::CommandBuffer* Native = nullptr;
     FNRICommandAllocator* Allocator = nullptr;
     nri::DescriptorPool* DescriptorPool = nullptr;
+    struct FNativeBindingSetCache
+    {
+        const FNRIBindingSet* BindingSet = nullptr;
+        const FNRIPipelineLayout* PipelineLayout = nullptr;
+        uint32_t SetIndex = 0;
+        nri::DescriptorSet* NativeSet = nullptr;
+    };
+    struct FDynamicBindingDescriptor
+    {
+        const FNRIBindingSet* BindingSet = nullptr;
+        const FNRIPipelineLayout* PipelineLayout = nullptr;
+        uint32_t SetIndex = 0;
+        uint32_t Binding = 0;
+        nri::Descriptor* Descriptor = nullptr;
+    };
+
     std::vector<nri::Descriptor*> OwnedBufferViews;
+    std::vector<FNativeBindingSetCache> NativeBindingSets;
+    std::vector<FDynamicBindingDescriptor> DynamicBindingDescriptors;
     FNRIPipelineLayout* CurrentLayout = nullptr;
     nri::BindPoint CurrentBindPoint = nri::BindPoint::GRAPHICS;
     bool bRecording = false;
@@ -1066,9 +1096,13 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
 
     Layouts.clear();
     Ranges.clear();
+    RangeIndices.clear();
+    RootBindings.clear();
     Layouts.reserve(static_cast<size_t>(InLayouts.Num()));
     Ranges.resize(static_cast<size_t>(InLayouts.Num()));
+    RangeIndices.resize(static_cast<size_t>(InLayouts.Num()));
 
+    std::vector<nri::RootDescriptorDesc> RootDescriptors;
     for (int32_t SetIndex = 0; SetIndex < InLayouts.Num(); ++SetIndex)
     {
         auto* Layout = dynamic_cast<FNRIResourceLayout*>(InLayouts[SetIndex]);
@@ -1077,13 +1111,30 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
 
         Layouts.push_back(Layout);
         std::vector<nri::DescriptorRangeDesc>& SetRanges = Ranges[static_cast<size_t>(SetIndex)];
+        std::vector<uint32_t>& SetRangeIndices = RangeIndices[static_cast<size_t>(SetIndex)];
         const TArray<FRHIResourceBindingDesc>& Bindings = Layout->GetDesc().Bindings;
         SetRanges.reserve(static_cast<size_t>(Bindings.Num()));
+        SetRangeIndices.resize(static_cast<size_t>(Bindings.Num()), std::numeric_limits<uint32_t>::max());
 
-        for (const FRHIResourceBindingDesc& Binding : Bindings)
+        for (int32_t BindingIndex = 0; BindingIndex < Bindings.Num(); ++BindingIndex)
         {
+            const FRHIResourceBindingDesc& Binding = Bindings[BindingIndex];
             if (Binding.ArrayCount != 1)
                 return false;
+
+            if (Binding.bDynamicOffset)
+            {
+                if (Binding.Type != ERHIResourceBindingType::ConstantBuffer)
+                    return false;
+                nri::RootDescriptorDesc Root{};
+                Root.registerIndex = Binding.Binding;
+                Root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+                Root.shaderStages = ToNriStageMask(Binding.StageMask);
+                const uint32_t RootIndex = static_cast<uint32_t>(RootDescriptors.size());
+                RootDescriptors.push_back(Root);
+                RootBindings.push_back({static_cast<uint32_t>(SetIndex), Binding.Binding, RootIndex});
+                continue;
+            }
 
             nri::DescriptorRangeDesc Range{};
             Range.baseRegisterIndex = Binding.Binding;
@@ -1091,6 +1142,7 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
             Range.descriptorType = ToNriDescriptorType(Binding.Type);
             Range.shaderStages = ToNriStageMask(Binding.StageMask);
             Range.flags = nri::DescriptorRangeBits::NONE;
+            SetRangeIndices[static_cast<size_t>(BindingIndex)] = static_cast<uint32_t>(SetRanges.size());
             SetRanges.push_back(Range);
         }
     }
@@ -1104,6 +1156,8 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
         Sets[Index].rangeNum = static_cast<uint32_t>(Ranges[Index].size());
     }
 
+    Desc.rootDescriptors = RootDescriptors.empty() ? nullptr : RootDescriptors.data();
+    Desc.rootDescriptorNum = static_cast<uint32_t>(RootDescriptors.size());
     Desc.descriptorSets = Sets.empty() ? nullptr : Sets.data();
     Desc.descriptorSetNum = static_cast<uint32_t>(Sets.size());
 
@@ -1115,12 +1169,24 @@ uint32_t FNRIPipelineLayout::FindRangeIndex(uint32_t SetIndex, uint32_t Binding)
 {
     if (SetIndex >= Layouts.size())
         return std::numeric_limits<uint32_t>::max();
-
     const TArray<FRHIResourceBindingDesc>& Bindings = Layouts[SetIndex]->GetDesc().Bindings;
     for (int32_t Index = 0; Index < Bindings.Num(); ++Index)
         if (Bindings[Index].Binding == Binding)
-            return static_cast<uint32_t>(Index);
+            return RangeIndices[SetIndex][static_cast<size_t>(Index)];
     return std::numeric_limits<uint32_t>::max();
+}
+
+uint32_t FNRIPipelineLayout::FindRootDescriptorIndex(uint32_t SetIndex, uint32_t Binding) const
+{
+    for (const FRootBinding& Root : RootBindings)
+        if (Root.SetIndex == SetIndex && Root.Binding == Binding)
+            return Root.RootDescriptorIndex;
+    return std::numeric_limits<uint32_t>::max();
+}
+
+bool FNRIPipelineLayout::HasDescriptorRanges(uint32_t SetIndex) const
+{
+    return SetIndex < Ranges.size() && !Ranges[SetIndex].empty();
 }
 
 FNRIResourceLayout* FNRIPipelineLayout::GetResourceLayout(uint32_t SetIndex) const
@@ -1378,6 +1444,8 @@ bool FNRICommandList::Begin()
         if (Descriptor)
             Device->GetCore().DestroyDescriptor(Descriptor);
     OwnedBufferViews.clear();
+    NativeBindingSets.clear();
+    DynamicBindingDescriptors.clear();
     Device->ResetCommandDescriptorPool(DescriptorPool);
 
     if (Device->GetCore().BeginCommandBuffer(*Native, DescriptorPool) != nri::Result::SUCCESS)
@@ -1503,9 +1571,14 @@ bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
     return true;
 }
 
-bool FNRICommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet)
+bool FNRICommandList::SetBindingSet(
+    uint32_t SetIndex,
+    IRHIBindingSet& BindingSet,
+    const FRHIBindingOffset* DynamicOffsets,
+    uint32_t DynamicOffsetCount)
 {
-    if (!Device || !Native || !bRecording || !CurrentLayout)
+    if (!Device || !Native || !bRecording || !CurrentLayout
+        || (DynamicOffsetCount > 0 && !DynamicOffsets))
         return false;
     auto* NriSet = dynamic_cast<FNRIBindingSet*>(&BindingSet);
     if (!NriSet || !NriSet->IsValid())
@@ -1515,80 +1588,186 @@ bool FNRICommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSe
     if (!ResourceLayout || NriSet->GetDesc().Layout != ResourceLayout)
         return false;
 
-    nri::DescriptorSet* NativeSet = nullptr;
-    if (!Device->AllocateDescriptorSet(DescriptorPool, *CurrentLayout, SetIndex, NativeSet) || !NativeSet)
-        return false;
-
     const TArray<FRHIResourceBindingDesc>& LayoutBindings = ResourceLayout->GetDesc().Bindings;
-    for (const FRHIBindingResource& Resource : NriSet->GetDesc().Resources)
+    const TArray<FRHIBindingResource>& Resources = NriSet->GetDesc().Resources;
+
+    // Cache immutable descriptor tables. Per-draw constant-buffer offsets are
+    // emitted below as root-descriptor commands and do not allocate descriptor sets.
+    if (CurrentLayout->HasDescriptorRanges(SetIndex))
     {
-        const uint32_t RangeIndex = CurrentLayout->FindRangeIndex(SetIndex, Resource.Binding);
-        if (RangeIndex == std::numeric_limits<uint32_t>::max() || RangeIndex >= static_cast<uint32_t>(LayoutBindings.Num()))
+        nri::DescriptorSet* NativeSet = nullptr;
+        for (const FNativeBindingSetCache& Cached : NativeBindingSets)
+            if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
+                && Cached.SetIndex == SetIndex)
+            {
+                NativeSet = Cached.NativeSet;
+                break;
+            }
+
+        if (!NativeSet)
+        {
+            if (!Device->AllocateDescriptorSet(DescriptorPool, *CurrentLayout, SetIndex, NativeSet)
+                || !NativeSet)
+                return false;
+
+            for (const FRHIBindingResource& Resource : Resources)
+            {
+                const FRHIResourceBindingDesc* Binding = nullptr;
+                for (const FRHIResourceBindingDesc& Candidate : LayoutBindings)
+                    if (Candidate.Binding == Resource.Binding)
+                    {
+                        Binding = &Candidate;
+                        break;
+                    }
+                if (!Binding || Binding->bDynamicOffset)
+                    continue;
+
+                const uint32_t RangeIndex = CurrentLayout->FindRangeIndex(SetIndex, Resource.Binding);
+                if (RangeIndex == std::numeric_limits<uint32_t>::max())
+                    return false;
+
+                nri::Descriptor* Descriptor = nullptr;
+                switch (Binding->Type)
+                {
+                case ERHIResourceBindingType::ConstantBuffer:
+                case ERHIResourceBindingType::StorageBuffer:
+                {
+                    auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
+                    if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
+                        || Resource.BufferOffset > Buffer->GetDesc().Size
+                        || (Resource.BufferSize != 0
+                            && Resource.BufferSize > Buffer->GetDesc().Size - Resource.BufferOffset))
+                        return false;
+                    nri::BufferViewDesc ViewDesc{};
+                    ViewDesc.buffer = Buffer->GetNative();
+                    ViewDesc.type = Binding->Type == ERHIResourceBindingType::ConstantBuffer
+                        ? nri::BufferView::CONSTANT_BUFFER : nri::BufferView::STORAGE_BUFFER;
+                    ViewDesc.offset = Resource.BufferOffset;
+                    ViewDesc.size = Resource.BufferSize
+                        ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
+                    if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
+                        return false;
+                    OwnedBufferViews.push_back(Descriptor);
+                    break;
+                }
+                case ERHIResourceBindingType::SampledTexture:
+                case ERHIResourceBindingType::StorageTexture:
+                {
+                    auto* View = dynamic_cast<FNRITextureView*>(Resource.Texture);
+                    if (!View || View->GetDevice() != Device || !View->IsValid())
+                        return false;
+                    Descriptor = Binding->Type == ERHIResourceBindingType::SampledTexture
+                        ? View->GetSampledDescriptor() : View->GetStorageDescriptor();
+                    if (!Descriptor)
+                        return false;
+                    break;
+                }
+                case ERHIResourceBindingType::Sampler:
+                {
+                    auto* Sampler = dynamic_cast<FNRISampler*>(Resource.Sampler);
+                    if (!Sampler || Sampler->GetDevice() != Device || !Sampler->IsValid())
+                        return false;
+                    Descriptor = Sampler->GetNative();
+                    break;
+                }
+                default:
+                    return false;
+                }
+
+                nri::UpdateDescriptorRangeDesc Update{};
+                Update.descriptorSet = NativeSet;
+                Update.rangeIndex = RangeIndex;
+                Update.baseDescriptor = 0;
+                Update.descriptors = &Descriptor;
+                Update.descriptorNum = 1;
+                Device->GetCore().UpdateDescriptorRanges(&Update, 1);
+            }
+
+            NativeBindingSets.push_back({NriSet, CurrentLayout, SetIndex, NativeSet});
+        }
+
+        nri::SetDescriptorSetDesc SetDesc{};
+        SetDesc.setIndex = SetIndex;
+        SetDesc.descriptorSet = NativeSet;
+        SetDesc.bindPoint = CurrentBindPoint;
+        Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
+    }
+
+    // NRI models dynamic constant-buffer bindings as root descriptors. Keep
+    // their base views for this command-list lifetime and change only the offset.
+    for (const FRHIBindingResource& Resource : Resources)
+    {
+        const FRHIResourceBindingDesc* Binding = nullptr;
+        for (const FRHIResourceBindingDesc& Candidate : LayoutBindings)
+            if (Candidate.Binding == Resource.Binding)
+            {
+                Binding = &Candidate;
+                break;
+            }
+        if (!Binding || !Binding->bDynamicOffset)
+            continue;
+        if (Binding->Type != ERHIResourceBindingType::ConstantBuffer)
             return false;
 
-        const FRHIResourceBindingDesc& Binding = LayoutBindings[static_cast<int32_t>(RangeIndex)];
+        auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
+        if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
+            || Resource.BufferOffset > Buffer->GetDesc().Size)
+            return false;
+
+        uint64_t DynamicOffset = 0;
+        for (uint32_t Index = 0; Index < DynamicOffsetCount; ++Index)
+            if (DynamicOffsets[Index].Binding == Resource.Binding)
+            {
+                DynamicOffset = DynamicOffsets[Index].Offset;
+                break;
+            }
+
+        const uint64_t BufferRange = Resource.BufferSize
+            ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
+        if (DynamicOffset > Buffer->GetDesc().Size - Resource.BufferOffset
+            || BufferRange > Buffer->GetDesc().Size - Resource.BufferOffset - DynamicOffset)
+            return false;
+
+        const uint32_t Alignment = std::max(1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
+        const uint64_t EffectiveOffset = Resource.BufferOffset + DynamicOffset;
+        if (EffectiveOffset % Alignment != 0
+            || DynamicOffset > std::numeric_limits<uint32_t>::max())
+            return false;
+
+        const uint32_t RootIndex = CurrentLayout->FindRootDescriptorIndex(SetIndex, Resource.Binding);
+        if (RootIndex == std::numeric_limits<uint32_t>::max())
+            return false;
+
         nri::Descriptor* Descriptor = nullptr;
-        switch (Binding.Type)
+        for (const FDynamicBindingDescriptor& Cached : DynamicBindingDescriptors)
+            if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
+                && Cached.SetIndex == SetIndex && Cached.Binding == Resource.Binding)
+            {
+                Descriptor = Cached.Descriptor;
+                break;
+            }
+
+        if (!Descriptor)
         {
-        case ERHIResourceBindingType::ConstantBuffer:
-        case ERHIResourceBindingType::StorageBuffer:
-        {
-            auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
-            if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
-                || Resource.BufferOffset > Buffer->GetDesc().Size
-                || (Resource.BufferSize != 0
-                    && Resource.BufferSize > Buffer->GetDesc().Size - Resource.BufferOffset))
-                return false;
             nri::BufferViewDesc ViewDesc{};
             ViewDesc.buffer = Buffer->GetNative();
-            ViewDesc.type = Binding.Type == ERHIResourceBindingType::ConstantBuffer
-                ? nri::BufferView::CONSTANT_BUFFER : nri::BufferView::STORAGE_BUFFER;
+            ViewDesc.type = nri::BufferView::CONSTANT_BUFFER;
             ViewDesc.offset = Resource.BufferOffset;
-            ViewDesc.size = Resource.BufferSize
-                ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
+            ViewDesc.size = BufferRange;
             if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
                 return false;
             OwnedBufferViews.push_back(Descriptor);
-            break;
-        }
-        case ERHIResourceBindingType::SampledTexture:
-        case ERHIResourceBindingType::StorageTexture:
-        {
-            auto* View = dynamic_cast<FNRITextureView*>(Resource.Texture);
-            if (!View || View->GetDevice() != Device || !View->IsValid())
-                return false;
-            Descriptor = Binding.Type == ERHIResourceBindingType::SampledTexture
-                ? View->GetSampledDescriptor() : View->GetStorageDescriptor();
-            if (!Descriptor)
-                return false;
-            break;
-        }
-        case ERHIResourceBindingType::Sampler:
-        {
-            auto* Sampler = dynamic_cast<FNRISampler*>(Resource.Sampler);
-            if (!Sampler || Sampler->GetDevice() != Device || !Sampler->IsValid())
-                return false;
-            Descriptor = Sampler->GetNative();
-            break;
-        }
-        default:
-            return false;
+            DynamicBindingDescriptors.push_back({NriSet, CurrentLayout, SetIndex, Resource.Binding, Descriptor});
         }
 
-        nri::UpdateDescriptorRangeDesc Update{};
-        Update.descriptorSet = NativeSet;
-        Update.rangeIndex = RangeIndex;
-        Update.baseDescriptor = 0;
-        Update.descriptors = &Descriptor;
-        Update.descriptorNum = 1;
-        Device->GetCore().UpdateDescriptorRanges(&Update, 1);
+        nri::SetRootDescriptorDesc RootDesc{};
+        RootDesc.rootDescriptorIndex = RootIndex;
+        RootDesc.descriptor = Descriptor;
+        RootDesc.offset = static_cast<uint32_t>(DynamicOffset);
+        RootDesc.bindPoint = CurrentBindPoint;
+        Device->GetCore().CmdSetRootDescriptor(*Native, RootDesc);
     }
 
-    nri::SetDescriptorSetDesc SetDesc{};
-    SetDesc.setIndex = SetIndex;
-    SetDesc.descriptorSet = NativeSet;
-    SetDesc.bindPoint = CurrentBindPoint;
-    Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
     return true;
 }
 
@@ -2418,6 +2597,7 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     Result.MaxVertexAttributes = NativeDesc.shaderStage.vertex.attributeMaxNum;
     Result.TextureTransferRowPitchAlignment = std::max(1u, NativeDesc.memoryAlignment.uploadBufferTextureRow);
     Result.TextureTransferSlicePitchAlignment = std::max(1u, NativeDesc.memoryAlignment.uploadBufferTextureSlice);
+    Result.ConstantBufferOffsetAlignment = std::max(1u, NativeDesc.memoryAlignment.constantBufferOffset);
     Result.SupportedSampleCounts = 1u << 1; // Per-format multisampling is queried separately.
     return Result;
 }
