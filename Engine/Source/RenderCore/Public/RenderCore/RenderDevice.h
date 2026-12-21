@@ -58,6 +58,9 @@ public:
     // Backends that do not opt into a dedicated RHI thread execute inline on the
     // calling Render Thread, preserving context/thread-affinity constraints.
     bool ExecuteRHICommand(std::function<bool()> Command);
+    // Provides a provider-neutral device interface only for the duration of a
+    // command on the device's serialized RHI owner thread.
+    bool ExecuteRHICommand(std::function<bool(IRHIDevice&)> Command);
 
     bool IsInitialized() const;
     ERenderGraphicsAPI GetGraphicsAPI() const;
