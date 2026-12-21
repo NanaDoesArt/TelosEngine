@@ -180,6 +180,8 @@ struct FRHIDeviceCapabilities
     uint32_t MaxVertexAttributes = 8;
     uint32_t TextureTransferRowPitchAlignment = 1;
     uint32_t TextureTransferSlicePitchAlignment = 1;
+    // Byte alignment required for offsets into constant-buffer views.
+    uint32_t ConstantBufferOffsetAlignment = 1;
     // Bit N is set when an attachment sample count of N is supported.
     uint32_t SupportedSampleCounts = 1u << 1;
 };
