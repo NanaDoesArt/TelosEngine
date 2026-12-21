@@ -1112,7 +1112,6 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         return;
 
     ++TestFrameNumber;
-    bool bOffscreenFrameSucceeded = true;
 
     if (OffscreenTargetA.IsValid())
     {
@@ -1143,7 +1142,7 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         return;
     }
 
-    if (TestFrameNumber == 4 && bOffscreenFrameSucceeded)
+    if (TestFrameNumber == 4)
     {
         TELOS_LOG(LogCore, Info,
             "[RenderTest] Both offscreen targets completed a full three-slot frame-ring wrap.");
