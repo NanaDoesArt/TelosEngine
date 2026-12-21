@@ -42,7 +42,6 @@ public:
     uint64_t AddPrimitive(const FScenePrimitive& Primitive);
     bool UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& Primitive);
     bool RemovePrimitive(uint64_t PrimitiveId);
-    FScenePrimitive* FindPrimitive(uint64_t PrimitiveId);
     const FScenePrimitive* FindPrimitive(uint64_t PrimitiveId) const;
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
     const FScenePrimitive* GetPrimitiveAt(uint32_t Index) const;
