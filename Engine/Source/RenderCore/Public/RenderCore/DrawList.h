@@ -77,6 +77,9 @@ private:
     TArray<FUniformBindingState> UniformBindings;
     int32_t UniformBindingCount = 0;
     TArray<uint8_t> UniformData;
+    // Packet-local uniform bindings validated once, then reused by the emitter's
+    // comparisons, writes and state-cache commit.
+    TArray<const FDrawUniformBinding*> EffectiveUniforms;
 };
 
 // A submission-ordered list of draw packets shared by scene and UI drawing.
