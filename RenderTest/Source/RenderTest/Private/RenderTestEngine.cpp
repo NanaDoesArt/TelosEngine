@@ -232,11 +232,11 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     OffscreenTargetA = MakeUnique<FRenderTargetResource>();
     OffscreenTargetB = MakeUnique<FRenderTargetResource>();
 
-    const FRenderTestVertex Vertices[3] = {
+    const std::array<FRenderTestVertex, 3> Vertices{{
         {{0.0f, -0.75f, -0.75f}, {0.0f, 0.0f}},
         {{0.0f,  0.75f, -0.75f}, {1.0f, 0.0f}},
         {{0.0f,  0.00f,  0.75f}, {0.5f, 1.0f}}
-    };
+    }};
 
     FRenderVertexBufferDesc VertexDesc;
     VertexDesc.DebugName = "RenderTestSharedTriangleVertices";
@@ -262,7 +262,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
 
     const bool bCreated = Device->ExecuteRHICommand([this, &VertexDesc, Vertices, &TargetDesc](IRHIDevice&)
     {
-        return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices)
+        return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data())
             && CreateTestProgram(*TestProgram)
             && CreateTestTexture(*TestTexture)
             && OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc)
@@ -702,11 +702,11 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
     if (!Device)
         return false;
 
-    const FRenderTestVertex Vertices[3] = {
+    const std::array<FRenderTestVertex, 3> Vertices{{
         {{0.0f, -0.75f, -0.75f}, {0.0f, 0.0f}},
         {{0.0f,  0.75f, -0.75f}, {1.0f, 0.0f}},
         {{0.0f,  0.00f,  0.75f}, {0.5f, 1.0f}}
-    };
+    }};
     FRenderVertexBufferDesc Desc;
     Desc.DebugName = "RenderTestReplacementVertices";
     Desc.Size = static_cast<uint32_t>(sizeof(Vertices));
@@ -722,7 +722,7 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
     TSharedPtr<FVertexBuffer> Replacement = MakeShared<FVertexBuffer>();
     if (!Device->ExecuteRHICommand([this, &Replacement, &Desc, Vertices](IRHIDevice&)
         {
-            return Replacement->Create(*GetRenderDevice(), Desc, Vertices);
+            return Replacement->Create(*GetRenderDevice(), Desc, Vertices.data());
         }))
     {
         return false;
