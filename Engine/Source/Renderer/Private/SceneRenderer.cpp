@@ -163,18 +163,18 @@ namespace
 
 FSceneRenderer::~FSceneRenderer() = default;
 
-FShaderProgram* FSceneRenderer::FindOrCreateProgram(
+TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     FSceneRenderContext& Context,
     const FScenePrimitive& Primitive)
 {
-    if (Primitive.Program && Primitive.Program->IsValid())
+    if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
     {
         return Primitive.Program;
     }
 
     if (!Context.ShaderPrograms)
     {
-        return nullptr;
+        return TSharedPtr<FShaderProgram>();
     }
 
     FRenderDevice* Device = Context.Target.GetRenderDevice();
@@ -194,8 +194,8 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
             // A failed compile is retained too, so a broken shader does not spawn
             // another compiler process every frame. Changing the source retries it.
             return Cached.Program.IsValid() && Cached.Program->IsValid()
-                ? Cached.Program.Get()
-                : nullptr;
+                ? Cached.Program
+                : TSharedPtr<FShaderProgram>();
         }
 
         // Updating a primitive's source invalidates its previous GPU program.
@@ -207,7 +207,7 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
     FCachedProgram& Cached = CachedPrograms[CachedPrograms.Num() - 1];
     Cached.PrimitiveId = Primitive.Id;
     Cached.SourceDesc = Primitive.ShaderSource;
-    Cached.Program = MakeUnique<FShaderProgram>();
+    Cached.Program = MakeShared<FShaderProgram>();
 
     if (!Context.ShaderPrograms->CreateProgram(
         *Device,
@@ -220,7 +220,7 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
         return nullptr;
     }
 
-    return Cached.Program.Get();
+    return Cached.Program;
 }
 
 void FSceneRenderer::RenderViewFamily(
@@ -256,18 +256,18 @@ void FSceneRenderer::RenderViewFamily(
                     continue;
 
                 const FRenderVertexBufferDesc* VertexDesc =
-                    Primitive->VertexBuffer ? &Primitive->VertexBuffer->GetDesc() : nullptr;
+                    Primitive->VertexBuffer.IsValid() ? &Primitive->VertexBuffer->GetDesc() : nullptr;
                 TELOS_LOG(LogCore, Info,
                     "[Renderer] Primitive {}: renderable={}, vertexBuffer={}, size={}, stride={}, vertices={}, indices={}, viewProjectionUniform='{}'.",
                     Primitive->Id,
                     Primitive->IsRenderable(),
-                    Primitive->VertexBuffer && Primitive->VertexBuffer->IsValid(),
+                    Primitive->VertexBuffer.IsValid() && Primitive->VertexBuffer->IsValid(),
                     VertexDesc ? VertexDesc->Size : 0,
                     VertexDesc ? VertexDesc->Layout.Stride : 0,
                     Primitive->VertexCount,
                     Primitive->IndexCount,
-                    Primitive->ViewProjectionUniform
-                        ? Primitive->ViewProjectionUniform->GetDesc().Name.CStr()
+                    Primitive->ViewProjectionUniform.IsValid()
+                        ? Primitive->ViewProjectionUniform.GetDesc().Name.CStr()
                         : "<none>");
             }
 
@@ -293,8 +293,8 @@ void FSceneRenderer::RenderViewFamily(
             if (!Primitive || !Primitive->IsRenderable())
                 continue;
 
-            FShaderProgram* Program = FindOrCreateProgram(Context, *Primitive);
-            if (!Program || !Program->IsValid())
+            TSharedPtr<FShaderProgram> Program = FindOrCreateProgram(Context, *Primitive);
+            if (!Program.IsValid() || !Program->IsValid())
             {
                 TELOS_LOG(LogCore, Warning,
                     "[Renderer] Primitive {} has no valid shader program; draw skipped.",
@@ -304,35 +304,35 @@ void FSceneRenderer::RenderViewFamily(
 
             Context.Pass.SetPipelineState(Primitive->PipelineState);
             Context.Pass.BindVertexBuffer(*Primitive->VertexBuffer);
-            Context.Pass.BindProgram(*Program);
+            Context.Pass.BindProgram(Program);
 
-            if (Primitive->ViewProjectionUniform)
+            if (Primitive->ViewProjectionUniform.IsValid())
             {
                 const bool bSet = Context.Pass.SetUniform(
-                    *Primitive->ViewProjectionUniform,
+                    Primitive->ViewProjectionUniform,
                     &View.ViewProjectionMatrix,
                     1);
                 if (!bSet)
                 {
                     TELOS_LOG(LogCore, Warning,
                         "[Renderer] Failed to set view-projection uniform '{}' for primitive {}.",
-                        Primitive->ViewProjectionUniform->GetDesc().Name.CStr(),
+                        Primitive->ViewProjectionUniform.GetDesc().Name.CStr(),
                         Primitive->Id);
                 }
             }
 
-            if (Primitive->WorldTransformUniform)
+            if (Primitive->WorldTransformUniform.IsValid())
                 Context.Pass.SetUniform(
-                    *Primitive->WorldTransformUniform,
+                    Primitive->WorldTransformUniform,
                     Primitive->WorldTransform,
                     1);
 
-            if (Primitive->BaseColorSampler && Primitive->BaseColorTexture
+            if (Primitive->BaseColorSampler.IsValid() && Primitive->BaseColorTexture.IsValid()
                 && Primitive->BaseColorTexture->IsValid())
             {
                 Context.Pass.BindTexture(
                     0,
-                    *Primitive->BaseColorSampler,
+                    Primitive->BaseColorSampler,
                     *Primitive->BaseColorTexture);
             }
 
