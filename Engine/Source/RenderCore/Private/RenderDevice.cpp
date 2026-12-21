@@ -10,6 +10,7 @@
 #include <future>
 #include <mutex>
 #include <thread>
+#include <limits>
 #include <utility>
 
 class FRHISubmissionThread
@@ -226,6 +227,20 @@ bool FRenderDevice::Initialize(const FRenderDeviceDesc& Desc)
             SubmissionThread.Reset();
         }
     }
+
+    const bool bRetirementFenceCreated = ExecuteRHICommand([this]()
+    {
+        GraphicsRetirementFence = Device->CreateFence();
+        return GraphicsRetirementFence.IsValid();
+    });
+    if (!bRetirementFenceCreated)
+    {
+        GraphicsRetirementFence.Reset();
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Failed to create graphics retirement timeline; deferred scene resources "
+            "will use the conservative synchronization fallback.");
+    }
+    LastGraphicsRetirementValue = 0;
     return true;
 }
 
@@ -233,6 +248,8 @@ void FRenderDevice::Shutdown()
 {
     if (!Device.IsValid())
     {
+        GraphicsRetirementFence.Reset();
+        LastGraphicsRetirementValue = 0;
         if (SubmissionThread.IsValid())
         {
             SubmissionThread->Stop();
@@ -246,6 +263,8 @@ void FRenderDevice::Shutdown()
         if (Device.IsValid() && Device->IsInitialized())
         {
             Device->WaitIdle();
+            GraphicsRetirementFence.Reset();
+            LastGraphicsRetirementValue = 0;
             Device->Shutdown();
         }
         Device.Reset();
@@ -305,6 +324,18 @@ ERenderGraphicsAPI FRenderDevice::GetGraphicsAPI() const
 {
     return IsInitialized() ? FromRHIGraphicsAPI(Device->GetGraphicsAPI())
         : ERenderGraphicsAPI::Default;
+}
+
+uint64_t FRenderDevice::GetNextGraphicsRetirementValue() const
+{
+    return LastGraphicsRetirementValue == std::numeric_limits<uint64_t>::max()
+        ? 0 : LastGraphicsRetirementValue + 1;
+}
+
+void FRenderDevice::CommitGraphicsRetirementValue(uint64_t Value)
+{
+    if (Value > LastGraphicsRetirementValue)
+        LastGraphicsRetirementValue = Value;
 }
 
 IRHIDevice* FRenderDevice::GetRHI() const
