@@ -120,14 +120,10 @@ void WPrimitiveComponent::SetIndexedGeometryRange(uint32_t InIndexCount, uint32_
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetWorldTransform(const float* Matrix)
+void WPrimitiveComponent::SetWorldTransform(const FTransform3f& Transform)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetWorldTransform");
-    if (!Matrix)
-        return;
-
-    for (uint32_t Index = 0; Index < 16; ++Index)
-        RenderData.WorldTransform[Index] = Matrix[Index];
+    RenderData.WorldTransform = Transform;
     MarkRenderTransformDirty();
 }
 
