@@ -227,6 +227,12 @@ void REngine::Init()
     CreateWorld(EWorldContextType::Game, GameInstance);
 }
 
+bool REngine::ExecuteRenderThreadCommand(FRenderThread::FCommand Command)
+{
+    return Command && RenderThread.IsValid() && RenderThread->IsRunning()
+        && RenderThread->ExecuteSync(std::move(Command));
+}
+
 void REngine::Start()
 {
     for (const FWorldContext& Context : WorldContexts)
