@@ -466,7 +466,7 @@ void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 
 void FRenderPass::BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer)
 {
-    if (!Buffer.IsValid() || !bRecording)
+    if (!Buffer.IsValid() || !Buffer->IsValid() || !bRecording)
         return;
     BindVertexBuffer(*Buffer);
     if (CurrentVertexBuffer != Buffer.Get())
@@ -481,7 +481,7 @@ void FRenderPass::BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer)
 
 void FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
 {
-    if (!Buffer.IsValid() || !bRecording)
+    if (!Buffer.IsValid() || !Buffer->IsValid() || !bRecording)
         return;
     BindIndexBuffer(*Buffer);
 
