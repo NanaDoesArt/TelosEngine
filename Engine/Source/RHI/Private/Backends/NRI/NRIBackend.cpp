@@ -248,6 +248,10 @@ namespace
         nri::AccessStage Result{};
         switch (State)
         {
+        case ERHIResourceState::HostWrite:
+            Result.access = nri::AccessBits::HOST_WRITE;
+            Result.stages = nri::StageBits::HOST;
+            break;
         case ERHIResourceState::VertexBuffer:
             Result.access = nri::AccessBits::VERTEX_BUFFER;
             Result.stages = nri::StageBits::VERTEX_SHADER;
@@ -305,6 +309,7 @@ namespace
         switch (State)
         {
         case ERHIResourceState::Present: return nri::Layout::PRESENT;
+        case ERHIResourceState::HostWrite: return nri::Layout::GENERAL;
         case ERHIResourceState::RenderTarget: return nri::Layout::COLOR_ATTACHMENT;
         case ERHIResourceState::DepthWrite: return nri::Layout::DEPTH_STENCIL_ATTACHMENT;
         case ERHIResourceState::DepthRead: return nri::Layout::DEPTH_STENCIL_READONLY;
@@ -402,12 +407,24 @@ public:
     nri::Texture* GetNative() const { return Native; }
     FNRIDevice* GetDevice() const { return Device; }
     bool OwnsNative() const { return bOwnsNative; }
+    uint32_t GetSubresourceCount() const { return static_cast<uint32_t>(SubresourceStates.size()); }
+    ERHIResourceState GetSubresourceState(uint32_t Subresource) const
+    {
+        return Subresource < SubresourceStates.size()
+            ? SubresourceStates[Subresource] : ERHIResourceState::Undefined;
+    }
+    void SetSubresourceState(uint32_t Subresource, ERHIResourceState State)
+    {
+        if (Subresource < SubresourceStates.size())
+            SubresourceStates[Subresource] = State;
+    }
 
 private:
     FNRIDevice* Device = nullptr;
     nri::Texture* Native = nullptr;
     FRHITextureDesc Desc;
     bool bOwnsNative = false;
+    std::vector<ERHIResourceState> SubresourceStates;
 };
 
 class FNRITextureView final : public IRHITextureView
@@ -725,6 +742,7 @@ public:
     FNRIDevice* GetDevice() const { return Device; }
     bool IsExecutable() const { return bExecutable; }
     ERHICommandQueueType GetQueueType() const { return Allocator ? Allocator->GetType() : ERHICommandQueueType::Graphics; }
+    void CommitPendingTextureStates();
 
 private:
     FNRIDevice* Device = nullptr;
@@ -746,10 +764,17 @@ private:
         uint32_t Binding = 0;
         nri::Descriptor* Descriptor = nullptr;
     };
+    struct FPendingTextureState
+    {
+        FNRITexture* Texture = nullptr;
+        uint32_t Subresource = 0;
+        ERHIResourceState State = ERHIResourceState::Undefined;
+    };
 
     std::vector<nri::Descriptor*> OwnedBufferViews;
     std::vector<FNativeBindingSetCache> NativeBindingSets;
     std::vector<FDynamicBindingDescriptor> DynamicBindingDescriptors;
+    std::vector<FPendingTextureState> PendingTextureStates;
     FNRIPipelineLayout* CurrentLayout = nullptr;
     nri::BindPoint CurrentBindPoint = nri::BindPoint::GRAPHICS;
     bool bRecording = false;
@@ -958,7 +983,9 @@ bool FNRIBuffer::Readback(uint64_t Offset, void* Data, uint64_t Size)
 
 FNRITexture::FNRITexture(FNRIDevice& InDevice, nri::Texture* InNative,
     const FRHITextureDesc& InDesc, bool bInOwnsNative)
-    : Device(&InDevice), Native(InNative), Desc(InDesc), bOwnsNative(bInOwnsNative)
+    : Device(&InDevice), Native(InNative), Desc(InDesc), bOwnsNative(bInOwnsNative),
+      SubresourceStates(static_cast<size_t>(InDesc.NumMips) * InDesc.ArrayLayers,
+          ERHIResourceState::Undefined)
 {
 }
 
@@ -1372,6 +1399,7 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
             || !NriCommandList->GetNative() || !NriCommandList->IsExecutable())
             return ERHIResult::Failure;
         CommandBuffers.push_back(NriCommandList->GetNative());
+        RecordedCommandLists.push_back(NriCommandList);
     }
 
     for (const FRHIQueueFencePoint& Point : Desc.Waits)
@@ -1517,6 +1545,7 @@ bool FNRICommandList::Begin()
     OwnedBufferViews.clear();
     NativeBindingSets.clear();
     DynamicBindingDescriptors.clear();
+    PendingTextureStates.clear();
     Device->ResetCommandDescriptorPool(DescriptorPool);
 
     if (Device->GetCore().BeginCommandBuffer(*Native, DescriptorPool) != nri::Result::SUCCESS)
