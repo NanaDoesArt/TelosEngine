@@ -142,8 +142,6 @@ RRenderTestEngine::~RRenderTestEngine() = default;
 void RRenderTestEngine::Init()
 {
     RDefaultEngine::Init();
-    if (IsExitRequested())
-        return;
 
     if (!InitializeRenderTests())
     {
