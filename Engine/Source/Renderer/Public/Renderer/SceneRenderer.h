@@ -2,6 +2,7 @@
 
 #include "RendererAPI.h"
 #include "Renderer/SceneViewFamily.h"
+#include "Renderer/SceneDrawPacket.h"
 #include "Containers/Array.h"
 #include "Math/IntRect.h"
 #include "RenderCore/GPUResources.h"
@@ -42,6 +43,11 @@ private:
     TSharedPtr<FShaderProgram> FindOrCreateProgram(
         FSceneRenderContext& Context,
         const struct FScenePrimitive& Primitive);
+
+    void EmitDraw(
+        FSceneRenderContext& Context,
+        const FSceneView& View,
+        const FSceneDrawPacket& Packet);
 
     TArray<FCachedProgram> CachedPrograms;
     uint64_t ProgramCacheClock = 0;

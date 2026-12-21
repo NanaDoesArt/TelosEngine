@@ -5,9 +5,11 @@
 #include "Async/ThreadPool.h"
 
 #include "Renderer/Scene.h"
+#include "Renderer/SceneDrawPacket.h"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <cstddef>
 #include <atomic>
 #include <latch>
@@ -160,6 +162,74 @@ namespace
                 OutPrimitives.Add(Primitive);
     }
 
+    FSceneDrawPacket MakeSceneDrawPacket(
+        const FScenePrimitive& Primitive,
+        TSharedPtr<FShaderProgram> Program)
+    {
+        FSceneDrawPacket Packet;
+        Packet.Primitive = &Primitive;
+        Packet.Program = std::move(Program);
+        Packet.PipelineState = Primitive.PipelineState;
+        Packet.VertexBuffer = Primitive.VertexBuffer;
+        if (Primitive.IndexCount > 0)
+        {
+            Packet.bIndexed = true;
+            Packet.IndexBuffer = Primitive.IndexBuffer;
+            Packet.IndexCount = Primitive.IndexCount;
+            Packet.FirstIndex = Primitive.FirstIndex;
+        }
+        Packet.VertexCount = Primitive.VertexCount;
+        Packet.FirstVertex = Primitive.FirstVertex;
+        if (Primitive.BaseColorSampler.IsValid()
+            && Primitive.BaseColorTexture.IsValid()
+            && Primitive.BaseColorTexture->IsValid())
+        {
+            FSceneDrawTextureBinding Binding;
+            Binding.Stage = 0;
+            Binding.SamplerUniform = &Primitive.BaseColorSampler;
+            Binding.Texture = Primitive.BaseColorTexture;
+            Packet.TextureBindings.Add(Binding);
+        }
+        return Packet;
+    }
+
+    uint64_t SceneDrawPacketSortKey(const FSceneDrawPacket& Packet)
+    {
+        uint64_t Key = 1469598103934665603ull;
+        const auto Mix = [&Key](uint64_t Value)
+        {
+            Key ^= Value;
+            Key *= 1099511628211ull;
+        };
+        const auto MixPointer = [&Key, &Mix](const void* Value)
+        {
+            Mix(reinterpret_cast<uint64_t>(Value));
+        };
+        MixPointer(reinterpret_cast<const void*>(
+            Packet.Program.IsValid() ? Packet.Program.Get() : nullptr));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.CullMode));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.DepthCompare));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.bDepthTest));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.bDepthWrite));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.bBlendEnabled));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.FrontFace));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.PolygonMode));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.bStencilTest));
+        Mix(static_cast<uint64_t>(Packet.PipelineState.SampleCount));
+        MixPointer(reinterpret_cast<const void*>(Packet.VertexBuffer.Get()));
+        MixPointer(reinterpret_cast<const void*>(Packet.IndexBuffer.Get()));
+        for (const FSceneDrawTextureBinding& Binding : Packet.TextureBindings)
+        {
+            MixPointer(reinterpret_cast<const void*>(Binding.SamplerUniform));
+            MixPointer(reinterpret_cast<const void*>(Binding.Texture.Get()));
+        }
+        return Key;
+    }
+
+    bool SceneDrawPacketLess(const FSceneDrawPacket& A, const FSceneDrawPacket& B)
+    {
+        return SceneDrawPacketSortKey(A) < SceneDrawPacketSortKey(B);
+    }
 }
 
 FSceneRenderer::~FSceneRenderer() = default;
@@ -226,6 +296,70 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     return Cached.Program;
 }
 
+void FSceneRenderer::EmitDraw(
+    FSceneRenderContext& Context,
+    const FSceneView& View,
+    const FSceneDrawPacket& Packet)
+{
+    if (!Packet.Primitive || !Packet.Program.IsValid() || !Packet.Program->IsValid()
+        || !Packet.VertexBuffer.IsValid())
+    {
+        return;
+    }
+
+    Context.Pass.SetPipelineState(Packet.PipelineState);
+    Context.Pass.BindVertexBuffer(*Packet.VertexBuffer);
+    Context.Pass.BindProgram(*Packet.Program);
+
+    if (FShaderUniform* TimeUniform = Packet.Program->FindUniformBinding("u_time"))
+        Context.Pass.SetUniform(*TimeUniform, &ElapsedTimeSeconds, 1);
+
+    if (Packet.Primitive->ViewProjectionUniform.IsValid())
+    {
+        const bool bSet = Context.Pass.SetUniform(
+            Packet.Primitive->ViewProjectionUniform,
+            &View.ViewProjectionMatrix,
+            1);
+        if (!bSet)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Renderer] Failed to set view-projection uniform '{}' for primitive {}.",
+                Packet.Primitive->ViewProjectionUniform.GetDesc().Name.CStr(),
+                Packet.Primitive->Id);
+        }
+    }
+
+    if (Packet.Primitive->WorldTransformUniform.IsValid())
+    {
+        const FMatrix4x4f WorldMatrix = Packet.Primitive->WorldTransform.ToMatrix();
+        Context.Pass.SetUniform(
+            Packet.Primitive->WorldTransformUniform,
+            &WorldMatrix,
+            1);
+    }
+
+    for (const FSceneDrawTextureBinding& Binding : Packet.TextureBindings)
+    {
+        if (Binding.SamplerUniform && Binding.Texture.IsValid() && Binding.Texture->IsValid())
+        {
+            Context.Pass.BindTexture(
+                Binding.Stage,
+                *Binding.SamplerUniform,
+                *Binding.Texture);
+        }
+    }
+
+    if (Packet.bIndexed && Packet.IndexBuffer.IsValid())
+    {
+        Context.Pass.BindIndexBuffer(*Packet.IndexBuffer);
+        Context.Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex);
+    }
+    else
+    {
+        Context.Pass.Draw(Packet.VertexCount, Packet.FirstVertex);
+    }
+}
+
 void FSceneRenderer::RenderViewFamily(
     FSceneRenderContext& Context,
     const FSceneViewFamily& ViewFamily)
@@ -279,6 +413,10 @@ void FSceneRenderer::RenderViewFamily(
         Context.Pass.Begin(Context.Target, View.ViewRect);
         Context.Pass.Clear();
 
+        // Build renderer-owned draw packets in scene order, then sort the
+        // opaque ones by pipeline, shader and resource state. Transparent
+        // draws preserve their required (scene) ordering.
+        std::vector<FSceneDrawPacket> DrawPackets;
         for (const FScenePrimitive* Primitive : VisiblePrimitives)
         {
             if (!Primitive || !Primitive->IsRenderable())
@@ -293,56 +431,28 @@ void FSceneRenderer::RenderViewFamily(
                 continue;
             }
 
-            Context.Pass.SetPipelineState(Primitive->PipelineState);
-            Context.Pass.BindVertexBuffer(Primitive->VertexBuffer);
-            Context.Pass.BindProgram(Program);
-
-            if (FShaderUniform* TimeUniform = Program->FindUniformBinding("u_time"))
-                Context.Pass.SetUniform(*TimeUniform, &ElapsedTimeSeconds, 1);
-
-            if (Primitive->ViewProjectionUniform.IsValid())
-            {
-                const bool bSet = Context.Pass.SetUniform(
-                    Primitive->ViewProjectionUniform,
-                    &View.ViewProjectionMatrix,
-                    1);
-                if (!bSet)
-                {
-                    TELOS_LOG(LogCore, Warning,
-                        "[Renderer] Failed to set view-projection uniform '{}' for primitive {}.",
-                        Primitive->ViewProjectionUniform.GetDesc().Name.CStr(),
-                        Primitive->Id);
-                }
-            }
-
-            if (Primitive->WorldTransformUniform.IsValid())
-            {
-                const FMatrix4x4f WorldMatrix = Primitive->WorldTransform.ToMatrix();
-                Context.Pass.SetUniform(
-                    Primitive->WorldTransformUniform,
-                    &WorldMatrix,
-                    1);
-            }
-
-            if (Primitive->BaseColorSampler.IsValid() && Primitive->BaseColorTexture.IsValid()
-                && Primitive->BaseColorTexture->IsValid())
-            {
-                Context.Pass.BindTexture(
-                    0,
-                    Primitive->BaseColorSampler,
-                    Primitive->BaseColorTexture);
-            }
-
-            if (Primitive->IndexCount > 0)
-            {
-                Context.Pass.BindIndexBuffer(Primitive->IndexBuffer);
-                Context.Pass.DrawIndexed(Primitive->IndexCount, Primitive->FirstIndex);
-            }
-            else
-            {
-                Context.Pass.Draw(Primitive->VertexCount, Primitive->FirstVertex);
-            }
+            DrawPackets.push_back(MakeSceneDrawPacket(*Primitive, std::move(Program)));
         }
+
+        std::vector<const FSceneDrawPacket*> OpaquePackets;
+        std::vector<const FSceneDrawPacket*> TransparentPackets;
+        for (const FSceneDrawPacket& Packet : DrawPackets)
+        {
+            if (Packet.IsOpaque())
+                OpaquePackets.push_back(&Packet);
+            else
+                TransparentPackets.push_back(&Packet);
+        }
+        std::stable_sort(OpaquePackets.begin(), OpaquePackets.end(),
+            [](const FSceneDrawPacket* A, const FSceneDrawPacket* B)
+            {
+                return SceneDrawPacketLess(*A, *B);
+            });
+
+        for (const FSceneDrawPacket* Packet : OpaquePackets)
+            EmitDraw(Context, View, *Packet);
+        for (const FSceneDrawPacket* Packet : TransparentPackets)
+            EmitDraw(Context, View, *Packet);
 
         Context.Pass.End();
     }
