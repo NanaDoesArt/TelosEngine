@@ -266,14 +266,12 @@ void FEngineLoop::Tick()
     catch (const std::exception& Exception)
     {
         TELOS_LOG(LogCore, Error, "[Launch] Engine Tick() threw: {}", Exception.what());
-        ExitCode = 9;
-        RequestExit();
+        RequestExit(9);
     }
     catch (...)
     {
         TELOS_LOG(LogCore, Error, "[Launch] Engine Tick() threw an unknown exception.");
-        ExitCode = 9;
-        RequestExit();
+        RequestExit(9);
     }
 
     if (Diagnostics)
@@ -304,12 +302,12 @@ void FEngineLoop::Shutdown()
         catch (const std::exception& Exception)
         {
             TELOS_LOG(LogCore, Error, "[Launch] Engine Shutdown() threw: {}", Exception.what());
-            ExitCode = ExitCode == 0 ? 10 : ExitCode;
+            RequestExit(10);
         }
         catch (...)
         {
             TELOS_LOG(LogCore, Error, "[Launch] Engine Shutdown() threw an unknown exception.");
-            ExitCode = ExitCode == 0 ? 10 : ExitCode;
+            RequestExit(10);
         }
         if (EngineExitHandle.IsValid())
         {
