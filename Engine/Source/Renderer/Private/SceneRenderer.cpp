@@ -7,6 +7,7 @@
 #include "Renderer/Scene.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <atomic>
 #include <latch>
@@ -234,6 +235,16 @@ void FSceneRenderer::RenderViewFamily(
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
         return;
 
+    // u_time is an optional scene-global shader uniform. Programs that declare
+    // it receive the same accumulated scene time without requiring per-component
+    // animation state or a material-specific setter.
+    if (std::isfinite(Context.DeltaSeconds) && Context.DeltaSeconds > 0.0f)
+    {
+        ElapsedTimeSeconds += Context.DeltaSeconds;
+        if (ElapsedTimeSeconds > 4096.0f)
+            ElapsedTimeSeconds = std::fmod(ElapsedTimeSeconds, 4096.0f);
+    }
+
     TArray<const FScenePrimitive*> VisiblePrimitives;
     for (const FSceneView& View : ViewFamily.Views)
     {
@@ -285,6 +296,9 @@ void FSceneRenderer::RenderViewFamily(
             Context.Pass.SetPipelineState(Primitive->PipelineState);
             Context.Pass.BindVertexBuffer(Primitive->VertexBuffer);
             Context.Pass.BindProgram(Program);
+
+            if (FShaderUniform* TimeUniform = Program->FindUniformBinding("u_time"))
+                Context.Pass.SetUniform(*TimeUniform, &ElapsedTimeSeconds, 1);
 
             if (Primitive->ViewProjectionUniform.IsValid())
             {
