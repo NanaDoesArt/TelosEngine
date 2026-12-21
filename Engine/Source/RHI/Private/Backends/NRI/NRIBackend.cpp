@@ -3388,10 +3388,6 @@ TUniquePtr<IRHIBuffer> FNRIDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc
             | nri::BufferUsageBits::SHADER_RESOURCE_STORAGE;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Indirect))
         NativeDesc.usage |= nri::BufferUsageBits::ARGUMENT;
-    if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::TransferSource)
-        || RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::TransferDestination))
-        NativeDesc.usage |= nri::BufferUsageBits::SHADER_RESOURCE;
-
     if (Desc.bHostReadable && InitialData)
         return {};
     const nri::MemoryLocation Location = Desc.bHostReadable
