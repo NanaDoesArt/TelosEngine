@@ -11,7 +11,7 @@ struct Core_API FFileSystem
     static bool CreateDirectoryTree(const FString& Directory, FString* OutError = nullptr);
     static bool IsDirectory(const FString& Path);
     static bool IsRegularFile(const FString& Path);
-    static bool GetCurrentDirectory(FString& OutDirectory, FString* OutError = nullptr);
+    static bool GetWorkingDirectory(FString& OutDirectory, FString* OutError = nullptr);
     static bool GetTemporaryDirectory(FString& OutDirectory, FString* OutError = nullptr);
     static bool Exists(const FString& Path, bool& OutExists, FString* OutError = nullptr);
     static bool GetFileSize(const FString& Path, uint64_t& OutSize, FString* OutError = nullptr);
