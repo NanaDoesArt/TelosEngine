@@ -31,6 +31,7 @@ private:
     bool InitializeComputeTest();
     bool RunCopyQueueTest();
     bool ReplaceVertexBuffer();
+    bool ReplaceIndexBuffer();
     bool ReplaceTexture();
     bool ReplaceProgram();
     bool CreateTestProgram(FShaderProgram& OutProgram);
@@ -39,6 +40,7 @@ private:
     bool ValidateOffscreenReadback(FRenderTargetResource& Target);
 
     TSharedPtr<FVertexBuffer> TestVertexBuffer;
+    TSharedPtr<FIndexBuffer> TestIndexBuffer;
     TSharedPtr<FShaderProgram> TestProgram;
     TSharedPtr<FTexture> TestTexture;
 
