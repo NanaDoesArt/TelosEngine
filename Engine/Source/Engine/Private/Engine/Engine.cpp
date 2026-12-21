@@ -21,8 +21,6 @@ namespace
     FScenePrimitive MakeScenePrimitive(const FPrimitiveComponentRenderData& Data)
     {
         FScenePrimitive Primitive;
-        Primitive.VertexBufferOwner = Data.VertexBufferOwner;
-        Primitive.IndexBufferOwner = Data.IndexBufferOwner;
         Primitive.VertexBuffer = Data.VertexBuffer;
         Primitive.IndexBuffer = Data.IndexBuffer;
         Primitive.Program = Data.Program;
