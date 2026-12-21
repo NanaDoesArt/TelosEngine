@@ -858,6 +858,7 @@ public:
 
 private:
     friend class FNRIQueue;
+    friend class FNRIFence;
     struct FQueueRetirementPoint
     {
         uint64_t Values[3] = {0, 0, 0};
@@ -877,6 +878,7 @@ private:
     FQueueRetirementPoint CaptureRetirementPointLocked() const;
     bool IsRetirementPointCompleteLocked(const FQueueRetirementPoint& Point) const;
     void CollectDeferredResourcesLocked();
+    void CollectDeferredResources();
     void DestroyDeferredResourcesLocked();
 
     bool LoadInterfaces();
@@ -1175,13 +1177,19 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
         }
     }
 
+    // A set containing only dynamic root descriptors has no descriptor ranges.
+    // Omit empty native sets rather than asking NRI to allocate an empty descriptor set.
     std::vector<nri::DescriptorSetDesc> Sets;
-    Sets.resize(Ranges.size());
     for (size_t Index = 0; Index < Ranges.size(); ++Index)
     {
-        Sets[Index].registerSpace = static_cast<uint32_t>(Index);
-        Sets[Index].ranges = Ranges[Index].empty() ? nullptr : Ranges[Index].data();
-        Sets[Index].rangeNum = static_cast<uint32_t>(Ranges[Index].size());
+        if (Ranges[Index].empty())
+            continue;
+
+        nri::DescriptorSetDesc Set{};
+        Set.registerSpace = static_cast<uint32_t>(Index);
+        Set.ranges = Ranges[Index].data();
+        Set.rangeNum = static_cast<uint32_t>(Ranges[Index].size());
+        Sets.push_back(Set);
     }
 
     Desc.rootDescriptors = RootDescriptors.empty() ? nullptr : RootDescriptors.data();
@@ -2556,6 +2564,12 @@ void FNRIDevice::CollectDeferredResourcesLocked()
             DeferredTextures.erase(DeferredTextures.begin() + static_cast<std::ptrdiff_t>(Index));
         }
     }
+}
+
+void FNRIDevice::CollectDeferredResources()
+{
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DestroyDeferredResourcesLocked()
