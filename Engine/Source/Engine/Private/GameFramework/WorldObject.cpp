@@ -47,9 +47,13 @@ void WObject::RefreshWorldObjectRegistration()
 
 void WObject::BeginPlay()
 {
-    if (bHasBegunPlay)
+    RWorld* World = GetWorld();
+    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+    if (bHasBegunPlay && BegunPlayWorldId == CurrentWorldId)
         return;
+
     bHasBegunPlay = true;
+    BegunPlayWorldId = CurrentWorldId;
 
     // Ensure immediate child components have completed OnRegister before any child
     // receives BeginPlay. This is relevant when the object enters an active World later.
