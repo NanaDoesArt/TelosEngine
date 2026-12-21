@@ -16,8 +16,8 @@
 
 FSceneViewportManager::FSceneViewportManager()
 {
-    for (std::shared_ptr<FPreparedSceneFrame>& Buffer : PreparedFrameBuffers)
-        Buffer = std::make_shared<FPreparedSceneFrame>();
+    for (TSharedPtr<FPreparedSceneFrame>& Buffer : PreparedFrameBuffers)
+        Buffer = MakeShared<FPreparedSceneFrame>();
 }
 
 FSceneViewportManager::~FSceneViewportManager()
@@ -152,7 +152,7 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
 void FSceneViewportManager::DestroyAllViewports()
 {
     auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
-    CurrentPreparedFrame.reset();
+    CurrentPreparedFrame.Reset();
     for (FViewportEntry& Entry : Entries)
     {
         if (Entry.Window && Entry.Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
@@ -175,11 +175,11 @@ void FSceneViewportManager::PrepareRender(float DeltaSeconds)
     FThreadContext::CheckGameThread("FSceneViewportManager::PrepareRender");
 
     // Drop an unsubmitted snapshot from an aborted previous Game Thread frame.
-    CurrentPreparedFrame.reset();
+    CurrentPreparedFrame.Reset();
     for (uint32_t Offset = 0; Offset < 2; ++Offset)
     {
         const uint32_t Index = (NextPreparedFrameIndex + Offset) % 2;
-        if (PreparedFrameBuffers[Index].use_count() != 1)
+        if (PreparedFrameBuffers[Index].GetSharedReferenceCount() != 1)
             continue;
 
         CurrentPreparedFrame = PreparedFrameBuffers[Index];
@@ -208,22 +208,22 @@ void FSceneViewportManager::PrepareRender(float DeltaSeconds)
     }
 }
 
-std::shared_ptr<FPreparedSceneFrame> FSceneViewportManager::TakePreparedFrame()
+TSharedPtr<FPreparedSceneFrame> FSceneViewportManager::TakePreparedFrame()
 {
     FThreadContext::CheckGameThread("FSceneViewportManager::TakePreparedFrame");
-    std::shared_ptr<TArray<FPreparedSceneViewport>> Result = CurrentPreparedFrame;
-    CurrentPreparedFrame.reset();
+    TSharedPtr<FPreparedSceneFrame> Result = CurrentPreparedFrame;
+    CurrentPreparedFrame.Reset();
     return Result;
 }
 
 void FSceneViewportManager::RenderPrepared(
     FRendererSceneManager& Scenes,
     IShaderProgramFactory* ShaderPrograms,
-    const std::shared_ptr<FPreparedSceneFrame>& PreparedFrame,
+    const TSharedPtr<FPreparedSceneFrame>& PreparedFrame,
     bool bEnableRenderStats)
 {
     FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
-    if (!PreparedFrame)
+    if (!PreparedFrame.IsValid())
         return;
 
     for (const FPreparedSceneViewport& Prepared : PreparedFrame->Viewports)

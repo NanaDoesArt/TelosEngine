@@ -9,7 +9,6 @@
 #include "Render/SurfaceTextureViewport.h"
 #include "Engine/SceneViewport.h"
 
-#include <memory>
 
 class FSceneViewport;
 class FRenderDevice;
@@ -60,11 +59,11 @@ private:
     friend class REngine;
 
     void PrepareRender(float DeltaSeconds);
-    std::shared_ptr<FPreparedSceneFrame> TakePreparedFrame();
+    TSharedPtr<FPreparedSceneFrame> TakePreparedFrame();
     void RenderPrepared(
         FRendererSceneManager& Scenes,
         IShaderProgramFactory* ShaderPrograms,
-        const std::shared_ptr<FPreparedSceneFrame>& PreparedFrame,
+        const TSharedPtr<FPreparedSceneFrame>& PreparedFrame,
         bool bEnableRenderStats = false);
 
     void ClearFocus();
@@ -83,7 +82,7 @@ private:
 
     // The Engine limits frames in flight to two, so two retained-capacity buffers
     // are sufficient to keep one snapshot writable while the other is consumed.
-    std::shared_ptr<FPreparedSceneFrame> PreparedFrameBuffers[2];
-    std::shared_ptr<FPreparedSceneFrame> CurrentPreparedFrame;
+    TSharedPtr<FPreparedSceneFrame> PreparedFrameBuffers[2];
+    TSharedPtr<FPreparedSceneFrame> CurrentPreparedFrame;
     uint32_t NextPreparedFrameIndex = 0;
 };

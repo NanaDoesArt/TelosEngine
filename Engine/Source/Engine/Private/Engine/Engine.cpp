@@ -20,7 +20,6 @@
 #include <memory>
 #include <mutex>
 #include <utility>
-#include <vector>
 
 Engine_API RWorld* GWorld = nullptr;
 
@@ -50,7 +49,7 @@ struct FRenderFrameState
     bool bAcceptingFrames = true;
 
     // Mutated only on the Game Thread and submitted as one ordered batch per frame.
-    std::vector<FRenderThread::FCommand> PendingSceneUpdates;
+    TArray<FRenderThread::FCommand> PendingSceneUpdates;
 
     // Completed-frame timing window. Render completion, rather than Game Thread
     // submission, defines the reported render throughput.
@@ -544,7 +543,7 @@ bool REngine::WaitForRenderFrameSlot()
 bool REngine::FlushPendingSceneUpdates()
 {
     if (!RenderFrameState.IsValid()
-        || RenderFrameState->PendingSceneUpdates.empty())
+        || RenderFrameState->PendingSceneUpdates.IsEmpty())
     {
         return true;
     }
@@ -552,11 +551,12 @@ bool REngine::FlushPendingSceneUpdates()
     if (!RenderThread.IsValid() || !RenderThread->IsRunning())
         return false;
 
-    auto Updates = std::make_shared<std::vector<FRenderThread::FCommand>>(
-        std::move(RenderFrameState->PendingSceneUpdates));
-    RenderFrameState->PendingSceneUpdates.clear();
+    TSharedPtr<TArray<FRenderThread::FCommand>> Updates =
+        MakeShared<TArray<FRenderThread::FCommand>>();
+    *Updates = eastl::move(RenderFrameState->PendingSceneUpdates);
+    RenderFrameState->PendingSceneUpdates.Empty();
 
-    if (RenderThread->Enqueue([this, Updates]()
+    if (RenderThread->Enqueue([Updates]()
     {
         for (FRenderThread::FCommand& Update : *Updates)
             if (Update)
@@ -566,7 +566,7 @@ bool REngine::FlushPendingSceneUpdates()
         return true;
     }
 
-    RenderFrameState->PendingSceneUpdates = std::move(*Updates);
+    RenderFrameState->PendingSceneUpdates = eastl::move(*Updates);
     return false;
 }
 
@@ -682,14 +682,14 @@ FRenderThread::FCommand REngine::CreateRenderCommand(float)
 {
     // Move this frame's immutable view data into the command. The next Game Thread
     // PrepareRender may now build another snapshot without touching this one.
-    std::shared_ptr<FPreparedSceneFrame> PreparedFrame;
+    TSharedPtr<FPreparedSceneFrame> PreparedFrame;
     if (SceneViewportManager)
         PreparedFrame = SceneViewportManager->TakePreparedFrame();
 
     return [ViewportManager = SceneViewportManager,
             RendererScenesPtr = RendererScenes.Get(),
             ShaderPrograms = ShaderProgramFactory,
-            PreparedFrame = std::move(PreparedFrame),
+            PreparedFrame = eastl::move(PreparedFrame),
             bEnableRenderStats = GetEnableRenderStats()]()
     {
         if (ViewportManager && RendererScenesPtr)
@@ -747,7 +747,7 @@ void REngine::RegisterWorldPrimitive(
         return;
 
     const FScenePrimitive Primitive = MakeScenePrimitive(Data);
-    RenderFrameState->PendingSceneUpdates.emplace_back(
+    RenderFrameState->PendingSceneUpdates.Add(
         [this, SceneId, ComponentId, Primitive]()
         {
             if (!RendererScenes
@@ -770,7 +770,7 @@ void REngine::UpdateWorldPrimitive(
         return;
 
     const FScenePrimitive Primitive = MakeScenePrimitive(Data);
-    RenderFrameState->PendingSceneUpdates.emplace_back(
+    RenderFrameState->PendingSceneUpdates.Add(
         [this, SceneId, ComponentId, Primitive]()
         {
             if (RendererScenes)
@@ -784,7 +784,7 @@ void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
     if (!RenderThread.IsValid() || !RendererScenes.IsValid())
         return;
 
-    RenderFrameState->PendingSceneUpdates.emplace_back(
+    RenderFrameState->PendingSceneUpdates.Add(
         [this, SceneId, ComponentId]()
         {
             if (RendererScenes)
