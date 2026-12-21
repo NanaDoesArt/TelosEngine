@@ -95,7 +95,7 @@ bool FFileSystem::IsRegularFile(const FString& Path)
     return !Error && Result;
 }
 
-bool FFileSystem::GetCurrentDirectory(FString& OutDirectory, FString* OutError)
+bool FFileSystem::GetWorkingDirectory(FString& OutDirectory, FString* OutError)
 {
     OutDirectory.Empty();
     std::error_code Error;
