@@ -7,13 +7,13 @@
 #include "DefaultEngine.generated.h"
 
 RCLASS(Config=Engine)
-class RDefaultEngine : public REngine
+class Engine_API RDefaultEngine : public REngine
 {
     GENERATED()
 public:
-    Engine_API virtual ~RDefaultEngine() override;
+    virtual ~RDefaultEngine() override;
 
-    Engine_API virtual void Init() override;
+    virtual void Init() override;
 
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
@@ -54,5 +54,5 @@ private:
     RPROPERTY(Config)
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;
 
-    Engine_API virtual void CreateDefaultEngineWindow();
+    virtual void CreateDefaultEngineWindow();
 };
