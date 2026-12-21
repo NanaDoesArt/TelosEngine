@@ -213,6 +213,9 @@ void FStorageBuffer::Destroy()
 {
     Resource.Reset();
     Desc = FRHIStorageBufferDesc();
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
 }
 
 bool FStorageBuffer::IsValid() const
@@ -654,6 +657,35 @@ bool FShaderProgram::CreateBindings(
     }
 
     return true;
+}
+
+uint64_t FShaderProgram::GetResourceGeneration() const
+{
+    // Resource wrappers can be recreated in place while retaining their C++
+    // address. Fold their backing-resource generations into the cache key so
+    // a new view/buffer always produces a fresh immutable RHI binding set.
+    uint64_t Result = ResourceGeneration ^ 1469598103934665603ull;
+    const auto Mix = [&Result](uint64_t Value)
+    {
+        Result ^= Value;
+        Result *= 1099511628211ull;
+    };
+
+    for (const FResourceBinding& Binding : ResourceBindings)
+    {
+        Mix(static_cast<uint64_t>(Binding.Type));
+        if (Binding.Texture)
+        {
+            Mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Binding.Texture)));
+            Mix(Binding.Texture->GetGeneration());
+        }
+        if (Binding.StorageBuffer)
+        {
+            Mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Binding.StorageBuffer)));
+            Mix(Binding.StorageBuffer->GetGeneration());
+        }
+    }
+    return Result;
 }
 
 void FShaderProgram::AdvanceResourceGeneration()
