@@ -4,6 +4,7 @@
 #include "RenderCore/GPUResources.h"
 #include "RenderStateConversions.h"
 
+#include <algorithm>
 #include <limits>
 #include <vector>
 
@@ -639,11 +640,29 @@ bool FRenderPass::Submit()
     Signal.Fence = Frame.Fence.Get();
     Signal.Value = Frame.FenceValue + 1;
     Desc.Signals.Add(Signal);
+
+    // One device-wide graphics timeline gives renderer scene retirement a
+    // monotonic completion point across all render targets and their frame rings.
+    FRenderDevice* RenderDevice = Target ? Target->RenderDevice : nullptr;
+    IRHIFence* RetirementFence = RenderDevice
+        ? RenderDevice->GetGraphicsRetirementFence() : nullptr;
+    const uint64_t RetirementValue = RenderDevice
+        ? RenderDevice->GetNextGraphicsRetirementValue() : 0;
+    if (RetirementFence && RetirementValue != 0)
+    {
+        FRHIQueueFencePoint RetirementSignal;
+        RetirementSignal.Fence = RetirementFence;
+        RetirementSignal.Value = RetirementValue;
+        Desc.Signals.Add(RetirementSignal);
+    }
+
     if (!RHIIsSuccess(Queue->Submit(Desc)))
         return false;
     if (bNeedsAcquireWait)
         Target->bAcquireFenceConsumed = true;
     Frame.FenceValue = Signal.Value;
+    if (RetirementFence && RetirementValue != 0)
+        RenderDevice->CommitGraphicsRetirementValue(RetirementValue);
     return true;
 }
 void FRenderPass::End()
