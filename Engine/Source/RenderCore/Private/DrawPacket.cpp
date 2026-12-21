@@ -14,6 +14,7 @@ void FDrawPacket::ResetForReuse()
     FirstIndex = 0;
     VertexCount = 0;
     FirstVertex = 0;
+    InstanceCount = 1;
     TextureBindings.Empty();
     UniformBindings.Empty();
     UniformData.Empty();

@@ -4,6 +4,7 @@
 #include "Renderer/SceneViewFamily.h"
 #include "Containers/Array.h"
 #include "Math/IntRect.h"
+#include "Math/Math.h"
 #include "RenderCore/DrawList.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -51,6 +52,7 @@ private:
     // resolution arrays every frame.
     TArray<const FScenePrimitive*> VisiblePrimitives;
     TArray<TSharedPtr<FShaderProgram>> ResolvedPrograms;
+    TArray<FMatrix4x4f> InstanceTransformScratch;
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;
     FDrawEmitState EmitState;
@@ -59,4 +61,5 @@ private:
     float ElapsedTimeSeconds = 0.0f;
     static constexpr uint32_t MaxCachedPrograms = 128;
     bool bLoggedInitialSceneState = false;
+    bool bLoggedInstancing = false;
 };

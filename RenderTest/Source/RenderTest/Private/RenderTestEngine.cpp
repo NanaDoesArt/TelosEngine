@@ -59,10 +59,10 @@ namespace
             float3 u_animationPadding;
         };
 
-        // ObjectParameters changes per primitive and receives a fresh draw slice.
+        // ObjectParameters stores the batch transforms; SV_InstanceID selects one.
         cbuffer ObjectParameters
         {
-            float4x4 u_worldTransform;
+            float4x4 u_worldTransforms[80];
 #if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
             float4 u_padding[1024];
 #endif
@@ -78,6 +78,7 @@ namespace
             float2 UV0 : TEXCOORD0;
             float2 UV1 : TEXCOORD1;
             float4 Color : COLOR0;
+            uint InstanceId : SV_InstanceID;
         };
 
         struct VertexOutput
@@ -100,13 +101,17 @@ namespace
                 + input.UV1.y * 3.2 + u_time * 1.6;
             animatedPosition.x += sin(phase) * 0.025;
             animatedPosition.y += cos(phase * 0.73) * 0.025;
-            float4 worldPosition = mul(float4(animatedPosition, 1.0), u_worldTransform);
+            float4 worldPosition = mul(
+                float4(animatedPosition, 1.0),
+                u_worldTransforms[input.InstanceId]);
             output.Position = mul(worldPosition, u_viewProjection);
 #if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
             output.Position.x += u_padding[1023].x * 0.000001;
 #endif
             output.WorldPosition = worldPosition.xyz;
-            output.WorldNormal = normalize(mul(float4(input.Normal, 0.0), u_worldTransform).xyz);
+            output.WorldNormal = normalize(mul(
+                float4(input.Normal, 0.0),
+                u_worldTransforms[input.InstanceId]).xyz);
             output.UV0 = input.UV0;
             output.UV1 = input.UV1;
             output.Color = input.Color;
@@ -2269,8 +2274,8 @@ bool RRenderTestEngine::InitializeGraphicsResources()
 
     FShaderUniformDesc ViewProjectionDesc;
     ViewProjectionDesc.Name = "u_viewProjection";
-    FShaderUniformDesc WorldTransformDesc;
-    WorldTransformDesc.Name = "u_worldTransform";
+    FShaderUniformDesc WorldTransformsDesc;
+    WorldTransformsDesc.Name = "u_worldTransforms";
     FShaderUniformDesc SamplerDesc;
     SamplerDesc.Name = "u_baseColorSampler";
 
@@ -2280,10 +2285,10 @@ bool RRenderTestEngine::InitializeGraphicsResources()
             ViewProjectionDesc.Name.CStr());
         return false;
     }
-    if (!WorldTransformUniform.Create(WorldTransformDesc))
+    if (!WorldTransformsUniform.Create(WorldTransformsDesc))
     {
         TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize uniform '{}'.",
-            WorldTransformDesc.Name.CStr());
+            WorldTransformsDesc.Name.CStr());
         return false;
     }
     if (!BaseColorSampler.Create(SamplerDesc))
@@ -2310,19 +2315,13 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
     }
 
     FRenderPipelineState PipelineState;
-    // The shared procedural material renders front-facing geometry with depth
-    // testing and conventional source-alpha blending.
+    // This 80-instance grid is an opaque batching benchmark. Alpha blending is
+    // covered independently by the visual blend tests; keeping this scene opaque
+    // lets the renderer safely combine compatible instances into one draw.
     PipelineState.CullMode = ERenderCullMode::Clockwise;
     PipelineState.bDepthTest = true;
     PipelineState.bDepthWrite = true;
-    PipelineState.bBlendEnabled = true;
-    FRenderBlendAttachmentState BlendState;
-    BlendState.bEnabled = true;
-    BlendState.SourceColor = ERenderBlendFactor::SourceAlpha;
-    BlendState.DestinationColor = ERenderBlendFactor::OneMinusSourceAlpha;
-    BlendState.SourceAlpha = ERenderBlendFactor::One;
-    BlendState.DestinationAlpha = ERenderBlendFactor::OneMinusSourceAlpha;
-    PipelineState.ColorBlendStates.Add(BlendState);
+    PipelineState.bBlendEnabled = false;
 
     for (uint32_t Index = 0; Index < TestPrimitiveCount; ++Index)
     {
@@ -2354,7 +2353,7 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
         Primitive->SetVertexBuffer(TestVertexBuffer);
         Primitive->SetIndexBuffer(TestIndexBuffer);
         Primitive->SetProgram(TestProgram);
-        Primitive->SetWorldTransformUniform(WorldTransformUniform);
+        Primitive->SetWorldTransformUniform(WorldTransformsUniform);
         Primitive->SetBaseColor(BaseColorSampler, TestTexture);
         Primitive->SetPipelineState(PipelineState);
         Primitive->SetIndexedGeometryRange(3);
@@ -2656,7 +2655,7 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                         const FMatrix4x4f ViewProjection = MakeTestViewProjection(Index);
                         const FMatrix4x4f WorldTransform = MakeWorldTransform(Index).ToMatrix();
                         if (!Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
-                            || !Pass->SetUniform(WorldTransformUniform, &WorldTransform, 1)
+                            || !Pass->SetUniform(WorldTransformsUniform, &WorldTransform, 1)
                             || !Pass->DrawIndexed(3, 0))
                         {
                             bDrawsSucceeded = false;

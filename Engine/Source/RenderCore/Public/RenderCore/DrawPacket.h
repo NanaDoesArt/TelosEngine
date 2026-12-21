@@ -45,6 +45,8 @@ struct RenderCore_API FDrawPacket
     uint32_t FirstIndex = 0;
     uint32_t VertexCount = 0;
     uint32_t FirstVertex = 0;
+    // Number of instances in this draw; defaults to the existing single-object path.
+    uint32_t InstanceCount = 1;
 
     TArray<FDrawTextureBinding> TextureBindings;
     TArray<FDrawUniformBinding> UniformBindings;

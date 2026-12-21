@@ -52,7 +52,7 @@ private:
     TSharedPtr<FTexture> TestTexture;
 
     FShaderUniform ViewProjectionUniform;
-    FShaderUniform WorldTransformUniform;
+    FShaderUniform WorldTransformsUniform;
     FShaderUniform BaseColorSampler;
 
     TArray<WPrimitiveComponent*> TestPrimitives;

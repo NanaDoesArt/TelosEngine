@@ -68,7 +68,11 @@ public:
     // slice so consecutive draws only upload uniforms that actually changed.
     bool BeginDrawUniforms(bool bPreservePreviousValues = false);
     bool Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
+    bool DrawInstanced(uint32_t VertexCount, uint32_t InstanceCount,
+        uint32_t FirstVertex = 0, uint32_t FirstInstance = 0);
     bool DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
+    bool DrawIndexedInstanced(uint32_t IndexCount, uint32_t InstanceCount,
+        uint32_t FirstIndex = 0, uint32_t FirstInstance = 0);
     bool End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 

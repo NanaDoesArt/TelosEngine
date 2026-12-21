@@ -717,6 +717,26 @@ namespace
         Parameter.ArrayCount = ParsedType.ArrayCount;
         Parameter.Offset = Binding ? GetUnsigned(Binding->Find("offset")) : 0;
         Parameter.Size = Binding ? GetUnsigned(Binding->Find("size")) : 0;
+        if (Parameter.ArrayCount > 1)
+        {
+            // Some reflection targets report an array member's element size
+            // rather than its complete cbuffer footprint. Recover the array
+            // extent when the reported size is zero, per-element, or otherwise
+            // inconsistent with the reflected array count.
+            const FJsonValue* ElementType = Type ? Type->Find("elementType") : nullptr;
+            const uint32_t ElementSize = GetReflectedTypeByteSize(ElementType);
+            const uint64_t ArraySize =
+                static_cast<uint64_t>(ElementSize) * Parameter.ArrayCount;
+            const bool bSizeLooksLikeElement =
+                ElementSize > 0 && Parameter.Size == ElementSize;
+            const bool bSizeIsInvalid =
+                Parameter.Size == 0 || Parameter.Size % Parameter.ArrayCount != 0;
+            if ((bSizeLooksLikeElement || bSizeIsInvalid)
+                && ElementSize > 0 && ArraySize <= UINT32_MAX)
+            {
+                Parameter.Size = static_cast<uint32_t>(ArraySize);
+            }
+        }
         Parameter.RegisterSpace = RegisterSpace;
         Parameter.BindingIndex = BindingIndex;
         Parameter.BindingSlot = BindingIndex;

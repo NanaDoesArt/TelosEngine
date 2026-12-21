@@ -305,7 +305,8 @@ namespace
             OutEffectiveUniforms->Empty();
         if (!Packet.Program.IsValid() || !Packet.Program->IsValid()
             || Packet.Program->IsCompute()
-            || !Packet.VertexBuffer.IsValid() || !Packet.VertexBuffer->IsValid())
+            || !Packet.VertexBuffer.IsValid() || !Packet.VertexBuffer->IsValid()
+            || Packet.InstanceCount == 0)
         {
             return false;
         }
@@ -612,8 +613,12 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     }
 
     const bool bDrawn = Packet.bIndexed
-        ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex)
-        : Pass.Draw(Packet.VertexCount, Packet.FirstVertex);
+        ? (Packet.InstanceCount == 1
+            ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex)
+            : Pass.DrawIndexedInstanced(Packet.IndexCount, Packet.InstanceCount, Packet.FirstIndex))
+        : (Packet.InstanceCount == 1
+            ? Pass.Draw(Packet.VertexCount, Packet.FirstVertex)
+            : Pass.DrawInstanced(Packet.VertexCount, Packet.InstanceCount, Packet.FirstVertex));
     if (!bDrawn)
     {
         TELOS_LOG(LogCore, Warning,
