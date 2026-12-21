@@ -68,6 +68,7 @@ public:
     void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0);
     void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0);
     void SetWorldTransform(const FTransform3f& Transform);
+    // Bounds are expressed in mesh-local space and transformed for scene culling.
     void SetBounds(const FVector3f& Center, float Radius);
     void SetVisibilityMask(uint32_t Mask);
     void SetVisible(bool bInVisible);
