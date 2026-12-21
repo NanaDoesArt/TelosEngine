@@ -295,7 +295,6 @@ namespace
         const FShaderUniform* InstanceTransformsUniform,
         const FMatrix4x4f* InstanceTransforms,
         uint16_t InstanceCount,
-        uint16_t InstanceUniformCount,
         FDrawPacket& Packet)
     {
         Packet.Program = std::move(Program);
@@ -322,21 +321,19 @@ namespace
         if (InstanceTransformsUniform && InstanceTransforms && InstanceCount > 0)
         {
             const uint64_t ByteSize64 =
-                static_cast<uint64_t>(sizeof(FMatrix4x4f)) * InstanceUniformCount;
-            if (InstanceUniformCount >= InstanceCount
-                && ByteSize64 <= std::numeric_limits<uint32_t>::max())
+                static_cast<uint64_t>(sizeof(FMatrix4x4f)) * InstanceCount;
+            if (ByteSize64 <= std::numeric_limits<uint32_t>::max())
             {
                 Packet.SetUniformData(
                     *InstanceTransformsUniform,
                     InstanceTransforms,
                     static_cast<uint32_t>(ByteSize64),
-                    InstanceUniformCount);
+                    InstanceCount);
             }
         }
         else if (Primitive.WorldTransformUniform.IsValid())
         {
-            const FMatrix4x4f WorldMatrix = Primitive.Transform.ToMatrix();
-            Packet.SetUniform(Primitive.WorldTransformUniform, WorldMatrix, 1);
+            Packet.SetUniform(Primitive.WorldTransformUniform, Primitive.CachedWorldMatrix, 1);
         }
     }
 }
