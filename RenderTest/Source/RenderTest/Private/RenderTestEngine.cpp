@@ -915,6 +915,8 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         return false;
 
                     uint64_t ColoredPixelCount = 0;
+                    uint8_t MinColor[3] = { 255, 255, 255 };
+                    uint8_t MaxColor[3] = { 0, 0, 0 };
                     uint32_t MinX = Target.GetWidth();
                     uint32_t MinY = Target.GetHeight();
                     uint32_t MaxX = 0;
@@ -931,6 +933,12 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                             if (R > 32 || G > 32 || B > 32)
                             {
                                 ++ColoredPixelCount;
+                                MinColor[0] = std::min(MinColor[0], R);
+                                MinColor[1] = std::min(MinColor[1], G);
+                                MinColor[2] = std::min(MinColor[2], B);
+                                MaxColor[0] = std::max(MaxColor[0], R);
+                                MaxColor[1] = std::max(MaxColor[1], G);
+                                MaxColor[2] = std::max(MaxColor[2], B);
                                 MinX = std::min(MinX, X);
                                 MinY = std::min(MinY, Y);
                                 MaxX = std::max(MaxX, X);
@@ -943,17 +951,25 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         ColoredPixelCount ? MaxX - MinX + 1 : 0;
                     const uint32_t ColoredHeight =
                         ColoredPixelCount ? MaxY - MinY + 1 : 0;
+                    const bool bNeutralGrayOutput = ColoredPixelCount > 0
+                        && MinColor[0] >= 188 && MaxColor[0] <= 196
+                        && MinColor[1] >= 188 && MaxColor[1] <= 196
+                        && MinColor[2] >= 188 && MaxColor[2] <= 196;
                     TELOS_LOG(LogCore, Info,
                         "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target; "
-                        "colored bounds={}x{}.",
+                        "colored bounds={}x{}, RGB range R={}..{}, G={}..{}, B={}..{} (expected neutral gray ~192).",
                         ColoredPixelCount, Target.GetWidth(), Target.GetHeight(),
-                        ColoredWidth, ColoredHeight);
+                        ColoredWidth, ColoredHeight,
+                        MinColor[0], MaxColor[0], MinColor[1], MaxColor[1],
+                        MinColor[2], MaxColor[2]);
 
-                    // The grid spans a broad region only when successive draws observe
-                    // their own world transforms instead of one shared overwritten value.
+                    // Every covered fragment must sample the same 1x1 RGBA8 texel.
+                    // A wider channel range therefore catches descriptor or shader
+                    // interface errors that a simple non-clear-pixel count cannot see.
                     return ColoredPixelCount >= 100
                         && ColoredWidth >= 250
-                        && ColoredHeight >= 80;
+                        && ColoredHeight >= 80
+                        && bNeutralGrayOutput;
                 });
         });
 

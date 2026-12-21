@@ -1880,7 +1880,17 @@ bool FNRICommandList::SetBindingSet(
                 Update.baseDescriptor = 0;
                 Update.descriptors = &Descriptor;
                 Update.descriptorNum = 1;
-                Device->GetCore().UpdateDescriptorRanges(&Update, 1);
+                const nri::Result UpdateResult =
+                    Device->GetCore().UpdateDescriptorRanges(&Update, 1);
+                if (UpdateResult != nri::Result::SUCCESS)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RHI/NRI] Descriptor update failed (set={}, binding={}, range={}, type={}, result={}).",
+                        SetIndex, Resource.Binding, RangeIndex,
+                        static_cast<uint32_t>(Binding->Type),
+                        static_cast<uint32_t>(UpdateResult));
+                    return false;
+                }
             }
 
             NativeBindingSets.push_back({NriSet, CurrentLayout, SetIndex, NativeSet});
