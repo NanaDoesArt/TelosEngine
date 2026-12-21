@@ -575,11 +575,11 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
                 return false;
 
             uint64_t NewOffset = 0;
-            TArray<FUniformBindingSlice> NewSlices;
-            if (BuildSlices(Block.Offset, NewOffset, NewSlices)
+            ScratchUniformSlices.Empty();
+            if (BuildSlices(Block.Offset, NewOffset, ScratchUniformSlices)
                 && NewOffset <= Block.Capacity)
             {
-                for (FUniformBindingSlice& Slice : NewSlices)
+                for (FUniformBindingSlice& Slice : ScratchUniformSlices)
                 {
                     const uint64_t AllocationSize =
                         ((Slice.Size + Alignment - 1) / Alignment) * Alignment;
@@ -606,8 +606,8 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
         }
 
         uint64_t RequiredSize = 0;
-        TArray<FUniformBindingSlice> NewSlices;
-        if (!BuildSlices(0, RequiredSize, NewSlices))
+        ScratchUniformSlices.Empty();
+        if (!BuildSlices(0, RequiredSize, ScratchUniformSlices))
             return false;
 
         const uint64_t DefaultCapacity = 1024ull * 1024ull;
