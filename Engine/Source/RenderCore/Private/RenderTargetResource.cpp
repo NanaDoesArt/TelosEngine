@@ -219,6 +219,7 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height())));
     bRecording = true;
     CurrentProgram = nullptr;
+    CurrentBoundTextureSlots.Empty();
     CurrentVertexBuffer = nullptr;
     CurrentPipeline = nullptr;
 }
@@ -389,7 +390,7 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     }
 
     CurrentProgram = &Program;
-    Program.ResetTextureBindings();
+    CurrentBoundTextureSlots.Empty();
     if (!AllocateUniformSlices(Program))
     {
         CurrentProgram = nullptr;
@@ -544,10 +545,42 @@ bool FRenderPass::WriteUniformData(
     return false;
 }
 
+void FRenderPass::MarkTextureBinding(const FShaderProgram& Program, uint32_t BindingSlot)
+{
+    if (!bRecording || CurrentProgram != &Program)
+        return;
+
+    for (uint32_t ExistingSlot : CurrentBoundTextureSlots)
+        if (ExistingSlot == BindingSlot)
+            return;
+    CurrentBoundTextureSlots.Add(BindingSlot);
+}
+
 bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
         return false;
+
+    // Program resource bindings are borrowed references. A binding is eligible
+    // for this draw only after the active program use explicitly rebound its slot.
+    for (const FShaderProgram::FResourceBinding& Resource : Program.ResourceBindings)
+    {
+        if (Resource.Type != ERHIResourceBindingType::SampledTexture
+            && Resource.Type != ERHIResourceBindingType::StorageTexture
+            && Resource.Type != ERHIResourceBindingType::Sampler)
+            continue;
+
+        bool bIsBound = false;
+        for (uint32_t BoundSlot : CurrentBoundTextureSlots)
+            if (BoundSlot == Resource.BindingSlot)
+            {
+                bIsBound = true;
+                break;
+            }
+        if (!bIsBound || !Resource.Texture)
+            return false;
+    }
+
     FFrameResources& Frame = GetActiveFrameResources();
     TArray<FRHIBindingOffset> DynamicOffsets;
     for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
