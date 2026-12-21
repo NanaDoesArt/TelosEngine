@@ -70,7 +70,11 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
         RHIDesc.UsageFlags =
             ERHITextureUsageFlags::ShaderResource | ERHITextureUsageFlags::TransferDestination;
         if (InDesc.bRenderTarget)
-            RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::RenderTarget;
+        {
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags
+                | ERHITextureUsageFlags::RenderTarget
+                | ERHITextureUsageFlags::TransferSource;
+        }
         if (InDesc.bStorage)
             RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::Storage;
     }
