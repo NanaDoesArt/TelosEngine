@@ -504,7 +504,7 @@ class FNRIResourceLayout final : public IRHIResourceLayout
 public:
     explicit FNRIResourceLayout(const FRHIResourceLayoutDesc& InDesc) : Desc(InDesc) {}
     bool IsValid() const override { return true; }
-    const char* GetDebugName() const override { return Desc.DebugName; }
+    const char* GetDebugName() const override { return Desc.DebugName.IsEmpty() ? nullptr : Desc.DebugName.CStr(); }
     const FRHIResourceLayoutDesc& GetDesc() const override { return Desc; }
 private:
     FRHIResourceLayoutDesc Desc;
