@@ -48,10 +48,17 @@ private:
         TArray<uint64_t> PrimitiveIds;
     };
 
+    struct FRetiredPrimitive
+    {
+        FScenePrimitive Primitive;
+        uint64_t GraphicsFenceValue = 0;
+    };
+
     FSceneEntry* FindEntry(uint64_t SceneId);
     const FSceneEntry* FindEntry(uint64_t SceneId) const;
+    void RetirePrimitive(const FScenePrimitive& Primitive);
 
     TArray<FSceneEntry> Scenes;
-    TArray<FScenePrimitive> RetiredPrimitives;
+    TArray<FRetiredPrimitive> RetiredPrimitives;
     FRenderDevice* Device = nullptr;
 };
