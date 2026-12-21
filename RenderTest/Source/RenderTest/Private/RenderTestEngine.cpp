@@ -173,8 +173,20 @@ bool RRenderTestEngine::InitializeRenderTests()
         return false;
     }
 
-    if (!InitializeGraphicsResources() || !CreatePrimitiveGrid())
+    if (!InitializeGraphicsResources())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Graphics resource setup failed; primitive creation was not attempted.");
         return false;
+    }
+
+    if (!CreatePrimitiveGrid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Primitive-grid creation failed after {} of {} primitives.",
+            TestPrimitives.Num(), TestPrimitiveCount);
+        return false;
+    }
 
     if (!InitializeComputeTest())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Compute test setup failed; graphics stress tests will continue.");
@@ -278,17 +290,56 @@ bool RRenderTestEngine::InitializeGraphicsResources()
             bResourcesCreated = Device->ExecuteRHICommand(
                 [this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc](IRHIDevice&)
                 {
-                    return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data())
-                        && TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data())
-                        && CreateTestProgram(*TestProgram)
-                        && CreateTestTexture(*TestTexture)
-                        && OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc)
-                        && OffscreenTargetB->Create(*GetRenderDevice(), TargetDesc);
+                    if (!TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data()))
+                    {
+                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create the shared vertex buffer.");
+                        return false;
+                    }
+                    if (!TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data()))
+                    {
+                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create the shared index buffer.");
+                        return false;
+                    }
+                    if (!CreateTestProgram(*TestProgram))
+                    {
+                        TELOS_LOG(LogCore, Error,
+                            "[RenderTest] Failed to compile or create graphics program '{}'.",
+                            "RenderTestSharedGraphicsProgram");
+                        return false;
+                    }
+                    if (!CreateTestTexture(*TestTexture))
+                    {
+                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create or upload the shared test texture.");
+                        return false;
+                    }
+                    if (!OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc))
+                    {
+                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create offscreen target A ({}x{}).",
+                            TargetDesc.Width, TargetDesc.Height);
+                        return false;
+                    }
+                    if (!OffscreenTargetB->Create(*GetRenderDevice(), TargetDesc))
+                    {
+                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create offscreen target B ({}x{}).",
+                            TargetDesc.Width, TargetDesc.Height);
+                        return false;
+                    }
+                    return true;
                 });
         });
 
-    if (!bRenderThreadExecuted || !bResourcesCreated)
+    if (!bRenderThreadExecuted)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Could not execute graphics resource creation on the Render Thread.");
         return false;
+    }
+    if (!bResourcesCreated)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] The RHI resource-creation command failed; see the first resource error above.");
+        return false;
+    }
 
     FShaderUniformDesc ViewProjectionDesc;
     ViewProjectionDesc.Name = "u_viewProjection";
@@ -297,9 +348,25 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     FShaderUniformDesc SamplerDesc;
     SamplerDesc.Name = "u_baseColorSampler";
 
-    return ViewProjectionUniform.Create(ViewProjectionDesc)
-        && WorldTransformUniform.Create(WorldTransformDesc)
-        && BaseColorSampler.Create(SamplerDesc);
+    if (!ViewProjectionUniform.Create(ViewProjectionDesc))
+    {
+        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize uniform '{}'.",
+            ViewProjectionDesc.Name.CStr());
+        return false;
+    }
+    if (!WorldTransformUniform.Create(WorldTransformDesc))
+    {
+        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize uniform '{}'.",
+            WorldTransformDesc.Name.CStr());
+        return false;
+    }
+    if (!BaseColorSampler.Create(SamplerDesc))
+    {
+        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize sampler '{}'.",
+            SamplerDesc.Name.CStr());
+        return false;
+    }
+    return true;
 }
 
 bool RRenderTestEngine::CreatePrimitiveGrid()
@@ -320,14 +387,26 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
     {
         WObject* Owner = World->SpawnObject<WObject>();
         if (!Owner)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest] Failed to spawn owner object for primitive {}.", Index);
             return false;
+        }
 
         WPrimitiveComponent* Primitive = NewObject<WPrimitiveComponent>(Owner);
         if (!Primitive)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest] Failed to construct primitive component {}.", Index);
             return false;
+        }
 
         if (!Primitive->SetViewProjectionUniformName("u_viewProjection"))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest] Failed to configure view-projection uniform for primitive {}.", Index);
             return false;
+        }
 
         float WorldTransform[16];
         MakeWorldTransform(Index, WorldTransform);
