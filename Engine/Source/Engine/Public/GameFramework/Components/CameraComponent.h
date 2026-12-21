@@ -33,12 +33,11 @@ public:
     float GetFarClipPlane() const { return FarClipPlane; }
 
 private:
-    FTransform3f RelativeTransform = []()
-    {
-        FTransform3f Result;
-        Result.Translation = FVector3f(0.0f, 0.0f, 1.6f);
-        return Result;
-    }();
+    FTransform3f RelativeTransform{
+        FVector3f(0.0f, 0.0f, 1.6f),
+        FVector3f(0.0f, 0.0f, 0.0f),
+        FVector3f(1.0f, 1.0f, 1.0f)
+    };
     float FieldOfView = 90.0f, NearClipPlane = 0.1f, FarClipPlane = 10000.0f;
     bool bActive = true;
 };
