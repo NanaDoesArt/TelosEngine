@@ -183,19 +183,6 @@ namespace
             && State.ColorBlendStates.Num() == 0;
     }
 
-    bool IsScenePacketReorderable(const FDrawPacket& Packet, const void*)
-    {
-        return IsScenePipelineStateReorderable(Packet.PipelineState);
-    }
-
-    FDrawSortPolicy MakeSceneSortPolicy()
-    {
-        FDrawSortPolicy Policy;
-        Policy.IsReorderable = &IsScenePacketReorderable;
-        Policy.PhaseOrder = EDrawSortPhaseOrder::ReorderableBeforeOrdered;
-        return Policy;
-    }
-
     bool AreUniformBindingsEqual(const FShaderUniform& A, const FShaderUniform& B)
     {
         if (A.IsValid() != B.IsValid())
@@ -598,7 +585,10 @@ void FSceneRenderer::RenderViewFamily(
 
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         EmitState.Reset();
-        DrawList.Emit(Context.Pass, EmitState, MakeSceneSortPolicy());
+        // ScenePrimitiveOrder already sorts the opaque prefix and appends
+        // order-dependent primitives in their original order. Preserve that
+        // ordering here instead of sorting the completed packets a second time.
+        DrawList.Emit(Context.Pass, EmitState);
         const double DrawEmitMs = bCollectStats
             ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
