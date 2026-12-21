@@ -55,6 +55,7 @@ private:
     TUniquePtr<FComputePass> ComputePass;
 
     uint64_t TestFrameNumber = 0;
+    double TestTimeSeconds = 0.0;
     bool bRenderTestsInitialized = false;
     bool bOffscreenReadbackAttempted = false;
 };
