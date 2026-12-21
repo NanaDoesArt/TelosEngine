@@ -741,6 +741,10 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                 return false;
 
             uint64_t ColoredPixelCount = 0;
+            uint32_t MinX = Target.GetWidth();
+            uint32_t MinY = Target.GetHeight();
+            uint32_t MaxX = 0;
+            uint32_t MaxY = 0;
             for (uint32_t Y = 0; Y < Target.GetHeight(); ++Y)
             {
                 for (uint32_t X = 0; X < Target.GetWidth(); ++X)
@@ -751,14 +755,29 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     const uint8_t G = Pixels[Offset + 1];
                     const uint8_t B = Pixels[Offset + 2];
                     if (R > 32 || G > 32 || B > 32)
+                    {
                         ++ColoredPixelCount;
+                        MinX = std::min(MinX, X);
+                        MinY = std::min(MinY, Y);
+                        MaxX = std::max(MaxX, X);
+                        MaxY = std::max(MaxY, Y);
+                    }
                 }
             }
 
+            const uint32_t ColoredWidth = ColoredPixelCount ? MaxX - MinX + 1 : 0;
+            const uint32_t ColoredHeight = ColoredPixelCount ? MaxY - MinY + 1 : 0;
             TELOS_LOG(LogCore, Info,
-                "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target.",
-                ColoredPixelCount, Target.GetWidth(), Target.GetHeight());
-            return ColoredPixelCount >= 100;
+                "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target; "
+                "colored bounds={}x{}.",
+                ColoredPixelCount, Target.GetWidth(), Target.GetHeight(),
+                ColoredWidth, ColoredHeight);
+
+            // The grid spans a broad region only when successive draws observe
+            // their own world transforms instead of one shared overwritten value.
+            return ColoredPixelCount >= 100
+                && ColoredWidth >= 250
+                && ColoredHeight >= 80;
                 });
         });
 
@@ -904,11 +923,13 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         return;
 
     ++TestFrameNumber;
+    bool bOffscreenFrameSucceeded = true;
 
     if (OffscreenTargetA.IsValid())
     {
         if (!RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount))
         {
+            bOffscreenFrameSucceeded = false;
             TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
         }
         else if (TestFrameNumber == 1 && !bOffscreenReadbackValidated)
@@ -920,7 +941,14 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
     if (OffscreenTargetB.IsValid()
         && !RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount))
     {
+        bOffscreenFrameSucceeded = false;
         TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
+    }
+
+    if (TestFrameNumber == 4 && bOffscreenFrameSucceeded)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest] Both offscreen targets completed a full three-slot frame-ring wrap.");
     }
 
     if (TestFrameNumber == 4 && ComputePass.IsValid())
