@@ -1850,11 +1850,50 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
     if (!Framebuffer || !Framebuffer->IsValid() || Framebuffer->GetDevice() != Device)
         return false;
 
-    std::vector<nri::AttachmentDesc> Colors;
-    Colors.reserve(static_cast<size_t>(Framebuffer->GetDesc().ColorAttachments.Num()));
-    for (int32_t Index = 0; Index < Framebuffer->GetDesc().ColorAttachments.Num(); ++Index)
+    const FRHIFramebufferDesc& FramebufferDesc = Framebuffer->GetDesc();
+    const FRHIRect& RenderArea = Desc.RenderArea;
+    if (RenderArea.X < 0 || RenderArea.Y < 0
+        || static_cast<uint64_t>(RenderArea.X) + RenderArea.Width > FramebufferDesc.Width
+        || static_cast<uint64_t>(RenderArea.Y) + RenderArea.Height > FramebufferDesc.Height)
+        return false;
+
+    const bool bFullRenderArea = RenderArea.X == 0 && RenderArea.Y == 0
+        && RenderArea.Width == FramebufferDesc.Width
+        && RenderArea.Height == FramebufferDesc.Height;
+    bool bNeedsRectColorClear = false;
+    for (int32_t Index = 0; Index < FramebufferDesc.ColorAttachments.Num(); ++Index)
     {
-        auto* View = dynamic_cast<FNRITextureView*>(Framebuffer->GetDesc().ColorAttachments[Index]);
+        const FRHIColorAttachmentOps Ops = Index < Desc.ColorAttachments.Num()
+            ? Desc.ColorAttachments[Index] : FRHIColorAttachmentOps{};
+        bNeedsRectColorClear |= !bFullRenderArea
+            && Ops.LoadOp == ERHIAttachmentLoadOp::Clear;
+    }
+    const bool bNeedsRectDepthClear = !bFullRenderArea
+        && FramebufferDesc.DepthStencilAttachment
+        && Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Clear;
+    const bool bNeedsRectStencilClear = !bFullRenderArea
+        && FramebufferDesc.DepthStencilAttachment
+        && Desc.DepthStencil.StencilLoadOp == ERHIAttachmentLoadOp::Clear;
+
+    const nri::DeviceDesc& NativeDeviceDesc =
+        Device->GetCore().GetDeviceDesc(*Device->GetNative());
+    if ((bNeedsRectColorClear && !NativeDeviceDesc.features.rectColorClears)
+        || ((bNeedsRectDepthClear || bNeedsRectStencilClear)
+            && !NativeDeviceDesc.features.rectDepthStencilClears))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/NRI] The device does not support the rectangular attachment clear requested for render area ({}, {}, {}x{}).",
+            RenderArea.X, RenderArea.Y, RenderArea.Width, RenderArea.Height);
+        return false;
+    }
+
+    std::vector<nri::ClearAttachmentDesc> RectClears;
+    RectClears.reserve(static_cast<size_t>(FramebufferDesc.ColorAttachments.Num()) + 1);
+    std::vector<nri::AttachmentDesc> Colors;
+    Colors.reserve(static_cast<size_t>(FramebufferDesc.ColorAttachments.Num()));
+    for (int32_t Index = 0; Index < FramebufferDesc.ColorAttachments.Num(); ++Index)
+    {
+        auto* View = dynamic_cast<FNRITextureView*>(FramebufferDesc.ColorAttachments[Index]);
         if (!View || View->GetDevice() != Device || !View->GetColorAttachmentDescriptor())
             return false;
         nri::AttachmentDesc Attachment{};
@@ -1863,29 +1902,46 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
             ? Desc.ColorAttachments[Index] : FRHIColorAttachmentOps{};
         if (Ops.LoadOp == ERHIAttachmentLoadOp::Discard)
             return false;
-        Attachment.loadOp = Ops.LoadOp == ERHIAttachmentLoadOp::Clear
+
+        const bool bClearInRect = !bFullRenderArea
+            && Ops.LoadOp == ERHIAttachmentLoadOp::Clear;
+        Attachment.loadOp = Ops.LoadOp == ERHIAttachmentLoadOp::Clear && !bClearInRect
             ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
         Attachment.storeOp = Ops.StoreOp == ERHIAttachmentStoreOp::Store
             ? nri::StoreOp::STORE : nri::StoreOp::DISCARD;
-        Attachment.clearValue.color.f = { Ops.ClearValue.R, Ops.ClearValue.G, Ops.ClearValue.B, Ops.ClearValue.A };
+        Attachment.clearValue.color.f = {
+            Ops.ClearValue.R, Ops.ClearValue.G, Ops.ClearValue.B, Ops.ClearValue.A };
         Colors.push_back(Attachment);
+
+        if (bClearInRect)
+        {
+            nri::ClearAttachmentDesc Clear{};
+            Clear.value.color.f = {
+                Ops.ClearValue.R, Ops.ClearValue.G, Ops.ClearValue.B, Ops.ClearValue.A };
+            Clear.planes = nri::PlaneBits::COLOR;
+            Clear.colorAttachmentIndex = static_cast<uint8_t>(Index);
+            RectClears.push_back(Clear);
+        }
     }
 
     nri::RenderingDesc NativeDesc{};
     NativeDesc.colors = Colors.empty() ? nullptr : Colors.data();
     NativeDesc.colorNum = static_cast<uint32_t>(Colors.size());
 
-    if (Framebuffer->GetDesc().DepthStencilAttachment)
+    if (FramebufferDesc.DepthStencilAttachment)
     {
         if (Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Discard)
             return false;
 
-        auto* DepthView = dynamic_cast<FNRITextureView*>(Framebuffer->GetDesc().DepthStencilAttachment);
+        auto* DepthView = dynamic_cast<FNRITextureView*>(FramebufferDesc.DepthStencilAttachment);
         if (!DepthView || DepthView->GetDevice() != Device || !DepthView->GetDepthStencilAttachmentDescriptor())
             return false;
+
+        const bool bClearDepthInRect = bNeedsRectDepthClear;
+        const bool bClearStencilInRect = bNeedsRectStencilClear;
         NativeDesc.depth.descriptor = DepthView->GetDepthStencilAttachmentDescriptor();
         NativeDesc.depth.loadOp = Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Clear
-            ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
+            && !bClearDepthInRect ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
         NativeDesc.depth.storeOp = Desc.DepthStencil.DepthStoreOp == ERHIAttachmentStoreOp::Store
             ? nri::StoreOp::STORE : nri::StoreOp::DISCARD;
         NativeDesc.depth.clearValue.depthStencil.depth = Desc.DepthStencil.ClearDepth;
@@ -1894,18 +1950,46 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
         {
             NativeDesc.stencil.descriptor = DepthView->GetDepthStencilAttachmentDescriptor();
             NativeDesc.stencil.loadOp = Desc.DepthStencil.StencilLoadOp == ERHIAttachmentLoadOp::Clear
-                ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
+                && !bClearStencilInRect ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
             NativeDesc.stencil.storeOp = Desc.DepthStencil.StencilStoreOp == ERHIAttachmentStoreOp::Store
                 ? nri::StoreOp::STORE : nri::StoreOp::DISCARD;
             NativeDesc.stencil.clearValue.depthStencil.stencil = Desc.DepthStencil.ClearStencil;
         }
+
+        if (bClearDepthInRect || bClearStencilInRect)
+        {
+            nri::ClearAttachmentDesc Clear{};
+            Clear.value.depthStencil.depth = Desc.DepthStencil.ClearDepth;
+            Clear.value.depthStencil.stencil = Desc.DepthStencil.ClearStencil;
+            Clear.planes = bClearDepthInRect
+                ? nri::PlaneBits::DEPTH : nri::PlaneBits::STENCIL;
+            if (bClearDepthInRect && bClearStencilInRect)
+                Clear.planes = Clear.planes | nri::PlaneBits::STENCIL;
+            RectClears.push_back(Clear);
+        }
     }
 
     Device->GetCore().CmdBeginRendering(*Native, NativeDesc);
+    if (!RectClears.empty())
+    {
+        if (RenderArea.X > std::numeric_limits<int16_t>::max()
+            || RenderArea.Y > std::numeric_limits<int16_t>::max()
+            || RenderArea.Width > std::numeric_limits<nri::Dim_t>::max()
+            || RenderArea.Height > std::numeric_limits<nri::Dim_t>::max())
+            return false;
+
+        nri::Rect ClearRect{};
+        ClearRect.x = static_cast<int16_t>(RenderArea.X);
+        ClearRect.y = static_cast<int16_t>(RenderArea.Y);
+        ClearRect.width = static_cast<nri::Dim_t>(RenderArea.Width);
+        ClearRect.height = static_cast<nri::Dim_t>(RenderArea.Height);
+        Device->GetCore().CmdClearAttachments(
+            *Native, RectClears.data(), static_cast<uint32_t>(RectClears.size()),
+            &ClearRect, 1);
+    }
     bRenderPass = true;
     return true;
 }
-
 bool FNRICommandList::EndRenderPass()
 {
     if (!Device || !Native || !bRecording || !bRenderPass)
