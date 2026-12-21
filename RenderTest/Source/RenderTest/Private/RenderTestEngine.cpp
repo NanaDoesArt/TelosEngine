@@ -939,19 +939,19 @@ namespace
                 Device, ColorQuadVB, "RenderTestVisualColorQuadVB",
                 ColorVertices.data(), static_cast<uint32_t>(sizeof(ColorVertices)),
                 static_cast<uint16_t>(sizeof(FVisualColorVertex)),
-                {{
+                {
                     { ERenderVertexElement::Position, ERenderVertexFormat::Float3,
                       static_cast<uint16_t>(offsetof(FVisualColorVertex, Position)) },
                     { ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
                       static_cast<uint16_t>(offsetof(FVisualColorVertex, Color)) }
-                }});
+                });
 
             constexpr auto MaterialVertices = MakeVisualMaterialQuad();
             bMaterialQuadVBValid = CreateVisualVertexBuffer(
                 Device, MaterialQuadVB, "RenderTestVisualMaterialQuadVB",
                 MaterialVertices.data(), static_cast<uint32_t>(sizeof(MaterialVertices)),
                 static_cast<uint16_t>(sizeof(FVisualMaterialVertex)),
-                {{
+                {
                     { ERenderVertexElement::Position, ERenderVertexFormat::Float3,
                       static_cast<uint16_t>(offsetof(FVisualMaterialVertex, Position)) },
                     { ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
@@ -962,19 +962,19 @@ namespace
                       static_cast<uint16_t>(offsetof(FVisualMaterialVertex, UV1)) },
                     { ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
                       static_cast<uint16_t>(offsetof(FVisualMaterialVertex, Color)) }
-                }});
+                });
 
             constexpr auto CrossStageVertices = MakeVisualCrossStageVertices();
             bCrossStageVBValid = CreateVisualVertexBuffer(
                 Device, CrossStageVB, "RenderTestVisualCrossStageVB",
                 CrossStageVertices.data(), static_cast<uint32_t>(sizeof(CrossStageVertices)),
                 static_cast<uint16_t>(sizeof(FVisualCrossStageVertex)),
-                {{
+                {
                     { ERenderVertexElement::Position, ERenderVertexFormat::Float3,
                       static_cast<uint16_t>(offsetof(FVisualCrossStageVertex, Position)) },
                     { ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
                       static_cast<uint16_t>(offsetof(FVisualCrossStageVertex, UV)) }
-                }});
+                });
 
             if (!bFullscreenSolidVBValid || !bColorQuadVBValid
                 || !bMaterialQuadVBValid || !bCrossStageVBValid)
