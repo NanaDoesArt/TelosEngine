@@ -1,0 +1,43 @@
+#pragma once
+
+#include "RenderCoreAPI.h"
+#include "RenderCore/DrawPacket.h"
+#include "RenderCore/GPUResources.h"
+#include "RenderCore/RenderState.h"
+#include "RenderCore/ShaderProgramFactory.h"
+#include "Containers/Array.h"
+#include "Math/Transform.h"
+#include "Templates/SmartPointer.h"
+
+#include <cstdint>
+
+// A renderer-agnostic renderable item. It describes geometry, shader program
+// and pipeline state without owning any view, render target or scene policy.
+// Higher layers wrap it with their own uniforms, bounds policy or sorting.
+struct RenderCore_API FDrawItem
+{
+    TSharedPtr<FVertexBuffer> VertexBuffer;
+    TSharedPtr<FIndexBuffer> IndexBuffer;
+    TSharedPtr<FShaderProgram> Program;
+
+    // Optional source description used by a drawing layer to build and cache
+    // a program when Program is null.
+    FShaderProgramSourceDesc ShaderSource;
+
+    FRenderPipelineState PipelineState;
+    TArray<FDrawTextureBinding> TextureBindings;
+    FTransform3f Transform;
+
+    uint32_t VertexCount = 0;
+    uint32_t IndexCount = 0;
+    uint32_t FirstVertex = 0;
+    uint32_t FirstIndex = 0;
+
+    float BoundsCenter[3] = { 0.0f, 0.0f, 0.0f };
+    float BoundsRadius = 0.0f;
+    bool bHasBounds = false;
+    bool bVisible = true;
+
+    bool IsRenderable() const;
+    bool HasSameResourceBindings(const FDrawItem& Other) const;
+};

@@ -3,76 +3,23 @@
 #include "RendererAPI.h"
 #include "Math/Math.h"
 #include "Containers/Array.h"
+#include "RenderCore/DrawItem.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
 #include <cstdint>
 
-// A renderer-facing primitive. Shared resource handles are copied into scene
-// snapshots, so registration and queued render updates retain their dependencies.
-struct FScenePrimitive
+// Scene-level primitive: a generic renderable item plus the scene/view metadata
+// used for frustum visibility and scene uniform binding.
+struct FScenePrimitive : FDrawItem
 {
     uint64_t Id = 0;
-    TSharedPtr<FVertexBuffer> VertexBuffer;
-    TSharedPtr<FIndexBuffer> IndexBuffer;
-    TSharedPtr<FShaderProgram> Program;
-
-    // When Program is null, the scene renderer can build and cache a program
-    // from this source description through the RenderCore shader service.
-    FShaderProgramSourceDesc ShaderSource;
 
     FShaderUniform ViewProjectionUniform;
     FShaderUniform WorldTransformUniform;
-    FShaderUniform BaseColorSampler;
-    TSharedPtr<FTexture> BaseColorTexture;
 
-    FRenderPipelineState PipelineState;
-    FTransform3f WorldTransform;
-    // World-space sphere used by the renderer's view-frustum culling.
-    uint32_t VertexCount = 0;
-    uint32_t IndexCount = 0;
-    uint32_t FirstVertex = 0;
-    uint32_t FirstIndex = 0;
-    float BoundsCenter[3] = { 0.0f, 0.0f, 0.0f };
-    float BoundsRadius = 0.0f;
     uint32_t VisibilityMask = 0xffffffffu;
-    bool bHasBounds = false;
-    bool bVisible = true;
-
-    bool IsRenderable() const
-    {
-        const bool bHasProgram = Program.IsValid() && Program->IsValid();
-        const bool bHasShaderSource =
-            (!ShaderSource.VertexSourcePath.IsEmpty() || !ShaderSource.VertexSource.IsEmpty())
-            && (!ShaderSource.FragmentSourcePath.IsEmpty() || !ShaderSource.FragmentSource.IsEmpty())
-            && !ShaderSource.VertexEntryPoint.IsEmpty()
-            && !ShaderSource.FragmentEntryPoint.IsEmpty();
-
-        if (!bVisible || (!bHasProgram && !bHasShaderSource)
-            || !VertexBuffer.IsValid() || !VertexBuffer->IsValid())
-        {
-            return false;
-        }
-
-        const FRenderVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
-        if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
-            return false;
-
-        const uint64_t AvailableVertices = VertexDesc.Size / VertexDesc.Layout.Stride;
-        if (IndexCount > 0)
-        {
-            if (!IndexBuffer.IsValid() || !IndexBuffer->IsValid())
-                return false;
-            const uint64_t IndexStride = IndexBuffer->GetDesc().b32BitIndices
-                ? sizeof(uint32_t) : sizeof(uint16_t);
-            const uint64_t AvailableIndices = IndexBuffer->GetDesc().Size / IndexStride;
-            return static_cast<uint64_t>(FirstIndex) + IndexCount <= AvailableIndices;
-        }
-
-        return VertexCount > 0
-            && static_cast<uint64_t>(FirstVertex) + VertexCount <= AvailableVertices;
-    }
 };
 
 // Renderer-facing representation of a world's renderable state. It is owned by

@@ -174,11 +174,7 @@ bool FRendererSceneManager::UpdatePrimitive(
         if (!Existing)
             return false;
 
-        const bool bResourceBindingsChanged =
-            Existing->VertexBuffer.Get() != Primitive.VertexBuffer.Get()
-            || Existing->IndexBuffer.Get() != Primitive.IndexBuffer.Get()
-            || Existing->Program.Get() != Primitive.Program.Get()
-            || Existing->BaseColorTexture.Get() != Primitive.BaseColorTexture.Get();
+        const bool bResourceBindingsChanged = !Existing->HasSameResourceBindings(Primitive);
         if (bResourceBindingsChanged)
             RetirePrimitive(*Existing);
 

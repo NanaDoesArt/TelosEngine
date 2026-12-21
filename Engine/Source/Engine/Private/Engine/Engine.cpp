@@ -29,10 +29,16 @@ namespace
         Primitive.ShaderSource = Data.ShaderSource;
         Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
         Primitive.WorldTransformUniform = Data.WorldTransformUniform;
-        Primitive.BaseColorSampler = Data.BaseColorSampler;
-        Primitive.BaseColorTexture = Data.BaseColorTexture;
+        if (Data.BaseColorSampler.IsValid() && Data.BaseColorTexture.IsValid())
+        {
+            FDrawTextureBinding Binding;
+            Binding.Stage = 0;
+            Binding.SamplerUniform = Data.BaseColorSampler;
+            Binding.Texture = Data.BaseColorTexture;
+            Primitive.TextureBindings.Add(Binding);
+        }
         Primitive.PipelineState = Data.PipelineState;
-        Primitive.WorldTransform = Data.WorldTransform;
+        Primitive.Transform = Data.WorldTransform;
         Primitive.VertexCount = Data.VertexCount;
         Primitive.IndexCount = Data.IndexCount;
         Primitive.FirstVertex = Data.FirstVertex;
