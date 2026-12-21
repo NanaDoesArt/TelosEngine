@@ -1880,8 +1880,7 @@ bool FNRICommandList::SetBindingSet(
                 Update.baseDescriptor = 0;
                 Update.descriptors = &Descriptor;
                 Update.descriptorNum = 1;
-                // NRI exposes this update as a void operation; validation is
-                // performed when creating the descriptor and binding set above.
+                // NRI's descriptor-update API does not expose a result status.
                 Device->GetCore().UpdateDescriptorRanges(&Update, 1);
             }
 
