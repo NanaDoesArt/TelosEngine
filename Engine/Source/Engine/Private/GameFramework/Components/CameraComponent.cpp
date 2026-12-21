@@ -2,6 +2,19 @@
 #include "GameFramework/Components/CameraComponent.h"
 #include "GameFramework/WorldObject.h"
 #include "GameFramework/PlayerUnit.h"
+#include "GameFramework/World.h"
+
+void WCameraComponent::OnRegister()
+{
+    if (RWorld* World = GetRegisteredWorld())
+        World->RegisterCameraComponent(*this);
+}
+
+void WCameraComponent::OnUnregister()
+{
+    if (RWorld* World = GetRegisteredWorld())
+        World->UnregisterCameraComponent(GetUniqueID());
+}
 
 FVector3f WCameraComponent::GetWorldLocation() const
 {
