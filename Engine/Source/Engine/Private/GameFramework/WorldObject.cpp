@@ -113,11 +113,12 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
             continue;
 
         if (WComponent* Component = Cast<WComponent>(Object))
-        {
             Component->RefreshRegistration();
-        }
-        else if (RWorld* ObjectWorld = Object->GetWorld();
-                 ObjectWorld && ObjectWorld->HasBegunPlay())
+
+        // RefreshRegistration runs OnRegister first. BeginPlay is safe to call for
+        // every descendant because WObject tracks the one-time lifecycle transition.
+        if (RWorld* ObjectWorld = Object->GetWorld();
+            ObjectWorld && ObjectWorld->HasBegunPlay())
         {
             Object->BeginPlay();
         }
