@@ -149,6 +149,9 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         return;
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
+    for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
+        Block.Offset = 0;
+    Frame.ActiveUniformUploadBlockIndex = 0;
     Frame.RetainedVertexBuffers.Empty();
     Frame.RetainedIndexBuffers.Empty();
     Frame.RetainedTextures.Empty();
@@ -515,52 +518,93 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
 
     const uint64_t Alignment = std::max(
         1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
-    uint64_t Cursor = Frame.UniformUploadOffset;
-    TArray<FUniformBindingSlice> NewSlices;
-    for (const FShaderProgram::FUniformBuffer& Buffer : Program.UniformBuffers)
+    const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
+    const uint64_t CapacityLimit = MaxBufferSize != 0
+        ? std::min(MaxBufferSize, static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
+        : static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
+
+    const auto BuildSlices = [&](uint64_t BaseOffset,
+        uint64_t& OutEnd,
+        TArray<FUniformBindingSlice>& OutSlices)
     {
-        if (Buffer.Size == 0)
-            return false;
-        if (Cursor > std::numeric_limits<uint64_t>::max() - (Alignment - 1))
-            return false;
-        const uint64_t Offset = ((Cursor + Alignment - 1) / Alignment) * Alignment;
-        const uint64_t AllocationSize =
-            ((static_cast<uint64_t>(Buffer.Size) + Alignment - 1) / Alignment) * Alignment;
-        if (AllocationSize > std::numeric_limits<uint64_t>::max() - Offset)
-            return false;
+        OutSlices.Empty();
+        uint64_t Cursor = BaseOffset;
+        for (const FShaderProgram::FUniformBuffer& Buffer : Program.UniformBuffers)
+        {
+            if (Buffer.Size == 0
+                || Cursor > std::numeric_limits<uint64_t>::max() - (Alignment - 1))
+                return false;
 
-        FUniformBindingSlice& Slice = NewSlices.Emplace();
-        Slice.Program = &Program;
-        Slice.Binding = Buffer.Binding;
-        Slice.Offset = Offset;
-        Slice.Size = Buffer.Size;
-        Cursor = Offset + AllocationSize;
-    }
+            const uint64_t Offset = ((Cursor + Alignment - 1) / Alignment) * Alignment;
+            const uint64_t AllocationSize =
+                ((static_cast<uint64_t>(Buffer.Size) + Alignment - 1) / Alignment) * Alignment;
+            if (AllocationSize > std::numeric_limits<uint64_t>::max() - Offset)
+                return false;
 
-    if (Cursor > std::numeric_limits<uint32_t>::max())
-        return false;
+            FUniformBindingSlice& Slice = OutSlices.Emplace();
+            Slice.Program = &Program;
+            Slice.Binding = Buffer.Binding;
+            Slice.Offset = Offset;
+            Slice.Size = Buffer.Size;
+            Cursor = Offset + AllocationSize;
+        }
 
-    if (!Frame.UniformUploadBuffer.IsValid() || Cursor > Frame.UniformUploadCapacity)
-    {
-        // A frame slot can grow only before its first allocation. Once command
-        // recording references the current arena, replacing it would invalidate
-        // earlier draws in this same submission.
-        if (Frame.UniformUploadOffset != 0)
-            return false;
-
-        const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
-        const uint64_t CapacityLimit = MaxBufferSize != 0
-            ? std::min(MaxBufferSize, static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
-            : static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
         if (Cursor > CapacityLimit)
+            return false;
+        OutEnd = Cursor;
+        return true;
+    };
+
+    uint32_t BlockIndex = Frame.ActiveUniformUploadBlockIndex;
+    for (;;)
+    {
+        if (BlockIndex < static_cast<uint32_t>(Frame.UniformUploadBlocks.Num()))
+        {
+            FFrameResources::FUniformUploadBlock& Block =
+                Frame.UniformUploadBlocks[static_cast<int32_t>(BlockIndex)];
+            if (!Block.Buffer.IsValid() || !Block.Buffer->IsValid())
+                return false;
+
+            uint64_t NewOffset = 0;
+            TArray<FUniformBindingSlice> NewSlices;
+            if (BuildSlices(Block.Offset, NewOffset, NewSlices)
+                && NewOffset <= Block.Capacity)
+            {
+                for (FUniformBindingSlice& Slice : NewSlices)
+                {
+                    const uint64_t AllocationSize =
+                        ((Slice.Size + Alignment - 1) / Alignment) * Alignment;
+                    if (AllocationSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+                        return false;
+
+                    std::vector<uint8_t> Zeroes(static_cast<size_t>(AllocationSize), 0);
+                    if (!Block.Buffer->Update(Slice.Offset, Zeroes.data(), AllocationSize))
+                        return false;
+                    Slice.Buffer = Block.Buffer.Get();
+                }
+
+                for (const FUniformBindingSlice& Slice : NewSlices)
+                    Frame.ActiveUniformSlices.Add(Slice);
+                Block.Offset = NewOffset;
+                Frame.ActiveUniformUploadBlockIndex = BlockIndex;
+                return true;
+            }
+
+            ++BlockIndex;
+            continue;
+        }
+
+        uint64_t RequiredSize = 0;
+        TArray<FUniformBindingSlice> NewSlices;
+        if (!BuildSlices(0, RequiredSize, NewSlices))
             return false;
 
         const uint64_t DefaultCapacity = 1024ull * 1024ull;
         uint64_t NewCapacity = std::min(DefaultCapacity, CapacityLimit);
-        while (NewCapacity < Cursor && NewCapacity <= (CapacityLimit / 2ull))
+        while (NewCapacity < RequiredSize && NewCapacity <= (CapacityLimit / 2ull))
             NewCapacity *= 2ull;
-        if (NewCapacity < Cursor)
-            NewCapacity = Cursor;
+        if (NewCapacity < RequiredSize)
+            NewCapacity = RequiredSize;
 
         FRHIBufferCreateDesc Desc;
         Desc.Size = NewCapacity;
@@ -571,25 +615,12 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
         if (!NewBuffer.IsValid() || !NewBuffer->IsValid())
             return false;
 
-        Frame.UniformUploadBuffer = eastl::move(NewBuffer);
-        Frame.UniformUploadCapacity = NewCapacity;
+        FFrameResources::FUniformUploadBlock& NewBlock = Frame.UniformUploadBlocks.Emplace();
+        NewBlock.Buffer = eastl::move(NewBuffer);
+        NewBlock.Capacity = NewCapacity;
+        NewBlock.Offset = 0;
+        // Retry the just-created block through the same checked allocation path.
     }
-
-    for (const FUniformBindingSlice& Slice : NewSlices)
-    {
-        const uint64_t AllocationSize =
-            ((Slice.Size + Alignment - 1) / Alignment) * Alignment;
-        if (AllocationSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-            return false;
-
-        std::vector<uint8_t> Zeroes(static_cast<size_t>(AllocationSize), 0);
-        if (!Frame.UniformUploadBuffer->Update(Slice.Offset, Zeroes.data(), AllocationSize))
-            return false;
-        Frame.ActiveUniformSlices.Add(Slice);
-    }
-
-    Frame.UniformUploadOffset = Cursor;
-    return true;
 }
 
 bool FRenderPass::WriteUniformData(
@@ -603,16 +634,13 @@ bool FRenderPass::WriteUniformData(
         return false;
 
     FFrameResources& Frame = GetActiveFrameResources();
-    if (!Frame.UniformUploadBuffer.IsValid())
-        return false;
-
     for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
     {
         if (Slice.Program != &Program || Slice.Binding != Binding)
             continue;
-        if (Offset > Slice.Size || Size > Slice.Size - Offset)
+        if (!Slice.Buffer || Offset > Slice.Size || Size > Slice.Size - Offset)
             return false;
-        return Frame.UniformUploadBuffer->Update(Slice.Offset + Offset, Data, Size);
+        return Slice.Buffer->Update(Slice.Offset + Offset, Data, Size);
     }
     return false;
 }
@@ -664,12 +692,15 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
             Offset.Offset = Slice.Offset;
         }
     }
+    IRHIBuffer* DynamicUniformBuffer = Frame.ActiveUniformSlices.IsEmpty()
+        ? nullptr : Frame.ActiveUniformSlices[0].Buffer;
     const uint64_t ResourceGeneration = Program.GetResourceGeneration();
     FFrameResources::FProgramBindingCache* Cache = nullptr;
     for (FFrameResources::FProgramBindingCache& Candidate : Frame.ProgramBindingCaches)
     {
         if (Candidate.Program == &Program
-            && Candidate.ResourceGeneration == ResourceGeneration)
+            && Candidate.ResourceGeneration == ResourceGeneration
+            && Candidate.DynamicUniformBuffer == DynamicUniformBuffer)
         {
             Cache = &Candidate;
             break;
@@ -682,7 +713,8 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         FFrameResources::FProgramBindingCache& NewCache = Frame.ProgramBindingCaches.Emplace();
         NewCache.Program = &Program;
         NewCache.ResourceGeneration = ResourceGeneration;
-        NewCache.BindingSets = Program.CreateBindingSets(*Device, Frame.UniformUploadBuffer.Get());
+        NewCache.DynamicUniformBuffer = DynamicUniformBuffer;
+        NewCache.BindingSets = Program.CreateBindingSets(*Device, DynamicUniformBuffer);
         if (NewCache.BindingSets.Num() != Program.ResourceLayouts.Num())
         {
             Frame.ProgramBindingCaches.RemoveAt(CacheIndex);
