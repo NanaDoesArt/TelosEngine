@@ -14,6 +14,8 @@
 #include "Renderer/Scene.h"
 #include "Renderer/RendererSceneManager.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 Engine_API RWorld* GWorld = nullptr;
@@ -37,9 +39,18 @@ namespace
         Primitive.IndexCount = Data.IndexCount;
         Primitive.FirstVertex = Data.FirstVertex;
         Primitive.FirstIndex = Data.FirstIndex;
-        for (uint32_t Index = 0; Index < 3; ++Index)
-            Primitive.BoundsCenter[Index] = Data.BoundsCenter[Index];
-        Primitive.BoundsRadius = Data.BoundsRadius;
+        const FVector3f LocalBoundsCenter(
+            Data.BoundsCenter[0], Data.BoundsCenter[1], Data.BoundsCenter[2]);
+        const FVector3f WorldBoundsCenter =
+            Data.WorldTransform.TransformPosition(LocalBoundsCenter);
+        Primitive.BoundsCenter[0] = WorldBoundsCenter.X;
+        Primitive.BoundsCenter[1] = WorldBoundsCenter.Y;
+        Primitive.BoundsCenter[2] = WorldBoundsCenter.Z;
+        const float MaximumAxisScale = std::max(
+            std::abs(Data.WorldTransform.Scale.X),
+            std::max(std::abs(Data.WorldTransform.Scale.Y),
+                std::abs(Data.WorldTransform.Scale.Z)));
+        Primitive.BoundsRadius = Data.BoundsRadius * MaximumAxisScale;
         Primitive.VisibilityMask = Data.VisibilityMask;
         Primitive.bHasBounds = Data.bHasBounds;
         Primitive.bVisible = Data.bVisible;
