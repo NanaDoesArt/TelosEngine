@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -2156,6 +2157,7 @@ bool RRenderTestEngine::InitializeRenderTests()
         return false;
     }
 
+    const auto PrimitiveCreationStart = std::chrono::steady_clock::now();
     if (!CreatePrimitiveGrid())
     {
         TELOS_LOG(LogCore, Error,
@@ -2163,6 +2165,11 @@ bool RRenderTestEngine::InitializeRenderTests()
             TestPrimitives.Num(), TestPrimitiveCount);
         return false;
     }
+    const double PrimitiveCreationMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - PrimitiveCreationStart).count();
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest] Created {} stress primitives across {} world object(s) in {:.3f} ms.",
+        TestPrimitives.Num(), GetWorld()->GetWorldObjectCount(), PrimitiveCreationMs);
 
     if (!InitializeComputeTest())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Compute test setup failed; graphics stress tests will continue.");
