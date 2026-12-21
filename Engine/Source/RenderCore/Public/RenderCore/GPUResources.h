@@ -227,6 +227,8 @@ public:
 
     // Reference overloads borrow their resources: callers must keep them alive
     // until the submission fence has completed. Shared overloads retain owners.
+    // Reference overloads borrow resources through the submission fence.
+    // Shared overloads retain every bound owner until that fence completes.
     bool BindProgram(FShaderProgram& Program);
     bool BindProgram(const TSharedPtr<FShaderProgram>& Program);
     bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
