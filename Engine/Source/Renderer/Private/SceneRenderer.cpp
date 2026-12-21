@@ -7,6 +7,8 @@
 #include "Renderer/Scene.h"
 #include "RenderCore/DrawList.h"
 
+#include "Containers/Map.h"
+
 #include <chrono>
 #include <algorithm>
 #include <atomic>
@@ -230,14 +232,21 @@ namespace
         return true;
     }
 
-    FDrawPacketStateView MakeScenePrimitiveStateView(
-        const FScenePrimitive& Primitive,
-        const FShaderProgram* Program)
+    uint64_t MakeResolvedSceneSortKey(
+        uint64_t PrimitiveSortKey,
+        const FShaderProgram* Program,
+        uint64_t ProgramGeneration)
     {
-        return {Program, &Primitive.PipelineState,
-            Primitive.VertexBuffer.Get(), Primitive.IndexBuffer.Get(),
-            Primitive.IndexCount, Primitive.FirstIndex, Primitive.VertexCount, Primitive.FirstVertex,
-            &Primitive.ViewProjectionUniform, &Primitive.TextureBindings};
+        uint64_t Hash = 1469598103934665603ull;
+        const auto Mix = [&Hash](uint64_t Value)
+        {
+            Hash ^= Value;
+            Hash *= 1099511628211ull;
+        };
+        Mix(PrimitiveSortKey);
+        Mix(reinterpret_cast<uintptr_t>(Program));
+        Mix(ProgramGeneration);
+        return Hash;
     }
 
     bool CanInstanceScenePrimitives(
@@ -458,9 +467,16 @@ void FSceneRenderer::RenderViewFamily(
                 ? FindOrCreateProgram(Context, *Primitive)
                 : TSharedPtr<FShaderProgram>();
         }
+        const double ProgramResolveMs = bCollectStats
+            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
+        // Sort keys are refreshed on scene mutations. Resolve each program's
+        // resource generation once per unique program, not inside sort comparisons.
+        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         ScenePrimitiveOrder.Empty();
         OrderedPrimitiveIndices.Empty();
+        ResolvedSortKeys.SetNum(VisiblePrimitives.Num());
+        ProgramSortGenerations.Empty();
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
@@ -468,24 +484,36 @@ void FSceneRenderer::RenderViewFamily(
             if (Primitive && Primitive->IsRenderable()
                 && Program.IsValid() && Program->IsValid()
                 && IsScenePipelineStateReorderable(Primitive->PipelineState))
+            {
+                const FShaderProgram* ProgramPtr = Program.Get();
+                uint64_t* Generation = ProgramSortGenerations.Find(ProgramPtr);
+                if (!Generation)
+                {
+                    ProgramSortGenerations.Add(ProgramPtr, Program->GetResourceGeneration());
+                    Generation = ProgramSortGenerations.Find(ProgramPtr);
+                }
+                ResolvedSortKeys[PrimitiveIndex] = MakeResolvedSceneSortKey(
+                    Primitive->SortKey, ProgramPtr, *Generation);
                 ScenePrimitiveOrder.Add(PrimitiveIndex);
+            }
             else
+            {
+                ResolvedSortKeys[PrimitiveIndex] = 0;
                 OrderedPrimitiveIndices.Add(PrimitiveIndex);
+            }
         }
 
         std::sort(ScenePrimitiveOrder.begin(), ScenePrimitiveOrder.end(),
             [this](int32_t A, int32_t B)
             {
-                const int Result = CompareDrawPacketState(
-                    MakeScenePrimitiveStateView(*VisiblePrimitives[A], ResolvedPrograms[A].Get()),
-                    MakeScenePrimitiveStateView(*VisiblePrimitives[B], ResolvedPrograms[B].Get()));
-                return Result != 0 ? Result < 0 : A < B;
+                const uint64_t KeyA = ResolvedSortKeys[A];
+                const uint64_t KeyB = ResolvedSortKeys[B];
+                return KeyA != KeyB ? KeyA < KeyB : A < B;
             });
         const int32_t ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
         for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
             ScenePrimitiveOrder.Add(PrimitiveIndex);
-
-        const double ProgramResolveMs = bCollectStats
+        const double PrimitiveSortMs = bCollectStats
             ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
@@ -545,15 +573,12 @@ void FSceneRenderer::RenderViewFamily(
             const FMatrix4x4f* InstanceTransforms = nullptr;
             if (InstanceUniform)
             {
-                InstanceTransformScratch.SetNum(InstanceUniformCount);
-                const FMatrix4x4f Identity = FMatrix4x4f::Identity();
-                for (uint16_t InstanceIndex = 0; InstanceIndex < InstanceUniformCount; ++InstanceIndex)
-                    InstanceTransformScratch[InstanceIndex] = Identity;
+                InstanceTransformScratch.SetNum(InstanceCount);
                 for (uint16_t InstanceIndex = 0; InstanceIndex < InstanceCount; ++InstanceIndex)
                 {
                     const int32_t InstanceVisibleIndex = ScenePrimitiveOrder[OrderIndex + InstanceIndex];
                     InstanceTransformScratch[InstanceIndex] =
-                        VisiblePrimitives[InstanceVisibleIndex]->Transform.ToMatrix();
+                        VisiblePrimitives[InstanceVisibleIndex]->CachedWorldMatrix;
                 }
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
@@ -566,7 +591,7 @@ void FSceneRenderer::RenderViewFamily(
                 bLoggedInstancing = true;
             }
             BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, std::move(Program),
-                InstanceUniform, InstanceTransforms, InstanceCount, InstanceUniformCount,
+                InstanceUniform, InstanceTransforms, InstanceCount,
                 DrawList.AddPacket());
             OrderIndex += InstanceCount;
         }
@@ -594,6 +619,7 @@ void FSceneRenderer::RenderViewFamily(
             RenderStatsInstanceCount += InstanceCountForView;
             RenderStatsVisibilityMs += VisibilityMs;
             RenderStatsProgramResolveMs += ProgramResolveMs;
+            RenderStatsPrimitiveSortMs += PrimitiveSortMs;
             RenderStatsPassSetupMs += PassSetupMs;
             RenderStatsPacketBuildMs += PacketBuildMs;
             RenderStatsDrawEmitMs += DrawEmitMs;
@@ -604,8 +630,8 @@ void FSceneRenderer::RenderViewFamily(
                 const double Scale = 1.0 / static_cast<double>(RenderStatsViewCount);
                 TELOS_LOG(LogCore, Info,
                     "[RendererStats] views={} primitives_avg={} visible_avg={} packets_avg={} "
-                    "instances_avg={} avg_ms: visibility={} program_resolve={} pass_setup={} "
-                    "packet_build={} draw_emit={} pass_end={}.",
+                    "instances_avg={} avg_ms: visibility={} program_resolve={} primitive_sort={} "
+                    "pass_setup={} packet_build={} draw_emit={} pass_end={}.",
                     RenderStatsViewCount,
                     static_cast<double>(RenderStatsPrimitiveCount) * Scale,
                     static_cast<double>(RenderStatsVisiblePrimitiveCount) * Scale,
@@ -613,6 +639,7 @@ void FSceneRenderer::RenderViewFamily(
                     static_cast<double>(RenderStatsInstanceCount) * Scale,
                     RenderStatsVisibilityMs * Scale,
                     RenderStatsProgramResolveMs * Scale,
+                    RenderStatsPrimitiveSortMs * Scale,
                     RenderStatsPassSetupMs * Scale,
                     RenderStatsPacketBuildMs * Scale,
                     RenderStatsDrawEmitMs * Scale,
@@ -625,6 +652,7 @@ void FSceneRenderer::RenderViewFamily(
                 RenderStatsInstanceCount = 0;
                 RenderStatsVisibilityMs = 0.0;
                 RenderStatsProgramResolveMs = 0.0;
+                RenderStatsPrimitiveSortMs = 0.0;
                 RenderStatsPassSetupMs = 0.0;
                 RenderStatsPacketBuildMs = 0.0;
                 RenderStatsDrawEmitMs = 0.0;
