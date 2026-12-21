@@ -4,6 +4,7 @@
 #include "RenderStateConversions.h"
 #include "Logging/Log.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
