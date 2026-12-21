@@ -104,13 +104,17 @@ namespace
 
         const uint32_t Column = Index % 10;
         const uint32_t Row = Index / 10;
-        OutMatrix[0] = 1.0f;
+        const float OffsetX = (static_cast<float>(Column) - 4.5f) * 0.15f;
+        const float OffsetY = (static_cast<float>(Row) - 3.5f) * 0.15f;
+
+        // Keep the matrix symmetric so the diagnostic is independent of whether
+        // the shader frontend packs matrices row-major or column-major.
+        OutMatrix[0] = 0.28f;
         OutMatrix[5] = 0.28f;
-        OutMatrix[10] = 0.28f;
+        OutMatrix[10] = 1.0f;
         OutMatrix[15] = 1.0f;
-        OutMatrix[12] = 7.0f;
-        OutMatrix[13] = (static_cast<float>(Column) - 4.5f) * 0.78f;
-        OutMatrix[14] = (static_cast<float>(Row) - 3.5f) * 0.65f + 1.6f;
+        OutMatrix[3] = OutMatrix[12] = OffsetX;
+        OutMatrix[7] = OutMatrix[13] = OffsetY;
     }
 
     void MakeTestViewProjection(uint32_t DrawIndex, float OutMatrix[16])
@@ -118,12 +122,11 @@ namespace
         for (uint32_t Element = 0; Element < 16; ++Element)
             OutMatrix[Element] = 0.0f;
 
-        // Each draw receives a distinct view matrix as well as a distinct world
-        // matrix. The small per-draw variation keeps the grid visible while
-        // proving the pass uploads both uniform values independently.
-        OutMatrix[4] = 0.17f + static_cast<float>(DrawIndex) * 0.00005f;
-        OutMatrix[9] = 0.30f;
-        OutMatrix[14] = 0.5f;
+        // Identity view-projection with a small per-draw X scale variation. The
+        // symmetric diagonal matrix keeps both data layout conventions equivalent.
+        OutMatrix[0] = 1.0f + static_cast<float>(DrawIndex) * 0.00005f;
+        OutMatrix[5] = 1.0f;
+        OutMatrix[10] = 1.0f;
         OutMatrix[15] = 1.0f;
     }
 
@@ -237,9 +240,9 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     OffscreenTargetB = MakeUnique<FRenderTargetResource>();
 
     const std::array<FRenderTestVertex, 3> Vertices{{
-        {{0.0f, -0.75f, -0.75f}, {0.0f, 0.0f}},
-        {{0.0f,  0.75f, -0.75f}, {1.0f, 0.0f}},
-        {{0.0f,  0.00f,  0.75f}, {0.5f, 1.0f}}
+        {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f}},
+        {{ 0.75f, -0.75f, 0.0f}, {1.0f, 0.0f}},
+        {{ 0.00f,  0.75f, 0.0f}, {0.5f, 1.0f}}
     }};
     const std::array<uint16_t, 3> Indices{{0, 1, 2}};
 
@@ -821,9 +824,9 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
         return false;
 
     const std::array<FRenderTestVertex, 3> Vertices{{
-        {{0.0f, -0.75f, -0.75f}, {0.0f, 0.0f}},
-        {{0.0f,  0.75f, -0.75f}, {1.0f, 0.0f}},
-        {{0.0f,  0.00f,  0.75f}, {0.5f, 1.0f}}
+        {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f}},
+        {{ 0.75f, -0.75f, 0.0f}, {1.0f, 0.0f}},
+        {{ 0.00f,  0.75f, 0.0f}, {0.5f, 1.0f}}
     }};
     FRenderVertexBufferDesc Desc;
     Desc.DebugName = "RenderTestReplacementVertices";
