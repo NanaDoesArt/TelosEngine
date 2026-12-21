@@ -16,8 +16,8 @@ public:
     const FVector3f& GetWorldLocation() const { return Transform.Translation; }
     void AddWorldOffset(const FVector3f& Offset) { Transform.Translation += Offset; }
 
-    void SetWorldRotation(const FVector3f& InRotation) { Transform.RotationDegrees = InRotation; }
-    const FVector3f& GetWorldRotation() const { return Transform.RotationDegrees; }
+    void SetWorldRotation(const FRotator3f& InRotation) { Transform.Rotation = InRotation; }
+    const FRotator3f& GetWorldRotation() const { return Transform.Rotation; }
 
 private:
     FTransform3f Transform;

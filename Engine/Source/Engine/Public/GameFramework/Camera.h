@@ -19,8 +19,8 @@ public:
 
     void SetWorldLocation(const FVector3f& v) { Transform.Translation = v; }
     const FVector3f& GetWorldLocation() const { return Transform.Translation; }
-    void SetWorldRotation(const FVector3f& v) { Transform.RotationDegrees = v; }
-    const FVector3f& GetWorldRotation() const { return Transform.RotationDegrees; }
+    void SetWorldRotation(const FRotator3f& Rotation) { Transform.Rotation = Rotation; }
+    const FRotator3f& GetWorldRotation() const { return Transform.Rotation; }
 
     void SetFieldOfView(float v) { FieldOfView = v; }
     float GetFieldOfView() const { return FieldOfView; }

@@ -155,13 +155,13 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
     // Camera and World access stays on the Game Thread. Only the completed view
     // matrices and renderer-owned scene reference cross to the Render Thread.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
-    const FVector3f Euler = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
+    const FRotator3f Rotation = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
     const FVector3f Forward = FVector3f::RotateVector(
-        FVector3f(1.0f, 0.0f, 0.0f), Euler).GetSafeNormal();
+        FVector3f(1.0f, 0.0f, 0.0f), Rotation).GetSafeNormal();
     const FVector3f Right = FVector3f::RotateVector(
-        FVector3f(0.0f, 1.0f, 0.0f), Euler).GetSafeNormal();
+        FVector3f(0.0f, 1.0f, 0.0f), Rotation).GetSafeNormal();
     const FVector3f Up = FVector3f::RotateVector(
-        FVector3f(0.0f, 0.0f, 1.0f), Euler).GetSafeNormal();
+        FVector3f(0.0f, 0.0f, 1.0f), Rotation).GetSafeNormal();
     const FVector3f Origin = Camera ? Camera->GetWorldLocation() : CameraComponent->GetWorldLocation();
 
     FSceneView View;

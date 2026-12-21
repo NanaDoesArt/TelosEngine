@@ -10,12 +10,12 @@
 //
 // Matrices use row vectors: Position * WorldMatrix. Translation is therefore
 // stored in row 3 (columns 0..2), and the homogeneous column remains (0,0,0,1).
-// Rotation is expressed in degrees (pitch, yaw, roll), matching
-// FVector3f::RotateVector. Scale is applied before rotation.
+// Rotation uses named FRotator3f Pitch/Yaw/Roll angles. Scale is applied
+// before rotation, then translation is applied in the final row.
 struct FTransform3f
 {
     FVector3f Translation{};
-    FVector3f RotationDegrees{};
+    FRotator3f Rotation{};
     FVector3f Scale{ 1.0f, 1.0f, 1.0f };
 
     static FTransform3f Identity()
@@ -34,11 +34,11 @@ struct FTransform3f
     FMatrix4x4f ToMatrix() const
     {
         const FVector3f XAxis = FVector3f::RotateVector(
-            FVector3f(1.0f, 0.0f, 0.0f), RotationDegrees);
+            FVector3f(1.0f, 0.0f, 0.0f), Rotation);
         const FVector3f YAxis = FVector3f::RotateVector(
-            FVector3f(0.0f, 1.0f, 0.0f), RotationDegrees);
+            FVector3f(0.0f, 1.0f, 0.0f), Rotation);
         const FVector3f ZAxis = FVector3f::RotateVector(
-            FVector3f(0.0f, 0.0f, 1.0f), RotationDegrees);
+            FVector3f(0.0f, 0.0f, 1.0f), Rotation);
 
         FMatrix4x4f Matrix = FMatrix4x4f::Identity();
 
@@ -69,7 +69,7 @@ struct FTransform3f
             Position.X * Scale.X,
             Position.Y * Scale.Y,
             Position.Z * Scale.Z);
-        return FVector3f::RotateVector(ScaledPosition, RotationDegrees) + Translation;
+        return FVector3f::RotateVector(ScaledPosition, Rotation) + Translation;
     }
 
     FVector3f TransformVector(const FVector3f& Vector) const
@@ -78,6 +78,6 @@ struct FTransform3f
             Vector.X * Scale.X,
             Vector.Y * Scale.Y,
             Vector.Z * Scale.Z);
-        return FVector3f::RotateVector(ScaledVector, RotationDegrees);
+        return FVector3f::RotateVector(ScaledVector, Rotation);
     }
 };

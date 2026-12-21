@@ -22,9 +22,9 @@ public:
     const FVector3f& GetRelativeLocation() const { return RelativeTransform.Translation; }
     FVector3f GetWorldLocation() const;
 
-    void SetRelativeRotation(const FVector3f& v) { RelativeTransform.RotationDegrees = v; }
-    const FVector3f& GetRelativeRotation() const { return RelativeTransform.RotationDegrees; }
-    FVector3f GetWorldRotation() const;
+    void SetRelativeRotation(const FRotator3f& Rotation) { RelativeTransform.Rotation = Rotation; }
+    const FRotator3f& GetRelativeRotation() const { return RelativeTransform.Rotation; }
+    FRotator3f GetWorldRotation() const;
 
     void SetFieldOfView(float v) { FieldOfView = v; }
     float GetFieldOfView() const { return FieldOfView; }
@@ -35,7 +35,7 @@ public:
 private:
     FTransform3f RelativeTransform{
         FVector3f(0.0f, 0.0f, 1.6f),
-        FVector3f(0.0f, 0.0f, 0.0f),
+        FRotator3f::ZeroRotator(),
         FVector3f(1.0f, 1.0f, 1.0f)
     };
     float FieldOfView = 90.0f, NearClipPlane = 0.1f, FarClipPlane = 10000.0f;

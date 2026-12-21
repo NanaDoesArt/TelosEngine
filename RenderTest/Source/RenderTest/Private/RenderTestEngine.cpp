@@ -25,6 +25,17 @@ namespace
         float UV[2];
     };
 
+    constexpr std::array<FRenderTestVertex, 3> MakeTestTriangleVertices()
+    {
+        // The triangle is authored in local XY with its apex along +X and its
+        // base spanning local Y. Positive 90-degree pitch maps its apex to +Z.
+        return {{
+            {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f}},
+            {{-0.75f,  0.75f, 0.0f}, {1.0f, 0.0f}},
+            {{ 0.75f,  0.00f, 0.0f}, {0.5f, 1.0f}}
+        }};
+    }
+
     constexpr uint32_t TestPrimitiveCount = 80;
     constexpr uint32_t TestComputeGroupCount = 4096;
     constexpr uint32_t TestTargetWidth = 512;
@@ -105,13 +116,13 @@ namespace
         constexpr float GridSpacing = 0.50f;
 
         FTransform3f Transform;
-        // The camera looks along +X, with +Y right and +Z up. The source triangle
-        // lies in local XY, so rotate it onto the camera-facing world YZ plane.
+        // Positive pitch maps local +X to world +Z and local +Z to world -X.
+        // This keeps the shared local-XY test triangle upright in the world YZ plane.
         Transform.Translation = FVector3f(
             5.0f,
             (static_cast<float>(Column) - 4.5f) * GridSpacing,
             (static_cast<float>(Row) - 3.5f) * GridSpacing);
-        Transform.RotationDegrees = FVector3f(0.0f, 90.0f, 0.0f);
+        Transform.Rotation = FRotator3f(90.0f, 0.0f, 0.0f);
         Transform.Scale = FVector3f(0.28f, 0.28f, 1.0f);
         return Transform;
     }
@@ -132,9 +143,50 @@ namespace
 
     bool ValidateTransformMath()
     {
+        const auto IsNearlyEqual = [](const FVector3f& Actual, const FVector3f& Expected)
+        {
+            return (Actual - Expected).LengthSquared() <= 1.0e-5f;
+        };
+
+        const FVector3f Forward(1.0f, 0.0f, 0.0f);
+        const FVector3f Right(0.0f, 1.0f, 0.0f);
+        const FVector3f Up(0.0f, 0.0f, 1.0f);
+
+        // Pin the public angle meanings independently of matrix conversion.
+        const FRotator3f Pitch90(90.0f, 0.0f, 0.0f);
+        const FRotator3f Yaw90(0.0f, 90.0f, 0.0f);
+        const FRotator3f Roll90(0.0f, 0.0f, 90.0f);
+        if (!IsNearlyEqual(FVector3f::RotateVector(Forward, Pitch90), Up)
+            || !IsNearlyEqual(FVector3f::RotateVector(Right, Pitch90), Right)
+            || !IsNearlyEqual(FVector3f::RotateVector(Up, Pitch90), -Forward)
+            || !IsNearlyEqual(FVector3f::RotateVector(Forward, Yaw90), Right)
+            || !IsNearlyEqual(FVector3f::RotateVector(Right, Yaw90), -Forward)
+            || !IsNearlyEqual(FVector3f::RotateVector(Up, Yaw90), Up)
+            || !IsNearlyEqual(FVector3f::RotateVector(Forward, Roll90), Forward)
+            || !IsNearlyEqual(FVector3f::RotateVector(Right, Roll90), -Up)
+            || !IsNearlyEqual(FVector3f::RotateVector(Up, Roll90), Right))
+        {
+            return false;
+        }
+
+        // Composition applies the local rotation first, then its parent.
+        const FRotator3f LocalRotation(23.0f, -37.0f, 61.0f);
+        const FRotator3f ParentRotation(-12.0f, 54.0f, 7.0f);
+        const FRotator3f WorldRotation =
+            FRotator3f::Compose(LocalRotation, ParentRotation);
+        const FVector3f CompositionSample(0.5f, -1.0f, 2.0f);
+        const FVector3f SequentiallyRotated = FVector3f::RotateVector(
+            FVector3f::RotateVector(CompositionSample, LocalRotation), ParentRotation);
+        if (!IsNearlyEqual(
+                FVector3f::RotateVector(CompositionSample, WorldRotation),
+                SequentiallyRotated))
+        {
+            return false;
+        }
+
         FTransform3f Transform;
         Transform.Translation = FVector3f(5.0f, -2.0f, 3.0f);
-        Transform.RotationDegrees = FVector3f(17.0f, 90.0f, -11.0f);
+        Transform.Rotation = FRotator3f(17.0f, 90.0f, -11.0f);
         Transform.Scale = FVector3f(2.0f, 3.0f, 4.0f);
 
         const FMatrix4x4f Matrix = Transform.ToMatrix();
@@ -143,21 +195,25 @@ namespace
 
         const FVector3f Samples[] = {
             FVector3f::ZeroVector,
-            FVector3f(1.0f, 0.0f, 0.0f),
-            FVector3f(0.0f, 1.0f, 0.0f),
+            Forward,
+            Right,
+            Up,
             FVector3f(0.25f, -0.75f, 1.5f)
         };
         for (const FVector3f& Sample : Samples)
         {
-            const FVector3f FromTransform = Transform.TransformPosition(Sample);
-            const FVector3f FromMatrix = Matrix.TransformPosition(Sample);
-            if ((FromTransform - FromMatrix).LengthSquared() > 1.0e-5f)
+            if (!IsNearlyEqual(
+                    Transform.TransformPosition(Sample),
+                    Matrix.TransformPosition(Sample)))
+            {
                 return false;
+            }
         }
 
         const FVector3f Vector(0.5f, -1.0f, 2.0f);
-        return (Transform.TransformVector(Vector) - Matrix.TransformVector(Vector)).LengthSquared()
-            <= 1.0e-5f;
+        return IsNearlyEqual(
+            Transform.TransformVector(Vector),
+            Matrix.TransformVector(Vector));
     }
 
     FShaderProgramSourceDesc MakeGraphicsProgramSource()
@@ -288,11 +344,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     OffscreenTargetA = MakeUnique<FRenderTargetResource>();
     OffscreenTargetB = MakeUnique<FRenderTargetResource>();
 
-    const std::array<FRenderTestVertex, 3> Vertices{{
-        {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f}},
-        {{ 0.75f, -0.75f, 0.0f}, {1.0f, 0.0f}},
-        {{ 0.00f,  0.75f, 0.0f}, {0.5f, 1.0f}}
-    }};
+    constexpr auto Vertices = MakeTestTriangleVertices();
     const std::array<uint16_t, 3> Indices{{0, 1, 2}};
 
     FRenderVertexBufferDesc VertexDesc;
@@ -936,11 +988,7 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
     if (!Device)
         return false;
 
-    const std::array<FRenderTestVertex, 3> Vertices{{
-        {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f}},
-        {{ 0.75f, -0.75f, 0.0f}, {1.0f, 0.0f}},
-        {{ 0.00f,  0.75f, 0.0f}, {0.5f, 1.0f}}
-    }};
+    constexpr auto Vertices = MakeTestTriangleVertices();
     FRenderVertexBufferDesc Desc;
     Desc.DebugName = "RenderTestReplacementVertices";
     Desc.Size = static_cast<uint32_t>(sizeof(Vertices));

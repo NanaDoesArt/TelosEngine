@@ -11,10 +11,10 @@ FVector3f WCameraComponent::GetWorldLocation() const
         : RelativeTransform.Translation;
 }
 
-FVector3f WCameraComponent::GetWorldRotation() const
+FRotator3f WCameraComponent::GetWorldRotation() const
 {
     const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
     return Unit
-        ? Unit->GetWorldRotation() + RelativeTransform.RotationDegrees
-        : RelativeTransform.RotationDegrees;
+        ? FRotator3f::Compose(RelativeTransform.Rotation, Unit->GetWorldRotation())
+        : RelativeTransform.Rotation;
 }
