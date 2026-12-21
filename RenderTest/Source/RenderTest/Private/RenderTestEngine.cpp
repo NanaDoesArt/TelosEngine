@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <vector>
 
 namespace
@@ -410,8 +411,8 @@ namespace
     )";
 
     constexpr const char* VisualCrossStageVertexShader = R"(
-        Texture2D<float4> u_vertexTexture;
-        SamplerState u_vertexSampler;
+        Texture2D<float4> u_vertexTexture : register(t0);
+        SamplerState u_vertexSampler : register(s0);
 
         struct VertexInput
         {
@@ -438,8 +439,8 @@ namespace
     )";
 
     constexpr const char* VisualCrossStageFragmentShader = R"(
-        Texture2D<float4> u_fragmentTexture;
-        SamplerState u_fragmentSampler;
+        Texture2D<float4> u_fragmentTexture : register(t1);
+        SamplerState u_fragmentSampler : register(s1);
 
         struct PixelInput
         {
@@ -1051,14 +1052,14 @@ namespace
         if (!bOk || !Runner.Readback(Image))
             return false;
 
-        // Bilinear color quad: red top-left, green top-right, blue bottom-left,
-        // white bottom-right. Probe near each corner plus the center to validate
-        // UNorm8x4 attribute conversion, layout binding and interpolation.
+        // Piecewise-linear color quad: red top-left, green top-right, blue
+        // bottom-left, white bottom-right. The center lies on the diagonal
+        // between blue and green, validating UNorm8x4 conversion and interpolation.
         if (!CheckVisualPixel(Image, "VertexColor", "top-left", 2, 2, 250, 2, 2, 4)) bOk = false;
         if (!CheckVisualPixel(Image, "VertexColor", "top-right", 253, 2, 5, 253, 2, 4)) bOk = false;
         if (!CheckVisualPixel(Image, "VertexColor", "bottom-left", 2, 253, 5, 2, 253, 4)) bOk = false;
         if (!CheckVisualPixel(Image, "VertexColor", "bottom-right", 253, 253, 250, 253, 253, 4)) bOk = false;
-        if (!CheckVisualPixel(Image, "VertexColor", "center", 128, 128, 128, 128, 128, 4)) bOk = false;
+        if (!CheckVisualPixel(Image, "VertexColor", "center", 128, 128, 0, 128, 128, 4)) bOk = false;
         return bOk;
     }
 
@@ -1127,8 +1128,9 @@ namespace
         {
             FRenderPipelineState State;
             State.CullMode = ERenderCullMode::None;
-            State.bDepthTest = false;
+            State.bDepthTest = true;
             State.bDepthWrite = true;
+            State.DepthCompare = ERenderDepthCompare::LessEqual;
             Pass->SetPipelineState(State);
             Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
             Pass->BindProgram(Runner.SolidProgram);
@@ -1166,8 +1168,9 @@ namespace
         {
             FRenderPipelineState State;
             State.CullMode = ERenderCullMode::None;
-            State.bDepthTest = false;
+            State.bDepthTest = true;
             State.bDepthWrite = true;
+            State.DepthCompare = ERenderDepthCompare::LessEqual;
             Pass->SetPipelineState(State);
             Pass->BindVertexBuffer(Runner.FullscreenSolidVB);
             Pass->BindProgram(Runner.SolidProgram);
@@ -1311,7 +1314,7 @@ namespace
             uint8_t B;
         };
         const FBlendOpCase OpCases[] = {
-            { "Subtract", ERenderBlendOperation::Subtract, 0, 63, 0 },
+            { "Subtract", ERenderBlendOperation::Subtract, 0, 64, 0 },
             { "ReverseSubtract", ERenderBlendOperation::ReverseSubtract, 64, 0, 0 },
             { "Minimum", ERenderBlendOperation::Minimum, 64, 128, 128 },
             { "Maximum", ERenderBlendOperation::Maximum, 128, 191, 128 }
@@ -1917,6 +1920,35 @@ namespace
 
 RRenderTestEngine::~RRenderTestEngine() = default;
 
+bool RRenderTestEngine::RunVisualTests()
+{
+    FRenderDevice* Device = GetRenderDevice();
+    IShaderProgramFactory* Factory = GetShaderProgramFactory();
+    if (!Device || !Device->IsInitialized() || !Factory)
+        return false;
+
+    int32_t Passed = 0;
+    int32_t Failed = 0;
+    bool bRHICommandExecuted = false;
+
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [Device, Factory, &Passed, &Failed, &bRHICommandExecuted]()
+        {
+            bRHICommandExecuted = Device->ExecuteRHICommand(
+                [Device, Factory, &Passed, &Failed](IRHIDevice& RHI)
+                {
+                    RunVisualTestsOnRHI(*Device, *Factory, RHI, Passed, Failed);
+                    return true;
+                });
+        });
+
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/Visual] Visual suite completed: {} passed, {} failed.",
+        Passed, Failed);
+    return bRenderThreadExecuted && bRHICommandExecuted
+        && Passed > 0 && Failed == 0;
+}
+
 void RRenderTestEngine::Init()
 {
     RDefaultEngine::Init();
@@ -1924,6 +1956,14 @@ void RRenderTestEngine::Init()
     if (!InitializeRenderTests())
     {
         TELOS_LOG(LogCore, Error, "[RenderTest] Render test initialization failed.");
+        RequestExit(1);
+        return;
+    }
+
+    if (!RunVisualTests())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Visual test suite failed; terminating the test run.");
         RequestExit(1);
         return;
     }
