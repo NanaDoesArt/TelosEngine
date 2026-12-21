@@ -594,7 +594,7 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
                     Slice.Buffer = Block.Buffer.Get();
                 }
 
-                for (const FUniformBindingSlice& Slice : NewSlices)
+                for (const FUniformBindingSlice& Slice : ScratchUniformSlices)
                     Frame.ActiveUniformSlices.Add(Slice);
                 Block.Offset = NewOffset;
                 Frame.ActiveUniformUploadBlockIndex = BlockIndex;
