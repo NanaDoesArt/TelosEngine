@@ -75,19 +75,20 @@ namespace
 
     constexpr const char* TestFragmentShader = R"(
         Texture2D<float4> u_baseColorTexture;
+        SamplerState u_baseColorSampler;
 
         struct PixelInput
         {
             float4 Position : SV_Position;
+            float2 UV : TEXCOORD0;
         };
 
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            // Use an exact integer texel fetch. This exercises texture upload,
-            // view creation, descriptor binding, and resource retention while
-            // deliberately bypassing sampler state and UV interpolation.
-            return u_baseColorTexture.Load(int3(0, 0, 0));
+            // Exercise the normal sampled-texture path. The one-texel neutral
+            // texture keeps the expected output uniform across the triangle.
+            return u_baseColorTexture.Sample(u_baseColorSampler, input.UV);
         }
     )";
 
@@ -415,8 +416,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     FShaderUniformDesc WorldTransformDesc;
     WorldTransformDesc.Name = "u_worldTransform";
     FShaderUniformDesc SamplerDesc;
-    // Bind the sampled texture directly; this diagnostic shader has no sampler.
-    SamplerDesc.Name = "u_baseColorTexture";
+    SamplerDesc.Name = "u_baseColorSampler";
 
     if (!ViewProjectionUniform.Create(ViewProjectionDesc))
     {
