@@ -21,6 +21,11 @@ struct FScenePrimitive : FDrawItem
     FShaderUniform WorldTransformUniform;
 
     uint32_t VisibilityMask = 0xffffffffu;
+
+    // Derived on scene insertion/update. SortKey is an ordering accelerator only;
+    // CanInstanceScenePrimitives remains the authoritative state-compatibility test.
+    FMatrix4x4f CachedWorldMatrix = FMatrix4x4f::Identity();
+    uint64_t SortKey = 0;
 };
 
 // Renderer-facing representation of a world's renderable state. It is owned by
