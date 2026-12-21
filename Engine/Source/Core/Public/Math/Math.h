@@ -2,6 +2,7 @@
 #include "Vector2D.h"
 #include "Vector3D.h"
 #include "Matrix4x4.h"
+#include "Transform.h"
 #include "IntPoint.h"
 #include "IntRect.h"
 #include "Color.h"
