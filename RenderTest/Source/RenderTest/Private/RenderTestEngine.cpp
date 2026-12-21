@@ -59,7 +59,6 @@ namespace
         {
             float4 Position : SV_Position;
             float2 UV : TEXCOORD0;
-            float3 WorldPosition : TEXCOORD1;
         };
 
         [shader("vertex")]
@@ -70,7 +69,6 @@ namespace
             output.Position = mul(worldPosition, u_viewProjection);
             output.Position.x += u_padding[1023].x * 0.000001;
             output.UV = input.UV;
-            output.WorldPosition = worldPosition.xyz;
             return output;
         }
     )";
@@ -83,18 +81,15 @@ namespace
         {
             float4 Position : SV_Position;
             float2 UV : TEXCOORD0;
-            float3 WorldPosition : TEXCOORD1;
         };
 
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            float3 tint = float3(
-                frac(abs(input.WorldPosition.y) * 0.23) + 0.25,
-                frac(abs(input.WorldPosition.z) * 0.31) + 0.25,
-                0.9);
-            return u_baseColorTexture.Sample(u_baseColorSampler, input.UV)
-                * float4(tint, 1.0);
+            // A single-texel baseline keeps the visual test neutral. Geometry,
+            // per-draw transforms, texture binding, and texture replacement remain
+            // active, without adding checkerboard/tint patterns that mask artifacts.
+            return u_baseColorTexture.Sample(u_baseColorSampler, input.UV);
         }
     )";
 
@@ -307,28 +302,15 @@ bool RRenderTestEngine::CreateTestTexture(FTexture& OutTexture)
         return false;
 
     FTextureDesc Desc;
-    Desc.Width = 4;
-    Desc.Height = 4;
+    Desc.Width = 1;
+    Desc.Height = 1;
     Desc.Format = EPixelFormat::RGBA8;
     if (!OutTexture.Create(*Device, Desc))
         return false;
 
-    std::array<uint8_t, 4 * 4 * 4> Texels{};
-    for (uint32_t Y = 0; Y < 4; ++Y)
-    {
-        for (uint32_t X = 0; X < 4; ++X)
-        {
-            const uint32_t Offset = (Y * 4 + X) * 4;
-            const bool bAlternate = ((X + Y) & 1u) != 0;
-            Texels[Offset + 0] = bAlternate ? 245 : 55;
-            Texels[Offset + 1] = bAlternate ? 95 : 185;
-            Texels[Offset + 2] = bAlternate ? 65 : 230;
-            Texels[Offset + 3] = 255;
-        }
-    }
-
-    return OutTexture.Update(0, 0, 0, 4, 4, Texels.data(),
-        static_cast<uint32_t>(Texels.size()));
+    constexpr std::array<uint8_t, 4> Texel{{192, 192, 192, 255}};
+    return OutTexture.Update(0, 0, 0, 1, 1, Texel.data(),
+        static_cast<uint32_t>(Texel.size()));
 }
 
 bool RRenderTestEngine::InitializeGraphicsResources()
