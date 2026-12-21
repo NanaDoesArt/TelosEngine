@@ -13,6 +13,15 @@ void WObject::PostConstruct()
     FThreadContext::CheckGameThread("WObject::PostConstruct");
     RObject::PostConstruct();
     RefreshWorldObjectRegistration();
+
+    // Top-level actors are started by their World registration path. Nested non-component
+    // objects created after BeginPlay has started must begin immediately; components wait
+    // until WComponent has completed its OnRegister callback.
+    if (!Cast<RWorld>(GetOuter()) && !Cast<WComponent>(this))
+    {
+        if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+            BeginPlay();
+    }
 }
 
 void WObject::BeginDestroy()
@@ -47,6 +56,10 @@ void WObject::RefreshWorldObjectRegistration()
 
 void WObject::BeginPlay()
 {
+    if (bHasBegunPlay)
+        return;
+    bHasBegunPlay = true;
+
     // Snapshot IDs before invoking children: callbacks may mutate the ownership tree.
     // Reuse this object's storage instead of allocating a temporary array per actor.
     ChildObjectSnapshot.Empty(GetChildren().Num());
@@ -77,6 +90,14 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     RefreshWorldObjectRegistration();
 
+    // Root actors are started by RegisterWorldObject. A nested non-component object
+    // entering an already-started World begins after its new Outer relationship is active.
+    if (!Cast<RWorld>(GetOuter()) && !Cast<WComponent>(this))
+    {
+        if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+            BeginPlay();
+    }
+
     // Reparenting a scene object changes the World inherited by every descendant.
     // Refresh only this subtree on that lifecycle event, never during normal World Tick.
     TArray<WObject*> PendingObjects;
@@ -92,7 +113,14 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
             continue;
 
         if (WComponent* Component = Cast<WComponent>(Object))
+        {
             Component->RefreshRegistration();
+        }
+        else if (RWorld* ObjectWorld = Object->GetWorld();
+                 ObjectWorld && ObjectWorld->HasBegunPlay())
+        {
+            Object->BeginPlay();
+        }
 
         for (RObject* Child : Object->GetChildren())
             if (WObject* ChildObject = Cast<WObject>(Child))
