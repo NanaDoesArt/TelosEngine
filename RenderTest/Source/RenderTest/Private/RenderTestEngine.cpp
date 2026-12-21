@@ -167,10 +167,14 @@ bool RRenderTestEngine::InitializeRenderTests()
         return false;
     }
 
-    return InitializeGraphicsResources()
-        && CreatePrimitiveGrid()
-        && InitializeComputeTest()
-        && RunCopyQueueTest();
+    if (!InitializeGraphicsResources() || !CreatePrimitiveGrid())
+        return false;
+
+    if (!InitializeComputeTest())
+        TELOS_LOG(LogCore, Warning, "[RenderTest] Compute test setup failed; graphics stress tests will continue.");
+    if (!RunCopyQueueTest())
+        TELOS_LOG(LogCore, Warning, "[RenderTest] Copy queue test failed; graphics stress tests will continue.");
+    return true;
 }
 
 bool RRenderTestEngine::CreateTestProgram(FShaderProgram& OutProgram)
@@ -506,7 +510,13 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
             return false;
 
         FRenderPass* Pass = Target.GetPrimaryPass();
-        if (!Pass || !Pass->Begin(Target, Target.GetRect()))
+        if (!Pass)
+        {
+            Target.EndFrame();
+            return false;
+        }
+        Pass->SetClearColor(FLinearColor(0.025f, 0.035f, 0.05f, 1.0f));
+        if (!Pass->Begin(Target, Target.GetRect()))
         {
             Target.EndFrame();
             return false;
@@ -517,7 +527,6 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
         PipelineState.bDepthTest = false;
         PipelineState.bDepthWrite = false;
         Pass->SetPipelineState(PipelineState);
-        Pass->SetClearColor(FLinearColor(0.025f, 0.035f, 0.05f, 1.0f));
 
         float ViewProjection[16];
         MakeTestViewProjection(ViewProjection);
