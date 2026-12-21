@@ -59,6 +59,7 @@ public:
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
     virtual bool GetVSync() const { return false; }
+    virtual bool GetEnableRHIValidation() const { return false; }
 
     RWorld* GetWorld() const;
     FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }

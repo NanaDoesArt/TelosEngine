@@ -26,6 +26,7 @@ public:
     }
     virtual ERenderGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
     virtual bool GetVSync() const override { return VSync; }
+    virtual bool GetEnableRHIValidation() const override { return EnableRHIValidation; }
 
 private:
     RPROPERTY(Config)
@@ -50,6 +51,10 @@ private:
 
     RPROPERTY(Config)
     ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear;
+
+    // API validation is independent of the C++ build configuration.
+    RPROPERTY(Config)
+    bool EnableRHIValidation = false;
 
     RPROPERTY(Config)
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;

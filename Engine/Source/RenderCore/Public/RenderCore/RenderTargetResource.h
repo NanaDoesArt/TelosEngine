@@ -80,6 +80,7 @@ private:
     bool Submit();
     bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false);
     void ResetUniformShadow();
+    bool FlushUniformShadow();
     bool WriteUniformData(
         const FShaderProgram& Program,
         uint32_t RegisterSpace,
@@ -174,7 +175,9 @@ private:
     std::vector<uint64_t> ActiveUniformShadowOffsets;
     std::vector<uint64_t> ActiveUniformShadowSizes;
     std::vector<uint64_t> ActiveUniformShadowDirty;
+    std::vector<uint64_t> ActiveUniformShadowValid;
     const FShaderProgram* ActiveUniformShadowProgram = nullptr;
+    bool bUniformSliceNeedsUpload = false;
     // Zero-filled scratch reused for initializing upload blocks and clearing
     // stale dirty uniform ranges. Never written after being zeroed.
     std::vector<uint8_t> ScratchZeroBytes;

@@ -18,6 +18,7 @@ namespace
     // actually written by the previous draw.
     constexpr uint64_t UniformDirtyChunkSize = 16;
     constexpr uint64_t UniformDirtyChunksPerWord = 64;
+    constexpr uint64_t UniformFullUploadThreshold = 512;
 
     size_t UniformDirtyWordCount(uint64_t ByteCount)
     {
@@ -486,12 +487,11 @@ bool FRenderPass::VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertex
 
 void FRenderPass::ResetUniformShadow()
 {
-    // Keep the backing bytes and their dirty-chunk map so a fresh allocation
-    // only has to zero the chunks written since the last clear. ResetUniformShadow
-    // ends the active logical layout; it does not discard physical storage.
+    // Retain storage between draws but invalidate the active logical layout.
     ActiveUniformShadowOffsets.clear();
     ActiveUniformShadowSizes.clear();
     ActiveUniformShadowProgram = nullptr;
+    bUniformSliceNeedsUpload = false;
 }
 
 bool FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
@@ -944,12 +944,13 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
                 return false;
             ActiveUniformShadow.resize(static_cast<size_t>(TotalSize));
             ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
-            // Resizing preserves old bytes and zero-initializes only growth.
-            // Clear the physical ranges written since the last fresh shadow so
-            // the whole logical shadow is zero without a full-buffer memset.
-            if (!ActiveUniformShadowDirty.empty())
+            ResizeUniformDirtyBits(ActiveUniformShadowValid, ActiveUniformShadow.size());
+
+            // A new program/layout starts from zero. Clear only bytes previously
+            // known to contain valid uniform values.
+            if (!ActiveUniformShadowValid.empty())
             {
-                VisitUniformDirtyRanges(ActiveUniformShadowDirty, 0,
+                VisitUniformDirtyRanges(ActiveUniformShadowValid, 0,
                     ActiveUniformShadow.size(),
                     [this](uint64_t RunStart, uint64_t RunSize) -> bool
                     {
@@ -957,12 +958,14 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
                             0, static_cast<size_t>(RunSize));
                         return true;
                     });
-                ClearUniformDirtyBits(ActiveUniformShadowDirty);
+                ClearUniformDirtyBits(ActiveUniformShadowValid);
             }
+            ClearUniformDirtyBits(ActiveUniformShadowDirty);
         }
         else
         {
             ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
+            ResizeUniformDirtyBits(ActiveUniformShadowValid, ActiveUniformShadow.size());
         }
 
         for (int32_t Index = 0; Index < SliceCount; ++Index)
@@ -974,33 +977,25 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
                 || Slice.Size > ActiveUniformShadow.size() - ShadowOffset)
                 return false;
 
-            // The grid's new slice region may hold stale values from a previous
-            // frame. Clear only chunks that were dirtied before reusing it.
-            if (!ClearBlockDirtyRange(Block, Slice.Offset, Slice.Size))
+            // Small blocks are fully overwritten at draw time. Larger blocks
+            // clear only stale dirty ranges before sparse uploads.
+            if (Slice.Size > UniformFullUploadThreshold
+                && !ClearBlockDirtyRange(Block, Slice.Offset, Slice.Size))
+            {
                 return false;
+            }
 
-            if (bCanPreserve && !ActiveUniformShadowDirty.empty())
+            if (bCanPreserve && !ActiveUniformShadowValid.empty())
             {
                 const uint64_t ShadowStart = ShadowOffset;
                 const uint64_t ShadowEnd = ShadowOffset + Slice.Size;
-                bool bSuccess = true;
-                VisitUniformDirtyRanges(ActiveUniformShadowDirty, ShadowStart, ShadowEnd,
-                    [&](uint64_t RunStart, uint64_t RunSize) -> bool
+                VisitUniformDirtyRanges(ActiveUniformShadowValid, ShadowStart, ShadowEnd,
+                    [this](uint64_t RunStart, uint64_t RunSize) -> bool
                     {
-                        const uint64_t GPUOffset = Slice.Offset + (RunStart - ShadowStart);
-                        if (!Block.Buffer->Update(GPUOffset,
-                                ActiveUniformShadow.data() + static_cast<size_t>(RunStart),
-                                RunSize))
-                        {
-                            bSuccess = false;
-                            return false;
-                        }
-                        MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
-                            GPUOffset, RunSize);
+                        MarkUniformDirtyRange(ActiveUniformShadowDirty,
+                            ActiveUniformShadow.size(), RunStart, RunSize);
                         return true;
                     });
-                if (!bSuccess)
-                    return false;
             }
 
             Slice.Buffer = Block.Buffer.Get();
@@ -1011,6 +1006,7 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             Frame.ActiveUniformSlices.Add(Slice);
         ActiveUniformShadowProgram = &Program;
         Block.Offset = NewOffset;
+        bUniformSliceNeedsUpload = !ScratchUniformSlices.IsEmpty();
         return true;
     };
 
@@ -1110,37 +1106,33 @@ bool FRenderPass::WriteUniformData(
             continue;
         if (!Slice.Buffer || Offset > Slice.Size || Size > Slice.Size - Offset)
             return false;
-        if (!Slice.Buffer->Update(Slice.Offset + Offset, Data, Size))
+        if (ActiveUniformShadowProgram != &Program
+            || Index >= static_cast<int32_t>(ActiveUniformShadowOffsets.size())
+            || Index >= static_cast<int32_t>(ActiveUniformShadowSizes.size())
+            || Offset > ActiveUniformShadowSizes[static_cast<size_t>(Index)]
+            || Size > ActiveUniformShadowSizes[static_cast<size_t>(Index)] - Offset)
+        {
             return false;
-        if (Slice.UploadBlockIndex < static_cast<uint32_t>(Frame.UniformUploadBlocks.Num()))
-        {
-            FFrameResources::FUniformUploadBlock& Block =
-                Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
-            if (Block.Buffer.Get() == Slice.Buffer)
-            {
-                ResizeUniformDirtyBits(Block.DirtyChunks, Block.Capacity);
-                MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
-                    Slice.Offset + Offset, Size);
-            }
         }
-        if (ActiveUniformShadowProgram == &Program
-            && Index < static_cast<int32_t>(ActiveUniformShadowOffsets.size())
-            && Index < static_cast<int32_t>(ActiveUniformShadowSizes.size())
-            && Offset <= ActiveUniformShadowSizes[static_cast<size_t>(Index)]
-            && Size <= ActiveUniformShadowSizes[static_cast<size_t>(Index)] - Offset)
+
+        const uint64_t ShadowOffset =
+            ActiveUniformShadowOffsets[static_cast<size_t>(Index)] + Offset;
+        if (ShadowOffset > ActiveUniformShadow.size()
+            || Size > ActiveUniformShadow.size() - ShadowOffset)
         {
-            const uint64_t ShadowOffset =
-                ActiveUniformShadowOffsets[static_cast<size_t>(Index)] + Offset;
-            if (ShadowOffset <= ActiveUniformShadow.size()
-                && Size <= ActiveUniformShadow.size() - ShadowOffset)
-            {
-                std::copy_n(static_cast<const uint8_t*>(Data), static_cast<size_t>(Size),
-                    ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset));
-                ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
-                MarkUniformDirtyRange(ActiveUniformShadowDirty, ActiveUniformShadow.size(),
-                    ShadowOffset, Size);
-            }
+            return false;
         }
+
+        // Stage uniform bytes in CPU shadow; one flush batches contiguous writes.
+        std::copy_n(static_cast<const uint8_t*>(Data), static_cast<size_t>(Size),
+            ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset));
+        ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
+        ResizeUniformDirtyBits(ActiveUniformShadowValid, ActiveUniformShadow.size());
+        MarkUniformDirtyRange(ActiveUniformShadowDirty, ActiveUniformShadow.size(),
+            ShadowOffset, Size);
+        MarkUniformDirtyRange(ActiveUniformShadowValid, ActiveUniformShadow.size(),
+            ShadowOffset, Size);
+        bUniformSliceNeedsUpload = true;
         return true;
     }
     return false;
@@ -1157,9 +1149,87 @@ void FRenderPass::MarkTextureBinding(const FShaderProgram& Program, uint32_t Bin
     CurrentBoundTextureSlots.Add(BindingSlot);
 }
 
+bool FRenderPass::FlushUniformShadow()
+{
+    if (!bUniformSliceNeedsUpload)
+        return true;
+    if (!CurrentProgram || ActiveUniformShadowProgram != CurrentProgram)
+        return false;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    bool bSuccess = true;
+    for (int32_t Index = 0; Index < Frame.ActiveUniformSlices.Num(); ++Index)
+    {
+        const FUniformBindingSlice& Slice = Frame.ActiveUniformSlices[Index];
+        if (Slice.Program != CurrentProgram)
+            continue;
+        if (!Slice.Buffer || Index >= static_cast<int32_t>(ActiveUniformShadowOffsets.size())
+            || Index >= static_cast<int32_t>(ActiveUniformShadowSizes.size()))
+        {
+            return false;
+        }
+
+        const uint64_t ShadowOffset = ActiveUniformShadowOffsets[static_cast<size_t>(Index)];
+        if (ShadowOffset > ActiveUniformShadow.size()
+            || Slice.Size > ActiveUniformShadow.size() - ShadowOffset)
+        {
+            return false;
+        }
+
+        if (Slice.Size <= UniformFullUploadThreshold)
+        {
+            if (!Slice.Buffer->Update(Slice.Offset,
+                    ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset),
+                    Slice.Size))
+                return false;
+            if (Slice.UploadBlockIndex < static_cast<uint32_t>(Frame.UniformUploadBlocks.Num()))
+            {
+                FFrameResources::FUniformUploadBlock& Block =
+                    Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
+                if (Block.Buffer.Get() == Slice.Buffer)
+                    MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
+                        Slice.Offset, Slice.Size);
+            }
+            continue;
+        }
+
+        const uint64_t ShadowEnd = ShadowOffset + Slice.Size;
+        VisitUniformDirtyRanges(ActiveUniformShadowDirty, ShadowOffset, ShadowEnd,
+            [&](uint64_t RunStart, uint64_t RunSize) -> bool
+            {
+                const uint64_t GPUOffset = Slice.Offset + (RunStart - ShadowOffset);
+                if (!Slice.Buffer->Update(GPUOffset,
+                        ActiveUniformShadow.data() + static_cast<size_t>(RunStart),
+                        RunSize))
+                {
+                    bSuccess = false;
+                    return false;
+                }
+                if (Slice.UploadBlockIndex < static_cast<uint32_t>(Frame.UniformUploadBlocks.Num()))
+                {
+                    FFrameResources::FUniformUploadBlock& Block =
+                        Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
+                    if (Block.Buffer.Get() == Slice.Buffer)
+                        MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
+                            GPUOffset, RunSize);
+                }
+                return true;
+            });
+        if (!bSuccess)
+            return false;
+    }
+
+    ClearUniformDirtyBits(ActiveUniformShadowDirty);
+    bUniformSliceNeedsUpload = false;
+    return true;
+}
+
 bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 {
     if (!bRecording || CurrentProgram != &Program)
+        return false;
+
+    if (!FlushUniformShadow())
         return false;
 
     // Program resource bindings are borrowed references. A binding is eligible

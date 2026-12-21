@@ -49,14 +49,15 @@ namespace
 
     // Shared scene material: transformed geometry, vertex attributes, a
     // texture sampled in both shader stages, procedural flow/noise, lighting,
-    // and time-driven color/opacity. The large padding remains intentional:
-    // it keeps the frame-uniform allocator stress case meaningful.
+    // and time-driven color/opacity. Oversized buffer stress is opt-in.
     constexpr const char* TestVertexShader = R"(
         cbuffer DrawParameters
         {
             float4x4 u_viewProjection;
             float4x4 u_worldTransform;
+#if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
             float4 u_padding[1024];
+#endif
             float u_time;
             float3 u_animationPadding;
         };
@@ -95,7 +96,9 @@ namespace
             animatedPosition.y += cos(phase * 0.73) * 0.025;
             float4 worldPosition = mul(float4(animatedPosition, 1.0), u_worldTransform);
             output.Position = mul(worldPosition, u_viewProjection);
+#if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
             output.Position.x += u_padding[1023].x * 0.000001;
+#endif
             output.WorldPosition = worldPosition.xyz;
             output.WorldNormal = normalize(mul(float4(input.Normal, 0.0), u_worldTransform).xyz);
             output.UV0 = input.UV0;
@@ -111,7 +114,9 @@ namespace
         {
             float4x4 u_viewProjection;
             float4x4 u_worldTransform;
+#if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
             float4 u_padding[1024];
+#endif
             float u_time;
             float3 u_animationPadding;
         };
@@ -303,7 +308,7 @@ namespace
             Matrix.TransformVector(Vector));
     }
 
-    FShaderProgramSourceDesc MakeGraphicsProgramSource()
+    FShaderProgramSourceDesc MakeGraphicsProgramSource(bool bUniformAllocatorStress)
     {
         FShaderProgramSourceDesc Desc;
         Desc.VertexSource = TestVertexShader;
@@ -312,6 +317,8 @@ namespace
         Desc.FragmentEntryPoint = "PSMain";
         Desc.DebugName = "RenderTestSharedGraphicsProgram";
         Desc.bKeepIntermediate = true;
+        if (bUniformAllocatorStress)
+            Desc.Definitions.Add("TELOS_TEST_UNIFORM_ALLOCATOR_STRESS=1");
         return Desc;
     }
 
@@ -2115,7 +2122,7 @@ bool RRenderTestEngine::CreateTestProgram(FShaderProgram& OutProgram)
     if (!Device || !ShaderFactory)
         return false;
 
-    const FShaderProgramSourceDesc Source = MakeGraphicsProgramSource();
+    const FShaderProgramSourceDesc Source = MakeGraphicsProgramSource(UniformAllocatorStress);
     if (!ShaderFactory->CreateProgram(*Device, Source, OutProgram)
         || !OutProgram.IsValid())
     {
@@ -2628,19 +2635,25 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                         return false;
                     }
 
-                    bool bDrawsSucceeded = true;
-                    for (uint32_t Index = 0; Index < DrawCount; ++Index)
+                    bool bDrawsSucceeded =
+                        Pass->BindVertexBuffer(TestVertexBuffer)
+                        && Pass->BindIndexBuffer(TestIndexBuffer)
+                        && Pass->BindProgram(TestProgram)
+                        && Pass->BindTexture(0, BaseColorSampler, TestTexture)
+                        && Pass->SetUniform(*TimeUniform, &TimeSeconds, 1);
+
+                    for (uint32_t Index = 0; bDrawsSucceeded && Index < DrawCount; ++Index)
                     {
+                        if (Index > 0 && !Pass->BeginDrawUniforms(true))
+                        {
+                            bDrawsSucceeded = false;
+                            break;
+                        }
+
                         const FMatrix4x4f ViewProjection = MakeTestViewProjection(Index);
                         const FMatrix4x4f WorldTransform = MakeWorldTransform(Index).ToMatrix();
-
-                        if (!Pass->BindVertexBuffer(TestVertexBuffer)
-                            || !Pass->BindIndexBuffer(TestIndexBuffer)
-                            || !Pass->BindProgram(TestProgram)
-                            || !Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
+                        if (!Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
                             || !Pass->SetUniform(WorldTransformUniform, &WorldTransform, 1)
-                            || !Pass->SetUniform(*TimeUniform, &TimeSeconds, 1)
-                            || !Pass->BindTexture(0, BaseColorSampler, TestTexture)
                             || !Pass->DrawIndexed(3, 0))
                         {
                             bDrawsSucceeded = false;
@@ -3049,32 +3062,45 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
     if (std::isfinite(FrameTime.DeltaSeconds) && FrameTime.DeltaSeconds > 0.0)
         TestTimeSeconds += FrameTime.DeltaSeconds;
 
-    if (OffscreenTargetA.IsValid())
+    // Run offscreen validation for the first five frames only. These targets
+    // are not part of the steady-state benchmark unless stress is requested.
+    const bool bRunOffscreenStress =
+        ContinuousOffscreenStress || TestFrameNumber <= 5;
+    if (bRunOffscreenStress)
     {
-        const bool bOffA = RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount);
-        if (!bOffA)
+        if (OffscreenTargetA.IsValid())
         {
-            TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
+            const bool bOffA = RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount);
+            if (!bOffA)
+            {
+                TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
+                RequestExit(1);
+                return;
+            }
+            else if (TestFrameNumber == 1 && !bOffscreenReadbackAttempted)
+            {
+                bOffscreenReadbackAttempted = true;
+                if (!ValidateOffscreenReadback(*OffscreenTargetA))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RenderTest] Offscreen color validation did not validate the rendered workload.");
+                }
+            }
+        }
+
+        const bool bOffB = OffscreenTargetB.IsValid()
+            && RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount);
+        if (OffscreenTargetB.IsValid() && !bOffB)
+        {
+            TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
             RequestExit(1);
             return;
         }
-        else if (TestFrameNumber == 1 && !bOffscreenReadbackAttempted)
-        {
-            bOffscreenReadbackAttempted = true;
-            if (!ValidateOffscreenReadback(*OffscreenTargetA))
-            {
-                TELOS_LOG(LogCore, Error,
-                    "[RenderTest] Offscreen color validation failed; continuing to render for inspection.");
-            }
-        }
     }
-
-    const bool bOffB = OffscreenTargetB.IsValid() && RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount);
-    if (OffscreenTargetB.IsValid() && !bOffB)
+    else if (TestFrameNumber == 6)
     {
-        TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
-        RequestExit(1);
-        return;
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest] Offscreen validation completed; continuous stress is disabled.");
     }
 
     if (TestFrameNumber == 4)

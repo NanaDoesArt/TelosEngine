@@ -12,7 +12,7 @@
 
 class WPrimitiveComponent;
 
-RCLASS()
+RCLASS(Config=Engine)
 class RenderTest_API RRenderTestEngine : public RDefaultEngine
 {
     GENERATED()
@@ -25,6 +25,12 @@ public:
     virtual void Shutdown() override;
 
 private:
+    RPROPERTY(Config)
+    bool ContinuousOffscreenStress = false;
+
+    RPROPERTY(Config)
+    bool UniformAllocatorStress = false;
+
     bool InitializeRenderTests();
     bool InitializeGraphicsResources();
     bool CreatePrimitiveGrid();

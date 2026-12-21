@@ -194,9 +194,7 @@ void REngine::Init()
 
     FRenderDeviceDesc DeviceDesc;
     DeviceDesc.GraphicsAPI = GetGraphicsAPI();
-#if !defined(NDEBUG)
-    DeviceDesc.bEnableDebug = true;
-#endif
+    DeviceDesc.bEnableDebug = GetEnableRHIValidation();
     DeviceDesc.bVSync = GetVSync();
 
     RenderDevice = MakeUnique<FRenderDevice>();

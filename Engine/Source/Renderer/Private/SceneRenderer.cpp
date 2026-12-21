@@ -69,7 +69,8 @@ namespace
             }
         };
 
-        constexpr uint32_t ParallelPrimitiveThreshold = 64;
+        // Avoid worker and latch overhead for small scenes.
+        constexpr uint32_t ParallelPrimitiveThreshold = 256;
         const uint32_t PrimitiveCount = Scene.GetPrimitiveCount();
         const uint32_t WorkerCount = FThreadPool::Get().GetThreadCount();
 
