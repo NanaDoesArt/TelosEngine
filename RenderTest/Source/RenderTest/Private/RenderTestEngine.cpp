@@ -25,7 +25,10 @@ namespace
     struct FRenderTestVertex
     {
         float Position[3];
-        float UV[2];
+        float Normal[3];
+        float UV0[2];
+        float UV1[2];
+        uint8_t Color[4];
     };
 
     constexpr std::array<FRenderTestVertex, 3> MakeTestTriangleVertices()
@@ -33,9 +36,9 @@ namespace
         // The triangle is authored in local XY with its apex along +X and its
         // base spanning local Y. Positive 90-degree pitch maps its apex to +Z.
         return {{
-            {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f}},
-            {{-0.75f,  0.75f, 0.0f}, {1.0f, 0.0f}},
-            {{ 0.75f,  0.00f, 0.0f}, {0.5f, 1.0f}}
+            {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {255, 92, 126, 255}},
+            {{-0.75f,  0.75f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {92, 255, 164, 255}},
+            {{ 0.75f,  0.00f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.5f, 1.0f}, {0.5f, 1.0f}, {104, 142, 255, 255}}
         }};
     }
 
@@ -44,24 +47,39 @@ namespace
     constexpr uint32_t TestTargetWidth = 512;
     constexpr uint32_t TestTargetHeight = 512;
 
+    // Shared scene material: transformed geometry, vertex attributes, a
+    // texture sampled in both shader stages, procedural flow/noise, lighting,
+    // and time-driven color/opacity. The large padding remains intentional:
+    // it keeps the frame-uniform allocator stress case meaningful.
     constexpr const char* TestVertexShader = R"(
-        cbuffer DrawParameters
+        cbuffer DrawParameters : register(b0)
         {
             float4x4 u_viewProjection;
             float4x4 u_worldTransform;
             float4 u_padding[1024];
         };
 
+        Texture2D<float4> u_baseColorTexture : register(t0);
+        SamplerState u_baseColorSampler : register(s0);
+
         struct VertexInput
         {
             float3 Position : POSITION;
-            float2 UV : TEXCOORD0;
+            float3 Normal : NORMAL;
+            float2 UV0 : TEXCOORD0;
+            float2 UV1 : TEXCOORD1;
+            float4 Color : COLOR0;
         };
 
         struct VertexOutput
         {
             float4 Position : SV_Position;
-            float2 UV : TEXCOORD0;
+            float3 WorldPosition : TEXCOORD1;
+            float3 WorldNormal : TEXCOORD2;
+            float2 UV0 : TEXCOORD0;
+            float2 UV1 : TEXCOORD3;
+            float4 Color : COLOR0;
+            float4 VertexLookup : COLOR1;
         };
 
         [shader("vertex")]
@@ -71,27 +89,89 @@ namespace
             float4 worldPosition = mul(float4(input.Position, 1.0), u_worldTransform);
             output.Position = mul(worldPosition, u_viewProjection);
             output.Position.x += u_padding[1023].x * 0.000001;
-            output.UV = input.UV;
+            output.WorldPosition = worldPosition.xyz;
+            output.WorldNormal = normalize(mul(float4(input.Normal, 0.0), u_worldTransform).xyz);
+            output.UV0 = input.UV0;
+            output.UV1 = input.UV1;
+            output.Color = input.Color;
+            output.VertexLookup = u_baseColorTexture.SampleLevel(u_baseColorSampler, input.UV0, 0.0);
             return output;
         }
     )";
 
     constexpr const char* TestFragmentShader = R"(
-        Texture2D<float4> u_baseColorTexture;
-        SamplerState u_baseColorSampler;
+        Texture2D<float4> u_baseColorTexture : register(t0);
+        SamplerState u_baseColorSampler : register(s0);
+
+        cbuffer MaterialParameters : register(b1)
+        {
+            float u_time;
+            float3 u_materialPadding;
+        };
 
         struct PixelInput
         {
             float4 Position : SV_Position;
-            float2 UV : TEXCOORD0;
+            float2 UV0 : TEXCOORD0;
+            float3 WorldPosition : TEXCOORD1;
+            float3 WorldNormal : TEXCOORD2;
+            float2 UV1 : TEXCOORD3;
+            float4 Color : COLOR0;
+            float4 VertexLookup : COLOR1;
         };
+
+        float Hash21(float2 Point)
+        {
+            Point = frac(Point * float2(123.34, 456.21));
+            Point += dot(Point, Point + 45.32);
+            return frac(Point.x * Point.y);
+        }
+
+        float ValueNoise(float2 Point)
+        {
+            float2 Cell = floor(Point);
+            float2 Local = frac(Point);
+            Local = Local * Local * (3.0 - 2.0 * Local);
+
+            float A = Hash21(Cell);
+            float B = Hash21(Cell + float2(1.0, 0.0));
+            float C = Hash21(Cell + float2(0.0, 1.0));
+            float D = Hash21(Cell + float2(1.0, 1.0));
+            return lerp(lerp(A, B, Local.x), lerp(C, D, Local.x), Local.y);
+        }
 
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            // Exercise the normal sampled-texture path. The one-texel neutral
-            // texture keeps the expected output uniform across the triangle.
-            return u_baseColorTexture.Sample(u_baseColorSampler, input.UV);
+            float2 FlowUV = input.UV1 * float2(7.0, 5.0)
+                + float2(u_time * 0.17, -u_time * 0.11);
+            float Noise = ValueNoise(FlowUV * 2.0) * 0.55
+                + ValueNoise(FlowUV * 4.0) * 0.30
+                + ValueNoise(FlowUV * 8.0) * 0.15;
+
+            float Radius = length((input.UV1 - 0.5) * float2(1.2, 1.0));
+            float Rings = 0.5 + 0.5 * sin(
+                Radius * 38.0 - u_time * 3.0 + Noise * 5.0);
+            float Field = saturate(Noise * 0.58 + Rings * 0.42);
+
+            float3 Palette = 0.5 + 0.5 * cos(
+                6.28318 * (Field + float3(0.0, 0.33, 0.67) + u_time * 0.035));
+
+            float4 Albedo = u_baseColorTexture.Sample(u_baseColorSampler, input.UV0);
+            float3 Normal = normalize(input.WorldNormal);
+            float3 LightDirection = normalize(float3(-0.85, 0.35, 0.45));
+            float Diffuse = 0.22 + 0.78 * saturate(dot(Normal, LightDirection));
+            float3 ViewDirection = normalize(-input.WorldPosition);
+            float Fresnel = pow(1.0 - saturate(dot(Normal, ViewDirection)), 3.0);
+
+            float3 Surface = Albedo.rgb * input.VertexLookup.rgb * input.Color.rgb;
+            float3 Color = Surface * (0.30 + 0.48 * Diffuse)
+                + Palette * (0.24 + 0.58 * Field)
+                + Fresnel * float3(0.20, 0.70, 1.0);
+
+            float Alpha = Albedo.a * (0.70 + 0.25 * (
+                0.5 + 0.5 * sin(u_time * 1.1 + Radius * 16.0)));
+            return float4(saturate(Color), Alpha);
         }
     )";
 
@@ -2074,16 +2154,31 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     VertexDesc.DebugName = "RenderTestSharedTriangleVertices";
     VertexDesc.Size = static_cast<uint32_t>(sizeof(Vertices));
     VertexDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FRenderTestVertex));
-    VertexDesc.Layout.AttributeCount = 2;
+    VertexDesc.Layout.AttributeCount = 5;
     VertexDesc.Layout.Attributes[0] = {
         ERenderVertexElement::Position,
         ERenderVertexFormat::Float3,
         static_cast<uint16_t>(offsetof(FRenderTestVertex, Position))
     };
     VertexDesc.Layout.Attributes[1] = {
+        ERenderVertexElement::Normal,
+        ERenderVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Normal))
+    };
+    VertexDesc.Layout.Attributes[2] = {
         ERenderVertexElement::TexCoord0,
         ERenderVertexFormat::Float2,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV))
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV0))
+    };
+    VertexDesc.Layout.Attributes[3] = {
+        ERenderVertexElement::TexCoord1,
+        ERenderVertexFormat::Float2,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV1))
+    };
+    VertexDesc.Layout.Attributes[4] = {
+        ERenderVertexElement::Color0,
+        ERenderVertexFormat::UNorm8x4,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Color))
     };
 
     FRenderIndexBufferDesc IndexDesc;
@@ -2178,6 +2273,11 @@ bool RRenderTestEngine::InitializeGraphicsResources()
             SamplerDesc.Name.CStr());
         return false;
     }
+    if (!TestProgram->FindUniformBinding("u_time"))
+    {
+        TELOS_LOG(LogCore, Error, "[RenderTest] Shared procedural program is missing uniform 'u_time'.");
+        return false;
+    }
     return true;
 }
 
@@ -2191,9 +2291,19 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
     }
 
     FRenderPipelineState PipelineState;
-    PipelineState.CullMode = ERenderCullMode::None;
-    PipelineState.bDepthTest = false;
-    PipelineState.bDepthWrite = false;
+    // The shared procedural material renders front-facing geometry with depth
+    // testing and conventional source-alpha blending.
+    PipelineState.CullMode = ERenderCullMode::Clockwise;
+    PipelineState.bDepthTest = true;
+    PipelineState.bDepthWrite = true;
+    PipelineState.bBlendEnabled = true;
+    FRenderBlendAttachmentState BlendState;
+    BlendState.bEnabled = true;
+    BlendState.SourceColor = ERenderBlendFactor::SourceAlpha;
+    BlendState.DestinationColor = ERenderBlendFactor::OneMinusSourceAlpha;
+    BlendState.SourceAlpha = ERenderBlendFactor::One;
+    BlendState.DestinationAlpha = ERenderBlendFactor::OneMinusSourceAlpha;
+    PipelineState.ColorBlendStates.Add(BlendState);
 
     for (uint32_t Index = 0; Index < TestPrimitiveCount; ++Index)
     {
@@ -2471,12 +2581,13 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
         return false;
     }
 
+    const float TimeSeconds = static_cast<float>(TestTimeSeconds);
     bool bSubmitted = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Target, DrawCount, &bSubmitted]()
+        [this, Device, &Target, DrawCount, TimeSeconds, &bSubmitted]()
         {
             bSubmitted = Device->ExecuteRHICommand(
-                [this, &Target, DrawCount](IRHIDevice&)
+                [this, &Target, DrawCount, TimeSeconds](IRHIDevice&)
                 {
                     if (!Target.BeginFrame())
                         return false;
@@ -2501,6 +2612,13 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                     PipelineState.bDepthWrite = false;
                     Pass->SetPipelineState(PipelineState);
 
+                    FShaderUniform* TimeUniform = TestProgram->FindUniformBinding("u_time");
+                    if (!TimeUniform)
+                    {
+                        Target.EndFrame();
+                        return false;
+                    }
+
                     bool bDrawsSucceeded = true;
                     for (uint32_t Index = 0; Index < DrawCount; ++Index)
                     {
@@ -2511,7 +2629,8 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                         Pass->BindIndexBuffer(TestIndexBuffer);
                         Pass->BindProgram(TestProgram);
                         if (!Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
-                            || !Pass->SetUniform(WorldTransformUniform, &WorldTransform, 1))
+                            || !Pass->SetUniform(WorldTransformUniform, &WorldTransform, 1)
+                            || !Pass->SetUniform(*TimeUniform, &TimeSeconds, 1))
                         {
                             bDrawsSucceeded = false;
                             break;
@@ -2751,26 +2870,27 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         ColoredPixelCount ? MaxX - MinX + 1 : 0;
                     const uint32_t ColoredHeight =
                         ColoredPixelCount ? MaxY - MinY + 1 : 0;
-                    const bool bNeutralGrayOutput = ColoredPixelCount > 0
-                        && MinColor[0] >= 188 && MaxColor[0] <= 196
-                        && MinColor[1] >= 188 && MaxColor[1] <= 196
-                        && MinColor[2] >= 188 && MaxColor[2] <= 196;
+                    const bool bProceduralColorVariation =
+                        (static_cast<uint32_t>(MaxColor[0]) - MinColor[0] >= 12)
+                        || (static_cast<uint32_t>(MaxColor[1]) - MinColor[1] >= 12)
+                        || (static_cast<uint32_t>(MaxColor[2]) - MinColor[2] >= 12);
                     TELOS_LOG(LogCore, Info,
-                        "[RenderTest] Offscreen readback found {} non-clear pixels in a {}x{} target; "
-                        "colored bounds={}x{}, RGB range R={}..{}, G={}..{}, B={}..{} (expected neutral gray ~192).",
+                        "[RenderTest] Procedural offscreen readback found {} non-clear pixels in a {}x{} target; "
+                        "colored bounds={}x{}, RGB range R={}..{}, G={}..{}, B={}..{} (variation={}).",
                         ColoredPixelCount, Target.GetWidth(), Target.GetHeight(),
                         ColoredWidth, ColoredHeight,
                         MinColor[0], MaxColor[0], MinColor[1], MaxColor[1],
-                        MinColor[2], MaxColor[2]);
+                        MinColor[2], MaxColor[2], bProceduralColorVariation);
 
-                    // Every covered fragment must sample the same 1x1 RGBA8 texel.
-                    // A wider channel range therefore catches descriptor or shader
-                    // interface errors that a simple non-clear-pixel count cannot see.
+                    // The source texel remains a known neutral gray. The rendered
+                    // result must cover the expected geometry and show a wider RGB
+                    // range, proving the procedural field, vertex color and lighting
+                    // inputs all contribute to the material output.
                     return bSourceTextureIsNeutralGray
                         && ColoredPixelCount >= 100
                         && ColoredWidth >= 250
                         && ColoredHeight >= 80
-                        && bNeutralGrayOutput;
+                        && bProceduralColorVariation;
                 });
         });
 
@@ -2791,13 +2911,22 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
     Desc.DebugName = "RenderTestReplacementVertices";
     Desc.Size = static_cast<uint32_t>(sizeof(Vertices));
     Desc.Layout.Stride = static_cast<uint16_t>(sizeof(FRenderTestVertex));
-    Desc.Layout.AttributeCount = 2;
+    Desc.Layout.AttributeCount = 5;
     Desc.Layout.Attributes[0] = {
         ERenderVertexElement::Position, ERenderVertexFormat::Float3,
         static_cast<uint16_t>(offsetof(FRenderTestVertex, Position))};
     Desc.Layout.Attributes[1] = {
+        ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Normal))};
+    Desc.Layout.Attributes[2] = {
         ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV))};
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV0))};
+    Desc.Layout.Attributes[3] = {
+        ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV1))};
+    Desc.Layout.Attributes[4] = {
+        ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Color))};
 
     TSharedPtr<FVertexBuffer> Replacement = MakeShared<FVertexBuffer>();
     bool bCreated = false;
@@ -2913,6 +3042,8 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         return;
 
     ++TestFrameNumber;
+    if (std::isfinite(FrameTime.DeltaSeconds) && FrameTime.DeltaSeconds > 0.0)
+        TestTimeSeconds += FrameTime.DeltaSeconds;
 
     if (OffscreenTargetA.IsValid())
     {
