@@ -27,6 +27,11 @@ void WComponent::RefreshRegistration()
 
     RegisteredWorld = CurrentWorld;
     OnRegister();
+
+    // Components created or reparented after their World has begun play only start
+    // after registration has completed, so their OnRegister state is available.
+    if (CurrentWorld && CurrentWorld->HasBegunPlay())
+        BeginPlay();
 }
 
 void WComponent::UnregisterComponent()
