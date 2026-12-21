@@ -1128,7 +1128,7 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
             {
                 TELOS_LOG(LogCore, Error,
                     "[RenderTest] Offscreen color validation failed; terminating the test run.");
-                RequestExit();
+                RequestExit(1);
                 return;
             }
         }
