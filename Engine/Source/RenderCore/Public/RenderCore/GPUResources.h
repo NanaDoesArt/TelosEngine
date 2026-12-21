@@ -105,6 +105,7 @@ public:
     bool Create(FRenderDevice& Device, const FRHIStorageBufferDesc& Desc, const void* InitialData = nullptr);
     void Destroy();
     bool IsValid() const;
+    uint64_t GetGeneration() const { return Generation; }
     const FRHIStorageBufferDesc& GetDesc() const { return Desc; }
     bool Update(uint32_t Offset, const void* Data, uint32_t Size);
     bool Readback(uint32_t Offset, void* Data, uint32_t Size);
@@ -113,6 +114,7 @@ private:
     friend class FShaderProgram;
     FRHIStorageBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
+    uint64_t Generation = 1;
 };
 
 class RenderCore_API FShaderUniform
@@ -143,7 +145,7 @@ public:
     void Destroy();
     bool IsValid() const;
     bool IsCompute() const { return bCompute; }
-    uint64_t GetResourceGeneration() const { return ResourceGeneration; }
+    uint64_t GetResourceGeneration() const;
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
     const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
