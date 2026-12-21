@@ -3105,10 +3105,9 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     Result.bMultiDrawIndirect = GraphicsQueue != nullptr
         && NativeDesc.other.drawIndirectMaxNum > 1;
     Result.bUniformBuffers = NativeDesc.descriptorSet.constantBufferMaxNum > 0;
-    Result.bStorageBuffers = NativeDesc.descriptorSet.bufferMaxNum > 0
-        || NativeDesc.descriptorSet.structuredBufferMaxNum > 0
-        || NativeDesc.descriptorSet.storageBufferMaxNum > 0
-        || NativeDesc.descriptorSet.storageStructuredBufferMaxNum > 0;
+    // DeviceDesc reports storage-buffer descriptor capacity independently
+    // of the typed/structured view representation used by individual bindings.
+    Result.bStorageBuffers = NativeDesc.descriptorSet.storageBufferMaxNum > 0;
     Result.bStorageTextures = NativeDesc.descriptorSet.storageTextureMaxNum > 0;
     Result.bTextureArrays = NativeDesc.dimensions.textureLayerMaxNum > 1;
     Result.bTexture3D = NativeDesc.dimensions.texture3DMaxDim > 1;
@@ -3117,16 +3116,10 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     // DeviceDesc; advertise it conservatively until a precise query is available.
     Result.bIndependentBlend = false;
     Result.bTimelineFences = true;
-    Result.MaxComputeBindings = NativeDesc.descriptorSet.bufferMaxNum
-        + NativeDesc.descriptorSet.structuredBufferMaxNum
-        + NativeDesc.descriptorSet.storageBufferMaxNum
-        + NativeDesc.descriptorSet.storageStructuredBufferMaxNum
+    Result.MaxComputeBindings = NativeDesc.descriptorSet.storageBufferMaxNum
         + NativeDesc.descriptorSet.storageTextureMaxNum;
     Result.MaxUniformBufferBindings = NativeDesc.descriptorSet.constantBufferMaxNum;
-    Result.MaxStorageBufferBindings = NativeDesc.descriptorSet.bufferMaxNum
-        + NativeDesc.descriptorSet.structuredBufferMaxNum
-        + NativeDesc.descriptorSet.storageBufferMaxNum
-        + NativeDesc.descriptorSet.storageStructuredBufferMaxNum;
+    Result.MaxStorageBufferBindings = NativeDesc.descriptorSet.storageBufferMaxNum;
     Result.MaxStorageTextureBindings = NativeDesc.descriptorSet.storageTextureMaxNum;
     Result.MaxSamplerBindings = NativeDesc.descriptorSet.samplerMaxNum;
     Result.MaxTextureDimension2D = NativeDesc.dimensions.texture2DMaxDim;
