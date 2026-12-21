@@ -886,10 +886,11 @@ bool FShaderProgram::SetUniform(FComputePass&, const char* Name, const void* Dat
     return bCompute && SetUniformData(Name, Data, Count);
 }
 
-bool FShaderProgram::BindTexture(FComputePass& Pass, const char* Name, FTexture& Texture)
+bool FShaderProgram::BindTexture(FComputePass&, const char* Name, FTexture& Texture)
 {
-    return bCompute && SetTextureResource(Name, Texture)
-        && Pass.RefreshProgramBindings(*this);
+    // The pass tracks explicit per-dispatch bindings and refreshes descriptor
+    // sets only after every required resource has been rebound.
+    return bCompute && SetTextureResource(Name, Texture);
 }
 
 bool FShaderProgram::BindStorageBuffer(FComputePass& Pass, const char* Name, FStorageBuffer& Buffer)
@@ -955,6 +956,8 @@ void FComputePass::Destroy()
     RetainedProgram.Reset();
     RetainedStorageBuffers.Empty();
     RetainedTextures.Empty();
+    BoundTextureSlots.Empty();
+    BoundStorageBindings.Empty();
     CommandList.Reset();
     Allocator.Reset();
     Fence.Reset();
@@ -987,6 +990,8 @@ bool FComputePass::Begin()
     RetainedProgram.Reset();
     RetainedStorageBuffers.Empty();
     RetainedTextures.Empty();
+    BoundTextureSlots.Empty();
+    BoundStorageBindings.Empty();
     return CommandList->Begin();
 }
 
@@ -1003,7 +1008,7 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
         if (Program != &InProgram || !Pipeline.IsValid())
             return false;
         return CommandList->SetComputePipeline(*Pipeline)
-            && RefreshProgramBindings(InProgram);
+            && (AreProgramResourcesBound() ? RefreshProgramBindings(InProgram) : true);
     }
 
     FRHIComputePipelineDesc Desc;
@@ -1021,7 +1026,9 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
     }
 
     Program = &InProgram;
-    return RefreshProgramBindings(InProgram);
+    BoundTextureSlots.Empty();
+    BoundStorageBindings.Empty();
+    return AreProgramResourcesBound() ? RefreshProgramBindings(InProgram) : true;
 }
 
 bool FComputePass::BindProgram(const TSharedPtr<FShaderProgram>& InProgram)
@@ -1033,9 +1040,69 @@ bool FComputePass::BindProgram(const TSharedPtr<FShaderProgram>& InProgram)
     return true;
 }
 
+bool FComputePass::AreProgramResourcesBound() const
+{
+    if (!Program)
+        return false;
+
+    for (const FShaderProgram::FResourceBinding& Resource : Program->ResourceBindings)
+    {
+        if (Resource.Type == ERHIResourceBindingType::SampledTexture
+            || Resource.Type == ERHIResourceBindingType::Sampler)
+        {
+            bool bBound = false;
+            for (uint32_t Slot : BoundTextureSlots)
+                if (Slot == Resource.BindingSlot)
+                {
+                    bBound = true;
+                    break;
+                }
+            if (!bBound || !Resource.Texture)
+                return false;
+        }
+        else if (Resource.Type == ERHIResourceBindingType::StorageTexture)
+        {
+            bool bBound = false;
+            for (uint32_t Binding : BoundStorageBindings)
+                if (Binding == Resource.Binding)
+                {
+                    bBound = true;
+                    break;
+                }
+            if (!bBound || !Resource.Texture)
+                return false;
+        }
+        else if (Resource.Type == ERHIResourceBindingType::StorageBuffer)
+        {
+            bool bBound = false;
+            for (uint32_t Binding : BoundStorageBindings)
+                if (Binding == Resource.Binding)
+                {
+                    bBound = true;
+                    break;
+                }
+            if (!bBound || !Resource.StorageBuffer)
+                return false;
+        }
+    }
+    return true;
+}
+
+void FComputePass::MarkTextureBinding(uint32_t BindingSlot)
+{
+    if (!BoundTextureSlots.Contains(BindingSlot))
+        BoundTextureSlots.Add(BindingSlot);
+}
+
+void FComputePass::MarkStorageBinding(uint32_t Binding)
+{
+    if (!BoundStorageBindings.Contains(Binding))
+        BoundStorageBindings.Add(Binding);
+}
+
 bool FComputePass::RefreshProgramBindings(FShaderProgram& InProgram)
 {
-    if (!IsValid() || Program != &InProgram)
+    if (!IsValid() || Program != &InProgram || !AreProgramResourcesBound())
         return false;
 
     const uint64_t ResourceGeneration = InProgram.GetResourceGeneration();
@@ -1091,8 +1158,10 @@ bool FComputePass::BindStorageBuffer(
         if (Parameter.Kind == ERenderShaderParameterKind::StorageBuffer
             && Parameter.BindingIndex == Binding)
         {
-            return Program->SetStorageBufferResource(Parameter.Name.CStr(), Buffer)
-                && RefreshProgramBindings(*Program);
+            if (!Program->SetStorageBufferResource(Parameter.Name.CStr(), Buffer))
+                return false;
+            MarkStorageBinding(Binding);
+            return AreProgramResourcesBound() ? RefreshProgramBindings(*Program) : true;
         }
     }
     return false;
@@ -1128,8 +1197,10 @@ bool FComputePass::BindStorageTexture(
         if (Parameter.Kind == ERenderShaderParameterKind::StorageTexture
             && Parameter.BindingIndex == Binding)
         {
-            return Program->SetTextureResource(Parameter.Name.CStr(), Texture)
-                && RefreshProgramBindings(*Program);
+            if (!Program->SetTextureResource(Parameter.Name.CStr(), Texture))
+                return false;
+            MarkStorageBinding(Binding);
+            return AreProgramResourcesBound() ? RefreshProgramBindings(*Program) : true;
         }
     }
     return false;
@@ -1159,8 +1230,15 @@ bool FComputePass::SetUniform(const FShaderUniform& Uniform, const void* Data, u
 
 bool FComputePass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture& Texture)
 {
-    return Program && Sampler.IsValid()
-        && Program->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
+    if (!Program || !Sampler.IsValid()
+        || !Program->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture))
+        return false;
+
+    const FShaderProgramParameter* Parameter = Program->FindParameter(Sampler.GetDesc().Name.CStr());
+    if (!Parameter)
+        return false;
+    MarkTextureBinding(Parameter->BindingSlot);
+    return AreProgramResourcesBound() ? RefreshProgramBindings(*Program) : true;
 }
 
 bool FComputePass::BindTexture(
@@ -1181,6 +1259,8 @@ bool FComputePass::BindTexture(
 bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
 {
     return IsValid() && Program && Pipeline.IsValid()
+        && AreProgramResourcesBound()
+        && RefreshProgramBindings(*Program)
         && CommandList->Dispatch(GroupCountX, GroupCountY, GroupCountZ);
 }
 
