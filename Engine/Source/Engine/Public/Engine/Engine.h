@@ -80,7 +80,7 @@ public:
 protected:
     // Execute backend work on the Render Thread. RHI backends with a dedicated
     // submission thread may then marshal the operation to that owner internally.
-    Engine_API bool ExecuteRenderThreadCommand(FRenderThread::FCommand Command);
+    bool ExecuteRenderThreadCommand(FRenderThread::FCommand Command);
     FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
     FSceneViewportManager* GetSceneViewportManager() const { return SceneViewportManager.Get(); }
 
