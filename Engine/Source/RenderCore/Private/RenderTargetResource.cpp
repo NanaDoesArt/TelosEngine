@@ -416,12 +416,15 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
 }
 void FRenderPass::BindProgram(const TSharedPtr<FShaderProgram>& Program)
 {
+    if (!bRecording)
+        return;
     if (!Program.IsValid())
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
         CurrentBoundTextureSlots.Empty();
-        GetActiveFrameResources().ActiveUniformSlices.Empty();
+        if (bHasActiveFrame)
+            GetActiveFrameResources().ActiveUniformSlices.Empty();
         return;
     }
 
@@ -773,6 +776,7 @@ void FRenderPass::End()
     }
     bRecording = false;
     CurrentProgram = nullptr;
+    CurrentPipeline = nullptr;
     CurrentBoundTextureSlots.Empty();
     CurrentVertexBuffer = nullptr;
     AcquiredColorImage = nullptr;
