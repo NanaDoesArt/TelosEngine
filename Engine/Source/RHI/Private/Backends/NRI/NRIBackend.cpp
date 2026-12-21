@@ -1236,6 +1236,9 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
     nri::PipelineLayoutDesc Desc{};
     Desc.rootRegisterSpace = 0;
     Desc.shaderStages = nri::StageBits::ALL_SHADERS;
+    // Slang already applies TelosEngine's explicit Vulkan b/t/s/u binding
+    // shifts. Do not let NRI apply its own global SPIR-V offsets as well.
+    Desc.flags = nri::PipelineLayoutBits::IGNORE_GLOBAL_SPIRV_OFFSETS;
 
     Layouts.clear();
     Ranges.clear();
