@@ -389,7 +389,7 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     }
 
     CurrentProgram = &Program;
-    Program.ResetResourceBindings();
+    Program.ResetTextureBindings();
     if (!AllocateUniformSlices(Program))
     {
         CurrentProgram = nullptr;
