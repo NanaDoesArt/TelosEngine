@@ -442,6 +442,8 @@ public:
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIBufferCreateDesc& GetDesc() const override { return Desc; }
     bool Update(uint64_t Offset, const void* Data, uint64_t Size) override;
+    bool BeginUpdateBatch() override;
+    bool EndUpdateBatch() override;
     bool Readback(uint64_t Offset, void* Data, uint64_t Size) override;
 
     nri::Buffer* GetNative() const { return Native; }
@@ -453,6 +455,8 @@ private:
     nri::Buffer* Native = nullptr;
     FRHIBufferCreateDesc Desc;
     nri::MemoryLocation MemoryLocation = nri::MemoryLocation::DEVICE;
+    // Non-null only while an explicit update batch owns the buffer mapping.
+    void* MappedUpdateData = nullptr;
 };
 
 class FNRITexture final : public IRHITexture
@@ -1020,8 +1024,39 @@ FNRIBuffer::FNRIBuffer(FNRIDevice& InDevice, nri::Buffer* InNative,
 
 FNRIBuffer::~FNRIBuffer()
 {
+    EndUpdateBatch();
     if (Device && Native)
         Device->DeferBufferDestroy(Native);
+}
+
+bool FNRIBuffer::BeginUpdateBatch()
+{
+    if (!IsValid() || MappedUpdateData
+        || (MemoryLocation != nri::MemoryLocation::HOST_UPLOAD
+            && MemoryLocation != nri::MemoryLocation::DEVICE_UPLOAD))
+    {
+        return false;
+    }
+
+    // D3D11 dynamic upload buffers require the normal per-update mapping path.
+    // Vulkan and D3D12 can keep upload memory mapped through command recording.
+    if (Device->GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D11)
+        return true;
+
+    MappedUpdateData = Device->GetCore().MapBuffer(*Native, 0, Desc.Size);
+    return MappedUpdateData != nullptr;
+}
+
+bool FNRIBuffer::EndUpdateBatch()
+{
+    if (!MappedUpdateData)
+        return true;
+    if (!Device || !Native)
+        return false;
+
+    Device->GetCore().UnmapBuffer(*Native);
+    MappedUpdateData = nullptr;
+    return true;
 }
 
 bool FNRIBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
@@ -1031,6 +1066,13 @@ bool FNRIBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
     if (MemoryLocation != nri::MemoryLocation::HOST_UPLOAD
         && MemoryLocation != nri::MemoryLocation::DEVICE_UPLOAD)
         return false;
+
+    if (MappedUpdateData)
+    {
+        std::memcpy(static_cast<uint8_t*>(MappedUpdateData) + static_cast<size_t>(Offset),
+            Data, static_cast<size_t>(Size));
+        return true;
+    }
 
     void* Mapped = Device->GetCore().MapBuffer(*Native, Offset, Size);
     if (!Mapped)

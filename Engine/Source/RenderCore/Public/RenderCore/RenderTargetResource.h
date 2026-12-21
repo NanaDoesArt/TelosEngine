@@ -127,6 +127,8 @@ private:
             // Marks byte chunks (16-byte granularity) that may contain
             // non-zero data; all other chunks are guaranteed zero.
             std::vector<uint64_t> DirtyChunks;
+            // True while this frame/pass owns an explicit backend write mapping.
+            bool bUpdateBatchActive = false;
         };
 
         TUniquePtr<IRHICommandAllocator> Allocator;

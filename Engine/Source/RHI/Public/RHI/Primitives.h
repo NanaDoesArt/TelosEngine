@@ -617,6 +617,10 @@ class RHI_API IRHIBuffer : public IRHIResource
 public:
     virtual const FRHIBufferCreateDesc& GetDesc() const = 0;
     virtual bool Update(uint64_t Offset, const void* Data, uint64_t Size) = 0;
+    // Optional write batching. Backends that do not support a shared mapping
+    // retain their existing Update behavior through these default no-op hooks.
+    virtual bool BeginUpdateBatch() { return true; }
+    virtual bool EndUpdateBatch() { return true; }
     virtual bool Readback(uint64_t Offset, void* Data, uint64_t Size) = 0;
 };
 

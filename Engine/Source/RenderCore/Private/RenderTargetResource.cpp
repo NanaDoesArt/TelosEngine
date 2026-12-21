@@ -318,7 +318,17 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.ActiveUniformSlices.Empty();
     ResetUniformShadow();
     for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
+    {
+        // The frame fence has completed before this slot is reset. End any
+        // leftover mapping defensively before the upload block is reused.
+        if (Block.bUpdateBatchActive)
+        {
+            if (Block.Buffer.IsValid())
+                Block.Buffer->EndUpdateBatch();
+            Block.bUpdateBatchActive = false;
+        }
         Block.Offset = 0;
+    }
     Frame.ActiveUniformUploadBlockIndex = 0;
     Frame.RetainedVertexBuffers.Empty();
     Frame.RetainedIndexBuffers.Empty();
@@ -848,6 +858,15 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         VisitUniformDirtyRanges(Block.DirtyChunks, Start, Start + Size,
             [&](uint64_t RunStart, uint64_t RunSize) -> bool
             {
+                if (!Block.bUpdateBatchActive)
+                {
+                    if (!Block.Buffer->BeginUpdateBatch())
+                    {
+                        bSuccess = false;
+                        return false;
+                    }
+                    Block.bUpdateBatchActive = true;
+                }
                 if (!Block.Buffer->Update(RunStart, ScratchZeroBytes.data(), RunSize))
                 {
                     bSuccess = false;
@@ -1158,6 +1177,29 @@ bool FRenderPass::FlushUniformShadow()
 
     FFrameResources& Frame = GetActiveFrameResources();
     bool bSuccess = true;
+    const auto UpdateUniformRange = [&Frame](
+        const FUniformBindingSlice& Slice,
+        uint64_t GPUOffset,
+        const void* Data,
+        uint64_t Size) -> bool
+    {
+        if (Slice.UploadBlockIndex >= static_cast<uint32_t>(Frame.UniformUploadBlocks.Num()))
+            return false;
+
+        FFrameResources::FUniformUploadBlock& Block =
+            Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
+        if (!Block.Buffer.IsValid() || Block.Buffer.Get() != Slice.Buffer)
+            return false;
+
+        if (!Block.bUpdateBatchActive)
+        {
+            if (!Block.Buffer->BeginUpdateBatch())
+                return false;
+            Block.bUpdateBatchActive = true;
+        }
+        return Block.Buffer->Update(GPUOffset, Data, Size);
+    };
+
     for (int32_t Index = 0; Index < Frame.ActiveUniformSlices.Num(); ++Index)
     {
         const FUniformBindingSlice& Slice = Frame.ActiveUniformSlices[Index];
@@ -1178,7 +1220,7 @@ bool FRenderPass::FlushUniformShadow()
 
         if (Slice.Size <= UniformFullUploadThreshold)
         {
-            if (!Slice.Buffer->Update(Slice.Offset,
+            if (!UpdateUniformRange(Slice, Slice.Offset,
                     ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset),
                     Slice.Size))
                 return false;
@@ -1198,7 +1240,7 @@ bool FRenderPass::FlushUniformShadow()
             [&](uint64_t RunStart, uint64_t RunSize) -> bool
             {
                 const uint64_t GPUOffset = Slice.Offset + (RunStart - ShadowOffset);
-                if (!Slice.Buffer->Update(GPUOffset,
+                if (!UpdateUniformRange(Slice, GPUOffset,
                         ActiveUniformShadow.data() + static_cast<size_t>(RunStart),
                         RunSize))
                 {
@@ -1388,6 +1430,17 @@ bool FRenderPass::End()
         return false;
 
     FFrameResources& Frame = GetActiveFrameResources();
+    bool bUniformUploadsEnded = true;
+    for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
+    {
+        if (!Block.bUpdateBatchActive)
+            continue;
+
+        const bool bEnded = Block.Buffer.IsValid() && Block.Buffer->EndUpdateBatch();
+        Block.bUpdateBatchActive = false;
+        bUniformUploadsEnded = bEnded && bUniformUploadsEnded;
+    }
+
     const bool bRenderPassEnded = Frame.CommandList->EndRenderPass();
 
     TArray<FRHIResourceBarrierDesc> EndBarriers;
@@ -1413,7 +1466,8 @@ bool FRenderPass::End()
         || Frame.CommandList->ResourceBarrier(
             EndBarriers.GetData(), static_cast<uint32_t>(EndBarriers.Num())));
     const bool bCommandListEnded = Frame.CommandList->End();
-    const bool bSubmitted = bCommandListEnded && bBarriersRecorded && Submit();
+    const bool bSubmitted = bCommandListEnded && bBarriersRecorded
+        && bUniformUploadsEnded && Submit();
 
     if (bSubmitted)
     {

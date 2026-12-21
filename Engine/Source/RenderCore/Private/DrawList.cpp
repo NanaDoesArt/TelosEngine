@@ -742,9 +742,8 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPo
     {
         for (int32_t Index = 0; Index < PacketCount; ++Index)
         {
-            const FDrawPacket& Packet = Packets[Index];
-            if (IsPacketRenderable(Packet))
-                State.EmitPacket(Pass, Packet);
+            // EmitPacket performs the canonical packet validation once.
+            State.EmitPacket(Pass, Packets[Index]);
         }
         return;
     }
@@ -771,8 +770,6 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPo
         for (int32_t Index = 0; Index < PacketCount; ++Index)
         {
             const FDrawPacket& Packet = Packets[Index];
-            if (!IsPacketRenderable(Packet))
-                continue;
             if (Policy.IsReorderable(Packet, Policy.UserData))
                 ScratchReorderable.Add(Index);
             else
@@ -804,8 +801,6 @@ void FDrawList::Emit(FRenderPass& Pass, FDrawEmitState& State, const FDrawSortPo
     for (int32_t Index = 0; Index < PacketCount; ++Index)
     {
         const FDrawPacket& Packet = Packets[Index];
-        if (!IsPacketRenderable(Packet))
-            continue;
         if (Policy.IsReorderable(Packet, Policy.UserData))
         {
             ScratchReorderable.Add(Index);
