@@ -180,7 +180,7 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     FRenderDevice* Device = Context.Target.GetRenderDevice();
     if (!Device)
     {
-        return nullptr;
+        return TSharedPtr<FShaderProgram>();
     }
 
     for (int32_t Index = 0; Index < CachedPrograms.Num(); ++Index)
@@ -217,7 +217,7 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
         TELOS_LOG(LogCore, Warning,
             "[Renderer] Failed to create shader program '{}' for primitive {}.",
             Primitive.ShaderSource.DebugName.CStr(), Primitive.Id);
-        return nullptr;
+        return TSharedPtr<FShaderProgram>();
     }
 
     return Cached.Program;
