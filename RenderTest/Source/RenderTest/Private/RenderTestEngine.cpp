@@ -52,21 +52,17 @@ namespace
     // and time-driven color/opacity. The large padding remains intentional:
     // it keeps the frame-uniform allocator stress case meaningful.
     constexpr const char* TestVertexShader = R"(
-        cbuffer DrawParameters : register(b0)
+        cbuffer DrawParameters
         {
             float4x4 u_viewProjection;
             float4x4 u_worldTransform;
             float4 u_padding[1024];
-        };
-
-        cbuffer AnimationParameters : register(b1)
-        {
             float u_time;
             float3 u_animationPadding;
         };
 
-        Texture2D<float4> u_baseColorTexture : register(t0);
-        SamplerState u_baseColorSampler : register(s0);
+        Texture2D<float4> u_baseColorTexture;
+        SamplerState u_baseColorSampler;
 
         struct VertexInput
         {
@@ -111,14 +107,17 @@ namespace
     )";
 
     constexpr const char* TestFragmentShader = R"(
-        Texture2D<float4> u_baseColorTexture : register(t0);
-        SamplerState u_baseColorSampler : register(s0);
-
-        cbuffer AnimationParameters : register(b1)
+        cbuffer DrawParameters
         {
+            float4x4 u_viewProjection;
+            float4x4 u_worldTransform;
+            float4 u_padding[1024];
             float u_time;
             float3 u_animationPadding;
         };
+
+        Texture2D<float4> u_baseColorTexture;
+        SamplerState u_baseColorSampler;
 
         struct PixelInput
         {
