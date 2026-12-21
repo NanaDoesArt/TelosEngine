@@ -256,16 +256,7 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
         CameraObjectIds.Add(ObjectId);
 
     if (bIsBeginningPlay)
-    {
         PendingBeginPlayObjectIds.Add(ObjectId);
-    }
-    else if (bHasBegunPlay && !Cast<WGameRule>(&WorldObject)
-        && BegunPlayObjectIds.Add(ObjectId))
-    {
-        // Ordinary actors created after the initial pass start immediately. WGameRule
-        // is started explicitly by SetGameRuleClass after it becomes the active rule.
-        WorldObject.BeginPlay();
-    }
 }
 
 void RWorld::UnregisterWorldObject(uint64_t ObjectId)
