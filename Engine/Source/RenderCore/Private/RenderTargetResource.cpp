@@ -149,6 +149,9 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         return;
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
+    Frame.RetainedVertexBuffers.Empty();
+    Frame.RetainedIndexBuffers.Empty();
+    Frame.RetainedTextures.Empty();
     Frame.RetainedPrograms.Empty();
     Frame.UniformUploadOffset = 0;
     Frame.TransientFramebuffer.Reset();
@@ -460,6 +463,49 @@ void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
     GetActiveFrameResources().CommandList->SetIndexBuffer(Buffer.GetView(),
         Buffer.GetDesc().b32BitIndices ? ERHIIndexFormat::UInt32 : ERHIIndexFormat::UInt16);
 }
+
+void FRenderPass::BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer)
+{
+    if (!Buffer.IsValid() || !bRecording)
+        return;
+    BindVertexBuffer(*Buffer);
+    if (CurrentVertexBuffer != Buffer.Get())
+        return;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    for (const TSharedPtr<FVertexBuffer>& Retained : Frame.RetainedVertexBuffers)
+        if (Retained.Get() == Buffer.Get())
+            return;
+    Frame.RetainedVertexBuffers.Add(Buffer);
+}
+
+void FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
+{
+    if (!Buffer.IsValid() || !bRecording)
+        return;
+    BindIndexBuffer(*Buffer);
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    for (const TSharedPtr<FIndexBuffer>& Retained : Frame.RetainedIndexBuffers)
+        if (Retained.Get() == Buffer.Get())
+            return;
+    Frame.RetainedIndexBuffers.Add(Buffer);
+}
+
+void FRenderPass::BindTexture(
+    uint8_t Stage, FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture)
+{
+    if (!Texture.IsValid() || !Texture->IsValid() || !bRecording)
+        return;
+
+    BindTexture(Stage, Sampler, *Texture);
+    FFrameResources& Frame = GetActiveFrameResources();
+    for (const TSharedPtr<FTexture>& Retained : Frame.RetainedTextures)
+        if (Retained.Get() == Texture.Get())
+            return;
+    Frame.RetainedTextures.Add(Texture);
+}
+
 bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
 {
     FFrameResources& Frame = GetActiveFrameResources();
