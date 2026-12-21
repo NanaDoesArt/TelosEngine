@@ -25,6 +25,7 @@ namespace
     };
 
     constexpr uint32_t TestPrimitiveCount = 80;
+    constexpr uint32_t TestComputeGroupCount = 4096;
     constexpr uint32_t TestTargetWidth = 512;
     constexpr uint32_t TestTargetHeight = 512;
 
@@ -388,7 +389,7 @@ bool RRenderTestEngine::InitializeComputeTest()
                 [this, &Program, &OutputBuffer, &Source, ShaderFactory](IRHIDevice&)
                 {
                     FRHIStorageBufferDesc BufferDesc;
-                    BufferDesc.Size = 64 * sizeof(uint32_t);
+                    BufferDesc.Size = static_cast<uint64_t>(TestComputeGroupCount) * 64u * sizeof(uint32_t);
                     BufferDesc.DebugName = "RenderTestComputeOutput";
 
                     if (!ShaderFactory->CreateProgram(*GetRenderDevice(), Source, *Program)
@@ -404,7 +405,7 @@ bool RRenderTestEngine::InitializeComputeTest()
                     const FShaderProgramParameter* OutputParameter = Program->FindParameter("u_Output");
                     if (!OutputParameter
                         || !ComputePass->BindStorageBuffer(0, OutputParameter->BindingIndex, OutputBuffer)
-                        || !ComputePass->Dispatch(1, 1, 1)
+                        || !ComputePass->Dispatch(TestComputeGroupCount, 1, 1)
                         || !ComputePass->End())
                     {
                         return false;
@@ -453,9 +454,9 @@ bool RRenderTestEngine::RunCopyQueueTest()
                     return true;
                 }
 
-                constexpr uint64_t ByteCount = 256;
-                std::array<uint8_t, ByteCount> SourceBytes{};
-                std::array<uint8_t, ByteCount> ReadbackBytes{};
+                constexpr uint64_t ByteCount = 1024ull * 1024ull;
+                std::vector<uint8_t> SourceBytes(static_cast<size_t>(ByteCount));
+                std::vector<uint8_t> ReadbackBytes(static_cast<size_t>(ByteCount));
                 for (uint32_t Index = 0; Index < ByteCount; ++Index)
                     SourceBytes[Index] = static_cast<uint8_t>((Index * 37u + 11u) & 0xffu);
 
