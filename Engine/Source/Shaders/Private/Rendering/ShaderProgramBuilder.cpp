@@ -104,8 +104,10 @@ namespace
                     && VertexOutput.Semantic == FragmentInput.Semantic
                     && VertexOutput.SemanticIndex == FragmentInput.SemanticIndex)
                 {
-                    if (VertexOutput.Location != FragmentInput.Location
-                        || VertexOutput.ScalarType != FragmentInput.ScalarType
+                    // Slang assigns location values per stage interface struct,
+                    // so locations are not part of the stage interface contract.
+                    // Matching is by semantic + index, with type compatibility.
+                    if (VertexOutput.ScalarType != FragmentInput.ScalarType
                         || VertexOutput.ComponentCount != FragmentInput.ComponentCount)
                     {
                         return false;
