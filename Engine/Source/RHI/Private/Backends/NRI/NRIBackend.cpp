@@ -989,6 +989,59 @@ FNRITexture::FNRITexture(FNRIDevice& InDevice, nri::Texture* InNative,
 {
 }
 
+namespace
+{
+    // NRI v192's host-memory texture upload path operates in GENERAL layout and
+    // returns the image in its host-write state. Record explicit barriers around
+    // that operation so sampled views never observe a texture left in GENERAL.
+    bool ExecuteTextureTransitionAndWait(
+        FNRIDevice& Device,
+        FNRITexture& Texture,
+        uint32_t Subresource,
+        ERHIResourceState Before,
+        ERHIResourceState After)
+    {
+        TUniquePtr<IRHICommandAllocator> Allocator =
+            Device.CreateCommandAllocator(ERHICommandQueueType::Graphics);
+        if (!Allocator.IsValid())
+            return false;
+
+        TUniquePtr<IRHICommandList> CommandList =
+            Device.CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
+        TUniquePtr<IRHIFence> Fence = Device.CreateFence();
+        IRHICommandQueue* Queue = Device.GetCommandQueue(ERHICommandQueueType::Graphics);
+        if (!CommandList.IsValid() || !Fence.IsValid() || !Queue)
+            return false;
+
+        FRHIResourceBarrierDesc Barrier;
+        Barrier.Resource = &Texture;
+        Barrier.Before = Before;
+        Barrier.After = After;
+        Barrier.Subresource = Subresource;
+
+        if (!CommandList->Begin())
+            return false;
+        if (!CommandList->ResourceBarrier(&Barrier, 1))
+        {
+            CommandList->End();
+            return false;
+        }
+        if (!CommandList->End())
+            return false;
+
+        FRHIQueueSubmitDesc SubmitDesc;
+        SubmitDesc.CommandLists.Add(CommandList.Get());
+        FRHIQueueFencePoint Signal;
+        Signal.Fence = Fence.Get();
+        Signal.Value = 1;
+        SubmitDesc.Signals.Add(Signal);
+
+        if (!RHIIsSuccess(Queue->Submit(SubmitDesc)))
+            return false;
+        return RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
+    }
+}
+
 bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint64_t DataSize)
 {
     if (!IsValid() || !Data || !Region.IsValid() || Desc.SampleCount != 1
@@ -1021,6 +1074,22 @@ bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint
     if (!Queue || !Queue->GetNative())
         return false;
 
+    const uint32_t Subresource = Region.ArrayLayer * Desc.NumMips + Region.MipLevel;
+    ERHIResourceState PreviousState = ERHIResourceState::Undefined;
+    {
+        std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
+        PreviousState = GetSubresourceState(Subresource);
+    }
+
+    // NRI's upload helper uses GENERAL layout. Transition the subresource before
+    // upload so both Vulkan host-image-copy and staging-copy paths have a valid
+    // source layout and wait for any earlier GPU reads/writes on the graphics queue.
+    if (!ExecuteTextureTransitionAndWait(
+            *Device, *this, Subresource, PreviousState, ERHIResourceState::HostWrite))
+    {
+        return false;
+    }
+
     nri::UploadHostMemoryToTextureDesc Upload{};
     Upload.srcData = Data;
     Upload.dstTexture = Native;
@@ -1036,9 +1105,25 @@ bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint
     Upload.srcRowPitch = static_cast<uint32_t>(RowPitch);
     Upload.srcSlicePitch = static_cast<uint32_t>(SlicePitch);
 
-    std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
-    return Device->GetCore().UploadHostMemoryToTexture(*Queue->GetNative(), &Upload, 1)
-        == nri::Result::SUCCESS;
+    nri::Result UploadResult = nri::Result::FAILURE;
+    {
+        std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
+        UploadResult = Device->GetCore().UploadHostMemoryToTexture(*Queue->GetNative(), &Upload, 1);
+    }
+
+    // If upload fails, restore the previous state where possible; otherwise a
+    // failed update would strand an already initialized texture in GENERAL.
+    const ERHIResourceState FinalState = PreviousState == ERHIResourceState::Undefined
+        ? ERHIResourceState::ShaderResource : PreviousState;
+    if (UploadResult != nri::Result::SUCCESS)
+    {
+        ExecuteTextureTransitionAndWait(
+            *Device, *this, Subresource, ERHIResourceState::HostWrite, FinalState);
+        return false;
+    }
+
+    return ExecuteTextureTransitionAndWait(
+        *Device, *this, Subresource, ERHIResourceState::HostWrite, FinalState);
 }
 
 FNRITexture::~FNRITexture()
