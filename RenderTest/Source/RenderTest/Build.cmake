@@ -5,6 +5,7 @@ set(MODULE_PACKAGE_PATH "/RenderTest/RenderTest")
 
 set(PUBLIC_DEPENDENCY_MODULES
     Engine::Engine
+    Engine::RenderCore
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
