@@ -290,6 +290,16 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         return false;
     }
 
+    const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
+    if (ExecutableDirectory.IsEmpty())
+    {
+        SetError(OutError, "Could not determine the executable directory while locating configuration.");
+        return false;
+    }
+
+    // A project override points at the source project directory. Without one,
+    // the packaged project is identified by its own output directory: CMake
+    // stages that project's Config/ beside its executable.
     FString ProjectDirectory;
     std::string ProjectArgument = FindArgument("--ProjectDir=");
     if (ProjectArgument.empty())
@@ -299,54 +309,36 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR"))
         ProjectDirectory = FPaths::GetAbsolutePath(FString(Environment));
     else
+        ProjectDirectory = ExecutableDirectory;
+
+    if (ProjectDirectory.IsEmpty() || !FFileSystem::IsDirectory(ProjectDirectory))
     {
-        FString WorkingDirectory;
-        if (!FFileSystem::GetCurrentDirectory(WorkingDirectory, OutError))
-            return false;
-
-        auto FindProjectRoot = [](FString Candidate) -> FString
-        {
-            while (!Candidate.IsEmpty())
-            {
-                const FString EngineConfig = FPaths::Combine(
-                    FPaths::Combine(Candidate, FString("Engine")), FString("Config"));
-                const FString GameConfig = FPaths::Combine(
-                    FPaths::Combine(Candidate, FString("Game")), FString("Config"));
-                const FString ProjectConfig = FPaths::Combine(Candidate, FString("Config"));
-                if (FFileSystem::IsDirectory(EngineConfig)
-                    && (FFileSystem::IsDirectory(GameConfig) || FFileSystem::IsDirectory(ProjectConfig)))
-                    return Candidate;
-
-                const FString Parent = FPaths::GetDirectoryName(Candidate);
-                if (Parent.IsEmpty() || Parent == Candidate)
-                    break;
-                Candidate = Parent;
-            }
-            return FString();
-        };
-
-        ProjectDirectory = FindProjectRoot(WorkingDirectory);
-        if (ProjectDirectory.IsEmpty())
-            ProjectDirectory = FindProjectRoot(FPaths::GetDirectoryName(ExecutablePath));
-        if (ProjectDirectory.IsEmpty())
-            ProjectDirectory = WorkingDirectory;
-    }
-    if (ProjectDirectory.IsEmpty())
-    {
-        SetError(OutError, "Could not determine the project directory for configuration discovery.");
+        SetError(OutError, std::format(
+            "The selected project directory does not exist or is not a directory: {}",
+            ProjectDirectory.CStr()));
         return false;
     }
 
-    // The repository layout uses Game/ as its sample project root. A real project
-    // launched from its own root simply uses that directory directly.
-    const FString GameConfigDirectory = FPaths::Combine(
-        FPaths::Combine(ProjectDirectory, FString("Game")), FString("Config"));
-    if (FFileSystem::IsDirectory(GameConfigDirectory))
-        ProjectDirectory = FPaths::Combine(ProjectDirectory, FString("Game"));
+    // Engine defaults are shared by projects. Locate Engine/Config by walking
+    // upward from the selected project (or executable package) instead of
+    // assuming a repository layout or a project named Game.
+    FString EngineConfig;
+    FString Candidate = ProjectDirectory;
+    while (!Candidate.IsEmpty())
+    {
+        const FString CandidateEngineConfig = FPaths::Combine(
+            FPaths::Combine(Candidate, FString("Engine")), FString("Config"));
+        if (FFileSystem::IsDirectory(CandidateEngineConfig))
+        {
+            EngineConfig = CandidateEngineConfig;
+            break;
+        }
 
-    FString EngineDirectory = FPaths::Combine(ProjectDirectory, FString("Engine"));
-    if (!FFileSystem::IsDirectory(FPaths::Combine(EngineDirectory, FString("Config"))))
-        EngineDirectory = FPaths::Combine(FPaths::GetDirectoryName(ProjectDirectory), FString("Engine"));
+        const FString Parent = FPaths::GetDirectoryName(Candidate);
+        if (Parent.IsEmpty() || Parent == Candidate)
+            break;
+        Candidate = Parent;
+    }
 
 #if defined(_WIN32)
     const char* PlatformName = "Windows";
@@ -358,13 +350,19 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     const char* PlatformName = "Linux";
 #endif
 
-    const FString EngineConfig = FPaths::Combine(EngineDirectory, FString("Config"));
     const FString ProjectConfig = FPaths::Combine(ProjectDirectory, FString("Config"));
     const FString UserConfig = FPaths::Combine(
         FPaths::Combine(ProjectDirectory, FString("Saved")), FString("Config"));
-    const FString EnginePlatformConfig = FPaths::Combine(EngineConfig, FString(PlatformName));
-    const FString ProjectPlatformConfig = FPaths::Combine(ProjectConfig, FString(PlatformName));
+    const FString EnginePlatformConfig = EngineConfig.IsEmpty()
+        ? FString()
+        : FPaths::Combine(EngineConfig, FString(PlatformName));
+    const FString ProjectPlatformConfig = FPaths::Combine(
+        ProjectConfig, FString(PlatformName));
 
+    // Priority: shared engine defaults, project defaults, platform overrides,
+    // then user overrides. In a packaged run ProjectConfig is the Config/
+    // directory staged next to this executable; --ProjectDir selects a source
+    // project Config/ and Saved/Config/ instead.
     const FString Layers[] = {
         EngineConfig,
         ProjectConfig,
@@ -372,37 +370,9 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         ProjectPlatformConfig,
         UserConfig
     };
-    // If no source directories exist, keep built-in defaults. Packaged Config/
-    // next to the executable remains a compatibility fallback for deployed builds.
-    bool bFoundLayer = false;
-    for (const FString& Layer : Layers)
-        if (FFileSystem::IsDirectory(Layer))
-            bFoundLayer = true;
-    if (!bFoundLayer)
-    {
-        const FString PackagedConfig = FPaths::Combine(
-            FPaths::GetDirectoryName(ExecutablePath), FString("Config"));
-        if (FFileSystem::IsDirectory(PackagedConfig))
-        {
-            const bool bLoadedPackaged = LoadFromDirectory(PackagedConfig, FString(), OutError);
-            if (bLoadedPackaged)
-            {
-                UserConfigDirectory = FPaths::Combine(
-                    FPaths::Combine(FPaths::GetDirectoryName(ExecutablePath), FString("Saved")),
-                    FString("Config"));
-            }
-            return bLoadedPackaged;
-        }
-        return true;
-    }
 
-    const bool bLoadedLayers =
-        LoadFromLayeredDirectories(
-            Layers, sizeof(Layers) / sizeof(Layers[0]), OutError,
-            UserConfig);
-    if (bLoadedLayers)
-        UserConfigDirectory = UserConfig;
-    return bLoadedLayers;
+    return LoadFromLayeredDirectories(
+        Layers, sizeof(Layers) / sizeof(Layers[0]), OutError, UserConfig);
 }
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
