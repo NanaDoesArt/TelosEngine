@@ -867,18 +867,15 @@ bool FShaderProgram::SetUniform(FRenderPass& Pass, const char* Name, const void*
 
 bool FShaderProgram::BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture)
 {
-    if (bCompute || !SetTextureResource(Name, Texture))
+    const FShaderProgramParameter* Parameter = FindParameter(Name);
+    if (bCompute || !Parameter || !SetTextureResource(Name, Texture))
         return false;
 
-    for (const FResourceBinding& Binding : ResourceBindings)
-    {
-        if (Binding.Name == Name)
-        {
-            Pass.MarkTextureBinding(*this, Binding.BindingSlot);
-            return true;
-        }
-    }
-    return false;
+    // Texture and sampler descriptors may have distinct RHI binding indices,
+    // but they share the reflected canonical slot. Mark that slot directly
+    // rather than relying on which side was first in ResourceBindings.
+    Pass.MarkTextureBinding(*this, Parameter->BindingSlot);
+    return true;
 }
 
 bool FShaderProgram::SetUniform(FComputePass&, const char* Name, const void* Data, uint16_t Count)
