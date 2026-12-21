@@ -65,15 +65,16 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     }
     else
     {
-        // RenderCore exposes Update() for owned color textures, so these
-        // allocations must support the backend's upload/copy-destination path.
+        // RenderCore exposes Update() and GPU readback for owned color textures,
+        // so these allocations must support the backend's upload/copy paths.
         RHIDesc.UsageFlags =
-            ERHITextureUsageFlags::ShaderResource | ERHITextureUsageFlags::TransferDestination;
+            ERHITextureUsageFlags::ShaderResource
+            | ERHITextureUsageFlags::TransferDestination
+            | ERHITextureUsageFlags::TransferSource;
         if (InDesc.bRenderTarget)
         {
             RHIDesc.UsageFlags = RHIDesc.UsageFlags
-                | ERHITextureUsageFlags::RenderTarget
-                | ERHITextureUsageFlags::TransferSource;
+                | ERHITextureUsageFlags::RenderTarget;
         }
         if (InDesc.bStorage)
             RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::Storage;

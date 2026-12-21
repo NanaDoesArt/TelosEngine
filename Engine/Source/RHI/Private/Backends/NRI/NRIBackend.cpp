@@ -609,26 +609,37 @@ public:
     bool Initialize(const TArray<IRHIResourceLayout*>& Layouts);
     bool IsValid() const { return Device && Native; }
     nri::PipelineLayout* GetNative() const { return Native; }
-    uint32_t FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const;
-    uint32_t FindRootDescriptorIndex(uint32_t SetIndex, uint32_t Binding) const;
-    bool HasDescriptorRanges(uint32_t SetIndex) const;
-    FNRIResourceLayout* GetResourceLayout(uint32_t SetIndex) const;
-    uint32_t GetSetCount() const { return static_cast<uint32_t>(Layouts.size()); }
+    uint32_t FindRangeIndex(uint32_t RegisterSpace, uint32_t Binding) const;
+    uint32_t FindRootDescriptorIndex(uint32_t RegisterSpace, uint32_t Binding) const;
+    bool HasDescriptorRanges(uint32_t RegisterSpace) const;
+    FNRIResourceLayout* GetResourceLayout(uint32_t RegisterSpace) const;
+    bool GetNativeSetIndex(uint32_t RegisterSpace, uint32_t& OutSetIndex) const;
+    uint32_t GetNativeSetCount() const { return NativeSetCount; }
 
 private:
+    struct FSpaceLayout
+    {
+        uint32_t RegisterSpace = 0;
+        FNRIResourceLayout* Layout = nullptr;
+        // Index into PipelineLayoutDesc::descriptorSets (and NRI descriptor-set
+        // APIs). This is not the register space; NRI maps the array entry back
+        // to its native set via DescriptorSetDesc::registerSpace.
+        uint32_t NativeSetIndex = std::numeric_limits<uint32_t>::max();
+        std::vector<nri::DescriptorRangeDesc> Ranges;
+        std::vector<uint32_t> RangeIndices;
+    };
     struct FRootBinding
     {
-        uint32_t SetIndex = 0;
+        uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         uint32_t RootDescriptorIndex = 0;
     };
 
     FNRIDevice* Device = nullptr;
     nri::PipelineLayout* Native = nullptr;
-    std::vector<FNRIResourceLayout*> Layouts;
-    std::vector<std::vector<nri::DescriptorRangeDesc>> Ranges;
-    std::vector<std::vector<uint32_t>> RangeIndices;
+    std::vector<FSpaceLayout> SpaceLayouts;
     std::vector<FRootBinding> RootBindings;
+    uint32_t NativeSetCount = 0;
 };
 
 class FNRIGraphicsPipeline final : public IRHIGraphicsPipeline
@@ -773,7 +784,7 @@ public:
     bool EndRenderPass() override;
     bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) override;
     bool SetComputePipeline(IRHIComputePipeline& Pipeline) override;
-    bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet,
+    bool SetBindingSet(uint32_t RegisterSpace, IRHIBindingSet& BindingSet,
         const FRHIBindingOffset* DynamicOffsets, uint32_t DynamicOffsetCount) override;
     bool SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount) override;
     bool SetIndexBuffer(const FRHIBufferView& Buffer, ERHIIndexFormat Format) override;
@@ -815,14 +826,15 @@ private:
     {
         const FNRIBindingSet* BindingSet = nullptr;
         const FNRIPipelineLayout* PipelineLayout = nullptr;
-        uint32_t SetIndex = 0;
+        uint32_t RegisterSpace = 0;
+        uint32_t NativeSetIndex = 0;
         nri::DescriptorSet* NativeSet = nullptr;
     };
     struct FDynamicBindingDescriptor
     {
         const FNRIBindingSet* BindingSet = nullptr;
         const FNRIPipelineLayout* PipelineLayout = nullptr;
-        uint32_t SetIndex = 0;
+        uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         nri::Descriptor* Descriptor = nullptr;
     };
@@ -1295,49 +1307,72 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
     if (!Device || !Device->IsInitialized())
         return false;
 
-    nri::PipelineLayoutDesc Desc{};
-    Desc.rootRegisterSpace = 0;
-    Desc.shaderStages = nri::StageBits::ALL_SHADERS;
+    constexpr uint32_t RootRegisterSpace = 0;
 
-    Layouts.clear();
-    Ranges.clear();
-    RangeIndices.clear();
+    SpaceLayouts.clear();
     RootBindings.clear();
-    Layouts.reserve(static_cast<size_t>(InLayouts.Num()));
-    Ranges.resize(static_cast<size_t>(InLayouts.Num()));
-    RangeIndices.resize(static_cast<size_t>(InLayouts.Num()));
+    NativeSetCount = 0;
 
-    std::vector<nri::RootDescriptorDesc> RootDescriptors;
-    for (int32_t SetIndex = 0; SetIndex < InLayouts.Num(); ++SetIndex)
+    struct FOrderedLayout
     {
-        auto* Layout = dynamic_cast<FNRIResourceLayout*>(InLayouts[SetIndex]);
+        uint32_t RegisterSpace = 0;
+        FNRIResourceLayout* Layout = nullptr;
+    };
+    std::vector<FOrderedLayout> Ordered;
+    Ordered.reserve(static_cast<size_t>(InLayouts.Num()));
+    for (int32_t LayoutIndex = 0; LayoutIndex < InLayouts.Num(); ++LayoutIndex)
+    {
+        auto* Layout = dynamic_cast<FNRIResourceLayout*>(InLayouts[LayoutIndex]);
         if (!Layout || !Layout->IsValid())
             return false;
 
-        Layouts.push_back(Layout);
-        std::vector<nri::DescriptorRangeDesc>& SetRanges = Ranges[static_cast<size_t>(SetIndex)];
-        std::vector<uint32_t>& SetRangeIndices = RangeIndices[static_cast<size_t>(SetIndex)];
-        const TArray<FRHIResourceBindingDesc>& Bindings = Layout->GetDesc().Bindings;
-        SetRanges.reserve(static_cast<size_t>(Bindings.Num()));
-        SetRangeIndices.resize(static_cast<size_t>(Bindings.Num()), std::numeric_limits<uint32_t>::max());
+        const uint32_t RegisterSpace = Layout->GetDesc().RegisterSpace;
+        for (const FOrderedLayout& Existing : Ordered)
+        {
+            if (Existing.RegisterSpace == RegisterSpace)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI] Pipeline layout received multiple RHI layouts for register space {}.",
+                    RegisterSpace);
+                return false;
+            }
+        }
+        Ordered.push_back({RegisterSpace, Layout});
+    }
+    std::sort(Ordered.begin(), Ordered.end(),
+        [](const FOrderedLayout& A, const FOrderedLayout& B)
+        {
+            return A.RegisterSpace < B.RegisterSpace;
+        });
 
+    SpaceLayouts.reserve(Ordered.size());
+    std::vector<nri::RootDescriptorDesc> RootDescriptors;
+    for (const FOrderedLayout& Entry : Ordered)
+    {
+        const TArray<FRHIResourceBindingDesc>& Bindings = Entry.Layout->GetDesc().Bindings;
+        if (Bindings.IsEmpty())
+            continue;
+
+        SpaceLayouts.emplace_back();
+        FSpaceLayout& SpaceLayout = SpaceLayouts.back();
+        SpaceLayout.RegisterSpace = Entry.RegisterSpace;
+        SpaceLayout.Layout = Entry.Layout;
+        SpaceLayout.Ranges.reserve(static_cast<size_t>(Bindings.Num()));
+        SpaceLayout.RangeIndices.resize(
+            static_cast<size_t>(Bindings.Num()), std::numeric_limits<uint32_t>::max());
+
+        bool bHasDynamicBinding = false;
+        bool bHasDescriptorRanges = false;
         for (int32_t BindingIndex = 0; BindingIndex < Bindings.Num(); ++BindingIndex)
         {
             const FRHIResourceBindingDesc& Binding = Bindings[BindingIndex];
-            TELOS_LOG(LogCore, Info,
-                "[RHI/NRI] Pipeline layout set={} binding={} slot={} type={} stages={} arrayCount={} dynamic={} "
-                "bufferView={} bufferFormat={} structureStride={} access={}.",
-                SetIndex,
-                Binding.Binding,
-                Binding.BindingSlot,
-                static_cast<uint32_t>(Binding.Type),
-                Binding.StageMask,
-                Binding.ArrayCount,
-                Binding.bDynamicOffset,
-                static_cast<uint32_t>(Binding.BufferViewType),
-                static_cast<uint32_t>(Binding.BufferFormat),
-                Binding.StructureStride,
-                static_cast<uint32_t>(Binding.Access));
+            if (Binding.RegisterSpace != Entry.RegisterSpace)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI] Binding '{}' space {} does not match its layout space {}.",
+                    Binding.Name.CStr(), Binding.RegisterSpace, Entry.RegisterSpace);
+                return false;
+            }
             if (Binding.ArrayCount != 1)
                 return false;
 
@@ -1345,13 +1380,22 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
             {
                 if (Binding.Type != ERHIResourceBindingType::ConstantBuffer)
                     return false;
+                if (Entry.RegisterSpace != RootRegisterSpace)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RHI/NRI] Dynamic binding '{}' is in register space {}, but this backend "
+                        "only supports dynamic root descriptors in root space {}.",
+                        Binding.Name.CStr(), Entry.RegisterSpace, RootRegisterSpace);
+                    return false;
+                }
                 nri::RootDescriptorDesc Root{};
                 Root.registerIndex = Binding.Binding;
                 Root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
                 Root.shaderStages = ToNriStageMask(Binding.StageMask);
                 const uint32_t RootIndex = static_cast<uint32_t>(RootDescriptors.size());
                 RootDescriptors.push_back(Root);
-                RootBindings.push_back({static_cast<uint32_t>(SetIndex), Binding.Binding, RootIndex});
+                RootBindings.push_back({Entry.RegisterSpace, Binding.Binding, RootIndex});
+                bHasDynamicBinding = true;
                 continue;
             }
 
@@ -1361,26 +1405,54 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
             Range.descriptorType = ToNriDescriptorType(Binding);
             Range.shaderStages = ToNriStageMask(Binding.StageMask);
             Range.flags = nri::DescriptorRangeBits::NONE;
-            SetRangeIndices[static_cast<size_t>(BindingIndex)] = static_cast<uint32_t>(SetRanges.size());
-            SetRanges.push_back(Range);
+            SpaceLayout.RangeIndices[static_cast<size_t>(BindingIndex)] =
+                static_cast<uint32_t>(SpaceLayout.Ranges.size());
+            SpaceLayout.Ranges.push_back(Range);
+            bHasDescriptorRanges = true;
+        }
+
+        if (bHasDynamicBinding && bHasDescriptorRanges)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Register space {} mixes dynamic root descriptors with descriptor-set ranges; "
+                "a space must use one binding model.",
+                Entry.RegisterSpace);
+            return false;
         }
     }
 
-    // A set containing only dynamic root descriptors has no descriptor ranges.
-    // Omit empty native sets rather than asking NRI to allocate an empty descriptor set.
+    // PipelineLayoutDesc::descriptorSets is indexed by NRI's setIndex. Empty
+    // spaces (for example a root-only dynamic-constant-buffer space) are
+    // omitted; NRI handles register-space gaps itself.
     std::vector<nri::DescriptorSetDesc> Sets;
-    for (size_t Index = 0; Index < Ranges.size(); ++Index)
+    Sets.reserve(SpaceLayouts.size());
+    for (FSpaceLayout& SpaceLayout : SpaceLayouts)
     {
-        if (Ranges[Index].empty())
+        if (SpaceLayout.Ranges.empty())
             continue;
+        if (!RootDescriptors.empty() && SpaceLayout.RegisterSpace == RootRegisterSpace)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Register space {} is used by both root descriptors and a descriptor set.",
+                RootRegisterSpace);
+            return false;
+        }
 
+        SpaceLayout.NativeSetIndex = static_cast<uint32_t>(Sets.size());
         nri::DescriptorSetDesc Set{};
-        Set.registerSpace = static_cast<uint32_t>(Index);
-        Set.ranges = Ranges[Index].data();
-        Set.rangeNum = static_cast<uint32_t>(Ranges[Index].size());
+        Set.registerSpace = SpaceLayout.RegisterSpace;
+        Set.ranges = SpaceLayout.Ranges.data();
+        Set.rangeNum = static_cast<uint32_t>(SpaceLayout.Ranges.size());
         Sets.push_back(Set);
     }
+    NativeSetCount = static_cast<uint32_t>(Sets.size());
 
+    nri::PipelineLayoutDesc Desc{};
+    // Shaders are authored and lowered against exact engine (space, binding)
+    // pairs, so disable global SPIR-V binding offsets in NRI's Vulkan backend.
+    Desc.flags = nri::PipelineLayoutBits::IGNORE_GLOBAL_SPIRV_OFFSETS;
+    Desc.rootRegisterSpace = RootRegisterSpace;
+    Desc.shaderStages = nri::StageBits::ALL_SHADERS;
     Desc.rootDescriptors = RootDescriptors.empty() ? nullptr : RootDescriptors.data();
     Desc.rootDescriptorNum = static_cast<uint32_t>(RootDescriptors.size());
     Desc.descriptorSets = Sets.empty() ? nullptr : Sets.data();
@@ -1390,33 +1462,59 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
         && Native != nullptr;
 }
 
-uint32_t FNRIPipelineLayout::FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const
+uint32_t FNRIPipelineLayout::FindRangeIndex(uint32_t RegisterSpace, uint32_t Binding) const
 {
-    if (SetIndex >= Layouts.size())
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+    {
+        if (SpaceLayout.RegisterSpace != RegisterSpace || !SpaceLayout.Layout)
+            continue;
+        const TArray<FRHIResourceBindingDesc>& Bindings = SpaceLayout.Layout->GetDesc().Bindings;
+        for (int32_t Index = 0; Index < Bindings.Num(); ++Index)
+            if (Bindings[Index].Binding == Binding)
+                return SpaceLayout.RangeIndices[static_cast<size_t>(Index)];
         return std::numeric_limits<uint32_t>::max();
-    const TArray<FRHIResourceBindingDesc>& Bindings = Layouts[SetIndex]->GetDesc().Bindings;
-    for (int32_t Index = 0; Index < Bindings.Num(); ++Index)
-        if (Bindings[Index].Binding == Binding)
-            return RangeIndices[SetIndex][static_cast<size_t>(Index)];
+    }
     return std::numeric_limits<uint32_t>::max();
 }
 
-uint32_t FNRIPipelineLayout::FindRootDescriptorIndex(uint32_t SetIndex, uint32_t Binding) const
+uint32_t FNRIPipelineLayout::FindRootDescriptorIndex(
+    uint32_t RegisterSpace, uint32_t Binding) const
 {
     for (const FRootBinding& Root : RootBindings)
-        if (Root.SetIndex == SetIndex && Root.Binding == Binding)
+        if (Root.RegisterSpace == RegisterSpace && Root.Binding == Binding)
             return Root.RootDescriptorIndex;
     return std::numeric_limits<uint32_t>::max();
 }
 
-bool FNRIPipelineLayout::HasDescriptorRanges(uint32_t SetIndex) const
+bool FNRIPipelineLayout::HasDescriptorRanges(uint32_t RegisterSpace) const
 {
-    return SetIndex < Ranges.size() && !Ranges[SetIndex].empty();
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+        if (SpaceLayout.RegisterSpace == RegisterSpace)
+            return !SpaceLayout.Ranges.empty();
+    return false;
 }
 
-FNRIResourceLayout* FNRIPipelineLayout::GetResourceLayout(uint32_t SetIndex) const
+FNRIResourceLayout* FNRIPipelineLayout::GetResourceLayout(uint32_t RegisterSpace) const
 {
-    return SetIndex < Layouts.size() ? Layouts[SetIndex] : nullptr;
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+        if (SpaceLayout.RegisterSpace == RegisterSpace)
+            return SpaceLayout.Layout;
+    return nullptr;
+}
+
+bool FNRIPipelineLayout::GetNativeSetIndex(
+    uint32_t RegisterSpace, uint32_t& OutSetIndex) const
+{
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+    {
+        if (SpaceLayout.RegisterSpace != RegisterSpace)
+            continue;
+        if (SpaceLayout.NativeSetIndex == std::numeric_limits<uint32_t>::max())
+            return false;
+        OutSetIndex = SpaceLayout.NativeSetIndex;
+        return true;
+    }
+    return false;
 }
 
 FNRIGraphicsPipeline::FNRIGraphicsPipeline(FNRIDevice& InDevice, nri::Pipeline* InNative,
@@ -1848,7 +1946,7 @@ bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
 }
 
 bool FNRICommandList::SetBindingSet(
-    uint32_t SetIndex,
+    uint32_t RegisterSpace,
     IRHIBindingSet& BindingSet,
     const FRHIBindingOffset* DynamicOffsets,
     uint32_t DynamicOffsetCount)
@@ -1860,21 +1958,30 @@ bool FNRICommandList::SetBindingSet(
     if (!NriSet || !NriSet->IsValid())
         return false;
 
-    FNRIResourceLayout* ResourceLayout = CurrentLayout->GetResourceLayout(SetIndex);
-    if (!ResourceLayout || NriSet->GetDesc().Layout != ResourceLayout)
+    FNRIResourceLayout* ResourceLayout = CurrentLayout->GetResourceLayout(RegisterSpace);
+    if (!ResourceLayout || NriSet->GetDesc().Layout != ResourceLayout
+        || ResourceLayout->GetDesc().RegisterSpace != RegisterSpace)
         return false;
 
     const TArray<FRHIResourceBindingDesc>& LayoutBindings = ResourceLayout->GetDesc().Bindings;
     const TArray<FRHIBindingResource>& Resources = NriSet->GetDesc().Resources;
+    for (const FRHIBindingResource& Resource : Resources)
+        if (Resource.RegisterSpace != RegisterSpace)
+            return false;
 
     // Cache immutable descriptor tables. Per-draw constant-buffer offsets are
     // emitted below as root-descriptor commands and do not allocate descriptor sets.
-    if (CurrentLayout->HasDescriptorRanges(SetIndex))
+    if (CurrentLayout->HasDescriptorRanges(RegisterSpace))
     {
+        uint32_t NativeSetIndex = 0;
+        if (!CurrentLayout->GetNativeSetIndex(RegisterSpace, NativeSetIndex))
+            return false;
+
         nri::DescriptorSet* NativeSet = nullptr;
         for (const FNativeBindingSetCache& Cached : NativeBindingSets)
             if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
-                && Cached.SetIndex == SetIndex)
+                && Cached.RegisterSpace == RegisterSpace
+                && Cached.NativeSetIndex == NativeSetIndex)
             {
                 NativeSet = Cached.NativeSet;
                 break;
@@ -1882,7 +1989,8 @@ bool FNRICommandList::SetBindingSet(
 
         if (!NativeSet)
         {
-            if (!Device->AllocateDescriptorSet(DescriptorPool, *CurrentLayout, SetIndex, NativeSet)
+            if (!Device->AllocateDescriptorSet(
+                    DescriptorPool, *CurrentLayout, NativeSetIndex, NativeSet)
                 || !NativeSet)
                 return false;
 
@@ -1898,7 +2006,8 @@ bool FNRICommandList::SetBindingSet(
                 if (!Binding || Binding->bDynamicOffset)
                     continue;
 
-                const uint32_t RangeIndex = CurrentLayout->FindRangeIndex(SetIndex, Resource.Binding);
+                const uint32_t RangeIndex =
+                    CurrentLayout->FindRangeIndex(RegisterSpace, Resource.Binding);
                 if (RangeIndex == std::numeric_limits<uint32_t>::max())
                     return false;
 
@@ -1969,15 +2078,6 @@ bool FNRICommandList::SetBindingSet(
                     return false;
                 }
 
-                TELOS_LOG(LogCore, Info,
-                    "[RHI/NRI] Descriptor write set={} binding={} slot={} type={} range={} descriptorType={}.",
-                    SetIndex,
-                    Resource.Binding,
-                    Binding->BindingSlot,
-                    static_cast<uint32_t>(Binding->Type),
-                    RangeIndex,
-                    static_cast<uint32_t>(ToNriDescriptorType(*Binding)));
-
                 nri::UpdateDescriptorRangeDesc Update{};
                 Update.descriptorSet = NativeSet;
                 Update.rangeIndex = RangeIndex;
@@ -1988,11 +2088,12 @@ bool FNRICommandList::SetBindingSet(
                 Device->GetCore().UpdateDescriptorRanges(&Update, 1);
             }
 
-            NativeBindingSets.push_back({NriSet, CurrentLayout, SetIndex, NativeSet});
+            NativeBindingSets.push_back(
+                {NriSet, CurrentLayout, RegisterSpace, NativeSetIndex, NativeSet});
         }
 
         nri::SetDescriptorSetDesc SetDesc{};
-        SetDesc.setIndex = SetIndex;
+        SetDesc.setIndex = NativeSetIndex;
         SetDesc.descriptorSet = NativeSet;
         SetDesc.bindPoint = CurrentBindPoint;
         Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
@@ -2021,7 +2122,8 @@ bool FNRICommandList::SetBindingSet(
 
         uint64_t DynamicOffset = 0;
         for (uint32_t Index = 0; Index < DynamicOffsetCount; ++Index)
-            if (DynamicOffsets[Index].Binding == Resource.Binding)
+            if (DynamicOffsets[Index].RegisterSpace == RegisterSpace
+                && DynamicOffsets[Index].Binding == Resource.Binding)
             {
                 DynamicOffset = DynamicOffsets[Index].Offset;
                 break;
@@ -2039,14 +2141,16 @@ bool FNRICommandList::SetBindingSet(
             || EffectiveOffset > std::numeric_limits<uint32_t>::max())
             return false;
 
-        const uint32_t RootIndex = CurrentLayout->FindRootDescriptorIndex(SetIndex, Resource.Binding);
+        const uint32_t RootIndex =
+            CurrentLayout->FindRootDescriptorIndex(RegisterSpace, Resource.Binding);
         if (RootIndex == std::numeric_limits<uint32_t>::max())
             return false;
 
         nri::Descriptor* Descriptor = nullptr;
         for (const FDynamicBindingDescriptor& Cached : DynamicBindingDescriptors)
             if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
-                && Cached.SetIndex == SetIndex && Cached.Binding == Resource.Binding)
+                && Cached.RegisterSpace == RegisterSpace
+                && Cached.Binding == Resource.Binding)
             {
                 Descriptor = Cached.Descriptor;
                 break;
@@ -2062,7 +2166,8 @@ bool FNRICommandList::SetBindingSet(
             if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
                 return false;
             OwnedBufferViews.push_back(Descriptor);
-            DynamicBindingDescriptors.push_back({NriSet, CurrentLayout, SetIndex, Resource.Binding, Descriptor});
+            DynamicBindingDescriptors.push_back(
+                {NriSet, CurrentLayout, RegisterSpace, Resource.Binding, Descriptor});
         }
 
         nri::SetRootDescriptorDesc RootDesc{};
@@ -3347,9 +3452,31 @@ TUniquePtr<IRHIResourceLayout> FNRIDevice::CreateResourceLayout(const FRHIResour
 {
     if (!Native)
         return {};
-    for (const FRHIResourceBindingDesc& Binding : Desc.Bindings)
+    for (int32_t BindingIndex = 0; BindingIndex < Desc.Bindings.Num(); ++BindingIndex)
+    {
+        const FRHIResourceBindingDesc& Binding = Desc.Bindings[BindingIndex];
         if (Binding.ArrayCount != 1)
             return {};
+        if (Binding.RegisterSpace != Desc.RegisterSpace)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Resource layout space {} contains binding '{}' declared in space {}.",
+                Desc.RegisterSpace, Binding.Name.CStr(), Binding.RegisterSpace);
+            return {};
+        }
+        for (int32_t PreviousIndex = 0; PreviousIndex < BindingIndex; ++PreviousIndex)
+        {
+            const FRHIResourceBindingDesc& Previous = Desc.Bindings[PreviousIndex];
+            if (Previous.Binding == Binding.Binding)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI] Resource layout space {} has duplicate binding {} ('{}' and '{}').",
+                    Desc.RegisterSpace, Binding.Binding,
+                    Previous.Name.CStr(), Binding.Name.CStr());
+                return {};
+            }
+        }
+    }
     return TUniquePtr<IRHIResourceLayout>(new FNRIResourceLayout(Desc));
 }
 
@@ -3357,6 +3484,31 @@ TUniquePtr<IRHIBindingSet> FNRIDevice::CreateBindingSet(const FRHIBindingSetDesc
 {
     if (!Native || !Desc.Layout)
         return {};
+    const FRHIResourceLayoutDesc& LayoutDesc = Desc.Layout->GetDesc();
+    for (const FRHIBindingResource& Resource : Desc.Resources)
+    {
+        if (Resource.RegisterSpace != LayoutDesc.RegisterSpace)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Binding set resource space {} does not match layout space {}.",
+                Resource.RegisterSpace, LayoutDesc.RegisterSpace);
+            return {};
+        }
+        bool bFoundBinding = false;
+        for (const FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
+            if (Binding.Binding == Resource.Binding)
+            {
+                bFoundBinding = true;
+                break;
+            }
+        if (!bFoundBinding)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Binding set resource binding {} does not exist in layout space {}.",
+                Resource.Binding, LayoutDesc.RegisterSpace);
+            return {};
+        }
+    }
     return TUniquePtr<IRHIBindingSet>(new FNRIBindingSet(Desc));
 }
 
@@ -3367,7 +3519,8 @@ bool FNRIDevice::AllocateDescriptorSet(
     nri::DescriptorSet*& OutSet)
 {
     OutSet = nullptr;
-    if (!Native || !Pool || !Layout.IsValid() || SetIndex >= Layout.GetSetCount())
+    if (!Native || !Pool || !Layout.IsValid()
+        || SetIndex >= Layout.GetNativeSetCount())
         return false;
 
     const nri::Result Result = Core.AllocateDescriptorSets(*Pool,

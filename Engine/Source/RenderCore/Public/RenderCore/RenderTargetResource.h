@@ -73,6 +73,7 @@ private:
     bool AllocateUniformSlices(FShaderProgram& Program);
     bool WriteUniformData(
         const FShaderProgram& Program,
+        uint32_t RegisterSpace,
         uint32_t Binding,
         uint32_t Offset,
         const void* Data,
@@ -99,6 +100,7 @@ private:
     {
         const FShaderProgram* Program = nullptr;
         IRHIBuffer* Buffer = nullptr;
+        uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         uint64_t Offset = 0;
         uint64_t Size = 0;

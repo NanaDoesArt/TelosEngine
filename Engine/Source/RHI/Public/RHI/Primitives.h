@@ -341,6 +341,10 @@ struct FRHIShaderModuleDesc
 struct FRHIResourceBindingDesc
 {
     FString Name;
+    // Descriptor register space / descriptor set owning this binding. Binding is
+    // the index within this space, matching HLSL/Slang register spaces and
+    // explicit APIs' descriptor-set semantics.
+    uint32_t RegisterSpace = 0;
     uint32_t Binding = 0;
     uint32_t BindingSlot = 0;
     ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
@@ -399,6 +403,10 @@ struct FRHIUniformDesc
 
 struct FRHIResourceLayoutDesc
 {
+    // One layout describes one descriptor register space. Backends map this
+    // directly to their native descriptor-set / register-space identity rather
+    // than inferring it from array position.
+    uint32_t RegisterSpace = 0;
     TArray<FRHIResourceBindingDesc> Bindings;
     TArray<FRHICombinedSamplerDesc> CombinedSamplers;
     TArray<FRHIUniformDesc> Uniforms;
@@ -407,6 +415,7 @@ struct FRHIResourceLayoutDesc
 
 struct FRHIBindingResource
 {
+    uint32_t RegisterSpace = 0;
     uint32_t Binding = 0;
     uint32_t ArrayElement = 0;
     IRHIBuffer* Buffer = nullptr;
@@ -420,6 +429,7 @@ struct FRHIBindingResource
 // description and may change between draws recorded into the same command list.
 struct FRHIBindingOffset
 {
+    uint32_t RegisterSpace = 0;
     uint32_t Binding = 0;
     uint64_t Offset = 0;
 };
@@ -712,8 +722,10 @@ public:
     virtual bool EndRenderPass() = 0;
     virtual bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) = 0;
     virtual bool SetComputePipeline(IRHIComputePipeline& Pipeline) = 0;
+    // Bind a descriptor set by its RHI register space (descriptor set identity),
+    // not by an array position in a pipeline's layout list.
     virtual bool SetBindingSet(
-        uint32_t SetIndex,
+        uint32_t RegisterSpace,
         IRHIBindingSet& BindingSet,
         const FRHIBindingOffset* DynamicOffsets = nullptr,
         uint32_t DynamicOffsetCount = 0) = 0;

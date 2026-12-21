@@ -8,13 +8,248 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace
 {
+    uint32_t GetBindingShift(
+        EShaderParameterKind Kind, const FShaderBindingShifts& Shifts)
+    {
+        switch (Kind)
+        {
+        case EShaderParameterKind::Texture: return Shifts.Texture;
+        case EShaderParameterKind::Sampler: return Shifts.Sampler;
+        case EShaderParameterKind::StorageTexture:
+        case EShaderParameterKind::StorageBuffer: return Shifts.Storage;
+        case EShaderParameterKind::Uniform:
+        case EShaderParameterKind::UniformBuffer:
+        default: return Shifts.UniformBuffer;
+        }
+    }
+
+    uint32_t GetEngineRegisterSpace(EShaderParameterKind Kind)
+    {
+        switch (Kind)
+        {
+        case EShaderParameterKind::Texture: return ShaderRegisterSpaces::Texture;
+        case EShaderParameterKind::Sampler: return ShaderRegisterSpaces::Sampler;
+        case EShaderParameterKind::StorageTexture:
+        case EShaderParameterKind::StorageBuffer: return ShaderRegisterSpaces::Storage;
+        case EShaderParameterKind::Uniform:
+        case EShaderParameterKind::UniformBuffer:
+        default: return ShaderRegisterSpaces::UniformBuffer;
+        }
+    }
+
+    uint32_t NormalizeReflectedBinding(
+        uint32_t RawBinding,
+        EShaderParameterKind Kind,
+        const FShaderBindingShifts& Shifts)
+    {
+        const uint32_t Shift = GetBindingShift(Kind, Shifts);
+        return RawBinding >= Shift ? RawBinding - Shift : RawBinding;
+    }
+
+    bool HasAnyBindingShift(const FShaderBindingShifts& Shifts)
+    {
+        return Shifts.UniformBuffer != 0 || Shifts.Texture != 0
+            || Shifts.Sampler != 0 || Shifts.Storage != 0;
+    }
+
+    struct FResolvedBindingLocation
+    {
+        uint32_t RegisterSpace = 0;
+        uint32_t Binding = 0;
+    };
+
+    bool ResolveShiftedBindingLocation(
+        uint32_t ShiftedBinding,
+        const FShaderBindingShifts& Shifts,
+        FResolvedBindingLocation& OutLocation)
+    {
+        struct FClassRange
+        {
+            uint32_t Shift;
+            uint32_t RegisterSpace;
+        };
+        const FClassRange Ranges[] = {
+            { Shifts.UniformBuffer, ShaderRegisterSpaces::UniformBuffer },
+            { Shifts.Texture, ShaderRegisterSpaces::Texture },
+            { Shifts.Sampler, ShaderRegisterSpaces::Sampler },
+            { Shifts.Storage, ShaderRegisterSpaces::Storage },
+        };
+
+        bool bResolved = false;
+        for (const FClassRange& Range : Ranges)
+        {
+            if (ShiftedBinding < Range.Shift)
+                continue;
+            const uint32_t LocalBinding = ShiftedBinding - Range.Shift;
+            if (LocalBinding >= ShaderBindingClassStride)
+                continue;
+
+            if (bResolved)
+                return false; // Overlapping engine shifts would be ambiguous.
+            OutLocation.RegisterSpace = Range.RegisterSpace;
+            OutLocation.Binding = LocalBinding;
+            bResolved = true;
+        }
+        return bResolved;
+    }
+
+    bool RewriteSpirvDescriptorBindingSpaces(
+        const FString& OutputPath,
+        const FShaderBindingShifts& Shifts)
+    {
+        TArray<uint8_t> Bytes;
+        if (!FFileSystem::ReadFile(
+                OutputPath, Bytes, 64ull * 1024ull * 1024ull))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Could not read compiled SPIR-V for descriptor space lowering.");
+            return false;
+        }
+        if (Bytes.Num() < 20 || (Bytes.Num() % 4) != 0)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Compiled SPIR-V module is truncated or malformed.");
+            return false;
+        }
+
+        std::vector<uint32_t> Words(
+            static_cast<std::size_t>(Bytes.Num()) / sizeof(uint32_t));
+        std::memcpy(Words.data(), Bytes.GetData(),
+            static_cast<std::size_t>(Bytes.Num()));
+        if (Words.front() != 0x07230203u)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Compiled SPIR-V module has an unexpected header.");
+            return false;
+        }
+
+        constexpr uint32_t OpDecorate = 71;
+        constexpr uint32_t DecorationBinding = 33;
+        constexpr uint32_t DecorationDescriptorSet = 34;
+
+        std::unordered_map<uint32_t, uint32_t> NewBindings;
+        std::unordered_map<uint32_t, uint32_t> NewSpaces;
+        std::unordered_set<uint32_t> TargetsWithDescriptorSet;
+
+        // First pass: map every decorated descriptor variable from its
+        // compilation-only shifted binding to its engine (space, binding) pair.
+        for (std::size_t Index = 5; Index < Words.size();)
+        {
+            const uint32_t Opcode = Words[Index] & 0xFFFFu;
+            const uint32_t WordCount = Words[Index] >> 16;
+            if (WordCount == 0 || Index + WordCount > Words.size())
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] Compiled SPIR-V module contains an invalid instruction.");
+                return false;
+            }
+
+            if (Opcode == OpDecorate && WordCount >= 4)
+            {
+                const uint32_t Target = Words[Index + 1];
+                const uint32_t Decoration = Words[Index + 2];
+                if (Decoration == DecorationBinding)
+                {
+                    const uint32_t ShiftedBinding = Words[Index + 3];
+                    FResolvedBindingLocation Location;
+                    if (!ResolveShiftedBindingLocation(
+                            ShiftedBinding, Shifts, Location))
+                    {
+                        TELOS_LOG(LogCore, Error,
+                            "[Shaders] Could not lower SPIR-V binding {} into an engine register space.",
+                            ShiftedBinding);
+                        return false;
+                    }
+                    NewBindings[Target] = Location.Binding;
+                    NewSpaces[Target] = Location.RegisterSpace;
+                }
+                else if (Decoration == DecorationDescriptorSet)
+                {
+                    TargetsWithDescriptorSet.insert(Target);
+                }
+            }
+            Index += WordCount;
+        }
+
+        std::vector<uint32_t> Rewritten;
+        Rewritten.reserve(Words.size() + NewBindings.size() * 4);
+        Rewritten.insert(Rewritten.end(), Words.begin(), Words.begin() + 5);
+
+        for (std::size_t Index = 5; Index < Words.size();)
+        {
+            const uint32_t Opcode = Words[Index] & 0xFFFFu;
+            const uint32_t WordCount = Words[Index] >> 16;
+            const uint32_t Target = WordCount > 1 ? Words[Index + 1] : 0;
+            const uint32_t Decoration = WordCount > 2 ? Words[Index + 2] : 0;
+
+            if (Opcode == OpDecorate && WordCount >= 4)
+            {
+                if (Decoration == DecorationBinding
+                    && NewBindings.find(Target) != NewBindings.end())
+                {
+                    Rewritten.insert(Rewritten.end(),
+                        Words.begin() + static_cast<std::ptrdiff_t>(Index),
+                        Words.begin() + static_cast<std::ptrdiff_t>(Index + WordCount));
+                    Rewritten[Rewritten.size() - 1] = NewBindings[Target];
+
+                    // Slang normally emits DescriptorSet. If a module ever omits
+                    // it, emit it alongside Binding (the target's set is fixed
+                    // by the engine binding class).
+                    if (TargetsWithDescriptorSet.find(Target)
+                        == TargetsWithDescriptorSet.end())
+                    {
+                        Rewritten.push_back((4u << 16) | OpDecorate);
+                        Rewritten.push_back(Target);
+                        Rewritten.push_back(DecorationDescriptorSet);
+                        Rewritten.push_back(NewSpaces[Target]);
+                    }
+                }
+                else if (Decoration == DecorationDescriptorSet
+                    && NewSpaces.find(Target) != NewSpaces.end())
+                {
+                    Rewritten.insert(Rewritten.end(),
+                        Words.begin() + static_cast<std::ptrdiff_t>(Index),
+                        Words.begin() + static_cast<std::ptrdiff_t>(Index + WordCount));
+                    Rewritten[Rewritten.size() - 1] = NewSpaces[Target];
+                }
+                else
+                {
+                    Rewritten.insert(Rewritten.end(),
+                        Words.begin() + static_cast<std::ptrdiff_t>(Index),
+                        Words.begin() + static_cast<std::ptrdiff_t>(Index + WordCount));
+                }
+            }
+            else
+            {
+                Rewritten.insert(Rewritten.end(),
+                    Words.begin() + static_cast<std::ptrdiff_t>(Index),
+                    Words.begin() + static_cast<std::ptrdiff_t>(Index + WordCount));
+            }
+            Index += WordCount;
+        }
+
+        TArray<uint8_t> NewBytes;
+        NewBytes.SetNum(static_cast<int32_t>(Rewritten.size() * sizeof(uint32_t)));
+        std::memcpy(NewBytes.GetData(), Rewritten.data(),
+            Rewritten.size() * sizeof(uint32_t));
+        if (!FFileSystem::WriteFileAtomically(OutputPath, NewBytes))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Could not write SPIR-V with lowered descriptor spaces.");
+            return false;
+        }
+        return true;
+    }
 
     struct FJsonValue
     {
@@ -472,6 +707,7 @@ namespace
 
     void ReflectUniformField(
         const FJsonValue& Field,
+        uint32_t RegisterSpace,
         uint32_t BindingIndex,
         bool bContainerUsed,
         FShaderStageReflection& Reflection)
@@ -488,7 +724,8 @@ namespace
             // Nested structs in a constant buffer are flattened into individual
             // members; renderer-facing uniform names remain leaf names.
             for (const FJsonValue& Nested : ParsedType.Fields->Elements)
-                ReflectUniformField(Nested, BindingIndex, bContainerUsed, Reflection);
+                ReflectUniformField(
+                    Nested, RegisterSpace, BindingIndex, bContainerUsed, Reflection);
             return;
         }
 
@@ -511,6 +748,7 @@ namespace
         Parameter.ArrayCount = ParsedType.ArrayCount;
         Parameter.Offset = Binding ? GetUnsigned(Binding->Find("offset")) : 0;
         Parameter.Size = Binding ? GetUnsigned(Binding->Find("size")) : 0;
+        Parameter.RegisterSpace = RegisterSpace;
         Parameter.BindingIndex = BindingIndex;
         Parameter.BindingSlot = BindingIndex;
         Parameter.bUsed = bContainerUsed;
@@ -521,6 +759,7 @@ namespace
         const FString& ReflectionPath,
         EShaderStage Stage,
         const FString& EntryPoint,
+        const FShaderBindingShifts& Shifts,
         FShaderStageReflection& OutReflection)
     {
         TArray<uint8_t> ReflectionBytes;
@@ -631,13 +870,27 @@ namespace
             FShaderStageParameter Base;
             Base.Name = FString(Name->c_str());
             Base.TypeName = FString(ParsedType.TypeName.c_str());
-            Base.BindingIndex = GetUnsigned(Binding->Find("index"));
-            Base.BindingSlot = Base.BindingIndex;
+            const uint32_t ReflectedBinding = GetUnsigned(Binding->Find("index"));
+            Base.BindingIndex = ReflectedBinding;
+            Base.BindingSlot = ReflectedBinding;
             Base.ArrayCount = ParsedType.ArrayCount;
             Base.Access = ParsedType.Access;
             Base.Dimension = ParsedType.Dimension;
             Base.ElementStride = ParsedType.ElementStride;
             Base.bUsed = bUsed;
+
+            // Engine binding model: reflection exposes the logical (register
+            // space, binding) pair after undoing Slang's compilation-only class
+            // shifts. The engine owns space assignment so every target produces
+            // the same RHI layout metadata.
+            const auto AssignEngineBinding = [&](EShaderParameterKind Kind)
+            {
+                Base.Kind = Kind;
+                Base.RegisterSpace = GetEngineRegisterSpace(Kind);
+                Base.BindingIndex = NormalizeReflectedBinding(
+                    ReflectedBinding, Kind, Shifts);
+                Base.BindingSlot = Base.BindingIndex;
+            };
 
             // GLSL reflection reports descriptor-table slots instead of semantic
             // binding kinds. Infer the logical binding kind from the reflected
@@ -657,14 +910,18 @@ namespace
 
             if (LogicalKind == "constantBuffer")
             {
-                Base.Kind = EShaderParameterKind::UniformBuffer;
+                AssignEngineBinding(EShaderParameterKind::UniformBuffer);
                 Base.ValueType = EShaderParameterValueType::Unknown;
                 Base.Access = EShaderParameterAccess::None;
                 OutReflection.Parameters.Add(Base);
                 if (bUsed && ParsedType.Fields && ParsedType.Fields->Kind == FJsonValue::EKind::Array)
                 {
                     for (const FJsonValue& Field : ParsedType.Fields->Elements)
-                        ReflectUniformField(Field, Base.BindingIndex, bUsed, OutReflection);
+                    {
+                        ReflectUniformField(
+                            Field, Base.RegisterSpace, Base.BindingIndex,
+                            bUsed, OutReflection);
+                    }
                 }
                 continue;
             }
@@ -672,7 +929,9 @@ namespace
             if (LogicalKind == "shaderResource")
             {
                 const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
-                Base.Kind = bTexture ? EShaderParameterKind::Texture : EShaderParameterKind::StorageBuffer;
+                AssignEngineBinding(bTexture
+                    ? EShaderParameterKind::Texture
+                    : EShaderParameterKind::StorageBuffer);
                 Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
                 Base.Access = ParsedType.Access != EShaderParameterAccess::None
                     ? ParsedType.Access
@@ -686,7 +945,9 @@ namespace
             if (LogicalKind == "unorderedAccess")
             {
                 const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
-                Base.Kind = bTexture ? EShaderParameterKind::StorageTexture : EShaderParameterKind::StorageBuffer;
+                AssignEngineBinding(bTexture
+                    ? EShaderParameterKind::StorageTexture
+                    : EShaderParameterKind::StorageBuffer);
                 Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
                 Base.Access = ParsedType.Access != EShaderParameterAccess::None
                     ? ParsedType.Access
@@ -698,7 +959,7 @@ namespace
 
             if (LogicalKind == "samplerState")
             {
-                Base.Kind = EShaderParameterKind::Sampler;
+                AssignEngineBinding(EShaderParameterKind::Sampler);
                 Base.ValueType = EShaderParameterValueType::Sampler;
                 Base.Access = EShaderParameterAccess::ReadOnly;
                 Base.BindingSlot = SamplerOrdinal++;
@@ -710,7 +971,7 @@ namespace
             // reflection dialects; classify a leftover resource by its shape.
             if (ParsedType.ValueType == EShaderParameterValueType::Storage)
             {
-                Base.Kind = EShaderParameterKind::StorageBuffer;
+                AssignEngineBinding(EShaderParameterKind::StorageBuffer);
                 Base.ValueType = EShaderParameterValueType::Storage;
                 Base.Access = ParsedType.Access != EShaderParameterAccess::None
                     ? ParsedType.Access
@@ -1068,10 +1329,34 @@ bool FShaderCompiler::CompileToTarget(
         TELOS_LOG(LogCore, Error, "[Shaders] Slang did not produce a valid dependency file.");
         return false;
     }
+
+    // Descriptor-based targets compile Slang's register classes in one binding
+    // namespace using disjoint class shifts. Lower those compilation-only shifts
+    // into the engine binding model's (register space, binding) pairs before the
+    // module is consumed by RHI backends.
+    if (Desc.Target == "spirv")
+    {
+        if (!HasAnyBindingShift(Desc.BindingShifts)
+            || !RewriteSpirvDescriptorBindingSpaces(OutputPath, Desc.BindingShifts))
+        {
+            FFileSystem::RemoveFile(OutputPath);
+            FFileSystem::RemoveFile(ReflectionFilePath);
+            FFileSystem::RemoveFile(DependencyFilePath);
+            if (!HasAnyBindingShift(Desc.BindingShifts))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] SPIR-V compilation requires engine binding shifts for descriptor space lowering.");
+            }
+            return false;
+        }
+    }
+
     if (OutInterface || OutReflection)
     {
         FShaderStageReflection Reflection;
-        if (!ReadShaderReflection(ReflectionFilePath, Desc.Stage, Desc.EntryPoint, Reflection))
+        if (!ReadShaderReflection(
+                ReflectionFilePath, Desc.Stage, Desc.EntryPoint,
+                Desc.BindingShifts, Reflection))
         {
             FFileSystem::RemoveFile(OutputPath);
             FFileSystem::RemoveFile(ReflectionFilePath);

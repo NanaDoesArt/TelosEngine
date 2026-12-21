@@ -68,6 +68,38 @@ Reflection is the source of truth for engine parameter names and logical
 bindings. Backend-specific binding rules are applied when generating the
 resource layout; they are not encoded into the Slang authoring source.
 
+## Descriptor register spaces
+
+Descriptor binding identity is a `(RegisterSpace, Binding)` pair, matching
+HLSL/Slang register spaces and explicit graphics APIs' descriptor-set
+semantics. Engine::Shaders owns the space assignment; shader source declares
+ordinary Slang resources without backend-specific register or space qualifiers.
+
+| Slang register class | Engine register space | RHI layout role |
+| --- | --- | --- |
+| Constant buffers (`cbuffer`, `ConstantBuffer`) | 0 | Graphics: dynamic root descriptor; compute: descriptor set |
+| Textures (`Texture*`) | 1 | Sampled descriptor set |
+| Samplers (`SamplerState`) | 2 | Sampler descriptor set |
+| Storage buffers/textures (`RW*`, `StructuredBuffer`, etc.) | 3 | Storage descriptor set |
+
+Slang compiles each register class into one SPIR-V binding namespace, so
+Engine::Shaders applies a disjoint compile-time shift per class
+(`ShaderBindingClassStride = 1024`). Reflection normalizes the shifted
+bindings back to canonical `(RegisterSpace, Binding)` pairs. For SPIR-V
+targets, Engine::Shaders also rewrites the module's `Binding` and
+`DescriptorSet` decorations to those canonical pairs before the module reaches
+the RHI, so no backend receives compilation-only binding values.
+
+The RHI resource layout carries the space explicitly, and command lists bind
+descriptor sets by register space rather than by array position. NRI maps that
+space onto its native pipeline-layout register spaces and allocates descriptor
+sets by the pipeline layout's native set index; the RHI never exposes that
+internal index. Each space uses one binding model: space 0 graphics constant
+buffers are root descriptors (NRI/Vulkan descriptor sets do not support
+dynamic offsets), while descriptor-set ranges may not be mixed with root
+descriptors in the same space. Binding indices within a space are limited to
+the compile-time class stride.
+
 ## Build-system boundary
 
 Shader source compilation is not a CMake target or a CMake custom build step.

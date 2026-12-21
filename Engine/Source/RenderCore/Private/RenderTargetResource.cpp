@@ -551,6 +551,7 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
 
             FUniformBindingSlice& Slice = OutSlices.Emplace();
             Slice.Program = &Program;
+            Slice.RegisterSpace = Buffer.RegisterSpace;
             Slice.Binding = Buffer.Binding;
             Slice.Offset = Offset;
             Slice.Size = Buffer.Size;
@@ -628,15 +629,13 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
         NewBlock.Buffer = eastl::move(NewBuffer);
         NewBlock.Capacity = NewCapacity;
         NewBlock.Offset = 0;
-        TELOS_LOG(LogCore, Info,
-            "[RenderCore] Allocated frame uniform upload block {} (capacity={} bytes, growth={}).",
-            NewBlockIndex, NewCapacity, NewBlockIndex != 0);
         // Retry the just-created block through the same checked allocation path.
     }
 }
 
 bool FRenderPass::WriteUniformData(
     const FShaderProgram& Program,
+    uint32_t RegisterSpace,
     uint32_t Binding,
     uint32_t Offset,
     const void* Data,
@@ -648,7 +647,9 @@ bool FRenderPass::WriteUniformData(
     FFrameResources& Frame = GetActiveFrameResources();
     for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
     {
-        if (Slice.Program != &Program || Slice.Binding != Binding)
+        if (Slice.Program != &Program
+            || Slice.RegisterSpace != RegisterSpace
+            || Slice.Binding != Binding)
             continue;
         if (!Slice.Buffer || Offset > Slice.Size || Size > Slice.Size - Offset)
             return false;
@@ -700,6 +701,7 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         if (Slice.Program == &Program)
         {
             FRHIBindingOffset& Offset = DynamicOffsets.Emplace();
+            Offset.RegisterSpace = Slice.RegisterSpace;
             Offset.Binding = Slice.Binding;
             Offset.Offset = Slice.Offset;
         }
@@ -735,12 +737,15 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         Cache = &NewCache;
     }
 
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(Cache->BindingSets.Num()); ++SetIndex)
+    for (uint32_t LayoutIndex = 0; LayoutIndex < static_cast<uint32_t>(Cache->BindingSets.Num()); ++LayoutIndex)
     {
-        TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(SetIndex)];
-        if (!BindingSet.IsValid()
-            || !Frame.CommandList->SetBindingSet(
-                SetIndex, *BindingSet, DynamicOffsets.GetData(),
+        TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(LayoutIndex)];
+        if (!BindingSet.IsValid() || !BindingSet->GetDesc().Layout)
+            return false;
+        const uint32_t RegisterSpace =
+            BindingSet->GetDesc().Layout->GetDesc().RegisterSpace;
+        if (!Frame.CommandList->SetBindingSet(
+                RegisterSpace, *BindingSet, DynamicOffsets.GetData(),
                 static_cast<uint32_t>(DynamicOffsets.Num())))
         {
             return false;

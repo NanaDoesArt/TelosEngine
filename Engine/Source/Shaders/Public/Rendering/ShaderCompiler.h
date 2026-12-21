@@ -83,17 +83,45 @@ enum class EShaderResourceDimension : uint8_t
     ByteAddressBuffer
 };
 
-// Register shifts applied when Slang assigns descriptor bindings for
-// descriptor-based targets (SPIR-V). Register N of a class is emitted at
-// binding N + shift; reflection reports BindingSlot = N.
+// Engine-owned descriptor-space assignment. HLSL/Slang register classes
+// (b/t/s/u) are independent namespaces and explicit APIs expose them as
+// register spaces / descriptor sets. Space 0 is reserved for constant buffers:
+// graphics dynamic constant buffers are root descriptors there, while compute
+// constant buffers form a descriptor set there (the two never coexist in one
+// pipeline). Every other class gets a contiguous space so NRI/Vulkan can map
+// spaces 1:1 without large gaps or colliding with the root space.
+namespace ShaderRegisterSpaces
+{
+    constexpr uint32_t UniformBuffer = 0;
+    constexpr uint32_t Texture = 1;
+    constexpr uint32_t Sampler = 2;
+    constexpr uint32_t Storage = 3;
+}
+
+// While compiling descriptor-based targets, Slang needs one binding namespace
+// so independently registered HLSL classes do not collide. Engine::Shaders
+// shifts each class by a disjoint stride during compilation, then lowers the
+// shifted bindings back into (RegisterSpace, binding) pairs in the target
+// module and reflection.
+constexpr uint32_t ShaderBindingClassStride = 1024;
+
 struct FShaderBindingShifts
 {
     uint32_t UniformBuffer = 0;
     uint32_t Texture = 0;
     uint32_t Sampler = 0;
     uint32_t Storage = 0;
-    uint32_t DescriptorSet = 0;
 };
+
+inline FShaderBindingShifts MakeEngineBindingShifts()
+{
+    FShaderBindingShifts Shifts;
+    Shifts.UniformBuffer = 0;
+    Shifts.Texture = ShaderBindingClassStride;
+    Shifts.Sampler = ShaderBindingClassStride * 2;
+    Shifts.Storage = ShaderBindingClassStride * 3;
+    return Shifts;
+}
 
 // Reflected global shader parameter. Uniform members are reported as individual
 // parameters (matching the binding names a renderer sets by name); textures,
@@ -111,13 +139,16 @@ struct FShaderStageParameter
     uint16_t ArrayCount = 1;
     uint32_t Offset = 0;
     uint32_t Size = 0;
-    // Binding index reported by Slang reflection for the compile target,
-    // including any FShaderBindingShifts.
+    // Descriptor register space / descriptor set assigned by the engine binding
+    // model (ShaderRegisterSpaces). Unused for plain uniform members, which
+    // inherit their constant buffer's space and binding.
+    uint32_t RegisterSpace = 0;
+    // Binding number within RegisterSpace after the engine has lowered Slang's
+    // compilation-only class shifts back to the original register number.
     uint32_t BindingIndex = 0;
-    // Canonical backend-independent resource slot: the register number
-    // (BindingIndex minus the class shift). A texture and its sampler declared
-    // as a pair (t0/s0) share a slot. For targets that report descriptor-table
-    // slots instead of register classes (GLSL), slots are assigned by ordinal.
+    // Canonical backend-independent resource slot shared by a texture and its
+    // sampler pair. For targets that report descriptor-table slots instead of
+    // register classes (GLSL), slots are assigned by ordinal.
     uint32_t BindingSlot = 0;
     EShaderParameterAccess Access = EShaderParameterAccess::None;
     EShaderResourceDimension Dimension = EShaderResourceDimension::Unknown;

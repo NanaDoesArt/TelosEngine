@@ -12,6 +12,10 @@ cmake_policy(SET CMP0091 NEW)
 
 project(TelosEngine LANGUAGES CXX)
 
+# TelosEngine uses C++20 language features, but does not use C++20 modules.
+# Disable unnecessary module scanning and Ninja dyndep generation.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 set(CMAKE_CXX_STANDARD 20)

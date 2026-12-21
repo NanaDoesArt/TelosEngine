@@ -204,6 +204,7 @@ namespace
             && A.ArrayCount == B.ArrayCount
             && A.Offset == B.Offset
             && A.Size == B.Size
+            && A.RegisterSpace == B.RegisterSpace
             && A.BindingIndex == B.BindingIndex
             && A.BindingSlot == B.BindingSlot
             && A.Access == B.Access
@@ -234,6 +235,7 @@ namespace
             Candidate.ArrayCount = Source.ArrayCount;
             Candidate.Offset = Source.Offset;
             Candidate.Size = Source.Size;
+            Candidate.RegisterSpace = Source.RegisterSpace;
             Candidate.BindingIndex = Source.BindingIndex;
             Candidate.BindingSlot = Source.BindingSlot;
             Candidate.Access = ToRenderParameterAccess(Source.Access);
@@ -415,19 +417,13 @@ namespace
         // shaders with the matching layout so shader math sees the uploaded matrix.
         CompileDesc.bColumnMajorMatrices = false;
 
-        // Vulkan uses one descriptor-binding namespace, while HLSL register
-        // classes (b/t/s/u) are independent. Keep those classes in disjoint
-        // ranges so independently compiled shader stages can share one RHI
-        // descriptor set without colliding (for example b0 vs t0).
+        // Slang compiles HLSL register classes (b/t/s/u) in one binding
+        // namespace for descriptor-based targets. Shift each class into a
+        // disjoint range so classes never collide before Engine::Shaders lowers
+        // them into separate register spaces/descriptor sets.
         CompileDesc.BindingShifts = {};
-        if (GraphicsAPI == ERenderGraphicsAPI::Vulkan)
-        {
-            constexpr uint32_t DescriptorBindingClassStride = 1024;
-            CompileDesc.BindingShifts.UniformBuffer = 0;
-            CompileDesc.BindingShifts.Texture = DescriptorBindingClassStride;
-            CompileDesc.BindingShifts.Sampler = DescriptorBindingClassStride * 2;
-            CompileDesc.BindingShifts.Storage = DescriptorBindingClassStride * 3;
-        }
+        if (CompileDesc.Target == "spirv")
+            CompileDesc.BindingShifts = MakeEngineBindingShifts();
         OutFormat = Target.Format;
         return true;
     }

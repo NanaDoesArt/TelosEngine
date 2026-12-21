@@ -249,28 +249,6 @@ void FSceneRenderer::RenderViewFamily(
                 VisiblePrimitives.Num(),
                 View.ViewRect.Min.X, View.ViewRect.Min.Y, View.ViewRect.Width(), View.ViewRect.Height(),
                 Context.Target.GetWidth(), Context.Target.GetHeight());
-
-            for (const FScenePrimitive* Primitive : VisiblePrimitives)
-            {
-                if (!Primitive)
-                    continue;
-
-                const FRenderVertexBufferDesc* VertexDesc =
-                    Primitive->VertexBuffer.IsValid() ? &Primitive->VertexBuffer->GetDesc() : nullptr;
-                TELOS_LOG(LogCore, Info,
-                    "[Renderer] Primitive {}: renderable={}, vertexBuffer={}, size={}, stride={}, vertices={}, indices={}, viewProjectionUniform='{}'.",
-                    Primitive->Id,
-                    Primitive->IsRenderable(),
-                    Primitive->VertexBuffer.IsValid() && Primitive->VertexBuffer->IsValid(),
-                    VertexDesc ? VertexDesc->Size : 0,
-                    VertexDesc ? VertexDesc->Layout.Stride : 0,
-                    Primitive->VertexCount,
-                    Primitive->IndexCount,
-                    Primitive->ViewProjectionUniform.IsValid()
-                        ? Primitive->ViewProjectionUniform.GetDesc().Name.CStr()
-                        : "<none>");
-            }
-
             bLoggedInitialSceneState = true;
         }
 

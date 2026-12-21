@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <map>
 
 namespace
 {
@@ -347,16 +348,26 @@ bool FShaderProgram::CreateBindings(
 {
     Parameters = InParameters;
 
-    FRHIResourceLayoutDesc LayoutDesc;
-    LayoutDesc.DebugName = "ShaderProgramLayout";
+    // Build one resource layout per descriptor register space. A layout's
+    // RegisterSpace is the engine-owned descriptor-set identity; backends map
+    // it directly instead of treating the layout array index as a set number.
+    std::map<uint32_t, FRHIResourceLayoutDesc> LayoutDescs;
 
     for (const FShaderProgramParameter& Parameter : Parameters)
     {
         if (!Parameter.bUsed || Parameter.Name.IsEmpty())
             continue;
 
+        FRHIResourceLayoutDesc& LayoutDesc = LayoutDescs[Parameter.RegisterSpace];
+        if (LayoutDesc.DebugName.IsEmpty())
+        {
+            LayoutDesc.RegisterSpace = Parameter.RegisterSpace;
+            LayoutDesc.DebugName = "ShaderProgramLayout";
+        }
+
         const ERHIResourceBindingType Type = ToBindingType(Parameter.Kind);
         FRHIResourceBindingDesc NewBinding;
+        NewBinding.RegisterSpace = Parameter.RegisterSpace;
         NewBinding.Name = Parameter.Name;
         NewBinding.Binding = Parameter.BindingIndex;
         NewBinding.BindingSlot = Parameter.BindingSlot;
@@ -384,12 +395,13 @@ bool FShaderProgram::CreateBindings(
         const uint32_t BindingArrayCount =
             Parameter.Kind == ERenderShaderParameterKind::Uniform ? 1u : ArrayCount;
 
-        // BindingIndex is the target descriptor binding. BindingSlot is the
-        // canonical register slot used to associate texture/sampler pairs.
+        // Bindings are unique by (RegisterSpace, BindingIndex). BindingSlot is
+        // the canonical register slot used to associate texture/sampler pairs.
         FRHIResourceBindingDesc* ExistingBinding = nullptr;
         for (FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
         {
-            if (Binding.Binding == Parameter.BindingIndex)
+            if (Binding.RegisterSpace == Parameter.RegisterSpace
+                && Binding.Binding == Parameter.BindingIndex)
             {
                 ExistingBinding = &Binding;
                 break;
@@ -408,9 +420,11 @@ bool FShaderProgram::CreateBindings(
                         || ExistingBinding->Access != NewBinding.Access)))
             {
                 TELOS_LOG(LogCore, Error,
-                    "[RenderCore] Shader parameter '{}' conflicts with descriptor binding {} "
-                    "(existing type={}, array count={}, slot={}; requested type={}, array count={}, slot={}).",
+                    "[RenderCore] Shader parameter '{}' conflicts with descriptor binding "
+                    "space={} binding={} (existing type={}, array count={}, slot={}; "
+                    "requested type={}, array count={}, slot={}).",
                     Parameter.Name.CStr(),
+                    Parameter.RegisterSpace,
                     Parameter.BindingIndex,
                     static_cast<uint32_t>(ExistingBinding->Type),
                     ExistingBinding->ArrayCount,
@@ -435,7 +449,8 @@ bool FShaderProgram::CreateBindings(
             FUniformBuffer* Buffer = nullptr;
             for (FUniformBuffer& Existing : UniformBuffers)
             {
-                if (Existing.Binding == Parameter.BindingIndex)
+                if (Existing.RegisterSpace == Parameter.RegisterSpace
+                    && Existing.Binding == Parameter.BindingIndex)
                 {
                     Buffer = &Existing;
                     break;
@@ -445,6 +460,7 @@ bool FShaderProgram::CreateBindings(
             if (!Buffer)
             {
                 Buffer = &UniformBuffers.Emplace();
+                Buffer->RegisterSpace = Parameter.RegisterSpace;
                 Buffer->Binding = Parameter.BindingIndex;
             }
 
@@ -507,6 +523,7 @@ bool FShaderProgram::CreateBindings(
 
                 FNamedUniform& Named = NamedUniforms.Emplace();
                 Named.Name = Parameter.Name;
+                Named.RegisterSpace = Parameter.RegisterSpace;
                 Named.Binding = Parameter.BindingIndex;
                 Named.Offset = Parameter.Offset;
                 Named.Size = Parameter.Size;
@@ -523,7 +540,8 @@ bool FShaderProgram::CreateBindings(
             bool bExists = false;
             for (const FResourceBinding& Existing : ResourceBindings)
             {
-                if (Existing.Binding == Parameter.BindingIndex)
+                if (Existing.RegisterSpace == Parameter.RegisterSpace
+                    && Existing.Binding == Parameter.BindingIndex)
                 {
                     bExists = true;
                     break;
@@ -535,6 +553,7 @@ bool FShaderProgram::CreateBindings(
                 FResourceBinding Resource;
                 Resource.Name = Parameter.Name;
                 Resource.Type = Type;
+                Resource.RegisterSpace = Parameter.RegisterSpace;
                 Resource.Binding = Parameter.BindingIndex;
                 Resource.BindingSlot = Parameter.BindingSlot;
                 ResourceBindings.Add(Resource);
@@ -544,6 +563,7 @@ bool FShaderProgram::CreateBindings(
             {
                 FNamedUniform& Named = NamedUniforms.Emplace();
                 Named.Name = Parameter.Name;
+                Named.RegisterSpace = Parameter.RegisterSpace;
                 Named.Binding = Parameter.BindingIndex;
 
                 FShaderUniformDesc UniformDesc;
@@ -574,16 +594,25 @@ bool FShaderProgram::CreateBindings(
         Mapping.CombinedName = Combined.CombinedName;
         Mapping.TextureBinding = TextureParameter->BindingIndex;
         Mapping.SamplerBinding = SamplerParameter->BindingIndex;
-        LayoutDesc.CombinedSamplers.Add(Mapping);
+
+        auto LayoutIt = LayoutDescs.find(TextureParameter->RegisterSpace);
+        if (LayoutIt != LayoutDescs.end())
+            LayoutIt->second.CombinedSamplers.Add(Mapping);
     }
 
-    if (!LayoutDesc.Bindings.IsEmpty())
+    for (auto& Entry : LayoutDescs)
     {
+        FRHIResourceLayoutDesc& LayoutDesc = Entry.second;
+        if (LayoutDesc.Bindings.IsEmpty())
+            continue;
+
         TUniquePtr<IRHIResourceLayout> Layout = Device.CreateResourceLayout(LayoutDesc);
         if (!Layout.IsValid() || !Layout->IsValid())
         {
             TELOS_LOG(LogCore, Error,
-                "[RenderCore] RHI rejected shader resource layout '{}' ({} descriptor bindings, {} named uniforms).",
+                "[RenderCore] RHI rejected shader resource layout space={} '{}' "
+                "({} descriptor bindings, {} named uniforms).",
+                LayoutDesc.RegisterSpace,
                 LayoutDesc.DebugName.IsEmpty() ? "<unnamed>" : LayoutDesc.DebugName.CStr(),
                 LayoutDesc.Bindings.Num(),
                 LayoutDesc.Uniforms.Num());
@@ -751,7 +780,8 @@ bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t
     FUniformBuffer* Buffer = nullptr;
     for (FUniformBuffer& Candidate : UniformBuffers)
     {
-        if (Candidate.Binding == Parameter->BindingIndex)
+        if (Candidate.RegisterSpace == Parameter->RegisterSpace
+            && Candidate.Binding == Parameter->BindingIndex)
         {
             Buffer = &Candidate;
             break;
@@ -802,7 +832,8 @@ bool FShaderProgram::SetUniformData(
 
     const FUniformBuffer* Buffer = nullptr;
     for (const FUniformBuffer& Candidate : UniformBuffers)
-        if (Candidate.Binding == Parameter->BindingIndex)
+        if (Candidate.RegisterSpace == Parameter->RegisterSpace
+            && Candidate.Binding == Parameter->BindingIndex)
         {
             Buffer = &Candidate;
             break;
@@ -821,7 +852,9 @@ bool FShaderProgram::SetUniformData(
         return false;
     }
 
-    if (!Pass.WriteUniformData(*this, Buffer->Binding, Parameter->Offset, Data, Size))
+    if (!Pass.WriteUniformData(
+            *this, Buffer->RegisterSpace, Buffer->Binding,
+            Parameter->Offset, Data, Size))
     {
         TELOS_LOG(LogCore, Warning, "[RenderCore] Failed to upload frame-scoped uniform '{}'.", Name);
         return false;
@@ -860,7 +893,8 @@ bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
     {
         for (FResourceBinding& Binding : ResourceBindings)
         {
-            if (Binding.Binding == Parameter->BindingIndex
+            if (Binding.RegisterSpace == Parameter->RegisterSpace
+                && Binding.Binding == Parameter->BindingIndex
                 && Binding.Type == ERHIResourceBindingType::StorageTexture)
             {
                 if (Binding.Texture != &Texture)
@@ -887,7 +921,8 @@ bool FShaderProgram::SetStorageBufferResource(const char* Name, FStorageBuffer& 
 
     for (FResourceBinding& Binding : ResourceBindings)
     {
-        if (Binding.Binding == Parameter->BindingIndex
+        if (Binding.RegisterSpace == Parameter->RegisterSpace
+            && Binding.Binding == Parameter->BindingIndex
             && Binding.Type == ERHIResourceBindingType::StorageBuffer)
         {
             if (Binding.StorageBuffer != &Buffer)
@@ -905,24 +940,26 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
     IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer)
 {
     TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(ResourceLayouts.Num()); ++SetIndex)
+    for (int32_t LayoutIndex = 0; LayoutIndex < ResourceLayouts.Num(); ++LayoutIndex)
     {
-        IRHIResourceLayout* Layout = ResourceLayouts[static_cast<int32_t>(SetIndex)].Get();
+        IRHIResourceLayout* Layout = ResourceLayouts[LayoutIndex].Get();
         if (!Layout)
             return TArray<TUniquePtr<IRHIBindingSet>>();
+
+        const FRHIResourceLayoutDesc& LayoutDesc = Layout->GetDesc();
+        const uint32_t RegisterSpace = LayoutDesc.RegisterSpace;
 
         FRHIBindingSetDesc Desc;
         Desc.Layout = Layout;
         Desc.DebugName = "ShaderProgramBindings";
 
-        // All current Slang targets produce one descriptor set. The array-shaped
-        // RHI descriptor remains ready for targets that expose explicit set indices.
-        if (SetIndex != 0)
-            return TArray<TUniquePtr<IRHIBindingSet>>();
-
         for (const FUniformBuffer& Buffer : UniformBuffers)
         {
+            if (Buffer.RegisterSpace != RegisterSpace)
+                continue;
+
             FRHIBindingResource Resource;
+            Resource.RegisterSpace = RegisterSpace;
             Resource.Binding = Buffer.Binding;
             if (bCompute)
             {
@@ -945,7 +982,11 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
 
         for (const FResourceBinding& Binding : ResourceBindings)
         {
+            if (Binding.RegisterSpace != RegisterSpace)
+                continue;
+
             FRHIBindingResource Resource;
+            Resource.RegisterSpace = RegisterSpace;
             Resource.Binding = Binding.Binding;
             if (Binding.Type == ERHIResourceBindingType::SampledTexture
                 || Binding.Type == ERHIResourceBindingType::StorageTexture)
@@ -1172,28 +1213,23 @@ bool FComputePass::AreProgramResourcesBound() const
             if (!bBound || !Resource.Texture)
                 return false;
         }
-        else if (Resource.Type == ERHIResourceBindingType::StorageTexture)
+        else if (Resource.Type == ERHIResourceBindingType::StorageTexture
+            || Resource.Type == ERHIResourceBindingType::StorageBuffer)
         {
+            const uint64_t Key =
+                (static_cast<uint64_t>(Resource.RegisterSpace) << 32)
+                | static_cast<uint64_t>(Resource.Binding);
             bool bBound = false;
-            for (uint32_t Binding : BoundStorageBindings)
-                if (Binding == Resource.Binding)
+            for (uint64_t BoundKey : BoundStorageBindings)
+                if (BoundKey == Key)
                 {
                     bBound = true;
                     break;
                 }
-            if (!bBound || !Resource.Texture)
-                return false;
-        }
-        else if (Resource.Type == ERHIResourceBindingType::StorageBuffer)
-        {
-            bool bBound = false;
-            for (uint32_t Binding : BoundStorageBindings)
-                if (Binding == Resource.Binding)
-                {
-                    bBound = true;
-                    break;
-                }
-            if (!bBound || !Resource.StorageBuffer)
+            const bool bHasResource = Resource.Type == ERHIResourceBindingType::StorageTexture
+                ? Resource.Texture != nullptr
+                : Resource.StorageBuffer != nullptr;
+            if (!bBound || !bHasResource)
                 return false;
         }
     }
@@ -1206,10 +1242,13 @@ void FComputePass::MarkTextureBinding(uint32_t BindingSlot)
         BoundTextureSlots.Add(BindingSlot);
 }
 
-void FComputePass::MarkStorageBinding(uint32_t Binding)
+void FComputePass::MarkStorageBinding(uint32_t RegisterSpace, uint32_t Binding)
 {
-    if (!BoundStorageBindings.Contains(Binding))
-        BoundStorageBindings.Add(Binding);
+    const uint64_t Key =
+        (static_cast<uint64_t>(RegisterSpace) << 32)
+        | static_cast<uint64_t>(Binding);
+    if (!BoundStorageBindings.Contains(Key))
+        BoundStorageBindings.Add(Key);
 }
 
 bool FComputePass::RefreshProgramBindings(FShaderProgram& InProgram)
@@ -1244,11 +1283,14 @@ bool FComputePass::RefreshProgramBindings(FShaderProgram& InProgram)
         Cache = &NewCache;
     }
 
-    for (uint32_t SetIndex = 0; SetIndex < static_cast<uint32_t>(Cache->BindingSets.Num()); ++SetIndex)
+    for (uint32_t LayoutIndex = 0; LayoutIndex < static_cast<uint32_t>(Cache->BindingSets.Num()); ++LayoutIndex)
     {
-        TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(SetIndex)];
-        if (!BindingSet.IsValid()
-            || !CommandList->SetBindingSet(SetIndex, *BindingSet))
+        TUniquePtr<IRHIBindingSet>& BindingSet = Cache->BindingSets[static_cast<int32_t>(LayoutIndex)];
+        if (!BindingSet.IsValid() || !BindingSet->GetDesc().Layout)
+            return false;
+        const uint32_t RegisterSpace =
+            BindingSet->GetDesc().Layout->GetDesc().RegisterSpace;
+        if (!CommandList->SetBindingSet(RegisterSpace, *BindingSet))
         {
             return false;
         }
@@ -1257,22 +1299,23 @@ bool FComputePass::RefreshProgramBindings(FShaderProgram& InProgram)
 }
 
 bool FComputePass::BindStorageBuffer(
-    uint32_t SetIndex,
+    uint32_t RegisterSpace,
     uint32_t Binding,
     FStorageBuffer& Buffer,
     ERHIAccess)
 {
-    if (SetIndex != 0 || !Program || !Buffer.IsValid())
+    if (!Program || !Buffer.IsValid())
         return false;
 
     for (const FShaderProgramParameter& Parameter : Program->Parameters)
     {
         if (Parameter.Kind == ERenderShaderParameterKind::StorageBuffer
+            && Parameter.RegisterSpace == RegisterSpace
             && Parameter.BindingIndex == Binding)
         {
             if (!Program->SetStorageBufferResource(Parameter.Name.CStr(), Buffer))
                 return false;
-            MarkStorageBinding(Binding);
+            MarkStorageBinding(RegisterSpace, Binding);
             return AreProgramResourcesBound() ? RefreshProgramBindings(*Program) : true;
         }
     }
@@ -1280,7 +1323,7 @@ bool FComputePass::BindStorageBuffer(
 }
 
 bool FComputePass::BindStorageBuffer(
-    uint32_t SetIndex,
+    uint32_t RegisterSpace,
     uint32_t Binding,
     const TSharedPtr<FStorageBuffer>& Buffer,
     ERHIAccess Access)
@@ -1300,26 +1343,27 @@ bool FComputePass::BindStorageBuffer(
 
     // Retain before the reference overload can publish the borrowed pointer into
     // the program's binding table, including on a failed binding-set refresh.
-    return BindStorageBuffer(SetIndex, Binding, *Buffer, Access);
+    return BindStorageBuffer(RegisterSpace, Binding, *Buffer, Access);
 }
 
 bool FComputePass::BindStorageTexture(
-    uint32_t SetIndex,
+    uint32_t RegisterSpace,
     uint32_t Binding,
     FTexture& Texture,
     ERHIAccess)
 {
-    if (SetIndex != 0 || !Program || !Texture.IsValid())
+    if (!Program || !Texture.IsValid())
         return false;
 
     for (const FShaderProgramParameter& Parameter : Program->Parameters)
     {
         if (Parameter.Kind == ERenderShaderParameterKind::StorageTexture
+            && Parameter.RegisterSpace == RegisterSpace
             && Parameter.BindingIndex == Binding)
         {
             if (!Program->SetTextureResource(Parameter.Name.CStr(), Texture))
                 return false;
-            MarkStorageBinding(Binding);
+            MarkStorageBinding(RegisterSpace, Binding);
             return AreProgramResourcesBound() ? RefreshProgramBindings(*Program) : true;
         }
     }
@@ -1327,7 +1371,7 @@ bool FComputePass::BindStorageTexture(
 }
 
 bool FComputePass::BindStorageTexture(
-    uint32_t SetIndex,
+    uint32_t RegisterSpace,
     uint32_t Binding,
     const TSharedPtr<FTexture>& Texture,
     ERHIAccess Access)
@@ -1345,7 +1389,7 @@ bool FComputePass::BindStorageTexture(
     if (!bAlreadyRetained)
         RetainedTextures.Add(Texture);
 
-    return BindStorageTexture(SetIndex, Binding, *Texture, Access);
+    return BindStorageTexture(RegisterSpace, Binding, *Texture, Access);
 }
 
 bool FComputePass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)

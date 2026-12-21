@@ -35,6 +35,8 @@ struct FShaderProgramParameter
     uint16_t ArrayCount = 1;
     uint32_t Offset = 0;
     uint32_t Size = 0;
+    // Descriptor register space / descriptor set and binding index within it.
+    uint32_t RegisterSpace = 0;
     uint32_t BindingIndex = 0;
     uint32_t BindingSlot = 0;
     ERenderShaderParameterAccess Access = ERenderShaderParameterAccess::None;
@@ -160,6 +162,7 @@ private:
     friend class FComputePass;
     struct FUniformBuffer
     {
+        uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         uint32_t Size = 0;
         TUniquePtr<IRHIBuffer> Resource;
@@ -168,6 +171,7 @@ private:
     {
         FString Name;
         ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
+        uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         uint32_t BindingSlot = 0;
         FTexture* Texture = nullptr;
@@ -177,6 +181,7 @@ private:
     {
         FString Name;
         FShaderUniform Uniform;
+        uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
         uint32_t Offset = 0;
         uint32_t Size = 0;
@@ -229,10 +234,10 @@ public:
     // Shared overloads retain every bound owner until that fence completes.
     bool BindProgram(FShaderProgram& Program);
     bool BindProgram(const TSharedPtr<FShaderProgram>& Program);
-    bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
-    bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, const TSharedPtr<FStorageBuffer>& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
-    bool BindStorageTexture(uint32_t SetIndex, uint32_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
-    bool BindStorageTexture(uint32_t SetIndex, uint32_t Binding, const TSharedPtr<FTexture>& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageBuffer(uint32_t RegisterSpace, uint32_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageBuffer(uint32_t RegisterSpace, uint32_t Binding, const TSharedPtr<FStorageBuffer>& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageTexture(uint32_t RegisterSpace, uint32_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageTexture(uint32_t RegisterSpace, uint32_t Binding, const TSharedPtr<FTexture>& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
@@ -260,10 +265,11 @@ private:
     TArray<TSharedPtr<FStorageBuffer>> RetainedStorageBuffers;
     TArray<TSharedPtr<FTexture>> RetainedTextures;
     TArray<uint32_t> BoundTextureSlots;
-    TArray<uint32_t> BoundStorageBindings;
+    // Encoded (RegisterSpace << 32) | Binding keys for storage resources.
+    TArray<uint64_t> BoundStorageBindings;
 
     bool AreProgramResourcesBound() const;
     void MarkTextureBinding(uint32_t BindingSlot);
-    void MarkStorageBinding(uint32_t Binding);
+    void MarkStorageBinding(uint32_t RegisterSpace, uint32_t Binding);
     uint64_t FenceValue = 0;
 };
