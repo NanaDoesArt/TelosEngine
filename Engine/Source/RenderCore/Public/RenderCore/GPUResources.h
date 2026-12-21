@@ -188,6 +188,7 @@ private:
 
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
     void AdvanceResourceGeneration();
+    void ResetResourceBindings();
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
     bool SetUniformData(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count);
     bool SetTextureResource(const char* Name, FTexture& Texture);
