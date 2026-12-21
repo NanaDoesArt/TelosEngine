@@ -74,24 +74,17 @@ namespace
     )";
 
     constexpr const char* TestFragmentShader = R"(
-        Texture2D<float4> u_baseColorTexture;
-        SamplerState u_baseColorSampler;
-
         struct PixelInput
         {
             float4 Position : SV_Position;
-            float2 UV : TEXCOORD0;
         };
 
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            // Keep the sampled resource live, but make RGB independent of its
-            // contents. This isolates descriptor/texture sampling from the
-            // rasterization and per-draw transform path while retaining the
-            // texture binding and replacement stress path.
-            const float4 BaseColor = u_baseColorTexture.Sample(u_baseColorSampler, input.UV);
-            clip(BaseColor.a - 0.5);
+            // This baseline deliberately has no resource reads, alpha test,
+            // interpolated color, or view-dependent terms. It isolates the
+            // vertex/rasterization path from all texture and sampler behavior.
             return float4(0.75, 0.75, 0.75, 1.0);
         }
     )";
