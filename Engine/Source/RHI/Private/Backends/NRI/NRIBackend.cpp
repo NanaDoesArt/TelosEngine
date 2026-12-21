@@ -1731,7 +1731,7 @@ bool FNRICommandList::SetBindingSet(
         const uint32_t Alignment = std::max(1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
         const uint64_t EffectiveOffset = Resource.BufferOffset + DynamicOffset;
         if (EffectiveOffset % Alignment != 0
-            || DynamicOffset > std::numeric_limits<uint32_t>::max())
+            || EffectiveOffset > std::numeric_limits<uint32_t>::max())
             return false;
 
         const uint32_t RootIndex = CurrentLayout->FindRootDescriptorIndex(SetIndex, Resource.Binding);
