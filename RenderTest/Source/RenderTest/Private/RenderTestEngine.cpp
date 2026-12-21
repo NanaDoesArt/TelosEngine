@@ -74,18 +74,26 @@ namespace
     )";
 
     constexpr const char* TestFragmentShader = R"(
+        Texture2D<float4> u_baseColorTexture;
+        SamplerState u_baseColorSampler;
+
         struct PixelInput
         {
             float4 Position : SV_Position;
+            float2 UV : TEXCOORD0;
         };
 
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            // This baseline deliberately has no resource reads, alpha test,
-            // interpolated color, or view-dependent terms. It isolates the
-            // vertex/rasterization path from all texture and sampler behavior.
-            return float4(0.75, 0.75, 0.75, 1.0);
+            // Read RGB directly from the texel, bypassing filtering and UV
+            // interpolation. Keep the sampler live only through alpha so the
+            // descriptor pair is still exercised, but never use alpha to clip
+            // or alter RGB/coverage.
+            const float4 Texel = u_baseColorTexture.Load(int3(0, 0, 0));
+            const float SampledAlpha =
+                u_baseColorTexture.SampleLevel(u_baseColorSampler, input.UV, 0.0).a;
+            return float4(Texel.rgb, SampledAlpha);
         }
     )";
 
