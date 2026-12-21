@@ -47,9 +47,22 @@ bool FSurfaceCompositor::ContainsLayer(const ISurfaceRenderLayer* Layer) const
     return false;
 }
 
+bool FSurfaceCompositor::HasOpaqueFullscreenBase(const FSurfaceRenderContext& Context) const
+{
+    return !Layers.IsEmpty() && Layers[0]
+        && Layers[0]->CoversSurfaceOpaque(Context);
+}
+
 void FSurfaceCompositor::Render(FSurfaceRenderContext& Context)
 {
-    for (ISurfaceRenderLayer* Layer : Layers)
-        if (Layer)
-            Layer->Render(Context);
+    for (int32_t Index = 0; Index < Layers.Num(); ++Index)
+    {
+        ISurfaceRenderLayer* Layer = Layers[Index];
+        if (!Layer)
+            continue;
+
+        FSurfaceRenderContext LayerContext = Context;
+        LayerContext.bIsFinalLayer = Index == Layers.Num() - 1;
+        Layer->Render(LayerContext);
+    }
 }
