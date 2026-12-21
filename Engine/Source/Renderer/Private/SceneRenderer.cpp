@@ -322,10 +322,13 @@ void FSceneRenderer::RenderViewFamily(
             }
 
             if (Primitive->WorldTransformUniform.IsValid())
+            {
+                const FMatrix4x4f WorldMatrix = Primitive->WorldTransform.ToMatrix();
                 Context.Pass.SetUniform(
                     Primitive->WorldTransformUniform,
-                    Primitive->WorldTransform,
+                    &WorldMatrix,
                     1);
+            }
 
             if (Primitive->BaseColorSampler.IsValid() && Primitive->BaseColorTexture.IsValid()
                 && Primitive->BaseColorTexture->IsValid())
