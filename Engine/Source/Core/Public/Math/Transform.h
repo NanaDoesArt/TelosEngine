@@ -3,6 +3,9 @@
 #include "Math/Matrix4x4.h"
 #include "Math/Vector3D.h"
 
+#include <algorithm>
+#include <cmath>
+
 // Canonical affine transform for engine world-space objects.
 //
 // Matrices use row vectors: Position * WorldMatrix. Translation is therefore
@@ -18,6 +21,14 @@ struct FTransform3f
     static FTransform3f Identity()
     {
         return FTransform3f{};
+    }
+
+    float GetMaximumAxisScale() const
+    {
+        const float X = std::abs(Scale.X);
+        const float Y = std::abs(Scale.Y);
+        const float Z = std::abs(Scale.Z);
+        return std::max(X, std::max(Y, Z));
     }
 
     FMatrix4x4f ToMatrix() const
