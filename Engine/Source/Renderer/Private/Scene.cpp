@@ -59,7 +59,7 @@ namespace
         Primitive.CachedWorldMatrix = Primitive.Transform.ToMatrix();
 
         uint64_t Hash = SceneSortHashOffset;
-        MixSortValue(Hash, reinterpret_cast<uintptr_t>(Primitive.Program.Get()));
+        MixSortValue(Hash, reinterpret_cast<std::uintptr_t>(Primitive.Program.Get()));
 
         const FRenderPipelineState& State = Primitive.PipelineState;
         MixSortValue(Hash, static_cast<uint64_t>(State.CullMode));
@@ -94,8 +94,8 @@ namespace
             MixSortValue(Hash, static_cast<uint64_t>(Blend.WriteMask));
         }
 
-        MixSortValue(Hash, reinterpret_cast<uintptr_t>(Primitive.VertexBuffer.Get()));
-        MixSortValue(Hash, reinterpret_cast<uintptr_t>(Primitive.IndexBuffer.Get()));
+        MixSortValue(Hash, reinterpret_cast<std::uintptr_t>(Primitive.VertexBuffer.Get()));
+        MixSortValue(Hash, reinterpret_cast<std::uintptr_t>(Primitive.IndexBuffer.Get()));
         MixSortValue(Hash, Primitive.IndexCount);
         MixSortValue(Hash, Primitive.FirstIndex);
         MixSortValue(Hash, Primitive.VertexCount);
@@ -106,7 +106,7 @@ namespace
         {
             MixSortValue(Hash, Binding.Stage);
             MixSortUniform(Hash, Binding.SamplerUniform);
-            MixSortValue(Hash, reinterpret_cast<uintptr_t>(Binding.Texture.Get()));
+            MixSortValue(Hash, reinterpret_cast<std::uintptr_t>(Binding.Texture.Get()));
         }
 
         Primitive.SortKey = Hash;
