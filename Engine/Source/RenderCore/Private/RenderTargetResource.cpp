@@ -148,6 +148,7 @@ void FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         return;
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
+    Frame.RetainedPrograms.Empty();
     Frame.UniformUploadOffset = 0;
     Frame.TransientFramebuffer.Reset();
     if (!Frame.Allocator->Reset())
@@ -393,6 +394,36 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
         CurrentPipeline = nullptr;
     }
 }
+void FRenderPass::BindProgram(const TSharedPtr<FShaderProgram>& Program)
+{
+    if (!Program.IsValid())
+    {
+        CurrentProgram = nullptr;
+        CurrentPipeline = nullptr;
+        return;
+    }
+
+    BindProgram(*Program);
+    if (CurrentProgram == Program.Get())
+        RetainProgram(Program);
+}
+
+void FRenderPass::RetainProgram(const TSharedPtr<FShaderProgram>& Program)
+{
+    if (!bRecording || !Program.IsValid())
+        return;
+
+    for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
+        if (Entry.Program == Program.Get())
+            Entry.ProgramOwner = Program;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    for (const TSharedPtr<FShaderProgram>& Retained : Frame.RetainedPrograms)
+        if (Retained.Get() == Program.Get())
+            return;
+    Frame.RetainedPrograms.Add(Program);
+}
+
 void FRenderPass::BindIndexBuffer(FIndexBuffer& Buffer)
 {
     if (!bRecording || !Buffer.IsValid())
