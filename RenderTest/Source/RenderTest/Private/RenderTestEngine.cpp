@@ -267,17 +267,23 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     TargetDesc.Height = TestTargetHeight;
     TargetDesc.ColorFormat = EPixelFormat::RGBA8;
 
-    const bool bCreated = Device->ExecuteRHICommand([this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc](IRHIDevice&)
-    {
-        return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data())
-            && TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data())
-            && CreateTestProgram(*TestProgram)
-            && CreateTestTexture(*TestTexture)
-            && OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc)
-            && OffscreenTargetB->Create(*GetRenderDevice(), TargetDesc);
-    });
+    bool bResourcesCreated = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc, &bResourcesCreated]()
+        {
+            bResourcesCreated = Device->ExecuteRHICommand(
+                [this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc](IRHIDevice&)
+                {
+                    return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data())
+                        && TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data())
+                        && CreateTestProgram(*TestProgram)
+                        && CreateTestTexture(*TestTexture)
+                        && OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc)
+                        && OffscreenTargetB->Create(*GetRenderDevice(), TargetDesc);
+                });
+        });
 
-    if (!bCreated)
+    if (!bRenderThreadExecuted || !bResourcesCreated)
         return false;
 
     FShaderUniformDesc ViewProjectionDesc;
@@ -359,35 +365,40 @@ bool RRenderTestEngine::InitializeComputeTest()
     Source.DebugName = "RenderTestComputeProgram";
     Source.bKeepIntermediate = true;
 
-    const bool bSubmitted = Device->ExecuteRHICommand(
-        [this, &Program, &OutputBuffer, &Source, ShaderFactory](IRHIDevice&)
+    bool bSubmitted = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Program, &OutputBuffer, &Source, ShaderFactory, &bSubmitted]()
         {
-            FRHIStorageBufferDesc BufferDesc;
-            BufferDesc.Size = 64 * sizeof(uint32_t);
-            BufferDesc.DebugName = "RenderTestComputeOutput";
+            bSubmitted = Device->ExecuteRHICommand(
+                [this, &Program, &OutputBuffer, &Source, ShaderFactory](IRHIDevice&)
+                {
+                    FRHIStorageBufferDesc BufferDesc;
+                    BufferDesc.Size = 64 * sizeof(uint32_t);
+                    BufferDesc.DebugName = "RenderTestComputeOutput";
 
-            if (!ShaderFactory->CreateProgram(*GetRenderDevice(), Source, *Program)
-                || !Program->IsValid()
-                || !OutputBuffer->Create(*GetRenderDevice(), BufferDesc)
-                || !ComputePass->Create(*GetRenderDevice(), "RenderTestComputePass")
-                || !ComputePass->Begin()
-                || !ComputePass->BindProgram(Program))
-            {
-                return false;
-            }
+                    if (!ShaderFactory->CreateProgram(*GetRenderDevice(), Source, *Program)
+                        || !Program->IsValid()
+                        || !OutputBuffer->Create(*GetRenderDevice(), BufferDesc)
+                        || !ComputePass->Create(*GetRenderDevice(), "RenderTestComputePass")
+                        || !ComputePass->Begin()
+                        || !ComputePass->BindProgram(Program))
+                    {
+                        return false;
+                    }
 
-            const FShaderProgramParameter* OutputParameter = Program->FindParameter("u_Output");
-            if (!OutputParameter
-                || !ComputePass->BindStorageBuffer(0, OutputParameter->BindingIndex, OutputBuffer)
-                || !ComputePass->Dispatch(1, 1, 1))
-            {
-                return false;
-            }
+                    const FShaderProgramParameter* OutputParameter = Program->FindParameter("u_Output");
+                    if (!OutputParameter
+                        || !ComputePass->BindStorageBuffer(0, OutputParameter->BindingIndex, OutputBuffer)
+                        || !ComputePass->Dispatch(1, 1, 1))
+                    {
+                        return false;
+                    }
 
-            return ComputePass->End();
+                    return ComputePass->End();
+                });
         });
 
-    if (!bSubmitted)
+    if (!bRenderThreadExecuted || !bSubmitted)
     {
         ComputePass.Reset();
         return false;
