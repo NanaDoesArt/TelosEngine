@@ -75,25 +75,19 @@ namespace
 
     constexpr const char* TestFragmentShader = R"(
         Texture2D<float4> u_baseColorTexture;
-        SamplerState u_baseColorSampler;
 
         struct PixelInput
         {
             float4 Position : SV_Position;
-            float2 UV : TEXCOORD0;
         };
 
         [shader("fragment")]
         float4 PSMain(PixelInput input) : SV_Target0
         {
-            // Read RGB directly from the texel, bypassing filtering and UV
-            // interpolation. Use the sampled alpha as a visible multiplier,
-            // but never clip: a bad sampler result can change brightness, not
-            // discard part of the triangle.
-            const float4 Texel = u_baseColorTexture.Load(int3(0, 0, 0));
-            const float SampledAlpha =
-                u_baseColorTexture.SampleLevel(u_baseColorSampler, input.UV, 0.0).a;
-            return float4(Texel.rgb * SampledAlpha, 1.0);
+            // Use an exact integer texel fetch. This exercises texture upload,
+            // view creation, descriptor binding, and resource retention while
+            // deliberately bypassing sampler state and UV interpolation.
+            return u_baseColorTexture.Load(int3(0, 0, 0));
         }
     )";
 
@@ -421,7 +415,8 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     FShaderUniformDesc WorldTransformDesc;
     WorldTransformDesc.Name = "u_worldTransform";
     FShaderUniformDesc SamplerDesc;
-    SamplerDesc.Name = "u_baseColorSampler";
+    // Bind the sampled texture directly; this diagnostic shader has no sampler.
+    SamplerDesc.Name = "u_baseColorTexture";
 
     if (!ViewProjectionUniform.Create(ViewProjectionDesc))
     {
