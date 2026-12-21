@@ -260,13 +260,25 @@ void FRenderDevice::Shutdown()
 
     auto ShutdownDevice = [this]()
     {
-        if (Device.IsValid() && Device->IsInitialized())
+        if (Device.IsValid())
         {
-            Device->WaitIdle();
-            Device->Shutdown();
+            if (Device->IsInitialized())
+                Device->WaitIdle();
+
+            // The fence is an RHI object whose destructor calls the live
+            // device interface. Release it before destroying the native device.
+            GraphicsRetirementFence.Reset();
+            LastGraphicsRetirementValue = 0;
+
+            if (Device->IsInitialized())
+                Device->Shutdown();
         }
-        GraphicsRetirementFence.Reset();
-        LastGraphicsRetirementValue = 0;
+        else
+        {
+            GraphicsRetirementFence.Reset();
+            LastGraphicsRetirementValue = 0;
+        }
+
         Device.Reset();
         return true;
     };
@@ -308,6 +320,17 @@ bool FRenderDevice::ExecuteRHICommand(std::function<bool()> Command)
     if (SubmissionThread.IsValid())
         return SubmissionThread->ExecuteSync(std::move(Command));
     return Command();
+}
+
+bool FRenderDevice::ExecuteRHICommand(std::function<bool(IRHIDevice&)> Command)
+{
+    if (!Command)
+        return false;
+
+    return ExecuteRHICommand([this, Command = std::move(Command)]() mutable
+    {
+        return Device.IsValid() && Device->IsInitialized() && Command(*Device);
+    });
 }
 
 bool FRenderDevice::IsInitialized() const
