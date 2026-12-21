@@ -326,6 +326,9 @@ struct FRHIResourceBindingDesc
     ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
     uint32_t StageMask = 0;
     uint32_t ArrayCount = 1;
+    // Dynamic constant-buffer bindings keep the buffer descriptor stable while
+    // the command list supplies a per-draw byte offset.
+    bool bDynamicOffset = false;
 };
 
 // Backends whose shader language combines image and sampler resources use this
@@ -385,6 +388,14 @@ struct FRHIBindingResource
     uint64_t BufferSize = 0;
     IRHITextureView* Texture = nullptr;
     IRHISampler* Sampler = nullptr;
+};
+
+// Per-bind dynamic offsets are independent of the immutable binding-set
+// description and may change between draws recorded into the same command list.
+struct FRHIBindingOffset
+{
+    uint32_t Binding = 0;
+    uint64_t Offset = 0;
 };
 
 // Resource pointers in a binding set are borrowed. Bound buffers, texture views,
@@ -675,7 +686,11 @@ public:
     virtual bool EndRenderPass() = 0;
     virtual bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) = 0;
     virtual bool SetComputePipeline(IRHIComputePipeline& Pipeline) = 0;
-    virtual bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet) = 0;
+    virtual bool SetBindingSet(
+        uint32_t SetIndex,
+        IRHIBindingSet& BindingSet,
+        const FRHIBindingOffset* DynamicOffsets = nullptr,
+        uint32_t DynamicOffsetCount = 0) = 0;
     virtual bool SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount) = 0;
     virtual bool SetIndexBuffer(const FRHIBufferView& Buffer, ERHIIndexFormat Format) = 0;
     virtual bool SetViewport(const FRHIViewport& Viewport) = 0;
