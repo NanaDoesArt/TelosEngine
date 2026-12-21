@@ -34,9 +34,9 @@ public:
 private:
     struct FCachedProgram
     {
-        uint64_t PrimitiveId = 0;
         FShaderProgramSourceDesc SourceDesc;
         TSharedPtr<FShaderProgram> Program;
+        uint64_t LastUsed = 0;
     };
 
     TSharedPtr<FShaderProgram> FindOrCreateProgram(
@@ -44,5 +44,7 @@ private:
         const struct FScenePrimitive& Primitive);
 
     TArray<FCachedProgram> CachedPrograms;
+    uint64_t ProgramCacheClock = 0;
+    static constexpr uint32_t MaxCachedPrograms = 128;
     bool bLoggedInitialSceneState = false;
 };
