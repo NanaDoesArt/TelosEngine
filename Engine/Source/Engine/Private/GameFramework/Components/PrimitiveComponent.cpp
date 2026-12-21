@@ -13,9 +13,7 @@ bool WPrimitiveComponent::CreateVertexBuffer(
     if (!Buffer->Create(Device, Desc, InitialData))
         return false;
 
-    OwnedVertexBuffer = eastl::move(Buffer);
-    RenderData.VertexBufferOwner = OwnedVertexBuffer;
-    RenderData.VertexBuffer = OwnedVertexBuffer.Get();
+    RenderData.VertexBuffer = eastl::move(Buffer);
     MarkRenderStateDirty();
     return true;
 }
@@ -30,34 +28,26 @@ bool WPrimitiveComponent::CreateIndexBuffer(
     if (!Buffer->Create(Device, Desc, InitialData))
         return false;
 
-    OwnedIndexBuffer = eastl::move(Buffer);
-    RenderData.IndexBufferOwner = OwnedIndexBuffer;
-    RenderData.IndexBuffer = OwnedIndexBuffer.Get();
+    RenderData.IndexBuffer = eastl::move(Buffer);
     MarkRenderStateDirty();
     return true;
 }
 
-void WPrimitiveComponent::SetVertexBuffer(FVertexBuffer* Buffer)
+void WPrimitiveComponent::SetVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetVertexBuffer");
-    if (OwnedVertexBuffer.Get() != Buffer)
-        OwnedVertexBuffer.Reset();
-    RenderData.VertexBufferOwner = OwnedVertexBuffer;
     RenderData.VertexBuffer = Buffer;
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetIndexBuffer(FIndexBuffer* Buffer)
+void WPrimitiveComponent::SetIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetIndexBuffer");
-    if (OwnedIndexBuffer.Get() != Buffer)
-        OwnedIndexBuffer.Reset();
-    RenderData.IndexBufferOwner = OwnedIndexBuffer;
     RenderData.IndexBuffer = Buffer;
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetProgram(FShaderProgram* Program)
+void WPrimitiveComponent::SetProgram(const TSharedPtr<FShaderProgram>& Program)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetProgram");
     RenderData.Program = Program;
@@ -71,7 +61,7 @@ void WPrimitiveComponent::SetShaderSource(const FShaderProgramSourceDesc& Source
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetViewProjectionUniform(FShaderUniform* Uniform)
+void WPrimitiveComponent::SetViewProjectionUniform(const FShaderUniform& Uniform)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetViewProjectionUniform");
     RenderData.ViewProjectionUniform = Uniform;
@@ -83,22 +73,21 @@ bool WPrimitiveComponent::SetViewProjectionUniformName(const char* UniformName)
     FThreadContext::CheckGameThread("bool WPrimitiveComponent::SetViewProjectionUniformName");
     FShaderUniformDesc Desc;
     Desc.Name = UniformName ? FString(UniformName) : FString();
-    if (!OwnedViewProjectionUniform.Create(Desc))
+    if (!RenderData.ViewProjectionUniform.Create(Desc))
         return false;
-
-    RenderData.ViewProjectionUniform = &OwnedViewProjectionUniform;
     MarkRenderStateDirty();
     return true;
 }
 
-void WPrimitiveComponent::SetWorldTransformUniform(FShaderUniform* Uniform)
+void WPrimitiveComponent::SetWorldTransformUniform(const FShaderUniform& Uniform)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetWorldTransformUniform");
     RenderData.WorldTransformUniform = Uniform;
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetBaseColor(FShaderUniform* Sampler, FTexture* Texture)
+void WPrimitiveComponent::SetBaseColor(
+    const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetBaseColor");
     RenderData.BaseColorSampler = Sampler;
@@ -175,12 +164,8 @@ void WPrimitiveComponent::SetMeshGeometry(
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetMeshGeometry");
 
-    OwnedVertexBuffer = InVertexBuffer;
-    OwnedIndexBuffer = InIndexBuffer;
-    RenderData.VertexBufferOwner = OwnedVertexBuffer;
-    RenderData.VertexBuffer = OwnedVertexBuffer.Get();
-    RenderData.IndexBufferOwner = OwnedIndexBuffer;
-    RenderData.IndexBuffer = OwnedIndexBuffer.Get();
+    RenderData.VertexBuffer = InVertexBuffer;
+    RenderData.IndexBuffer = InIndexBuffer;
     RenderData.VertexCount = InVertexCount;
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstVertex = 0;
