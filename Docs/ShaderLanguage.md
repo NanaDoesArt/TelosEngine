@@ -15,6 +15,19 @@ graphics API.
 - RHI consumes backend-ready shader modules and creates resource layouts and
   pipelines. It does not compile shader source or invoke host compiler tools.
 
+## Scene-provided animation time
+
+The scene renderer recognizes an optional scalar float uniform named
+`u_time`. When a program declares it, the renderer uploads accumulated scene
+time in seconds for each draw. This lets ordinary graphics shaders animate
+procedural fields, vertex motion, materials, and effects without storing a
+separate clock on every primitive.
+
+The name is a renderer convention, not a Slang builtin. Shaders that do not
+declare `u_time` are unaffected. Code that records an `FRenderPass` directly
+outside `FSceneRenderer` must set this uniform itself, like any other
+user-defined shader parameter.
+
 ## Example source
 
 ```slang
