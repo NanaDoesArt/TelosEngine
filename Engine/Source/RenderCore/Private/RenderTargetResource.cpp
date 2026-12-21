@@ -495,7 +495,7 @@ void FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
 }
 
 void FRenderPass::BindTexture(
-    uint8_t Stage, FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture)
+    uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture)
 {
     if (!Texture.IsValid() || !Texture->IsValid() || !bRecording)
         return;
@@ -735,12 +735,12 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     }
     return true;
 }
-void FRenderPass::BindTexture(uint8_t, FShaderUniform& Sampler, FTexture& Texture)
+void FRenderPass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture& Texture)
 {
     if (CurrentProgram && Sampler.IsValid())
         CurrentProgram->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
 }
-bool FRenderPass::SetUniform(FShaderUniform& Uniform, const void* Data, uint16_t Count)
+bool FRenderPass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
     return CurrentProgram && Uniform.IsValid()
         && CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
