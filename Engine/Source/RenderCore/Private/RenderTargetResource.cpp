@@ -623,10 +623,14 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
         if (!NewBuffer.IsValid() || !NewBuffer->IsValid())
             return false;
 
+        const uint32_t NewBlockIndex = static_cast<uint32_t>(Frame.UniformUploadBlocks.Num());
         FFrameResources::FUniformUploadBlock& NewBlock = Frame.UniformUploadBlocks.Emplace();
         NewBlock.Buffer = eastl::move(NewBuffer);
         NewBlock.Capacity = NewCapacity;
         NewBlock.Offset = 0;
+        TELOS_LOG(LogCore, Info,
+            "[RenderCore] Allocated frame uniform upload block {} (capacity={} bytes, growth={}).",
+            NewBlockIndex, NewCapacity, NewBlockIndex != 0);
         // Retry the just-created block through the same checked allocation path.
     }
 }
