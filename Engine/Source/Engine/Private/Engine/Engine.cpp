@@ -16,9 +16,50 @@
 
 #include <chrono>
 #include <algorithm>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 #include <utility>
+#include <vector>
 
 Engine_API RWorld* GWorld = nullptr;
+
+struct FEngineFrameMetrics
+{
+    bool bCollectStats = false;
+    std::chrono::steady_clock::time_point EnqueuedAt{};
+    double ApplicationPumpMs = 0.0;
+    double GameplayTickMs = 0.0;
+    double PrepareRenderMs = 0.0;
+    double GameFrameSubmitMs = 0.0;
+    double RenderQueueWaitMs = 0.0;
+    double RenderThreadWorkMs = 0.0;
+    double SceneViewportRenderMs = 0.0;
+    double SurfaceRenderMs = 0.0;
+    double RetireResourcesMs = 0.0;
+    double RenderFrameLatencyMs = 0.0;
+};
+
+struct FRenderFrameState
+{
+    static constexpr uint32_t MaxFramesInFlight = 2;
+
+    std::mutex Mutex;
+    std::condition_variable FrameSlotAvailable;
+    uint32_t FramesInFlight = 0;
+    bool bAcceptingFrames = true;
+
+    // Mutated only on the Game Thread and submitted as one ordered batch per frame.
+    std::vector<FRenderThread::FCommand> PendingSceneUpdates;
+
+    // Completed-frame timing window. Render completion, rather than Game Thread
+    // submission, defines the reported render throughput.
+    uint32_t StatsFrameCount = 0;
+    uint32_t StatsCompletionIntervalCount = 0;
+    double StatsAccumulatedMs[11] = {};
+    double StatsMaximumMs[10] = {};
+    std::chrono::steady_clock::time_point LastCompletionTime{};
+};
 
 namespace
 {
@@ -64,6 +105,7 @@ namespace
 REngine::REngine()
     : Subsystems(this)
 {
+    RenderFrameState = MakeUnique<FRenderFrameState>();
 }
 
 REngine::~REngine() = default;
@@ -257,6 +299,21 @@ void REngine::Start()
 
 void REngine::Shutdown()
 {
+    if (RenderFrameState.IsValid())
+    {
+        {
+            std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
+            RenderFrameState->bAcceptingFrames = false;
+        }
+        RenderFrameState->FrameSlotAvailable.notify_all();
+    }
+
+    // Scene updates and frame snapshots own references to renderer resources.
+    // Drain them before releasing any viewport, scene manager, or device state.
+    FlushPendingSceneUpdates();
+    if (RenderThread.IsValid() && RenderThread->IsRunning())
+        RenderThread->Flush();
+
     // Release scene viewports and their Surface layers before worlds and the
     // render device are torn down.
     SceneViewportManager.Reset();
@@ -310,14 +367,24 @@ void REngine::Tick(const FFrameTime& FrameTime)
 {
     using FClock = std::chrono::steady_clock;
     const bool bCollectRenderStats = GetEnableRenderStats();
-    const FClock::time_point FrameStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
+    const FClock::time_point FrameStart =
+        bCollectRenderStats ? FClock::now() : FClock::time_point{};
     const auto ElapsedMs = [](FClock::time_point Start, FClock::time_point End) -> double
     {
         return std::chrono::duration<double, std::milli>(End - Start).count();
     };
 
+    const bool bCanRender = RenderDevice.IsValid() && RenderDevice->IsInitialized()
+        && RenderThread.IsValid() && RenderThread->IsRunning();
+
+    // Bound CPU-side frames in flight. This permits Game Thread work to overlap
+    // rendering, while preventing an unbounded queue if rendering falls behind.
+    if (bCanRender && !WaitForRenderFrameSlot())
+        return;
+
     FSurfaceApplication& Application = FSurfaceApplication::Get();
-    FClock::time_point StageStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
+    FClock::time_point StageStart =
+        bCollectRenderStats ? FClock::now() : FClock::time_point{};
     Application.Tick();
 
     TArray<FApplicationEvent> Events;
@@ -342,116 +409,260 @@ void REngine::Tick(const FFrameTime& FrameTime)
     const double GameplayTickMs = bCollectRenderStats
         ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
-    double PrepareRenderMs = 0.0;
-    double RenderSyncMs = 0.0;
-    double RenderThreadWorkMs = 0.0;
-    double SceneViewportRenderMs = 0.0;
-    double SurfaceRenderMs = 0.0;
-    double RetireResourcesMs = 0.0;
-
-    // Engine coordinates scene rendering before Surface opens its window frames.
-    // Scene outputs are therefore ready for Surface to composite and present.
-    if (RenderDevice.IsValid() && RenderDevice->IsInitialized()
-        && RenderThread.IsValid() && RenderThread->IsRunning())
+    if (bCanRender)
     {
-        // PrepareRender is the only rendering stage allowed to inspect World/gameplay
-        // state. The Render Thread only consumes the resulting view snapshots.
+        // The Game Thread captures camera state and queues renderer scene mutations.
+        // The Render Thread sees neither World objects nor mutable viewport staging.
         StageStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
         PrepareRender(DeltaSeconds);
-        PrepareRenderMs = bCollectRenderStats
+        const double PrepareRenderMs = bCollectRenderStats
             ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
-        FRenderThread::FCommand RenderCommand = CreateRenderCommand(DeltaSeconds);
-        StageStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
-        if (!RenderThread->ExecuteSync(
-            [this, RenderCommand = std::move(RenderCommand), &Application, DeltaSeconds,
-                bCollectRenderStats, &RenderThreadWorkMs, &SceneViewportRenderMs,
-                &SurfaceRenderMs, &RetireResourcesMs]() mutable
-        {
-            using FRenderClock = std::chrono::steady_clock;
-            const FRenderClock::time_point RenderThreadStart =
-                bCollectRenderStats ? FRenderClock::now() : FRenderClock::time_point{};
-
-            if (RenderCommand)
-                RenderCommand();
-            if (bCollectRenderStats)
-                SceneViewportRenderMs = std::chrono::duration<double, std::milli>(
-                    FRenderClock::now() - RenderThreadStart).count();
-
-            FRenderClock::time_point SurfaceStart =
-                bCollectRenderStats ? FRenderClock::now() : FRenderClock::time_point{};
-            Application.Render(DeltaSeconds);
-            if (bCollectRenderStats)
-                SurfaceRenderMs = std::chrono::duration<double, std::milli>(
-                    FRenderClock::now() - SurfaceStart).count();
-
-            FRenderClock::time_point RetireStart =
-                bCollectRenderStats ? FRenderClock::now() : FRenderClock::time_point{};
-            if (RendererScenes.IsValid())
-                RendererScenes->CollectRetiredResources();
-            if (bCollectRenderStats)
-            {
-                const FRenderClock::time_point RenderThreadEnd = FRenderClock::now();
-                RetireResourcesMs = std::chrono::duration<double, std::milli>(
-                    RenderThreadEnd - RetireStart).count();
-                RenderThreadWorkMs = std::chrono::duration<double, std::milli>(
-                    RenderThreadEnd - RenderThreadStart).count();
-            }
-        }))
+        if (!FlushPendingSceneUpdates())
         {
             TELOS_LOG(LogCore, Error,
-                "[Engine] Failed to dispatch the frame to the Render Thread.");
+                "[Engine] Failed to queue pending scene updates; frame rendering was skipped.");
         }
-        RenderSyncMs = bCollectRenderStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+        else
+        {
+            FRenderThread::FCommand RenderCommand = CreateRenderCommand(DeltaSeconds);
+            FEngineFrameMetrics Metrics;
+            Metrics.bCollectStats = bCollectRenderStats;
+            Metrics.ApplicationPumpMs = ApplicationPumpMs;
+            Metrics.GameplayTickMs = GameplayTickMs;
+            Metrics.PrepareRenderMs = PrepareRenderMs;
+            Metrics.GameFrameSubmitMs = bCollectRenderStats
+                ? ElapsedMs(FrameStart, FClock::now()) : 0.0;
+            Metrics.EnqueuedAt = bCollectRenderStats ? FClock::now() : FClock::time_point{};
+
+            {
+                std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
+                ++RenderFrameState->FramesInFlight;
+            }
+
+            FSurfaceApplication* ApplicationPtr = &Application;
+            if (!RenderThread->Enqueue(
+                [this, RenderCommand = std::move(RenderCommand), ApplicationPtr,
+                    DeltaSeconds, Metrics]() mutable
+            {
+                using FRenderClock = std::chrono::steady_clock;
+                const FRenderClock::time_point RenderThreadStart =
+                    Metrics.bCollectStats ? FRenderClock::now() : FRenderClock::time_point{};
+
+                if (Metrics.bCollectStats)
+                {
+                    Metrics.RenderQueueWaitMs = std::chrono::duration<double, std::milli>(
+                        RenderThreadStart - Metrics.EnqueuedAt).count();
+                }
+
+                try
+                {
+                    ApplicationPtr->RenderFrame(
+                        DeltaSeconds,
+                        [&RenderCommand, &Metrics]()
+                        {
+                            const FRenderClock::time_point SceneStart =
+                                Metrics.bCollectStats ? FRenderClock::now()
+                                                      : FRenderClock::time_point{};
+                            if (RenderCommand)
+                                RenderCommand();
+                            if (Metrics.bCollectStats)
+                            {
+                                Metrics.SceneViewportRenderMs =
+                                    std::chrono::duration<double, std::milli>(
+                                        FRenderClock::now() - SceneStart).count();
+                            }
+                        },
+                        Metrics.bCollectStats ? &Metrics.SurfaceRenderMs : nullptr);
+
+                    const FRenderClock::time_point RetireStart =
+                        Metrics.bCollectStats ? FRenderClock::now() : FRenderClock::time_point{};
+                    if (RendererScenes.IsValid())
+                        RendererScenes->CollectRetiredResources();
+                    if (Metrics.bCollectStats)
+                    {
+                        Metrics.RetireResourcesMs = std::chrono::duration<double, std::milli>(
+                            FRenderClock::now() - RetireStart).count();
+                    }
+                }
+                catch (const std::exception& Error)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[Engine] Render frame failed: {}.", Error.what());
+                }
+                catch (...)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[Engine] Render frame failed with an unknown exception.");
+                }
+
+                if (Metrics.bCollectStats)
+                {
+                    const FRenderClock::time_point RenderThreadEnd = FRenderClock::now();
+                    Metrics.RenderThreadWorkMs = std::chrono::duration<double, std::milli>(
+                        RenderThreadEnd - RenderThreadStart).count();
+                    Metrics.RenderFrameLatencyMs = std::chrono::duration<double, std::milli>(
+                        RenderThreadEnd - Metrics.EnqueuedAt).count();
+                }
+
+                // Release the command's immutable snapshot before signaling a free
+                // frame slot; the viewport manager can now reuse that snapshot buffer.
+                RenderCommand = FRenderThread::FCommand();
+
+                // Always release the in-flight slot, even when scene rendering or
+                // resource retirement raises an exception.
+                CompleteRenderFrame(Metrics);
+            }))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Engine] Failed to dispatch the frame to the Render Thread.");
+                Metrics.bCollectStats = false;
+                CompleteRenderFrame(Metrics);
+            }
+        }
     }
 
     if (Application.IsExitRequested())
         RequestExit();
+}
 
-    if (bCollectRenderStats)
+bool REngine::WaitForRenderFrameSlot()
+{
+    if (!RenderFrameState.IsValid())
+        return false;
+
+    std::unique_lock<std::mutex> Lock(RenderFrameState->Mutex);
+    RenderFrameState->FrameSlotAvailable.wait(Lock, [this]()
     {
-        const double RenderQueueWaitMs =
-            std::max(0.0, RenderSyncMs - RenderThreadWorkMs);
-        const double TotalFrameMs = ElapsedMs(FrameStart, FClock::now());
-        const double Samples[9] = {
-            ApplicationPumpMs, GameplayTickMs, PrepareRenderMs,
-            RenderQueueWaitMs, RenderThreadWorkMs, SceneViewportRenderMs,
-            SurfaceRenderMs, RetireResourcesMs, TotalFrameMs
-        };
+        return RenderFrameState->FramesInFlight
+                < FRenderFrameState::MaxFramesInFlight
+            || !RenderFrameState->bAcceptingFrames;
+    });
+    return RenderFrameState->bAcceptingFrames;
+}
 
-        for (uint32_t Index = 0; Index < 9; ++Index)
-        {
-            RenderStatsAccumulatedMs[Index] += Samples[Index];
-            RenderStatsMaximumMs[Index] = std::max(RenderStatsMaximumMs[Index], Samples[Index]);
-        }
+bool REngine::FlushPendingSceneUpdates()
+{
+    if (!RenderFrameState.IsValid()
+        || RenderFrameState->PendingSceneUpdates.empty())
+    {
+        return true;
+    }
 
-        if (++RenderStatsFrameCount >= 120)
+    if (!RenderThread.IsValid() || !RenderThread->IsRunning())
+        return false;
+
+    auto Updates = std::make_shared<std::vector<FRenderThread::FCommand>>(
+        std::move(RenderFrameState->PendingSceneUpdates));
+    RenderFrameState->PendingSceneUpdates.clear();
+
+    if (RenderThread->Enqueue([this, Updates]()
+    {
+        for (FRenderThread::FCommand& Update : *Updates)
+            if (Update)
+                Update();
+    }))
+    {
+        return true;
+    }
+
+    RenderFrameState->PendingSceneUpdates = std::move(*Updates);
+    return false;
+}
+
+void REngine::CompleteRenderFrame(const FEngineFrameMetrics& Metrics)
+{
+    using FClock = std::chrono::steady_clock;
+    if (!RenderFrameState.IsValid())
+        return;
+
+    double Averages[11] = {};
+    double MaxRenderLatencyMs = 0.0;
+    double RenderCompletionFPS = 0.0;
+    uint32_t CompletedSampleCount = 0;
+
+    {
+        std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
+
+        if (Metrics.bCollectStats)
         {
-            const double Scale = 1.0 / static_cast<double>(RenderStatsFrameCount);
-            TELOS_LOG(LogCore, Info,
-                "[EngineStats] frames={} avg_fps={} avg_ms: app_pump={} gameplay={} prepare_render={} "
-                "render_queue_wait={} render_thread_work={} scene_viewports={} surface_render={} "
-                "retire_resources={} total_frame={} max_total_frame_ms={}.",
-                RenderStatsFrameCount,
-                1000.0 / (RenderStatsAccumulatedMs[8] * Scale),
-                RenderStatsAccumulatedMs[0] * Scale,
-                RenderStatsAccumulatedMs[1] * Scale,
-                RenderStatsAccumulatedMs[2] * Scale,
-                RenderStatsAccumulatedMs[3] * Scale,
-                RenderStatsAccumulatedMs[4] * Scale,
-                RenderStatsAccumulatedMs[5] * Scale,
-                RenderStatsAccumulatedMs[6] * Scale,
-                RenderStatsAccumulatedMs[7] * Scale,
-                RenderStatsAccumulatedMs[8] * Scale,
-                RenderStatsMaximumMs[8]);
-            RenderStatsFrameCount = 0;
-            for (uint32_t Index = 0; Index < 9; ++Index)
+            const FClock::time_point CompletionTime = FClock::now();
+            double CompletionIntervalMs = 0.0;
+            if (RenderFrameState->LastCompletionTime != FClock::time_point{})
             {
-                RenderStatsAccumulatedMs[Index] = 0.0;
-                RenderStatsMaximumMs[Index] = 0.0;
+                CompletionIntervalMs = std::chrono::duration<double, std::milli>(
+                    CompletionTime - RenderFrameState->LastCompletionTime).count();
+                ++RenderFrameState->StatsCompletionIntervalCount;
+            }
+            RenderFrameState->LastCompletionTime = CompletionTime;
+
+            const double Samples[11] = {
+                Metrics.ApplicationPumpMs,
+                Metrics.GameplayTickMs,
+                Metrics.PrepareRenderMs,
+                Metrics.RenderQueueWaitMs,
+                Metrics.RenderThreadWorkMs,
+                Metrics.SceneViewportRenderMs,
+                Metrics.SurfaceRenderMs,
+                Metrics.RetireResourcesMs,
+                Metrics.GameFrameSubmitMs,
+                Metrics.RenderFrameLatencyMs,
+                CompletionIntervalMs
+            };
+            for (uint32_t Index = 0; Index < 11; ++Index)
+            {
+                RenderFrameState->StatsAccumulatedMs[Index] += Samples[Index];
+                if (Index < 10)
+                {
+                    RenderFrameState->StatsMaximumMs[Index] =
+                        std::max(RenderFrameState->StatsMaximumMs[Index], Samples[Index]);
+                }
+            }
+
+            if (++RenderFrameState->StatsFrameCount >= 120)
+            {
+                CompletedSampleCount = RenderFrameState->StatsFrameCount;
+                for (uint32_t Index = 0; Index < 11; ++Index)
+                    Averages[Index] =
+                        RenderFrameState->StatsAccumulatedMs[Index]
+                        / static_cast<double>(CompletedSampleCount);
+                MaxRenderLatencyMs = RenderFrameState->StatsMaximumMs[9];
+                if (RenderFrameState->StatsCompletionIntervalCount > 0)
+                {
+                    const double AverageInterval =
+                        RenderFrameState->StatsAccumulatedMs[10]
+                        / static_cast<double>(RenderFrameState->StatsCompletionIntervalCount);
+                    if (AverageInterval > 0.0)
+                        RenderCompletionFPS = 1000.0 / AverageInterval;
+                }
+
+                RenderFrameState->StatsFrameCount = 0;
+                RenderFrameState->StatsCompletionIntervalCount = 0;
+                for (uint32_t Index = 0; Index < 11; ++Index)
+                    RenderFrameState->StatsAccumulatedMs[Index] = 0.0;
+                for (uint32_t Index = 0; Index < 10; ++Index)
+                    RenderFrameState->StatsMaximumMs[Index] = 0.0;
             }
         }
+
+        if (RenderFrameState->FramesInFlight > 0)
+            --RenderFrameState->FramesInFlight;
+    }
+
+    RenderFrameState->FrameSlotAvailable.notify_one();
+
+    if (CompletedSampleCount > 0)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[EngineStats] frames={} render_completion_fps={} avg_ms: app_pump={} gameplay={} "
+            "prepare_render={} render_queue_wait={} render_thread_work={} scene_viewports={} "
+            "surface_render={} retire_resources={} game_frame_submit={} render_frame_latency={} "
+            "max_render_frame_latency={}.",
+            CompletedSampleCount,
+            RenderCompletionFPS,
+            Averages[0], Averages[1], Averages[2], Averages[3], Averages[4],
+            Averages[5], Averages[6], Averages[7], Averages[8], Averages[9],
+            MaxRenderLatencyMs);
     }
 }
 
@@ -469,16 +680,21 @@ void REngine::PrepareRender(float DeltaSeconds)
 
 FRenderThread::FCommand REngine::CreateRenderCommand(float)
 {
-    // Capture renderer-owned state on the Game Thread. The Render Thread command
-    // must not call back into REngine or dereference a gameplay object.
+    // Move this frame's immutable view data into the command. The next Game Thread
+    // PrepareRender may now build another snapshot without touching this one.
+    std::shared_ptr<FPreparedSceneFrame> PreparedFrame;
+    if (SceneViewportManager)
+        PreparedFrame = SceneViewportManager->TakePreparedFrame();
+
     return [ViewportManager = SceneViewportManager,
             RendererScenesPtr = RendererScenes.Get(),
             ShaderPrograms = ShaderProgramFactory,
+            PreparedFrame = std::move(PreparedFrame),
             bEnableRenderStats = GetEnableRenderStats()]()
     {
         if (ViewportManager && RendererScenesPtr)
             ViewportManager->RenderPrepared(
-                *RendererScenesPtr, ShaderPrograms, bEnableRenderStats);
+                *RendererScenesPtr, ShaderPrograms, PreparedFrame, bEnableRenderStats);
     };
 }
 
@@ -487,6 +703,9 @@ bool REngine::CreateRendererScene(uint64_t SceneId)
 {
     FThreadContext::CheckGameThread("REngine::CreateRendererScene");
     if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return false;
+
+    if (!FlushPendingSceneUpdates())
         return false;
 
     bool bCreated = false;
@@ -505,6 +724,13 @@ void REngine::DestroyRendererScene(uint64_t SceneId)
     if (!RenderThread.IsValid() || !RendererScenes.IsValid())
         return;
 
+    if (!FlushPendingSceneUpdates())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Failed to queue scene updates before destroying scene {}.", SceneId);
+        return;
+    }
+
     RenderThread->ExecuteSync([this, SceneId]()
     {
         RendererScenes->DestroyScene(SceneId);
@@ -521,16 +747,17 @@ void REngine::RegisterWorldPrimitive(
         return;
 
     const FScenePrimitive Primitive = MakeScenePrimitive(Data);
-    bool bRegistered = false;
-    if (!RenderThread->ExecuteSync([this, SceneId, ComponentId, Primitive, &bRegistered]()
-    {
-        bRegistered = RendererScenes->RegisterPrimitive(SceneId, ComponentId, Primitive);
-    }) || !bRegistered)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[Engine] Failed to register component {} in Renderer scene {}.",
-            ComponentId, SceneId);
-    }
+    RenderFrameState->PendingSceneUpdates.emplace_back(
+        [this, SceneId, ComponentId, Primitive]()
+        {
+            if (!RendererScenes
+                || !RendererScenes->RegisterPrimitive(SceneId, ComponentId, Primitive))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Engine] Failed to register component {} in Renderer scene {}.",
+                    ComponentId, SceneId);
+            }
+        });
 }
 
 void REngine::UpdateWorldPrimitive(
@@ -543,10 +770,12 @@ void REngine::UpdateWorldPrimitive(
         return;
 
     const FScenePrimitive Primitive = MakeScenePrimitive(Data);
-    RenderThread->ExecuteSync([this, SceneId, ComponentId, Primitive]()
-    {
-        RendererScenes->UpdatePrimitive(SceneId, ComponentId, Primitive);
-    });
+    RenderFrameState->PendingSceneUpdates.emplace_back(
+        [this, SceneId, ComponentId, Primitive]()
+        {
+            if (RendererScenes)
+                RendererScenes->UpdatePrimitive(SceneId, ComponentId, Primitive);
+        });
 }
 
 void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
@@ -555,8 +784,10 @@ void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
     if (!RenderThread.IsValid() || !RendererScenes.IsValid())
         return;
 
-    RenderThread->ExecuteSync([this, SceneId, ComponentId]()
-    {
-        RendererScenes->UnregisterPrimitive(SceneId, ComponentId);
-    });
+    RenderFrameState->PendingSceneUpdates.emplace_back(
+        [this, SceneId, ComponentId]()
+        {
+            if (RendererScenes)
+                RendererScenes->UnregisterPrimitive(SceneId, ComponentId);
+        });
 }

@@ -17,6 +17,8 @@ class IShaderProgramFactory;
 class FRendererSceneManager;
 class FSceneViewportManager;
 struct FPrimitiveComponentRenderData;
+struct FRenderFrameState;
+struct FEngineFrameMetrics;
 
 enum class EWorldContextType : uint8_t
 {
@@ -114,6 +116,9 @@ private:
         uint64_t ComponentId,
         const FPrimitiveComponentRenderData& Data);
     void UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId);
+    bool WaitForRenderFrameSlot();
+    bool FlushPendingSceneUpdates();
+    void CompleteRenderFrame(const FEngineFrameMetrics& Metrics);
 
     RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.
     TArray<FWorldContext> WorldContexts;
@@ -124,10 +129,6 @@ private:
     TUniquePtr<FRendererSceneManager> RendererScenes;
     TSharedPtr<FSceneViewportManager> SceneViewportManager;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
-
-    // Opt-in rolling CPU frame timing window (120 frames).
-    uint64_t RenderStatsFrameCount = 0;
-    double RenderStatsAccumulatedMs[9] = {};
-    double RenderStatsMaximumMs[9] = {};
+    TUniquePtr<FRenderFrameState> RenderFrameState;
 };
 extern Engine_API class REngine* GEngine;

@@ -7,6 +7,7 @@
 #include "Window/SurfaceWindowManager.h"
 
 #include <cassert>
+#include <chrono>
 
 namespace
 {
@@ -29,8 +30,10 @@ void FSurfaceApplication::Destroy()
     }
 
     FSurfaceApplication* Application = GSurfaceApplication;
-    GSurfaceApplication = nullptr;
+    // Keep the singleton reachable during Shutdown: window teardown can notify
+    // Engine viewport handlers, which share the render-state lock recursively.
     Application->Shutdown();
+    GSurfaceApplication = nullptr;
     delete Application;
 }
 
@@ -71,6 +74,7 @@ void FSurfaceApplication::Initialize(FRenderDevice* InDevice)
 
 void FSurfaceApplication::Shutdown()
 {
+    auto RenderStateLock = LockRenderState();
     // Render targets must go before the native windows they present into. The borrowed
     // RenderCore device is owned by Engine and is not shut down here.
     while (!Windows.IsEmpty())
@@ -120,6 +124,7 @@ bool FSurfaceApplication::AddWindow(
     const TSharedRef<SurfaceWindow>& Window,
     bool bShowImmediately)
 {
+    auto RenderStateLock = LockRenderState();
     if (!bInitialized)
     {
         TELOS_LOG(LogCore, Error,
@@ -179,6 +184,8 @@ bool FSurfaceApplication::AddWindow(
         return false;
     }
 
+    Window->LastFramebufferWidth = FramebufferWidth;
+    Window->LastFramebufferHeight = FramebufferHeight;
     Windows.Add(Window);
     WindowManager->RegisterWindow(*Window);
 
@@ -192,6 +199,7 @@ bool FSurfaceApplication::AddWindow(
 
 bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
 {
+    auto RenderStateLock = LockRenderState();
     for (int32 Index = 0; Index < Windows.Num(); ++Index)
     {
         if (Windows[Index].Get() != Window.Get())
@@ -281,27 +289,32 @@ void FSurfaceApplication::Tick()
         int32 FramebufferHeight = 0;
         Window->NativeWindow->GetFramebufferSize(FramebufferWidth, FramebufferHeight);
 
-        FSurfaceRenderTarget* Target = Window->GetRenderTarget();
-        if (!Target || FramebufferWidth <= 0 || FramebufferHeight <= 0)
+        if (FramebufferWidth <= 0 || FramebufferHeight <= 0
+            || (Window->LastFramebufferWidth == FramebufferWidth
+                && Window->LastFramebufferHeight == FramebufferHeight))
         {
             continue;
         }
 
-        if (Target->GetWidth() != static_cast<uint32_t>(FramebufferWidth)
-            || Target->GetHeight() != static_cast<uint32_t>(FramebufferHeight))
+        // Only a real resize takes the render-state lock. Normal event pumping and
+        // gameplay can continue while the previous frame is being rendered.
+        auto RenderStateLock = LockRenderState();
+        if (Window->ResizeRenderObjects(
+                static_cast<uint32_t>(FramebufferWidth),
+                static_cast<uint32_t>(FramebufferHeight)))
         {
-            if (Window->ResizeRenderObjects(
-                    static_cast<uint32_t>(FramebufferWidth),
-                    static_cast<uint32_t>(FramebufferHeight)))
+            // Publish the applied dimensions before notifying viewport layers; their
+            // GameResolution query must observe the same size as the resized targets.
+            Window->LastFramebufferWidth = FramebufferWidth;
+            Window->LastFramebufferHeight = FramebufferHeight;
+
+            ISurfaceInputHandler* Handler = Window->GetInputHandler();
+            if (Handler)
             {
-                ISurfaceInputHandler* Handler = Window->GetInputHandler();
-                if (Handler)
-                {
-                    Handler->OnSurfaceResize(
-                        *Window,
-                        static_cast<uint32_t>(FramebufferWidth),
-                        static_cast<uint32_t>(FramebufferHeight));
-                }
+                Handler->OnSurfaceResize(
+                    *Window,
+                    static_cast<uint32_t>(FramebufferWidth),
+                    static_cast<uint32_t>(FramebufferHeight));
             }
         }
     }
@@ -316,17 +329,40 @@ void FSurfaceApplication::Tick()
 
 }
 
-void FSurfaceApplication::Render(float DeltaSeconds)
+void FSurfaceApplication::RenderFrame(
+    float DeltaSeconds,
+    const std::function<void()>& BeforeSurfaceRender,
+    double* OutSurfaceRenderMs)
 {
+    auto RenderStateLock = LockRenderState();
+    if (OutSurfaceRenderMs)
+        *OutSurfaceRenderMs = 0.0;
+
+    // Scene rendering is independent of whether a window compositor is currently
+    // available, preserving the old Engine ordering for headless/failed-surface cases.
+    if (BeforeSurfaceRender)
+        BeforeSurfaceRender();
+
     if (!bInitialized || !SurfaceRenderer || !SurfaceRenderer->IsInitialized())
-    {
         return;
-    }
+
+    const std::chrono::steady_clock::time_point SurfaceStart =
+        OutSurfaceRenderMs ? std::chrono::steady_clock::now()
+                           : std::chrono::steady_clock::time_point{};
 
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
-    {
         SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
+
+    if (OutSurfaceRenderMs)
+    {
+        *OutSurfaceRenderMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - SurfaceStart).count();
     }
+}
+
+void FSurfaceApplication::Render(float DeltaSeconds)
+{
+    RenderFrame(DeltaSeconds, std::function<void()>(), nullptr);
 }
 
 bool FSurfaceApplication::IsExitRequested() const

@@ -1,4 +1,5 @@
 #include "Engine/SceneViewport.h"
+#include "Engine/SceneViewportRenderData.h"
 
 #include "Core.h"
 #include "Async/ThreadContext.h"
@@ -82,11 +83,8 @@ bool FSceneViewport::Create(
 
 void FSceneViewport::Destroy()
 {
-    PreparedView.Reset();
+    AdvanceStateGeneration();
     WorldId = 0;
-    PreparedSceneId = 0;
-    PreparedDeltaSeconds = 0.0f;
-    bHasPreparedView = false;
     SceneRenderer.Reset();
     Pass.Reset();
     bFocused = false;
@@ -119,29 +117,36 @@ RWorld* FSceneViewport::GetWorld() const
         : nullptr;
 }
 
-void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
+bool FSceneViewport::BuildRenderSnapshot(
+    float DeltaSeconds,
+    FSceneViewportRenderData& OutData) const
 {
-    FThreadContext::CheckGameThread("FSceneViewport::PrepareRenderScene");
-    PreparedView.Reset();
-    PreparedSceneId = 0;
-    PreparedDeltaSeconds = 0.0f;
-    bHasPreparedView = false;
+    FThreadContext::CheckGameThread(
+        "bool FSceneViewport::BuildRenderSnapshot");
+
+    OutData = FSceneViewportRenderData{};
+    OutData.SceneId = WorldId;
+    OutData.ViewportGeneration = StateGeneration;
+    OutData.DeltaSeconds = DeltaSeconds;
+
+    if (!IsViewportValid())
+        return false;
 
     RWorld* World = GetWorld();
-    if (!IsViewportValid() || !World)
-        return;
+    if (!World)
+        return false;
 
     FRenderTargetResource* Resource = OwnedTarget.Get();
     WCamera* Camera = World->GetActiveCamera();
     WCameraComponent* CameraComponent = Camera ? nullptr : World->GetActiveCameraComponent();
     if (!Resource || !Pass.IsValid() || (!Camera && !CameraComponent))
-        return;
+        return false;
 
     const FIntRect& Rect = GetRect();
     const float Width = static_cast<float>(Rect.Width());
     const float Height = static_cast<float>(Rect.Height());
     if (Width <= 0.0f || Height <= 0.0f)
-        return;
+        return false;
 
     const float FieldOfView = Camera ? Camera->GetFieldOfView() : CameraComponent->GetFieldOfView();
     const float NearClip = Camera ? Camera->GetNearClipPlane() : CameraComponent->GetNearClipPlane();
@@ -149,11 +154,9 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
     if (!(FieldOfView > 0.0f && FieldOfView < 180.0f
         && NearClip > 0.0f && FarClip > NearClip))
     {
-        return;
+        return false;
     }
 
-    // Camera and World access stays on the Game Thread. Only the completed view
-    // matrices and renderer-owned scene reference cross to the Render Thread.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
     const FRotator3f Rotation = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
     const FVector3f Forward = FVector3f::RotateVector(
@@ -192,66 +195,61 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
     }};
     View.ViewProjectionMatrix = View.ViewMatrix * View.ProjectionMatrix;
 
-    PreparedView = MakeUnique<FSceneView>();
-    *PreparedView = View;
-    PreparedSceneId = WorldId;
-    PreparedDeltaSeconds = DeltaSeconds;
-    bHasPreparedView = true;
+    OutData.View = View;
+    OutData.bHasView = true;
+    return true;
 }
 
 void FSceneViewport::RenderPreparedScene(
     FRendererSceneManager& Scenes,
     IShaderProgramFactory* ShaderPrograms,
+    const FSceneViewportRenderData& RenderData,
     bool bEnableRenderStats)
 {
     FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
 
     if (!IsViewportValid())
+        return;
+
+    // A queued snapshot may outlive a target resize. Never apply an old view rect
+    // or projection to the replacement attachments; clear once and use next frame's
+    // freshly captured camera data.
+    if (RenderData.ViewportGeneration != StateGeneration)
     {
-        PreparedView.Reset();
-        bHasPreparedView = false;
+        ClearSceneTarget();
+        return;
+    }
+
+    if (!RenderData.bHasView)
+    {
+        ClearSceneTarget();
         return;
     }
 
     // No World or gameplay pointer is read here. Resolve scene state solely through
     // the Renderer-owned scene manager on the Render Thread.
-    if (!bHasPreparedView || !PreparedView)
-    {
-        ClearSceneTarget();
-        return;
-    }
-
-    FScene* Scene = Scenes.FindScene(PreparedSceneId);
+    FScene* Scene = Scenes.FindScene(RenderData.SceneId);
     FRenderTargetResource* Resource = OwnedTarget.Get();
     if (!Scene || !Resource || !Pass.IsValid())
     {
         ClearSceneTarget();
-        PreparedView.Reset();
-        PreparedSceneId = 0;
-        PreparedDeltaSeconds = 0.0f;
-        bHasPreparedView = false;
         return;
     }
 
-    FSceneViewFamily ViewFamily(*Scene, *Resource, PreparedDeltaSeconds);
-    ViewFamily.AddView(*PreparedView);
+    FSceneViewFamily ViewFamily(*Scene, *Resource, RenderData.DeltaSeconds);
+    ViewFamily.AddView(RenderData.View);
 
     FSceneRenderContext Context{
         *Resource,
-        PreparedView->ViewRect,
+        RenderData.View.ViewRect,
         *Pass.Get(),
-        PreparedDeltaSeconds,
+        RenderData.DeltaSeconds,
         ShaderPrograms,
         bEnableRenderStats
     };
 
     if (SceneRenderer)
         SceneRenderer->RenderViewFamily(Context, ViewFamily);
-
-    PreparedView.Reset();
-    PreparedSceneId = 0;
-    PreparedDeltaSeconds = 0.0f;
-    bHasPreparedView = false;
 }
 
 bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
@@ -271,6 +269,7 @@ bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
     if (!Pass.IsValid())
         return false;
 
+    AdvanceStateGeneration();
     FViewport::Resize(Width, Height);
     return true;
 }
@@ -280,6 +279,7 @@ void FSceneViewport::OnSurfaceResized(uint32_t Width, uint32_t Height)
     if (Width == 0 || Height == 0)
     {
         SetRect(FIntRect());
+        AdvanceStateGeneration();
         return;
     }
 
@@ -292,6 +292,14 @@ void FSceneViewport::OnSurfaceResized(uint32_t Width, uint32_t Height)
         ClampRectToTarget();
 
     SetRect(Definition.Rect);
+    AdvanceStateGeneration();
+}
+
+void FSceneViewport::AdvanceStateGeneration()
+{
+    ++StateGeneration;
+    if (StateGeneration == 0)
+        ++StateGeneration;
 }
 
 bool FSceneViewport::IsViewportValid() const

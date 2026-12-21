@@ -14,9 +14,10 @@ class FRenderPass;
 class FRenderTargetResource;
 class FSceneRenderer;
 class FRendererSceneManager;
-struct FSceneView;
+class FSceneViewportManager;
 class IShaderProgramFactory;
 class RWorld;
+struct FSceneViewportRenderData;
 
 // Engine-owned description of a scene view. Window placement is retained here for
 // input mapping and Surface presentation, while rendering uses an independent target.
@@ -47,13 +48,6 @@ public:
     void SetWorld(RWorld* InWorld);
     RWorld* GetWorld() const;
 
-    // Game Thread: read camera/world state and build an immutable view snapshot.
-    void PrepareRenderScene(float DeltaSeconds);
-    // Render Thread: resolve the Renderer-owned scene and consume the prepared view.
-    void RenderPreparedScene(
-        FRendererSceneManager& Scenes,
-        IShaderProgramFactory* ShaderPrograms,
-        bool bEnableRenderStats = false);
     bool ResizeTarget(uint32_t Width, uint32_t Height);
     void OnSurfaceResized(uint32_t Width, uint32_t Height);
 
@@ -70,17 +64,25 @@ public:
     FOnInput OnInput;
 
 private:
+    friend class FSceneViewportManager;
+
+    // Internal Game Thread snapshot capture and Render Thread consumption.
+    bool BuildRenderSnapshot(float DeltaSeconds, FSceneViewportRenderData& OutData) const;
+    void RenderPreparedScene(
+        FRendererSceneManager& Scenes,
+        IShaderProgramFactory* ShaderPrograms,
+        const FSceneViewportRenderData& RenderData,
+        bool bEnableRenderStats = false);
+
     void ClampRectToTarget();
     void ClearSceneTarget();
+    void AdvanceStateGeneration();
 
     FSceneViewportDefinition Definition;
     TUniquePtr<FRenderTargetResource> OwnedTarget;
     TUniquePtr<FSceneRenderer> SceneRenderer;
     TUniquePtr<FRenderPass> Pass;
-    TUniquePtr<FSceneView> PreparedView;
     uint64_t WorldId = 0;
-    uint64_t PreparedSceneId = 0;
-    float PreparedDeltaSeconds = 0.0f;
-    bool bHasPreparedView = false;
+    uint64_t StateGeneration = 1;
     bool bFocused = false;
 };
