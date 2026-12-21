@@ -154,8 +154,8 @@ void RRenderTestEngine::Init()
 
     bRenderTestsInitialized = true;
     TELOS_LOG(LogCore, Info,
-        "[RenderTest] Initialized {} shared-program primitives, two offscreen targets, "
-        "a compute submission and a copy-queue retirement check.",
+        "[RenderTest] Initialized {} shared-program scene primitives and two offscreen stress targets. "
+        "Optional compute/copy checks report their results separately.",
         TestPrimitives.Num());
 }
 
@@ -349,7 +349,22 @@ bool RRenderTestEngine::InitializeComputeTest()
     if (!Device || !ShaderFactory)
         return false;
 
-    if (!Device->GetCapabilities().bComputeShaders)
+    bool bComputeSupported = false;
+    bool bCapabilityQuerySucceeded = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [Device, &bComputeSupported, &bCapabilityQuerySucceeded]()
+        {
+            bCapabilityQuerySucceeded = Device->ExecuteRHICommand(
+                [&bComputeSupported](IRHIDevice& RHI)
+                {
+                    bComputeSupported = RHI.GetCapabilities().bComputeShaders;
+                    return true;
+                });
+        });
+    if (!bRenderThreadExecuted || !bCapabilityQuerySucceeded)
+        return false;
+
+    if (!bComputeSupported)
     {
         TELOS_LOG(LogCore, Warning, "[RenderTest] Compute shaders are unsupported; compute test skipped.");
         return true;
@@ -366,7 +381,7 @@ bool RRenderTestEngine::InitializeComputeTest()
     Source.bKeepIntermediate = true;
 
     bool bSubmitted = false;
-    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+    const bool bInitialized = ExecuteRenderThreadCommand(
         [this, Device, &Program, &OutputBuffer, &Source, ShaderFactory, &bSubmitted]()
         {
             bSubmitted = Device->ExecuteRHICommand(
@@ -389,24 +404,31 @@ bool RRenderTestEngine::InitializeComputeTest()
                     const FShaderProgramParameter* OutputParameter = Program->FindParameter("u_Output");
                     if (!OutputParameter
                         || !ComputePass->BindStorageBuffer(0, OutputParameter->BindingIndex, OutputBuffer)
-                        || !ComputePass->Dispatch(1, 1, 1))
+                        || !ComputePass->Dispatch(1, 1, 1)
+                        || !ComputePass->End())
                     {
                         return false;
                     }
 
+                    // Drop all external ownership before Begin waits the submitted
+                    // dispatch fence. FComputePass must be the sole resource owner.
+                    Program.Reset();
+                    OutputBuffer.Reset();
+
+                    if (!ComputePass->Begin())
+                        return false;
                     return ComputePass->End();
                 });
         });
 
-    if (!bRenderThreadExecuted || !bSubmitted)
+    if (!bInitialized || !bSubmitted)
     {
         ComputePass.Reset();
         return false;
     }
 
-    // The pass must be the only remaining owner until its submission fence completes.
-    Program.Reset();
-    OutputBuffer.Reset();
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest] Compute dispatch completed with shared owners released only after its submission fence.");
     return true;
 }
 
