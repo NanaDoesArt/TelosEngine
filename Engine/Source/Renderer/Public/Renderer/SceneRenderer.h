@@ -7,6 +7,7 @@
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderTargetResource.h"
 #include "RenderCore/ShaderProgramFactory.h"
+#include "Templates/SmartPointer.h"
 
 // Scene rendering receives a target and a view-local command context. This contract
 // belongs to Renderer; it is deliberately unrelated to Surface composition.
@@ -35,10 +36,10 @@ private:
     {
         uint64_t PrimitiveId = 0;
         FShaderProgramSourceDesc SourceDesc;
-        TUniquePtr<FShaderProgram> Program;
+        TSharedPtr<FShaderProgram> Program;
     };
 
-    FShaderProgram* FindOrCreateProgram(
+    TSharedPtr<FShaderProgram> FindOrCreateProgram(
         FSceneRenderContext& Context,
         const struct FScenePrimitive& Primitive);
 
