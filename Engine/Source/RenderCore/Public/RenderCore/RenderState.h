@@ -222,3 +222,99 @@ struct FRenderPipelineState
     // One state is supplied for each color attachment when the array is non-empty.
     TArray<FRenderBlendAttachmentState> ColorBlendStates;
 };
+
+inline bool operator==(const FRenderVertexAttribute& A, const FRenderVertexAttribute& B)
+{
+    return A.Element == B.Element && A.Format == B.Format && A.Offset == B.Offset;
+}
+
+inline bool operator!=(const FRenderVertexAttribute& A, const FRenderVertexAttribute& B)
+{
+    return !(A == B);
+}
+
+inline bool operator==(const FRenderVertexLayout& A, const FRenderVertexLayout& B)
+{
+    if (A.Stride != B.Stride || A.AttributeCount != B.AttributeCount)
+        return false;
+    for (uint8_t Index = 0; Index < A.AttributeCount; ++Index)
+    {
+        if (A.Attributes[Index] != B.Attributes[Index])
+            return false;
+    }
+    return true;
+}
+
+inline bool operator!=(const FRenderVertexLayout& A, const FRenderVertexLayout& B)
+{
+    return !(A == B);
+}
+
+inline bool operator==(const FRenderBlendAttachmentState& A, const FRenderBlendAttachmentState& B)
+{
+    return A.bEnabled == B.bEnabled
+        && A.SourceColor == B.SourceColor
+        && A.DestinationColor == B.DestinationColor
+        && A.ColorOperation == B.ColorOperation
+        && A.SourceAlpha == B.SourceAlpha
+        && A.DestinationAlpha == B.DestinationAlpha
+        && A.AlphaOperation == B.AlphaOperation
+        && A.WriteMask == B.WriteMask;
+}
+
+inline bool operator!=(const FRenderBlendAttachmentState& A, const FRenderBlendAttachmentState& B)
+{
+    return !(A == B);
+}
+
+inline bool operator==(const FRenderStencilFaceState& A, const FRenderStencilFaceState& B)
+{
+    return A.Compare == B.Compare
+        && A.StencilFail == B.StencilFail
+        && A.DepthFail == B.DepthFail
+        && A.Pass == B.Pass;
+}
+
+inline bool operator!=(const FRenderStencilFaceState& A, const FRenderStencilFaceState& B)
+{
+    return !(A == B);
+}
+
+inline bool operator==(const FRenderPipelineState& A, const FRenderPipelineState& B)
+{
+    if (A.CullMode != B.CullMode
+        || A.DepthCompare != B.DepthCompare
+        || A.bDepthTest != B.bDepthTest
+        || A.bDepthWrite != B.bDepthWrite
+        || A.bBlendEnabled != B.bBlendEnabled
+        || A.FrontFace != B.FrontFace
+        || A.PolygonMode != B.PolygonMode
+        || A.bDepthClampEnabled != B.bDepthClampEnabled
+        || A.bDepthBiasEnabled != B.bDepthBiasEnabled
+        || A.DepthBiasConstant != B.DepthBiasConstant
+        || A.DepthBiasSlope != B.DepthBiasSlope
+        || A.DepthBiasClamp != B.DepthBiasClamp
+        || A.bStencilTest != B.bStencilTest
+        || A.StencilReadMask != B.StencilReadMask
+        || A.StencilWriteMask != B.StencilWriteMask
+        || A.FrontStencil != B.FrontStencil
+        || A.BackStencil != B.BackStencil
+        || A.bAlphaToCoverage != B.bAlphaToCoverage
+        || A.SampleCount != B.SampleCount
+        || A.ColorBlendStates.Num() != B.ColorBlendStates.Num())
+    {
+        return false;
+    }
+
+    for (int32_t Index = 0; Index < A.ColorBlendStates.Num(); ++Index)
+    {
+        if (A.ColorBlendStates[Index] != B.ColorBlendStates[Index])
+            return false;
+    }
+    return true;
+}
+
+inline bool operator!=(const FRenderPipelineState& A, const FRenderPipelineState& B)
+{
+    return !(A == B);
+}

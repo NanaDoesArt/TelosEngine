@@ -150,6 +150,8 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
 
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
+    ActiveUniformShadow.clear();
+    ActiveUniformShadowProgram = nullptr;
     for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
         Block.Offset = 0;
     Frame.ActiveUniformUploadBlockIndex = 0;
@@ -328,6 +330,8 @@ void FRenderPass::BindProgram(FShaderProgram& Program)
     CurrentProgram = nullptr;
     CurrentPipeline = nullptr;
     CurrentBoundTextureSlots.Empty();
+    ActiveUniformShadow.clear();
+    ActiveUniformShadowProgram = nullptr;
     GetActiveFrameResources().ActiveUniformSlices.Empty();
     if (Program.IsCompute() || !Program.IsValid() || !CurrentVertexBuffer)
         return;
@@ -437,6 +441,8 @@ void FRenderPass::BindProgram(const TSharedPtr<FShaderProgram>& Program)
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
         CurrentBoundTextureSlots.Empty();
+        ActiveUniformShadow.clear();
+        ActiveUniformShadowProgram = nullptr;
         if (bHasActiveFrame)
             GetActiveFrameResources().ActiveUniformSlices.Empty();
         return;
@@ -517,12 +523,37 @@ void FRenderPass::BindTexture(
     Frame.RetainedTextures.Add(Texture);
 }
 
-bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
+bool FRenderPass::BeginDrawUniforms(bool bPreservePreviousValues)
+{
+    if (!bRecording || !CurrentProgram || !CurrentProgram->IsValid())
+        return false;
+
+    if (!AllocateUniformSlices(*CurrentProgram, bPreservePreviousValues))
+    {
+        CurrentProgram = nullptr;
+        CurrentPipeline = nullptr;
+        ActiveUniformShadow.clear();
+        ActiveUniformShadowProgram = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues)
 {
     FFrameResources& Frame = GetActiveFrameResources();
     Frame.ActiveUniformSlices.Empty();
     if (Program.UniformBuffers.IsEmpty())
+    {
+        ActiveUniformShadow.clear();
+        ActiveUniformShadowProgram = &Program;
         return true;
+    }
+
+    const bool bCanPreserve =
+        bPreservePreviousValues
+        && ActiveUniformShadowProgram == &Program
+        && ActiveUniformShadow.size() == Program.UniformBuffers.Num();
 
     const uint64_t Alignment = std::max(
         1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
@@ -579,23 +610,35 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program)
             if (BuildSlices(Block.Offset, NewOffset, ScratchUniformSlices)
                 && NewOffset <= Block.Capacity)
             {
-                for (FUniformBindingSlice& Slice : ScratchUniformSlices)
+                std::vector<std::vector<uint8_t>> NewShadow(
+                    static_cast<size_t>(ScratchUniformSlices.Num()));
+                for (int32_t Index = 0; Index < ScratchUniformSlices.Num(); ++Index)
                 {
+                    FUniformBindingSlice& Slice = ScratchUniformSlices[Index];
                     const uint64_t AllocationSize =
                         ((Slice.Size + Alignment - 1) / Alignment) * Alignment;
                     if (AllocationSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
                         return false;
 
-                    if (ScratchZeroBuffer.size() < AllocationSize)
-                        ScratchZeroBuffer.resize(static_cast<size_t>(AllocationSize));
-                    std::fill_n(ScratchZeroBuffer.data(), static_cast<size_t>(AllocationSize), uint8_t{0});
-                    if (!Block.Buffer->Update(Slice.Offset, ScratchZeroBuffer.data(), AllocationSize))
+                    std::vector<uint8_t>& Shadow = NewShadow[static_cast<size_t>(Index)];
+                    Shadow.assign(static_cast<size_t>(AllocationSize), uint8_t{0});
+                    if (bCanPreserve)
+                    {
+                        const std::vector<uint8_t>& Previous =
+                            ActiveUniformShadow[static_cast<size_t>(Index)];
+                        if (Previous.size() == static_cast<size_t>(Slice.Size))
+                            std::copy_n(Previous.data(), Slice.Size, Shadow.data());
+                    }
+                    if (!Block.Buffer->Update(Slice.Offset, Shadow.data(), AllocationSize))
                         return false;
+                    Shadow.resize(static_cast<size_t>(Slice.Size));
                     Slice.Buffer = Block.Buffer.Get();
                 }
 
                 for (const FUniformBindingSlice& Slice : ScratchUniformSlices)
                     Frame.ActiveUniformSlices.Add(Slice);
+                ActiveUniformShadow = std::move(NewShadow);
+                ActiveUniformShadowProgram = &Program;
                 Block.Offset = NewOffset;
                 Frame.ActiveUniformUploadBlockIndex = BlockIndex;
                 return true;
@@ -647,15 +690,26 @@ bool FRenderPass::WriteUniformData(
         return false;
 
     FFrameResources& Frame = GetActiveFrameResources();
-    for (const FUniformBindingSlice& Slice : Frame.ActiveUniformSlices)
+    for (int32_t Index = 0; Index < Frame.ActiveUniformSlices.Num(); ++Index)
     {
+        const FUniformBindingSlice& Slice = Frame.ActiveUniformSlices[Index];
         if (Slice.Program != &Program
             || Slice.RegisterSpace != RegisterSpace
             || Slice.Binding != Binding)
             continue;
         if (!Slice.Buffer || Offset > Slice.Size || Size > Slice.Size - Offset)
             return false;
-        return Slice.Buffer->Update(Slice.Offset + Offset, Data, Size);
+        if (!Slice.Buffer->Update(Slice.Offset + Offset, Data, Size))
+            return false;
+        if (ActiveUniformShadowProgram == &Program
+            && Index < static_cast<int32_t>(ActiveUniformShadow.size()))
+        {
+            std::vector<uint8_t>& Shadow = ActiveUniformShadow[static_cast<size_t>(Index)];
+            if (Offset + Size <= Shadow.size())
+                std::copy_n(static_cast<const uint8_t*>(Data), static_cast<size_t>(Size),
+                    Shadow.data() + Offset);
+        }
+        return true;
     }
     return false;
 }

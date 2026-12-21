@@ -60,6 +60,11 @@ public:
     void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     void BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
+    // Allocates a fresh frame-scoped uniform slice for the currently bound
+    // program without rebinding its pipeline. When bPreservePreviousValues is
+    // set, the previous draw's uniform contents for that program seed the new
+    // slice so consecutive draws only upload uniforms that actually changed.
+    bool BeginDrawUniforms(bool bPreservePreviousValues = false);
     bool Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
     bool DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex = 0);
     bool End();
@@ -71,7 +76,7 @@ private:
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
     bool Submit();
-    bool AllocateUniformSlices(FShaderProgram& Program);
+    bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false);
     bool WriteUniformData(
         const FShaderProgram& Program,
         uint32_t RegisterSpace,
@@ -155,7 +160,10 @@ private:
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
     // Reused by every draw; Empty() preserves capacity between draws and frames.
     TArray<FRHIBindingOffset> ScratchDynamicOffsets;
-    std::vector<uint8_t> ScratchZeroBuffer;
+    // CPU shadow of the active program's frame-scoped uniform slices, used to
+    // seed a new draw's slice when consecutive draws share a program.
+    std::vector<std::vector<uint8_t>> ActiveUniformShadow;
+    const FShaderProgram* ActiveUniformShadowProgram = nullptr;
     TArray<uint32_t> CurrentBoundTextureSlots;
     IRHIGraphicsPipeline* CurrentPipeline = nullptr;
     FShaderProgram* CurrentProgram = nullptr;
