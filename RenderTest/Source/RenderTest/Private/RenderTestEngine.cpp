@@ -229,6 +229,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
         return false;
 
     TestVertexBuffer = MakeShared<FVertexBuffer>();
+    TestIndexBuffer = MakeShared<FIndexBuffer>();
     TestProgram = MakeShared<FShaderProgram>();
     TestTexture = MakeShared<FTexture>();
     OffscreenTargetA = MakeUnique<FRenderTargetResource>();
@@ -239,6 +240,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
         {{0.0f,  0.75f, -0.75f}, {1.0f, 0.0f}},
         {{0.0f,  0.00f,  0.75f}, {0.5f, 1.0f}}
     }};
+    const std::array<uint16_t, 3> Indices{{0, 1, 2}};
 
     FRenderVertexBufferDesc VertexDesc;
     VertexDesc.DebugName = "RenderTestSharedTriangleVertices";
@@ -256,6 +258,10 @@ bool RRenderTestEngine::InitializeGraphicsResources()
         static_cast<uint16_t>(offsetof(FRenderTestVertex, UV))
     };
 
+    FRenderIndexBufferDesc IndexDesc;
+    IndexDesc.DebugName = "RenderTestSharedTriangleIndices";
+    IndexDesc.Size = static_cast<uint32_t>(sizeof(Indices));
+
     FRenderTargetResourceDesc TargetDesc;
     TargetDesc.Width = TestTargetWidth;
     TargetDesc.Height = TestTargetHeight;
@@ -265,6 +271,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     const bool bCreated = Device->ExecuteRHICommand([this, &VertexDesc, Vertices, &TargetDesc](IRHIDevice&)
     {
         return TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data())
+            && TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data())
             && CreateTestProgram(*TestProgram)
             && CreateTestTexture(*TestTexture)
             && OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc)
@@ -289,8 +296,8 @@ bool RRenderTestEngine::InitializeGraphicsResources()
 bool RRenderTestEngine::CreatePrimitiveGrid()
 {
     RWorld* World = GetWorld();
-    if (!World || !TestVertexBuffer.IsValid() || !TestProgram.IsValid()
-        || !TestTexture.IsValid())
+    if (!World || !TestVertexBuffer.IsValid() || !TestIndexBuffer.IsValid()
+        || !TestProgram.IsValid() || !TestTexture.IsValid())
     {
         return false;
     }
@@ -317,11 +324,12 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
         MakeWorldTransform(Index, WorldTransform);
 
         Primitive->SetVertexBuffer(TestVertexBuffer);
+        Primitive->SetIndexBuffer(TestIndexBuffer);
         Primitive->SetProgram(TestProgram);
         Primitive->SetWorldTransformUniform(WorldTransformUniform);
         Primitive->SetBaseColor(BaseColorSampler, TestTexture);
         Primitive->SetPipelineState(PipelineState);
-        Primitive->SetGeometryRange(3);
+        Primitive->SetIndexedGeometryRange(3);
         Primitive->SetWorldTransform(WorldTransform);
         TestPrimitives.Add(Primitive);
     }
@@ -499,8 +507,8 @@ bool RRenderTestEngine::RunCopyQueueTest()
 bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uint32_t DrawCount)
 {
     FRenderDevice* Device = GetRenderDevice();
-    if (!Device || !TestVertexBuffer.IsValid() || !TestProgram.IsValid()
-        || !TestTexture.IsValid() || !Target.IsValid())
+    if (!Device || !TestVertexBuffer.IsValid() || !TestIndexBuffer.IsValid()
+        || !TestProgram.IsValid() || !TestTexture.IsValid() || !Target.IsValid())
     {
         return false;
     }
@@ -538,6 +546,7 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
             MakeWorldTransform(Index, WorldTransform);
 
             Pass->BindVertexBuffer(TestVertexBuffer);
+            Pass->BindIndexBuffer(TestIndexBuffer);
             Pass->BindProgram(TestProgram);
             if (!Pass->SetUniform(ViewProjectionUniform, ViewProjection, 1)
                 || !Pass->SetUniform(WorldTransformUniform, WorldTransform, 1))
@@ -547,7 +556,7 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
             }
 
             Pass->BindTexture(0, BaseColorSampler, TestTexture);
-            if (!Pass->Draw(3, 0))
+            if (!Pass->DrawIndexed(3, 0))
             {
                 bDrawsSucceeded = false;
                 break;
@@ -745,6 +754,34 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
     return true;
 }
 
+bool RRenderTestEngine::ReplaceIndexBuffer()
+{
+    FRenderDevice* Device = GetRenderDevice();
+    if (!Device)
+        return false;
+
+    const std::array<uint16_t, 3> Indices{{0, 1, 2}};
+    FRenderIndexBufferDesc Desc;
+    Desc.DebugName = "RenderTestReplacementIndices";
+    Desc.Size = static_cast<uint32_t>(sizeof(Indices));
+
+    TSharedPtr<FIndexBuffer> Replacement = MakeShared<FIndexBuffer>();
+    if (!Device->ExecuteRHICommand([this, &Replacement, &Desc, Indices](IRHIDevice&)
+        {
+            return Replacement->Create(*GetRenderDevice(), Desc, Indices.data());
+        }))
+    {
+        return false;
+    }
+
+    for (WPrimitiveComponent* Primitive : TestPrimitives)
+        if (Primitive)
+            Primitive->SetIndexBuffer(Replacement);
+    TestIndexBuffer = Replacement;
+    TELOS_LOG(LogCore, Info, "[RenderTest] Replaced shared index buffer while prior frames may be in flight.");
+    return true;
+}
+
 bool RRenderTestEngine::ReplaceTexture()
 {
     FRenderDevice* Device = GetRenderDevice();
@@ -833,6 +870,8 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
 
     if (TestFrameNumber == 20 && !ReplaceVertexBuffer())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Vertex buffer replacement failed.");
+    if (TestFrameNumber == 30 && !ReplaceIndexBuffer())
+        TELOS_LOG(LogCore, Warning, "[RenderTest] Index buffer replacement failed.");
     if (TestFrameNumber == 40 && !ReplaceTexture())
         TELOS_LOG(LogCore, Warning, "[RenderTest] Texture replacement failed.");
     if (TestFrameNumber == 60 && !ReplaceProgram())
@@ -859,6 +898,7 @@ void RRenderTestEngine::Shutdown()
     // RDefaultEngine/REngine drains graphics work before the RHI device is destroyed.
     TestTexture.Reset();
     TestProgram.Reset();
+    TestIndexBuffer.Reset();
     TestVertexBuffer.Reset();
 
     RDefaultEngine::Shutdown();
