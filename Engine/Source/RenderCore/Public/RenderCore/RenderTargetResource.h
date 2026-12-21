@@ -95,6 +95,7 @@ private:
     struct FUniformBindingSlice
     {
         const FShaderProgram* Program = nullptr;
+        IRHIBuffer* Buffer = nullptr;
         uint32_t Binding = 0;
         uint64_t Offset = 0;
         uint64_t Size = 0;
@@ -102,14 +103,20 @@ private:
 
     struct FFrameResources
     {
+        struct FUniformUploadBlock
+        {
+            TUniquePtr<IRHIBuffer> Buffer;
+            uint64_t Capacity = 0;
+            uint64_t Offset = 0;
+        };
+
         TUniquePtr<IRHICommandAllocator> Allocator;
         TUniquePtr<IRHICommandList> CommandList;
         TUniquePtr<IRHIFence> Fence;
         TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
-        // Upload memory is reset only after this frame slot's fence completes.
-        TUniquePtr<IRHIBuffer> UniformUploadBuffer;
-        uint64_t UniformUploadCapacity = 0;
-        uint64_t UniformUploadOffset = 0;
+        // Upload blocks are reused only after this frame slot's fence completes.
+        TArray<FUniformUploadBlock> UniformUploadBlocks;
+        uint32_t ActiveUniformUploadBlockIndex = 0;
         TArray<FUniformBindingSlice> ActiveUniformSlices;
         TArray<TSharedPtr<FVertexBuffer>> RetainedVertexBuffers;
         TArray<TSharedPtr<FIndexBuffer>> RetainedIndexBuffers;
@@ -119,6 +126,7 @@ private:
         {
             const FShaderProgram* Program = nullptr;
             uint64_t ResourceGeneration = 0;
+            IRHIBuffer* DynamicUniformBuffer = nullptr;
             TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
         };
         TArray<FProgramBindingCache> ProgramBindingCaches;
