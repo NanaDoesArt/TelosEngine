@@ -516,21 +516,15 @@ void FShaderProgram::AdvanceResourceGeneration()
         ++ResourceGeneration;
 }
 
-void FShaderProgram::ResetResourceBindings()
+void FShaderProgram::ResetTextureBindings()
 {
     bool bChanged = false;
     for (FResourceBinding& Binding : ResourceBindings)
     {
-        if (Binding.Texture)
-        {
-            Binding.Texture = nullptr;
-            bChanged = true;
-        }
-        if (Binding.StorageBuffer)
-        {
-            Binding.StorageBuffer = nullptr;
-            bChanged = true;
-        }
+        if (!Binding.Texture)
+            continue;
+        Binding.Texture = nullptr;
+        bChanged = true;
     }
     if (bChanged)
         AdvanceResourceGeneration();
