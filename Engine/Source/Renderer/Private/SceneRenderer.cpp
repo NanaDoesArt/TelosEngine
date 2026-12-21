@@ -306,7 +306,8 @@ void FSceneRenderer::RenderViewFamily(
             ElapsedTimeSeconds = std::fmod(ElapsedTimeSeconds, 4096.0f);
     }
 
-    TArray<const FScenePrimitive*> VisiblePrimitives;
+    VisiblePrimitives.Empty();
+    ResolvedPrograms.Empty();
     for (const FSceneView& View : ViewFamily.Views)
     {
         if (!View.IsValid())
@@ -326,14 +327,17 @@ void FSceneRenderer::RenderViewFamily(
             bLoggedInitialSceneState = true;
         }
 
-        // Build programs before opening the pass. The first-use compiler may invoke
-        // external tools and must not hold an active backend pass while doing so.
-        for (const FScenePrimitive* Primitive : VisiblePrimitives)
+        // Resolve programs before opening the pass. The first-use compiler may
+        // invoke external tools and must not hold an active backend pass while doing
+        // so. Keep the resolved handles aligned with VisiblePrimitives so packet
+        // construction does not repeat the same cache lookup.
+        ResolvedPrograms.SetNum(VisiblePrimitives.Num());
+        for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
-            if (!Primitive)
-                continue;
-
-            FindOrCreateProgram(Context, *Primitive);
+            const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
+            ResolvedPrograms[PrimitiveIndex] = Primitive
+                ? FindOrCreateProgram(Context, *Primitive)
+                : TSharedPtr<FShaderProgram>();
         }
 
         Context.Pass.SetClearColor(View.BackgroundColor);
@@ -349,12 +353,13 @@ void FSceneRenderer::RenderViewFamily(
         // leaving blended or order-dependent draws in submission order.
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
-        for (const FScenePrimitive* Primitive : VisiblePrimitives)
+        for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
+            const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
             if (!Primitive || !Primitive->IsRenderable())
                 continue;
 
-            TSharedPtr<FShaderProgram> Program = FindOrCreateProgram(Context, *Primitive);
+            TSharedPtr<FShaderProgram> Program = ResolvedPrograms[PrimitiveIndex];
             if (!Program.IsValid() || !Program->IsValid())
             {
                 TELOS_LOG(LogCore, Warning,

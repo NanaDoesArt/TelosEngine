@@ -10,6 +10,8 @@
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Templates/SmartPointer.h"
 
+struct FScenePrimitive;
+
 // Scene rendering receives a target and a view-local command context. This contract
 // belongs to Renderer; it is deliberately unrelated to Surface composition.
 struct FSceneRenderContext
@@ -45,6 +47,10 @@ private:
         const struct FScenePrimitive& Primitive);
 
     TArray<FCachedProgram> CachedPrograms;
+    // Reused across views/frames to avoid allocating visibility and program
+    // resolution arrays every frame.
+    TArray<const FScenePrimitive*> VisiblePrimitives;
+    TArray<TSharedPtr<FShaderProgram>> ResolvedPrograms;
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;
     FDrawEmitState EmitState;
