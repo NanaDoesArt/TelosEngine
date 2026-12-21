@@ -91,7 +91,7 @@ private:
     TArray<uint64_t> WorldTickObjectSnapshot;
 
     // BeginPlay is a work queue because callbacks may spawn additional world objects.
-    // The set guarantees each live object receives BeginPlay only once in this World.
+    // The set deduplicates queued root actors and skips any that have already started.
     TArray<uint64_t> PendingBeginPlayObjectIds;
     TSet<uint64_t> BegunPlayObjectIds;
 
