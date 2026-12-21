@@ -3,6 +3,7 @@
 #include "RendererAPI.h"
 #include "Renderer/SceneViewFamily.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Math/IntRect.h"
 #include "Math/Math.h"
 #include "RenderCore/DrawList.h"
@@ -55,6 +56,8 @@ private:
     TArray<TSharedPtr<FShaderProgram>> ResolvedPrograms;
     TArray<int32_t> ScenePrimitiveOrder;
     TArray<int32_t> OrderedPrimitiveIndices;
+    TArray<uint64_t> ResolvedSortKeys;
+    TMap<const FShaderProgram*, uint64_t> ProgramSortGenerations;
     TArray<FMatrix4x4f> InstanceTransformScratch;
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;
@@ -73,6 +76,7 @@ private:
     uint64_t RenderStatsInstanceCount = 0;
     double RenderStatsVisibilityMs = 0.0;
     double RenderStatsProgramResolveMs = 0.0;
+    double RenderStatsPrimitiveSortMs = 0.0;
     double RenderStatsPassSetupMs = 0.0;
     double RenderStatsPacketBuildMs = 0.0;
     double RenderStatsDrawEmitMs = 0.0;
