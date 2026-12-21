@@ -3117,11 +3117,15 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     // DeviceDesc; advertise it conservatively until a precise query is available.
     Result.bIndependentBlend = false;
     Result.bTimelineFences = true;
-    Result.MaxComputeBindings = NativeDesc.descriptorSet.storageBufferMaxNum
+    Result.MaxComputeBindings = NativeDesc.descriptorSet.bufferMaxNum
+        + NativeDesc.descriptorSet.structuredBufferMaxNum
+        + NativeDesc.descriptorSet.storageBufferMaxNum
         + NativeDesc.descriptorSet.storageStructuredBufferMaxNum
         + NativeDesc.descriptorSet.storageTextureMaxNum;
     Result.MaxUniformBufferBindings = NativeDesc.descriptorSet.constantBufferMaxNum;
-    Result.MaxStorageBufferBindings = NativeDesc.descriptorSet.storageBufferMaxNum
+    Result.MaxStorageBufferBindings = NativeDesc.descriptorSet.bufferMaxNum
+        + NativeDesc.descriptorSet.structuredBufferMaxNum
+        + NativeDesc.descriptorSet.storageBufferMaxNum
         + NativeDesc.descriptorSet.storageStructuredBufferMaxNum;
     Result.MaxStorageTextureBindings = NativeDesc.descriptorSet.storageTextureMaxNum;
     Result.MaxSamplerBindings = NativeDesc.descriptorSet.samplerMaxNum;
