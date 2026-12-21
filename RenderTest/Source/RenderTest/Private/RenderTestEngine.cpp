@@ -769,13 +769,17 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
         static_cast<uint16_t>(offsetof(FRenderTestVertex, UV))};
 
     TSharedPtr<FVertexBuffer> Replacement = MakeShared<FVertexBuffer>();
-    if (!Device->ExecuteRHICommand([this, &Replacement, &Desc, Vertices](IRHIDevice&)
+    bool bCreated = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Replacement, &Desc, Vertices, &bCreated]()
         {
-            return Replacement->Create(*GetRenderDevice(), Desc, Vertices.data());
-        }))
-    {
+            bCreated = Device->ExecuteRHICommand([this, &Replacement, &Desc, Vertices](IRHIDevice&)
+            {
+                return Replacement->Create(*GetRenderDevice(), Desc, Vertices.data());
+            });
+        });
+    if (!bRenderThreadExecuted || !bCreated)
         return false;
-    }
 
     for (WPrimitiveComponent* Primitive : TestPrimitives)
         if (Primitive)
@@ -797,13 +801,17 @@ bool RRenderTestEngine::ReplaceIndexBuffer()
     Desc.Size = static_cast<uint32_t>(sizeof(Indices));
 
     TSharedPtr<FIndexBuffer> Replacement = MakeShared<FIndexBuffer>();
-    if (!Device->ExecuteRHICommand([this, &Replacement, &Desc, Indices](IRHIDevice&)
+    bool bCreated = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Replacement, &Desc, Indices, &bCreated]()
         {
-            return Replacement->Create(*GetRenderDevice(), Desc, Indices.data());
-        }))
-    {
+            bCreated = Device->ExecuteRHICommand([this, &Replacement, &Desc, Indices](IRHIDevice&)
+            {
+                return Replacement->Create(*GetRenderDevice(), Desc, Indices.data());
+            });
+        });
+    if (!bRenderThreadExecuted || !bCreated)
         return false;
-    }
 
     for (WPrimitiveComponent* Primitive : TestPrimitives)
         if (Primitive)
@@ -820,13 +828,17 @@ bool RRenderTestEngine::ReplaceTexture()
         return false;
 
     TSharedPtr<FTexture> Replacement = MakeShared<FTexture>();
-    if (!Device->ExecuteRHICommand([this, &Replacement](IRHIDevice&)
+    bool bCreated = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Replacement, &bCreated]()
         {
-            return CreateTestTexture(*Replacement);
-        }))
-    {
+            bCreated = Device->ExecuteRHICommand([this, &Replacement](IRHIDevice&)
+            {
+                return CreateTestTexture(*Replacement);
+            });
+        });
+    if (!bRenderThreadExecuted || !bCreated)
         return false;
-    }
 
     for (WPrimitiveComponent* Primitive : TestPrimitives)
         if (Primitive)
@@ -843,13 +855,17 @@ bool RRenderTestEngine::ReplaceProgram()
         return false;
 
     TSharedPtr<FShaderProgram> Replacement = MakeShared<FShaderProgram>();
-    if (!Device->ExecuteRHICommand([this, &Replacement](IRHIDevice&)
+    bool bCreated = false;
+    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
+        [this, Device, &Replacement, &bCreated]()
         {
-            return CreateTestProgram(*Replacement);
-        }))
-    {
+            bCreated = Device->ExecuteRHICommand([this, &Replacement](IRHIDevice&)
+            {
+                return CreateTestProgram(*Replacement);
+            });
+        });
+    if (!bRenderThreadExecuted || !bCreated)
         return false;
-    }
 
     for (WPrimitiveComponent* Primitive : TestPrimitives)
         if (Primitive)
@@ -887,12 +903,17 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
 
     if (TestFrameNumber == 4 && ComputePass.IsValid())
     {
-        const bool bComputeFencePassed = GetRenderDevice()->ExecuteRHICommand([this](IRHIDevice&)
+        bool bComputeFencePassed = false;
+        const bool bRenderThreadExecuted = ExecuteRenderThreadCommand([this, &bComputeFencePassed]()
         {
-            if (!ComputePass->Begin())
-                return false;
-            return ComputePass->End();
+            bComputeFencePassed = GetRenderDevice()->ExecuteRHICommand([this](IRHIDevice&)
+            {
+                if (!ComputePass->Begin())
+                    return false;
+                return ComputePass->End();
+            });
         });
+        bComputeFencePassed = bComputeFencePassed && bRenderThreadExecuted;
         if (bComputeFencePassed)
             TELOS_LOG(LogCore, Info, "[RenderTest] Compute resource retention fence completed.");
         else
