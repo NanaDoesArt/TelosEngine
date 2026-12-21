@@ -140,13 +140,6 @@ bool FScene::UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& InPrim
 }
 
 
-FScenePrimitive* FScene::FindPrimitive(uint64_t PrimitiveId)
-{
-    const int32_t* PrimitiveIndex = PrimitiveIndices.Find(PrimitiveId);
-    return PrimitiveIndex && Primitives.IsValidIndex(*PrimitiveIndex)
-        ? &Primitives[*PrimitiveIndex] : nullptr;
-}
-
 const FScenePrimitive* FScene::FindPrimitive(uint64_t PrimitiveId) const
 {
     const int32_t* PrimitiveIndex = PrimitiveIndices.Find(PrimitiveId);
