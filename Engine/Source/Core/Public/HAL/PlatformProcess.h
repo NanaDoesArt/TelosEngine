@@ -6,7 +6,9 @@
 struct Core_API FPlatformProcess
 {
     // Loads a dynamic library (.dll on Windows, .so on Linux, .dylib on macOS)
-    static void* GetDllHandle(const FString& ModuleName);
+    // Loads the project-staged module next to the running executable.
+    // OutError receives the platform loader diagnostic when loading fails.
+    static void* GetDllHandle(const FString& ModuleName, FString* OutError = nullptr);
     static void FreeDllHandle(void* DllHandle);
     static void* GetDllExport(void* DllHandle, const char* ProcName);
 
