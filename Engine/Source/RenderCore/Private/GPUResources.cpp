@@ -951,6 +951,10 @@ void FComputePass::Destroy()
     }
     ProgramBindingCaches.Empty();
     Pipeline.Reset();
+    Program = nullptr;
+    RetainedProgram.Reset();
+    RetainedStorageBuffers.Empty();
+    RetainedTextures.Empty();
     CommandList.Reset();
     Allocator.Reset();
     Fence.Reset();
@@ -958,7 +962,6 @@ void FComputePass::Destroy()
     RenderDevice = nullptr;
     Queue = nullptr;
     QueueType = ERHICommandQueueType::Compute;
-    Program = nullptr;
     FenceValue = 0;
 }
 
@@ -976,9 +979,14 @@ bool FComputePass::Begin()
     if (!Allocator->Reset())
         return false;
 
-    Program = nullptr;
-    Pipeline.Reset();
+    // The fence above ends the lifetime of every resource referenced by the
+    // previous dispatches. Drop descriptor sets before releasing their owners.
     ProgramBindingCaches.Empty();
+    Pipeline.Reset();
+    Program = nullptr;
+    RetainedProgram.Reset();
+    RetainedStorageBuffers.Empty();
+    RetainedTextures.Empty();
     return CommandList->Begin();
 }
 
@@ -1013,7 +1021,15 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
     }
 
     Program = &InProgram;
-    RefreshProgramBindings(InProgram);
+    return RefreshProgramBindings(InProgram);
+}
+
+bool FComputePass::BindProgram(const TSharedPtr<FShaderProgram>& InProgram)
+{
+    if (!InProgram.IsValid() || !BindProgram(*InProgram))
+        return false;
+
+    RetainedProgram = InProgram;
     return true;
 }
 
@@ -1082,6 +1098,22 @@ bool FComputePass::BindStorageBuffer(
     return false;
 }
 
+bool FComputePass::BindStorageBuffer(
+    uint32_t SetIndex,
+    uint32_t Binding,
+    const TSharedPtr<FStorageBuffer>& Buffer,
+    ERHIAccess Access)
+{
+    if (!Buffer.IsValid() || !BindStorageBuffer(SetIndex, Binding, *Buffer, Access))
+        return false;
+
+    for (const TSharedPtr<FStorageBuffer>& Retained : RetainedStorageBuffers)
+        if (Retained.Get() == Buffer.Get())
+            return true;
+    RetainedStorageBuffers.Add(Buffer);
+    return true;
+}
+
 bool FComputePass::BindStorageTexture(
     uint32_t SetIndex,
     uint32_t Binding,
@@ -1103,6 +1135,22 @@ bool FComputePass::BindStorageTexture(
     return false;
 }
 
+bool FComputePass::BindStorageTexture(
+    uint32_t SetIndex,
+    uint32_t Binding,
+    const TSharedPtr<FTexture>& Texture,
+    ERHIAccess Access)
+{
+    if (!Texture.IsValid() || !BindStorageTexture(SetIndex, Binding, *Texture, Access))
+        return false;
+
+    for (const TSharedPtr<FTexture>& Retained : RetainedTextures)
+        if (Retained.Get() == Texture.Get())
+            return true;
+    RetainedTextures.Add(Texture);
+    return true;
+}
+
 bool FComputePass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
     return Program && Uniform.IsValid()
@@ -1113,6 +1161,21 @@ bool FComputePass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture&
 {
     return Program && Sampler.IsValid()
         && Program->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture);
+}
+
+bool FComputePass::BindTexture(
+    uint8_t Stage,
+    const FShaderUniform& Sampler,
+    const TSharedPtr<FTexture>& Texture)
+{
+    if (!Texture.IsValid() || !BindTexture(Stage, Sampler, *Texture))
+        return false;
+
+    for (const TSharedPtr<FTexture>& Retained : RetainedTextures)
+        if (Retained.Get() == Texture.Get())
+            return true;
+    RetainedTextures.Add(Texture);
+    return true;
 }
 
 bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
