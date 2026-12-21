@@ -4,6 +4,8 @@
 #include "Object/Object.h"
 #include "GameFramework/WorldObject.h"
 #include "Subsystems/Subsystem.h"
+#include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Templates/SmartPointer.h"
 
 #include <cstdint>
@@ -41,7 +43,8 @@ public:
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     // World objects (actors) are the direct WObject children of the World. Components
-    // live under their owning world object and are not part of this list.
+    // live under their owning world object and are not part of this list. Enumeration order
+    // is not stable when objects are removed; use object IDs for persistent identity.
     const TArray<uint64_t>& GetWorldObjectIds() const { return WorldObjectIds; }
     int32_t GetWorldObjectCount() const { return WorldObjectIds.Num(); }
     WObject* GetWorldObject(int32_t Index) const;
@@ -68,19 +71,38 @@ private:
     friend class REngine;
     friend class WObject;
     friend class WPrimitiveComponent;
+    friend class WCameraComponent;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
 
     void RegisterWorldObject(WObject& WorldObject);
     void UnregisterWorldObject(uint64_t ObjectId);
+    void RegisterCameraComponent(WCameraComponent& Component);
+    void UnregisterCameraComponent(uint64_t ComponentId);
 
     void RegisterPrimitiveComponent(WPrimitiveComponent& Component);
     void UpdatePrimitiveComponent(WPrimitiveComponent& Component);
     void UnregisterPrimitiveComponent(uint64_t ComponentId);
     FSubsystemCollection<RWorldSubsystem> Subsystems;
+
+    // Dense world-object storage with an ID-to-index map. Registration and swap-removal are
+    // O(1); the array remains useful for cache-friendly ticking and indexed public queries.
     TArray<uint64_t> WorldObjectIds;
+    TMap<uint64_t, int32_t> WorldObjectIndices;
+    TArray<uint64_t> WorldTickObjectSnapshot;
+
+    // BeginPlay is a work queue because callbacks may spawn additional world objects.
+    // The set guarantees each live object receives BeginPlay only once in this World.
+    TArray<uint64_t> PendingBeginPlayObjectIds;
+    TSet<uint64_t> BegunPlayObjectIds;
+
+    // Camera lookup must not traverse every world object and component every frame.
+    TArray<uint64_t> CameraObjectIds;
+    TArray<uint64_t> CameraComponentIds;
+
     WGameRule* GameRule = nullptr;
     RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;
+    bool bIsBeginningPlay = false;
 };
 
 extern Engine_API RWorld* GWorld;
