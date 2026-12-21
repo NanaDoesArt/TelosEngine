@@ -7,9 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <cstring>
-#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1078,48 +1076,17 @@ namespace
         }
     }
 
-    // External shader tools (slangc) dlopen their sibling libraries (slang,
-    // glslang, pthread) from the tool directory. Child processes inherit the
-    // parent environment, so make sure the tool directory is on
-    // LD_LIBRARY_PATH before spawning.
-    static void EnsureToolLibraryPath(const FString& Executable)
-    {
-        std::string ExecutableString(Executable.CStr(), static_cast<std::size_t>(Executable.Len()));
-        const size_t LastSlash = ExecutableString.find_last_of("/\\");
-        if (LastSlash == std::string::npos || LastSlash == 0)
-            return;
-        const std::string ToolDirectory = ExecutableString.substr(0, LastSlash);
-        std::string ExistingPath;
-        const char* Existing = std::getenv("LD_LIBRARY_PATH");
-        if (Existing && *Existing)
-            ExistingPath = Existing;
-        bool bAlreadyPresent = false;
-        std::istringstream Paths(ExistingPath);
-        std::string Path;
-        while (std::getline(Paths, Path))
-        {
-            if (Path == ToolDirectory)
-            {
-                bAlreadyPresent = true;
-                break;
-            }
-        }
-        if (!bAlreadyPresent)
-        {
-            std::string NewPath = ToolDirectory;
-            if (!ExistingPath.empty())
-                NewPath += ":";
-            NewPath += ExistingPath;
-            setenv("LD_LIBRARY_PATH", NewPath.c_str(), 1);
-        }
-    }
-
     bool RunSlang(
         const FString& Executable,
         const TArray<FString>& Arguments,
         const FString& WorkingDirectory)
     {
-        EnsureToolLibraryPath(Executable);
+        if (!FPlatformProcess::AddExecutableDirectoryToLibrarySearchPath(Executable))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Shaders] Could not prepare the library search path for compiler '{}'.",
+                Executable.CStr());
+        }
         int32_t ReturnCode = -1;
         if (!FPlatformProcess::ExecProcess(
             Executable, Arguments, WorkingDirectory, ReturnCode))
