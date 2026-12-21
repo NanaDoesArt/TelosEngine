@@ -14,6 +14,8 @@
 #include "Renderer/Scene.h"
 #include "Renderer/RendererSceneManager.h"
 
+#include <utility>
+
 Engine_API RWorld* GWorld = nullptr;
 
 namespace
