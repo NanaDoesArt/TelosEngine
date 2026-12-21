@@ -1345,7 +1345,7 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
     std::vector<nri::FenceSubmitDesc> Signals;
     CommandBuffers.reserve(static_cast<size_t>(Desc.CommandLists.Num()));
     Waits.reserve(static_cast<size_t>(Desc.Waits.Num()));
-    Signals.reserve(static_cast<size_t>(Desc.Signals.Num()));
+    Signals.reserve(static_cast<size_t>(Desc.Signals.Num()) + 1u);
 
     for (IRHICommandList* CommandList : Desc.CommandLists)
     {
@@ -1383,14 +1383,6 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
         Signals.push_back(NativeSignal);
     }
 
-    nri::QueueSubmitDesc SubmitDesc{};
-    SubmitDesc.waitFences = Waits.empty() ? nullptr : Waits.data();
-    SubmitDesc.waitFenceNum = static_cast<uint32_t>(Waits.size());
-    SubmitDesc.commandBuffers = CommandBuffers.empty() ? nullptr : CommandBuffers.data();
-    SubmitDesc.commandBufferNum = static_cast<uint32_t>(CommandBuffers.size());
-    SubmitDesc.signalFences = Signals.empty() ? nullptr : Signals.data();
-    SubmitDesc.signalFenceNum = static_cast<uint32_t>(Signals.size());
-
     std::lock_guard<std::mutex> Lock(Device->ApiMutex);
     for (int32_t Index = 0; Index < Desc.Signals.Num(); ++Index)
     {
@@ -1411,6 +1403,31 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
             return ERHIResult::Failure;
     }
 
+    // Add the backend's own queue timeline signal to every successful submit.
+    // This gives deferred native objects a precise completion point without
+    // requiring a device-wide wait or changing the public RHI submit contract.
+    FNRIFence* QueueRetirementFence = Device->GetQueueRetirementFence(Type);
+    const uint64_t QueueRetirementValue = Device->GetNextQueueRetirementValue(Type);
+    const bool bSignalQueueRetirement = QueueRetirementFence && QueueRetirementValue != 0;
+    if (bSignalQueueRetirement)
+    {
+        if (!QueueRetirementFence->CanQueueSignal(QueueRetirementValue))
+            return ERHIResult::Failure;
+        nri::FenceSubmitDesc NativeSignal{};
+        NativeSignal.fence = QueueRetirementFence->GetNative();
+        NativeSignal.value = QueueRetirementValue;
+        NativeSignal.stages = nri::StageBits::ALL;
+        Signals.push_back(NativeSignal);
+    }
+
+    nri::QueueSubmitDesc SubmitDesc{};
+    SubmitDesc.waitFences = Waits.empty() ? nullptr : Waits.data();
+    SubmitDesc.waitFenceNum = static_cast<uint32_t>(Waits.size());
+    SubmitDesc.commandBuffers = CommandBuffers.empty() ? nullptr : CommandBuffers.data();
+    SubmitDesc.commandBufferNum = static_cast<uint32_t>(CommandBuffers.size());
+    SubmitDesc.signalFences = Signals.empty() ? nullptr : Signals.data();
+    SubmitDesc.signalFenceNum = static_cast<uint32_t>(Signals.size());
+
     const ERHIResult Result = ToRHIResult(Device->GetCore().QueueSubmit(*Native, SubmitDesc));
     if (RHIIsSuccess(Result))
     {
@@ -1420,6 +1437,13 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
             if (Fence->GetType() == ERHIFenceType::Timeline)
                 Fence->MarkQueuedSignal(Point.Value);
         }
+
+        if (bSignalQueueRetirement)
+        {
+            QueueRetirementFence->MarkQueuedSignal(QueueRetirementValue);
+            Device->CommitQueueRetirementValue(Type, QueueRetirementValue);
+        }
+        Device->CollectDeferredResourcesLocked();
     }
     return Result;
 }
