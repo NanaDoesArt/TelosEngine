@@ -29,8 +29,10 @@ namespace
 
     void MixSortFloat(uint64_t& Hash, float Value)
     {
+        // Numeric equality treats +0 and -0 as the same pipeline state.
         uint32_t Bits = 0;
-        std::memcpy(&Bits, &Value, sizeof(Bits));
+        if (Value != 0.0f)
+            std::memcpy(&Bits, &Value, sizeof(Bits));
         MixSortValue(Hash, Bits);
     }
 
