@@ -6,17 +6,15 @@
 FVector3f WCameraComponent::GetWorldLocation() const
 {
     const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
-    if (!Unit)
-        return RelativeLocation;
-
-    return Unit->GetWorldLocation() + RelativeLocation;
+    return Unit
+        ? Unit->GetWorldTransform().TransformPosition(RelativeTransform.Translation)
+        : RelativeTransform.Translation;
 }
 
 FVector3f WCameraComponent::GetWorldRotation() const
 {
     const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
-    if (!Unit)
-        return RelativeRotation;
-
-    return Unit->GetWorldRotation() + RelativeRotation;
+    return Unit
+        ? Unit->GetWorldRotation() + RelativeTransform.RotationDegrees
+        : RelativeTransform.RotationDegrees;
 }
