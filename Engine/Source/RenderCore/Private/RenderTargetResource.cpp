@@ -308,8 +308,25 @@ void FRenderPass::BindVertexBuffer(FVertexBuffer& Buffer)
 }
 void FRenderPass::BindProgram(FShaderProgram& Program)
 {
-    if (!bRecording || Program.IsCompute() || !Program.IsValid() || !CurrentVertexBuffer)
+    if (!bRecording)
         return;
+
+    CurrentProgram = nullptr;
+    CurrentPipeline = nullptr;
+    CurrentBoundTextureSlots.Empty();
+    GetActiveFrameResources().ActiveUniformSlices.Empty();
+    if (Program.IsCompute() || !Program.IsValid() || !CurrentVertexBuffer)
+        return;
+
+    // Shared programs are weakly referenced by the pipeline cache. Their frame
+    // owner is released only after its fence, so expired entries can be pruned
+    // without retaining obsolete shader programs for the pass lifetime.
+    for (int32_t Index = PipelineCache.Num() - 1; Index >= 0; --Index)
+    {
+        const FGraphicsPipelineCacheEntry& Entry = PipelineCache[Index];
+        if (Entry.bHasProgramOwner && !Entry.ProgramOwner.IsValid())
+            PipelineCache.RemoveAt(Index);
+    }
 
     const FRenderVertexLayout& Layout = CurrentVertexBuffer->GetDesc().Layout;
     const FRHIVertexLayout NativeLayout = RenderCoreStateConversion::ToRHI(Layout);
@@ -403,6 +420,8 @@ void FRenderPass::BindProgram(const TSharedPtr<FShaderProgram>& Program)
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
+        CurrentBoundTextureSlots.Empty();
+        GetActiveFrameResources().ActiveUniformSlices.Empty();
         return;
     }
 
@@ -417,8 +436,12 @@ void FRenderPass::RetainProgram(const TSharedPtr<FShaderProgram>& Program)
         return;
 
     for (FGraphicsPipelineCacheEntry& Entry : PipelineCache)
-        if (Entry.Program == Program.Get())
-            Entry.ProgramOwner = Program;
+    {
+        if (Entry.Program != Program.Get())
+            continue;
+        Entry.ProgramOwner = TWeakPtr<FShaderProgram>(Program);
+        Entry.bHasProgramOwner = true;
+    }
 
     FFrameResources& Frame = GetActiveFrameResources();
     for (const TSharedPtr<FShaderProgram>& Retained : Frame.RetainedPrograms)
@@ -750,6 +773,7 @@ void FRenderPass::End()
     }
     bRecording = false;
     CurrentProgram = nullptr;
+    CurrentBoundTextureSlots.Empty();
     CurrentVertexBuffer = nullptr;
     AcquiredColorImage = nullptr;
     bHasActiveFrame = false;
