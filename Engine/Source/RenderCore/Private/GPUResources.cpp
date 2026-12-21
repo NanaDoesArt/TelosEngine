@@ -281,7 +281,13 @@ bool FShaderProgram::CreateBindings(
             continue;
 
         const ERHIResourceBindingType Type = ToBindingType(Parameter.Kind);
+        // Uniform.ArrayCount describes an array member inside a constant buffer
+        // (for example float4 Values[1024]), not an array of descriptors.
+        // Descriptor arrays are represented by resource parameters; each
+        // reflected uniform member still refers to one constant-buffer binding.
         const uint32_t ArrayCount = Parameter.ArrayCount ? Parameter.ArrayCount : 1;
+        const uint32_t BindingArrayCount =
+            Parameter.Kind == ERenderShaderParameterKind::Uniform ? 1u : ArrayCount;
 
         // BindingIndex is the target descriptor binding. BindingSlot is the
         // canonical register slot used to associate texture/sampler pairs.
@@ -298,9 +304,20 @@ bool FShaderProgram::CreateBindings(
         if (ExistingBinding)
         {
             if (ExistingBinding->Type != Type
-                || ExistingBinding->ArrayCount != ArrayCount
+                || ExistingBinding->ArrayCount != BindingArrayCount
                 || ExistingBinding->BindingSlot != Parameter.BindingSlot)
             {
+                TELOS_LOG(LogCore, Error,
+                    "[RenderCore] Shader parameter '{}' conflicts with descriptor binding {} "
+                    "(existing type={}, array count={}, slot={}; requested type={}, array count={}, slot={}).",
+                    Parameter.Name.CStr(),
+                    Parameter.BindingIndex,
+                    static_cast<uint32_t>(ExistingBinding->Type),
+                    ExistingBinding->ArrayCount,
+                    ExistingBinding->BindingSlot,
+                    static_cast<uint32_t>(Type),
+                    BindingArrayCount,
+                    Parameter.BindingSlot);
                 return false;
             }
             ExistingBinding->StageMask |= Parameter.StageMask;
@@ -314,7 +331,7 @@ bool FShaderProgram::CreateBindings(
             Binding.BindingSlot = Parameter.BindingSlot;
             Binding.Type = Type;
             Binding.StageMask = Parameter.StageMask;
-            Binding.ArrayCount = ArrayCount;
+            Binding.ArrayCount = BindingArrayCount;
             Binding.bDynamicOffset = !bCompute && Type == ERHIResourceBindingType::ConstantBuffer;
             LayoutDesc.Bindings.Add(Binding);
         }
