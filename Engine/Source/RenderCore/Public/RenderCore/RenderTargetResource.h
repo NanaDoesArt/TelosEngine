@@ -58,9 +58,17 @@ public:
 
 private:
     friend class FRenderTargetResource;
+    friend class FShaderProgram;
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
     bool Submit();
+    bool AllocateUniformSlices(FShaderProgram& Program);
+    bool WriteUniformData(
+        const FShaderProgram& Program,
+        uint32_t Binding,
+        uint32_t Offset,
+        const void* Data,
+        uint64_t Size);
     bool PipelineStateEquals(const FRHIPipelineState& A, const FRHIPipelineState& B) const;
     bool VertexLayoutEquals(const FRHIVertexLayout& A, const FRHIVertexLayout& B) const;
 
@@ -76,12 +84,25 @@ private:
 
     IRHIDevice* Device = nullptr;
     FRenderTargetResource* Target = nullptr;
+    struct FUniformBindingSlice
+    {
+        const FShaderProgram* Program = nullptr;
+        uint32_t Binding = 0;
+        uint64_t Offset = 0;
+        uint64_t Size = 0;
+    };
+
     struct FFrameResources
     {
         TUniquePtr<IRHICommandAllocator> Allocator;
         TUniquePtr<IRHICommandList> CommandList;
         TUniquePtr<IRHIFence> Fence;
         TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+        // Upload memory is reset only after this frame slot's fence completes.
+        TUniquePtr<IRHIBuffer> UniformUploadBuffer;
+        uint64_t UniformUploadCapacity = 0;
+        uint64_t UniformUploadOffset = 0;
+        TArray<FUniformBindingSlice> ActiveUniformSlices;
         struct FProgramBindingCache
         {
             const FShaderProgram* Program = nullptr;
