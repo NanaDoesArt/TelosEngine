@@ -18,42 +18,9 @@
 
 namespace
 {
-    uint32_t GetBindingShift(
-        EShaderParameterKind Kind, const FShaderBindingShifts& Shifts)
+    uint32_t NormalizeReflectedBinding(uint32_t RawBinding, uint32_t BindingShift)
     {
-        switch (Kind)
-        {
-        case EShaderParameterKind::Texture: return Shifts.Texture;
-        case EShaderParameterKind::Sampler: return Shifts.Sampler;
-        case EShaderParameterKind::StorageTexture:
-        case EShaderParameterKind::StorageBuffer: return Shifts.Storage;
-        case EShaderParameterKind::Uniform:
-        case EShaderParameterKind::UniformBuffer:
-        default: return Shifts.UniformBuffer;
-        }
-    }
-
-    uint32_t GetEngineRegisterSpace(EShaderParameterKind Kind)
-    {
-        switch (Kind)
-        {
-        case EShaderParameterKind::Texture: return ShaderRegisterSpaces::Texture;
-        case EShaderParameterKind::Sampler: return ShaderRegisterSpaces::Sampler;
-        case EShaderParameterKind::StorageTexture:
-        case EShaderParameterKind::StorageBuffer: return ShaderRegisterSpaces::Storage;
-        case EShaderParameterKind::Uniform:
-        case EShaderParameterKind::UniformBuffer:
-        default: return ShaderRegisterSpaces::UniformBuffer;
-        }
-    }
-
-    uint32_t NormalizeReflectedBinding(
-        uint32_t RawBinding,
-        EShaderParameterKind Kind,
-        const FShaderBindingShifts& Shifts)
-    {
-        const uint32_t Shift = GetBindingShift(Kind, Shifts);
-        return RawBinding >= Shift ? RawBinding - Shift : RawBinding;
+        return RawBinding >= BindingShift ? RawBinding - BindingShift : RawBinding;
     }
 
     bool HasAnyBindingShift(const FShaderBindingShifts& Shifts)
@@ -883,12 +850,12 @@ namespace
             // space, binding) pair after undoing Slang's compilation-only class
             // shifts. The engine owns space assignment so every target produces
             // the same RHI layout metadata.
-            const auto AssignEngineBinding = [&](EShaderParameterKind Kind)
+            const auto AssignEngineBinding = [&](
+                EShaderParameterKind Kind, uint32_t RegisterSpace, uint32_t BindingShift)
             {
                 Base.Kind = Kind;
-                Base.RegisterSpace = GetEngineRegisterSpace(Kind);
-                Base.BindingIndex = NormalizeReflectedBinding(
-                    ReflectedBinding, Kind, Shifts);
+                Base.RegisterSpace = RegisterSpace;
+                Base.BindingIndex = NormalizeReflectedBinding(ReflectedBinding, BindingShift);
                 Base.BindingSlot = Base.BindingIndex;
             };
 
@@ -903,14 +870,17 @@ namespace
                 else if (TypeKind && *TypeKind == "samplerState")
                     LogicalKind = "samplerState";
                 else if (TypeKind && *TypeKind == "resource")
-                    LogicalKind = ParsedType.Access != EShaderParameterAccess::None
-                        ? "unorderedAccess"
-                        : "shaderResource";
+                    const bool bWritable = ParsedType.Access == EShaderParameterAccess::WriteOnly
+                        || ParsedType.Access == EShaderParameterAccess::ReadWrite;
+                    LogicalKind = bWritable ? "unorderedAccess" : "shaderResource";
             }
 
             if (LogicalKind == "constantBuffer")
             {
-                AssignEngineBinding(EShaderParameterKind::UniformBuffer);
+                AssignEngineBinding(
+                    EShaderParameterKind::UniformBuffer,
+                    ShaderRegisterSpaces::UniformBuffer,
+                    Shifts.UniformBuffer);
                 Base.ValueType = EShaderParameterValueType::Unknown;
                 Base.Access = EShaderParameterAccess::None;
                 OutReflection.Parameters.Add(Base);
@@ -929,9 +899,13 @@ namespace
             if (LogicalKind == "shaderResource")
             {
                 const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
-                AssignEngineBinding(bTexture
-                    ? EShaderParameterKind::Texture
-                    : EShaderParameterKind::StorageBuffer);
+                // HLSL SRVs (t-registers) share one descriptor-register
+                // namespace, whether the resource is a texture or a read-only
+                // structured/typed/byte-address buffer.
+                AssignEngineBinding(
+                    bTexture ? EShaderParameterKind::Texture : EShaderParameterKind::StorageBuffer,
+                    ShaderRegisterSpaces::Texture,
+                    Shifts.Texture);
                 Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
                 Base.Access = ParsedType.Access != EShaderParameterAccess::None
                     ? ParsedType.Access
@@ -945,9 +919,11 @@ namespace
             if (LogicalKind == "unorderedAccess")
             {
                 const bool bTexture = ParsedType.ValueType == EShaderParameterValueType::Texture;
-                AssignEngineBinding(bTexture
-                    ? EShaderParameterKind::StorageTexture
-                    : EShaderParameterKind::StorageBuffer);
+                // HLSL UAVs (u-registers) occupy the storage descriptor space.
+                AssignEngineBinding(
+                    bTexture ? EShaderParameterKind::StorageTexture : EShaderParameterKind::StorageBuffer,
+                    ShaderRegisterSpaces::Storage,
+                    Shifts.Storage);
                 Base.ValueType = bTexture ? EShaderParameterValueType::Texture : EShaderParameterValueType::Storage;
                 Base.Access = ParsedType.Access != EShaderParameterAccess::None
                     ? ParsedType.Access
@@ -959,7 +935,10 @@ namespace
 
             if (LogicalKind == "samplerState")
             {
-                AssignEngineBinding(EShaderParameterKind::Sampler);
+                AssignEngineBinding(
+                    EShaderParameterKind::Sampler,
+                    ShaderRegisterSpaces::Sampler,
+                    Shifts.Sampler);
                 Base.ValueType = EShaderParameterValueType::Sampler;
                 Base.Access = EShaderParameterAccess::ReadOnly;
                 Base.BindingSlot = SamplerOrdinal++;
@@ -971,11 +950,16 @@ namespace
             // reflection dialects; classify a leftover resource by its shape.
             if (ParsedType.ValueType == EShaderParameterValueType::Storage)
             {
-                AssignEngineBinding(EShaderParameterKind::StorageBuffer);
+                const bool bWritable = ParsedType.Access == EShaderParameterAccess::WriteOnly
+                    || ParsedType.Access == EShaderParameterAccess::ReadWrite;
+                AssignEngineBinding(
+                    EShaderParameterKind::StorageBuffer,
+                    bWritable ? ShaderRegisterSpaces::Storage : ShaderRegisterSpaces::Texture,
+                    bWritable ? Shifts.Storage : Shifts.Texture);
                 Base.ValueType = EShaderParameterValueType::Storage;
                 Base.Access = ParsedType.Access != EShaderParameterAccess::None
                     ? ParsedType.Access
-                    : EShaderParameterAccess::ReadWrite;
+                    : (bWritable ? EShaderParameterAccess::ReadWrite : EShaderParameterAccess::ReadOnly);
                 Base.BindingSlot = StorageSlot++;
                 OutReflection.Parameters.Add(Base);
             }
