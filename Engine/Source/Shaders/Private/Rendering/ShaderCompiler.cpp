@@ -871,7 +871,6 @@ bool FShaderCompiler::CompileToTarget(
         // RHI descriptor layouts use one binding namespace. HLSL's b/t/s/u
         // register classes are independent, so ask Slang to apply the engine's
         // class shifts even to resources without explicit register annotations.
-        Arguments.Add("-fvk-auto-shift-bindings");
         const auto AddBindingShift = [&Arguments](const char* Option, uint32_t Shift)
         {
             Arguments.Add(Option);
