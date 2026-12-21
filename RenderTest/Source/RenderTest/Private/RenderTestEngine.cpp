@@ -711,7 +711,7 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     FRHIQueueSubmitDesc SubmitDesc;
                     SubmitDesc.CommandLists.Add(CommandList.Get());
 
-                    IRHFence* GraphicsFence = GetRenderDevice()->GetGraphicsRetirementFence();
+                    IRHIFence* GraphicsFence = GetRenderDevice()->GetGraphicsRetirementFence();
                     const uint64_t GraphicsValue =
                         GetRenderDevice()->GetLastGraphicsRetirementValue();
                     if (GraphicsFence && GraphicsValue)
