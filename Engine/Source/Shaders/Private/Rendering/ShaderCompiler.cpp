@@ -867,6 +867,21 @@ bool FShaderCompiler::CompileToTarget(
         // Slang names SPIR-V entry points "main" by default. Keep the engine
         // entry point name so RHI backends can address the compiled stage.
         Arguments.Add("-fvk-use-entrypoint-name");
+
+        // RHI descriptor layouts use one binding namespace. HLSL's b/t/s/u
+        // register classes are independent, so ask Slang to apply the engine's
+        // class shifts even to resources without explicit register annotations.
+        Arguments.Add("-fvk-auto-shift-bindings");
+        const auto AddBindingShift = [&Arguments](const char* Option, uint32_t Shift)
+        {
+            Arguments.Add(Option);
+            Arguments.Add(FString(std::to_string(Shift).c_str()));
+            Arguments.Add("all");
+        };
+        AddBindingShift("-fvk-b-shift", Desc.BindingShifts.UniformBuffer);
+        AddBindingShift("-fvk-t-shift", Desc.BindingShifts.Texture);
+        AddBindingShift("-fvk-s-shift", Desc.BindingShifts.Sampler);
+        AddBindingShift("-fvk-u-shift", Desc.BindingShifts.Storage);
     }
     Arguments.Add(Desc.bColumnMajorMatrices
         ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
