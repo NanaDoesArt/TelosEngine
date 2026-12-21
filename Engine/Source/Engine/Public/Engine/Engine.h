@@ -85,7 +85,7 @@ protected:
     FSceneViewportManager* GetSceneViewportManager() const { return SceneViewportManager.Get(); }
 
 public:
-    DECLARE_EVENT(REngine, FOnExitRequested);
+    DECLARE_EVENT_OneParam(REngine, FOnExitRequested, int32);
     DECLARE_EVENT_TwoParams(REngine, FOnWorldLoaded, RWorld*, EWorldContextType);
     DECLARE_EVENT_TwoParams(REngine, FOnWorldUnloaded, RWorld*, EWorldContextType);
     DECLARE_EVENT_TwoParams(REngine, FOnActiveWorldChanged, RWorld*, RWorld*);
@@ -95,7 +95,8 @@ public:
     FOnWorldUnloaded OnWorldUnloaded;
     FOnActiveWorldChanged OnActiveWorldChanged;
 
-    void RequestExit() { OnExitRequested.Broadcast(); }
+    // A non-zero status marks the process run as failed while still allowing normal shutdown.
+    void RequestExit(int32 ExitCode = 0) { OnExitRequested.Broadcast(ExitCode); }
 
 private:
     friend class RWorld;
