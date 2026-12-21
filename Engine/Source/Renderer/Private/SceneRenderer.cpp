@@ -303,7 +303,7 @@ void FSceneRenderer::RenderViewFamily(
             }
 
             Context.Pass.SetPipelineState(Primitive->PipelineState);
-            Context.Pass.BindVertexBuffer(*Primitive->VertexBuffer);
+            Context.Pass.BindVertexBuffer(Primitive->VertexBuffer);
             Context.Pass.BindProgram(Program);
 
             if (Primitive->ViewProjectionUniform.IsValid())
@@ -333,12 +333,12 @@ void FSceneRenderer::RenderViewFamily(
                 Context.Pass.BindTexture(
                     0,
                     Primitive->BaseColorSampler,
-                    *Primitive->BaseColorTexture);
+                    Primitive->BaseColorTexture);
             }
 
             if (Primitive->IndexCount > 0)
             {
-                Context.Pass.BindIndexBuffer(*Primitive->IndexBuffer);
+                Context.Pass.BindIndexBuffer(Primitive->IndexBuffer);
                 Context.Pass.DrawIndexed(Primitive->IndexCount, Primitive->FirstIndex);
             }
             else
