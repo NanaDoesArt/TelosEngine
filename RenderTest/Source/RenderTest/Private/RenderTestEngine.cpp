@@ -10,9 +10,11 @@
 #include "RHI/Primitives.h"
 #include "Logging/Log.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace
 {
@@ -581,7 +583,11 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                 1u, RHI.GetCapabilities().TextureTransferRowPitchAlignment);
             const uint64_t RowPitch =
                 ((MinimumRowPitch + RowAlignment - 1) / RowAlignment) * RowAlignment;
-            const uint64_t SlicePitch = RowPitch * Target.GetHeight();
+            const uint32_t SliceAlignment = std::max(
+                1u, RHI.GetCapabilities().TextureTransferSlicePitchAlignment);
+            const uint64_t MinimumSlicePitch = RowPitch * Target.GetHeight();
+            const uint64_t SlicePitch =
+                ((MinimumSlicePitch + SliceAlignment - 1) / SliceAlignment) * SliceAlignment;
             if (RowPitch > UINT32_MAX || SlicePitch > UINT32_MAX)
                 return false;
 
@@ -639,8 +645,8 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
             FRHIQueueSubmitDesc SubmitDesc;
             SubmitDesc.CommandLists.Add(CommandList.Get());
 
-            IRHIFence* GraphicsFence = Device->GetGraphicsRetirementFence();
-            const uint64_t GraphicsValue = Device->GetLastGraphicsRetirementValue();
+            IRHIFence* GraphicsFence = GetRenderDevice()->GetGraphicsRetirementFence();
+            const uint64_t GraphicsValue = GetRenderDevice()->GetLastGraphicsRetirementValue();
             if (GraphicsFence && GraphicsValue)
             {
                 FRHIQueueFencePoint GraphicsWait;
@@ -786,10 +792,16 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
 
     ++TestFrameNumber;
 
-    if (OffscreenTargetA.IsValid()
-        && !RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount))
+    if (OffscreenTargetA.IsValid())
     {
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
+        if (!RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount))
+        {
+            TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
+        }
+        else if (TestFrameNumber == 1 && !bOffscreenReadbackValidated)
+        {
+            bOffscreenReadbackValidated = ValidateOffscreenReadback(*OffscreenTargetA);
+        }
     }
 
     if (OffscreenTargetB.IsValid()
