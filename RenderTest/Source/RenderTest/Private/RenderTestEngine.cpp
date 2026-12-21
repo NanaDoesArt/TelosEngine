@@ -87,13 +87,13 @@ namespace
         float4 PSMain(PixelInput input) : SV_Target0
         {
             // Read RGB directly from the texel, bypassing filtering and UV
-            // interpolation. Keep the sampler live only through alpha so the
-            // descriptor pair is still exercised, but never use alpha to clip
-            // or alter RGB/coverage.
+            // interpolation. Use the sampled alpha as a visible multiplier,
+            // but never clip: a bad sampler result can change brightness, not
+            // discard part of the triangle.
             const float4 Texel = u_baseColorTexture.Load(int3(0, 0, 0));
             const float SampledAlpha =
                 u_baseColorTexture.SampleLevel(u_baseColorSampler, input.UV, 0.0).a;
-            return float4(Texel.rgb, SampledAlpha);
+            return float4(Texel.rgb * SampledAlpha, 1.0);
         }
     )";
 
