@@ -224,11 +224,18 @@ public:
     void Destroy();
     bool IsValid() const;
     bool Begin();
+
+    // Reference overloads borrow their resources: callers must keep them alive
+    // until the submission fence has completed. Shared overloads retain owners.
     bool BindProgram(FShaderProgram& Program);
+    bool BindProgram(const TSharedPtr<FShaderProgram>& Program);
     bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, FStorageBuffer& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageBuffer(uint32_t SetIndex, uint32_t Binding, const TSharedPtr<FStorageBuffer>& Buffer, ERHIAccess Access = ERHIAccess::ReadWrite);
     bool BindStorageTexture(uint32_t SetIndex, uint32_t Binding, FTexture& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
+    bool BindStorageTexture(uint32_t SetIndex, uint32_t Binding, const TSharedPtr<FTexture>& Texture, ERHIAccess Access = ERHIAccess::ReadWrite);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
+    bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1);
     void End();
     bool RefreshProgramBindings(FShaderProgram& Program);
@@ -249,5 +256,8 @@ private:
     };
     TArray<FProgramBindingCache> ProgramBindingCaches;
     FShaderProgram* Program = nullptr;
+    TSharedPtr<FShaderProgram> RetainedProgram;
+    TArray<TSharedPtr<FStorageBuffer>> RetainedStorageBuffers;
+    TArray<TSharedPtr<FTexture>> RetainedTextures;
     uint64_t FenceValue = 0;
 };
