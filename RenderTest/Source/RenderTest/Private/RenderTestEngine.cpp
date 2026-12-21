@@ -42,10 +42,37 @@ namespace
         }};
     }
 
-    constexpr uint32_t TestPrimitiveCount = 80;
+    // The scene stress workload is intentionally adversarial: unique geometry ranges
+    // alternate with repeated ranges so compatible instances are scattered throughout
+    // the original scene order instead of arriving in contiguous batches.
+    constexpr uint32_t TestPrimitiveCount = 16384;
+    constexpr uint32_t TestOffscreenDrawCount = 80;
+    constexpr uint32_t TestUniqueDrawCount = TestPrimitiveCount / 2;
+    constexpr uint32_t TestInterleavedBatchVariantCount = 128;
+    constexpr uint32_t TestInterleavedBatchPrimitiveCount = TestPrimitiveCount / 2;
+    constexpr uint32_t TestInterleavedBatchInstancesPerVariant =
+        TestInterleavedBatchPrimitiveCount / TestInterleavedBatchVariantCount;
+    constexpr uint32_t TestIndexTriangleCount =
+        TestUniqueDrawCount + TestInterleavedBatchVariantCount;
+    constexpr uint32_t TestIndexCount = TestIndexTriangleCount * 3;
+    static_assert(TestPrimitiveCount % 2 == 0);
+    static_assert(TestInterleavedBatchPrimitiveCount % TestInterleavedBatchVariantCount == 0);
     constexpr uint32_t TestComputeGroupCount = 4096;
     constexpr uint32_t TestTargetWidth = 512;
     constexpr uint32_t TestTargetHeight = 512;
+
+    std::array<uint16_t, TestIndexCount> MakeTestIndexBufferData()
+    {
+        std::array<uint16_t, TestIndexCount> Indices{};
+        for (uint32_t TriangleIndex = 0; TriangleIndex < TestIndexTriangleCount; ++TriangleIndex)
+        {
+            const uint32_t FirstIndex = TriangleIndex * 3;
+            Indices[FirstIndex + 0] = 0;
+            Indices[FirstIndex + 1] = 1;
+            Indices[FirstIndex + 2] = 2;
+        }
+        return Indices;
+    }
 
     // Shared scene material: transformed geometry, vertex attributes, a
     // texture sampled in both shader stages, procedural flow/noise, lighting,
@@ -224,6 +251,25 @@ namespace
             (static_cast<float>(Row) - 3.5f) * GridSpacing);
         Transform.Rotation = FRotator3f(90.0f, 0.0f, 0.0f);
         Transform.Scale = FVector3f(0.28f, 0.28f, 1.0f);
+        return Transform;
+    }
+
+    FTransform3f MakeStressWorldTransform(uint32_t Index)
+    {
+        constexpr uint32_t GridWidth = 128;
+        constexpr float GridSpacing = 0.03f;
+        constexpr float GridScale = 0.018f;
+
+        const uint32_t Column = Index % GridWidth;
+        const uint32_t Row = Index / GridWidth;
+
+        FTransform3f Transform;
+        Transform.Translation = FVector3f(
+            5.0f,
+            (static_cast<float>(Column) - 63.5f) * GridSpacing,
+            (static_cast<float>(Row) - 63.5f) * GridSpacing);
+        Transform.Rotation = FRotator3f(90.0f, 0.0f, 0.0f);
+        Transform.Scale = FVector3f(GridScale, GridScale, GridScale);
         return Transform;
     }
 
@@ -2079,9 +2125,11 @@ void RRenderTestEngine::Init()
 
     bRenderTestsInitialized = true;
     TELOS_LOG(LogCore, Info,
-        "[RenderTest] Initialized {} shared-program scene primitives and two offscreen stress targets. "
+        "[RenderTest] Initialized {} stress primitives: {} unique draw ranges plus {} interleaved "
+        "instancing groups of {} instances, and two offscreen validation targets. "
         "Optional compute/copy checks report their results separately.",
-        TestPrimitives.Num());
+        TestPrimitives.Num(), TestUniqueDrawCount, TestInterleavedBatchVariantCount,
+        TestInterleavedBatchInstancesPerVariant);
 }
 
 bool RRenderTestEngine::InitializeRenderTests()
@@ -2172,7 +2220,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     OffscreenTargetB = MakeUnique<FRenderTargetResource>();
 
     constexpr auto Vertices = MakeTestTriangleVertices();
-    const std::array<uint16_t, 3> Indices{{0, 1, 2}};
+    const auto Indices = MakeTestIndexBufferData();
 
     FRenderVertexBufferDesc VertexDesc;
     VertexDesc.DebugName = "RenderTestSharedTriangleVertices";
@@ -2348,7 +2396,16 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
             return false;
         }
 
-        const FTransform3f WorldTransform = MakeWorldTransform(Index);
+        // Even-indexed primitives each address a unique index range and therefore
+        // cannot instance with any other primitive. Odd-indexed primitives cycle
+        // through 128 shared ranges. Each shared range is encountered 64 times,
+        // interleaved with unique ranges throughout VisiblePrimitives.
+        const uint32_t PrimitiveOrdinal = Index / 2;
+        const uint32_t TriangleRange = (Index % 2 == 0)
+            ? PrimitiveOrdinal
+            : TestUniqueDrawCount + (PrimitiveOrdinal % TestInterleavedBatchVariantCount);
+        const uint32_t FirstIndex = TriangleRange * 3;
+        const FTransform3f WorldTransform = MakeStressWorldTransform(Index);
 
         Primitive->SetVertexBuffer(TestVertexBuffer);
         Primitive->SetIndexBuffer(TestIndexBuffer);
@@ -2356,7 +2413,7 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
         Primitive->SetWorldTransformUniform(WorldTransformsUniform);
         Primitive->SetBaseColor(BaseColorSampler, TestTexture);
         Primitive->SetPipelineState(PipelineState);
-        Primitive->SetIndexedGeometryRange(3);
+        Primitive->SetIndexedGeometryRange(3, FirstIndex);
         Primitive->SetWorldTransform(WorldTransform);
         TestPrimitives.Add(Primitive);
     }
@@ -2974,7 +3031,7 @@ bool RRenderTestEngine::ReplaceIndexBuffer()
     if (!Device)
         return false;
 
-    const std::array<uint16_t, 3> Indices{{0, 1, 2}};
+    const auto Indices = MakeTestIndexBufferData();
     FRenderIndexBufferDesc Desc;
     Desc.DebugName = "RenderTestReplacementIndices";
     Desc.Size = static_cast<uint32_t>(sizeof(Indices));
@@ -3072,7 +3129,7 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
     {
         if (OffscreenTargetA.IsValid())
         {
-            const bool bOffA = RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount);
+            const bool bOffA = RenderOffscreenTarget(*OffscreenTargetA, TestOffscreenDrawCount);
             if (!bOffA)
             {
                 TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
@@ -3091,7 +3148,7 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         }
 
         const bool bOffB = OffscreenTargetB.IsValid()
-            && RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount);
+            && RenderOffscreenTarget(*OffscreenTargetB, TestOffscreenDrawCount);
         if (OffscreenTargetB.IsValid() && !bOffB)
         {
             TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
