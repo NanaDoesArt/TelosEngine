@@ -32,6 +32,10 @@ public:
     float GetNearClipPlane() const { return NearClipPlane; }
     float GetFarClipPlane() const { return FarClipPlane; }
 
+protected:
+    void OnRegister() override;
+    void OnUnregister() override;
+
 private:
     FTransform3f RelativeTransform{
         FVector3f(0.0f, 0.0f, 1.6f),
