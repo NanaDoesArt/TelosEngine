@@ -1997,6 +1997,7 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
 
     std::vector<nri::BufferBarrierDesc> BufferBarriers;
     std::vector<nri::TextureBarrierDesc> TextureBarriers;
+    std::vector<FPendingTextureState> StateUpdates;
     for (uint32_t Index = 0; Index < BarrierCount; ++Index)
     {
         const FRHIResourceBarrierDesc& Barrier = Barriers[Index];
@@ -2007,22 +2008,39 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
         {
             if (TextureView->GetDevice() != Device || !TextureView->IsValid())
                 return false;
+
+            FNRITexture& Texture = TextureView->GetTexture();
             const FRHITextureViewDesc& ViewDesc = TextureView->GetDesc();
-            const FRHITextureDesc& TextureDesc = TextureView->GetTexture().GetDesc();
+            const FRHITextureDesc& TextureDesc = Texture.GetDesc();
             nri::TextureBarrierDesc NativeBarrier{};
-            NativeBarrier.texture = TextureView->GetTexture().GetNative();
-            NativeBarrier.before.access = ToNriAccessStage(Barrier.Before).access;
-            NativeBarrier.before.stages = ToNriAccessStage(Barrier.Before).stages;
+            NativeBarrier.texture = Texture.GetNative();
+            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before);
+            const nri::AccessStage After = ToNriAccessStage(Barrier.After);
+            NativeBarrier.before.access = Before.access;
+            NativeBarrier.before.stages = Before.stages;
             NativeBarrier.before.layout = ToNriLayout(Barrier.Before);
-            NativeBarrier.after.access = ToNriAccessStage(Barrier.After).access;
-            NativeBarrier.after.stages = ToNriAccessStage(Barrier.After).stages;
+            NativeBarrier.after.access = After.access;
+            NativeBarrier.after.stages = After.stages;
             NativeBarrier.after.layout = ToNriLayout(Barrier.After);
+
             if (Barrier.Subresource == 0xFFFFFFFFu)
             {
                 NativeBarrier.mipOffset = static_cast<nri::Dim_t>(ViewDesc.BaseMipLevel);
                 NativeBarrier.mipNum = static_cast<nri::Dim_t>(ViewDesc.MipLevelCount);
                 NativeBarrier.layerOffset = static_cast<nri::Dim_t>(ViewDesc.BaseArrayLayer);
                 NativeBarrier.layerNum = static_cast<nri::Dim_t>(ViewDesc.ArrayLayerCount);
+
+                for (uint32_t Layer = ViewDesc.BaseArrayLayer;
+                    Layer < ViewDesc.BaseArrayLayer + ViewDesc.ArrayLayerCount; ++Layer)
+                {
+                    for (uint32_t Mip = ViewDesc.BaseMipLevel;
+                        Mip < ViewDesc.BaseMipLevel + ViewDesc.MipLevelCount; ++Mip)
+                    {
+                        StateUpdates.push_back({
+                            &Texture, Layer * TextureDesc.NumMips + Mip, Barrier.After
+                        });
+                    }
+                }
             }
             else
             {
@@ -2035,6 +2053,9 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
                 NativeBarrier.mipNum = 1;
                 NativeBarrier.layerOffset = static_cast<nri::Dim_t>(Layer);
                 NativeBarrier.layerNum = 1;
+                StateUpdates.push_back({
+                    &Texture, static_cast<uint32_t>(Layer * TextureDesc.NumMips + Mip), Barrier.After
+                });
             }
             NativeBarrier.planes = nri::PlaneBits::ALL;
             TextureBarriers.push_back(NativeBarrier);
@@ -2054,23 +2075,30 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
             NativeBarrier.after.access = After.access;
             NativeBarrier.after.stages = After.stages;
             NativeBarrier.after.layout = ToNriLayout(Barrier.After);
+
             if (Barrier.Subresource == 0xFFFFFFFFu)
             {
                 NativeBarrier.mipOffset = 0;
                 NativeBarrier.mipNum = nri::REMAINING;
                 NativeBarrier.layerOffset = 0;
                 NativeBarrier.layerNum = nri::REMAINING;
+                for (uint32_t Subresource = 0;
+                    Subresource < Texture->GetSubresourceCount(); ++Subresource)
+                {
+                    StateUpdates.push_back({Texture, Subresource, Barrier.After});
+                }
             }
             else
             {
                 const uint64_t Layer = Barrier.Subresource / TextureDesc.NumMips;
                 const uint64_t Mip = Barrier.Subresource % TextureDesc.NumMips;
-                if (Layer >= TextureDesc.ArrayLayers)
+                if (Layer >= TextureDesc.ArrayLayers || Mip >= TextureDesc.NumMips)
                     return false;
                 NativeBarrier.mipOffset = static_cast<nri::Dim_t>(Mip);
                 NativeBarrier.mipNum = 1;
                 NativeBarrier.layerOffset = static_cast<nri::Dim_t>(Layer);
                 NativeBarrier.layerNum = 1;
+                StateUpdates.push_back({Texture, Barrier.Subresource, Barrier.After});
             }
             NativeBarrier.planes = nri::PlaneBits::ALL;
             TextureBarriers.push_back(NativeBarrier);
@@ -2097,6 +2125,8 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
     NativeDesc.textures = TextureBarriers.empty() ? nullptr : TextureBarriers.data();
     NativeDesc.textureNum = static_cast<uint32_t>(TextureBarriers.size());
     Device->GetCore().CmdBarrier(*Native, NativeDesc);
+    PendingTextureStates.insert(
+        PendingTextureStates.end(), StateUpdates.begin(), StateUpdates.end());
     return true;
 }
 
