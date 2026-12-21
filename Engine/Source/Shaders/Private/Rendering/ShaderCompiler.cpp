@@ -870,9 +870,11 @@ namespace
                 else if (TypeKind && *TypeKind == "samplerState")
                     LogicalKind = "samplerState";
                 else if (TypeKind && *TypeKind == "resource")
+                {
                     const bool bWritable = ParsedType.Access == EShaderParameterAccess::WriteOnly
                         || ParsedType.Access == EShaderParameterAccess::ReadWrite;
                     LogicalKind = bWritable ? "unorderedAccess" : "shaderResource";
+                }
             }
 
             if (LogicalKind == "constantBuffer")
