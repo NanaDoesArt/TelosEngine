@@ -54,6 +54,7 @@ public:
     bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height, const void* Data, uint32_t DataSize);
 
     bool IsValid() const;
+    uint64_t GetGeneration() const { return Generation; }
     const FTextureDesc& GetDesc() const { return Desc; }
     IRHITexture* GetRHITexture() const { return ExternalTexture ? ExternalTexture : OwnedTexture.Get(); }
     IRHITextureView* GetRHITextureView() const { return TextureView.Get(); }
@@ -72,6 +73,7 @@ private:
     TUniquePtr<IRHITexture> OwnedTexture;
     TUniquePtr<IRHITextureView> TextureView;
     TUniquePtr<IRHISampler> Sampler;
+    uint64_t Generation = 1;
 };
 
 // A 2D texture is the common case. It exists as a distinct type so APIs can ask for
