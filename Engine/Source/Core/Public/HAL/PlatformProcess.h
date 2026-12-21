@@ -30,6 +30,11 @@ struct Core_API FPlatformProcess
         const FString& WorkingDirectory,
         int32_t& OutReturnCode);
 
+    // Adds the executable's directory to the dynamic-library search path inherited by
+    // child processes. Windows already searches the application directory by default;
+    // POSIX platforms update their loader-path environment variable. Repeated calls are safe.
+    static bool AddExecutableDirectoryToLibrarySearchPath(const FString& Executable);
+
     // Sleeps the calling thread. Negative values return immediately.
     static void SleepSeconds(double Seconds);
 };
