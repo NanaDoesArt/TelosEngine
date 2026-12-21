@@ -8,25 +8,23 @@
 
 #include <cstdint>
 
-// A renderer-facing primitive. Resources are non-owning and must outlive the
-// primitive registration. Gameplay objects never enter the Scene module.
+// A renderer-facing primitive. Shared resource handles are copied into scene
+// snapshots, so registration and queued render updates retain their dependencies.
 struct FScenePrimitive
 {
     uint64_t Id = 0;
-    TSharedPtr<FVertexBuffer> VertexBufferOwner;
-    TSharedPtr<FIndexBuffer> IndexBufferOwner;
-    FVertexBuffer* VertexBuffer = nullptr;
-    FIndexBuffer* IndexBuffer = nullptr;
-    FShaderProgram* Program = nullptr;
+    TSharedPtr<FVertexBuffer> VertexBuffer;
+    TSharedPtr<FIndexBuffer> IndexBuffer;
+    TSharedPtr<FShaderProgram> Program;
 
     // When Program is null, the scene renderer can build and cache a program
     // from this source description through the RenderCore shader service.
     FShaderProgramSourceDesc ShaderSource;
 
-    FShaderUniform* ViewProjectionUniform = nullptr;
-    FShaderUniform* WorldTransformUniform = nullptr;
-    FShaderUniform* BaseColorSampler = nullptr;
-    FTexture* BaseColorTexture = nullptr;
+    FShaderUniform ViewProjectionUniform;
+    FShaderUniform WorldTransformUniform;
+    FShaderUniform BaseColorSampler;
+    TSharedPtr<FTexture> BaseColorTexture;
 
     FRenderPipelineState PipelineState;
     float WorldTransform[16] = {
@@ -47,7 +45,7 @@ struct FScenePrimitive
 
     bool IsRenderable() const
     {
-        const bool bHasProgram = Program && Program->IsValid();
+        const bool bHasProgram = Program.IsValid() && Program->IsValid();
         const bool bHasShaderSource =
             (!ShaderSource.VertexSourcePath.IsEmpty() || !ShaderSource.VertexSource.IsEmpty())
             && (!ShaderSource.FragmentSourcePath.IsEmpty() || !ShaderSource.FragmentSource.IsEmpty())
@@ -55,7 +53,7 @@ struct FScenePrimitive
             && !ShaderSource.FragmentEntryPoint.IsEmpty();
 
         if (!bVisible || (!bHasProgram && !bHasShaderSource)
-            || !VertexBuffer || !VertexBuffer->IsValid())
+            || !VertexBuffer.IsValid() || !VertexBuffer->IsValid())
         {
             return false;
         }
@@ -67,7 +65,7 @@ struct FScenePrimitive
         const uint64_t AvailableVertices = VertexDesc.Size / VertexDesc.Layout.Stride;
         if (IndexCount > 0)
         {
-            if (!IndexBuffer || !IndexBuffer->IsValid())
+            if (!IndexBuffer.IsValid() || !IndexBuffer->IsValid())
                 return false;
             const uint64_t IndexStride = IndexBuffer->GetDesc().b32BitIndices
                 ? sizeof(uint32_t) : sizeof(uint16_t);
