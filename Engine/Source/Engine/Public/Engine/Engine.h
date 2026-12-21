@@ -75,7 +75,7 @@ public:
 
     // Receives platform-agnostic input/window events after the platform queue is pumped.
     // Override in a project engine to route them to input, UI, and gameplay systems.
-    Engine_API virtual void OnApplicationEvent(const FApplicationEvent& Event);
+    virtual void OnApplicationEvent(const FApplicationEvent& Event);
 
 protected:
     // Execute backend work on the Render Thread. RHI backends with a dedicated
