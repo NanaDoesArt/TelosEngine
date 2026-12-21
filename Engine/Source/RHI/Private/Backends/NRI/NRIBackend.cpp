@@ -1120,7 +1120,7 @@ bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint
     if (UploadResult != nri::Result::SUCCESS)
     {
         ExecuteTextureTransitionAndWait(
-            *Device, *this, Subresource, ERHIResourceState::HostWrite, FinalState);
+            *Device, *this, Subresource, ERHIResourceState::HostWrite, PreviousState);
         return false;
     }
 
