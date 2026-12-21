@@ -224,8 +224,6 @@ public:
     bool IsValid() const;
     bool Begin();
 
-    // Reference overloads borrow their resources: callers must keep them alive
-    // until the submission fence has completed. Shared overloads retain owners.
     // Reference overloads borrow resources through the submission fence.
     // Shared overloads retain every bound owner until that fence completes.
     bool BindProgram(FShaderProgram& Program);
