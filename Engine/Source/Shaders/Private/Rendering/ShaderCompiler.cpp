@@ -262,9 +262,10 @@ namespace
                 const uint32_t Offset = Binding
                     ? GetUnsigned(Binding->Find("offset"), static_cast<uint32_t>(EndOffset))
                     : static_cast<uint32_t>(EndOffset);
-                const uint32_t FieldSize = Binding
-                    ? GetUnsigned(Binding->Find("size"))
-                    : GetReflectedTypeByteSize(Field.Find("type"));
+                uint32_t FieldSize = Binding
+                    ? GetUnsigned(Binding->Find("size")) : 0;
+                if (FieldSize == 0)
+                    FieldSize = GetReflectedTypeByteSize(Field.Find("type"));
                 const uint64_t FieldEnd = static_cast<uint64_t>(Offset) + FieldSize;
                 EndOffset = std::max(EndOffset, FieldEnd);
             }
