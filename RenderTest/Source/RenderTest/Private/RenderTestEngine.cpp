@@ -232,7 +232,7 @@ void RRenderTestEngine::Init()
     if (!InitializeRenderTests())
     {
         TELOS_LOG(LogCore, Error, "[RenderTest] Render test initialization failed.");
-        RequestExit();
+        RequestExit(1);
         return;
     }
 
@@ -807,9 +807,9 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         RHI.GetCommandQueue(ERHICommandQueueType::Copy);
                     if (!CopyQueue)
                     {
-                        TELOS_LOG(LogCore, Warning,
-                            "[RenderTest] Copy queue unavailable; offscreen readback skipped.");
-                        return true;
+                        TELOS_LOG(LogCore, Error,
+                            "[RenderTest] Copy queue unavailable; required offscreen readback cannot run.");
+                        return false;
                     }
 
                     constexpr uint32_t BytesPerPixel = 4; // Test target is RGBA8.
@@ -1118,8 +1118,9 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
     {
         if (!RenderOffscreenTarget(*OffscreenTargetA, TestPrimitiveCount))
         {
-            bOffscreenFrameSucceeded = false;
-            TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
+            TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
+            RequestExit(1);
+            return;
         }
         else if (TestFrameNumber == 1 && !bOffscreenReadbackValidated)
         {
@@ -1137,8 +1138,9 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
     if (OffscreenTargetB.IsValid()
         && !RenderOffscreenTarget(*OffscreenTargetB, TestPrimitiveCount))
     {
-        bOffscreenFrameSucceeded = false;
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
+        TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
+        RequestExit(1);
+        return;
     }
 
     if (TestFrameNumber == 4 && bOffscreenFrameSucceeded)
