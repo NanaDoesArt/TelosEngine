@@ -30,5 +30,6 @@ private:
     TArray<uint64_t> ChildObjectSnapshot;
     uint64_t RegisteredWorldId = 0;
     uint64_t BegunPlayWorldId = 0;
+    bool bHasBegunPlay = false;
 };
 
