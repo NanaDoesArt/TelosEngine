@@ -1,4 +1,5 @@
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 
 #include <chrono>
 #include <thread>
@@ -465,14 +466,14 @@ void FPlatformProcess::SleepSeconds(double Seconds)
 
     // Fallback (and the whole POSIX path): sleep, then yield out the last millisecond in case the
     // OS rounded the sleep up to its timer tick.
-    const auto Target = std::chrono::steady_clock::now() + std::chrono::duration<double>(Seconds);
+    const double TargetSeconds = FPlatformTime::Seconds() + Seconds;
 
     constexpr double SpinThresholdSeconds = 0.001;
     if (Seconds > SpinThresholdSeconds)
     {
         std::this_thread::sleep_for(std::chrono::duration<double>(Seconds - SpinThresholdSeconds));
     }
-    while (std::chrono::steady_clock::now() < Target)
+    while (FPlatformTime::Seconds() < TargetSeconds)
     {
         std::this_thread::yield();
     }

@@ -1,6 +1,7 @@
 #include "NRIBackend.h"
 
 #include "Core.h"
+#include "HAL/PlatformTime.h"
 #include "HAL/NativeWindowHandle.h"
 #include "Containers/Map.h"
 
@@ -1661,11 +1662,11 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
         return Complete() ? ERHIResult::Success : ERHIResult::Failure;
     }
 
-    const auto Start = std::chrono::steady_clock::now();
-    const auto MaxTimeout = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
-    const auto Timeout = std::chrono::nanoseconds(
-        static_cast<int64_t>(std::min(TimeoutNanoseconds, MaxTimeout)));
-    while (std::chrono::steady_clock::now() - Start < Timeout)
+    const uint64_t StartNanoseconds = FPlatformTime::Nanoseconds64();
+    const uint64_t MaxTimeoutNanoseconds =
+        static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    const uint64_t Timeout = std::min(TimeoutNanoseconds, MaxTimeoutNanoseconds);
+    while (FPlatformTime::Nanoseconds64() - StartNanoseconds < Timeout)
     {
         if (Complete())
             return ERHIResult::Success;
