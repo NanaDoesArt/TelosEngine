@@ -12,8 +12,6 @@
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Templates/SmartPointer.h"
 
-#include <chrono>
-
 struct FScenePrimitive;
 
 // Scene rendering receives a target and a view-local command context. This contract
@@ -82,10 +80,6 @@ private:
     uint64_t ProgramCacheClock = 0;
     // Optional float u_time uniform, accumulated independently per scene renderer.
     float ElapsedTimeSeconds = 0.0f;
-    // Last steady-clock sample used to advance ElapsedTimeSeconds. u_time is
-    // wall-time based so frame pacing cannot change the rendered result.
-    std::chrono::steady_clock::time_point LastElapsedTime =
-        std::chrono::steady_clock::now();
     static constexpr uint32_t MaxCachedPrograms = 128;
     bool bLoggedInitialSceneState = false;
     bool bLoggedInstancing = false;

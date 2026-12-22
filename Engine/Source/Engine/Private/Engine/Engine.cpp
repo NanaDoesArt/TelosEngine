@@ -413,7 +413,9 @@ void REngine::Tick(const FFrameTime& FrameTime)
         // The Game Thread captures camera state and queues renderer scene mutations.
         // The Render Thread sees neither World objects nor mutable viewport staging.
         StageStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
-        PrepareRender(DeltaSeconds);
+        // Scene u_time follows the frame's real elapsed time, matching the
+        // offscreen stress loop, instead of the clamped simulation delta.
+        PrepareRender(static_cast<float>(FrameTime.RealDeltaSeconds));
         const double PrepareRenderMs = bCollectRenderStats
             ? ElapsedMs(StageStart, FClock::now()) : 0.0;
 
