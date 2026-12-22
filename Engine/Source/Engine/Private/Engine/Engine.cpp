@@ -623,7 +623,6 @@ void REngine::CompleteRenderFrame(const FEngineFrameTimingSample& Metrics)
         return;
 
     FEngineFrameMetrics PublishedMetrics;
-    bool bPublishedMetrics = false;
 
     {
         std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
@@ -664,7 +663,6 @@ void REngine::CompleteRenderFrame(const FEngineFrameTimingSample& Metrics)
 
                 RenderFrameState->LatestMetrics = PublishedMetrics;
                 RenderFrameState->bHasLatestMetrics = true;
-                bPublishedMetrics = true;
 
                 RenderFrameState->StatsFrameCount = 0;
                 RenderFrameState->StatsCompletionIntervalCount = 0;
@@ -680,28 +678,6 @@ void REngine::CompleteRenderFrame(const FEngineFrameTimingSample& Metrics)
 
     RenderFrameState->FrameSlotAvailable.notify_one();
 
-    if (bPublishedMetrics)
-    {
-        const FEngineFrameTiming& Average = PublishedMetrics.Average;
-        TELOS_LOG(LogCore, Info,
-            "[EngineStats] frames={} render_completion_fps={} avg_ms: app_pump={} gameplay={} "
-            "prepare_render={} render_queue_wait={} render_thread_work={} scene_viewports={} "
-            "surface_render={} retire_resources={} game_frame_submit={} render_frame_latency={} "
-            "max_render_frame_latency={}.",
-            PublishedMetrics.SampleCount,
-            PublishedMetrics.RenderCompletionFramesPerSecond,
-            Average.ApplicationPumpMilliseconds,
-            Average.GameplayTickMilliseconds,
-            Average.PrepareRenderMilliseconds,
-            Average.RenderQueueWaitMilliseconds,
-            Average.RenderThreadWorkMilliseconds,
-            Average.SceneViewportRenderMilliseconds,
-            Average.SurfaceRenderMilliseconds,
-            Average.ResourceRetirementMilliseconds,
-            Average.GameFrameSubmissionMilliseconds,
-            Average.RenderFrameLatencyMilliseconds,
-            PublishedMetrics.Maximum.RenderFrameLatencyMilliseconds);
-    }
 }
 
 void REngine::OnApplicationEvent(const FApplicationEvent& Event)
@@ -727,12 +703,11 @@ FRenderThread::FCommand REngine::CreateRenderCommand()
     return [ViewportManager = SceneViewportManager,
             RendererScenesPtr = RendererScenes.Get(),
             ShaderPrograms = ShaderProgramFactory,
-            PreparedFrame = eastl::move(PreparedFrame),
-            bEnableRenderStats = GetEnableRenderStats()]()
+            PreparedFrame = eastl::move(PreparedFrame)]()
     {
         if (ViewportManager && RendererScenesPtr)
             ViewportManager->RenderPrepared(
-                *RendererScenesPtr, ShaderPrograms, PreparedFrame, bEnableRenderStats);
+                *RendererScenesPtr, ShaderPrograms, PreparedFrame);
     };
 }
 

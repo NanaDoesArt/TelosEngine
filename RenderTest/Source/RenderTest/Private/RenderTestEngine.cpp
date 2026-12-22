@@ -2,7 +2,6 @@
 #include "RenderTestScene.h"
 
 #include "Core.h"
-#include "HAL/PlatformTime.h"
 #include "Engine/Engine.h"
 #include "GameFramework/World.h"
 #include "GameFramework/WorldObject.h"
@@ -1207,7 +1206,6 @@ namespace
             if (bPassed)
             {
                 ++Passed;
-                TELOS_LOG(LogCore, Info, "[RenderTest/Visual] {} passed.", TestName);
             }
             else
             {
@@ -1367,17 +1365,21 @@ namespace
             }
         }
 
-        TELOS_LOG(LogCore, Info,
-            "[RenderTest/Visual] StressVertexColorPassthrough: pixels={}, "
-            "RGB range R={}..{}, G={}..{}, B={}..{}, dominant pixels R={} G={} B={}.",
-            ColoredPixels,
-            MinRGB[0], MaxRGB[0], MinRGB[1], MaxRGB[1], MinRGB[2], MaxRGB[2],
-            RedDominantPixels, GreenDominantPixels, BlueDominantPixels);
-
-        return ColoredPixels >= 1000
+        const bool bPassed = ColoredPixels >= 1000
             && RedDominantPixels >= 25
             && GreenDominantPixels >= 25
             && BlueDominantPixels >= 25;
+        if (!bPassed)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Visual] StressVertexColorPassthrough failed: pixels={}, "
+                "RGB range R={}..{}, G={}..{}, B={}..{}, dominant pixels R={} G={} B={}.",
+                ColoredPixels,
+                MinRGB[0], MaxRGB[0], MinRGB[1], MaxRGB[1], MinRGB[2], MaxRGB[2],
+                RedDominantPixels, GreenDominantPixels, BlueDominantPixels);
+        }
+
+        return bPassed;
     }
 
     bool RunVisualDepthTest(FVisualTestRunner& Runner)
@@ -2250,7 +2252,11 @@ bool RRenderTestEngine::RunVisualTests()
     FRenderDevice* Device = GetRenderDevice();
     IShaderProgramFactory* Factory = GetShaderProgramFactory();
     if (!Device || !Device->IsInitialized() || !Factory)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Visual] Visual suite requires an initialized render device and shader factory.");
         return false;
+    }
 
     int32_t Passed = 0;
     int32_t Failed = 0;
@@ -2273,11 +2279,20 @@ bool RRenderTestEngine::RunVisualTests()
                 });
         });
 
-    TELOS_LOG(LogCore, Info,
-        "[RenderTest/Visual] Visual suite completed: {} passed, {} failed.",
-        Passed, Failed);
-    return bRenderThreadExecuted && bRHICommandExecuted
-        && Passed > 0 && Failed == 0;
+    if (!bRenderThreadExecuted || !bRHICommandExecuted)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Visual] Visual suite could not execute on the Render/RHI owner.");
+        return false;
+    }
+
+    if (Failed > 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Visual] Visual suite failed: {} of {} checks failed.",
+            Failed, Passed + Failed);
+    }
+    return Passed > 0 && Failed == 0;
 }
 
 void RRenderTestEngine::Init()
@@ -2301,21 +2316,10 @@ void RRenderTestEngine::Init()
         return;
     }
 
-    if (!RunVisualTests())
-    {
-        // Visual assertions report test failures, not engine startup failures.
-        // Keep the test scene running so the failing output remains inspectable.
-        TELOS_LOG(LogCore, Error,
-            "[RenderTest] Visual test suite reported failures; continuing with the test scene visible.");
-    }
-
+    // Visual assertions report failures but do not prevent the test scene from
+    // remaining visible for inspection.
+    RunVisualTests();
     bRenderTestsInitialized = true;
-    TELOS_LOG(LogCore, Info,
-        "[RenderTest] Initialized {} stress primitives: {} unique draw ranges plus {} interleaved "
-        "instancing groups of {} instances, and two offscreen validation targets. "
-        "Optional compute/copy checks report their results separately.",
-        TestPrimitives.Num(), TestUniqueDrawCount, TestInterleavedBatchVariantCount,
-        TestInterleavedBatchInstancesPerVariant);
 }
 
 bool RRenderTestEngine::InitializeRenderTests()
@@ -2342,7 +2346,6 @@ bool RRenderTestEngine::InitializeRenderTests()
         return false;
     }
 
-    const double PrimitiveCreationStart = FPlatformTime::Seconds();
     if (!CreatePrimitiveGrid())
     {
         TELOS_LOG(LogCore, Error,
@@ -2350,16 +2353,10 @@ bool RRenderTestEngine::InitializeRenderTests()
             TestPrimitives.Num(), TestPrimitiveCount);
         return false;
     }
-    const double PrimitiveCreationMs =
-        (FPlatformTime::Seconds() - PrimitiveCreationStart) * 1000.0;
-    TELOS_LOG(LogCore, Info,
-        "[RenderTest] Created {} stress primitives across {} world object(s) in {:.3f} ms.",
-        TestPrimitives.Num(), GetWorld()->GetWorldObjectCount(), PrimitiveCreationMs);
-
     if (!InitializeComputeTest())
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Compute test setup failed; graphics stress tests will continue.");
-    if (!RunCopyQueueTest())
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Copy queue test failed; graphics stress tests will continue.");
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Compute test setup/execution failed; graphics stress tests will continue.");
+    RunCopyQueueTest();
     return true;
 }
 
@@ -2636,10 +2633,7 @@ bool RRenderTestEngine::InitializeComputeTest()
         return false;
 
     if (!bComputeSupported)
-    {
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Compute shaders are unsupported; compute test skipped.");
         return true;
-    }
 
     TSharedPtr<FShaderProgram> Program = MakeShared<FShaderProgram>();
     TSharedPtr<FStorageBuffer> OutputBuffer = MakeShared<FStorageBuffer>();
@@ -2720,8 +2714,6 @@ bool RRenderTestEngine::InitializeComputeTest()
         return false;
     }
 
-    TELOS_LOG(LogCore, Info,
-        "[RenderTest] Compute dispatch completed with shared owners released only after its submission fence.");
     return true;
 }
 
@@ -2731,18 +2723,15 @@ bool RRenderTestEngine::RunCopyQueueTest()
     if (!Device)
         return false;
 
-    bool bCopyQueueSkipped = false;
     bool bCopied = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [Device, &bCopyQueueSkipped, &bCopied]()
+        [Device, &bCopied]()
         {
-            bCopied = Device->ExecuteRHICommand([&bCopyQueueSkipped](IRHIDevice& RHI)
+            bCopied = Device->ExecuteRHICommand([](IRHIDevice& RHI)
             {
                 IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
                 if (!CopyQueue)
                 {
-                    bCopyQueueSkipped = true;
-                    TELOS_LOG(LogCore, Warning, "[RenderTest] No copy queue is exposed by this RHI; copy test skipped.");
                     return true;
                 }
 
@@ -2833,9 +2822,7 @@ bool RRenderTestEngine::RunCopyQueueTest()
         bCopied = false;
 
     if (!bCopied)
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Copy-queue buffer transfer/readback test failed.");
-    else if (!bCopyQueueSkipped)
-        TELOS_LOG(LogCore, Info, "[RenderTest] Copy-queue transfer and in-flight source retirement passed.");
+        TELOS_LOG(LogCore, Error, "[RenderTest] Copy-queue buffer transfer/readback test failed.");
     return bCopied;
 }
 
@@ -2929,11 +2916,12 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
         return false;
 
     bool bReadbackValid = false;
+    bool bDetailedFailureLogged = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Target, ColorTexture, &bReadbackValid]()
+        [this, Device, &Target, ColorTexture, &bReadbackValid, &bDetailedFailureLogged]()
         {
             bReadbackValid = Device->ExecuteRHICommand(
-                [this, &Target, ColorTexture](IRHIDevice& RHI)
+                [this, &Target, ColorTexture, &bDetailedFailureLogged](IRHIDevice& RHI)
                 {
                     IRHICommandQueue* CopyQueue =
                         RHI.GetCommandQueue(ERHICommandQueueType::Copy);
@@ -3097,10 +3085,6 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     const uint8_t SourceA = TestTexturePixels[3];
                     const bool bSourceTextureIsNeutralGray =
                         SourceR == 192 && SourceG == 192 && SourceB == 192 && SourceA == 255;
-                    TELOS_LOG(LogCore, Info,
-                        "[RenderTest] Source texture GPU readback: RGBA={} {} {} {}; expected 192 192 192 255 (valid={}).",
-                        SourceR, SourceG, SourceB, SourceA, bSourceTextureIsNeutralGray);
-
                     uint64_t ColoredPixelCount = 0;
                     uint8_t MinColor[3] = { 255, 255, 255 };
                     uint8_t MaxColor[3] = { 0, 0, 0 };
@@ -3142,29 +3126,34 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         && ((static_cast<uint32_t>(MaxColor[0]) - MinColor[0] >= 12)
                             || (static_cast<uint32_t>(MaxColor[1]) - MinColor[1] >= 12)
                             || (static_cast<uint32_t>(MaxColor[2]) - MinColor[2] >= 12));
-                    TELOS_LOG(LogCore, Info,
-                        "[RenderTest] Procedural offscreen readback found {} non-clear pixels in a {}x{} target; "
-                        "colored bounds={}x{}, RGB range R={}..{}, G={}..{}, B={}..{} (variation={}).",
-                        ColoredPixelCount, Target.GetWidth(), Target.GetHeight(),
-                        ColoredWidth, ColoredHeight,
-                        MinColor[0], MaxColor[0], MinColor[1], MaxColor[1],
-                        MinColor[2], MaxColor[2], bProceduralColorVariation);
-
                     // The source texel remains a known neutral gray. The rendered
                     // result must cover the expected geometry and show a wider RGB
                     // range, proving the procedural field, vertex color and lighting
                     // inputs all contribute to the material output.
-                    return bSourceTextureIsNeutralGray
+                    const bool bPassed = bSourceTextureIsNeutralGray
                         && ColoredPixelCount >= 100
                         && ColoredWidth >= 250
                         && ColoredHeight >= 80
                         && bProceduralColorVariation;
+                    if (!bPassed)
+                    {
+                        bDetailedFailureLogged = true;
+                        TELOS_LOG(LogCore, Error,
+                            "[RenderTest] Offscreen readback failed: source RGBA={} {} {} {} "
+                            "(expected 192 192 192 255); non-clear pixels={}, bounds={}x{}, "
+                            "RGB range R={}..{}, G={}..{}, B={}..{}, variation={}.",
+                            SourceR, SourceG, SourceB, SourceA,
+                            ColoredPixelCount, ColoredWidth, ColoredHeight,
+                            MinColor[0], MaxColor[0], MinColor[1], MaxColor[1],
+                            MinColor[2], MaxColor[2], bProceduralColorVariation);
+                    }
+                    return bPassed;
                 });
         });
 
-    if (!bRenderThreadExecuted || !bReadbackValid)
+    if ((!bRenderThreadExecuted || !bReadbackValid) && !bDetailedFailureLogged)
         TELOS_LOG(LogCore, Error,
-            "[RenderTest] Offscreen pixel readback did not validate the rendered workload.");
+            "[RenderTest] Offscreen pixel readback could not complete or validate the rendered workload.");
     return bReadbackValid;
 }
 
@@ -3213,7 +3202,6 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
         if (Primitive)
             Primitive->SetVertexBuffer(Replacement);
     TestVertexBuffer = Replacement;
-    TELOS_LOG(LogCore, Info, "[RenderTest] Replaced shared vertex buffer while prior frames may be in flight.");
     return true;
 }
 
@@ -3245,7 +3233,6 @@ bool RRenderTestEngine::ReplaceIndexBuffer()
         if (Primitive)
             Primitive->SetIndexBuffer(Replacement);
     TestIndexBuffer = Replacement;
-    TELOS_LOG(LogCore, Info, "[RenderTest] Replaced shared index buffer while prior frames may be in flight.");
     return true;
 }
 
@@ -3272,7 +3259,6 @@ bool RRenderTestEngine::ReplaceTexture()
         if (Primitive)
             Primitive->SetBaseColor(BaseColorSampler, Replacement);
     TestTexture = Replacement;
-    TELOS_LOG(LogCore, Info, "[RenderTest] Replaced shared texture while prior frames may be in flight.");
     return true;
 }
 
@@ -3299,7 +3285,6 @@ bool RRenderTestEngine::ReplaceProgram()
         if (Primitive)
             Primitive->SetProgram(Replacement);
     TestProgram = Replacement;
-    TELOS_LOG(LogCore, Info, "[RenderTest] Replaced shared shader program while prior frames may be in flight.");
     return true;
 }
 
@@ -3334,11 +3319,7 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
             else if (TestFrameNumber == 1 && !bOffscreenReadbackAttempted)
             {
                 bOffscreenReadbackAttempted = true;
-                if (!ValidateOffscreenReadback(*OffscreenTargetA))
-                {
-                    TELOS_LOG(LogCore, Error,
-                        "[RenderTest] Offscreen color validation did not validate the rendered workload.");
-                }
+                ValidateOffscreenReadback(*OffscreenTargetA);
             }
         }
 
@@ -3351,18 +3332,6 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
             return;
         }
     }
-    else if (TestFrameNumber == 6)
-    {
-        TELOS_LOG(LogCore, Info,
-            "[RenderTest] Offscreen validation completed; continuous stress is disabled.");
-    }
-
-    if (TestFrameNumber == 4)
-    {
-        TELOS_LOG(LogCore, Info,
-            "[RenderTest] Both offscreen targets completed a full three-slot frame-ring wrap.");
-    }
-
     if (TestFrameNumber == 4 && ComputePass.IsValid())
     {
         bool bComputeFencePassed = false;
@@ -3376,20 +3345,18 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
             });
         });
         bComputeFencePassed = bComputeFencePassed && bRenderThreadExecuted;
-        if (bComputeFencePassed)
-            TELOS_LOG(LogCore, Info, "[RenderTest] Compute resource retention fence completed.");
-        else
-            TELOS_LOG(LogCore, Warning, "[RenderTest] Compute resource retention fence failed.");
+        if (!bComputeFencePassed)
+            TELOS_LOG(LogCore, Error, "[RenderTest] Compute resource retention fence failed.");
     }
 
     if (TestFrameNumber == 2 && !ReplaceVertexBuffer())
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Vertex buffer replacement failed.");
+        TELOS_LOG(LogCore, Error, "[RenderTest] Vertex buffer replacement failed.");
     if (TestFrameNumber == 3 && !ReplaceIndexBuffer())
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Index buffer replacement failed.");
+        TELOS_LOG(LogCore, Error, "[RenderTest] Index buffer replacement failed.");
     if (TestFrameNumber == 4 && !ReplaceTexture())
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Texture replacement failed.");
+        TELOS_LOG(LogCore, Error, "[RenderTest] Texture replacement failed.");
     if (TestFrameNumber == 5 && !ReplaceProgram())
-        TELOS_LOG(LogCore, Warning, "[RenderTest] Program replacement failed.");
+        TELOS_LOG(LogCore, Error, "[RenderTest] Program replacement failed.");
 }
 
 void RRenderTestEngine::Shutdown()

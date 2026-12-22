@@ -203,8 +203,7 @@ bool FSceneViewport::BuildRenderSnapshot(
 void FSceneViewport::RenderPreparedScene(
     FRendererSceneManager& Scenes,
     IShaderProgramFactory* ShaderPrograms,
-    const FSceneViewportRenderData& RenderData,
-    bool bEnableRenderStats)
+    const FSceneViewportRenderData& RenderData)
 {
     FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
 
@@ -244,8 +243,7 @@ void FSceneViewport::RenderPreparedScene(
         RenderData.View.ViewRect,
         *Pass.Get(),
         RenderData.TimeSeconds,
-        ShaderPrograms,
-        bEnableRenderStats
+        ShaderPrograms
     };
 
     if (SceneRenderer)

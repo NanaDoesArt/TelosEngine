@@ -1,7 +1,6 @@
 #include "Renderer/SceneRenderer.h"
 
 #include "Logging/Log.h"
-#include "HAL/PlatformTime.h"
 #include "Async/ThreadContext.h"
 #include "Async/ThreadPool.h"
 
@@ -414,13 +413,6 @@ void FSceneRenderer::RenderViewFamily(
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
         return;
 
-    const bool bCollectStats = Context.bEnableStats;
-    const auto ElapsedMs = [](double Start, double End) -> double
-    {
-        return (End - Start) * 1000.0;
-    };
-    double StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
-
     // Scene shaders use the same absolute timestamp sampled for this frame.
     // Wrap at the float uniform boundary to retain precision after long sessions.
     const float ElapsedTimeSeconds = std::isfinite(Context.TimeSeconds)
@@ -436,25 +428,9 @@ void FSceneRenderer::RenderViewFamily(
 
         VisiblePrimitives.Empty();
         SceneProgramBindings.Empty();
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, VisiblePrimitives);
-        const double VisibilityMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
-        if (!bLoggedInitialSceneState)
-        {
-            TELOS_LOG(LogCore, Info,
-                "[Renderer] First scene view: primitives={}, visible={}, rect=({}, {}, {}x{}), target={}x{}.",
-                ViewFamily.Scene->GetPrimitiveCount(),
-                VisiblePrimitives.Num(),
-                View.ViewRect.Min.X, View.ViewRect.Min.Y, View.ViewRect.Width(), View.ViewRect.Height(),
-                Context.Target.GetWidth(), Context.Target.GetHeight());
-            bLoggedInitialSceneState = true;
-        }
-
         // Resolve shader programs before opening the pass, then sort only visible
         // indices. The packed scene array and its parallel-gather pointers stay intact.
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         ResolvedPrograms.SetNum(VisiblePrimitives.Num());
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
@@ -463,12 +439,8 @@ void FSceneRenderer::RenderViewFamily(
                 ? FindOrCreateProgram(Context, *Primitive)
                 : TSharedPtr<FShaderProgram>();
         }
-        const double ProgramResolveMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
         // Sort keys are refreshed on scene mutations. Resolve each program's
         // resource generation once per unique program, not inside sort comparisons.
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         ScenePrimitiveOrder.Empty();
         OrderedPrimitiveIndices.Empty();
         SceneSortEntries.Empty();
@@ -512,10 +484,6 @@ void FSceneRenderer::RenderViewFamily(
         const int32_t ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
         for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
             ScenePrimitiveOrder.Add(PrimitiveIndex);
-        const double PrimitiveSortMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         Context.Pass.SetClearColor(View.BackgroundColor);
         if (!Context.Pass.Begin(Context.Target, View.ViewRect))
         {
@@ -523,12 +491,8 @@ void FSceneRenderer::RenderViewFamily(
             continue;
         }
         Context.Pass.Clear();
-        const double PassSetupMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
         // Build packets in the sorted opaque prefix followed by the untouched
         // submission order for non-reorderable primitives.
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
         const auto ResolveSceneProgramBindings =
@@ -546,7 +510,6 @@ void FSceneRenderer::RenderViewFamily(
                 Entry.ViewProjectionUniform = Program->FindUniformBinding("u_viewProjection");
                 return &Entry;
             };
-        uint64_t InstanceCountForView = 0;
         for (int32_t OrderIndex = 0; OrderIndex < ScenePrimitiveOrder.Num();)
         {
             const int32_t VisibleIndex = ScenePrimitiveOrder[OrderIndex];
@@ -599,13 +562,6 @@ void FSceneRenderer::RenderViewFamily(
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
 
-            InstanceCountForView += InstanceCount;
-            if (InstanceCount > 1 && !bLoggedInstancing)
-            {
-                TELOS_LOG(LogCore, Info,
-                    "[Renderer] Batched {} compatible opaque instances into one draw.", InstanceCount);
-                bLoggedInstancing = true;
-            }
             BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, std::move(Program),
                 ProgramBindings ? ProgramBindings->TimeUniform : nullptr,
                 InstanceUniform, InstanceTransforms, InstanceCount,
@@ -614,73 +570,12 @@ void FSceneRenderer::RenderViewFamily(
             OrderIndex += InstanceCount;
         }
 
-        const double PacketBuildMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         EmitState.Reset();
         // ScenePrimitiveOrder already sorts the opaque prefix and appends
         // order-dependent primitives in their original order. Preserve that
         // ordering here instead of sorting the completed packets a second time.
         DrawList.Emit(Context.Pass, EmitState);
-        const double DrawEmitMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
-        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         Context.Pass.End();
-        const double PassEndMs = bCollectStats
-            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
-
-        if (bCollectStats)
-        {
-            ++RenderStatsViewCount;
-            RenderStatsPrimitiveCount += ViewFamily.Scene->GetPrimitiveCount();
-            RenderStatsVisiblePrimitiveCount += static_cast<uint64_t>(VisiblePrimitives.Num());
-            RenderStatsDrawPacketCount += static_cast<uint64_t>(DrawList.Num());
-            RenderStatsInstanceCount += InstanceCountForView;
-            RenderStatsVisibilityMs += VisibilityMs;
-            RenderStatsProgramResolveMs += ProgramResolveMs;
-            RenderStatsPrimitiveSortMs += PrimitiveSortMs;
-            RenderStatsPassSetupMs += PassSetupMs;
-            RenderStatsPacketBuildMs += PacketBuildMs;
-            RenderStatsDrawEmitMs += DrawEmitMs;
-            RenderStatsPassEndMs += PassEndMs;
-
-            if (RenderStatsViewCount >= 120)
-            {
-                const double Scale = 1.0 / static_cast<double>(RenderStatsViewCount);
-                TELOS_LOG(LogCore, Info,
-                    "[RendererStats] views={} primitives_avg={} visible_avg={} packets_avg={} "
-                    "instances_avg={} avg_ms: visibility={} program_resolve={} primitive_sort={} "
-                    "pass_setup={} packet_build={} draw_emit={} pass_end={}.",
-                    RenderStatsViewCount,
-                    static_cast<double>(RenderStatsPrimitiveCount) * Scale,
-                    static_cast<double>(RenderStatsVisiblePrimitiveCount) * Scale,
-                    static_cast<double>(RenderStatsDrawPacketCount) * Scale,
-                    static_cast<double>(RenderStatsInstanceCount) * Scale,
-                    RenderStatsVisibilityMs * Scale,
-                    RenderStatsProgramResolveMs * Scale,
-                    RenderStatsPrimitiveSortMs * Scale,
-                    RenderStatsPassSetupMs * Scale,
-                    RenderStatsPacketBuildMs * Scale,
-                    RenderStatsDrawEmitMs * Scale,
-                    RenderStatsPassEndMs * Scale);
-
-                RenderStatsViewCount = 0;
-                RenderStatsPrimitiveCount = 0;
-                RenderStatsVisiblePrimitiveCount = 0;
-                RenderStatsDrawPacketCount = 0;
-                RenderStatsInstanceCount = 0;
-                RenderStatsVisibilityMs = 0.0;
-                RenderStatsProgramResolveMs = 0.0;
-                RenderStatsPrimitiveSortMs = 0.0;
-                RenderStatsPassSetupMs = 0.0;
-                RenderStatsPacketBuildMs = 0.0;
-                RenderStatsDrawEmitMs = 0.0;
-                RenderStatsPassEndMs = 0.0;
-            }
-        }
-
         // Clear borrowed views after synchronous emission and before scene mutation can occur.
         DrawList.Clear();
     }

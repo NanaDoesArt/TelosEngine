@@ -63,8 +63,7 @@ private:
     void RenderPrepared(
         FRendererSceneManager& Scenes,
         IShaderProgramFactory* ShaderPrograms,
-        const TSharedPtr<FPreparedSceneFrame>& PreparedFrame,
-        bool bEnableRenderStats = false);
+        const TSharedPtr<FPreparedSceneFrame>& PreparedFrame);
 
     void ClearFocus();
     void SetFocusedViewport(FSceneViewport* Viewport);

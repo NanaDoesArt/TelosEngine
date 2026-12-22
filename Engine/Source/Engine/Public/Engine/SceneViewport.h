@@ -71,8 +71,7 @@ private:
     void RenderPreparedScene(
         FRendererSceneManager& Scenes,
         IShaderProgramFactory* ShaderPrograms,
-        const FSceneViewportRenderData& RenderData,
-        bool bEnableRenderStats = false);
+        const FSceneViewportRenderData& RenderData);
 
     void ClampRectToTarget();
     void ClearSceneTarget();

@@ -219,8 +219,7 @@ TSharedPtr<FPreparedSceneFrame> FSceneViewportManager::TakePreparedFrame()
 void FSceneViewportManager::RenderPrepared(
     FRendererSceneManager& Scenes,
     IShaderProgramFactory* ShaderPrograms,
-    const TSharedPtr<FPreparedSceneFrame>& PreparedFrame,
-    bool bEnableRenderStats)
+    const TSharedPtr<FPreparedSceneFrame>& PreparedFrame)
 {
     FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
     if (!PreparedFrame.IsValid())
@@ -229,7 +228,7 @@ void FSceneViewportManager::RenderPrepared(
     for (const FPreparedSceneViewport& Prepared : PreparedFrame->Viewports)
     {
         Prepared.Viewport->RenderPreparedScene(
-            Scenes, ShaderPrograms, Prepared.RenderData, bEnableRenderStats);
+            Scenes, ShaderPrograms, Prepared.RenderData);
     }
 }
 
