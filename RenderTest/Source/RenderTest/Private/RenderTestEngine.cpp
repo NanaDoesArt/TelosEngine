@@ -3299,8 +3299,10 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         return;
 
     ++TestFrameNumber;
-    if (std::isfinite(FrameTime.DeltaSeconds) && FrameTime.DeltaSeconds > 0.0)
-        TestTimeSeconds += FrameTime.DeltaSeconds;
+    // u_time for the offscreen stress loop must follow real elapsed time,
+    // matching the scene renderer's wall-clock u_time accumulation.
+    if (std::isfinite(FrameTime.RealDeltaSeconds) && FrameTime.RealDeltaSeconds > 0.0)
+        TestTimeSeconds += FrameTime.RealDeltaSeconds;
 
     // Run offscreen validation for the first five frames only. These targets
     // are not part of the steady-state benchmark unless stress is requested.
