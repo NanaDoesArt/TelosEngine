@@ -44,8 +44,6 @@ public:
         bExitRequested.store(true, std::memory_order_relaxed);
     }
 
-    double TargetFrameRate = 0.0;
-
 private:
     enum class EState : uint8_t
     {
@@ -55,6 +53,7 @@ private:
         Shutdown
     };
 
+    double TargetFrameRate = 0.0;
     std::string ConfiguredEngineClass;
     int ArgumentCount = 0;
     char** Arguments = nullptr;

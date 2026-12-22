@@ -1,4 +1,5 @@
 #include "Application/SurfaceApplication.h"
+#include "HAL/PlatformTime.h"
 
 #include "Application/Application.h"
 #include "Input/SurfaceInputHandler.h"
@@ -7,7 +8,6 @@
 #include "Window/SurfaceWindowManager.h"
 
 #include <cassert>
-#include <chrono>
 
 namespace
 {
@@ -346,17 +346,16 @@ void FSurfaceApplication::RenderFrame(
     if (!bInitialized || !SurfaceRenderer || !SurfaceRenderer->IsInitialized())
         return;
 
-    const std::chrono::steady_clock::time_point SurfaceStart =
-        OutSurfaceRenderMs ? std::chrono::steady_clock::now()
-                           : std::chrono::steady_clock::time_point{};
+    const double SurfaceStartSeconds =
+        OutSurfaceRenderMs ? FPlatformTime::Seconds() : 0.0;
 
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
         SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
 
     if (OutSurfaceRenderMs)
     {
-        *OutSurfaceRenderMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - SurfaceStart).count();
+        *OutSurfaceRenderMs =
+            (FPlatformTime::Seconds() - SurfaceStartSeconds) * 1000.0;
     }
 }
 

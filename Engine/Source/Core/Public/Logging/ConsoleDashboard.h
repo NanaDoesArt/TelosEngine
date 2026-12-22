@@ -20,6 +20,22 @@ struct FDashboardStats
     double WorstFrameMilliseconds = 0.0;
     double UptimeSeconds = 0.0;
 
+    // Latest published engine CPU timings, averaged over the engine metrics window.
+    bool bHasEngineFrameMetrics = false;
+    uint32_t EngineFrameMetricSampleCount = 0;
+    double ApplicationPumpMilliseconds = 0.0;
+    double GameplayTickMilliseconds = 0.0;
+    double PrepareRenderMilliseconds = 0.0;
+    double GameFrameSubmissionMilliseconds = 0.0;
+    double RenderQueueWaitMilliseconds = 0.0;
+    double RenderThreadWorkMilliseconds = 0.0;
+    double SceneViewportRenderMilliseconds = 0.0;
+    double SurfaceRenderMilliseconds = 0.0;
+    double ResourceRetirementMilliseconds = 0.0;
+    double RenderFrameLatencyMilliseconds = 0.0;
+    double PeakRenderFrameLatencyMilliseconds = 0.0;
+    double RenderCompletionFramesPerSecond = 0.0;
+
     int32_t LiveObjects = 0;
     int32_t RegisteredClasses = 0;
     int32_t LoadedModules = 0;

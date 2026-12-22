@@ -67,7 +67,7 @@ private:
     friend class FSceneViewportManager;
 
     // Internal Game Thread snapshot capture and Render Thread consumption.
-    bool BuildRenderSnapshot(float DeltaSeconds, FSceneViewportRenderData& OutData) const;
+    bool BuildRenderSnapshot(double TimeSeconds, FSceneViewportRenderData& OutData) const;
     void RenderPreparedScene(
         FRendererSceneManager& Scenes,
         IShaderProgramFactory* ShaderPrograms,

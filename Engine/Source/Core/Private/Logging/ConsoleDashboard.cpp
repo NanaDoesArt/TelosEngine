@@ -510,6 +510,34 @@ void FConsoleDashboard::Render(const FDashboardStats& Stats)
             Row.Colored(AnsiBorder, "|");
         }
 
+        if (Stats.bHasEngineFrameMetrics)
+        {
+            std::string& GameTimingText = NewRows.emplace_back();
+            FRow GameTimingRow(GameTimingText, UsableWidth);
+            GameTimingRow.Colored(AnsiBorder, "| ");
+            AddPair(GameTimingRow, "N", std::format("{}", Stats.EngineFrameMetricSampleCount));
+            AddPair(GameTimingRow, "APP", std::format("{:.2f}ms", Stats.ApplicationPumpMilliseconds));
+            AddPair(GameTimingRow, "GAME", std::format("{:.2f}ms", Stats.GameplayTickMilliseconds));
+            AddPair(GameTimingRow, "PREP", std::format("{:.2f}ms", Stats.PrepareRenderMilliseconds));
+            AddPair(GameTimingRow, "SUBMIT", std::format("{:.2f}ms", Stats.GameFrameSubmissionMilliseconds));
+            AddPair(GameTimingRow, "QUEUE", std::format("{:.2f}ms", Stats.RenderQueueWaitMilliseconds));
+            GameTimingRow.PadTo(UsableWidth - 1);
+            GameTimingRow.Colored(AnsiBorder, "|");
+
+            std::string& RenderTimingText = NewRows.emplace_back();
+            FRow RenderTimingRow(RenderTimingText, UsableWidth);
+            RenderTimingRow.Colored(AnsiBorder, "| ");
+            AddPair(RenderTimingRow, "RENDER", std::format("{:.2f}ms", Stats.RenderThreadWorkMilliseconds));
+            AddPair(RenderTimingRow, "SCENE", std::format("{:.2f}ms", Stats.SceneViewportRenderMilliseconds));
+            AddPair(RenderTimingRow, "SURF", std::format("{:.2f}ms", Stats.SurfaceRenderMilliseconds));
+            AddPair(RenderTimingRow, "RETIRE", std::format("{:.2f}ms", Stats.ResourceRetirementMilliseconds));
+            AddPair(RenderTimingRow, "LAT", std::format("{:.2f}ms", Stats.RenderFrameLatencyMilliseconds));
+            AddPair(RenderTimingRow, "PEAK", std::format("{:.2f}ms", Stats.PeakRenderFrameLatencyMilliseconds));
+            AddPair(RenderTimingRow, "R-FPS", std::format("{:.1f}", Stats.RenderCompletionFramesPerSecond));
+            RenderTimingRow.PadTo(UsableWidth - 1);
+            RenderTimingRow.Colored(AnsiBorder, "|");
+        }
+
         AddPlainBorder(NewRows, UsableWidth);
     }
     else
@@ -530,6 +558,20 @@ void FConsoleDashboard::Render(const FDashboardStats& Stats)
         Row.Colored(AnsiAccent, std::string(1, SpinnerChar(Now)));
         Row.PadTo(UsableWidth - 1);
         Row.Colored(AnsiBorder, "|");
+
+        if (Stats.bHasEngineFrameMetrics)
+        {
+            std::string& MetricsText = NewRows.emplace_back();
+            FRow MetricsRow(MetricsText, UsableWidth);
+            MetricsRow.Colored(AnsiBorder, "| ");
+            AddPair(MetricsRow, "GAME", std::format("{:.2f}ms", Stats.GameplayTickMilliseconds));
+            AddPair(MetricsRow, "PREP", std::format("{:.2f}ms", Stats.PrepareRenderMilliseconds));
+            AddPair(MetricsRow, "RENDER", std::format("{:.2f}ms", Stats.RenderThreadWorkMilliseconds));
+            AddPair(MetricsRow, "LAT", std::format("{:.2f}ms", Stats.RenderFrameLatencyMilliseconds));
+            AddPair(MetricsRow, "R-FPS", std::format("{:.1f}", Stats.RenderCompletionFramesPerSecond));
+            MetricsRow.PadTo(UsableWidth - 1);
+            MetricsRow.Colored(AnsiBorder, "|");
+        }
 
         AddPlainBorder(NewRows, UsableWidth);
     }

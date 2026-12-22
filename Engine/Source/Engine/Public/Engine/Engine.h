@@ -4,6 +4,7 @@
 #include "Archive.h"
 #include "Delegates/Delegate.h"
 #include "Engine/FrameTime.h"
+#include "Engine/FrameMetrics.h"
 #include "Engine/RenderThread.h"
 #include "RenderCore/RenderDevice.h"
 #include "Subsystems/Subsystem.h"
@@ -18,7 +19,7 @@ class FRendererSceneManager;
 class FSceneViewportManager;
 struct FPrimitiveComponentRenderData;
 struct FRenderFrameState;
-struct FEngineFrameMetrics;
+struct FEngineFrameTimingSample;
 
 enum class EWorldContextType : uint8_t
 {
@@ -52,11 +53,11 @@ public:
     virtual void Tick(const FFrameTime& FrameTime);
 
     // Game-Thread stage: capture immutable frame data from Worlds and components.
-    virtual void PrepareRender(float DeltaSeconds);
+    virtual void PrepareRender(double TimeSeconds);
     // Called on the Game Thread to create an immutable command for the Render Thread.
     // The default implementation captures the prepared scene viewports for the
     // Renderer-owned scenes so Render Thread rendering never reads World state.
-    virtual FRenderThread::FCommand CreateRenderCommand(float DeltaSeconds);
+    virtual FRenderThread::FCommand CreateRenderCommand();
 
     // Selected by the concrete engine configuration and consumed by RenderCore at startup.
     virtual ERenderGraphicsAPI GetGraphicsAPI() const { return ERenderGraphicsAPI::Default; }
@@ -65,6 +66,7 @@ public:
     virtual bool GetEnableRenderStats() const { return false; }
 
     RWorld* GetWorld() const;
+    bool GetLatestFrameMetrics(FEngineFrameMetrics& OutMetrics) const;
     FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }
     IShaderProgramFactory* GetShaderProgramFactory() const { return ShaderProgramFactory; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
@@ -118,7 +120,7 @@ private:
     void UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId);
     bool WaitForRenderFrameSlot();
     bool FlushPendingSceneUpdates();
-    void CompleteRenderFrame(const FEngineFrameMetrics& Metrics);
+    void CompleteRenderFrame(const FEngineFrameTimingSample& Metrics);
 
     RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.
     TArray<FWorldContext> WorldContexts;

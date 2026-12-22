@@ -11,7 +11,7 @@ struct FSceneViewportRenderData
 {
     uint64_t SceneId = 0;
     uint64_t ViewportGeneration = 0;
-    float DeltaSeconds = 0.0f;
+    double TimeSeconds = 0.0;
     FSceneView View;
     bool bHasView = false;
 };

@@ -1,4 +1,5 @@
 #include "Diagnostics/EngineDiagnostics.h"
+#include "Engine/FrameMetrics.h"
 #include "Logging/ConsoleDashboard.h"
 #include "Object/ObjectRegistry.h"
 #include "Modules/ModuleManager.h"
@@ -22,16 +23,17 @@ void FEngineDiagnostics::BeginSession(double InStartTimeSeconds)
     std::fill(std::begin(FrameHistoryMilliseconds), std::end(FrameHistoryMilliseconds), 0.0);
 }
 
-void FEngineDiagnostics::Tick(uint64_t FrameNumber, double RawDeltaSeconds, double NowSeconds)
+void FEngineDiagnostics::Tick(uint64_t FrameNumber, double DeltaSeconds, double NowSeconds,
+    const FEngineFrameMetrics* EngineFrameMetrics)
 {
-    if (RawDeltaSeconds > 0.0)
+    if (DeltaSeconds > 0.0)
     {
         SmoothedDeltaSeconds = (SmoothedDeltaSeconds <= 0.0)
-            ? RawDeltaSeconds
-            : SmoothedDeltaSeconds + (RawDeltaSeconds - SmoothedDeltaSeconds) * 0.1;
+            ? DeltaSeconds
+            : SmoothedDeltaSeconds + (DeltaSeconds - SmoothedDeltaSeconds) * 0.1;
     }
 
-    WorstDeltaSeconds = std::max(WorstDeltaSeconds, RawDeltaSeconds);
+    WorstDeltaSeconds = std::max(WorstDeltaSeconds, DeltaSeconds);
     if (NowSeconds - WorstWindowStartSeconds >= 1.0)
     {
         WorstReportedSeconds = WorstDeltaSeconds;
@@ -39,7 +41,7 @@ void FEngineDiagnostics::Tick(uint64_t FrameNumber, double RawDeltaSeconds, doub
         WorstWindowStartSeconds = NowSeconds;
     }
 
-    FrameHistoryMilliseconds[FrameHistoryNext] = RawDeltaSeconds * 1000.0;
+    FrameHistoryMilliseconds[FrameHistoryNext] = DeltaSeconds * 1000.0;
     FrameHistoryNext = (FrameHistoryNext + 1) % FrameHistorySize;
     if (FrameHistoryCount < FrameHistorySize)
     {
@@ -59,6 +61,27 @@ void FEngineDiagnostics::Tick(uint64_t FrameNumber, double RawDeltaSeconds, doub
     Stats.RegisteredClasses = Registry.GetRegisteredClassCount();
     Stats.LoadedModules = FModuleManager::Get().GetLoadedModuleCount();
     Stats.WorkerThreads = static_cast<int32_t>(FThreadPool::Get().GetThreadCount());
+
+    if (EngineFrameMetrics && EngineFrameMetrics->SampleCount > 0)
+    {
+        const FEngineFrameTiming& Average = EngineFrameMetrics->Average;
+        Stats.bHasEngineFrameMetrics = true;
+        Stats.EngineFrameMetricSampleCount = EngineFrameMetrics->SampleCount;
+        Stats.ApplicationPumpMilliseconds = Average.ApplicationPumpMilliseconds;
+        Stats.GameplayTickMilliseconds = Average.GameplayTickMilliseconds;
+        Stats.PrepareRenderMilliseconds = Average.PrepareRenderMilliseconds;
+        Stats.GameFrameSubmissionMilliseconds = Average.GameFrameSubmissionMilliseconds;
+        Stats.RenderQueueWaitMilliseconds = Average.RenderQueueWaitMilliseconds;
+        Stats.RenderThreadWorkMilliseconds = Average.RenderThreadWorkMilliseconds;
+        Stats.SceneViewportRenderMilliseconds = Average.SceneViewportRenderMilliseconds;
+        Stats.SurfaceRenderMilliseconds = Average.SurfaceRenderMilliseconds;
+        Stats.ResourceRetirementMilliseconds = Average.ResourceRetirementMilliseconds;
+        Stats.RenderFrameLatencyMilliseconds = Average.RenderFrameLatencyMilliseconds;
+        Stats.PeakRenderFrameLatencyMilliseconds =
+            EngineFrameMetrics->Maximum.RenderFrameLatencyMilliseconds;
+        Stats.RenderCompletionFramesPerSecond =
+            EngineFrameMetrics->RenderCompletionFramesPerSecond;
+    }
 
     std::array<double, FrameHistorySize> Ordered{};
     for (int32_t Index = 0; Index < FrameHistoryCount; ++Index)

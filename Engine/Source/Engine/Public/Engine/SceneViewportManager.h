@@ -58,7 +58,7 @@ public:
 private:
     friend class REngine;
 
-    void PrepareRender(float DeltaSeconds);
+    void PrepareRender(double TimeSeconds);
     TSharedPtr<FPreparedSceneFrame> TakePreparedFrame();
     void RenderPrepared(
         FRendererSceneManager& Scenes,

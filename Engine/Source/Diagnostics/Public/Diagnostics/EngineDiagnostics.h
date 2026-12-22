@@ -2,11 +2,14 @@
 #include "DiagnosticsAPI.h"
 #include <cstdint>
 
+struct FEngineFrameMetrics;
+
 class Diagnostics_API FEngineDiagnostics
 {
 public:
     void BeginSession(double StartTimeSeconds);
-    void Tick(uint64_t FrameNumber, double RawDeltaSeconds, double NowSeconds);
+    void Tick(uint64_t FrameNumber, double DeltaSeconds, double NowSeconds,
+        const FEngineFrameMetrics* EngineFrameMetrics);
     void Shutdown();
 
 private:

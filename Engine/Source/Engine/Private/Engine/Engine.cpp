@@ -5,6 +5,7 @@
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
 #include "Core.h"
+#include "HAL/PlatformTime.h"
 
 #include "Modules/ModuleManager.h"
 #include "RenderCore/ShaderProgramFactory.h"
@@ -14,7 +15,6 @@
 #include "Renderer/Scene.h"
 #include "Renderer/RendererSceneManager.h"
 
-#include <chrono>
 #include <algorithm>
 #include <condition_variable>
 #include <memory>
@@ -23,20 +23,11 @@
 
 Engine_API RWorld* GWorld = nullptr;
 
-struct FEngineFrameMetrics
+struct FEngineFrameTimingSample
 {
     bool bCollectStats = false;
-    std::chrono::steady_clock::time_point EnqueuedAt{};
-    double ApplicationPumpMs = 0.0;
-    double GameplayTickMs = 0.0;
-    double PrepareRenderMs = 0.0;
-    double GameFrameSubmitMs = 0.0;
-    double RenderQueueWaitMs = 0.0;
-    double RenderThreadWorkMs = 0.0;
-    double SceneViewportRenderMs = 0.0;
-    double SurfaceRenderMs = 0.0;
-    double RetireResourcesMs = 0.0;
-    double RenderFrameLatencyMs = 0.0;
+    double EnqueuedAtSeconds = 0.0;
+    FEngineFrameTiming Timing;
 };
 
 struct FRenderFrameState
@@ -55,13 +46,60 @@ struct FRenderFrameState
     // submission, defines the reported render throughput.
     uint32_t StatsFrameCount = 0;
     uint32_t StatsCompletionIntervalCount = 0;
-    double StatsAccumulatedMs[11] = {};
-    double StatsMaximumMs[10] = {};
-    std::chrono::steady_clock::time_point LastCompletionTime{};
+    FEngineFrameTiming StatsAccumulated;
+    FEngineFrameTiming StatsMaximum;
+    double StatsAccumulatedCompletionIntervalMs = 0.0;
+    double LastCompletionTimeSeconds = 0.0;
+    FEngineFrameMetrics LatestMetrics;
+    bool bHasLatestMetrics = false;
 };
 
 namespace
 {
+    void AccumulateFrameTiming(FEngineFrameTiming& Total, const FEngineFrameTiming& Sample)
+    {
+        Total.ApplicationPumpMilliseconds += Sample.ApplicationPumpMilliseconds;
+        Total.GameplayTickMilliseconds += Sample.GameplayTickMilliseconds;
+        Total.PrepareRenderMilliseconds += Sample.PrepareRenderMilliseconds;
+        Total.GameFrameSubmissionMilliseconds += Sample.GameFrameSubmissionMilliseconds;
+        Total.RenderQueueWaitMilliseconds += Sample.RenderQueueWaitMilliseconds;
+        Total.RenderThreadWorkMilliseconds += Sample.RenderThreadWorkMilliseconds;
+        Total.SceneViewportRenderMilliseconds += Sample.SceneViewportRenderMilliseconds;
+        Total.SurfaceRenderMilliseconds += Sample.SurfaceRenderMilliseconds;
+        Total.ResourceRetirementMilliseconds += Sample.ResourceRetirementMilliseconds;
+        Total.RenderFrameLatencyMilliseconds += Sample.RenderFrameLatencyMilliseconds;
+    }
+
+    void UpdateMaximumFrameTiming(FEngineFrameTiming& Maximum, const FEngineFrameTiming& Sample)
+    {
+        Maximum.ApplicationPumpMilliseconds = std::max(Maximum.ApplicationPumpMilliseconds, Sample.ApplicationPumpMilliseconds);
+        Maximum.GameplayTickMilliseconds = std::max(Maximum.GameplayTickMilliseconds, Sample.GameplayTickMilliseconds);
+        Maximum.PrepareRenderMilliseconds = std::max(Maximum.PrepareRenderMilliseconds, Sample.PrepareRenderMilliseconds);
+        Maximum.GameFrameSubmissionMilliseconds = std::max(Maximum.GameFrameSubmissionMilliseconds, Sample.GameFrameSubmissionMilliseconds);
+        Maximum.RenderQueueWaitMilliseconds = std::max(Maximum.RenderQueueWaitMilliseconds, Sample.RenderQueueWaitMilliseconds);
+        Maximum.RenderThreadWorkMilliseconds = std::max(Maximum.RenderThreadWorkMilliseconds, Sample.RenderThreadWorkMilliseconds);
+        Maximum.SceneViewportRenderMilliseconds = std::max(Maximum.SceneViewportRenderMilliseconds, Sample.SceneViewportRenderMilliseconds);
+        Maximum.SurfaceRenderMilliseconds = std::max(Maximum.SurfaceRenderMilliseconds, Sample.SurfaceRenderMilliseconds);
+        Maximum.ResourceRetirementMilliseconds = std::max(Maximum.ResourceRetirementMilliseconds, Sample.ResourceRetirementMilliseconds);
+        Maximum.RenderFrameLatencyMilliseconds = std::max(Maximum.RenderFrameLatencyMilliseconds, Sample.RenderFrameLatencyMilliseconds);
+    }
+
+    FEngineFrameTiming DivideFrameTiming(const FEngineFrameTiming& Total, double Divisor)
+    {
+        FEngineFrameTiming Average;
+        Average.ApplicationPumpMilliseconds = Total.ApplicationPumpMilliseconds / Divisor;
+        Average.GameplayTickMilliseconds = Total.GameplayTickMilliseconds / Divisor;
+        Average.PrepareRenderMilliseconds = Total.PrepareRenderMilliseconds / Divisor;
+        Average.GameFrameSubmissionMilliseconds = Total.GameFrameSubmissionMilliseconds / Divisor;
+        Average.RenderQueueWaitMilliseconds = Total.RenderQueueWaitMilliseconds / Divisor;
+        Average.RenderThreadWorkMilliseconds = Total.RenderThreadWorkMilliseconds / Divisor;
+        Average.SceneViewportRenderMilliseconds = Total.SceneViewportRenderMilliseconds / Divisor;
+        Average.SurfaceRenderMilliseconds = Total.SurfaceRenderMilliseconds / Divisor;
+        Average.ResourceRetirementMilliseconds = Total.ResourceRetirementMilliseconds / Divisor;
+        Average.RenderFrameLatencyMilliseconds = Total.RenderFrameLatencyMilliseconds / Divisor;
+        return Average;
+    }
+
     FScenePrimitive MakeScenePrimitive(const FPrimitiveComponentRenderData& Data)
     {
         FScenePrimitive Primitive;
@@ -115,6 +153,19 @@ RWorld* REngine::GetWorld() const
         ActiveWorldContextIndex < WorldContexts.Num()
         ? WorldContexts[ActiveWorldContextIndex].World
         : nullptr;
+}
+
+bool REngine::GetLatestFrameMetrics(FEngineFrameMetrics& OutMetrics) const
+{
+    if (!RenderFrameState.IsValid())
+        return false;
+
+    std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
+    if (!RenderFrameState->bHasLatestMetrics)
+        return false;
+
+    OutMetrics = RenderFrameState->LatestMetrics;
+    return true;
 }
 
 RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance)
@@ -364,13 +415,12 @@ void REngine::Shutdown()
 
 void REngine::Tick(const FFrameTime& FrameTime)
 {
-    using FClock = std::chrono::steady_clock;
     const bool bCollectRenderStats = GetEnableRenderStats();
-    const FClock::time_point FrameStart =
-        bCollectRenderStats ? FClock::now() : FClock::time_point{};
-    const auto ElapsedMs = [](FClock::time_point Start, FClock::time_point End) -> double
+    const double FrameStartSeconds =
+        bCollectRenderStats ? FPlatformTime::Seconds() : 0.0;
+    const auto ElapsedMilliseconds = [](double StartSeconds) -> double
     {
-        return std::chrono::duration<double, std::milli>(End - Start).count();
+        return (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
     };
 
     const bool bCanRender = RenderDevice.IsValid() && RenderDevice->IsInitialized()
@@ -382,8 +432,8 @@ void REngine::Tick(const FFrameTime& FrameTime)
         return;
 
     FSurfaceApplication& Application = FSurfaceApplication::Get();
-    FClock::time_point StageStart =
-        bCollectRenderStats ? FClock::now() : FClock::time_point{};
+    double StageStartSeconds =
+        bCollectRenderStats ? FPlatformTime::Seconds() : 0.0;
     Application.Tick();
 
     TArray<FApplicationEvent> Events;
@@ -391,9 +441,9 @@ void REngine::Tick(const FFrameTime& FrameTime)
     for (const FApplicationEvent& Event : Events)
         OnApplicationEvent(Event);
     const double ApplicationPumpMs = bCollectRenderStats
-        ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+        ? ElapsedMilliseconds(StageStartSeconds) : 0.0;
 
-    StageStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
+    StageStartSeconds = bCollectRenderStats ? FPlatformTime::Seconds() : 0.0;
     const float DeltaSeconds = static_cast<float>(FrameTime.DeltaSeconds);
     Subsystems.Tick(DeltaSeconds);
     if (GameInstance)
@@ -406,18 +456,16 @@ void REngine::Tick(const FFrameTime& FrameTime)
     for (RWorld* World : Worlds)
         World->Tick(DeltaSeconds);
     const double GameplayTickMs = bCollectRenderStats
-        ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+        ? ElapsedMilliseconds(StageStartSeconds) : 0.0;
 
     if (bCanRender)
     {
         // The Game Thread captures camera state and queues renderer scene mutations.
         // The Render Thread sees neither World objects nor mutable viewport staging.
-        StageStart = bCollectRenderStats ? FClock::now() : FClock::time_point{};
-        // Scene u_time follows the frame's real elapsed time, matching the
-        // offscreen stress loop, instead of the clamped simulation delta.
-        PrepareRender(static_cast<float>(FrameTime.RealDeltaSeconds));
+        StageStartSeconds = bCollectRenderStats ? FPlatformTime::Seconds() : 0.0;
+        PrepareRender(FrameTime.TimeSeconds);
         const double PrepareRenderMs = bCollectRenderStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMilliseconds(StageStartSeconds) : 0.0;
 
         if (!FlushPendingSceneUpdates())
         {
@@ -426,15 +474,16 @@ void REngine::Tick(const FFrameTime& FrameTime)
         }
         else
         {
-            FRenderThread::FCommand RenderCommand = CreateRenderCommand(DeltaSeconds);
-            FEngineFrameMetrics Metrics;
+            FRenderThread::FCommand RenderCommand = CreateRenderCommand();
+            FEngineFrameTimingSample Metrics;
             Metrics.bCollectStats = bCollectRenderStats;
-            Metrics.ApplicationPumpMs = ApplicationPumpMs;
-            Metrics.GameplayTickMs = GameplayTickMs;
-            Metrics.PrepareRenderMs = PrepareRenderMs;
-            Metrics.GameFrameSubmitMs = bCollectRenderStats
-                ? ElapsedMs(FrameStart, FClock::now()) : 0.0;
-            Metrics.EnqueuedAt = bCollectRenderStats ? FClock::now() : FClock::time_point{};
+            Metrics.Timing.ApplicationPumpMilliseconds = ApplicationPumpMs;
+            Metrics.Timing.GameplayTickMilliseconds = GameplayTickMs;
+            Metrics.Timing.PrepareRenderMilliseconds = PrepareRenderMs;
+            Metrics.Timing.GameFrameSubmissionMilliseconds = bCollectRenderStats
+                ? ElapsedMilliseconds(FrameStartSeconds) : 0.0;
+            Metrics.EnqueuedAtSeconds =
+                bCollectRenderStats ? FPlatformTime::Seconds() : 0.0;
 
             {
                 std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
@@ -446,14 +495,13 @@ void REngine::Tick(const FFrameTime& FrameTime)
                 [this, RenderCommand = std::move(RenderCommand), ApplicationPtr,
                     DeltaSeconds, Metrics]() mutable
             {
-                using FRenderClock = std::chrono::steady_clock;
-                const FRenderClock::time_point RenderThreadStart =
-                    Metrics.bCollectStats ? FRenderClock::now() : FRenderClock::time_point{};
+                const double RenderThreadStartSeconds =
+                    Metrics.bCollectStats ? FPlatformTime::Seconds() : 0.0;
 
                 if (Metrics.bCollectStats)
                 {
-                    Metrics.RenderQueueWaitMs = std::chrono::duration<double, std::milli>(
-                        RenderThreadStart - Metrics.EnqueuedAt).count();
+                    Metrics.Timing.RenderQueueWaitMilliseconds =
+                        (RenderThreadStartSeconds - Metrics.EnqueuedAtSeconds) * 1000.0;
                 }
 
                 try
@@ -462,28 +510,27 @@ void REngine::Tick(const FFrameTime& FrameTime)
                         DeltaSeconds,
                         [&RenderCommand, &Metrics]()
                         {
-                            const FRenderClock::time_point SceneStart =
-                                Metrics.bCollectStats ? FRenderClock::now()
-                                                      : FRenderClock::time_point{};
+                            const double SceneStartSeconds =
+                                Metrics.bCollectStats ? FPlatformTime::Seconds() : 0.0;
                             if (RenderCommand)
                                 RenderCommand();
                             if (Metrics.bCollectStats)
                             {
-                                Metrics.SceneViewportRenderMs =
-                                    std::chrono::duration<double, std::milli>(
-                                        FRenderClock::now() - SceneStart).count();
+                                Metrics.Timing.SceneViewportRenderMilliseconds =
+                                    (FPlatformTime::Seconds() - SceneStartSeconds) * 1000.0;
                             }
                         },
-                        Metrics.bCollectStats ? &Metrics.SurfaceRenderMs : nullptr);
+                        Metrics.bCollectStats
+                            ? &Metrics.Timing.SurfaceRenderMilliseconds : nullptr);
 
-                    const FRenderClock::time_point RetireStart =
-                        Metrics.bCollectStats ? FRenderClock::now() : FRenderClock::time_point{};
+                    const double RetireStartSeconds =
+                        Metrics.bCollectStats ? FPlatformTime::Seconds() : 0.0;
                     if (RendererScenes.IsValid())
                         RendererScenes->CollectRetiredResources();
                     if (Metrics.bCollectStats)
                     {
-                        Metrics.RetireResourcesMs = std::chrono::duration<double, std::milli>(
-                            FRenderClock::now() - RetireStart).count();
+                        Metrics.Timing.ResourceRetirementMilliseconds =
+                            (FPlatformTime::Seconds() - RetireStartSeconds) * 1000.0;
                     }
                 }
                 catch (const std::exception& Error)
@@ -499,19 +546,17 @@ void REngine::Tick(const FFrameTime& FrameTime)
 
                 if (Metrics.bCollectStats)
                 {
-                    const FRenderClock::time_point RenderThreadEnd = FRenderClock::now();
-                    Metrics.RenderThreadWorkMs = std::chrono::duration<double, std::milli>(
-                        RenderThreadEnd - RenderThreadStart).count();
-                    Metrics.RenderFrameLatencyMs = std::chrono::duration<double, std::milli>(
-                        RenderThreadEnd - Metrics.EnqueuedAt).count();
+                    const double RenderThreadEndSeconds = FPlatformTime::Seconds();
+                    Metrics.Timing.RenderThreadWorkMilliseconds =
+                        (RenderThreadEndSeconds - RenderThreadStartSeconds) * 1000.0;
+                    Metrics.Timing.RenderFrameLatencyMilliseconds =
+                        (RenderThreadEndSeconds - Metrics.EnqueuedAtSeconds) * 1000.0;
                 }
 
-                // Release the command's immutable snapshot before signaling a free
-                // frame slot; the viewport manager can now reuse that snapshot buffer.
+                // Release the immutable frame snapshot before signaling a free slot.
                 RenderCommand = FRenderThread::FCommand();
 
-                // Always release the in-flight slot, even when scene rendering or
-                // resource retirement raises an exception.
+                // Always release the in-flight slot, even when rendering raises an exception.
                 CompleteRenderFrame(Metrics);
             }))
             {
@@ -572,78 +617,60 @@ bool REngine::FlushPendingSceneUpdates()
     return false;
 }
 
-void REngine::CompleteRenderFrame(const FEngineFrameMetrics& Metrics)
+void REngine::CompleteRenderFrame(const FEngineFrameTimingSample& Metrics)
 {
-    using FClock = std::chrono::steady_clock;
     if (!RenderFrameState.IsValid())
         return;
 
-    double Averages[11] = {};
-    double MaxRenderLatencyMs = 0.0;
-    double RenderCompletionFPS = 0.0;
-    uint32_t CompletedSampleCount = 0;
+    FEngineFrameMetrics PublishedMetrics;
+    bool bPublishedMetrics = false;
 
     {
         std::lock_guard<std::mutex> Lock(RenderFrameState->Mutex);
 
         if (Metrics.bCollectStats)
         {
-            const FClock::time_point CompletionTime = FClock::now();
+            const double CompletionTimeSeconds = FPlatformTime::Seconds();
             double CompletionIntervalMs = 0.0;
-            if (RenderFrameState->LastCompletionTime != FClock::time_point{})
+            if (RenderFrameState->LastCompletionTimeSeconds > 0.0)
             {
-                CompletionIntervalMs = std::chrono::duration<double, std::milli>(
-                    CompletionTime - RenderFrameState->LastCompletionTime).count();
+                CompletionIntervalMs =
+                    (CompletionTimeSeconds - RenderFrameState->LastCompletionTimeSeconds) * 1000.0;
                 ++RenderFrameState->StatsCompletionIntervalCount;
             }
-            RenderFrameState->LastCompletionTime = CompletionTime;
+            RenderFrameState->LastCompletionTimeSeconds = CompletionTimeSeconds;
 
-            const double Samples[11] = {
-                Metrics.ApplicationPumpMs,
-                Metrics.GameplayTickMs,
-                Metrics.PrepareRenderMs,
-                Metrics.RenderQueueWaitMs,
-                Metrics.RenderThreadWorkMs,
-                Metrics.SceneViewportRenderMs,
-                Metrics.SurfaceRenderMs,
-                Metrics.RetireResourcesMs,
-                Metrics.GameFrameSubmitMs,
-                Metrics.RenderFrameLatencyMs,
-                CompletionIntervalMs
-            };
-            for (uint32_t Index = 0; Index < 11; ++Index)
-            {
-                RenderFrameState->StatsAccumulatedMs[Index] += Samples[Index];
-                if (Index < 10)
-                {
-                    RenderFrameState->StatsMaximumMs[Index] =
-                        std::max(RenderFrameState->StatsMaximumMs[Index], Samples[Index]);
-                }
-            }
+            AccumulateFrameTiming(RenderFrameState->StatsAccumulated, Metrics.Timing);
+            UpdateMaximumFrameTiming(RenderFrameState->StatsMaximum, Metrics.Timing);
+            RenderFrameState->StatsAccumulatedCompletionIntervalMs += CompletionIntervalMs;
 
             if (++RenderFrameState->StatsFrameCount >= 120)
             {
-                CompletedSampleCount = RenderFrameState->StatsFrameCount;
-                for (uint32_t Index = 0; Index < 11; ++Index)
-                    Averages[Index] =
-                        RenderFrameState->StatsAccumulatedMs[Index]
-                        / static_cast<double>(CompletedSampleCount);
-                MaxRenderLatencyMs = RenderFrameState->StatsMaximumMs[9];
+                PublishedMetrics.SampleCount = RenderFrameState->StatsFrameCount;
+                const double SampleCount = static_cast<double>(PublishedMetrics.SampleCount);
+                PublishedMetrics.Average =
+                    DivideFrameTiming(RenderFrameState->StatsAccumulated, SampleCount);
+                PublishedMetrics.Maximum = RenderFrameState->StatsMaximum;
+
                 if (RenderFrameState->StatsCompletionIntervalCount > 0)
                 {
-                    const double AverageInterval =
-                        RenderFrameState->StatsAccumulatedMs[10]
+                    const double AverageIntervalMs =
+                        RenderFrameState->StatsAccumulatedCompletionIntervalMs
                         / static_cast<double>(RenderFrameState->StatsCompletionIntervalCount);
-                    if (AverageInterval > 0.0)
-                        RenderCompletionFPS = 1000.0 / AverageInterval;
+                    if (AverageIntervalMs > 0.0)
+                        PublishedMetrics.RenderCompletionFramesPerSecond =
+                            1000.0 / AverageIntervalMs;
                 }
+
+                RenderFrameState->LatestMetrics = PublishedMetrics;
+                RenderFrameState->bHasLatestMetrics = true;
+                bPublishedMetrics = true;
 
                 RenderFrameState->StatsFrameCount = 0;
                 RenderFrameState->StatsCompletionIntervalCount = 0;
-                for (uint32_t Index = 0; Index < 11; ++Index)
-                    RenderFrameState->StatsAccumulatedMs[Index] = 0.0;
-                for (uint32_t Index = 0; Index < 10; ++Index)
-                    RenderFrameState->StatsMaximumMs[Index] = 0.0;
+                RenderFrameState->StatsAccumulated = {};
+                RenderFrameState->StatsMaximum = {};
+                RenderFrameState->StatsAccumulatedCompletionIntervalMs = 0.0;
             }
         }
 
@@ -653,18 +680,27 @@ void REngine::CompleteRenderFrame(const FEngineFrameMetrics& Metrics)
 
     RenderFrameState->FrameSlotAvailable.notify_one();
 
-    if (CompletedSampleCount > 0)
+    if (bPublishedMetrics)
     {
+        const FEngineFrameTiming& Average = PublishedMetrics.Average;
         TELOS_LOG(LogCore, Info,
             "[EngineStats] frames={} render_completion_fps={} avg_ms: app_pump={} gameplay={} "
             "prepare_render={} render_queue_wait={} render_thread_work={} scene_viewports={} "
             "surface_render={} retire_resources={} game_frame_submit={} render_frame_latency={} "
             "max_render_frame_latency={}.",
-            CompletedSampleCount,
-            RenderCompletionFPS,
-            Averages[0], Averages[1], Averages[2], Averages[3], Averages[4],
-            Averages[5], Averages[6], Averages[7], Averages[8], Averages[9],
-            MaxRenderLatencyMs);
+            PublishedMetrics.SampleCount,
+            PublishedMetrics.RenderCompletionFramesPerSecond,
+            Average.ApplicationPumpMilliseconds,
+            Average.GameplayTickMilliseconds,
+            Average.PrepareRenderMilliseconds,
+            Average.RenderQueueWaitMilliseconds,
+            Average.RenderThreadWorkMilliseconds,
+            Average.SceneViewportRenderMilliseconds,
+            Average.SurfaceRenderMilliseconds,
+            Average.ResourceRetirementMilliseconds,
+            Average.GameFrameSubmissionMilliseconds,
+            Average.RenderFrameLatencyMilliseconds,
+            PublishedMetrics.Maximum.RenderFrameLatencyMilliseconds);
     }
 }
 
@@ -674,13 +710,13 @@ void REngine::OnApplicationEvent(const FApplicationEvent& Event)
         World->DispatchInputEvent(Event);
 }
 
-void REngine::PrepareRender(float DeltaSeconds)
+void REngine::PrepareRender(double TimeSeconds)
 {
     if (SceneViewportManager)
-        SceneViewportManager->PrepareRender(DeltaSeconds);
+        SceneViewportManager->PrepareRender(TimeSeconds);
 }
 
-FRenderThread::FCommand REngine::CreateRenderCommand(float)
+FRenderThread::FCommand REngine::CreateRenderCommand()
 {
     // Move this frame's immutable view data into the command. The next Game Thread
     // PrepareRender may now build another snapshot without touching this one.

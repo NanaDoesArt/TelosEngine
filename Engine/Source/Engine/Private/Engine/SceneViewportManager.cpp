@@ -170,7 +170,7 @@ void FSceneViewportManager::DestroyAllViewports()
     Viewports.Empty();
 }
 
-void FSceneViewportManager::PrepareRender(float DeltaSeconds)
+void FSceneViewportManager::PrepareRender(double TimeSeconds)
 {
     FThreadContext::CheckGameThread("FSceneViewportManager::PrepareRender");
 
@@ -203,7 +203,7 @@ void FSceneViewportManager::PrepareRender(float DeltaSeconds)
     for (FViewportEntry& Entry : Entries)
     {
         FSceneViewportRenderData RenderData;
-        Entry.Viewport->BuildRenderSnapshot(DeltaSeconds, RenderData);
+        Entry.Viewport->BuildRenderSnapshot(TimeSeconds, RenderData);
         Frame.Add(FPreparedSceneViewport(Entry.Viewport, RenderData));
     }
 }

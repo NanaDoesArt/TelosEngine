@@ -21,7 +21,7 @@ struct FSceneRenderContext
     FRenderTargetResource& Target;
     FIntRect ViewportRect;
     FRenderPass& Pass;
-    float DeltaSeconds = 0.0f;
+    double TimeSeconds = 0.0;
     IShaderProgramFactory* ShaderPrograms = nullptr;
     bool bEnableStats = false;
 };
@@ -78,8 +78,6 @@ private:
     FDrawList DrawList;
     FDrawEmitState EmitState;
     uint64_t ProgramCacheClock = 0;
-    // Optional float u_time uniform, accumulated independently per scene renderer.
-    float ElapsedTimeSeconds = 0.0f;
     static constexpr uint32_t MaxCachedPrograms = 128;
     bool bLoggedInitialSceneState = false;
     bool bLoggedInstancing = false;

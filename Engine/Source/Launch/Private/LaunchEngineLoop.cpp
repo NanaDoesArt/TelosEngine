@@ -24,11 +24,6 @@ FEngineLoop GEngineLoop;
 
 FEngineLoop::~FEngineLoop() = default;
 
-namespace
-{
-    constexpr double MaxSimulationDeltaSeconds = 0.25;
-}
-
 int FEngineLoop::PreInit(int argc, char* argv[])
 {
     if (State != EState::Uninitialized)
@@ -54,7 +49,6 @@ int FEngineLoop::PreInit(int argc, char* argv[])
     TELOS_LOG(LogCore, Info, "[Launch] Engine PreInit...");
     FObjectRegistry::Get().BindGameThread();
     bObjectRegistryBound = true;
-    FPlatformTime::InitTiming();
     FThreadPool::Get().Init();
     bThreadPoolStarted = true;
     State = EState::PreInitialized;
@@ -254,9 +248,8 @@ void FEngineLoop::Tick()
     const double FrameStartSeconds = FPlatformTime::Seconds();
     FFrameTime FrameTime;
     FrameTime.FrameNumber = ++FrameNumber;
-    FrameTime.RealTimeSeconds = FrameStartSeconds;
-    FrameTime.RealDeltaSeconds = std::max(0.0, FrameStartSeconds - LastTickTimeSeconds);
-    FrameTime.DeltaSeconds = std::min(FrameTime.RealDeltaSeconds, MaxSimulationDeltaSeconds);
+    FrameTime.TimeSeconds = FrameStartSeconds;
+    FrameTime.DeltaSeconds = std::max(0.0, FrameStartSeconds - LastTickTimeSeconds);
     LastTickTimeSeconds = FrameStartSeconds;
 
     try
@@ -276,12 +269,19 @@ void FEngineLoop::Tick()
 
     if (Diagnostics)
     {
-        Diagnostics->Tick(FrameTime.FrameNumber, FrameTime.RealDeltaSeconds, FrameTime.RealTimeSeconds);
+        FEngineFrameMetrics FrameMetrics;
+        const FEngineFrameMetrics* MetricsSnapshot =
+            GEngine && GEngine->GetLatestFrameMetrics(FrameMetrics)
+                ? &FrameMetrics
+                : nullptr;
+        Diagnostics->Tick(
+            FrameTime.FrameNumber, FrameTime.DeltaSeconds,
+            FrameTime.TimeSeconds, MetricsSnapshot);
     }
 
     if (FramePacer)
     {
-        FramePacer->Pace(FrameStartSeconds);
+        FramePacer->Pace();
     }
 }
 

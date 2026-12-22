@@ -118,7 +118,7 @@ RWorld* FSceneViewport::GetWorld() const
 }
 
 bool FSceneViewport::BuildRenderSnapshot(
-    float DeltaSeconds,
+    double TimeSeconds,
     FSceneViewportRenderData& OutData) const
 {
     FThreadContext::CheckGameThread(
@@ -127,7 +127,7 @@ bool FSceneViewport::BuildRenderSnapshot(
     OutData = FSceneViewportRenderData{};
     OutData.SceneId = WorldId;
     OutData.ViewportGeneration = StateGeneration;
-    OutData.DeltaSeconds = DeltaSeconds;
+    OutData.TimeSeconds = TimeSeconds;
 
     if (!IsViewportValid())
         return false;
@@ -236,14 +236,14 @@ void FSceneViewport::RenderPreparedScene(
         return;
     }
 
-    FSceneViewFamily ViewFamily(*Scene, *Resource, RenderData.DeltaSeconds);
+    FSceneViewFamily ViewFamily(*Scene, *Resource);
     ViewFamily.AddView(RenderData.View);
 
     FSceneRenderContext Context{
         *Resource,
         RenderData.View.ViewRect,
         *Pass.Get(),
-        RenderData.DeltaSeconds,
+        RenderData.TimeSeconds,
         ShaderPrograms,
         bEnableRenderStats
     };

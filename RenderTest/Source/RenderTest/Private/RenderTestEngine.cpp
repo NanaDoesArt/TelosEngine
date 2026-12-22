@@ -1,6 +1,8 @@
 #include "RenderTest/RenderTestEngine.h"
+#include "RenderTestScene.h"
 
 #include "Core.h"
+#include "HAL/PlatformTime.h"
 #include "Engine/Engine.h"
 #include "GameFramework/World.h"
 #include "GameFramework/WorldObject.h"
@@ -13,7 +15,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -2283,6 +2284,16 @@ void RRenderTestEngine::Init()
 {
     RDefaultEngine::Init();
 
+    RWorld* World = GetWorld();
+    FRenderDevice* Device = GetRenderDevice();
+    if (!World || !Device || !CreateRenderTestScene(*World, *Device))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Failed to create the render-test reference scene.");
+        RequestExit(1);
+        return;
+    }
+
     if (!InitializeRenderTests())
     {
         TELOS_LOG(LogCore, Error, "[RenderTest] Render test initialization failed.");
@@ -2331,7 +2342,7 @@ bool RRenderTestEngine::InitializeRenderTests()
         return false;
     }
 
-    const auto PrimitiveCreationStart = std::chrono::steady_clock::now();
+    const double PrimitiveCreationStart = FPlatformTime::Seconds();
     if (!CreatePrimitiveGrid())
     {
         TELOS_LOG(LogCore, Error,
@@ -2339,8 +2350,8 @@ bool RRenderTestEngine::InitializeRenderTests()
             TestPrimitives.Num(), TestPrimitiveCount);
         return false;
     }
-    const double PrimitiveCreationMs = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - PrimitiveCreationStart).count();
+    const double PrimitiveCreationMs =
+        (FPlatformTime::Seconds() - PrimitiveCreationStart) * 1000.0;
     TELOS_LOG(LogCore, Info,
         "[RenderTest] Created {} stress primitives across {} world object(s) in {:.3f} ms.",
         TestPrimitives.Num(), GetWorld()->GetWorldObjectCount(), PrimitiveCreationMs);
@@ -3301,8 +3312,9 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
     ++TestFrameNumber;
     // u_time for the offscreen stress loop must follow real elapsed time,
     // matching the scene renderer's wall-clock u_time accumulation.
-    if (std::isfinite(FrameTime.RealDeltaSeconds) && FrameTime.RealDeltaSeconds > 0.0)
-        TestTimeSeconds += FrameTime.RealDeltaSeconds;
+    TestTimeSeconds = std::isfinite(FrameTime.TimeSeconds)
+        ? std::fmod(std::max(0.0, FrameTime.TimeSeconds), 4096.0)
+        : 0.0;
 
     // Run offscreen validation for the first five frames only. These targets
     // are not part of the steady-state benchmark unless stress is requested.

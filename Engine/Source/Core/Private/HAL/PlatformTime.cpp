@@ -4,27 +4,22 @@
 namespace
 {
     using FClock = std::chrono::steady_clock;
-    FClock::time_point StartTime = FClock::now();
-}
-
-void FPlatformTime::InitTiming()
-{
-    StartTime = FClock::now();
+    const FClock::time_point ClockEpoch = FClock::now();
 }
 
 double FPlatformTime::Seconds()
 {
-    const auto Now = FClock::now();
-    return std::chrono::duration<double>(Now - StartTime).count();
+    return std::chrono::duration<double>(FClock::now() - ClockEpoch).count();
 }
 
-uint64_t FPlatformTime::Cycles64()
+uint64_t FPlatformTime::Nanoseconds64()
 {
-    const auto Now = FClock::now();
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Now - StartTime).count());
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            FClock::now() - ClockEpoch).count());
 }
 
-double FPlatformTime::ToMilliseconds(uint64_t Cycles)
+double FPlatformTime::ToMilliseconds(uint64_t Nanoseconds)
 {
-    return static_cast<double>(Cycles) / 1'000'000.0;
+    return static_cast<double>(Nanoseconds) / 1'000'000.0;
 }

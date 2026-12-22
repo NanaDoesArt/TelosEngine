@@ -2,12 +2,13 @@
 
 #include <cstdint>
 
-// Describes one application/engine frame. RealDeltaSeconds preserves elapsed wall time;
-// DeltaSeconds is the bounded delta currently passed to engine-level tick work.
+// Snapshot sampled once by Launch from Core's monotonic clock.
+// DeltaSeconds is the actual elapsed time since the previous application frame.
+// It is deliberately not clamped or time-scaled; simulation scheduling belongs
+// to the World/simulation layer.
 struct FFrameTime
 {
     uint64_t FrameNumber = 0;
-    double RealTimeSeconds = 0.0;
-    double RealDeltaSeconds = 0.0;
+    double TimeSeconds = 0.0;
     double DeltaSeconds = 0.0;
 };

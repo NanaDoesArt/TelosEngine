@@ -1,6 +1,7 @@
 #include "Renderer/SceneRenderer.h"
 
 #include "Logging/Log.h"
+#include "HAL/PlatformTime.h"
 #include "Async/ThreadContext.h"
 #include "Async/ThreadPool.h"
 
@@ -10,7 +11,6 @@
 #include "Containers/Map.h"
 
 #include <cstdint>
-#include <chrono>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -414,23 +414,18 @@ void FSceneRenderer::RenderViewFamily(
     if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
         return;
 
-    using FClock = std::chrono::steady_clock;
     const bool bCollectStats = Context.bEnableStats;
-    const auto ElapsedMs = [](FClock::time_point Start, FClock::time_point End) -> double
+    const auto ElapsedMs = [](double Start, double End) -> double
     {
-        return std::chrono::duration<double, std::milli>(End - Start).count();
+        return (End - Start) * 1000.0;
     };
-    FClock::time_point StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+    double StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
 
-    // u_time is an optional scene-global shader uniform. Programs that declare
-    // it receive the same accumulated scene time without requiring per-component
-    // animation state or a material-specific setter.
-    if (std::isfinite(Context.DeltaSeconds) && Context.DeltaSeconds > 0.0f)
-    {
-        ElapsedTimeSeconds += Context.DeltaSeconds;
-        if (ElapsedTimeSeconds > 4096.0f)
-            ElapsedTimeSeconds = std::fmod(ElapsedTimeSeconds, 4096.0f);
-    }
+    // Scene shaders use the same absolute timestamp sampled for this frame.
+    // Wrap at the float uniform boundary to retain precision after long sessions.
+    const float ElapsedTimeSeconds = std::isfinite(Context.TimeSeconds)
+        ? static_cast<float>(std::fmod(std::max(0.0, Context.TimeSeconds), 4096.0))
+        : 0.0f;
 
     VisiblePrimitives.Empty();
     ResolvedPrograms.Empty();
@@ -441,10 +436,10 @@ void FSceneRenderer::RenderViewFamily(
 
         VisiblePrimitives.Empty();
         SceneProgramBindings.Empty();
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, VisiblePrimitives);
         const double VisibilityMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
         if (!bLoggedInitialSceneState)
         {
@@ -459,7 +454,7 @@ void FSceneRenderer::RenderViewFamily(
 
         // Resolve shader programs before opening the pass, then sort only visible
         // indices. The packed scene array and its parallel-gather pointers stay intact.
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         ResolvedPrograms.SetNum(VisiblePrimitives.Num());
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
@@ -469,11 +464,11 @@ void FSceneRenderer::RenderViewFamily(
                 : TSharedPtr<FShaderProgram>();
         }
         const double ProgramResolveMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
         // Sort keys are refreshed on scene mutations. Resolve each program's
         // resource generation once per unique program, not inside sort comparisons.
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         ScenePrimitiveOrder.Empty();
         OrderedPrimitiveIndices.Empty();
         SceneSortEntries.Empty();
@@ -518,9 +513,9 @@ void FSceneRenderer::RenderViewFamily(
         for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
             ScenePrimitiveOrder.Add(PrimitiveIndex);
         const double PrimitiveSortMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         Context.Pass.SetClearColor(View.BackgroundColor);
         if (!Context.Pass.Begin(Context.Target, View.ViewRect))
         {
@@ -529,11 +524,11 @@ void FSceneRenderer::RenderViewFamily(
         }
         Context.Pass.Clear();
         const double PassSetupMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
         // Build packets in the sorted opaque prefix followed by the untouched
         // submission order for non-reorderable primitives.
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
         const auto ResolveSceneProgramBindings =
@@ -620,21 +615,21 @@ void FSceneRenderer::RenderViewFamily(
         }
 
         const double PacketBuildMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         EmitState.Reset();
         // ScenePrimitiveOrder already sorts the opaque prefix and appends
         // order-dependent primitives in their original order. Preserve that
         // ordering here instead of sorting the completed packets a second time.
         DrawList.Emit(Context.Pass, EmitState);
         const double DrawEmitMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
-        StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
+        StageStart = bCollectStats ? FPlatformTime::Seconds() : 0.0;
         Context.Pass.End();
         const double PassEndMs = bCollectStats
-            ? ElapsedMs(StageStart, FClock::now()) : 0.0;
+            ? ElapsedMs(StageStart, FPlatformTime::Seconds()) : 0.0;
 
         if (bCollectStats)
         {
