@@ -280,9 +280,11 @@ namespace
         const FSceneView& View,
         float ElapsedTime,
         TSharedPtr<FShaderProgram> Program,
+        const FShaderUniform* TimeUniform,
         const FShaderUniform* InstanceTransformsUniform,
         const FMatrix4x4f* InstanceTransforms,
         uint16_t InstanceCount,
+        const FShaderUniform* ViewProjectionUniform,
         FDrawPacket& Packet)
     {
         Packet.Program = std::move(Program);
@@ -300,11 +302,24 @@ namespace
         Packet.InstanceCount = InstanceCount;
         Packet.BorrowTextureBindings(Primitive.TextureBindings);
 
-        if (FShaderUniform* TimeUniform = Packet.Program->FindUniformBinding("u_time"))
+        if (TimeUniform)
             Packet.SetUniform(*TimeUniform, ElapsedTime, 1);
 
         if (Primitive.ViewProjectionUniform.IsValid())
-            Packet.SetUniform(Primitive.ViewProjectionUniform, View.ViewProjectionMatrix, 1);
+        {
+            // Scene primitives may carry a name-only placeholder uniform. Prefer
+            // the program-owned handle so parameter resolution is cached; fall
+            // back to the primitive handle for generic scene data.
+            if (!ViewProjectionUniform && Packet.Program.IsValid())
+            {
+                ViewProjectionUniform = Packet.Program->FindUniformBinding(
+                    Primitive.ViewProjectionUniform.GetDesc().Name.CStr());
+            }
+            const FShaderUniform& Uniform =
+                (ViewProjectionUniform && ViewProjectionUniform->IsValid())
+                ? *ViewProjectionUniform : Primitive.ViewProjectionUniform;
+            Packet.SetUniform(Uniform, View.ViewProjectionMatrix, 1);
+        }
 
         if (InstanceTransformsUniform && InstanceTransforms && InstanceCount > 0)
         {
@@ -425,6 +440,7 @@ void FSceneRenderer::RenderViewFamily(
             continue;
 
         VisiblePrimitives.Empty();
+        SceneProgramBindings.Empty();
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, VisiblePrimitives);
         const double VisibilityMs = bCollectStats
@@ -460,14 +476,14 @@ void FSceneRenderer::RenderViewFamily(
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         ScenePrimitiveOrder.Empty();
         OrderedPrimitiveIndices.Empty();
-        ResolvedSortKeys.SetNum(VisiblePrimitives.Num());
+        SceneSortEntries.Empty();
+        SceneSortEntries.Reserve(VisiblePrimitives.Num());
         ProgramSortGenerations.Empty();
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
             const TSharedPtr<FShaderProgram>& Program = ResolvedPrograms[PrimitiveIndex];
-            if (Primitive && Primitive->IsRenderable()
-                && Program.IsValid() && Program->IsValid()
+            if (Primitive && Program.IsValid() && Program->IsValid()
                 && IsScenePipelineStateReorderable(Primitive->PipelineState))
             {
                 const FShaderProgram* ProgramPtr = Program.Get();
@@ -477,24 +493,27 @@ void FSceneRenderer::RenderViewFamily(
                     ProgramSortGenerations.Add(ProgramPtr, Program->GetResourceGeneration());
                     Generation = ProgramSortGenerations.Find(ProgramPtr);
                 }
-                ResolvedSortKeys[PrimitiveIndex] = MakeResolvedSceneSortKey(
+                FSceneSortEntry& Entry = SceneSortEntries.Emplace();
+                Entry.Key = MakeResolvedSceneSortKey(
                     Primitive->SortKey, ProgramPtr, *Generation);
-                ScenePrimitiveOrder.Add(PrimitiveIndex);
+                Entry.Index = PrimitiveIndex;
             }
             else
             {
-                ResolvedSortKeys[PrimitiveIndex] = 0;
                 OrderedPrimitiveIndices.Add(PrimitiveIndex);
             }
         }
 
-        std::sort(ScenePrimitiveOrder.begin(), ScenePrimitiveOrder.end(),
-            [this](int32_t A, int32_t B)
+        // Sort compact key/index pairs so comparisons touch contiguous memory
+        // instead of randomly indexing the per-primitive key array.
+        std::sort(SceneSortEntries.begin(), SceneSortEntries.end(),
+            [](const FSceneSortEntry& A, const FSceneSortEntry& B)
             {
-                const uint64_t KeyA = ResolvedSortKeys[A];
-                const uint64_t KeyB = ResolvedSortKeys[B];
-                return KeyA != KeyB ? KeyA < KeyB : A < B;
+                return A.Key != B.Key ? A.Key < B.Key : A.Index < B.Index;
             });
+        ScenePrimitiveOrder.Reserve(VisiblePrimitives.Num());
+        for (const FSceneSortEntry& Entry : SceneSortEntries)
+            ScenePrimitiveOrder.Add(Entry.Index);
         const int32_t ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
         for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
             ScenePrimitiveOrder.Add(PrimitiveIndex);
@@ -517,12 +536,27 @@ void FSceneRenderer::RenderViewFamily(
         StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
+        const auto ResolveSceneProgramBindings =
+            [this](FShaderProgram* Program) -> FSceneProgramBindings*
+            {
+                if (!Program)
+                    return nullptr;
+                for (FSceneProgramBindings& Entry : SceneProgramBindings)
+                    if (Entry.Program == Program)
+                        return &Entry;
+                FSceneProgramBindings& Entry = SceneProgramBindings.Emplace();
+                Entry.Program = Program;
+                Entry.TimeUniform = Program->FindUniformBinding("u_time");
+                Entry.InstanceTransformsUniform = Program->FindUniformBinding("u_worldTransforms");
+                Entry.ViewProjectionUniform = Program->FindUniformBinding("u_viewProjection");
+                return &Entry;
+            };
         uint64_t InstanceCountForView = 0;
         for (int32_t OrderIndex = 0; OrderIndex < ScenePrimitiveOrder.Num();)
         {
             const int32_t VisibleIndex = ScenePrimitiveOrder[OrderIndex];
             const FScenePrimitive* Primitive = VisiblePrimitives[VisibleIndex];
-            if (!Primitive || !Primitive->IsRenderable())
+            if (!Primitive)
             {
                 ++OrderIndex;
                 continue;
@@ -536,7 +570,9 @@ void FSceneRenderer::RenderViewFamily(
                 continue;
             }
 
-            FShaderUniform* InstanceUniform = Program->FindUniformBinding("u_worldTransforms");
+            FSceneProgramBindings* ProgramBindings = ResolveSceneProgramBindings(Program.Get());
+            FShaderUniform* InstanceUniform = ProgramBindings
+                ? ProgramBindings->InstanceTransformsUniform : nullptr;
             const uint16_t InstanceUniformCount = InstanceUniform
                 ? InstanceUniform->GetDesc().Count : 1;
             uint16_t InstanceCount = 1;
@@ -548,7 +584,7 @@ void FSceneRenderer::RenderViewFamily(
                     const int32_t CandidateVisibleIndex = ScenePrimitiveOrder[OrderIndex + InstanceCount];
                     const FScenePrimitive* Candidate = VisiblePrimitives[CandidateVisibleIndex];
                     const TSharedPtr<FShaderProgram>& CandidateProgram = ResolvedPrograms[CandidateVisibleIndex];
-                    if (!Candidate || !Candidate->IsRenderable()
+                    if (!Candidate
                         || !CanInstanceScenePrimitives(*Primitive, *Candidate, Program.Get(), CandidateProgram.Get()))
                         break;
                     ++InstanceCount;
@@ -576,7 +612,9 @@ void FSceneRenderer::RenderViewFamily(
                 bLoggedInstancing = true;
             }
             BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, std::move(Program),
+                ProgramBindings ? ProgramBindings->TimeUniform : nullptr,
                 InstanceUniform, InstanceTransforms, InstanceCount,
+                ProgramBindings ? ProgramBindings->ViewProjectionUniform : nullptr,
                 DrawList.AddPacket());
             OrderIndex += InstanceCount;
         }

@@ -827,6 +827,19 @@ private:
     nri::CommandBuffer* Native = nullptr;
     FNRICommandAllocator* Allocator = nullptr;
     nri::DescriptorPool* DescriptorPool = nullptr;
+    struct FDynamicBindingCache
+    {
+        uint32_t Binding = 0;
+        FNRIBuffer* Buffer = nullptr;
+        uint64_t ResourceBufferOffset = 0;
+        uint64_t BufferRange = 0;
+        uint32_t RootIndex = 0;
+        nri::Descriptor* Descriptor = nullptr;
+        // Root descriptor push offsets are command-list state. Re-emitting the
+        // same offset for a buffer that did not change is wasted work.
+        uint32_t LastDynamicOffset = 0;
+        bool bHasLastDynamicOffset = false;
+    };
     struct FNativeBindingSetCache
     {
         const FNRIBindingSet* BindingSet = nullptr;
@@ -834,14 +847,8 @@ private:
         uint32_t RegisterSpace = 0;
         uint32_t NativeSetIndex = 0;
         nri::DescriptorSet* NativeSet = nullptr;
-    };
-    struct FDynamicBindingDescriptor
-    {
-        const FNRIBindingSet* BindingSet = nullptr;
-        const FNRIPipelineLayout* PipelineLayout = nullptr;
-        uint32_t RegisterSpace = 0;
-        uint32_t Binding = 0;
-        nri::Descriptor* Descriptor = nullptr;
+        bool bHasDescriptorRanges = false;
+        std::vector<FDynamicBindingCache> DynamicBindings;
     };
     struct FPendingTextureState
     {
@@ -852,7 +859,6 @@ private:
 
     std::vector<nri::Descriptor*> OwnedBufferViews;
     std::vector<FNativeBindingSetCache> NativeBindingSets;
-    std::vector<FDynamicBindingDescriptor> DynamicBindingDescriptors;
     std::vector<FPendingTextureState> PendingTextureStates;
     TMap<uint32_t, const FNRIBindingSet*> BoundDescriptorSets;
     FNRIPipelineLayout* CurrentLayout = nullptr;
@@ -946,6 +952,10 @@ public:
     const nri::CoreInterface& GetCore() const { return Core; }
     nri::SwapChainInterface& GetSwapChainInterface() { return SwapChainInterface; }
     nri::Device* GetNative() const { return Native; }
+    uint32_t GetConstantBufferOffsetAlignment() const
+    {
+        return std::max(1u, NativeDesc.memoryAlignment.constantBufferOffset);
+    }
     std::mutex& GetApiMutex() { return ApiMutex; }
     nri::DescriptorPool* CreateCommandDescriptorPool();
     void ResetCommandDescriptorPool(nri::DescriptorPool* Pool);
@@ -1854,7 +1864,6 @@ bool FNRICommandList::Begin()
             Device->GetCore().DestroyDescriptor(Descriptor);
     OwnedBufferViews.clear();
     NativeBindingSets.clear();
-    DynamicBindingDescriptors.clear();
     PendingTextureStates.clear();
     BoundDescriptorSets.Empty();
     Device->ResetCommandDescriptorPool(DescriptorPool);
@@ -2098,44 +2107,50 @@ bool FNRICommandList::SetBindingSet(
 
     const TArray<FRHIResourceBindingDesc>& LayoutBindings = ResourceLayout->GetDesc().Bindings;
     const TArray<FRHIBindingResource>& Resources = NriSet->GetDesc().Resources;
-    for (const FRHIBindingResource& Resource : Resources)
-        if (Resource.RegisterSpace != RegisterSpace)
-            return false;
 
-    // Cache immutable descriptor tables. Per-draw constant-buffer offsets are
-    // emitted below as root-descriptor commands and do not allocate descriptor sets.
-    if (CurrentLayout->HasDescriptorRanges(RegisterSpace))
-    {
-        uint32_t NativeSetIndex = 0;
-        if (!CurrentLayout->GetNativeSetIndex(RegisterSpace, NativeSetIndex))
-            return false;
-
-        nri::DescriptorSet* NativeSet = nullptr;
-        for (const FNativeBindingSetCache& Cached : NativeBindingSets)
-            if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
-                && Cached.RegisterSpace == RegisterSpace
-                && Cached.NativeSetIndex == NativeSetIndex)
-            {
-                NativeSet = Cached.NativeSet;
-                break;
-            }
-
-        if (!NativeSet)
+    // Resolve the immutable binding-set resources and root descriptor indices
+    // once per command-list/pipeline-layout pair. Per-draw calls then only update
+    // dynamic offsets and the descriptor set when the active binding set changes.
+    FNativeBindingSetCache* Cache = nullptr;
+    for (FNativeBindingSetCache& Cached : NativeBindingSets)
+        if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
+            && Cached.RegisterSpace == RegisterSpace)
         {
-            if (!Device->AllocateDescriptorSet(
-                    DescriptorPool, *CurrentLayout, NativeSetIndex, NativeSet)
-                || !NativeSet)
+            Cache = &Cached;
+            break;
+        }
+
+    if (!Cache)
+    {
+        for (const FRHIBindingResource& Resource : Resources)
+            if (Resource.RegisterSpace != RegisterSpace)
+                return false;
+
+        const auto FindLayoutBinding = [&LayoutBindings](uint32_t Binding) -> const FRHIResourceBindingDesc*
+        {
+            for (const FRHIResourceBindingDesc& Candidate : LayoutBindings)
+                if (Candidate.Binding == Binding)
+                    return &Candidate;
+            return nullptr;
+        };
+
+        FNativeBindingSetCache NewCache;
+        NewCache.BindingSet = NriSet;
+        NewCache.PipelineLayout = CurrentLayout;
+        NewCache.RegisterSpace = RegisterSpace;
+        NewCache.bHasDescriptorRanges = CurrentLayout->HasDescriptorRanges(RegisterSpace);
+
+        if (NewCache.bHasDescriptorRanges)
+        {
+            if (!CurrentLayout->GetNativeSetIndex(RegisterSpace, NewCache.NativeSetIndex)
+                || !Device->AllocateDescriptorSet(
+                    DescriptorPool, *CurrentLayout, NewCache.NativeSetIndex, NewCache.NativeSet)
+                || !NewCache.NativeSet)
                 return false;
 
             for (const FRHIBindingResource& Resource : Resources)
             {
-                const FRHIResourceBindingDesc* Binding = nullptr;
-                for (const FRHIResourceBindingDesc& Candidate : LayoutBindings)
-                    if (Candidate.Binding == Resource.Binding)
-                    {
-                        Binding = &Candidate;
-                        break;
-                    }
+                const FRHIResourceBindingDesc* Binding = FindLayoutBinding(Resource.Binding);
                 if (!Binding || Binding->bDynamicOffset)
                     continue;
 
@@ -2212,7 +2227,7 @@ bool FNRICommandList::SetBindingSet(
                 }
 
                 nri::UpdateDescriptorRangeDesc Update{};
-                Update.descriptorSet = NativeSet;
+                Update.descriptorSet = NewCache.NativeSet;
                 Update.rangeIndex = RangeIndex;
                 Update.baseDescriptor = 0;
                 Update.descriptors = &Descriptor;
@@ -2220,82 +2235,29 @@ bool FNRICommandList::SetBindingSet(
                 // NRI's descriptor-update API does not expose a result status.
                 Device->GetCore().UpdateDescriptorRanges(&Update, 1);
             }
-
-            NativeBindingSets.push_back(
-                {NriSet, CurrentLayout, RegisterSpace, NativeSetIndex, NativeSet});
         }
 
-        const FNRIBindingSet* const* LastBoundSet = BoundDescriptorSets.Find(RegisterSpace);
-        if (!LastBoundSet || *LastBoundSet != NriSet)
+        for (const FRHIBindingResource& Resource : Resources)
         {
-            nri::SetDescriptorSetDesc SetDesc{};
-            SetDesc.setIndex = NativeSetIndex;
-            SetDesc.descriptorSet = NativeSet;
-            SetDesc.bindPoint = CurrentBindPoint;
-            Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
-            BoundDescriptorSets.Add(RegisterSpace, NriSet);
-        }
-    }
+            const FRHIResourceBindingDesc* Binding = FindLayoutBinding(Resource.Binding);
+            if (!Binding || !Binding->bDynamicOffset)
+                continue;
+            if (Binding->Type != ERHIResourceBindingType::ConstantBuffer)
+                return false;
 
-    // NRI models dynamic constant-buffer bindings as root descriptors. Keep
-    // their base views for this command-list lifetime and change only the offset.
-    for (const FRHIBindingResource& Resource : Resources)
-    {
-        const FRHIResourceBindingDesc* Binding = nullptr;
-        for (const FRHIResourceBindingDesc& Candidate : LayoutBindings)
-            if (Candidate.Binding == Resource.Binding)
-            {
-                Binding = &Candidate;
-                break;
-            }
-        if (!Binding || !Binding->bDynamicOffset)
-            continue;
-        if (Binding->Type != ERHIResourceBindingType::ConstantBuffer)
-            return false;
+            auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
+            if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
+                || Resource.BufferOffset > Buffer->GetDesc().Size)
+                return false;
 
-        auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
-        if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
-            || Resource.BufferOffset > Buffer->GetDesc().Size)
-            return false;
+            const uint64_t BufferRange = Resource.BufferSize
+                ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
+            const uint32_t RootIndex =
+                CurrentLayout->FindRootDescriptorIndex(RegisterSpace, Resource.Binding);
+            if (RootIndex == std::numeric_limits<uint32_t>::max())
+                return false;
 
-        uint64_t DynamicOffset = 0;
-        for (uint32_t Index = 0; Index < DynamicOffsetCount; ++Index)
-            if (DynamicOffsets[Index].RegisterSpace == RegisterSpace
-                && DynamicOffsets[Index].Binding == Resource.Binding)
-            {
-                DynamicOffset = DynamicOffsets[Index].Offset;
-                break;
-            }
-
-        const uint64_t BufferRange = Resource.BufferSize
-            ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
-        if (DynamicOffset > Buffer->GetDesc().Size - Resource.BufferOffset
-            || BufferRange > Buffer->GetDesc().Size - Resource.BufferOffset - DynamicOffset)
-            return false;
-
-        const uint32_t Alignment = std::max(1u, Device->GetCapabilities().ConstantBufferOffsetAlignment);
-        const uint64_t EffectiveOffset = Resource.BufferOffset + DynamicOffset;
-        if (EffectiveOffset % Alignment != 0
-            || EffectiveOffset > std::numeric_limits<uint32_t>::max())
-            return false;
-
-        const uint32_t RootIndex =
-            CurrentLayout->FindRootDescriptorIndex(RegisterSpace, Resource.Binding);
-        if (RootIndex == std::numeric_limits<uint32_t>::max())
-            return false;
-
-        nri::Descriptor* Descriptor = nullptr;
-        for (const FDynamicBindingDescriptor& Cached : DynamicBindingDescriptors)
-            if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
-                && Cached.RegisterSpace == RegisterSpace
-                && Cached.Binding == Resource.Binding)
-            {
-                Descriptor = Cached.Descriptor;
-                break;
-            }
-
-        if (!Descriptor)
-        {
+            nri::Descriptor* Descriptor = nullptr;
             nri::BufferViewDesc ViewDesc{};
             ViewDesc.buffer = Buffer->GetNative();
             ViewDesc.type = nri::BufferView::CONSTANT_BUFFER;
@@ -2304,16 +2266,78 @@ bool FNRICommandList::SetBindingSet(
             if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
                 return false;
             OwnedBufferViews.push_back(Descriptor);
-            DynamicBindingDescriptors.push_back(
-                {NriSet, CurrentLayout, RegisterSpace, Resource.Binding, Descriptor});
+
+            FDynamicBindingCache& Dynamic = NewCache.DynamicBindings.emplace_back();
+            Dynamic.Binding = Resource.Binding;
+            Dynamic.Buffer = Buffer;
+            Dynamic.ResourceBufferOffset = Resource.BufferOffset;
+            Dynamic.BufferRange = BufferRange;
+            Dynamic.RootIndex = RootIndex;
+            Dynamic.Descriptor = Descriptor;
         }
 
-        nri::SetRootDescriptorDesc RootDesc{};
-        RootDesc.rootDescriptorIndex = RootIndex;
-        RootDesc.descriptor = Descriptor;
-        RootDesc.offset = static_cast<uint32_t>(DynamicOffset);
-        RootDesc.bindPoint = CurrentBindPoint;
-        Device->GetCore().CmdSetRootDescriptor(*Native, RootDesc);
+        NativeBindingSets.push_back(eastl::move(NewCache));
+        Cache = &NativeBindingSets.back();
+    }
+
+    if (Cache->bHasDescriptorRanges)
+    {
+        if (!Cache->NativeSet)
+            return false;
+        const FNRIBindingSet* const* LastBoundSet = BoundDescriptorSets.Find(RegisterSpace);
+        if (!LastBoundSet || *LastBoundSet != NriSet)
+        {
+            nri::SetDescriptorSetDesc SetDesc{};
+            SetDesc.setIndex = Cache->NativeSetIndex;
+            SetDesc.descriptorSet = Cache->NativeSet;
+            SetDesc.bindPoint = CurrentBindPoint;
+            Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
+            BoundDescriptorSets.Add(RegisterSpace, NriSet);
+        }
+    }
+
+    if (Cache->DynamicBindings.empty())
+        return true;
+
+    const uint32_t Alignment = Device->GetConstantBufferOffsetAlignment();
+    for (FDynamicBindingCache& Dynamic : Cache->DynamicBindings)
+    {
+        FNRIBuffer* Buffer = Dynamic.Buffer;
+        if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
+            || Dynamic.ResourceBufferOffset > Buffer->GetDesc().Size)
+            return false;
+
+        uint64_t DynamicOffset = 0;
+        for (uint32_t Index = 0; Index < DynamicOffsetCount; ++Index)
+            if (DynamicOffsets[Index].RegisterSpace == RegisterSpace
+                && DynamicOffsets[Index].Binding == Dynamic.Binding)
+            {
+                DynamicOffset = DynamicOffsets[Index].Offset;
+                break;
+            }
+
+        const uint64_t BufferSize = Buffer->GetDesc().Size;
+        if (DynamicOffset > BufferSize - Dynamic.ResourceBufferOffset
+            || Dynamic.BufferRange > BufferSize - Dynamic.ResourceBufferOffset - DynamicOffset)
+            return false;
+
+        const uint64_t EffectiveOffset = Dynamic.ResourceBufferOffset + DynamicOffset;
+        if (EffectiveOffset % Alignment != 0
+            || EffectiveOffset > std::numeric_limits<uint32_t>::max())
+            return false;
+
+        const uint32_t RootOffset = static_cast<uint32_t>(DynamicOffset);
+        if (!Dynamic.bHasLastDynamicOffset || Dynamic.LastDynamicOffset != RootOffset)
+        {
+            nri::SetRootDescriptorDesc RootDesc{};
+            RootDesc.rootDescriptorIndex = Dynamic.RootIndex;
+            RootDesc.descriptor = Dynamic.Descriptor;
+            RootDesc.offset = RootOffset;
+            RootDesc.bindPoint = CurrentBindPoint;
+            Device->GetCore().CmdSetRootDescriptor(*Native, RootDesc);
+            Dynamic.LastDynamicOffset = RootOffset;
+            Dynamic.bHasLastDynamicOffset = true;
+        }
     }
 
     return true;

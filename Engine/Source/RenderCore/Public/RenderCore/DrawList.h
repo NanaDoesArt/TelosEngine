@@ -74,7 +74,11 @@ private:
 
     struct FUniformBindingState
     {
-        FString Name;
+        // Reflected parameter identity within the currently cached program.
+        // The program and its reflected parameter array stay alive for the
+        // lifetime of this cache entry, so schema comparisons avoid string
+        // copies while still detecting reordered or renamed uniforms.
+        const FShaderProgramParameter* Parameter = nullptr;
         uint16_t Count = 1;
         uint32_t Offset = 0;
         uint32_t Size = 0;
@@ -98,6 +102,11 @@ private:
     // Packet-local uniform bindings validated once, then reused by the emitter's
     // comparisons, writes and state-cache commit.
     TArray<const FDrawUniformBinding*> EffectiveUniforms;
+    // Reflected parameter resolved during validation for each effective uniform.
+    TArray<const FShaderProgramParameter*> EffectiveParameters;
+    // Per-binding changed flags computed once during schema/data comparison and
+    // reused when writing only the values that differ from the previous draw.
+    TArray<uint8_t> UniformChanged;
 };
 
 // A submission-ordered list of draw packets shared by scene and UI drawing.
@@ -137,6 +146,9 @@ private:
 
     TArray<FDrawPacket> Packets;
     int32_t PacketCount = 0;
+    // Number of leading packet slots already reset by Clear(). AcquirePacketSlot
+    // can then reuse them without resetting the same packet twice.
+    int32_t CleanPacketCount = 0;
     TArray<int32_t> ScratchReorderable;
     TArray<int32_t> ScratchOrdered;
 };

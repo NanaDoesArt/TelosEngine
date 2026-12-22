@@ -43,6 +43,51 @@ namespace
             || Kind == ERenderShaderParameterKind::Sampler;
     }
 
+    uint32_t HashShaderName(const char* Name)
+    {
+        uint32_t Hash = 2166136261u;
+        if (Name)
+        {
+            for (const unsigned char* Cursor = reinterpret_cast<const unsigned char*>(Name);
+                 *Cursor; ++Cursor)
+            {
+                Hash ^= *Cursor;
+                Hash *= 16777619u;
+            }
+        }
+        return Hash;
+    }
+
+    bool ComputeUniformUploadSize(
+        const FShaderProgramParameter& Parameter,
+        uint16_t Count,
+        uint32_t& OutSize)
+    {
+        OutSize = 0;
+        if (Count == 0 || !Parameter.bUsed
+            || Parameter.Kind != ERenderShaderParameterKind::Uniform)
+        {
+            return false;
+        }
+
+        const uint32_t ArrayCount = Parameter.ArrayCount > 0
+            ? Parameter.ArrayCount : 1u;
+        if (Count > ArrayCount || Parameter.Size == 0
+            || Parameter.Size % ArrayCount != 0)
+        {
+            return false;
+        }
+
+        uint64_t Size = Parameter.Size;
+        if (ArrayCount > 1)
+            Size = (Size / ArrayCount) * Count;
+        if (Size == 0 || Size > std::numeric_limits<uint32_t>::max())
+            return false;
+
+        OutSize = static_cast<uint32_t>(Size);
+        return true;
+    }
+
     ERHIBufferFormat ToRHIBufferFormat(
         ERenderShaderScalarType ScalarType,
         uint8_t ComponentCount)
@@ -127,11 +172,13 @@ bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc&
         Destroy();
         return false;
     }
+    bValid = true;
     return true;
 }
 
 void FVertexBuffer::Destroy()
 {
+    bValid = false;
     Resource.Reset();
     Desc = FRenderVertexBufferDesc();
     ++Generation;
@@ -141,7 +188,7 @@ void FVertexBuffer::Destroy()
 
 bool FVertexBuffer::IsValid() const
 {
-    return Resource.IsValid() && Resource->IsValid();
+    return bValid && Resource.IsValid() && Resource->IsValid();
 }
 
 FRHIBufferView FVertexBuffer::GetView() const
@@ -169,11 +216,13 @@ bool FIndexBuffer::Create(FRenderDevice& Device, const FRenderIndexBufferDesc& I
         Destroy();
         return false;
     }
+    bValid = true;
     return true;
 }
 
 void FIndexBuffer::Destroy()
 {
+    bValid = false;
     Resource.Reset();
     Desc = FRenderIndexBufferDesc();
     ++Generation;
@@ -183,7 +232,7 @@ void FIndexBuffer::Destroy()
 
 bool FIndexBuffer::IsValid() const
 {
-    return Resource.IsValid() && Resource->IsValid();
+    return bValid && Resource.IsValid() && Resource->IsValid();
 }
 
 FRHIBufferView FIndexBuffer::GetView() const
@@ -249,17 +298,22 @@ bool FShaderUniform::Create(const FShaderUniformDesc& InDesc)
     if (!InDesc.IsValid())
         return false;
     Desc = InDesc;
+    NameHash = HashShaderName(Desc.Name.CStr());
+    bValid = true;
+    CachedProgram = nullptr;
+    CachedParameter = nullptr;
+    CachedParameterVersion = 0;
     return true;
 }
 
 void FShaderUniform::Destroy()
 {
     Desc = FShaderUniformDesc();
-}
-
-bool FShaderUniform::IsValid() const
-{
-    return Desc.IsValid();
+    NameHash = 0;
+    bValid = false;
+    CachedProgram = nullptr;
+    CachedParameter = nullptr;
+    CachedParameterVersion = 0;
 }
 
 bool FShaderProgram::Create(
@@ -302,7 +356,8 @@ bool FShaderProgram::Create(
 
     VertexInputs = InVertexInputs;
     bCompute = false;
-    return true;
+    bCachedValid = ComputeIsValid();
+    return bCachedValid;
 }
 
 const FShaderVertexInput* FShaderProgram::FindVertexInput(ERenderVertexElement Element) const
@@ -348,7 +403,8 @@ bool FShaderProgram::Create(
         Destroy();
         return false;
     }
-    return true;
+    bCachedValid = ComputeIsValid();
+    return bCachedValid;
 }
 
 bool FShaderProgram::CreateBindings(
@@ -356,14 +412,19 @@ bool FShaderProgram::CreateBindings(
     const TArray<FShaderProgramParameter>& InParameters)
 {
     Parameters = InParameters;
+    ++ParameterVersion;
+    if (ParameterVersion == 0)
+        ++ParameterVersion;
+    RebuildParameterLookup();
 
     // Build one resource layout per descriptor register space. A layout's
     // RegisterSpace is the engine-owned descriptor-set identity; backends map
     // it directly instead of treating the layout array index as a set number.
     std::map<uint32_t, FRHIResourceLayoutDesc> LayoutDescs;
 
-    for (const FShaderProgramParameter& Parameter : Parameters)
+    for (int32_t ParameterIndex = 0; ParameterIndex < Parameters.Num(); ++ParameterIndex)
     {
+        FShaderProgramParameter& Parameter = Parameters[ParameterIndex];
         if (!Parameter.bUsed || Parameter.Name.IsEmpty())
             continue;
 
@@ -455,23 +516,27 @@ bool FShaderProgram::CreateBindings(
 
         if (IsUniformParameter(Parameter.Kind))
         {
-            FUniformBuffer* Buffer = nullptr;
-            for (FUniformBuffer& Existing : UniformBuffers)
+            int32_t BufferIndex = -1;
+            for (int32_t ExistingIndex = 0; ExistingIndex < UniformBuffers.Num(); ++ExistingIndex)
             {
+                const FUniformBuffer& Existing = UniformBuffers[ExistingIndex];
                 if (Existing.RegisterSpace == Parameter.RegisterSpace
                     && Existing.Binding == Parameter.BindingIndex)
                 {
-                    Buffer = &Existing;
+                    BufferIndex = ExistingIndex;
                     break;
                 }
             }
 
-            if (!Buffer)
+            if (BufferIndex < 0)
             {
-                Buffer = &UniformBuffers.Emplace();
-                Buffer->RegisterSpace = Parameter.RegisterSpace;
-                Buffer->Binding = Parameter.BindingIndex;
+                BufferIndex = UniformBuffers.Num();
+                FUniformBuffer& NewBuffer = UniformBuffers.Emplace();
+                NewBuffer.RegisterSpace = Parameter.RegisterSpace;
+                NewBuffer.Binding = Parameter.BindingIndex;
             }
+            FUniformBuffer* Buffer = &UniformBuffers[BufferIndex];
+            Parameter.UniformBufferIndex = BufferIndex;
 
             if (!Parameter.BufferName.IsEmpty())
             {
@@ -595,6 +660,16 @@ bool FShaderProgram::CreateBindings(
         }
     }
 
+    RebuildNamedUniformLookup();
+
+    for (FNamedUniform& Named : NamedUniforms)
+    {
+        FShaderUniform& Uniform = Named.Uniform;
+        Uniform.CachedProgram = this;
+        Uniform.CachedParameter = FindParameter(Uniform.GetDesc().Name.CStr());
+        Uniform.CachedParameterVersion = ParameterVersion;
+    }
+
     for (const FShaderCombinedSampler& Combined : CombinedSamplers)
     {
         const FShaderProgramParameter* TextureParameter = FindParameter(Combined.TextureName.CStr());
@@ -715,9 +790,14 @@ void FShaderProgram::AdvanceResourceGeneration()
 void FShaderProgram::Destroy()
 {
     AdvanceResourceGeneration();
+    ++ParameterVersion;
+    if (ParameterVersion == 0)
+        ++ParameterVersion;
     UniformBuffers.Empty();
     ResourceBindings.Empty();
     NamedUniforms.Empty();
+    ParameterLookup.Empty();
+    NamedUniformLookup.Empty();
     Parameters.Empty();
     VertexInputs.Empty();
     SourceDependencies.Empty();
@@ -730,9 +810,10 @@ void FShaderProgram::Destroy()
     ComputePipeline.Reset();
     ThreadGroupSize[0] = ThreadGroupSize[1] = ThreadGroupSize[2] = 1;
     bCompute = false;
+    bCachedValid = false;
 }
 
-bool FShaderProgram::IsValid() const
+bool FShaderProgram::ComputeIsValid() const
 {
     const bool bHasShader = bCompute
         ? ComputeShader.IsValid()
@@ -748,16 +829,124 @@ bool FShaderProgram::IsValid() const
     return true;
 }
 
+void FShaderProgram::RebuildParameterLookup()
+{
+    ParameterLookup.Empty();
+    if (Parameters.IsEmpty())
+    {
+        ParameterLookup.SetNum(8);
+        return;
+    }
+
+    int32_t Capacity = 8;
+    while (Capacity < Parameters.Num() * 2)
+        Capacity <<= 1;
+    ParameterLookup.SetNum(Capacity);
+    const int32_t Mask = Capacity - 1;
+    for (int32_t Index = 0; Index < Parameters.Num(); ++Index)
+    {
+        const char* Name = Parameters[Index].Name.CStr();
+        if (!Name || !Name[0])
+            continue;
+        const uint32_t Hash = HashShaderName(Name);
+        int32_t Slot = static_cast<int32_t>(Hash) & Mask;
+        for (;;)
+        {
+            FNameLookupSlot& Entry = ParameterLookup[Slot];
+            if (Entry.Index == 0)
+            {
+                Entry.Hash = Hash;
+                Entry.Index = Index + 1;
+                break;
+            }
+            if (Entry.Hash == Hash)
+            {
+                const FShaderProgramParameter& Existing =
+                    Parameters[Entry.Index - 1];
+                if (Existing.Name == Name)
+                    break;
+            }
+            Slot = (Slot + 1) & Mask;
+        }
+    }
+}
+
+void FShaderProgram::RebuildNamedUniformLookup()
+{
+    NamedUniformLookup.Empty();
+    if (NamedUniforms.IsEmpty())
+    {
+        NamedUniformLookup.SetNum(8);
+        return;
+    }
+
+    int32_t Capacity = 8;
+    while (Capacity < NamedUniforms.Num() * 2)
+        Capacity <<= 1;
+    NamedUniformLookup.SetNum(Capacity);
+    const int32_t Mask = Capacity - 1;
+    for (int32_t Index = 0; Index < NamedUniforms.Num(); ++Index)
+    {
+        const char* Name = NamedUniforms[Index].Name.CStr();
+        if (!Name || !Name[0])
+            continue;
+        const uint32_t Hash = HashShaderName(Name);
+        int32_t Slot = static_cast<int32_t>(Hash) & Mask;
+        for (;;)
+        {
+            FNameLookupSlot& Entry = NamedUniformLookup[Slot];
+            if (Entry.Index == 0)
+            {
+                Entry.Hash = Hash;
+                Entry.Index = Index + 1;
+                break;
+            }
+            if (Entry.Hash == Hash)
+            {
+                const FNamedUniform& Existing = NamedUniforms[Entry.Index - 1];
+                if (Existing.Name == Name)
+                    break;
+            }
+            Slot = (Slot + 1) & Mask;
+        }
+    }
+}
+
 const FShaderProgramParameter* FShaderProgram::FindParameter(const char* Name) const
 {
     if (!Name || !Name[0])
         return nullptr;
-    for (const FShaderProgramParameter& Parameter : Parameters)
+    return FindParameter(Name, HashShaderName(Name));
+}
+
+const FShaderProgramParameter* FShaderProgram::FindParameter(
+    const char* Name, uint32_t Hash) const
+{
+    if (!Name || !Name[0])
+        return nullptr;
+    if (ParameterLookup.IsEmpty())
     {
-        if (Parameter.Name == Name)
-            return &Parameter;
+        for (const FShaderProgramParameter& Parameter : Parameters)
+            if (Parameter.Name == Name)
+                return &Parameter;
+        return nullptr;
     }
-    return nullptr;
+
+    const int32_t Mask = ParameterLookup.Num() - 1;
+    int32_t Slot = static_cast<int32_t>(Hash) & Mask;
+    for (;;)
+    {
+        const FNameLookupSlot& Entry = ParameterLookup[Slot];
+        if (Entry.Index == 0)
+            return nullptr;
+        if (Entry.Hash == Hash)
+        {
+            const FShaderProgramParameter& Parameter = Parameters[Entry.Index - 1];
+            if (Parameter.Name == Name)
+                return &Parameter;
+        }
+        Slot = (Slot + 1) & Mask;
+    }
 }
 
 const FShaderProgramParameter* FShaderProgram::FindParameter(
@@ -781,12 +970,30 @@ FShaderUniform* FShaderProgram::FindUniformBinding(const char* Name)
 {
     if (!Name || !Name[0])
         return nullptr;
-    for (FNamedUniform& Binding : NamedUniforms)
+    if (NamedUniformLookup.IsEmpty())
     {
-        if (Binding.Name == Name)
-            return &Binding.Uniform;
+        for (FNamedUniform& Binding : NamedUniforms)
+            if (Binding.Name == Name)
+                return &Binding.Uniform;
+        return nullptr;
     }
-    return nullptr;
+
+    const uint32_t Hash = HashShaderName(Name);
+    const int32_t Mask = NamedUniformLookup.Num() - 1;
+    int32_t Slot = static_cast<int32_t>(Hash) & Mask;
+    for (;;)
+    {
+        const FNameLookupSlot& Entry = NamedUniformLookup[Slot];
+        if (Entry.Index == 0)
+            return nullptr;
+        if (Entry.Hash == Hash)
+        {
+            FNamedUniform& Binding = NamedUniforms[Entry.Index - 1];
+            if (Binding.Name == Name)
+                return &Binding.Uniform;
+        }
+        Slot = (Slot + 1) & Mask;
+    }
 }
 
 FShaderUniform* FShaderProgram::FindTextureBinding(const char* Name)
@@ -819,28 +1026,29 @@ bool FShaderProgram::GetUniformUploadSize(
         return false;
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (!Parameter || !Parameter->bUsed
-        || Parameter->Kind != ERenderShaderParameterKind::Uniform)
+    return Parameter && ComputeUniformUploadSize(*Parameter, Count, OutSize);
+}
+
+const FShaderProgramParameter* FShaderProgram::ResolveUniformUpload(
+    const FShaderUniform& Uniform, uint16_t Count, uint32_t& OutSize) const
+{
+    OutSize = 0;
+    if (!Uniform.IsValid() || Count == 0)
+        return nullptr;
+    if (Uniform.CachedProgram == this
+        && Uniform.CachedParameter
+        && Uniform.CachedParameterVersion == ParameterVersion)
     {
-        return false;
+        return ComputeUniformUploadSize(*Uniform.CachedParameter, Count, OutSize)
+            ? Uniform.CachedParameter : nullptr;
     }
-
-    const uint32_t ArrayCount = Parameter->ArrayCount > 0
-        ? Parameter->ArrayCount : 1u;
-    if (Count > ArrayCount || Parameter->Size == 0
-        || Parameter->Size % ArrayCount != 0)
-    {
-        return false;
-    }
-
-    uint64_t Size = Parameter->Size;
-    if (ArrayCount > 1)
-        Size = (Size / ArrayCount) * Count;
-    if (Size == 0 || Size > std::numeric_limits<uint32_t>::max())
-        return false;
-
-    OutSize = static_cast<uint32_t>(Size);
-    return true;
+    const char* Name = Uniform.GetDesc().Name.CStr();
+    if (!Name || !Name[0])
+        return nullptr;
+    const FShaderProgramParameter* Parameter = FindParameter(Name, Uniform.GetNameHash());
+    if (!Parameter || !ComputeUniformUploadSize(*Parameter, Count, OutSize))
+        return nullptr;
+    return Parameter;
 }
 
 bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t Count)
@@ -850,7 +1058,7 @@ bool FShaderProgram::SetUniformData(const char* Name, const void* Data, uint16_t
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
     uint32_t UploadSize = 0;
-    if (!Parameter || !GetUniformUploadSize(Name, Count, UploadSize))
+    if (!Parameter || !ComputeUniformUploadSize(*Parameter, Count, UploadSize))
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': reflected parameter not found or not a usable uniform.",
@@ -901,7 +1109,7 @@ bool FShaderProgram::SetUniformData(
 
     const FShaderProgramParameter* Parameter = FindParameter(Name);
     uint32_t UploadSize = 0;
-    if (!Parameter || !GetUniformUploadSize(Name, Count, UploadSize))
+    if (!Parameter || !ComputeUniformUploadSize(*Parameter, Count, UploadSize))
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': reflected parameter not found or not a usable uniform.",
@@ -909,29 +1117,32 @@ bool FShaderProgram::SetUniformData(
         return false;
     }
 
-    const FUniformBuffer* Buffer = nullptr;
-    for (const FUniformBuffer& Candidate : UniformBuffers)
+    int32_t BufferIndex = -1;
+    for (int32_t CandidateIndex = 0; CandidateIndex < UniformBuffers.Num(); ++CandidateIndex)
+    {
+        const FUniformBuffer& Candidate = UniformBuffers[CandidateIndex];
         if (Candidate.RegisterSpace == Parameter->RegisterSpace
             && Candidate.Binding == Parameter->BindingIndex)
         {
-            Buffer = &Candidate;
+            BufferIndex = CandidateIndex;
             break;
         }
-    if (!Buffer)
+    }
+    if (BufferIndex < 0)
         return false;
+    const FUniformBuffer& Buffer = UniformBuffers[BufferIndex];
 
     const uint64_t Size = UploadSize;
-    if (static_cast<uint64_t>(Parameter->Offset) + Size > Buffer->Size)
+    if (static_cast<uint64_t>(Parameter->Offset) + Size > Buffer.Size)
     {
         TELOS_LOG(LogCore, Warning,
             "[RenderCore] Cannot set uniform '{}': offset={}, size={}, bufferSize={}.",
-            Name, Parameter->Offset, Size, Buffer->Size);
+            Name, Parameter->Offset, Size, Buffer.Size);
         return false;
     }
 
     if (!Pass.WriteUniformData(
-            *this, Buffer->RegisterSpace, Buffer->Binding,
-            Parameter->Offset, Data, Size))
+            *this, BufferIndex, Parameter->Offset, Data, Size))
     {
         TELOS_LOG(LogCore, Warning, "[RenderCore] Failed to upload frame-scoped uniform '{}'.", Name);
         return false;
@@ -939,21 +1150,50 @@ bool FShaderProgram::SetUniformData(
     return true;
 }
 
+bool FShaderProgram::SetUniformDataResolved(
+    FRenderPass& Pass,
+    const FShaderProgramParameter& Parameter,
+    const void* Data,
+    uint32_t UploadSize)
+{
+    if (!Data || UploadSize == 0 || Parameter.UniformBufferIndex < 0
+        || Parameter.UniformBufferIndex >= UniformBuffers.Num())
+    {
+        return false;
+    }
+
+    const FUniformBuffer& Buffer =
+        UniformBuffers[Parameter.UniformBufferIndex];
+    if (static_cast<uint64_t>(Parameter.Offset) + UploadSize > Buffer.Size)
+        return false;
+
+    return Pass.WriteUniformData(
+        *this, Parameter.UniformBufferIndex,
+        Parameter.Offset, Data, UploadSize);
+}
+
 bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
 {
     const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (!Parameter || !Parameter->bUsed || !Texture.IsValid())
+    return Parameter && SetTextureResource(*Parameter, Texture);
+}
+
+bool FShaderProgram::SetTextureResource(
+    const FShaderProgramParameter& Parameter,
+    FTexture& Texture)
+{
+    if (!Parameter.bUsed || !Texture.IsValid())
         return false;
 
     bool bBound = false;
     bool bChanged = false;
-    if (IsTextureParameter(Parameter->Kind))
+    if (IsTextureParameter(Parameter.Kind))
     {
         // A sampled texture and its sampler have different target binding
         // indices but share the same canonical register slot.
         for (FResourceBinding& Binding : ResourceBindings)
         {
-            if (Binding.BindingSlot == Parameter->BindingSlot
+            if (Binding.BindingSlot == Parameter.BindingSlot
                 && (Binding.Type == ERHIResourceBindingType::SampledTexture
                     || Binding.Type == ERHIResourceBindingType::Sampler))
             {
@@ -966,12 +1206,12 @@ bool FShaderProgram::SetTextureResource(const char* Name, FTexture& Texture)
             }
         }
     }
-    else if (Parameter->Kind == ERenderShaderParameterKind::StorageTexture)
+    else if (Parameter.Kind == ERenderShaderParameterKind::StorageTexture)
     {
         for (FResourceBinding& Binding : ResourceBindings)
         {
-            if (Binding.RegisterSpace == Parameter->RegisterSpace
-                && Binding.Binding == Parameter->BindingIndex
+            if (Binding.RegisterSpace == Parameter.RegisterSpace
+                && Binding.Binding == Parameter.BindingIndex
                 && Binding.Type == ERHIResourceBindingType::StorageTexture)
             {
                 if (Binding.Texture != &Texture)
@@ -1104,7 +1344,7 @@ bool FShaderProgram::SetUniform(FRenderPass& Pass, const char* Name, const void*
 bool FShaderProgram::BindTexture(FRenderPass& Pass, const char* Name, FTexture& Texture)
 {
     const FShaderProgramParameter* Parameter = FindParameter(Name);
-    if (bCompute || !Parameter || !SetTextureResource(Name, Texture))
+    if (bCompute || !Parameter || !SetTextureResource(*Parameter, Texture))
         return false;
 
     // Texture and sampler descriptors may have distinct RHI binding indices,

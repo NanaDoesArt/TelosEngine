@@ -7,9 +7,25 @@
 #include "Containers/String.h"
 #include "Containers/Map.h"
 #include "Containers/Array.h"
+#include <atomic>
 #include <cstdint>
 #include <type_traits>
 #include <mutex>
+
+// One per leaseable module. State packs the live lease count in the low bits and
+// a closed flag in the high bit; acquisitions and releases only touch this
+// atomic word, so copying shared pointers never takes a lock or looks up a string.
+struct FModuleLeaseRecord
+{
+    static constexpr uint32_t ClosedFlag = 0x80000000u;
+    static constexpr uint32_t CountMask = 0x7fffffffu;
+
+    explicit FModuleLeaseRecord(const FString& InName) : ModuleName(InName) {}
+
+    FString ModuleName;
+    std::atomic<uint32_t> State{0};
+    bool bPermanent = false;
+};
 
 class Core_API FModuleManager
 {
@@ -166,8 +182,6 @@ class Core_API FModuleManager
     };
     
     friend class FModuleLease;
-    bool AcquireModuleLease(const FString& ModuleName);
-    void ReleaseModuleLease(const FString& ModuleName);
 
     bool RegisterModularFeatureInternal(const FString& OwnerModule, const FString& FeatureName, IModularFeature* Feature);
     TArray<IModularFeature*> GetModularFeaturesByName(const FString& FeatureName) const;
@@ -182,15 +196,8 @@ class Core_API FModuleManager
     bool HasRuntimeOwnedBy(const FString& ModuleName) const;
     bool HasLoadedDependents(const FString& ModuleName, FString* OutFirstDependent = nullptr) const;
 
-    struct FModuleLeaseRecord
-    {
-        int32_t Count = 0;
-        bool bAccepting = true;
-        bool bPermanent = false;
-    };
-
     mutable std::mutex ModuleLeaseMutex;
-    TMap<FString, FModuleLeaseRecord> ModuleLeaseRecords;
+    TMap<FString, FModuleLeaseRecord*> ModuleLeaseRecords;
     TMap<FString, FModuleRecord> LoadedModules;
     TMap<FString, TArray<FString>> ModuleDependencies;
     TMap<FString, FGetModuleAPIFn> BuiltInModuleAPIs;
@@ -209,14 +216,13 @@ public:
     FModuleLease(const FModuleLease& Other);
     FModuleLease& operator=(const FModuleLease& Other);
     FModuleLease(FModuleLease&& Other) noexcept;
-    FModuleLease& operator=(FModuleLease&& Other);
+    FModuleLease& operator=(FModuleLease&& Other) noexcept;
     ~FModuleLease();
 
-    bool IsValid() const { return bAcquired; }
+    bool IsValid() const { return Record != nullptr; }
     void Reset();
-    const FString& GetModuleName() const { return ModuleName; }
+    const FString& GetModuleName() const;
 
 private:
-    FString ModuleName;
-    bool bAcquired = false;
+    FModuleLeaseRecord* Record = nullptr;
 };

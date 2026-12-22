@@ -18,6 +18,7 @@ class FRenderTargetResource;
 class FVertexBuffer;
 class FIndexBuffer;
 class FShaderProgram;
+struct FShaderProgramParameter;
 class FShaderUniform;
 class FComputePass;
 
@@ -62,6 +63,10 @@ public:
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
+    // Variant for callers that already validated and resolved the reflected
+    // uniform parameter (used by draw-packet emission).
+    bool SetUniformResolved(const FShaderProgramParameter& Parameter,
+        const void* Data, uint32_t UploadSize);
     // Allocates a fresh frame-scoped uniform slice for the currently bound
     // program without rebinding its pipeline. When bPreservePreviousValues is
     // set, the previous draw's uniform contents for that program seed the new
@@ -87,8 +92,7 @@ private:
     bool FlushUniformShadow();
     bool WriteUniformData(
         const FShaderProgram& Program,
-        uint32_t RegisterSpace,
-        uint32_t Binding,
+        int32_t UniformBufferIndex,
         uint32_t Offset,
         const void* Data,
         uint64_t Size);
@@ -136,6 +140,9 @@ private:
             std::vector<uint64_t> DirtyChunks;
             // True while this frame/pass owns an explicit backend write mapping.
             bool bUpdateBatchActive = false;
+            // True when DirtyChunks contains ranges that must be cleared before
+            // this block is reused by a later frame.
+            bool bHasDirtyData = false;
         };
 
         TUniquePtr<IRHICommandAllocator> Allocator;
@@ -187,6 +194,10 @@ private:
     std::vector<uint64_t> ActiveUniformShadowValid;
     const FShaderProgram* ActiveUniformShadowProgram = nullptr;
     bool bUniformSliceNeedsUpload = false;
+    // Device capabilities used by per-draw uniform allocation, cached once
+    // because querying them through the RHI interface is not free.
+    uint64_t ConstantBufferOffsetAlignment = 1;
+    uint64_t MaxBufferSize = 0;
     // Zero-filled scratch reused for initializing upload blocks and clearing
     // stale dirty uniform ranges. Never written after being zeroed.
     std::vector<uint8_t> ScratchZeroBytes;

@@ -11,6 +11,7 @@
 class FRenderPass;
 class FComputePass;
 class FTexture;
+class FShaderProgram;
 
 enum class ERenderShaderParameterKind : uint8_t { Uniform, UniformBuffer, Texture, Sampler, StorageTexture, StorageBuffer };
 enum class ERenderShaderParameterValueType : uint8_t { Scalar, Vector, Matrix, Texture, Sampler, Storage, Unknown };
@@ -46,6 +47,8 @@ struct FShaderProgramParameter
     uint32_t ElementStride = 0;
     uint8_t StageMask = 0;
     bool bUsed = false;
+    // Filled in by FShaderProgram::CreateBindings; index into UniformBuffers.
+    int32_t UniformBufferIndex = -1;
 };
 
 // Desktop GLSL combines separately declared Slang texture and sampler
@@ -87,6 +90,7 @@ private:
     FRenderVertexBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
     uint64_t Generation = 1;
+    bool bValid = false;
 };
 
 class RenderCore_API FIndexBuffer
@@ -103,6 +107,7 @@ private:
     FRenderIndexBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
     uint64_t Generation = 1;
+    bool bValid = false;
 };
 
 class RenderCore_API FStorageBuffer
@@ -128,12 +133,23 @@ class RenderCore_API FShaderUniform
 public:
     bool Create(const FShaderUniformDesc& Desc);
     void Destroy();
-    bool IsValid() const;
+    bool IsValid() const { return bValid; }
     const FShaderUniformDesc& GetDesc() const { return Desc; }
+    uint32_t GetNameHash() const { return NameHash; }
 private:
     friend class FRenderPass;
     friend class FComputePass;
+    friend class FShaderProgram;
     FShaderUniformDesc Desc;
+    uint32_t NameHash = 0;
+    bool bValid = false;
+    // Cached reflection result when this handle was created by the program
+    // currently validating it. Copies (for example scene primitives) inherit
+    // the cache; the owner/version check makes stale entries fall back to the
+    // hash lookup instead of dereferencing a destroyed parameter array.
+    const FShaderProgram* CachedProgram = nullptr;
+    const FShaderProgramParameter* CachedParameter = nullptr;
+    uint64_t CachedParameterVersion = 0;
 };
 
 class RenderCore_API FShaderProgram
@@ -149,7 +165,7 @@ public:
         const TArray<FShaderProgramParameter>& Parameters = TArray<FShaderProgramParameter>(),
         const TArray<FShaderCombinedSampler>& CombinedSamplers = TArray<FShaderCombinedSampler>());
     void Destroy();
-    bool IsValid() const;
+    bool IsValid() const { return bCachedValid && ComputeIsValid(); }
     bool IsCompute() const { return bCompute; }
     uint64_t GetResourceGeneration() const;
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
@@ -160,10 +176,15 @@ public:
     const TArray<FShaderCombinedSampler>& GetCombinedSamplers() const { return CombinedSamplers; }
     const FShaderVertexInput* FindVertexInput(ERenderVertexElement Element) const;
     const FShaderProgramParameter* FindParameter(const char* Name) const;
+    const FShaderProgramParameter* FindParameter(const char* Name, uint32_t NameHash) const;
     const FShaderProgramParameter* FindParameter(ERHIShaderStage Stage, const char* Name) const;
 
     // Returns the exact byte count SetUniformData will consume for this reflected uniform and array count.
     bool GetUniformUploadSize(const char* Name, uint16_t Count, uint32_t& OutSize) const;
+    // Resolves a reflected uniform and validates its upload size using a
+    // precomputed name hash carried by FShaderUniform.
+    const FShaderProgramParameter* ResolveUniformUpload(
+        const FShaderUniform& Uniform, uint16_t Count, uint32_t& OutSize) const;
 
     FShaderUniform* FindUniformBinding(const char* Name);
     FShaderUniform* FindTextureBinding(const char* Name);
@@ -205,18 +226,34 @@ private:
     bool SetUniform(FComputePass& Pass, const char* Name, const void* Data, uint16_t Count);
     bool BindTexture(FComputePass& Pass, const char* Name, FTexture& Texture);
     bool CreateBindings(IRHIDevice& Device, const TArray<FShaderProgramParameter>& InParameters);
+    bool ComputeIsValid() const;
+    void RebuildParameterLookup();
+    void RebuildNamedUniformLookup();
     void AdvanceResourceGeneration();
     bool SetUniformData(const char* Name, const void* Data, uint16_t Count);
     bool SetUniformData(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count);
+    bool SetUniformDataResolved(FRenderPass& Pass, const FShaderProgramParameter& Parameter,
+        const void* Data, uint32_t UploadSize);
     bool SetTextureResource(const char* Name, FTexture& Texture);
+    bool SetTextureResource(const FShaderProgramParameter& Parameter, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
     TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(
         IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer = nullptr);
 
+    struct FNameLookupSlot
+    {
+        uint32_t Hash = 0;
+        // Stored as array index + 1 so zero can mark an empty slot.
+        int32_t Index = 0;
+    };
+
     uint64_t ResourceGeneration = 1;
+    uint64_t ParameterVersion = 1;
     TArray<FUniformBuffer> UniformBuffers;
     TArray<FResourceBinding> ResourceBindings;
     TArray<FNamedUniform> NamedUniforms;
+    TArray<FNameLookupSlot> ParameterLookup;
+    TArray<FNameLookupSlot> NamedUniformLookup;
     TArray<FShaderProgramParameter> Parameters;
     TArray<FShaderVertexInput> VertexInputs;
     TArray<FString> SourceDependencies;
@@ -229,6 +266,7 @@ private:
     TUniquePtr<IRHIComputePipeline> ComputePipeline;
     uint32_t ThreadGroupSize[3] = { 1, 1, 1 };
     bool bCompute = false;
+    bool bCachedValid = false;
 };
 
 class RenderCore_API FComputePass

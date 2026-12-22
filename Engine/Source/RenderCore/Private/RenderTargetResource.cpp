@@ -39,7 +39,9 @@ namespace
 
     void ResizeUniformDirtyBits(std::vector<uint64_t>& Bits, uint64_t ByteCount)
     {
-        Bits.resize(UniformDirtyWordCount(ByteCount));
+        const size_t Words = UniformDirtyWordCount(ByteCount);
+        if (Bits.size() != Words)
+            Bits.resize(Words);
     }
 
     void MarkUniformDirtyRange(
@@ -61,13 +63,73 @@ namespace
             (Start + ClampedSize + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
         if (LastChunkExclusive > ChunkLimit)
             LastChunkExclusive = ChunkLimit;
+        if (LastChunkExclusive <= FirstChunk)
+            return;
 
-        for (uint64_t Chunk = FirstChunk; Chunk < LastChunkExclusive; ++Chunk)
+        const size_t FirstWord = static_cast<size_t>(FirstChunk / UniformDirtyChunksPerWord);
+        const size_t LastWord = static_cast<size_t>(
+            (LastChunkExclusive + UniformDirtyChunksPerWord - 1) / UniformDirtyChunksPerWord);
+        for (size_t WordIndex = FirstWord; WordIndex < LastWord && WordIndex < Bits.size(); ++WordIndex)
         {
-            const size_t WordIndex = static_cast<size_t>(Chunk / UniformDirtyChunksPerWord);
-            const uint64_t Bit = Chunk % UniformDirtyChunksPerWord;
-            if (WordIndex < Bits.size())
-                Bits[WordIndex] |= (uint64_t{1} << Bit);
+            const uint64_t BaseChunk = static_cast<uint64_t>(WordIndex) * UniformDirtyChunksPerWord;
+            const uint64_t LowChunk = FirstChunk > BaseChunk ? FirstChunk - BaseChunk : 0;
+            const uint64_t HighChunk = LastChunkExclusive > BaseChunk
+                ? std::min<uint64_t>(UniformDirtyChunksPerWord, LastChunkExclusive - BaseChunk)
+                : 0;
+            if (LowChunk >= HighChunk)
+                continue;
+            uint64_t Mask = ~uint64_t{0} << LowChunk;
+            if (HighChunk < UniformDirtyChunksPerWord)
+                Mask &= (uint64_t{1} << HighChunk) - 1;
+            Bits[WordIndex] |= Mask;
+        }
+    }
+
+    // Marks the same byte range dirty in two parallel bitsets (shadow dirty and
+    // shadow valid) while computing the chunk mask only once per word.
+    void MarkUniformDirtyRangePair(
+        std::vector<uint64_t>& BitsA,
+        std::vector<uint64_t>& BitsB,
+        uint64_t ByteLimit,
+        uint64_t Start,
+        uint64_t Size)
+    {
+        if (Size == 0 || BitsA.empty() || BitsA.size() != BitsB.size()
+            || Start > ByteLimit)
+        {
+            return;
+        }
+        const uint64_t ClampedSize = std::min(Size, ByteLimit - Start);
+        if (ClampedSize == 0)
+            return;
+
+        const uint64_t FirstChunk = Start / UniformDirtyChunkSize;
+        const uint64_t ChunkLimit =
+            (ByteLimit + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        uint64_t LastChunkExclusive =
+            (Start + ClampedSize + UniformDirtyChunkSize - 1) / UniformDirtyChunkSize;
+        if (LastChunkExclusive > ChunkLimit)
+            LastChunkExclusive = ChunkLimit;
+        if (LastChunkExclusive <= FirstChunk)
+            return;
+
+        const size_t FirstWord = static_cast<size_t>(FirstChunk / UniformDirtyChunksPerWord);
+        const size_t LastWord = static_cast<size_t>(
+            (LastChunkExclusive + UniformDirtyChunksPerWord - 1) / UniformDirtyChunksPerWord);
+        for (size_t WordIndex = FirstWord; WordIndex < LastWord && WordIndex < BitsA.size(); ++WordIndex)
+        {
+            const uint64_t BaseChunk = static_cast<uint64_t>(WordIndex) * UniformDirtyChunksPerWord;
+            const uint64_t LowChunk = FirstChunk > BaseChunk ? FirstChunk - BaseChunk : 0;
+            const uint64_t HighChunk = LastChunkExclusive > BaseChunk
+                ? std::min<uint64_t>(UniformDirtyChunksPerWord, LastChunkExclusive - BaseChunk)
+                : 0;
+            if (LowChunk >= HighChunk)
+                continue;
+            uint64_t Mask = ~uint64_t{0} << LowChunk;
+            if (HighChunk < UniformDirtyChunksPerWord)
+                Mask &= (uint64_t{1} << HighChunk) - 1;
+            BitsA[WordIndex] |= Mask;
+            BitsB[WordIndex] |= Mask;
         }
     }
 
@@ -230,6 +292,10 @@ namespace
 FRenderPass::FRenderPass(IRHIDevice& InDevice, FRenderTargetResource& InTarget, const char* InDebugName)
     : Device(&InDevice), Target(&InTarget), DebugName(InDebugName)
 {
+    const FRHIDeviceCapabilities Capabilities = Device->GetCapabilities();
+    ConstantBufferOffsetAlignment = std::max<uint64_t>(
+        1, Capabilities.ConstantBufferOffsetAlignment);
+    MaxBufferSize = Capabilities.MaxBufferSize;
     Queue = Device->GetCommandQueue(ERHICommandQueueType::Graphics);
     for (uint32_t Index = 0; Index < FrameResourceCount; ++Index)
     {
@@ -327,6 +393,44 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
             if (Block.Buffer.IsValid())
                 Block.Buffer->EndUpdateBatch();
             Block.bUpdateBatchActive = false;
+        }
+        // Re-zero the ranges written last time this slot was used so the next
+        // slice allocation can assume every untouched byte is already zero.
+        if (Block.bHasDirtyData)
+        {
+            if (!Block.Buffer.IsValid() || !Block.Buffer->IsValid())
+                return false;
+            bool bCleared = true;
+            VisitUniformDirtyRanges(Block.DirtyChunks, 0, Block.Capacity,
+                [&](uint64_t RunStart, uint64_t RunSize) -> bool
+                {
+                    if (RunSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+                    {
+                        bCleared = false;
+                        return false;
+                    }
+                    if (ScratchZeroBytes.size() < static_cast<size_t>(RunSize))
+                        ScratchZeroBytes.assign(static_cast<size_t>(RunSize), uint8_t{0});
+                    if (!Block.bUpdateBatchActive)
+                    {
+                        if (!Block.Buffer->BeginUpdateBatch())
+                        {
+                            bCleared = false;
+                            return false;
+                        }
+                        Block.bUpdateBatchActive = true;
+                    }
+                    if (!Block.Buffer->Update(RunStart, ScratchZeroBytes.data(), RunSize))
+                    {
+                        bCleared = false;
+                        return false;
+                    }
+                    return true;
+                });
+            if (!bCleared)
+                return false;
+            ClearUniformDirtyBits(Block.DirtyChunks);
+            Block.bHasDirtyData = false;
         }
         Block.Offset = 0;
     }
@@ -825,63 +929,14 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
         return true;
     }
 
-    const uint64_t RHICBAlignment = std::max<uint64_t>(
-        1, Device->GetCapabilities().ConstantBufferOffsetAlignment);
+    const uint64_t RHICBAlignment = ConstantBufferOffsetAlignment;
     const uint64_t Alignment = std::max<uint64_t>(
         RHICBAlignment, UniformDirtyChunkSize);
-    const uint64_t MaxBufferSize = Device->GetCapabilities().MaxBufferSize;
-    const uint64_t CapacityLimit = MaxBufferSize != 0
-        ? std::min(MaxBufferSize, static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
+    const uint64_t BufferSizeLimit = MaxBufferSize;
+    const uint64_t CapacityLimit = BufferSizeLimit != 0
+        ? std::min(BufferSizeLimit, static_cast<uint64_t>(std::numeric_limits<uint32_t>::max()))
         : static_cast<uint64_t>(std::numeric_limits<uint32_t>::max());
 
-    const auto EnsureZeroScratch = [this](uint64_t ByteCount) -> bool
-    {
-        if (ByteCount > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-            return false;
-        if (ScratchZeroBytes.size() < static_cast<size_t>(ByteCount))
-            ScratchZeroBytes.assign(static_cast<size_t>(ByteCount), uint8_t{0});
-        return true;
-    };
-
-    // Clears stale non-zero chunks in a newly assigned slice of an upload
-    // block. Chunks that were never dirtied are known to still be zero.
-    const auto ClearBlockDirtyRange = [&](FFrameResources::FUniformUploadBlock& Block,
-        uint64_t Start, uint64_t Size) -> bool
-    {
-        if (Size == 0)
-            return true;
-        if (Start > Block.Capacity || Size > Block.Capacity - Start)
-            return false;
-
-        ResizeUniformDirtyBits(Block.DirtyChunks, Block.Capacity);
-        if (!EnsureZeroScratch(Size))
-            return false;
-
-        bool bSuccess = true;
-        VisitUniformDirtyRanges(Block.DirtyChunks, Start, Start + Size,
-            [&](uint64_t RunStart, uint64_t RunSize) -> bool
-            {
-                if (!Block.bUpdateBatchActive)
-                {
-                    if (!Block.Buffer->BeginUpdateBatch())
-                    {
-                        bSuccess = false;
-                        return false;
-                    }
-                    Block.bUpdateBatchActive = true;
-                }
-                if (!Block.Buffer->Update(RunStart, ScratchZeroBytes.data(), RunSize))
-                {
-                    bSuccess = false;
-                    return false;
-                }
-                return true;
-            });
-        if (!bSuccess)
-            return false;
-        ClearUniformDirtyBitsInRange(Block.DirtyChunks, Start, Size);
-        return true;
-    };
 
     bool bCanReuseViewSlices =
         bPreservePreviousValues
@@ -1053,15 +1108,6 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
                 || Slice.Size > ActiveUniformShadow.size() - ShadowOffset)
                 return false;
 
-            // Small blocks are fully overwritten at draw time. Larger blocks
-            // clear only stale dirty ranges before sparse uploads.
-            if (Slice.Size > UniformFullUploadThreshold
-                && !Slice.bPreservedViewSlice
-                && !ClearBlockDirtyRange(Block, Slice.Offset, Slice.Size))
-            {
-                return false;
-            }
-
             if (bCanPreserve && !Slice.bPreservedViewSlice
                 && !ActiveUniformShadowValid.empty())
             {
@@ -1080,12 +1126,12 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             Slice.UploadBlockIndex = BlockIndex;
         }
 
-        Frame.ActiveUniformSlices.Empty();
-        for (const FUniformBindingSlice& Slice : ScratchUniformSlices)
-            Frame.ActiveUniformSlices.Add(Slice);
+        // Exchange rather than copy the slice descriptors; the next call
+        // rebuilds the scratch array from the previous active slices.
+        Frame.ActiveUniformSlices.Swap(ScratchUniformSlices);
         ActiveUniformShadowProgram = &Program;
         Block.Offset = NewOffset;
-        bUniformSliceNeedsUpload = !ScratchUniformSlices.IsEmpty();
+        bUniformSliceNeedsUpload = !Frame.ActiveUniformSlices.IsEmpty();
         return true;
     };
 
@@ -1147,18 +1193,32 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
             return false;
         }
 
+        // A newly-created buffer has undefined contents. Zero it once so every
+        // later slice allocation can rely on untouched bytes already being zero.
+        if (NewCapacity > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+        {
+            ResetUniformShadow();
+            return false;
+        }
+        if (ScratchZeroBytes.size() < static_cast<size_t>(NewCapacity))
+            ScratchZeroBytes.assign(static_cast<size_t>(NewCapacity), uint8_t{0});
+        if (!NewBuffer->BeginUpdateBatch()
+            || !NewBuffer->Update(0, ScratchZeroBytes.data(), NewCapacity))
+        {
+            NewBuffer->EndUpdateBatch();
+            ResetUniformShadow();
+            return false;
+        }
+
         const uint32_t NewBlockIndex = static_cast<uint32_t>(Frame.UniformUploadBlocks.Num());
         FFrameResources::FUniformUploadBlock& NewBlock = Frame.UniformUploadBlocks.Emplace();
         NewBlock.Buffer = eastl::move(NewBuffer);
         NewBlock.Capacity = NewCapacity;
         NewBlock.Offset = 0;
-        // A newly-created buffer has undefined contents; mark every chunk dirty
-        // so the first slice assignment clears its range before use.
+        NewBlock.bUpdateBatchActive = true;
         ResizeUniformDirtyBits(NewBlock.DirtyChunks, NewCapacity);
-        if (!NewBlock.DirtyChunks.empty())
-        {
-            std::fill(NewBlock.DirtyChunks.begin(), NewBlock.DirtyChunks.end(), ~uint64_t{0});
-        }
+        ClearUniformDirtyBits(NewBlock.DirtyChunks);
+        NewBlock.bHasDirtyData = false;
         // Retry the just-created block through the same checked allocation path.
         BlockIndex = NewBlockIndex;
     }
@@ -1166,55 +1226,49 @@ bool FRenderPass::AllocateUniformSlices(FShaderProgram& Program, bool bPreserveP
 
 bool FRenderPass::WriteUniformData(
     const FShaderProgram& Program,
-    uint32_t RegisterSpace,
-    uint32_t Binding,
+    int32_t UniformBufferIndex,
     uint32_t Offset,
     const void* Data,
     uint64_t Size)
 {
-    if (!Data || Size == 0 || CurrentProgram != &Program)
+    if (!Data || Size == 0 || CurrentProgram != &Program
+        || ActiveUniformShadowProgram != &Program)
         return false;
 
     FFrameResources& Frame = GetActiveFrameResources();
-    for (int32_t Index = 0; Index < Frame.ActiveUniformSlices.Num(); ++Index)
+    if (UniformBufferIndex < 0
+        || UniformBufferIndex >= Frame.ActiveUniformSlices.Num()
+        || UniformBufferIndex >= static_cast<int32_t>(ActiveUniformShadowOffsets.size())
+        || UniformBufferIndex >= static_cast<int32_t>(ActiveUniformShadowSizes.size()))
     {
-        const FUniformBindingSlice& Slice = Frame.ActiveUniformSlices[Index];
-        if (Slice.Program != &Program
-            || Slice.RegisterSpace != RegisterSpace
-            || Slice.Binding != Binding)
-            continue;
-        if (!Slice.Buffer || Offset > Slice.Size || Size > Slice.Size - Offset)
-            return false;
-        if (ActiveUniformShadowProgram != &Program
-            || Index >= static_cast<int32_t>(ActiveUniformShadowOffsets.size())
-            || Index >= static_cast<int32_t>(ActiveUniformShadowSizes.size())
-            || Offset > ActiveUniformShadowSizes[static_cast<size_t>(Index)]
-            || Size > ActiveUniformShadowSizes[static_cast<size_t>(Index)] - Offset)
-        {
-            return false;
-        }
-
-        const uint64_t ShadowOffset =
-            ActiveUniformShadowOffsets[static_cast<size_t>(Index)] + Offset;
-        if (ShadowOffset > ActiveUniformShadow.size()
-            || Size > ActiveUniformShadow.size() - ShadowOffset)
-        {
-            return false;
-        }
-
-        // Stage uniform bytes in CPU shadow; one flush batches contiguous writes.
-        std::copy_n(static_cast<const uint8_t*>(Data), static_cast<size_t>(Size),
-            ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset));
-        ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
-        ResizeUniformDirtyBits(ActiveUniformShadowValid, ActiveUniformShadow.size());
-        MarkUniformDirtyRange(ActiveUniformShadowDirty, ActiveUniformShadow.size(),
-            ShadowOffset, Size);
-        MarkUniformDirtyRange(ActiveUniformShadowValid, ActiveUniformShadow.size(),
-            ShadowOffset, Size);
-        bUniformSliceNeedsUpload = true;
-        return true;
+        return false;
     }
-    return false;
+
+    const FUniformBindingSlice& Slice = Frame.ActiveUniformSlices[UniformBufferIndex];
+    if (Slice.Program != &Program || !Slice.Buffer
+        || Offset > Slice.Size || Size > Slice.Size - Offset
+        || Offset > ActiveUniformShadowSizes[static_cast<size_t>(UniformBufferIndex)]
+        || Size > ActiveUniformShadowSizes[static_cast<size_t>(UniformBufferIndex)] - Offset)
+    {
+        return false;
+    }
+
+    const uint64_t ShadowOffset =
+        ActiveUniformShadowOffsets[static_cast<size_t>(UniformBufferIndex)] + Offset;
+    if (ShadowOffset > ActiveUniformShadow.size()
+        || Size > ActiveUniformShadow.size() - ShadowOffset)
+    {
+        return false;
+    }
+
+    // Stage uniform bytes in CPU shadow; one flush batches contiguous writes.
+    std::copy_n(static_cast<const uint8_t*>(Data), static_cast<size_t>(Size),
+        ActiveUniformShadow.data() + static_cast<size_t>(ShadowOffset));
+    // AllocateUniformSlices keeps both bitsets sized to the active shadow.
+    MarkUniformDirtyRangePair(ActiveUniformShadowDirty, ActiveUniformShadowValid,
+        ActiveUniformShadow.size(), ShadowOffset, Size);
+    bUniformSliceNeedsUpload = true;
+    return true;
 }
 
 void FRenderPass::MarkTextureBinding(const FShaderProgram& Program, uint32_t BindingSlot)
@@ -1303,8 +1357,11 @@ bool FRenderPass::FlushUniformShadow()
                 FFrameResources::FUniformUploadBlock& Block =
                     Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
                 if (Block.Buffer.Get() == Slice.Buffer)
+                {
                     MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
                         Slice.Offset, Slice.Size);
+                    Block.bHasDirtyData = true;
+                }
             }
             continue;
         }
@@ -1326,8 +1383,11 @@ bool FRenderPass::FlushUniformShadow()
                     FFrameResources::FUniformUploadBlock& Block =
                         Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)];
                     if (Block.Buffer.Get() == Slice.Buffer)
+                    {
                         MarkUniformDirtyRange(Block.DirtyChunks, Block.Capacity,
                             GPUOffset, RunSize);
+                        Block.bHasDirtyData = true;
+                    }
                 }
                 return true;
             });
@@ -1437,6 +1497,14 @@ bool FRenderPass::SetUniform(const FShaderUniform& Uniform, const void* Data, ui
 {
     return CurrentProgram && Uniform.IsValid()
         && CurrentProgram->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
+}
+bool FRenderPass::SetUniformResolved(
+    const FShaderProgramParameter& Parameter,
+    const void* Data,
+    uint32_t UploadSize)
+{
+    return CurrentProgram
+        && CurrentProgram->SetUniformDataResolved(*this, Parameter, Data, UploadSize);
 }
 bool FRenderPass::Draw(uint32_t VertexCount, uint32_t FirstVertex)
 {

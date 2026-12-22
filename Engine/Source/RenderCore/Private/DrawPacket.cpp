@@ -35,11 +35,10 @@ void FDrawPacket::SetUniformData(
         return;
 
     const uint32_t Offset = static_cast<uint32_t>(CurrentSize);
-    UniformData.SetNum(CurrentSize + static_cast<int32_t>(Size));
-    std::memcpy(UniformData.GetData() + Offset, Data, Size);
+    UniformData.Append(static_cast<const uint8_t*>(Data), static_cast<int32_t>(Size));
 
     FDrawUniformBinding& Binding = UniformBindings.Emplace();
-    Binding.Uniform = Uniform;
+    Binding.Uniform = &Uniform;
     Binding.Offset = Offset;
     Binding.Size = Size;
     Binding.Count = Count;

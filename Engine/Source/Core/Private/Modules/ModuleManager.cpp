@@ -10,6 +10,39 @@ namespace
 {
     struct FModuleApiCallFailure {};
 
+    bool TryAcquireModuleLease(FModuleLeaseRecord* Record)
+    {
+        if (!Record)
+            return false;
+
+        uint32_t State = Record->State.load(std::memory_order_acquire);
+        for (;;)
+        {
+            if ((State & FModuleLeaseRecord::ClosedFlag) != 0)
+                return false;
+
+            const uint32_t Count = State & FModuleLeaseRecord::CountMask;
+            if (Count == FModuleLeaseRecord::CountMask)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[ModuleManager] Refused a module lease for '{}': lease count overflow.",
+                    Record->ModuleName.CStr());
+                return false;
+            }
+
+            if (Record->State.compare_exchange_weak(State, State + 1,
+                    std::memory_order_acq_rel, std::memory_order_acquire))
+            {
+                return true;
+            }
+        }
+    }
+
+    void ReleaseModuleLeaseRecord(FModuleLeaseRecord* Record)
+    {
+        Record->State.fetch_sub(1, std::memory_order_acq_rel);
+    }
+
     // Host-owned adapter: module authors still implement IModuleInterface, but the
     // manager only talks to this host-side object. Every call into the DLL is made
     // through the versioned POD function table, and destruction is paired in the DLL.
@@ -270,79 +303,41 @@ bool FModuleManager::RegisterPermanentModuleLeaseDomain(const FString& DomainNam
         return false;
 
     std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
-    if (FModuleLeaseRecord* Existing = ModuleLeaseRecords.Find(DomainName))
-        return Existing->bPermanent;
+    if (FModuleLeaseRecord** Existing = ModuleLeaseRecords.Find(DomainName))
+        return (*Existing)->bPermanent;
 
-    FModuleLeaseRecord Record{};
-    Record.bPermanent = true;
+    FModuleLeaseRecord* Record = new FModuleLeaseRecord(DomainName);
+    Record->bPermanent = true;
     ModuleLeaseRecords.Add(DomainName, Record);
     return true;
-}
-
-bool FModuleManager::AcquireModuleLease(const FString& ModuleName)
-{
-    if (ModuleName.IsEmpty())
-    {
-        return false;
-    }
-
-    std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
-    FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
-    if (!Record || !Record->bAccepting)
-    {
-        return false;
-    }
-
-    if (Record->Count == std::numeric_limits<int32_t>::max())
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ModuleManager] Refused a module lease for '{}': lease count overflow.",
-            ModuleName.CStr());
-        return false;
-    }
-
-    ++Record->Count;
-    return true;
-}
-
-void FModuleManager::ReleaseModuleLease(const FString& ModuleName)
-{
-    if (ModuleName.IsEmpty())
-    {
-        return;
-    }
-
-    std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
-    FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
-    if (!Record || Record->Count <= 0)
-    {
-        TELOS_LOG(LogCore, Error,
-            "[ModuleManager] Ignored an unmatched shared-ownership lease release for '{}'.",
-            ModuleName.CStr());
-        return;
-    }
-
-    --Record->Count;
 }
 
 int32_t FModuleManager::GetModuleLeaseCount(const FString& ModuleName) const
 {
     std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
-    const FModuleLeaseRecord* Record = ModuleLeaseRecords.Find(ModuleName);
-    return Record ? Record->Count : 0;
+    const FModuleLeaseRecord* const* Record = ModuleLeaseRecords.Find(ModuleName);
+    return (Record && *Record)
+        ? static_cast<int32_t>((*Record)->State.load(std::memory_order_relaxed)
+            & FModuleLeaseRecord::CountMask)
+        : 0;
 }
 
 FModuleLease::FModuleLease(const FString& InModuleName)
-    : ModuleName(InModuleName),
-      bAcquired(FModuleManager::Get().AcquireModuleLease(ModuleName))
 {
+    if (InModuleName.IsEmpty())
+        return;
+
+    FModuleManager& Manager = FModuleManager::Get();
+    std::lock_guard<std::mutex> Lock(Manager.ModuleLeaseMutex);
+    FModuleLeaseRecord** Candidate = Manager.ModuleLeaseRecords.Find(InModuleName);
+    if (Candidate && *Candidate && TryAcquireModuleLease(*Candidate))
+        Record = *Candidate;
 }
 
 FModuleLease::FModuleLease(const FModuleLease& Other)
-    : ModuleName(Other.ModuleName),
-      bAcquired(Other.bAcquired &&
-          FModuleManager::Get().AcquireModuleLease(ModuleName))
 {
+    if (Other.Record && TryAcquireModuleLease(Other.Record))
+        Record = Other.Record;
 }
 
 FModuleLease& FModuleLease::operator=(const FModuleLease& Other)
@@ -350,28 +345,25 @@ FModuleLease& FModuleLease::operator=(const FModuleLease& Other)
     if (this != &Other)
     {
         Reset();
-        ModuleName = Other.ModuleName;
-        bAcquired = Other.bAcquired &&
-            FModuleManager::Get().AcquireModuleLease(ModuleName);
+        if (Other.Record && TryAcquireModuleLease(Other.Record))
+            Record = Other.Record;
     }
     return *this;
 }
 
 FModuleLease::FModuleLease(FModuleLease&& Other) noexcept
-    : ModuleName(std::move(Other.ModuleName)),
-      bAcquired(Other.bAcquired)
+    : Record(Other.Record)
 {
-    Other.bAcquired = false;
+    Other.Record = nullptr;
 }
 
-FModuleLease& FModuleLease::operator=(FModuleLease&& Other)
+FModuleLease& FModuleLease::operator=(FModuleLease&& Other) noexcept
 {
     if (this != &Other)
     {
         Reset();
-        ModuleName = std::move(Other.ModuleName);
-        bAcquired = Other.bAcquired;
-        Other.bAcquired = false;
+        Record = Other.Record;
+        Other.Record = nullptr;
     }
     return *this;
 }
@@ -383,12 +375,17 @@ FModuleLease::~FModuleLease()
 
 void FModuleLease::Reset()
 {
-    if (bAcquired)
+    if (Record)
     {
-        FModuleManager::Get().ReleaseModuleLease(ModuleName);
-        bAcquired = false;
+        ReleaseModuleLeaseRecord(Record);
+        Record = nullptr;
     }
-    ModuleName = FString();
+}
+
+const FString& FModuleLease::GetModuleName() const
+{
+    static const FString EmptyName;
+    return Record ? Record->ModuleName : EmptyName;
 }
 
 int32_t FModuleManager::GetLoadedModuleCount() const
@@ -1026,7 +1023,7 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     LoadedModules.Add(ModuleName, NewRecord);
     {
         std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
-        ModuleLeaseRecords.Add(ModuleName, FModuleLeaseRecord{});
+        ModuleLeaseRecords.Add(ModuleName, new FModuleLeaseRecord(ModuleName));
     }
 
     bool bRuntimeNotificationAttempted = false;
@@ -1035,8 +1032,14 @@ IModuleInterface* FModuleManager::LoadModule(const FString& ModuleName)
     {
         {
             std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
-            if (FModuleLeaseRecord* LeaseRecord = ModuleLeaseRecords.Find(ModuleName))
-                LeaseRecord->bAccepting = false;
+            if (FModuleLeaseRecord** LeaseRecord = ModuleLeaseRecords.Find(ModuleName))
+            {
+                if (*LeaseRecord)
+                {
+                    (*LeaseRecord)->State.fetch_or(
+                        FModuleLeaseRecord::ClosedFlag, std::memory_order_acq_rel);
+                }
+            }
         }
         if (FModuleRecord* Record = LoadedModules.Find(ModuleName))
         {
@@ -1440,19 +1443,25 @@ bool FModuleManager::UnloadModuleInternal(
             return false;
         }
 
-        FModuleLeaseRecord* LeaseRecord = ModuleLeaseRecords.Find(ModuleName);
-        if (LeaseRecord && LeaseRecord->Count > 0)
+        FModuleLeaseRecord** LeaseRecordRef = ModuleLeaseRecords.Find(ModuleName);
+        FModuleLeaseRecord* LeaseRecord = LeaseRecordRef ? *LeaseRecordRef : nullptr;
+        const uint32_t LeaseCount = LeaseRecord
+            ? LeaseRecord->State.load(std::memory_order_acquire)
+                & FModuleLeaseRecord::CountMask
+            : 0;
+        if (LeaseCount > 0)
         {
             TELOS_LOG(LogCore, Error,
                 "[ModuleManager] Cannot unload '{}': {} shared/weak ownership lease(s) remain.",
                 ModuleName.CStr(),
-                LeaseRecord->Count);
+                LeaseCount);
             return false;
         }
 
         if (LeaseRecord)
         {
-            LeaseRecord->bAccepting = false;
+            LeaseRecord->State.fetch_or(
+                FModuleLeaseRecord::ClosedFlag, std::memory_order_acq_rel);
         }
         InitialRecord->bUnloadInProgress = true;
     }
@@ -1651,7 +1660,9 @@ bool FModuleManager::UnloadModuleInternal(
     FPlatformProcess::FreeDllHandle(Handle);
     {
         std::lock_guard<std::mutex> Lock(ModuleLeaseMutex);
+        FModuleLeaseRecord** LeaseRecord = ModuleLeaseRecords.Find(ModuleName);
         ModuleLeaseRecords.Remove(ModuleName);
+        delete (LeaseRecord ? *LeaseRecord : nullptr);
     }
     
     // The module is now completely gone. No runtime needs to retain

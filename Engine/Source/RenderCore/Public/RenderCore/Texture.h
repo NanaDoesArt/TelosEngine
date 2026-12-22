@@ -74,6 +74,7 @@ private:
     TUniquePtr<IRHITextureView> TextureView;
     TUniquePtr<IRHISampler> Sampler;
     uint64_t Generation = 1;
+    bool bValid = false;
 };
 
 // A 2D texture is the common case. It exists as a distinct type so APIs can ask for

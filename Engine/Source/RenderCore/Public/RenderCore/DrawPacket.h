@@ -19,11 +19,13 @@ struct FDrawTextureBinding
 
 // A resolved shader uniform value carried by a draw packet. The payload bytes
 // live in FDrawPacket::UniformData so a packet can be reused without allocating
-// separate storage for every uniform. Packets are renderer-agnostic: the same
-// contract works for scene, UI and material draws.
+// separate storage for every uniform. The reflected uniform handle is borrowed;
+// callers must keep it alive while the packet is emitted (scene primitives and
+// shader programs both outlive their packets). Packets are renderer-agnostic:
+// the same contract works for scene, UI and material draws.
 struct FDrawUniformBinding
 {
-    FShaderUniform Uniform;
+    const FShaderUniform* Uniform = nullptr;
     uint32_t Offset = 0;
     uint32_t Size = 0;
     uint16_t Count = 1;

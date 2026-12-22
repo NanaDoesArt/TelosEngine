@@ -39,6 +39,7 @@ bool FTexture::Create(const FTextureDesc& InDesc)
     TextureView.Reset();
     Sampler.Reset();
     Initialize();
+    bValid = true;
     return true;
 }
 
@@ -101,6 +102,7 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     OwnedTexture = TUniquePtr<IRHITexture>(NewTexture.Release());
     TextureView = TUniquePtr<IRHITextureView>(NewView.Release());
     Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    bValid = true;
     Initialize();
     return true;
 }
@@ -122,6 +124,7 @@ bool FTexture::SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc)
     ++Generation;
     if (Generation == 0)
         ++Generation;
+    bValid = true;
     return true;
 }
 
@@ -151,6 +154,7 @@ bool FTexture::CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc,
     ExternalTexture = InTexture;
     TextureView = TUniquePtr<IRHITextureView>(NewView.Release());
     Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    bValid = true;
     return true;
 }
 
@@ -179,19 +183,12 @@ bool FTexture::IsValid() const
     {
         return false;
     }
-
-    // A logical FTexture may exist before it is backed by a GPU allocation.
-    // Once it owns or wraps a native texture, the explicit view and sampler are
-    // required for resource binding.
-    if (!ExternalTexture && !OwnedTexture.IsValid())
-        return true;
-
-    return TextureView.IsValid() && TextureView->IsValid()
-        && Sampler.IsValid() && Sampler->IsValid();
+    return bValid;
 }
 
 void FTexture::Destroy()
 {
+    bValid = false;
     Release();
     ExternalTexture = nullptr;
     TextureView.Reset();

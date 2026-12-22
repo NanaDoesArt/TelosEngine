@@ -56,8 +56,23 @@ private:
     TArray<TSharedPtr<FShaderProgram>> ResolvedPrograms;
     TArray<int32_t> ScenePrimitiveOrder;
     TArray<int32_t> OrderedPrimitiveIndices;
-    TArray<uint64_t> ResolvedSortKeys;
+    struct FSceneSortEntry
+    {
+        uint64_t Key = 0;
+        int32_t Index = 0;
+    };
+    TArray<FSceneSortEntry> SceneSortEntries;
     TMap<const FShaderProgram*, uint64_t> ProgramSortGenerations;
+    struct FSceneProgramBindings
+    {
+        const FShaderProgram* Program = nullptr;
+        FShaderUniform* TimeUniform = nullptr;
+        FShaderUniform* InstanceTransformsUniform = nullptr;
+        FShaderUniform* ViewProjectionUniform = nullptr;
+    };
+    // Per-view lookup cache for named scene uniforms, cleared each view so raw
+    // program pointers never outlive the resolved program array.
+    TArray<FSceneProgramBindings> SceneProgramBindings;
     TArray<FMatrix4x4f> InstanceTransformScratch;
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;

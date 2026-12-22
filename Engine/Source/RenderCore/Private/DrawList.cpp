@@ -263,31 +263,42 @@ namespace
             nullptr, &Packet.GetTextureBindings()};
     }
 
-    bool IsEffectiveUniform(const FDrawPacket& Packet, const FDrawUniformBinding& Binding)
+    const FShaderProgramParameter* ResolveEffectiveUniform(
+        const FDrawPacket& Packet,
+        const FDrawUniformBinding& Binding)
     {
-        if (!Packet.Program.IsValid() || !Binding.Uniform.IsValid()
+        if (!Packet.Program.IsValid() || !Binding.Uniform
+            || !Binding.Uniform->IsValid()
             || Binding.Count == 0 || Binding.Size == 0)
         {
-            return false;
+            return nullptr;
         }
 
-        const FShaderUniformDesc& UniformDesc = Binding.Uniform.GetDesc();
+        const FShaderUniformDesc& UniformDesc = Binding.Uniform->GetDesc();
         if (Binding.Count > UniformDesc.Count)
-            return false;
+            return nullptr;
 
         uint32_t ExpectedSize = 0;
-        return Packet.Program->GetUniformUploadSize(
-                UniformDesc.Name.CStr(), Binding.Count, ExpectedSize)
-            && Binding.Size == ExpectedSize
-            && Packet.GetUniformData(Binding) != nullptr;
+        const FShaderProgramParameter* Parameter =
+            Packet.Program->ResolveUniformUpload(
+                *Binding.Uniform, Binding.Count, ExpectedSize);
+        if (!Parameter || Binding.Size != ExpectedSize
+            || Packet.GetUniformData(Binding) == nullptr)
+        {
+            return nullptr;
+        }
+        return Parameter;
     }
 
     bool IsPacketRenderable(
         const FDrawPacket& Packet,
-        TArray<const FDrawUniformBinding*>* OutEffectiveUniforms = nullptr)
+        TArray<const FDrawUniformBinding*>* OutEffectiveUniforms = nullptr,
+        TArray<const FShaderProgramParameter*>* OutEffectiveParameters = nullptr)
     {
         if (OutEffectiveUniforms)
             OutEffectiveUniforms->Empty();
+        if (OutEffectiveParameters)
+            OutEffectiveParameters->Empty();
         if (!Packet.Program.IsValid() || !Packet.Program->IsValid()
             || Packet.Program->IsCompute()
             || !Packet.VertexBuffer.IsValid() || !Packet.VertexBuffer->IsValid()
@@ -340,10 +351,14 @@ namespace
         // every subsequent uniform operation below.
         for (const FDrawUniformBinding& Binding : Packet.UniformBindings)
         {
-            if (!IsEffectiveUniform(Packet, Binding))
+            const FShaderProgramParameter* Parameter =
+                ResolveEffectiveUniform(Packet, Binding);
+            if (!Parameter)
                 return false;
             if (OutEffectiveUniforms)
                 OutEffectiveUniforms->Add(&Binding);
+            if (OutEffectiveParameters)
+                OutEffectiveParameters->Add(Parameter);
         }
         return true;
     }
@@ -398,13 +413,15 @@ void FDrawEmitState::Reset()
     UniformBindingCount = 0;
     UniformData.Empty();
     EffectiveUniforms.Empty();
+    EffectiveParameters.Empty();
 }
 
 bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 {
-    if (!IsPacketRenderable(Packet, &EffectiveUniforms))
+    if (!IsPacketRenderable(Packet, &EffectiveUniforms, &EffectiveParameters))
     {
         EffectiveUniforms.Empty();
+        EffectiveParameters.Empty();
         return false;
     }
 
@@ -473,13 +490,17 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     bool bSameUniforms = bSameUniformSchema;
     if (bSameUniformSchema)
     {
+        UniformChanged.SetNum(EffectiveUniformCount);
         int32_t StateIndex = 0;
         for (const FDrawUniformBinding* BindingPtr : EffectiveUniforms)
         {
             const FDrawUniformBinding& Binding = *BindingPtr;
-            const FUniformBindingState& Previous = UniformBindings[StateIndex++];
+            const FUniformBindingState& Previous = UniformBindings[StateIndex];
+            const FShaderProgramParameter* Parameter =
+                StateIndex < EffectiveParameters.Num()
+                    ? EffectiveParameters[StateIndex] : nullptr;
             const uint8_t* PreviousData = GetCachedUniformData(Previous);
-            if (Previous.Name != Binding.Uniform.GetDesc().Name
+            if (Previous.Parameter != Parameter
                 || Previous.Count != Binding.Count
                 || Previous.Size != Binding.Size
                 || PreviousData == nullptr)
@@ -488,12 +509,12 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
                 bSameUniforms = false;
                 break;
             }
-            if (bSameUniforms
-                && std::memcmp(PreviousData, Packet.GetUniformData(Binding),
-                    static_cast<size_t>(Binding.Size)) != 0)
-            {
+            const bool bChanged = std::memcmp(PreviousData, Packet.GetUniformData(Binding),
+                static_cast<size_t>(Binding.Size)) != 0;
+            UniformChanged[StateIndex] = bChanged ? uint8_t{1} : uint8_t{0};
+            if (bChanged)
                 bSameUniforms = false;
-            }
+            ++StateIndex;
         }
     }
 
@@ -524,40 +545,28 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         }
     }
 
-    const auto WriteUniforms = [&Pass, &Packet, &GetCachedUniformData, this](
-        bool bOnlyChanged, int32_t PreviousCount) -> bool
+    const auto WriteUniforms = [&Pass, &Packet, this](
+        bool bOnlyChanged) -> bool
     {
         int32_t StateIndex = 0;
         for (const FDrawUniformBinding* BindingPtr : EffectiveUniforms)
         {
             const FDrawUniformBinding& Binding = *BindingPtr;
-            bool bWrite = true;
-            if (bOnlyChanged)
-            {
-                if (StateIndex >= PreviousCount)
-                {
-                    bWrite = true;
-                }
-                else
-                {
-                    const FUniformBindingState& Previous = UniformBindings[StateIndex];
-                    const uint8_t* PreviousData = GetCachedUniformData(Previous);
-                    bWrite = Previous.Count != Binding.Count
-                        || Previous.Size != Binding.Size
-                        || PreviousData == nullptr
-                        || std::memcmp(PreviousData, Packet.GetUniformData(Binding),
-                            static_cast<size_t>(Binding.Size)) != 0;
-                }
-            }
+            const bool bWrite = !bOnlyChanged || UniformChanged[StateIndex] != 0;
+            const FShaderProgramParameter* Parameter =
+                StateIndex < EffectiveParameters.Num()
+                    ? EffectiveParameters[StateIndex] : nullptr;
             ++StateIndex;
             if (!bWrite)
                 continue;
 
-            if (!Pass.SetUniform(Binding.Uniform, Packet.GetUniformData(Binding), Binding.Count))
+            if (!Parameter
+                || !Pass.SetUniformResolved(
+                    *Parameter, Packet.GetUniformData(Binding), Binding.Size))
             {
                 TELOS_LOG(LogCore, Warning,
                     "[RenderCore] Failed to set uniform '{}' for draw packet.",
-                    Binding.Uniform.GetDesc().Name.CStr());
+                    Binding.Uniform ? Binding.Uniform->GetDesc().Name.CStr() : "<null>");
                 return false;
             }
         }
@@ -567,7 +576,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     if (bProgramBound)
     {
         // BindProgram allocated fresh zeroed slices; upload every effective uniform.
-        if (!WriteUniforms(false, UniformBindingCount))
+        if (!WriteUniforms(false))
         {
             Reset();
             return false;
@@ -589,13 +598,14 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
             Reset();
             return false;
         }
-        if (!WriteUniforms(bPreserve, UniformBindingCount))
+        if (!WriteUniforms(bPreserve))
         {
             Reset();
             return false;
         }
     }
 
+    bool bTextureBound = false;
     if (bProgramBound || !bSameTextures)
     {
         for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
@@ -612,6 +622,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
                     Reset();
                     return false;
                 }
+                bTextureBound = true;
             }
         }
     }
@@ -650,7 +661,10 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     Program = Packet.Program.Get();
     // BindTexture may advance the program's resource generation; commit the
     // final generation so the next packet can actually reuse this bind.
-    ProgramGeneration = Packet.Program->GetResourceGeneration();
+    if (bTextureBound)
+        ProgramGeneration = Packet.Program->GetResourceGeneration();
+    else
+        ProgramGeneration = NextProgramGeneration;
     VertexBuffer = Packet.VertexBuffer.Get();
     VertexBufferGeneration = NextVertexGeneration;
     VertexLayout = Packet.VertexBuffer->GetDesc().Layout;
@@ -690,15 +704,16 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         FUniformBindingState* State = StateIndex < UniformBindings.Num()
             ? &UniformBindings[StateIndex]
             : &UniformBindings.Emplace();
-        State->Name = Binding.Uniform.GetDesc().Name;
+        State->Parameter = StateIndex < EffectiveParameters.Num()
+            ? EffectiveParameters[StateIndex] : nullptr;
         State->Count = Binding.Count;
         State->Offset = static_cast<uint32_t>(UniformData.Num());
         State->Size = Binding.Size;
-        UniformData.SetNum(UniformData.Num() + static_cast<int32_t>(Binding.Size));
-        std::memcpy(UniformData.GetData() + State->Offset, BindingData, Binding.Size);
+        UniformData.Append(BindingData, static_cast<int32_t>(Binding.Size));
     }
 
     EffectiveUniforms.Empty();
+    EffectiveParameters.Empty();
     bValid = true;
     return true;
 }
@@ -707,20 +722,23 @@ FDrawPacket& FDrawList::AcquirePacketSlot()
 {
     if (PacketCount < Packets.Num())
     {
-        FDrawPacket& Packet = Packets[PacketCount++];
-        Packet.ResetForReuse();
+        const int32_t Index = PacketCount++;
+        FDrawPacket& Packet = Packets[Index];
+        if (Index >= CleanPacketCount)
+            Packet.ResetForReuse();
         return Packet;
     }
 
-    FDrawPacket& Packet = Packets.Emplace();
     ++PacketCount;
-    return Packet;
+    return Packets.Emplace();
 }
 
 void FDrawList::Clear()
 {
     for (int32_t Index = 0; Index < PacketCount; ++Index)
         Packets[Index].ResetForReuse();
+    if (PacketCount > CleanPacketCount)
+        CleanPacketCount = PacketCount;
     PacketCount = 0;
 }
 
