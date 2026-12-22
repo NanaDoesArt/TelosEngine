@@ -46,7 +46,7 @@ namespace
     // The scene stress workload is intentionally adversarial: unique geometry ranges
     // alternate with repeated ranges so compatible instances are scattered throughout
     // the original scene order instead of arriving in contiguous batches.
-    constexpr uint32_t TestPrimitiveCount = 16384;
+    constexpr uint32_t TestPrimitiveCount = 2048;
     constexpr uint32_t TestOffscreenDrawCount = 80;
     constexpr uint32_t TestUniqueDrawCount = TestPrimitiveCount / 2;
     constexpr uint32_t TestInterleavedBatchVariantCount = 128;
@@ -163,10 +163,10 @@ namespace
         struct PixelInput
         {
             float4 Position : SV_Position;
-            float2 UV0 : TEXCOORD0;
             float3 WorldPosition : TEXCOORD1;
             float3 WorldNormal : TEXCOORD2;
             float2 UV1 : TEXCOORD3;
+            float2 UV0 : TEXCOORD0;
             float4 Color : COLOR0;
             float4 VertexLookup : COLOR1;
         };

@@ -91,34 +91,57 @@ namespace
     }
 
     bool AreStageInterfacesCompatible(
-        const FShaderStageInterface& Vertex,
-        const FShaderStageInterface& Fragment)
+    const FShaderStageInterface& Vertex,
+    const FShaderStageInterface& Fragment,
+    const FString& DebugName)
     {
-        for (const FShaderInterfaceVariable& FragmentInput : Fragment.Inputs)
+        bool bCompatible = true;
+        for (const FShaderInterfaceVariable& Input : Fragment.Inputs)
         {
-            if (FragmentInput.bSystemValue) continue;
-            bool bMatched = false;
-            for (const FShaderInterfaceVariable& VertexOutput : Vertex.Outputs)
+            if (Input.bSystemValue) continue;
+
+            const FShaderInterfaceVariable* Match = nullptr;
+            for (const FShaderInterfaceVariable& Output : Vertex.Outputs)
             {
-                if (!VertexOutput.bSystemValue
-                    && VertexOutput.Semantic == FragmentInput.Semantic
-                    && VertexOutput.SemanticIndex == FragmentInput.SemanticIndex)
+                if (!Output.bSystemValue
+                    && Output.Semantic == Input.Semantic
+                    && Output.SemanticIndex == Input.SemanticIndex)
                 {
-                    // Slang assigns location values per stage interface struct,
-                    // so locations are not part of the stage interface contract.
-                    // Matching is by semantic + index, with type compatibility.
-                    if (VertexOutput.ScalarType != FragmentInput.ScalarType
-                        || VertexOutput.ComponentCount != FragmentInput.ComponentCount)
-                    {
-                        return false;
-                    }
-                    bMatched = true;
+                    Match = &Output;
                     break;
                 }
             }
-            if (!bMatched) return false;
+
+            if (!Match)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] '{}': pixel input {}{} is not written by the vertex shader.",
+                    DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex);
+                bCompatible = false;
+                continue;
+            }
+
+            // Vulkan links stages by location, so it has to match too.
+            if (Match->Location != Input.Location)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] '{}': {}{} is at location {} in the vertex shader but {} "
+                    "in the pixel shader. Declare the fields in the same order.",
+                    DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex,
+                    Match->Location, Input.Location);
+                bCompatible = false;
+            }
+
+            if (Match->ScalarType != Input.ScalarType
+                || Match->ComponentCount != Input.ComponentCount)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] '{}': {}{} has a different type in each stage.",
+                    DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex);
+                bCompatible = false;
+            }
         }
-        return true;
+        return bCompatible;
     }
 
     ERenderShaderParameterKind ToRenderParameterKind(EShaderParameterKind Kind)
@@ -714,7 +737,7 @@ bool FShaderProgramBuilder::CompileAndCreate(
     if (!ValidateProgramCapabilities(Device, ProgramParameters, false))
         return false;
 
-    if (!AreStageInterfacesCompatible(VertexInterface, FragmentInterface))
+    if (!AreStageInterfacesCompatible(VertexInterface, FragmentInterface, Desc.DebugName))
     {
         return false;
     }
