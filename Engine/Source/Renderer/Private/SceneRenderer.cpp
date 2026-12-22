@@ -423,11 +423,15 @@ void FSceneRenderer::RenderViewFamily(
     FClock::time_point StageStart = bCollectStats ? FClock::now() : FClock::time_point{};
 
     // u_time is an optional scene-global shader uniform. Programs that declare
-    // it receive the same accumulated scene time without requiring per-component
-    // animation state or a material-specific setter.
-    if (std::isfinite(Context.DeltaSeconds) && Context.DeltaSeconds > 0.0f)
+    // it receive the same accumulated wall time without requiring per-component
+    // animation state or a material-specific setter. Accumulating the actual
+    // elapsed time makes the result independent of frame pacing and platform.
+    const double RealDeltaSeconds = std::chrono::duration<double>(
+        FClock::now() - LastElapsedTime).count();
+    LastElapsedTime = FClock::now();
+    if (std::isfinite(RealDeltaSeconds) && RealDeltaSeconds > 0.0)
     {
-        ElapsedTimeSeconds += Context.DeltaSeconds;
+        ElapsedTimeSeconds += static_cast<float>(RealDeltaSeconds);
         if (ElapsedTimeSeconds > 4096.0f)
             ElapsedTimeSeconds = std::fmod(ElapsedTimeSeconds, 4096.0f);
     }
