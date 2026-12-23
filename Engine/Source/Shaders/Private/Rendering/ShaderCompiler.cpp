@@ -295,6 +295,7 @@ namespace
                 || Character == '_';
         };
 
+        uint32_t RemappedBindingCount = 0;
         std::string Rewritten;
         Rewritten.reserve(Sanitized.size() + 64);
         for (std::size_t Index = 0; Index < Sanitized.size();)
@@ -335,6 +336,10 @@ namespace
                             {
                                 const std::string RegisterIndex =
                                     Sanitized.substr(DigitStart, Cursor - DigitStart);
+                                TELOS_LOG(LogCore, Info,
+                                    "[Shaders] DXIL HLSL binding register({}{}) lowered to space{}.",
+                                    RegisterClass, RegisterIndex.c_str(), RegisterSpace);
+                                ++RemappedBindingCount;
                                 std::size_t Tail = Cursor;
                                 while (Tail < CloseParen && Sanitized[Tail] == ' ')
                                     ++Tail;
@@ -359,6 +364,10 @@ namespace
             }
             Rewritten.push_back(Sanitized[Index++]);
         }
+
+        TELOS_LOG(LogCore, Info,
+            "[Shaders] DXIL HLSL descriptor-space lowering remapped {} register annotations.",
+            RemappedBindingCount);
 
         TArray<uint8_t> NewBytes;
         NewBytes.SetNum(static_cast<int32_t>(Rewritten.size()));
