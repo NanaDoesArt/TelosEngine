@@ -59,6 +59,7 @@ VertexOutput VSMain(VertexInput input)
     constexpr const char* ReferenceTriangleFragmentShader = R"(
 struct FragmentInput
 {
+    float4 Position : SV_Position;
     float4 Color : COLOR0;
 };
 
