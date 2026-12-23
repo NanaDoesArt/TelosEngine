@@ -3822,16 +3822,8 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
         Rasterization.cullMode = bCullWindingIsFront
             ? nri::CullMode::FRONT : nri::CullMode::BACK;
     }
-    // The engine defines front-face winding in clip/NDC space (+Y up).
-    // D3D's viewport transform maps +Y toward the top of the render target,
-    // reversing the winding seen by the rasterizer. NRI forwards this flag
-    // directly to D3D11/12, so compensate at this API boundary.
-    const ERHIGraphicsAPI GraphicsAPI = GetGraphicsAPI();
-    const bool bDirect3D = GraphicsAPI == ERHIGraphicsAPI::Direct3D11
-        || GraphicsAPI == ERHIGraphicsAPI::Direct3D12;
-    Rasterization.frontCounterClockwise = bDirect3D
-        ? Desc.State.FrontFace == ERHIFrontFace::Clockwise
-        : Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
+    Rasterization.frontCounterClockwise =
+        Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
     Rasterization.depthClamp = Desc.State.bDepthClampEnabled;
     Rasterization.depthBias.constant = Desc.State.DepthBiasConstant;
     Rasterization.depthBias.slope = Desc.State.DepthBiasSlope;
