@@ -52,6 +52,9 @@ namespace
                 if ((Desc.ComputeSourcePath.IsEmpty() && Desc.ComputeSource.IsEmpty())
                     || Desc.ComputeEntryPoint.IsEmpty())
                 {
+                    TELOS_LOG(LogCore, Error,
+                        "[Shaders] E_SHADER_PROGRAM_SOURCE_INVALID: '{}': compute programs require source and a compute entry point.",
+                        Desc.DebugName.CStr());
                     return false;
                 }
             }
@@ -60,6 +63,9 @@ namespace
                 || Desc.VertexEntryPoint.IsEmpty()
                 || Desc.FragmentEntryPoint.IsEmpty())
             {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_PROGRAM_SOURCE_INVALID: '{}': graphics programs require vertex and pixel source plus both entry-point names.",
+                    Desc.DebugName.CStr());
                 return false;
             }
 
@@ -67,7 +73,12 @@ namespace
 
             FString TemporaryRoot;
             if (!FFileSystem::GetTemporaryDirectory(TemporaryRoot))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_TEMPORARY_DIRECTORY_FAILED: '{}' could not resolve a temporary shader build directory.",
+                    Desc.DebugName.CStr());
                 return false;
+            }
 
             const FString OutputDirectory = FPaths::Combine(
                 FPaths::Combine(
