@@ -128,6 +128,8 @@ endfunction()
 
 function(telos_generate_project_shader_cooking PROJECT_NAME OUTPUT_DIRECTORY)
     set(MANIFEST "${CMAKE_SOURCE_DIR}/${PROJECT_NAME}/Shaders/ShaderManifest.cmake")
+    # Track the path even while absent so adding a manifest triggers CMake regeneration.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MANIFEST}")
     if(NOT EXISTS "${MANIFEST}")
         return()
     endif()
