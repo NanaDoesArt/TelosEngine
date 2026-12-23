@@ -2377,6 +2377,153 @@ bool RRenderTestEngine::InitializeRenderTests()
     return true;
 }
 
+bool RRenderTestEngine::RunShaderValidationTests()
+{
+    FRenderDevice* Device = GetRenderDevice();
+    IShaderProgramFactory* Factory = GetShaderProgramFactory();
+    if (!Device || !Factory)
+        return false;
+
+    constexpr const char* VertexSource = R"(
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput Input)
+        {
+            VertexOutput Output;
+            Output.Position = float4(Input.Position, 1.0);
+            Output.Color = float4(0.2, 0.7, 1.0, 1.0);
+            return Output;
+        }
+    )";
+
+    constexpr const char* MatchingFragmentSource = R"(
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput Input) : SV_Target0
+        {
+            return Input.Color + Input.Position * 0.00000001;
+        }
+    )";
+
+    constexpr const char* MissingPositionFragmentSource = R"(
+        struct PixelInput
+        {
+            float4 Color : COLOR0;
+        };
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput Input) : SV_Target0
+        {
+            return Input.Color;
+        }
+    )";
+
+    const auto MakeSource = [](const char* FragmentSource, const char* DebugName)
+    {
+        FShaderProgramSourceDesc Source;
+        Source.VertexSource = VertexSource;
+        Source.FragmentSource = FragmentSource;
+        Source.VertexEntryPoint = "VSMain";
+        Source.FragmentEntryPoint = "PSMain";
+        Source.DebugName = DebugName;
+        return Source;
+    };
+
+    FShaderProgram ValidProgram;
+    const FShaderProgramSourceDesc ValidSource =
+        MakeSource(MatchingFragmentSource, "RenderTestShaderValidationBaseline");
+    if (!Factory->CreateProgram(*Device, ValidSource, ValidProgram)
+        || !ValidProgram.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/ShaderValidation] Valid baseline shader program was rejected.");
+        ValidProgram.Destroy();
+        return false;
+    }
+    ValidProgram.Destroy();
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/ShaderValidation] Matching vertex/pixel signatures accepted.");
+
+    const ERenderGraphicsAPI GraphicsAPI = Device->GetGraphicsAPI();
+    if (GraphicsAPI == ERenderGraphicsAPI::Direct3D11
+        || GraphicsAPI == ERenderGraphicsAPI::Direct3D12)
+    {
+        FShaderProgram InvalidProgram;
+        const FShaderProgramSourceDesc InvalidSource =
+            MakeSource(MissingPositionFragmentSource,
+                "RenderTestMissingSVPositionRegression");
+        const bool bCreated = Factory->CreateProgram(*Device, InvalidSource, InvalidProgram);
+        const bool bRejected = !bCreated && !InvalidProgram.IsValid();
+        InvalidProgram.Destroy();
+        if (!bRejected)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/ShaderValidation] D3D accepted a pixel signature that skips the leading SV_Position vertex output.");
+            return false;
+        }
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest/ShaderValidation] D3D correctly rejected the missing-SV_Position signature before RHI shader-module creation.");
+    }
+
+    constexpr const char* UnsupportedVertexInputSource = R"(
+        struct VertexInput
+        {
+            float3 Position : POSITION;
+            float2 UV : TEXCOORD3;
+        };
+
+        struct VertexOutput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        [shader("vertex")]
+        VertexOutput VSMain(VertexInput Input)
+        {
+            VertexOutput Output;
+            Output.Position = float4(Input.Position, 1.0);
+            Output.Color = float4(Input.UV, 0.0, 1.0);
+            return Output;
+        }
+    )";
+
+    FShaderProgram UnsupportedInputProgram;
+    FShaderProgramSourceDesc UnsupportedInputSource =
+        MakeSource(MatchingFragmentSource, "RenderTestUnsupportedVertexInput");
+    UnsupportedInputSource.VertexSource = UnsupportedVertexInputSource;
+    const bool bUnsupportedInputCreated =
+        Factory->CreateProgram(*Device, UnsupportedInputSource, UnsupportedInputProgram);
+    const bool bUnsupportedInputRejected =
+        !bUnsupportedInputCreated && !UnsupportedInputProgram.IsValid();
+    UnsupportedInputProgram.Destroy();
+    if (!bUnsupportedInputRejected)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/ShaderValidation] Unsupported TEXCOORD3 vertex input was not rejected.");
+        return false;
+    }
+
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/ShaderValidation] Unsupported vertex attributes are rejected explicitly.");
+    return true;
+}
+
 bool RRenderTestEngine::CreateTestProgram(FShaderProgram& OutProgram)
 {
     FRenderDevice* Device = GetRenderDevice();
@@ -2475,6 +2622,13 @@ bool RRenderTestEngine::InitializeGraphicsResources()
             bResourcesCreated = Device->ExecuteRHICommand(
                 [this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc](IRHIDevice&)
                 {
+                    if (!RunShaderValidationTests())
+                    {
+                        TELOS_LOG(LogCore, Error,
+                            "[RenderTest] Shader validation regression tests failed.");
+                        return false;
+                    }
+
                     if (!TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data()))
                     {
                         TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create the shared vertex buffer.");
