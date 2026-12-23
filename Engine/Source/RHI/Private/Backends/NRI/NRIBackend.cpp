@@ -3874,9 +3874,13 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     OutputMerger.colors = Colors.empty() ? nullptr : Colors.data();
     OutputMerger.colorNum = static_cast<uint32_t>(Colors.size());
     OutputMerger.depthStencilFormat = ToNriFormat(Desc.DepthStencilFormat);
+    // When depth testing is disabled, use an always-pass comparison and
+    // suppress depth writes. This preserves the observable RHI behavior while
+    // avoiding NRI's D3D12 translation of CompareOp::NONE to the non-Agility
+    // D3D12_COMPARISON_FUNC value 0 in the native PSO descriptor.
     OutputMerger.depth.compareOp = Desc.State.bDepthTest
-        ? ToNriCompare(Desc.State.DepthCompare) : nri::CompareOp::NONE;
-    OutputMerger.depth.write = Desc.State.bDepthWrite;
+        ? ToNriCompare(Desc.State.DepthCompare) : nri::CompareOp::ALWAYS;
+    OutputMerger.depth.write = Desc.State.bDepthTest && Desc.State.bDepthWrite;
     OutputMerger.depth.boundsTest = false;
     if (Desc.State.bStencilTest)
     {
@@ -3928,7 +3932,7 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
         TELOS_LOG(LogCore, Error,
             "[RHI/NRI] Graphics pipeline creation failed: name='{}', result={}, "
             "VS='{}', PS='{}', topology={}, samples={}, colorAttachments={}, "
-            "depthFormat={}, vertexStreams={}, vertexAttributes={}.",
+            "depthFormat={}, depthTest={}, depthWrite={}, vertexStreams={}, vertexAttributes={}.",
             Desc.DebugName ? Desc.DebugName : "<unnamed>",
             static_cast<uint32_t>(PipelineResult),
             V.DebugName ? V.DebugName : "<unnamed>",
@@ -3937,6 +3941,8 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
             Desc.State.SampleCount,
             Desc.ColorFormats.Num(),
             static_cast<uint32_t>(Desc.DepthStencilFormat),
+            Desc.State.bDepthTest,
+            Desc.State.bDepthWrite,
             Desc.VertexStreams.Num(),
             Desc.VertexAttributes.Num());
         for (int32_t Index = 0; Index < Desc.ColorFormats.Num(); ++Index)
