@@ -121,6 +121,12 @@ namespace
         const FShaderInterfaceVariable& Producer,
         const FShaderInterfaceVariable& Consumer)
     {
+        if (Producer.ScalarType == EShaderScalarType::Unknown
+            || Consumer.ScalarType == EShaderScalarType::Unknown
+            || Producer.ComponentCount == 0 || Consumer.ComponentCount == 0)
+        {
+            return false;
+        }
         return Producer.ScalarType == Consumer.ScalarType
             && Producer.ComponentCount == Consumer.ComponentCount
             && Producer.RowCount == Consumer.RowCount
