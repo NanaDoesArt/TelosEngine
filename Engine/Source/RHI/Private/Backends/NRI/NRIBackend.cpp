@@ -3985,7 +3985,7 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
             for (const FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
             {
                 TELOS_LOG(LogCore, Error,
-                    "[RHI/NRI]     Binding '{}' space={} register={} type={} stages={} arrayCount={} usedByShader={}.",
+                    "[RHI/NRI]     Binding '{}' space={} register={} type={} stages={} arrayCount={} dynamicOffset={}.",
                     Binding.Name.CStr(), Binding.RegisterSpace, Binding.Binding,
                     static_cast<uint32_t>(Binding.Type), Binding.StageMask,
                     Binding.ArrayCount, Binding.bDynamicOffset);
