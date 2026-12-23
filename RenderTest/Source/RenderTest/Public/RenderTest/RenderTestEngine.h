@@ -32,6 +32,7 @@ private:
     bool UniformAllocatorStress = false;
 
     bool InitializeRenderTests();
+    bool RunShaderValidationTests();
     bool InitializeGraphicsResources();
     bool CreatePrimitiveGrid();
     bool InitializeComputeTest();
