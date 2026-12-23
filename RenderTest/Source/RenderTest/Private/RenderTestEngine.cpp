@@ -2433,7 +2433,7 @@ bool RRenderTestEngine::RunShaderValidationTests()
         }
     )";
 
-    const auto MakeSource = [](const char* FragmentSource, const char* DebugName)
+    const auto MakeSource = [VertexSource](const char* FragmentSource, const char* DebugName)
     {
         FShaderProgramSourceDesc Source;
         Source.VertexSource = VertexSource;
