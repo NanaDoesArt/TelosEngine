@@ -791,8 +791,8 @@ namespace
         FVisualTestImage& OutImage)
     {
         IRHITexture* SourceTexture = ColorTexture.GetRHITexture();
-        IRHICommandQueue* CopyQueue = RHI.GetCommandQueue(ERHICommandQueueType::Copy);
-        if (!SourceTexture || !CopyQueue)
+        IRHICommandQueue* GraphicsQueue = RHI.GetCommandQueue(ERHICommandQueueType::Graphics);
+        if (!SourceTexture || !GraphicsQueue)
             return false;
 
         constexpr uint32_t BytesPerPixel = 4;
@@ -826,12 +826,12 @@ namespace
 
         TUniquePtr<IRHIBuffer> ReadbackBuffer = RHI.CreateBuffer(BufferDesc);
         TUniquePtr<IRHICommandAllocator> Allocator =
-            RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
+            RHI.CreateCommandAllocator(ERHICommandQueueType::Graphics);
         if (!ReadbackBuffer.IsValid() || !Allocator.IsValid())
             return false;
 
         TUniquePtr<IRHICommandList> CommandList =
-            RHI.CreateCommandList(ERHICommandQueueType::Copy, *Allocator);
+            RHI.CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
         TUniquePtr<IRHIFence> Fence = RHI.CreateFence();
         if (!CommandList.IsValid() || !Fence.IsValid() || !CommandList->Begin())
             return false;
@@ -858,25 +858,15 @@ namespace
         FRHIQueueSubmitDesc SubmitDesc;
         SubmitDesc.CommandLists.Add(CommandList.Get());
 
-        IRHIFence* GraphicsFence = Device.GetGraphicsRetirementFence();
-        const uint64_t GraphicsValue = Device.GetLastGraphicsRetirementValue();
-        if (GraphicsFence && GraphicsValue)
-        {
-            FRHIQueueFencePoint GraphicsWait;
-            GraphicsWait.Fence = GraphicsFence;
-            GraphicsWait.Value = GraphicsValue;
-            SubmitDesc.Waits.Add(GraphicsWait);
-        }
-        else
-        {
-            RHI.WaitIdle();
-        }
+        // Readback stays on the graphics queue so the return transition to
+        // ShaderResource is legal and remains ordered with subsequent render
+        // passes. A copy queue can only transition to copy states / COMMON on D3D12.
 
         FRHIQueueFencePoint Signal;
         Signal.Fence = Fence.Get();
         Signal.Value = 1;
         SubmitDesc.Signals.Add(Signal);
-        if (!RHIIsSuccess(CopyQueue->Submit(SubmitDesc)))
+        if (!RHIIsSuccess(GraphicsQueue->Submit(SubmitDesc)))
             return false;
         if (!RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
         {
