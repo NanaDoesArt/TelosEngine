@@ -8,7 +8,8 @@ LLVM/Clang.
 
 ## Slang Shader Compiler
 
-The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected in `BuildTools/<platform>/` as `slangc` / `slangc.exe`. Engine::Shaders invokes Slang and collects reflection; backend target translation and shader-module creation are part of the ongoing render refactor. The checked-in platform package contains `slangc[.exe]` and its runtime libraries. The `Slang Shader Compiler` GitHub Actions workflow validates the hash-pinned upstream distribution and commits it to the active branch.
+The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected in `BuildTools/<platform>/` as `slangc` / `slangc.exe`. Engine::Shaders owns Slang compilation, reflection, binding normalization,
+backend target selection and translation, and RHI shader-module creation. The checked-in platform package contains `slangc[.exe]` and its runtime libraries. The `Slang Shader Compiler` GitHub Actions workflow validates the hash-pinned upstream distribution and commits it to the active branch.
 
 ## Reflection Header Tool
 
