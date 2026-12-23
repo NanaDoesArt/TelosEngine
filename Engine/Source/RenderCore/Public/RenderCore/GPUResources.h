@@ -126,6 +126,7 @@ private:
     FRHIStorageBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
     FRenderDevice* OwnerDevice = nullptr;
+    ERHIResourceState CurrentState = ERHIResourceState::Common;
     uint64_t Generation = 1;
 };
 
