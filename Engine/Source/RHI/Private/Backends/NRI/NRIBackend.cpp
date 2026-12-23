@@ -3900,8 +3900,47 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     NativeDesc.robustness = nri::Robustness::DEFAULT;
 
     nri::Pipeline* Pipeline = nullptr;
-    if (Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline) != nri::Result::SUCCESS || !Pipeline)
+    const nri::Result PipelineResult = Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline);
+    if (PipelineResult != nri::Result::SUCCESS || !Pipeline)
+    {
+        // Keep pipeline-creation diagnostics in the backend-neutral RHI
+        // descriptor vocabulary. This identifies the exact engine pipeline
+        // that NRI rejected without leaking native API state into RenderCore.
+        TELOS_LOG(LogCore, Error,
+            "[RHI/NRI] Graphics pipeline creation failed: name='{}', result={}, "
+            "VS='{}', PS='{}', topology={}, samples={}, colorAttachments={}, "
+            "depthFormat={}, vertexStreams={}, vertexAttributes={}.",
+            Desc.DebugName ? Desc.DebugName : "<unnamed>",
+            static_cast<uint32_t>(PipelineResult),
+            V.DebugName ? V.DebugName : "<unnamed>",
+            F.DebugName ? F.DebugName : "<unnamed>",
+            static_cast<uint32_t>(Desc.Topology),
+            Desc.State.SampleCount,
+            Desc.ColorFormats.Num(),
+            static_cast<uint32_t>(Desc.DepthStencilFormat),
+            Desc.VertexStreams.Num(),
+            Desc.VertexAttributes.Num());
+        for (int32_t Index = 0; Index < Desc.ColorFormats.Num(); ++Index)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   Color[{}] format={}",
+                Index, static_cast<uint32_t>(Desc.ColorFormats[Index]));
+        }
+        for (const FRHIVertexStreamDesc& Stream : Desc.VertexStreams)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   VertexStream binding={} stride={} perInstance={} stepRate={}",
+                Stream.Binding, Stream.Stride, Stream.bPerInstance, Stream.InstanceStepRate);
+        }
+        for (const FRHIVertexAttributeDesc& Attribute : Desc.VertexAttributes)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   VertexAttribute element={} location={} binding={} format={} offset={}",
+                static_cast<uint32_t>(Attribute.Element), Attribute.Location,
+                Attribute.Binding, static_cast<uint32_t>(Attribute.Format), Attribute.Offset);
+        }
         return {};
+    }
 
     return TUniquePtr<IRHIGraphicsPipeline>(new FNRIGraphicsPipeline(*this, Pipeline, Desc, eastl::move(Layout)));
 }
