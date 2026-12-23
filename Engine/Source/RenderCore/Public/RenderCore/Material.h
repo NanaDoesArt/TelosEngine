@@ -1,0 +1,44 @@
+#pragma once
+
+#include "RenderCoreAPI.h"
+#include "RenderCore/DrawPacket.h"
+#include "RenderCore/RenderState.h"
+#include "Templates/SmartPointer.h"
+
+#include <cstdint>
+
+// Renderer-facing material state. This type deliberately contains no RObject,
+// asset-manager or Engine dependency: the Engine resolves authored assets into
+// this backend-neutral runtime representation.
+struct FMaterialUniformValue
+{
+    FShaderUniform Uniform;
+    TArray<uint8_t> Data;
+    uint16_t Count = 1;
+};
+
+class RenderCore_API FMaterial
+{
+public:
+    FMaterial() = default;
+
+    void SetProgram(const TSharedPtr<FShaderProgram>& InProgram) { Program = InProgram; }
+    void SetPipelineState(const FRenderPipelineState& InState) { PipelineState = InState; }
+
+    const TSharedPtr<FShaderProgram>& GetProgram() const { return Program; }
+    const FRenderPipelineState& GetPipelineState() const { return PipelineState; }
+
+    void SetUniformData(const FShaderUniform& Uniform, const void* Data, uint32_t Size, uint16_t Count = 1);
+    void SetTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
+    void ClearParameters();
+
+    // Applies the material's immutable-for-this-draw snapshot to a reusable
+    // packet. Geometry and per-object/per-view uniforms remain the caller's job.
+    bool Apply(FDrawPacket& Packet) const;
+
+private:
+    TSharedPtr<FShaderProgram> Program;
+    FRenderPipelineState PipelineState;
+    TArray<FMaterialUniformValue> UniformValues;
+    TArray<FDrawTextureBinding> TextureBindings;
+};
