@@ -6,6 +6,8 @@
 #include "HAL/PlatformProcess.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -1394,6 +1396,188 @@ bool FShaderCompiler::ConfigureCompileTarget(
         TELOS_LOG(LogCore, Error, "[Shaders] Unknown shader compiler backend.");
         return false;
     }
+}
+
+bool FShaderCompiler::DiscoverEntryPoints(
+    const FShaderCompileDesc& SourceDesc,
+    TArray<FShaderEntryPointDesc>& OutEntryPoints,
+    TArray<FString>* OutDependencies)
+{
+    OutEntryPoints.Empty();
+    if (OutDependencies)
+        OutDependencies->Empty();
+
+    const FString SourcePath = FPaths::GetAbsolutePath(SourceDesc.SourcePath);
+    if (SourcePath.IsEmpty() || !FFileSystem::IsRegularFile(SourcePath))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Cannot discover entry points because source '{}' does not exist.",
+            SourceDesc.SourcePath.CStr());
+        return false;
+    }
+
+    const FString CompilerPath = ResolveSlangCompiler(SourceDesc.SlangCompilerPath);
+    if (CompilerPath.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Could not locate slangc while discovering '{}'.",
+            SourcePath.CStr());
+        return false;
+    }
+
+    FString TemporaryRoot;
+    if (!FFileSystem::GetTemporaryDirectory(TemporaryRoot))
+        return false;
+
+    static std::atomic<uint64_t> NextDiscoveryId{ 0 };
+    const uint64_t DiscoveryId = NextDiscoveryId.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t TimeToken = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string DirectoryName =
+        "ShaderDiscovery_" + std::to_string(TimeToken) + "_" + std::to_string(DiscoveryId);
+    const FString OutputDirectory = FPaths::Combine(
+        FPaths::Combine(TemporaryRoot, FString("TelosEngine")),
+        FString(DirectoryName.c_str()));
+    if (!FFileSystem::CreateDirectoryTree(OutputDirectory))
+        return false;
+
+    const FString BinaryPath = FPaths::Combine(OutputDirectory, FString("Discovery.spv"));
+    const FString ReflectionPath = FPaths::Combine(OutputDirectory, FString("Discovery.reflection.json"));
+    const FString DependencyPath = FPaths::Combine(OutputDirectory, FString("Discovery.d"));
+
+    TArray<FString> Arguments;
+    Arguments.Add(SourcePath);
+    Arguments.Add("-target");
+    Arguments.Add("spirv");
+    Arguments.Add("-profile");
+    Arguments.Add("glsl_450");
+    Arguments.Add("-matrix-layout-row-major");
+    // Do not specify -entry or -stage: Slang discovers all source-declared
+    // [shader("vertex|fragment|compute")] functions in this module.
+    Arguments.Add("-fvk-use-entrypoint-name");
+    Arguments.Add("-o");
+    Arguments.Add(BinaryPath);
+    Arguments.Add("-depfile");
+    Arguments.Add(DependencyPath);
+    Arguments.Add("-reflection-json");
+    Arguments.Add(ReflectionPath);
+    for (const FString& IncludeDirectory : SourceDesc.IncludeDirectories)
+    {
+        Arguments.Add("-I");
+        Arguments.Add(IncludeDirectory);
+    }
+    for (const FString& Definition : SourceDesc.Definitions)
+    {
+        Arguments.Add("-D");
+        Arguments.Add(Definition);
+    }
+
+    const bool bCompiled = RunSlang(
+        CompilerPath, Arguments, SourceDesc.WorkingDirectory);
+    if (!bCompiled)
+    {
+        FFileSystem::RemoveDirectoryTree(OutputDirectory);
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_DISCOVERY_FAILED: Slang could not discover entry points in '{}'.",
+            SourcePath.CStr());
+        return false;
+    }
+
+    TArray<uint8_t> ReflectionBytes;
+    if (!FFileSystem::ReadFile(
+            ReflectionPath, ReflectionBytes, 64ull * 1024ull * 1024ull))
+    {
+        FFileSystem::RemoveDirectoryTree(OutputDirectory);
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Slang produced no entry-point reflection for '{}'.",
+            SourcePath.CStr());
+        return false;
+    }
+
+    const std::string ReflectionText(
+        reinterpret_cast<const char*>(ReflectionBytes.GetData()),
+        static_cast<std::size_t>(ReflectionBytes.Num()));
+    FJsonValue Root;
+    FJsonParser Parser(ReflectionText);
+    if (!Parser.Parse(Root))
+    {
+        FFileSystem::RemoveDirectoryTree(OutputDirectory);
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Slang produced malformed entry-point reflection for '{}'.",
+            SourcePath.CStr());
+        return false;
+    }
+
+    const FJsonValue* EntryPoints = Root.Find("entryPoints");
+    if (!EntryPoints || EntryPoints->Kind != FJsonValue::EKind::Array)
+    {
+        FFileSystem::RemoveDirectoryTree(OutputDirectory);
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Reflection for '{}' does not contain an entryPoints array.",
+            SourcePath.CStr());
+        return false;
+    }
+
+    for (const FJsonValue& Entry : EntryPoints->Elements)
+    {
+        const std::string* Name = GetString(Entry.Find("name"));
+        const std::string* StageName = GetString(Entry.Find("stage"));
+        if (!Name || Name->empty() || !StageName)
+        {
+            FFileSystem::RemoveDirectoryTree(OutputDirectory);
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Reflection for '{}' contains an incomplete entry-point record.",
+                SourcePath.CStr());
+            OutEntryPoints.Empty();
+            return false;
+        }
+
+        FShaderEntryPointDesc EntryPoint;
+        EntryPoint.Name = FString(Name->c_str());
+        if (*StageName == "vertex")
+            EntryPoint.Stage = EShaderStage::Vertex;
+        else if (*StageName == "fragment" || *StageName == "pixel")
+            EntryPoint.Stage = EShaderStage::Fragment;
+        else if (*StageName == "compute")
+            EntryPoint.Stage = EShaderStage::Compute;
+        else
+        {
+            FFileSystem::RemoveDirectoryTree(OutputDirectory);
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Entry point '{}' in '{}' uses unsupported stage '{}'.",
+                Name->c_str(), SourcePath.CStr(), StageName->c_str());
+            OutEntryPoints.Empty();
+            return false;
+        }
+
+        bool bDuplicate = false;
+        for (const FShaderEntryPointDesc& Existing : OutEntryPoints)
+        {
+            if (Existing.Name == EntryPoint.Name && Existing.Stage == EntryPoint.Stage)
+            {
+                bDuplicate = true;
+                break;
+            }
+        }
+        if (!bDuplicate)
+            OutEntryPoints.Add(EntryPoint);
+    }
+
+    if (OutDependencies)
+    {
+        if (!ReadSlangDependencies(DependencyPath, *OutDependencies))
+        {
+            OutDependencies->Empty();
+            FFileSystem::RemoveDirectoryTree(OutputDirectory);
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Slang did not produce valid dependencies while discovering '{}'.",
+                SourcePath.CStr());
+            return false;
+        }
+    }
+
+    FFileSystem::RemoveDirectoryTree(OutputDirectory);
+    return true;
 }
 
 bool FShaderCompiler::CompileToTarget(

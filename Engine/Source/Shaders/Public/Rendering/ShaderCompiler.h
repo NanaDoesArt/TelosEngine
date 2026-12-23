@@ -51,6 +51,12 @@ struct FShaderStageInterface
     TArray<FShaderInterfaceVariable> Outputs;
 };
 
+struct FShaderEntryPointDesc
+{
+    FString Name;
+    EShaderStage Stage = EShaderStage::Vertex;
+};
+
 enum class EShaderParameterKind : uint8_t
 {
     Uniform,
@@ -267,6 +273,14 @@ public:
     static bool ConfigureCompileTarget(
         EShaderCompilerBackend Backend,
         FShaderCompileDesc& InOutDesc);
+
+    // Discovers every [shader(...)] entry point declared by one Slang source file.
+    // The Slang compiler performs language parsing; Engine::Shaders interprets
+    // its reflection so cooker and runtime use identical source discovery.
+    static bool DiscoverEntryPoints(
+        const FShaderCompileDesc& SourceDesc,
+        TArray<FShaderEntryPointDesc>& OutEntryPoints,
+        TArray<FString>* OutDependencies = nullptr);
 
     // Compiles Slang entry points directly to the selected target representation.
     // RHI consumes the resulting format-tagged code without a second compile step.
