@@ -221,7 +221,7 @@ function(telos_setup_nri_dependency NAME SOURCE_DIR BINARY_DIR)
         set(_nri_scissor_anchor
             "rasterizerDesc.FrontCounterClockwise = (BOOL)r.frontCounterClockwise;")
         set(_nri_scissor_fix
-            "rasterizerDesc.FrontCounterClockwise = (BOOL)r.frontCounterClockwise;\\n    rasterizerDesc.ScissorEnable = TRUE;")
+            "rasterizerDesc.FrontCounterClockwise = (BOOL)r.frontCounterClockwise;\n    rasterizerDesc.ScissorEnable = TRUE;")
         string(FIND "${_nri_d3d12_pipeline_content}" "${_nri_scissor_anchor}" _nri_scissor_anchor_index)
         if(NOT _nri_scissor_anchor_index EQUAL -1)
             string(REPLACE "${_nri_scissor_anchor}" "${_nri_scissor_fix}"
