@@ -1452,9 +1452,24 @@ bool FShaderCompiler::DiscoverEntryPoints(
     Arguments.Add("-profile");
     Arguments.Add("glsl_450");
     Arguments.Add("-matrix-layout-row-major");
+    // Allow helper modules that contain no entry points or unresolved imports;
+    // the reflection array may legitimately be empty for such a source file.
+    Arguments.Add("-incomplete-library");
+    Arguments.Add("-minimum-slang-optimization");
     // Do not specify -entry or -stage: Slang discovers all source-declared
     // [shader("vertex|fragment|compute")] functions in this module.
     Arguments.Add("-fvk-use-entrypoint-name");
+    const FShaderBindingShifts BindingShifts = MakeEngineBindingShifts();
+    const auto AddBindingShift = [&Arguments](const char* Option, uint32_t Shift)
+    {
+        Arguments.Add(Option);
+        Arguments.Add(FString(std::to_string(Shift).c_str()));
+        Arguments.Add("all");
+    };
+    AddBindingShift("-fvk-b-shift", BindingShifts.UniformBuffer);
+    AddBindingShift("-fvk-t-shift", BindingShifts.Texture);
+    AddBindingShift("-fvk-s-shift", BindingShifts.Sampler);
+    AddBindingShift("-fvk-u-shift", BindingShifts.Storage);
     Arguments.Add("-o");
     Arguments.Add(BinaryPath);
     Arguments.Add("-depfile");

@@ -48,11 +48,25 @@ function(telos_generate_project_shader_cooking PROJECT_NAME OUTPUT_DIRECTORY)
         list(APPEND COMMAND_ARGUMENTS --backend "${BACKEND}")
     endforeach()
 
+    # A Slang compiler update invalidates all cooked outputs even when
+    # source files are unchanged.
+    if(WIN32)
+        set(SLANG_COMPILER_NAME "slangc.exe")
+    else()
+        set(SLANG_COMPILER_NAME "slangc")
+    endif()
+    set(SLANG_COMPILER_PATH
+        "${CMAKE_SOURCE_DIR}/BuildTools/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${SLANG_COMPILER_NAME}")
+    set(SHADER_COOK_DEPENDENCIES ${TOOL_DEPENDENCIES})
+    if(EXISTS "${SLANG_COMPILER_PATH}")
+        list(APPEND SHADER_COOK_DEPENDENCIES "${SLANG_COMPILER_PATH}")
+    endif()
+
     add_custom_command(
         OUTPUT "${STAMP}"
         BYPRODUCTS "${CATALOG}"
         COMMAND "${TOOL_COMMAND}" ${COMMAND_ARGUMENTS}
-        DEPENDS ${TOOL_DEPENDENCIES} ${SHADER_SOURCE_LIST_FILE} ${SHADER_SOURCE_FILES}
+        DEPENDS ${SHADER_COOK_DEPENDENCIES} ${SHADER_SOURCE_LIST_FILE} ${SHADER_SOURCE_FILES}
         DEPFILE "${DEPFILE}"
         COMMENT "Discovering and cooking project shaders for ${PROJECT_NAME}..."
         COMMAND_EXPAND_LISTS
