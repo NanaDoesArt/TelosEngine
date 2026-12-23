@@ -146,8 +146,8 @@ dependencies incrementally.
 
 The prebuilt cooker distribution is optional until a platform package is
 published. A project without a `Content/Shaders` directory does not require it.
-When a project contains Slang files, normal builds require the prebuilt tool; engine
-developers can build it from source with `TELOS_ENGINE_DEVELOPER=ON` using a
+When a project contains Slang files, normal builds require the prebuilt tool;
+engine developers can build it from source with `TELOS_ENGINE_DEVELOPER=ON` using a
 full workspace configuration. `TELOS_BUILD_TOOLS_ONLY=ON` continues to
 support standalone tools such as HeaderTool and skips tools that link runtime
 engine modules.

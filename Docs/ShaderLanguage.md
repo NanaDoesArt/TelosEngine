@@ -233,12 +233,12 @@ development fallback and the catalog for already-cooked programs.
   but an LLGL Metal adapter is not implemented. These APIs must not be advertised
   as usable until their end-to-end paths are wired and verified.
 
-The shader module is not feature-complete. The next required pieces are a
-persistent cache keyed by source and imported dependency contents, compiler and
-translator versions, target/profile, defines, and matrix/binding options;
-capability-derived target selection; explicit diagnostics and failure results;
-and precompile/cook support that lets projects detect shader errors before
-runtime. Runtime shader compilation should remain a development fallback rather
+The shader module is not feature-complete. The next required pieces are
+runtime catalog loading and cooked-binary consumption, plus a persistent
+development cache keyed by source and imported dependency contents, compiler
+and translator versions, target/profile, defines, and matrix/binding options.
+Capability-derived target selection and more structured diagnostics are also
+still needed. Runtime compilation should remain a development fallback rather
 than the only way to prepare programs.
 
 The new RHI depends on LLGL and NRI as implementation libraries. They are
