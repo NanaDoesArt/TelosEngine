@@ -11,6 +11,9 @@
 # BUILD_TOOL_CAPABILITY, BUILD_TOOL_OPTIONAL, and BUILD_TOOL_DEPENDENCY_MODULES.
 # Their executable owns its own process entry point; declared engine modules are
 # linked to the tool and staged beside its host executable.
+#
+# Runtime projects may override SHADER_BACKENDS. The default is Vulkan,
+# Direct3D11, Direct3D12, and desktop OpenGL; this is project-wide, not per shader.
 function(telos_load_project_descriptor PROJECT_DIRECTORY)
     if(NOT EXISTS "${PROJECT_DIRECTORY}/Target.cmake")
         message(FATAL_ERROR

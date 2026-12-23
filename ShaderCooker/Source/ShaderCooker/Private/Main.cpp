@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -153,8 +154,12 @@ int main(int argc, char** argv)
 {
     FOptions Options;
     if (!ParseArguments(argc, argv, Options))
-        return argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")
-            ? 0 : 2;
+    {
+        for (int32_t Index = 1; Index < argc; ++Index)
+            if (std::string(argv[Index]) == "--help" || std::string(argv[Index]) == "-h")
+                return 0;
+        return 2;
+    }
 
     FShaderProjectCookDesc Desc;
     Desc.SourceDirectory = FString(Options.SourceRoot.c_str());

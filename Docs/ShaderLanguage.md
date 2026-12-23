@@ -218,8 +218,11 @@ development fallback and the catalog for already-cooked programs.
   4.30 and must be rejected unless the device reports OpenGL 4.3 compute
   support. Separate Slang texture/sampler parameters are combined for GLSL and
   their generated names are retained with the RenderCore program metadata.
-- Slang output and intermediate reflection are currently created under a
-  temporary program directory and removed after RHI program creation.
+- ShaderCooker discovers project source files and attributed entry points,
+  compiles each selected backend, and writes a generated ShaderCatalog.json
+  with paths relative to Assets/Shaders. The runtime catalog loader and cooked
+  binary path are still being integrated; runtime shader creation currently
+  compiles from the source description.
 - The compiler records Slang depfile paths, including imported sources, in
   `FShaderStageReflection::Dependencies`, then carries them into the created
   RenderCore program as `GetSourceDependencies()` metadata.

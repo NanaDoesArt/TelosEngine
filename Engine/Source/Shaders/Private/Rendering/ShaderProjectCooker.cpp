@@ -146,27 +146,35 @@ namespace
         Paths.Add(Candidate);
     }
 
+    std::string EscapeMakePath(const FString& Path)
+    {
+        std::string Value(Path.CStr(), static_cast<std::size_t>(Path.Len()));
+        std::string Escaped;
+        Escaped.reserve(Value.size() + 8);
+        for (char Character : Value)
+        {
+            // Emit portable separators so Windows paths use the drive-letter
+            // form recognized by CMake/Ninja depfile parsers.
+            if (Character == '\\')
+                Character = '/';
+            if (Character == ' ' || Character == '#')
+                Escaped.push_back('\\');
+            if (Character == '$')
+                Escaped.push_back('$');
+            Escaped.push_back(Character);
+        }
+        return Escaped;
+    }
+
     bool WriteDependencyFile(
         const FString& Path,
         const FString& Target,
         const TArray<FString>& Dependencies)
     {
         std::ostringstream Output;
-        Output << Target.CStr() << ":";
+        Output << EscapeMakePath(Target) << ":";
         for (const FString& Dependency : Dependencies)
-        {
-            const std::string Value(
-                Dependency.CStr(), static_cast<std::size_t>(Dependency.Len()));
-            Output << " \\\n  ";
-            for (char Character : Value)
-            {
-                if (Character == ' ' || Character == '\\' || Character == '#')
-                    Output << '\\';
-                if (Character == '$')
-                    Output << '$';
-                Output << Character;
-            }
-        }
+            Output << " " << EscapeMakePath(Dependency);
         Output << "\n";
         return WriteTextFile(Path, Output.str());
     }
