@@ -3826,8 +3826,9 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     // D3D's viewport transform maps +Y toward the top of the render target,
     // reversing the winding seen by the rasterizer. NRI forwards this flag
     // directly to D3D11/12, so compensate at this API boundary.
-    const bool bDirect3D = Device->GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D11
-        || Device->GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D12;
+    const ERHIGraphicsAPI GraphicsAPI = GetGraphicsAPI();
+    const bool bDirect3D = GraphicsAPI == ERHIGraphicsAPI::Direct3D11
+        || GraphicsAPI == ERHIGraphicsAPI::Direct3D12;
     Rasterization.frontCounterClockwise = bDirect3D
         ? Desc.State.FrontFace == ERHIFrontFace::Clockwise
         : Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
