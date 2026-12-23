@@ -256,6 +256,7 @@ namespace
             || A.VertexCount != B.VertexCount
             || A.FirstVertex != B.FirstVertex
             || !AreUniformBindingsEqual(A.ViewProjectionUniform, B.ViewProjectionUniform)
+            || !A.Material.HasSameParameters(B.Material)
             || !AreInstanceTexturesEqual(A.TextureBindings, B.TextureBindings))
         {
             return false;
@@ -357,6 +358,9 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     FSceneRenderContext& Context,
     const FScenePrimitive& Primitive)
 {
+    if (Primitive.Material.GetProgram().IsValid()
+        && Primitive.Material.GetProgram()->IsValid())
+        return Primitive.Material.GetProgram();
     if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
         return Primitive.Program;
 

@@ -63,6 +63,39 @@ void FMaterial::ClearParameters()
     TextureBindings.Empty();
 }
 
+bool FMaterial::HasSameParameters(const FMaterial& Other) const
+{
+    if (!(PipelineState == Other.PipelineState)
+        || UniformValues.Num() != Other.UniformValues.Num()
+        || TextureBindings.Num() != Other.TextureBindings.Num())
+        return false;
+
+    for (int32_t Index = 0; Index < UniformValues.Num(); ++Index)
+    {
+        const FMaterialUniformValue& A = UniformValues[Index];
+        const FMaterialUniformValue& B = Other.UniformValues[Index];
+        if (A.Uniform.GetDesc().Name != B.Uniform.GetDesc().Name
+            || A.Count != B.Count || A.Data.Num() != B.Data.Num())
+            return false;
+        for (int32_t ByteIndex = 0; ByteIndex < A.Data.Num(); ++ByteIndex)
+            if (A.Data[ByteIndex] != B.Data[ByteIndex])
+                return false;
+    }
+
+    for (int32_t Index = 0; Index < TextureBindings.Num(); ++Index)
+    {
+        const FDrawTextureBinding& A = TextureBindings[Index];
+        const FDrawTextureBinding& B = Other.TextureBindings[Index];
+        if (A.Stage != B.Stage
+            || A.SamplerUniform.GetDesc().Name != B.SamplerUniform.GetDesc().Name
+            || A.Texture.Get() != B.Texture.Get())
+            return false;
+        if (A.Texture.IsValid() && A.Texture->GetGeneration() != B.Texture->GetGeneration())
+            return false;
+    }
+    return true;
+}
+
 bool FMaterial::Apply(FDrawPacket& Packet) const
 {
     return Apply(Packet, Program);

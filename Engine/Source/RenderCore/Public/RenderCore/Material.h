@@ -34,6 +34,7 @@ public:
     void SetUniformData(const FShaderUniform& Uniform, const void* Data, uint32_t Size, uint16_t Count = 1);
     void SetTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     void ClearParameters();
+    bool HasSameParameters(const FMaterial& Other) const;
 
     // Applies the material's immutable-for-this-draw snapshot to a reusable
     // packet. Geometry and per-object/per-view uniforms remain the caller's job.
