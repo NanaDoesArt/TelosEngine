@@ -15,8 +15,11 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
             "[Telos] Project descriptor not found: ${PROJECT_DIRECTORY}/Target.cmake")
     endif()
 
-    # Common defaults. A Target.cmake only needs to override what is relevant.
-    set(PROJECT_KIND "RUNTIME")
+    # The project role is intentionally explicit. Do not silently infer RUNTIME:
+    # every project must state whether it is a runtime project or a build tool.
+    set(PROJECT_KIND "__TELOS_PROJECT_KIND_NOT_DECLARED__")
+
+    # Defaults for optional/common properties.
     set(TARGET_TYPE "LIBRARY")
     set(DEVELOPER_ONLY OFF)
     set(ENTRY_POINT_MODULE "")
@@ -25,6 +28,11 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
     set(BUILD_TOOL_CAPABILITY "")
 
     include("${PROJECT_DIRECTORY}/Target.cmake")
+
+    if(PROJECT_KIND STREQUAL "__TELOS_PROJECT_KIND_NOT_DECLARED__")
+        message(FATAL_ERROR
+            "[Telos] Project '${PROJECT_DIRECTORY}' must explicitly declare PROJECT_KIND in Target.cmake (RUNTIME or BUILD_TOOL).")
+    endif()
 
     if(NOT PROJECT_KIND STREQUAL "RUNTIME"
         AND NOT PROJECT_KIND STREQUAL "BUILD_TOOL")
