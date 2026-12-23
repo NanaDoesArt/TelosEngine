@@ -113,39 +113,41 @@ copied beside the executable as well.
 ## Shader Cooker
 
 ShaderCooker is an optional developer build tool. It does not contain a shader
-compiler implementation: it links Engine::Shaders and invokes FShaderCompiler
-to compile a single Slang entry point with the engine's canonical backend target,
-profile, matrix convention, and binding layout. Its runtime engine-module
-dependency closure is staged beside the executable under
-BuildTools/<platform>/. The cooker itself is never copied into runtime project
-outputs. OpenGL entries currently cook the engine's SPIR-V intermediate; the
-runtime shader-program path performs the existing SPIRV-Cross lowering to GLSL.
+compiler or a second discovery implementation: it links Engine::Shaders and
+calls the module's project-cooking API. Its engine-module dependency closure is
+staged beside the executable under BuildTools/<platform>/. The cooker is never
+copied into runtime project outputs.
 
-Runtime projects can declare build-time shader jobs in
-<Project>/Shaders/ShaderManifest.cmake using telos_add_shader(). Each entry names
-a source, stage, entry point, and one or more graphics backends. Cooked binaries
-and their reflection/metadata sidecars are written to
-Build/Binaries/<config>/<Project>/Assets/Shaders/ and run in the project's
-PRE_BUILD stage. The cooker uses the same engine shader compiler and depends
-on its runtime module closure being available beside the tool.
+Projects place Slang sources under:
 
-Example manifest entry:
-
-```cmake
-telos_add_shader(
-    NAME "Basic/Vertex"
-    SOURCE "Basic.slang"
-    STAGE VERTEX
-    ENTRY_POINT VSMain
-    BACKENDS Vulkan Direct3D12
-    INCLUDE_DIRECTORIES "Includes"
-    DEFINITIONS "TELOS_MATERIAL_LIT=1"
-)
+```text
+<Project>/
+  Content/
+    Shaders/
+      Materials/
+        Default.slang
 ```
 
+No per-shader manifest is maintained. Engine::Shaders recursively discovers
+`.slang` files and asks Slang for the `[shader("vertex")]`,
+`[shader("fragment")]`, and `[shader("compute")]` entry points declared by
+each source. It compiles every discovered entry point for the backends selected
+by the project's `SHADER_BACKENDS` property in `Target.cmake`. The default
+set is Vulkan, Direct3D11, Direct3D12, and desktop OpenGL.
+
+The generated catalog and cooked binaries are written under:
+
+`Build/Binaries/<config>/<Project>/Assets/Shaders/`
+
+Catalog paths are relative to that directory, so the project output can be
+relocated without rewriting the catalog. The project-wide cook runs in
+`PRE_BUILD`; CMake tracks source additions, removals, and Slang import
+dependencies incrementally.
+
 The prebuilt cooker distribution is optional until a platform package is
-published. A project without a shader manifest does not require it. When a
-manifest is present, normal builds require the prebuilt tool; engine developers
-can build it from source with TELOS_ENGINE_DEVELOPER=ON using a full workspace
-configuration. TELOS_BUILD_TOOLS_ONLY=ON continues to support standalone tools
-such as HeaderTool and skips tools that link runtime engine modules.
+published. A project without shader source files does not require it. When a
+project contains Slang files, normal builds require the prebuilt tool; engine
+developers can build it from source with `TELOS_ENGINE_DEVELOPER=ON` using a
+full workspace configuration. `TELOS_BUILD_TOOLS_ONLY=ON` continues to
+support standalone tools such as HeaderTool and skips tools that link runtime
+engine modules.

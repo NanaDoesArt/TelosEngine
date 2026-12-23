@@ -183,12 +183,29 @@ dynamic offsets), while descriptor-set ranges may not be mixed with root
 descriptors in the same space. Binding indices within a space are limited to
 the compile-time class stride.
 
-## Build-system boundary
+## Project shader discovery and cooking
 
-Shader source compilation is not a CMake target or a CMake custom build step.
-CMake builds engine code and declared third-party dependencies. Engine::Shaders
-or the asset/cook pipeline invokes the checked-in Slang compiler at the
-appropriate compile/cook stage and reuses cached outputs.
+Project shader sources live below `<Project>/Content/Shaders`. The directory
+structure becomes part of each shader's stable project-relative source identity;
+individual files do not need a CMake manifest or registration call.
+
+Engine::Shaders owns discovery. It recursively enumerates Slang source files
+and asks Slang for the entry points annotated with `[shader("vertex")]`,
+`[shader("fragment")]`, or `[shader("compute")]`. Reflection, source
+dependencies, target selection, binding shifts, and compilation all remain in
+the same module.
+
+CMake only schedules one project-wide `PRE_BUILD` operation when the project
+contains Slang files. The operation invokes ShaderCooker, a thin executable
+that calls the project-cooking API in Engine::Shaders. The selected
+`SHADER_BACKENDS` are a project property in `Target.cmake`, not repeated on
+each shader.
+
+Cooked binaries and the generated `ShaderCatalog.json` live in
+`<ProjectOutput>/Assets/Shaders`. Catalog paths are relative to that directory
+so a packaged project can be moved. The cooker is not part of the game
+runtime; the runtime module will use the same discovery/compiler API for
+development fallback and the catalog for already-cooked programs.
 
 ## Current implementation status
 
