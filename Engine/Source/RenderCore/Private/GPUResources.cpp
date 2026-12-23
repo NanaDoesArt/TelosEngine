@@ -92,6 +92,40 @@ namespace
             && RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
     }
 
+    bool TransitionBufferAndWait(
+        IRHIDevice& Device,
+        IRHIBuffer& Buffer,
+        ERHIResourceState Before,
+        ERHIResourceState After)
+    {
+        IRHICommandQueue* Queue = Device.GetCommandQueue(ERHICommandQueueType::Graphics);
+        TUniquePtr<IRHICommandAllocator> Allocator =
+            Device.CreateCommandAllocator(ERHICommandQueueType::Graphics);
+        TUniquePtr<IRHIFence> Fence = Device.CreateFence();
+        if (!Queue || !Allocator.IsValid() || !Fence.IsValid())
+            return false;
+        TUniquePtr<IRHICommandList> CommandList =
+            Device.CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
+        if (!CommandList.IsValid() || !CommandList->Begin())
+            return false;
+
+        FRHIResourceBarrierDesc Barrier;
+        Barrier.Resource = &Buffer;
+        Barrier.Before = Before;
+        Barrier.After = After;
+        if (!CommandList->ResourceBarrier(&Barrier, 1) || !CommandList->End())
+            return false;
+
+        FRHIQueueSubmitDesc Submit;
+        Submit.CommandLists.Add(CommandList.Get());
+        FRHIQueueFencePoint Signal;
+        Signal.Fence = Fence.Get();
+        Signal.Value = 1;
+        Submit.Signals.Add(Signal);
+        return RHIIsSuccess(Queue->Submit(Submit))
+            && RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
+    }
+
     ERHIResourceBindingType ToBindingType(ERenderShaderParameterKind Kind)
     {
         switch (Kind)
@@ -350,6 +384,15 @@ bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc
     }
 
     OwnerDevice = &InDevice;
+    if (!InitialData
+        && !TransitionBufferAndWait(
+            *NativeDevice, *Resource, ERHIResourceState::Common,
+            ERHIResourceState::UnorderedAccess))
+    {
+        Destroy();
+        return false;
+    }
+
     if (InitialData)
     {
         FRHIBufferCreateDesc UploadDesc;
