@@ -290,9 +290,10 @@ bool FShaderProjectCooker::CookProject(
                 Record.Stage = FString(GetStageName(EntryPoint.Stage));
                 Record.Backend = FString(GetBackendName(Backend));
                 Record.Target = CompileDesc.Target;
-                Record.Binary = CompileDesc.OutputPath;
+                const std::string BinaryRelativePath = EntryDirectory + "/" + BackendFile;
+                Record.Binary = FString(BinaryRelativePath.c_str());
                 Record.Reflection = FString(
-                    (std::string(CompileDesc.OutputPath.CStr()) + ".reflection.json").c_str());
+                    (BinaryRelativePath + ".reflection.json").c_str());
                 CookedRecords.emplace_back(std::move(Record));
             }
         }
