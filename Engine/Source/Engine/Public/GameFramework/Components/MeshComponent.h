@@ -2,6 +2,8 @@
 
 #include "EngineAPI.h"
 #include "GameFramework/Components/PrimitiveComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "Templates/SharedObjectPtr.h"
 
 #include "MeshComponent.generated.h"
 
@@ -15,4 +17,14 @@ class Engine_API WMeshComponent : public WPrimitiveComponent
 
 public:
     WMeshComponent() = default;
+
+    // Assigns the material used by this mesh component. The shared object handle
+    // pins the asset for as long as the component references it, including while
+    // renderer snapshots are being refreshed from the game thread.
+    void SetMaterial(RMaterialInterface* InMaterial);
+    RMaterialInterface* GetMaterial() const { return Material.Get(); }
+
+private:
+    RPROPERTY()
+    TSharedObjectPtr<RMaterialInterface> Material;
 };
