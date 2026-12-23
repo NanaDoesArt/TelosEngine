@@ -29,6 +29,9 @@ struct FShaderInterfaceVariable
     uint32_t Location = 0;
     EShaderScalarType ScalarType = EShaderScalarType::Unknown;
     uint8_t ComponentCount = 0;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint16_t ArrayCount = 1;
     bool bSystemValue = false;
 };
 
