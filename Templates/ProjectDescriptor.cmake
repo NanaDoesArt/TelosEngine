@@ -8,7 +8,9 @@
 #   EXECUTABLE or LIBRARY.
 #
 # Build tools extend the common contract with BUILD_STAGE and, optionally,
-# BUILD_TOOL_CAPABILITY. Their executable owns its own process entry point.
+# BUILD_TOOL_CAPABILITY, BUILD_TOOL_OPTIONAL, and BUILD_TOOL_DEPENDENCY_MODULES.
+# Their executable owns its own process entry point; declared engine modules are
+# linked to the tool and staged beside its host executable.
 function(telos_load_project_descriptor PROJECT_DIRECTORY)
     if(NOT EXISTS "${PROJECT_DIRECTORY}/Target.cmake")
         message(FATAL_ERROR

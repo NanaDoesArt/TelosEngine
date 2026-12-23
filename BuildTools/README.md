@@ -125,8 +125,9 @@ Runtime projects can declare build-time shader jobs in
 <Project>/Shaders/ShaderManifest.cmake using telos_add_shader(). Each entry names
 a source, stage, entry point, and one or more graphics backends. Cooked binaries
 and their reflection/metadata sidecars are written to
-Build/Binaries/<config>/<Project>/Assets/Shaders/ and run in the PRE_BUILD
-stage after reflection generation.
+Build/Binaries/<config>/<Project>/Assets/Shaders/ and run in the project's
+PRE_BUILD stage. The cooker uses the same engine shader compiler and depends
+on its runtime module closure being available beside the tool.
 
 Example manifest entry:
 
