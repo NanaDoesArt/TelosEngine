@@ -2013,11 +2013,9 @@ namespace
 
         FRHIStorageBufferDesc InputDesc;
         InputDesc.Size = BufferSize;
-        InputDesc.bHostVisible = true;
         InputDesc.DebugName = "RenderTestVisualComputeInput";
         FRHIStorageBufferDesc OutputDesc;
         OutputDesc.Size = BufferSize;
-        OutputDesc.bHostReadable = true;
         OutputDesc.DebugName = "RenderTestVisualComputeOutput";
 
         FStorageBuffer InputBuffer;
