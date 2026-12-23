@@ -215,6 +215,8 @@ namespace
                 }
                 ColorTargetIndices.Add(Output.SemanticIndex);
                 if (Output.ComponentCount == 0 || Output.ComponentCount > 4
+                    || Output.RowCount != 1 || Output.ColumnCount != 1
+                    || Output.ArrayCount != 1
                     || (Output.ScalarType != EShaderScalarType::Float
                         && Output.ScalarType != EShaderScalarType::Int
                         && Output.ScalarType != EShaderScalarType::UInt))
@@ -227,7 +229,10 @@ namespace
             }
             else if ((bDepthOutput || bCoverageOutput)
                 && (Output.ComponentCount != 1
-                    || (bDepthOutput && Output.ScalarType != EShaderScalarType::Float)))
+                    || Output.RowCount != 1 || Output.ColumnCount != 1
+                    || Output.ArrayCount != 1
+                    || (bDepthOutput && Output.ScalarType != EShaderScalarType::Float)
+                    || (bCoverageOutput && Output.ScalarType != EShaderScalarType::UInt)))
             {
                 TELOS_LOG(LogCore, Error,
                     "[Shaders] E_SHADER_INVALID_FRAGMENT_SYSTEM_OUTPUT: '{}': {}{} has an unsupported type.",
@@ -359,6 +364,33 @@ namespace
         return bCompatible;
     }
 
+    bool ValidateUniqueSemantics(
+        const TArray<FShaderInterfaceVariable>& Variables,
+        const char* StageDirection,
+        const FString& DebugName)
+    {
+        bool bValid = true;
+        for (int32_t Index = 0; Index < Variables.Num(); ++Index)
+        {
+            const FShaderInterfaceVariable& Variable = Variables[Index];
+            for (int32_t PreviousIndex = 0; PreviousIndex < Index; ++PreviousIndex)
+            {
+                const FShaderInterfaceVariable& Previous = Variables[PreviousIndex];
+                if (SemanticsEqual(Previous.Semantic, Variable.Semantic)
+                    && Previous.SemanticIndex == Variable.SemanticIndex)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[Shaders] E_SHADER_DUPLICATE_STAGE_SEMANTIC: '{}': {} declares semantic {}{} more than once.",
+                        DebugName.CStr(), StageDirection,
+                        Variable.Semantic.CStr(), Variable.SemanticIndex);
+                    bValid = false;
+                    break;
+                }
+            }
+        }
+        return bValid;
+    }
+
     bool AreStageInterfacesCompatible(
         ERenderGraphicsAPI GraphicsAPI,
         const FShaderStageInterface& Vertex,
@@ -367,6 +399,12 @@ namespace
     {
         bool bCompatible = ValidateVertexPositionOutput(Vertex, DebugName);
         bCompatible = ValidateFragmentOutputs(Fragment, DebugName) && bCompatible;
+        bCompatible = ValidateUniqueSemantics(
+            Vertex.Inputs, "vertex input", DebugName) && bCompatible;
+        bCompatible = ValidateUniqueSemantics(
+            Vertex.Outputs, "vertex output", DebugName) && bCompatible;
+        bCompatible = ValidateUniqueSemantics(
+            Fragment.Inputs, "pixel input", DebugName) && bCompatible;
 
         const bool bStagesCompatible = IsDirect3DAPI(GraphicsAPI)
             ? ValidateDirect3DStageSignature(Vertex, Fragment, DebugName)
