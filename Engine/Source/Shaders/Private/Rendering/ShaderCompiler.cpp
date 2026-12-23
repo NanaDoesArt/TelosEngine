@@ -820,7 +820,13 @@ namespace
             Variable.Location = Binding ? GetUnsigned(Binding->Find("index")) : 0;
             Variable.ScalarType = ParsedType.ScalarType;
             Variable.ComponentCount = ParsedType.ComponentCount;
-            Variable.bSystemValue = Semantic && Semantic->compare(0, 3, "SV_") == 0;
+            Variable.RowCount = ParsedType.RowCount;
+            Variable.ColumnCount = ParsedType.ColumnCount;
+            Variable.ArrayCount = ParsedType.ArrayCount;
+            Variable.bSystemValue = Semantic && Semantic->size() >= 3
+                && std::toupper(static_cast<unsigned char>((*Semantic)[0])) == 'S'
+                && std::toupper(static_cast<unsigned char>((*Semantic)[1])) == 'V'
+                && (*Semantic)[2] == '_';
             if ((bHasVaryingBinding || Variable.bSystemValue)
                 && (!bHasStructFields || Semantic))
             {
@@ -1463,6 +1469,9 @@ bool FShaderCompiler::CompileToTarget(
         }
         if (!RunSlang(CompilerPath, HlslArguments, Desc.WorkingDirectory))
         {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_COMPILER_FAILED: {} entry '{}' from '{}' failed during DXIL HLSL generation/reflection.",
+                GetStageName(Desc.Stage), Desc.EntryPoint.CStr(), Desc.SourcePath.CStr());
             CleanupFailedCompile();
             return false;
         }
@@ -1487,6 +1496,10 @@ bool FShaderCompiler::CompileToTarget(
         BytecodeArguments.Add(OutputPath);
         if (!RunSlang(CompilerPath, BytecodeArguments, Desc.WorkingDirectory))
         {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_TARGET_COMPILATION_FAILED: {} entry '{}' from '{}' could not be compiled for target '{}'.",
+                GetStageName(Desc.Stage), Desc.EntryPoint.CStr(),
+                Desc.SourcePath.CStr(), Desc.Target.CStr());
             CleanupFailedCompile();
             return false;
         }
@@ -1540,6 +1553,10 @@ bool FShaderCompiler::CompileToTarget(
 
         if (!RunSlang(CompilerPath, Arguments, Desc.WorkingDirectory))
         {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_TARGET_COMPILATION_FAILED: {} entry '{}' from '{}' could not be compiled for target '{}'.",
+                GetStageName(Desc.Stage), Desc.EntryPoint.CStr(),
+                Desc.SourcePath.CStr(), Desc.Target.CStr());
             CleanupFailedCompile();
             return false;
         }
@@ -1590,7 +1607,9 @@ bool FShaderCompiler::CompileToTarget(
             FFileSystem::RemoveFile(OutputPath);
             FFileSystem::RemoveFile(ReflectionFilePath);
             FFileSystem::RemoveFile(DependencyFilePath);
-            TELOS_LOG(LogCore, Error, "[Shaders] Could not read Slang shader reflection.");
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_REFLECTION_FAILED: Could not read reflection for {} entry '{}' from '{}'.",
+                GetStageName(Desc.Stage), Desc.EntryPoint.CStr(), ReflectionFilePath.CStr());
             return false;
         }
         if (OutInterface)
