@@ -1,5 +1,6 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ProjectDescriptor.cmake")
 
 # Resolve a build tool from either its developer-built target or its
 # checked-in platform distribution.
@@ -430,14 +431,7 @@ function(telos_orchestrate_workspace)
         get_filename_component(ITEM "${ITEM_DIR}" NAME)
         list(APPEND DISCOVERED_PROJECTS "${ITEM}")
 
-        set(TARGET_TYPE "LIBRARY")
-        set(ENTRY_POINT_MODULE "")
-        set(BAKED_IN_MODULES "")
-        set(DEVELOPER_ONLY OFF)
-        set(PROJECT_KIND "RUNTIME")
-        set(BUILD_STAGE "")
-        set(BUILD_TOOL_CAPABILITY "")
-        include("${ITEM_DIR}/Target.cmake")
+        telos_load_project_descriptor("${ITEM_DIR}")
 
         if(PROJECT_KIND STREQUAL "BUILD_TOOL")
             if(NOT DEVELOPER_ONLY)

@@ -14,14 +14,27 @@ foreach(I RANGE 0 ${LAST_IDX})
 endforeach()
 
 list(LENGTH POS_ARGS ARG_COUNT)
-if(ARG_COUNT LESS 1)
+if(ARG_COUNT LESS 1 OR ARG_COUNT GREATER 2)
     message(FATAL_ERROR "Usage: cmake -P Scripts/CreateProject.cmake -- <ProjectName> [EXECUTABLE|LIBRARY]")
 endif()
 
 list(GET POS_ARGS 0 PROJ_NAME)
+if(NOT PROJ_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+    message(FATAL_ERROR "Project name '${PROJ_NAME}' must be a valid C++ identifier.")
+endif()
+
 set(TARGET_TYPE "EXECUTABLE")
-if(ARG_COUNT GREATER_EQUAL 2)
+if(ARG_COUNT EQUAL 2)
     list(GET POS_ARGS 1 TARGET_TYPE)
+    string(TOUPPER "${TARGET_TYPE}" TARGET_TYPE)
+endif()
+if(NOT TARGET_TYPE STREQUAL "EXECUTABLE" AND NOT TARGET_TYPE STREQUAL "LIBRARY")
+    message(FATAL_ERROR "Unsupported project target type '${TARGET_TYPE}'. Use EXECUTABLE or LIBRARY.")
+endif()
+
+set(ENTRY_POINT_MODULE "")
+if(TARGET_TYPE STREQUAL "EXECUTABLE")
+    set(ENTRY_POINT_MODULE "Engine::Launch")
 endif()
 
 set(PROJ_DIR "${ROOT_DIR}/${PROJ_NAME}")
@@ -32,9 +45,12 @@ endif()
 # 1. Create Project Target.cmake
 file(MAKE_DIRECTORY "${PROJ_DIR}/Source")
 file(WRITE "${PROJ_DIR}/Target.cmake"
-        "# Mandatory Project Target Descriptor\n"
-        "set(TARGET_TYPE \"${TARGET_TYPE}\") # Options: EXECUTABLE or LIBRARY\n"
-        "set(ENTRY_POINT_MODULE \"Engine::Launch\") # Module providing EngineMain()\n"
+        "# Project role and output contract.\n"
+        "set(PROJECT_KIND \"RUNTIME\")\n"
+        "set(TARGET_TYPE \"${TARGET_TYPE}\") # EXECUTABLE or LIBRARY\n"
+        "set(DEVELOPER_ONLY OFF)\n"
+        "set(ENTRY_POINT_MODULE \"${ENTRY_POINT_MODULE}\") # Required for EXECUTABLE projects\n"
+        "set(BAKED_IN_MODULES \"\")\n"
 )
 
 # 2. Scaffold the project's default configuration from the shared templates.

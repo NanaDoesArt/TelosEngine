@@ -3,17 +3,11 @@ project(${DIR_NAME} LANGUAGES CXX)
 
 # Target.cmake is the project descriptor. The workspace also reads it during
 # discovery; reading it again here keeps the generated file usable on its own.
-set(PROJECT_KIND "RUNTIME")
-set(BUILD_STAGE "")
-include("${CMAKE_CURRENT_SOURCE_DIR}/Target.cmake")
+include("${CMAKE_SOURCE_DIR}/Templates/ProjectDescriptor.cmake")
+telos_load_project_descriptor("${CMAKE_CURRENT_SOURCE_DIR}")
 set(BUILD_TOOL_PROJECT FALSE)
 if(PROJECT_KIND STREQUAL "BUILD_TOOL")
     set(BUILD_TOOL_PROJECT TRUE)
-    if(NOT DEVELOPER_ONLY OR NOT BUILD_STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
-        message(FATAL_ERROR "[Telos] Build-tool project '${PROJECT_NAME}' must be DEVELOPER_ONLY and declare BUILD_STAGE.")
-    endif()
-elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
-    message(FATAL_ERROR "[Telos] Project '${PROJECT_NAME}' has unsupported PROJECT_KIND '${PROJECT_KIND}'. Use RUNTIME.")
 endif()
 
 # Dependencies belong to the project regardless of whether it produces runtime

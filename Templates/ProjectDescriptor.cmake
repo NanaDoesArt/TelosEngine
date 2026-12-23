@@ -1,0 +1,83 @@
+# Shared Target.cmake contract for runtime projects and build tools.
+#
+# PROJECT_KIND selects the project role:
+#   RUNTIME    - packages runtime modules as an executable or library.
+#   BUILD_TOOL - provides a host executable invoked by the build.
+#
+# TARGET_TYPE describes the project's output shape, independently of its role:
+#   EXECUTABLE or LIBRARY.
+#
+# Build tools extend the common contract with BUILD_STAGE and, optionally,
+# BUILD_TOOL_CAPABILITY. Their executable owns its own process entry point.
+function(telos_load_project_descriptor PROJECT_DIRECTORY)
+    if(NOT EXISTS "${PROJECT_DIRECTORY}/Target.cmake")
+        message(FATAL_ERROR
+            "[Telos] Project descriptor not found: ${PROJECT_DIRECTORY}/Target.cmake")
+    endif()
+
+    # Common defaults. A Target.cmake only needs to override what is relevant.
+    set(PROJECT_KIND "RUNTIME")
+    set(TARGET_TYPE "LIBRARY")
+    set(DEVELOPER_ONLY OFF)
+    set(ENTRY_POINT_MODULE "")
+    set(BAKED_IN_MODULES "")
+    set(BUILD_STAGE "")
+    set(BUILD_TOOL_CAPABILITY "")
+
+    include("${PROJECT_DIRECTORY}/Target.cmake")
+
+    if(NOT PROJECT_KIND STREQUAL "RUNTIME"
+        AND NOT PROJECT_KIND STREQUAL "BUILD_TOOL")
+        message(FATAL_ERROR
+            "[Telos] Project '${PROJECT_DIRECTORY}' has unsupported PROJECT_KIND '${PROJECT_KIND}'.")
+    endif()
+
+    if(NOT TARGET_TYPE STREQUAL "EXECUTABLE"
+        AND NOT TARGET_TYPE STREQUAL "LIBRARY")
+        message(FATAL_ERROR
+            "[Telos] Project '${PROJECT_DIRECTORY}' has unsupported TARGET_TYPE '${TARGET_TYPE}'. Use EXECUTABLE or LIBRARY.")
+    endif()
+
+    if(PROJECT_KIND STREQUAL "RUNTIME")
+        if(NOT BUILD_STAGE STREQUAL "" OR NOT BUILD_TOOL_CAPABILITY STREQUAL "")
+            message(FATAL_ERROR
+                "[Telos] Runtime project '${PROJECT_DIRECTORY}' cannot declare BUILD_STAGE or BUILD_TOOL_CAPABILITY.")
+        endif()
+
+        if(TARGET_TYPE STREQUAL "EXECUTABLE" AND NOT ENTRY_POINT_MODULE)
+            message(FATAL_ERROR
+                "[Telos] Executable project '${PROJECT_DIRECTORY}' must declare ENTRY_POINT_MODULE.")
+        elseif(TARGET_TYPE STREQUAL "LIBRARY" AND NOT ENTRY_POINT_MODULE STREQUAL "")
+            message(FATAL_ERROR
+                "[Telos] Library project '${PROJECT_DIRECTORY}' must not declare ENTRY_POINT_MODULE.")
+        endif()
+    else()
+        if(NOT DEVELOPER_ONLY)
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' must declare DEVELOPER_ONLY ON.")
+        endif()
+        if(NOT TARGET_TYPE STREQUAL "EXECUTABLE")
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' must have TARGET_TYPE EXECUTABLE.")
+        endif()
+        if(NOT ENTRY_POINT_MODULE STREQUAL "")
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' owns its own process entry point and must not declare ENTRY_POINT_MODULE.")
+        endif()
+        if(NOT BUILD_STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' must declare a valid BUILD_STAGE.")
+        endif()
+        if(NOT BUILD_TOOL_CAPABILITY STREQUAL ""
+            AND NOT BUILD_TOOL_CAPABILITY MATCHES "^[A-Z][A-Z0-9_]*$")
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' declares invalid BUILD_TOOL_CAPABILITY '${BUILD_TOOL_CAPABILITY}'.")
+        endif()
+    endif()
+
+    foreach(PROPERTY_NAME
+            PROJECT_KIND TARGET_TYPE DEVELOPER_ONLY ENTRY_POINT_MODULE
+            BAKED_IN_MODULES BUILD_STAGE BUILD_TOOL_CAPABILITY)
+        set(${PROPERTY_NAME} "${${PROPERTY_NAME}}" PARENT_SCOPE)
+    endforeach()
+endfunction()
