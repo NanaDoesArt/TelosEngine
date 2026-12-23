@@ -22,6 +22,11 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+    #include <d3d12.h>
+    #include <d3d12sdklayers.h>
+#endif
+
 namespace
 {
     constexpr uint32_t RHI_STAGE_VERTEX = 1u << 0;
@@ -3269,7 +3274,47 @@ bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
     CreateDesc.queueFamilyNum = static_cast<uint32_t>(QueueFamilies.size());
     CreateDesc.enableNRIValidation = Desc.bEnableDebug;
     CreateDesc.enableGraphicsAPIValidation = Desc.bEnableDebug;
-    CreateDesc.enableD3D12GpuBasedValidation = Desc.bEnableDebug;
+    CreateDesc.enableD3D12GpuBasedValidation = false;
+
+#if defined(_WIN32)
+    // NRI v192 couples D3D12 debug-layer activation to DXGI_CREATE_FACTORY_DEBUG.
+    // Some installed DXGI runtimes reject that factory flag even though the D3D12
+    // debug interface itself is available. Enable D3D12 validation directly, then
+    // let NRI create a normal DXGI factory while retaining NRI validation.
+    if (Desc.bEnableDebug && NriAPI == nri::GraphicsAPI::D3D12)
+    {
+        ID3D12Debug* DebugController = nullptr;
+        const HRESULT DebugResult = D3D12GetDebugInterface(
+            __uuidof(ID3D12Debug),
+            reinterpret_cast<void**>(&DebugController));
+        if (SUCCEEDED(DebugResult) && DebugController)
+        {
+            DebugController->EnableDebugLayer();
+
+            ID3D12Debug1* DebugController1 = nullptr;
+            if (SUCCEEDED(DebugController->QueryInterface(
+                    __uuidof(ID3D12Debug1),
+                    reinterpret_cast<void**>(&DebugController1)))
+                && DebugController1)
+            {
+                DebugController1->SetEnableGPUBasedValidation(TRUE);
+                DebugController1->Release();
+            }
+            DebugController->Release();
+        }
+        else
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI] D3D12 debug interface unavailable (HRESULT 0x{:08X}); "
+                "continuing with NRI validation only.",
+                static_cast<uint32_t>(DebugResult));
+        }
+
+        // The D3D12 debug layer is enabled above. Do not request DXGI's debug
+        // factory, which is the failing call on this machine.
+        CreateDesc.enableGraphicsAPIValidation = false;
+    }
+#endif
 
     const nri::Result CreateResult = nri::nriCreateDevice(CreateDesc, Native);
     if (CreateResult != nri::Result::SUCCESS || !Native)
