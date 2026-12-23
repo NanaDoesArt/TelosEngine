@@ -406,7 +406,7 @@ bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc
             || !CopyBufferAndWait(
                 *NativeDevice, *Resource, 0, *UploadBuffer, 0, Desc.Size,
                 ERHIResourceState::Common, ERHIResourceState::Common, ERHIResourceState::Common,
-                ERHIResourceState::Undefined, ERHIResourceState::CopyDestination,
+                ERHIResourceState::Common, ERHIResourceState::CopyDestination,
                 ERHIResourceState::UnorderedAccess))
         {
             Destroy();
