@@ -725,70 +725,47 @@ namespace
         }
     };
 
-    struct FShaderTargetInfo
+    bool ApplyCompilerTarget(
+        ERenderGraphicsAPI GraphicsAPI,
+        FShaderCompileDesc& CompileDesc,
+        ERHIShaderBinaryFormat& OutFormat)
     {
-        const char* Target = nullptr;
-        const char* Profile = nullptr;
-        ERHIShaderBinaryFormat Format = ERHIShaderBinaryFormat::Unknown;
-    };
-
-    bool ResolveShaderTarget(ERenderGraphicsAPI GraphicsAPI, FShaderTargetInfo& OutTarget)
-    {
+        EShaderCompilerBackend Backend;
         switch (GraphicsAPI)
         {
-        case ERenderGraphicsAPI::Vulkan:
-            OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
-            return true;
-        case ERenderGraphicsAPI::Direct3D11:
-            OutTarget = { "dxbc", "sm_5_0", ERHIShaderBinaryFormat::DXBC };
-            return true;
-        case ERenderGraphicsAPI::Direct3D12:
-            OutTarget = { "dxil", "sm_6_0", ERHIShaderBinaryFormat::DXIL };
-            return true;
-        case ERenderGraphicsAPI::Metal:
-            // Slang's Metal target selects the platform language version itself.
-            OutTarget = { "metal", "", ERHIShaderBinaryFormat::MSL };
-            return true;
-        case ERenderGraphicsAPI::OpenGL:
-            // Slang emits SPIR-V first. SPIRV-Cross then lowers the module to
-            // the OpenGL 3.3 GLSL profile and removes Vulkan-only semantics.
-            OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
-            return true;
-        case ERenderGraphicsAPI::OpenGLES:
-            TELOS_LOG(LogCore, Error,
-                "[Shaders] Slang does not emit GLSL ES. OpenGLES needs an ESSL translation path.");
-            return false;
+        case ERenderGraphicsAPI::Vulkan: Backend = EShaderCompilerBackend::Vulkan; break;
+        case ERenderGraphicsAPI::Direct3D11: Backend = EShaderCompilerBackend::Direct3D11; break;
+        case ERenderGraphicsAPI::Direct3D12: Backend = EShaderCompilerBackend::Direct3D12; break;
+        case ERenderGraphicsAPI::Metal: Backend = EShaderCompilerBackend::Metal; break;
+        case ERenderGraphicsAPI::OpenGL: Backend = EShaderCompilerBackend::OpenGL; break;
+        case ERenderGraphicsAPI::OpenGLES: Backend = EShaderCompilerBackend::OpenGLES; break;
         case ERenderGraphicsAPI::Default:
         default:
             TELOS_LOG(LogCore, Error,
                 "[Shaders] Cannot select a shader target without a concrete graphics API.");
             return false;
         }
-    }
 
-    bool ApplyCompilerTarget(
-        ERenderGraphicsAPI GraphicsAPI,
-        FShaderCompileDesc& CompileDesc,
-        ERHIShaderBinaryFormat& OutFormat)
-    {
-        FShaderTargetInfo Target;
-        if (!ResolveShaderTarget(GraphicsAPI, Target))
+        if (!FShaderCompiler::ConfigureCompileTarget(Backend, CompileDesc))
             return false;
 
-        CompileDesc.Target = Target.Target;
-        CompileDesc.Profile = Target.Profile;
-        // FMatrix4x4f uploads row-major, row-vector transforms directly. Compile
-        // shaders with the matching layout so shader math sees the uploaded matrix.
-        CompileDesc.bColumnMajorMatrices = false;
-
-        // Slang compiles HLSL register classes (b/t/s/u) in one binding
-        // namespace for descriptor-based targets. Shift each class into a
-        // disjoint range so classes never collide before Engine::Shaders lowers
-        // them into separate register spaces/descriptor sets.
-        CompileDesc.BindingShifts = {};
+        // Backend target selection is shared with ShaderCooker. The RHI builder
+        // only translates the compiler's output kind into its own binary enum.
         if (CompileDesc.Target == "spirv")
-            CompileDesc.BindingShifts = MakeEngineBindingShifts();
-        OutFormat = Target.Format;
+            OutFormat = ERHIShaderBinaryFormat::SPIRV;
+        else if (CompileDesc.Target == "dxbc")
+            OutFormat = ERHIShaderBinaryFormat::DXBC;
+        else if (CompileDesc.Target == "dxil")
+            OutFormat = ERHIShaderBinaryFormat::DXIL;
+        else if (CompileDesc.Target == "metal")
+            OutFormat = ERHIShaderBinaryFormat::MSL;
+        else
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Compiler target '{}' has no matching RHI shader format.",
+                CompileDesc.Target.CStr());
+            return false;
+        }
         return true;
     }
 

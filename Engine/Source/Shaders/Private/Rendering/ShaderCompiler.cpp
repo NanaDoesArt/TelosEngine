@@ -1291,8 +1291,9 @@ namespace
         bool bEscaped = false;
         bool bAfterTarget = false;
         std::string Token;
-        for (char Character : Text)
+        for (std::size_t CharacterIndex = 0; CharacterIndex < Text.size(); ++CharacterIndex)
         {
+            const char Character = Text[CharacterIndex];
             if (bEscaped)
             {
                 if (Character != '\n')
@@ -1307,6 +1308,16 @@ namespace
             }
             if (!bAfterTarget && Character == ':')
             {
+                // Make-style depfiles use ':' as the target separator, but
+                // Windows absolute paths also contain a drive-letter colon.
+                if (Token.size() == 1
+                    && std::isalpha(static_cast<unsigned char>(Token.front()))
+                    && CharacterIndex + 1 < Text.size()
+                    && (Text[CharacterIndex + 1] == '/' || Text[CharacterIndex + 1] == '\\'))
+                {
+                    Token.push_back(Character);
+                    continue;
+                }
                 bAfterTarget = true;
                 continue;
             }
@@ -1344,6 +1355,44 @@ bool FShaderCompileDesc::IsValid() const
             const std::size_t Dot = Path.find_last_of('.');
             return Dot != std::string::npos && Path.substr(Dot) == ".slang";
         }();
+}
+
+bool FShaderCompiler::ConfigureCompileTarget(
+    EShaderCompilerBackend Backend,
+    FShaderCompileDesc& InOutDesc)
+{
+    InOutDesc.bColumnMajorMatrices = false;
+    InOutDesc.BindingShifts = {};
+
+    switch (Backend)
+    {
+    case EShaderCompilerBackend::Vulkan:
+    case EShaderCompilerBackend::OpenGL:
+        InOutDesc.Target = "spirv";
+        InOutDesc.Profile = "glsl_450";
+        InOutDesc.BindingShifts = MakeEngineBindingShifts();
+        return true;
+    case EShaderCompilerBackend::Direct3D11:
+        InOutDesc.Target = "dxbc";
+        InOutDesc.Profile = "sm_5_0";
+        return true;
+    case EShaderCompilerBackend::Direct3D12:
+        InOutDesc.Target = "dxil";
+        InOutDesc.Profile = "sm_6_0";
+        return true;
+    case EShaderCompilerBackend::Metal:
+        // Slang selects the platform Metal language version itself.
+        InOutDesc.Target = "metal";
+        InOutDesc.Profile = "";
+        return true;
+    case EShaderCompilerBackend::OpenGLES:
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] OpenGLES cooking is not supported: an ESSL translation path is required.");
+        return false;
+    default:
+        TELOS_LOG(LogCore, Error, "[Shaders] Unknown shader compiler backend.");
+        return false;
+    }
 }
 
 bool FShaderCompiler::CompileToTarget(
@@ -1619,9 +1668,11 @@ bool FShaderCompiler::CompileToTarget(
             Reflection.Dependencies = eastl::move(Dependencies);
             *OutReflection = Reflection;
         }
-        FFileSystem::RemoveFile(ReflectionFilePath);
+        if (!Desc.bKeepReflectionJson)
+            FFileSystem::RemoveFile(ReflectionFilePath);
     }
-    FFileSystem::RemoveFile(DependencyFilePath);
+    if (!Desc.bKeepDependencyFile)
+        FFileSystem::RemoveFile(DependencyFilePath);
     return true;
 }
 

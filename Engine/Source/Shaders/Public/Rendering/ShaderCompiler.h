@@ -11,6 +11,16 @@ enum class EShaderStage : uint8_t
     Compute
 };
 
+enum class EShaderCompilerBackend : uint8_t
+{
+    Vulkan,
+    Direct3D11,
+    Direct3D12,
+    Metal,
+    OpenGL,
+    OpenGLES
+};
+
 enum class EShaderScalarType : uint8_t
 {
     Unknown,
@@ -201,6 +211,9 @@ struct FShaderCompileDesc
 
     // Preserve the generated target output for inspection after program creation.
     bool bKeepIntermediate = false;
+    // Build tools can retain the reflection and dependency sidecars next to cooked output.
+    bool bKeepReflectionJson = false;
+    bool bKeepDependencyFile = false;
 
     bool IsValid() const;
 };
@@ -249,6 +262,12 @@ struct FShaderProgramBinary
 class Shaders_API FShaderCompiler
 {
 public:
+    // Applies the engine's canonical Slang target, profile, matrix convention,
+    // and resource-binding shifts for a graphics backend.
+    static bool ConfigureCompileTarget(
+        EShaderCompilerBackend Backend,
+        FShaderCompileDesc& InOutDesc);
+
     // Compiles Slang entry points directly to the selected target representation.
     // RHI consumes the resulting format-tagged code without a second compile step.
     static bool CompileToTarget(
