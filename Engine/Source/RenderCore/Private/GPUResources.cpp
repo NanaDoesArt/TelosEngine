@@ -11,6 +11,81 @@
 
 namespace
 {
+    bool CopyBufferAndWait(
+        IRHIDevice& Device,
+        IRHIBuffer& Destination,
+        IRHIBuffer& Source,
+        uint64_t Size,
+        ERHIResourceState SourceBefore,
+        ERHIResourceState SourceAfter,
+        ERHIResourceState DestinationBefore,
+        ERHIResourceState DestinationAfter)
+    {
+        IRHICommandQueue* Queue = Device.GetCommandQueue(ERHICommandQueueType::Graphics);
+        TUniquePtr<IRHICommandAllocator> Allocator =
+            Device.CreateCommandAllocator(ERHICommandQueueType::Graphics);
+        TUniquePtr<IRHIFence> Fence = Device.CreateFence();
+        if (!Queue || !Allocator.IsValid() || !Fence.IsValid())
+            return false;
+
+        TUniquePtr<IRHICommandList> CommandList =
+            Device.CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
+        if (!CommandList.IsValid() || !CommandList->Begin())
+            return false;
+
+        FRHIResourceBarrierDesc Barriers[4]{};
+        uint32_t BarrierCount = 0;
+        if (SourceBefore != SourceAfter)
+        {
+            Barriers[BarrierCount].Resource = &Source;
+            Barriers[BarrierCount].Before = SourceBefore;
+            Barriers[BarrierCount].After = SourceAfter;
+            ++BarrierCount;
+        }
+        if (DestinationBefore != DestinationAfter)
+        {
+            Barriers[BarrierCount].Resource = &Destination;
+            Barriers[BarrierCount].Before = DestinationBefore;
+            Barriers[BarrierCount].After = DestinationAfter;
+            ++BarrierCount;
+        }
+        if (BarrierCount && !CommandList->ResourceBarrier(Barriers, BarrierCount))
+            return false;
+
+        if (!CommandList->CopyBuffer(Destination, 0, Source, 0, Size))
+            return false;
+
+        BarrierCount = 0;
+        if (SourceBefore != SourceAfter)
+        {
+            Barriers[BarrierCount].Resource = &Source;
+            Barriers[BarrierCount].Before = SourceAfter;
+            Barriers[BarrierCount].After = SourceBefore;
+            ++BarrierCount;
+        }
+        if (DestinationBefore != DestinationAfter)
+        {
+            Barriers[BarrierCount].Resource = &Destination;
+            Barriers[BarrierCount].Before = DestinationAfter;
+            Barriers[BarrierCount].After = DestinationBefore;
+            ++BarrierCount;
+        }
+        if ((BarrierCount && !CommandList->ResourceBarrier(Barriers, BarrierCount))
+            || !CommandList->End())
+        {
+            return false;
+        }
+
+        FRHIQueueSubmitDesc Submit;
+        Submit.CommandLists.Add(CommandList.Get());
+        FRHIQueueFencePoint Signal;
+        Signal.Fence = Fence.Get();
+        Signal.Value = 1;
+        Submit.Signals.Add(Signal);
+        return RHIIsSuccess(Queue->Submit(Submit))
+            && RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
+    }
+
     ERHIResourceBindingType ToBindingType(ERenderShaderParameterKind Kind)
     {
         switch (Kind)
@@ -243,23 +318,50 @@ FRHIBufferView FIndexBuffer::GetView() const
     return View;
 }
 
-bool FStorageBuffer::Create(FRenderDevice& Device, const FRHIStorageBufferDesc& InDesc, const void* InitialData)
+bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
-    if (!Device.IsInitialized() || !InDesc.IsValid())
+    if (!InDevice.IsInitialized() || !InDesc.IsValid())
         return false;
 
-    IRHIDevice* NativeDevice = Device.GetRHI();
-    if (!NativeDevice) return false;
+    IRHIDevice* NativeDevice = InDevice.GetRHI();
+    if (!NativeDevice)
+        return false;
+
+    // Storage resources must be GPU-local. Upload/readback heaps have fixed
+    // states and cannot also carry shader-storage/UAV usage on D3D12.
     Desc = InDesc;
+    Desc.bHostVisible = false;
+    Desc.bHostReadable = false;
     Desc.Usage = ERHIBufferUsageFlags::Storage
         | ERHIBufferUsageFlags::TransferSource
         | ERHIBufferUsageFlags::TransferDestination;
-    Resource = NativeDevice->CreateBuffer(Desc, InitialData);
+    Resource = NativeDevice->CreateBuffer(Desc, nullptr);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
         Destroy();
         return false;
+    }
+
+    OwnerDevice = &InDevice;
+    if (InitialData)
+    {
+        FRHIBufferCreateDesc UploadDesc;
+        UploadDesc.Size = Desc.Size;
+        UploadDesc.Usage = ERHIBufferUsageFlags::TransferSource;
+        UploadDesc.bHostVisible = true;
+        UploadDesc.DebugName = "RenderCoreStorageUpload";
+        TUniquePtr<IRHIBuffer> UploadBuffer = NativeDevice->CreateBuffer(UploadDesc);
+        if (!UploadBuffer.IsValid() || !UploadBuffer->IsValid()
+            || !UploadBuffer->Update(0, InitialData, Desc.Size)
+            || !CopyBufferAndWait(
+                *NativeDevice, *Resource, *UploadBuffer, Desc.Size,
+                ERHIResourceState::Common, ERHIResourceState::Common,
+                ERHIResourceState::Undefined, ERHIResourceState::UnorderedAccess))
+        {
+            Destroy();
+            return false;
+        }
     }
     return true;
 }
@@ -267,6 +369,7 @@ bool FStorageBuffer::Create(FRenderDevice& Device, const FRHIStorageBufferDesc& 
 void FStorageBuffer::Destroy()
 {
     Resource.Reset();
+    OwnerDevice = nullptr;
     Desc = FRHIStorageBufferDesc();
     ++Generation;
     if (Generation == 0)
@@ -287,9 +390,67 @@ bool FStorageBuffer::Update(uint32_t Offset, const void* Data, uint32_t Size)
 
 bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
 {
-    return IsValid() && Data && Size
-        && static_cast<uint64_t>(Offset) + Size <= Desc.Size
-        && Resource->Readback(Offset, Data, Size);
+    if (!IsValid() || !OwnerDevice || !Data || !Size
+        || static_cast<uint64_t>(Offset) + Size > Desc.Size)
+    {
+        return false;
+    }
+
+    IRHIDevice* NativeDevice = OwnerDevice->GetRHI();
+    if (!NativeDevice)
+        return false;
+
+    FRHIBufferCreateDesc ReadbackDesc;
+    ReadbackDesc.Size = Size;
+    ReadbackDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
+    ReadbackDesc.bHostReadable = true;
+    ReadbackDesc.DebugName = "RenderCoreStorageReadback";
+    TUniquePtr<IRHIBuffer> ReadbackBuffer = NativeDevice->CreateBuffer(ReadbackDesc);
+    if (!ReadbackBuffer.IsValid() || !ReadbackBuffer->IsValid())
+        return false;
+
+    // FComputePass waits for its dispatch fence before callers read the buffer.
+    // The storage buffer is left in UAV state; readback uses a temporary copy
+    // destination in the backend's fixed-state host-readable memory.
+    IRHICommandQueue* Queue = NativeDevice->GetCommandQueue(ERHICommandQueueType::Graphics);
+    TUniquePtr<IRHICommandAllocator> Allocator =
+        NativeDevice->CreateCommandAllocator(ERHICommandQueueType::Graphics);
+    TUniquePtr<IRHIFence> Fence = NativeDevice->CreateFence();
+    if (!Queue || !Allocator.IsValid() || !Fence.IsValid())
+        return false;
+    TUniquePtr<IRHICommandList> CommandList =
+        NativeDevice->CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
+    if (!CommandList.IsValid() || !CommandList->Begin())
+        return false;
+
+    FRHIResourceBarrierDesc ToCopySource;
+    ToCopySource.Resource = Resource.Get();
+    ToCopySource.Before = ERHIResourceState::UnorderedAccess;
+    ToCopySource.After = ERHIResourceState::CopySource;
+    FRHIResourceBarrierDesc ToStorage;
+    ToStorage.Resource = Resource.Get();
+    ToStorage.Before = ERHIResourceState::CopySource;
+    ToStorage.After = ERHIResourceState::UnorderedAccess;
+    if (!CommandList->ResourceBarrier(&ToCopySource, 1)
+        || !CommandList->CopyBuffer(*ReadbackBuffer, 0, *Resource, Offset, Size)
+        || !CommandList->ResourceBarrier(&ToStorage, 1)
+        || !CommandList->End())
+    {
+        return false;
+    }
+
+    FRHIQueueSubmitDesc Submit;
+    Submit.CommandLists.Add(CommandList.Get());
+    FRHIQueueFencePoint Signal;
+    Signal.Fence = Fence.Get();
+    Signal.Value = 1;
+    Submit.Signals.Add(Signal);
+    if (!RHIIsSuccess(Queue->Submit(Submit))
+        || !RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
+    {
+        return false;
+    }
+    return ReadbackBuffer->Readback(0, Data, Size);
 }
 
 bool FShaderUniform::Create(const FShaderUniformDesc& InDesc)
