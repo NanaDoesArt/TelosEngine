@@ -118,7 +118,8 @@ to compile a single Slang entry point with the engine's canonical backend target
 profile, matrix convention, and binding layout. Its runtime engine-module
 dependency closure is staged beside the executable under
 BuildTools/<platform>/. The cooker itself is never copied into runtime project
-outputs.
+outputs. OpenGL entries currently cook the engine's SPIR-V intermediate; the
+runtime shader-program path performs the existing SPIRV-Cross lowering to GLSL.
 
 Runtime projects can declare build-time shader jobs in
 <Project>/Shaders/ShaderManifest.cmake using telos_add_shader(). Each entry names

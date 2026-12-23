@@ -75,8 +75,8 @@ function(telos_add_shader)
             set(BACKEND_ARGUMENT OpenGL)
             set(BACKEND_EXTENSION spv)
         elseif(BACKEND_UPPER STREQUAL "OPENGLES")
-            set(BACKEND_ARGUMENT OpenGLES)
-            set(BACKEND_EXTENSION essl)
+            message(FATAL_ERROR
+                "[Telos Shaders] OpenGLES is not cookable yet: Engine::Shaders does not currently provide an ESSL translation path.")
         else()
             message(FATAL_ERROR
                 "[Telos Shaders] Shader '${SHADER_NAME}' declares unsupported backend '${BACKEND}'.")

@@ -1319,6 +1319,7 @@ namespace
                     continue;
                 }
                 bAfterTarget = true;
+                Token.clear();
                 continue;
             }
             if (!bAfterTarget)
