@@ -14,11 +14,15 @@ namespace
     bool CopyBufferAndWait(
         IRHIDevice& Device,
         IRHIBuffer& Destination,
+        uint64_t DestinationOffset,
         IRHIBuffer& Source,
+        uint64_t SourceOffset,
         uint64_t Size,
         ERHIResourceState SourceBefore,
+        ERHIResourceState SourceCopyState,
         ERHIResourceState SourceAfter,
         ERHIResourceState DestinationBefore,
+        ERHIResourceState DestinationCopyState,
         ERHIResourceState DestinationAfter)
     {
         IRHICommandQueue* Queue = Device.GetCommandQueue(ERHICommandQueueType::Graphics);
@@ -33,41 +37,43 @@ namespace
         if (!CommandList.IsValid() || !CommandList->Begin())
             return false;
 
-        FRHIResourceBarrierDesc Barriers[4]{};
+        FRHIResourceBarrierDesc Barriers[2]{};
         uint32_t BarrierCount = 0;
-        if (SourceBefore != SourceAfter)
+        if (SourceBefore != SourceCopyState)
         {
             Barriers[BarrierCount].Resource = &Source;
             Barriers[BarrierCount].Before = SourceBefore;
-            Barriers[BarrierCount].After = SourceAfter;
+            Barriers[BarrierCount].After = SourceCopyState;
             ++BarrierCount;
         }
-        if (DestinationBefore != DestinationAfter)
+        if (DestinationBefore != DestinationCopyState)
         {
             Barriers[BarrierCount].Resource = &Destination;
             Barriers[BarrierCount].Before = DestinationBefore;
-            Barriers[BarrierCount].After = DestinationAfter;
+            Barriers[BarrierCount].After = DestinationCopyState;
             ++BarrierCount;
         }
         if (BarrierCount && !CommandList->ResourceBarrier(Barriers, BarrierCount))
             return false;
-
-        if (!CommandList->CopyBuffer(Destination, 0, Source, 0, Size))
+        if (!CommandList->CopyBuffer(
+                Destination, DestinationOffset, Source, SourceOffset, Size))
+        {
             return false;
+        }
 
         BarrierCount = 0;
-        if (SourceBefore != SourceAfter)
+        if (SourceCopyState != SourceAfter)
         {
             Barriers[BarrierCount].Resource = &Source;
-            Barriers[BarrierCount].Before = SourceAfter;
-            Barriers[BarrierCount].After = SourceBefore;
+            Barriers[BarrierCount].Before = SourceCopyState;
+            Barriers[BarrierCount].After = SourceAfter;
             ++BarrierCount;
         }
-        if (DestinationBefore != DestinationAfter)
+        if (DestinationCopyState != DestinationAfter)
         {
             Barriers[BarrierCount].Resource = &Destination;
-            Barriers[BarrierCount].Before = DestinationAfter;
-            Barriers[BarrierCount].After = DestinationBefore;
+            Barriers[BarrierCount].Before = DestinationCopyState;
+            Barriers[BarrierCount].After = DestinationAfter;
             ++BarrierCount;
         }
         if ((BarrierCount && !CommandList->ResourceBarrier(Barriers, BarrierCount))
@@ -355,9 +361,10 @@ bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc
         if (!UploadBuffer.IsValid() || !UploadBuffer->IsValid()
             || !UploadBuffer->Update(0, InitialData, Desc.Size)
             || !CopyBufferAndWait(
-                *NativeDevice, *Resource, *UploadBuffer, Desc.Size,
-                ERHIResourceState::Common, ERHIResourceState::Common,
-                ERHIResourceState::Undefined, ERHIResourceState::UnorderedAccess))
+                *NativeDevice, *Resource, 0, *UploadBuffer, 0, Desc.Size,
+                ERHIResourceState::Common, ERHIResourceState::Common, ERHIResourceState::Common,
+                ERHIResourceState::Undefined, ERHIResourceState::CopyDestination,
+                ERHIResourceState::UnorderedAccess))
         {
             Destroy();
             return false;
@@ -383,9 +390,29 @@ bool FStorageBuffer::IsValid() const
 
 bool FStorageBuffer::Update(uint32_t Offset, const void* Data, uint32_t Size)
 {
-    return IsValid() && Data && Size
-        && static_cast<uint64_t>(Offset) + Size <= Desc.Size
-        && Resource->Update(Offset, Data, Size);
+    if (!IsValid() || !OwnerDevice || !Data || !Size
+        || static_cast<uint64_t>(Offset) + Size > Desc.Size)
+    {
+        return false;
+    }
+
+    IRHIDevice* NativeDevice = OwnerDevice->GetRHI();
+    if (!NativeDevice)
+        return false;
+
+    FRHIBufferCreateDesc UploadDesc;
+    UploadDesc.Size = Size;
+    UploadDesc.Usage = ERHIBufferUsageFlags::TransferSource;
+    UploadDesc.bHostVisible = true;
+    UploadDesc.DebugName = "RenderCoreStorageUpdate";
+    TUniquePtr<IRHIBuffer> UploadBuffer = NativeDevice->CreateBuffer(UploadDesc);
+    return UploadBuffer.IsValid() && UploadBuffer->IsValid()
+        && UploadBuffer->Update(0, Data, Size)
+        && CopyBufferAndWait(
+            *NativeDevice, *Resource, Offset, *UploadBuffer, 0, Size,
+            ERHIResourceState::Common, ERHIResourceState::Common, ERHIResourceState::Common,
+            ERHIResourceState::UnorderedAccess, ERHIResourceState::CopyDestination,
+            ERHIResourceState::UnorderedAccess);
 }
 
 bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
@@ -410,47 +437,14 @@ bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
         return false;
 
     // FComputePass waits for its dispatch fence before callers read the buffer.
-    // The storage buffer is left in UAV state; readback uses a temporary copy
-    // destination in the backend's fixed-state host-readable memory.
-    IRHICommandQueue* Queue = NativeDevice->GetCommandQueue(ERHICommandQueueType::Graphics);
-    TUniquePtr<IRHICommandAllocator> Allocator =
-        NativeDevice->CreateCommandAllocator(ERHICommandQueueType::Graphics);
-    TUniquePtr<IRHIFence> Fence = NativeDevice->CreateFence();
-    if (!Queue || !Allocator.IsValid() || !Fence.IsValid())
-        return false;
-    TUniquePtr<IRHICommandList> CommandList =
-        NativeDevice->CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
-    if (!CommandList.IsValid() || !CommandList->Begin())
-        return false;
-
-    FRHIResourceBarrierDesc ToCopySource;
-    ToCopySource.Resource = Resource.Get();
-    ToCopySource.Before = ERHIResourceState::UnorderedAccess;
-    ToCopySource.After = ERHIResourceState::CopySource;
-    FRHIResourceBarrierDesc ToStorage;
-    ToStorage.Resource = Resource.Get();
-    ToStorage.Before = ERHIResourceState::CopySource;
-    ToStorage.After = ERHIResourceState::UnorderedAccess;
-    if (!CommandList->ResourceBarrier(&ToCopySource, 1)
-        || !CommandList->CopyBuffer(*ReadbackBuffer, 0, *Resource, Offset, Size)
-        || !CommandList->ResourceBarrier(&ToStorage, 1)
-        || !CommandList->End())
-    {
-        return false;
-    }
-
-    FRHIQueueSubmitDesc Submit;
-    Submit.CommandLists.Add(CommandList.Get());
-    FRHIQueueFencePoint Signal;
-    Signal.Fence = Fence.Get();
-    Signal.Value = 1;
-    Submit.Signals.Add(Signal);
-    if (!RHIIsSuccess(Queue->Submit(Submit))
-        || !RHIIsSuccess(Fence->Wait(1, UINT64_MAX)))
-    {
-        return false;
-    }
-    return ReadbackBuffer->Readback(0, Data, Size);
+    // The GPU-local storage buffer is copied through a fixed-state readback heap.
+    return CopyBufferAndWait(
+            *NativeDevice, *ReadbackBuffer, 0, *Resource, Offset, Size,
+            ERHIResourceState::UnorderedAccess, ERHIResourceState::CopySource,
+            ERHIResourceState::UnorderedAccess,
+            ERHIResourceState::CopyDestination, ERHIResourceState::CopyDestination,
+            ERHIResourceState::CopyDestination)
+        && ReadbackBuffer->Readback(0, Data, Size);
 }
 
 bool FShaderUniform::Create(const FShaderUniformDesc& InDesc)
