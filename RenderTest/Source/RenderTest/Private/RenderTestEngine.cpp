@@ -2768,8 +2768,7 @@ bool RRenderTestEngine::RunCopyQueueTest()
 
                 FRHIBufferCreateDesc DestinationDesc;
                 DestinationDesc.Size = ByteCount;
-                DestinationDesc.Usage =
-                    ERHIBufferUsageFlags::TransferDestination | ERHIBufferUsageFlags::TransferSource;
+                DestinationDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
                 DestinationDesc.bHostReadable = true;
                 DestinationDesc.DebugName = "RenderTestCopyReadback";
 
@@ -2786,33 +2785,14 @@ bool RRenderTestEngine::RunCopyQueueTest()
                 if (!CommandList.IsValid() || !Fence.IsValid() || !CommandList->Begin())
                     return false;
 
-                FRHIResourceBarrierDesc InitialBarriers[2];
-                InitialBarriers[0].Resource = Source.Get();
-                InitialBarriers[0].Before = ERHIResourceState::Common;
-                InitialBarriers[0].After = ERHIResourceState::CopySource;
-                InitialBarriers[1].Resource = Destination.Get();
-                InitialBarriers[1].Before = ERHIResourceState::Common;
-                InitialBarriers[1].After = ERHIResourceState::CopyDestination;
-
-                FRHIResourceBarrierDesc ReadbackBarrier;
-                ReadbackBarrier.Resource = Destination.Get();
-                ReadbackBarrier.Before = ERHIResourceState::CopyDestination;
-                ReadbackBarrier.After = ERHIResourceState::CopySource;
-
+                // These buffers use D3D12's fixed-state upload/readback heaps:
+                // HOST_UPLOAD is permanently GENERIC_READ and HOST_READBACK is
+                // permanently COPY_DEST. They must not be transitioned with
+                // resource barriers on the copy queue.
                 TELOS_LOG(LogCore, Info, "[TRACE] copy: record start");
-                if (!CommandList->ResourceBarrier(InitialBarriers, 2))
-                {
-                    TELOS_LOG(LogCore, Error, "[TRACE] copy: initial barriers failed");
-                    return false;
-                }
                 if (!CommandList->CopyBuffer(*Destination, 0, *Source, 0, ByteCount))
                 {
                     TELOS_LOG(LogCore, Error, "[TRACE] copy: CopyBuffer failed");
-                    return false;
-                }
-                if (!CommandList->ResourceBarrier(&ReadbackBarrier, 1))
-                {
-                    TELOS_LOG(LogCore, Error, "[TRACE] copy: readback barrier failed");
                     return false;
                 }
                 TELOS_LOG(LogCore, Info, "[TRACE] copy: before End");
