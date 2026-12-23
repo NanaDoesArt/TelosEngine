@@ -488,7 +488,9 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
     ColorOps.ClearValue = ClearColor;
     Desc.ColorAttachments.Add(ColorOps);
-    Desc.DepthStencil.DepthLoadOp = ERHIAttachmentLoadOp::Clear;
+    Desc.DepthStencil.DepthLoadOp = bClear
+        ? ERHIAttachmentLoadOp::Clear
+        : ERHIAttachmentLoadOp::Load;
     Desc.DepthStencil.DepthStoreOp = ERHIAttachmentStoreOp::Store;
     Desc.DepthStencil.ClearDepth = 1.0f;
     Desc.DebugName = DebugName;
