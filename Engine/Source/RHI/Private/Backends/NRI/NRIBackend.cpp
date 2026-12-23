@@ -3900,7 +3900,17 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     NativeDesc.robustness = nri::Robustness::DEFAULT;
 
     nri::Pipeline* Pipeline = nullptr;
+    TELOS_LOG(LogCore, Info,
+        "[RHI/NRI] CreateGraphicsPipeline entering NRI: name='{}', VS='{}', PS='{}'.",
+        Desc.DebugName ? Desc.DebugName : "<unnamed>",
+        V.DebugName ? V.DebugName : "<unnamed>",
+        F.DebugName ? F.DebugName : "<unnamed>");
     const nri::Result PipelineResult = Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline);
+    TELOS_LOG(LogCore, Info,
+        "[RHI/NRI] CreateGraphicsPipeline returned from NRI: name='{}', result={}, nativePipeline={}.",
+        Desc.DebugName ? Desc.DebugName : "<unnamed>",
+        static_cast<uint32_t>(PipelineResult),
+        Pipeline != nullptr);
     if (PipelineResult != nri::Result::SUCCESS || !Pipeline)
     {
         // Keep pipeline-creation diagnostics in the backend-neutral RHI
