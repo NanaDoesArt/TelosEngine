@@ -1,7 +1,5 @@
 #include "RenderCore/Material.h"
 
-#include <cstring>
-
 void FMaterial::SetUniformData(
     const FShaderUniform& Uniform,
     const void* Data,
@@ -15,8 +13,10 @@ void FMaterial::SetUniformData(
     {
         if (Value.Uniform.GetDesc().Name == Uniform.GetDesc().Name)
         {
-            Value.Data.SetNumUninitialized(static_cast<int32_t>(Size));
-            std::memcpy(Value.Data.GetData(), Data, Size);
+            Value.Data.Empty();
+            const uint8_t* Bytes = static_cast<const uint8_t*>(Data);
+            for (uint32_t Index = 0; Index < Size; ++Index)
+                Value.Data.Add(Bytes[Index]);
             Value.Uniform = Uniform;
             Value.Count = Count;
             return;
@@ -25,8 +25,10 @@ void FMaterial::SetUniformData(
 
     FMaterialUniformValue& Value = UniformValues.Emplace();
     Value.Uniform = Uniform;
-    Value.Data.SetNumUninitialized(static_cast<int32_t>(Size));
-    std::memcpy(Value.Data.GetData(), Data, Size);
+    Value.Data.Empty();
+    const uint8_t* Bytes = static_cast<const uint8_t*>(Data);
+    for (uint32_t Index = 0; Index < Size; ++Index)
+        Value.Data.Add(Bytes[Index]);
     Value.Count = Count;
 }
 
