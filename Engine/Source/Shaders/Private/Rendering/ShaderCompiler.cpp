@@ -963,12 +963,15 @@ namespace
         }
 
         // The entry-point bindings list marks which globals are live in this
-        // stage. Fall back to all global parameters when the metadata is absent.
+        // stage. When the list is present, globals omitted from it are unused;
+        // only fall back to all global parameters when the metadata is absent.
         std::vector<std::pair<std::string, bool>> UsedBindings;
+        bool bHasEntryPointBindingMetadata = false;
         if (const FJsonValue* Bindings = Selected->Find("bindings"))
         {
             if (Bindings->Kind == FJsonValue::EKind::Array)
             {
+                bHasEntryPointBindingMetadata = true;
                 for (const FJsonValue& Binding : Bindings->Elements)
                 {
                     const std::string* Name = GetString(Binding.Find("name"));
@@ -1006,7 +1009,7 @@ namespace
             if (!BindingKind || !Name)
                 continue;
 
-            bool bUsed = true;
+            bool bUsed = !bHasEntryPointBindingMetadata;
             for (const auto& UsedBinding : UsedBindings)
             {
                 if (UsedBinding.first == *Name)
