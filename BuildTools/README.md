@@ -40,9 +40,10 @@ CMake always discovers projects through their `Target.cmake` descriptors. A
 build-tool project declares `PROJECT_KIND BUILD_TOOL`, its `BUILD_STAGE`, and
 `DEVELOPER_ONLY ON`. In ordinary engine configurations, CMake does not add or
 configure that source project; it must resolve the checked-in executable from
-`BuildTools/<platform>/` (with a flat-directory fallback). A missing executable
+`BuildTools/<platform>/` (with a flat-directory fallback). A missing required executable
 is a distribution error and configuration fails rather than silently trying
-to build LLVM/Clang-dependent source.
+to build LLVM/Clang-dependent source. Optional capability tools are required
+only when a project declares work that uses that capability.
 
 ## Engine developer tooling
 
@@ -125,6 +126,20 @@ a source, stage, entry point, and one or more graphics backends. Cooked binaries
 and their reflection/metadata sidecars are written to
 Build/Binaries/<config>/<Project>/Assets/Shaders/ and run in the PRE_BUILD
 stage after reflection generation.
+
+Example manifest entry:
+
+```cmake
+telos_add_shader(
+    NAME "Basic/Vertex"
+    SOURCE "Basic.slang"
+    STAGE VERTEX
+    ENTRY_POINT VSMain
+    BACKENDS Vulkan Direct3D12
+    INCLUDE_DIRECTORIES "Includes"
+    DEFINITIONS "TELOS_MATERIAL_LIT=1"
+)
+```
 
 The prebuilt cooker distribution is optional until a platform package is
 published. A project without a shader manifest does not require it. When a
