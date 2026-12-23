@@ -75,6 +75,17 @@ bool FMaterial::Apply(FDrawPacket& Packet) const
         Packet.SetUniformData(Value.Uniform, Value.Data.GetData(),
             static_cast<uint32_t>(Value.Data.Num()), Value.Count);
 
+    // A scene primitive may already provide borrowed per-object textures. Once
+    // the material adds its own bindings the packet must own the combined list;
+    // AddTextureBinding clears the borrowed view, so preserve it first.
+    if (Packet.BorrowedTextureBindings)
+    {
+        const TArray<FDrawTextureBinding>& Borrowed = *Packet.BorrowedTextureBindings;
+        for (const FDrawTextureBinding& Binding : Borrowed)
+            Packet.TextureBindings.Add(Binding);
+        Packet.BorrowedTextureBindings = nullptr;
+    }
+
     for (const FDrawTextureBinding& Binding : TextureBindings)
         Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
 
