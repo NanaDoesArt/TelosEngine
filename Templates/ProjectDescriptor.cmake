@@ -30,6 +30,7 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
     set(BUILD_TOOL_CAPABILITY "")
     set(BUILD_TOOL_OPTIONAL OFF)
     set(BUILD_TOOL_DEPENDENCY_MODULES "")
+    set(SHADER_BACKENDS "")
 
     include("${PROJECT_DIRECTORY}/Target.cmake")
 
@@ -51,6 +52,17 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
     endif()
 
     if(PROJECT_KIND STREQUAL "RUNTIME")
+        if(NOT SHADER_BACKENDS)
+            set(SHADER_BACKENDS "Vulkan;Direct3D11;Direct3D12;OpenGL")
+        endif()
+        list(REMOVE_DUPLICATES SHADER_BACKENDS)
+        foreach(SHADER_BACKEND IN LISTS SHADER_BACKENDS)
+            if(NOT SHADER_BACKEND MATCHES "^(Vulkan|Direct3D11|Direct3D12|OpenGL)$")
+                message(FATAL_ERROR
+                    "[Telos] Project '${PROJECT_DIRECTORY}' declares unsupported SHADER_BACKENDS entry '${SHADER_BACKEND}'. Supported values are Vulkan, Direct3D11, Direct3D12, and OpenGL.")
+            endif()
+        endforeach()
+
         if(NOT BUILD_STAGE STREQUAL "" OR NOT BUILD_TOOL_CAPABILITY STREQUAL ""
             OR BUILD_TOOL_OPTIONAL OR BUILD_TOOL_DEPENDENCY_MODULES)
             message(FATAL_ERROR
@@ -65,6 +77,10 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
                 "[Telos] Library project '${PROJECT_DIRECTORY}' must not declare ENTRY_POINT_MODULE.")
         endif()
     else()
+        if(SHADER_BACKENDS)
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' cannot declare SHADER_BACKENDS.")
+        endif()
         if(NOT DEVELOPER_ONLY)
             message(FATAL_ERROR
                 "[Telos] Build-tool project '${PROJECT_DIRECTORY}' must declare DEVELOPER_ONLY ON.")
@@ -102,7 +118,8 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
     foreach(PROPERTY_NAME
             PROJECT_KIND TARGET_TYPE DEVELOPER_ONLY ENTRY_POINT_MODULE
             BAKED_IN_MODULES BUILD_STAGE BUILD_TOOL_CAPABILITY
-            BUILD_TOOL_OPTIONAL BUILD_TOOL_DEPENDENCY_MODULES)
+            BUILD_TOOL_OPTIONAL BUILD_TOOL_DEPENDENCY_MODULES
+            SHADER_BACKENDS)
         set(${PROPERTY_NAME} "${${PROPERTY_NAME}}" PARENT_SCOPE)
     endforeach()
 endfunction()
