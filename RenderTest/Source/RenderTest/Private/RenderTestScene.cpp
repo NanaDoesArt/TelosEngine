@@ -28,7 +28,7 @@ namespace
         float Color[4];
     };
 
-    constexpr const char* ReferenceTriangleShader = R"(
+    constexpr const char* ReferenceTriangleVertexShader = R"(
 cbuffer ViewParameters
 {
     float4x4 u_viewProjection;
@@ -46,11 +46,6 @@ struct VertexOutput
     float4 Color : COLOR0;
 };
 
-struct FragmentInput
-{
-    float4 Color : COLOR0;
-};
-
 [shader("vertex")]
 VertexOutput VSMain(VertexInput input)
 {
@@ -59,6 +54,13 @@ VertexOutput VSMain(VertexInput input)
     output.Color = input.Color;
     return output;
 }
+)";
+
+    constexpr const char* ReferenceTriangleFragmentShader = R"(
+struct FragmentInput
+{
+    float4 Color : COLOR0;
+};
 
 [shader("fragment")]
 float4 PSMain(FragmentInput input) : SV_Target0
@@ -153,8 +155,8 @@ float4 PSMain(FragmentInput input) : SV_Target0
         }
 
         FShaderProgramSourceDesc ShaderSource;
-        ShaderSource.VertexSource = ReferenceTriangleShader;
-        ShaderSource.FragmentSource = ReferenceTriangleShader;
+        ShaderSource.VertexSource = ReferenceTriangleVertexShader;
+        ShaderSource.FragmentSource = ReferenceTriangleFragmentShader;
         ShaderSource.VertexEntryPoint = "VSMain";
         ShaderSource.FragmentEntryPoint = "PSMain";
         ShaderSource.DebugName = "RenderTestReferenceTriangle";
