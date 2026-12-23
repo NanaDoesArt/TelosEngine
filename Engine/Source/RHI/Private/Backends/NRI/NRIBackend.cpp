@@ -25,6 +25,14 @@
 
 namespace
 {
+    // NRI's default AbortExecution callback calls DebugBreak/SIGTRAP for any
+    // positive result, including recoverable resource/pipeline creation
+    // failures. Let the RHI propagate those results so callers can report and
+    // handle them instead of terminating the process inside NRI.
+    void NRI_CALL IgnoreNRIAbortExecution(void*)
+    {
+    }
+
     constexpr uint32_t RHI_STAGE_VERTEX = 1u << 0;
     constexpr uint32_t RHI_STAGE_FRAGMENT = 1u << 1;
     constexpr uint32_t RHI_STAGE_COMPUTE = 1u << 2;
@@ -3278,6 +3286,7 @@ bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
     CreateDesc.enableNRIValidation = Desc.bEnableDebug;
     CreateDesc.enableGraphicsAPIValidation = false;
     CreateDesc.enableD3D12GpuBasedValidation = false;
+    CreateDesc.callbackInterface.AbortExecution = IgnoreNRIAbortExecution;
 
     const nri::Result CreateResult = nri::nriCreateDevice(CreateDesc, Native);
     if (CreateResult != nri::Result::SUCCESS || !Native)
