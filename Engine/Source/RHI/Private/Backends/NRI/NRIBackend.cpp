@@ -376,8 +376,12 @@ namespace
             Result.stages = nri::StageBits::DEPTH_STENCIL_ATTACHMENT;
             break;
         case ERHIResourceState::DepthRead:
-            Result.access = nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_READ | nri::AccessBits::SHADER_RESOURCE;
-            Result.stages = nri::StageBits::DEPTH_STENCIL_ATTACHMENT | nri::StageBits::ALL_SHADERS;
+            // DepthRead is the read-only depth-attachment state. Sampling a
+            // depth texture is expressed separately as ShaderResource; adding
+            // SHADER_RESOURCE here would require every depth attachment to be
+            // created with sampled-texture usage, even when it is not sampleable.
+            Result.access = nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_READ;
+            Result.stages = nri::StageBits::DEPTH_STENCIL_ATTACHMENT;
             break;
         case ERHIResourceState::CopySource:
             Result.access = nri::AccessBits::COPY_SOURCE;
