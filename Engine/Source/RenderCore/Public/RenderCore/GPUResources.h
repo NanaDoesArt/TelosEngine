@@ -125,6 +125,7 @@ private:
     friend class FShaderProgram;
     FRHIStorageBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
+    FRenderDevice* OwnerDevice = nullptr;
     uint64_t Generation = 1;
 };
 
