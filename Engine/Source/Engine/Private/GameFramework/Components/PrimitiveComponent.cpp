@@ -183,6 +183,13 @@ void WPrimitiveComponent::OnUnregister()
         World->UnregisterPrimitiveComponent(GetUniqueID());
 }
 
+void WPrimitiveComponent::SetMaterialShaderSource(const FShaderProgramSourceDesc& Source)
+{
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetMaterialShaderSource");
+    RenderData.MaterialShaderSource = Source;
+    MarkRenderStateDirty();
+}
+
 void WPrimitiveComponent::MarkRenderStateDirty()
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::MarkRenderStateDirty");

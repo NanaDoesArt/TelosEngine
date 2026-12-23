@@ -78,11 +78,8 @@ void WMeshComponent::SetMaterial(RMaterialInterface* InMaterial)
         return;
 
     Material = InMaterial;
-    FPrimitiveComponentRenderData& Data =
-        const_cast<FPrimitiveComponentRenderData&>(GetRenderData());
-    Data.MaterialShaderSource = FShaderProgramSourceDesc();
+    FShaderProgramSourceDesc Source;
     if (InMaterial)
-        ResolveMaterialShaderSource(InMaterial, Data.MaterialShaderSource);
-
-    MarkRenderStateDirty();
+        ResolveMaterialShaderSource(InMaterial, Source);
+    SetMaterialShaderSource(Source);
 }

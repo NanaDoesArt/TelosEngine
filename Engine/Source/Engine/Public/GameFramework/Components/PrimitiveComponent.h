@@ -90,6 +90,7 @@ protected:
         uint32_t InVertexCount,
         uint32_t InIndexCount);
 
+    void SetMaterialShaderSource(const FShaderProgramSourceDesc& Source);
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();
 
