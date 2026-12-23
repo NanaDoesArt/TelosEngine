@@ -384,16 +384,21 @@ bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc
     }
 
     OwnerDevice = &InDevice;
+    CurrentState = ERHIResourceState::Common;
     if (!InitialData
         && !TransitionBufferAndWait(
-            *NativeDevice, *Resource, ERHIResourceState::Common,
+            *NativeDevice, *Resource, CurrentState,
             ERHIResourceState::UnorderedAccess))
     {
         Destroy();
         return false;
     }
 
-    if (InitialData)
+    if (!InitialData)
+    {
+        CurrentState = ERHIResourceState::UnorderedAccess;
+    }
+    else
     {
         FRHIBufferCreateDesc UploadDesc;
         UploadDesc.Size = Desc.Size;
@@ -412,6 +417,7 @@ bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc
             Destroy();
             return false;
         }
+        CurrentState = ERHIResourceState::UnorderedAccess;
     }
     return true;
 }
@@ -420,6 +426,7 @@ void FStorageBuffer::Destroy()
 {
     Resource.Reset();
     OwnerDevice = nullptr;
+    CurrentState = ERHIResourceState::Common;
     Desc = FRHIStorageBufferDesc();
     ++Generation;
     if (Generation == 0)
@@ -454,8 +461,8 @@ bool FStorageBuffer::Update(uint32_t Offset, const void* Data, uint32_t Size)
         && CopyBufferAndWait(
             *NativeDevice, *Resource, Offset, *UploadBuffer, 0, Size,
             ERHIResourceState::Common, ERHIResourceState::Common, ERHIResourceState::Common,
-            ERHIResourceState::UnorderedAccess, ERHIResourceState::CopyDestination,
-            ERHIResourceState::UnorderedAccess);
+            CurrentState, ERHIResourceState::CopyDestination,
+            CurrentState);
 }
 
 bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
@@ -483,8 +490,8 @@ bool FStorageBuffer::Readback(uint32_t Offset, void* Data, uint32_t Size)
     // The GPU-local storage buffer is copied through a fixed-state readback heap.
     return CopyBufferAndWait(
             *NativeDevice, *ReadbackBuffer, 0, *Resource, Offset, Size,
-            ERHIResourceState::UnorderedAccess, ERHIResourceState::CopySource,
-            ERHIResourceState::UnorderedAccess,
+            CurrentState, ERHIResourceState::CopySource,
+            CurrentState,
             ERHIResourceState::CopyDestination, ERHIResourceState::CopyDestination,
             ERHIResourceState::CopyDestination)
         && ReadbackBuffer->Readback(0, Data, Size);
@@ -1817,10 +1824,24 @@ bool FComputePass::BindStorageBuffer(
     uint32_t RegisterSpace,
     uint32_t Binding,
     FStorageBuffer& Buffer,
-    ERHIAccess)
+    ERHIAccess Access)
 {
     if (!Program || !Buffer.IsValid())
         return false;
+
+    const ERHIResourceState RequiredState = Access == ERHIAccess::Read
+        ? ERHIResourceState::ShaderResource
+        : ERHIResourceState::UnorderedAccess;
+    if (Buffer.CurrentState != RequiredState)
+    {
+        FRHIResourceBarrierDesc Barrier;
+        Barrier.Resource = Buffer.Resource.Get();
+        Barrier.Before = Buffer.CurrentState;
+        Barrier.After = RequiredState;
+        if (!CommandList->ResourceBarrier(&Barrier, 1))
+            return false;
+        Buffer.CurrentState = RequiredState;
+    }
 
     for (const FShaderProgramParameter& Parameter : Program->Parameters)
     {
