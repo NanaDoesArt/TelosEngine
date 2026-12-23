@@ -3269,6 +3269,7 @@ bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
     CreateDesc.queueFamilyNum = static_cast<uint32_t>(QueueFamilies.size());
     CreateDesc.enableNRIValidation = Desc.bEnableDebug;
     CreateDesc.enableGraphicsAPIValidation = Desc.bEnableDebug;
+    CreateDesc.enableD3D12GpuBasedValidation = Desc.bEnableDebug;
 
     const nri::Result CreateResult = nri::nriCreateDevice(CreateDesc, Native);
     if (CreateResult != nri::Result::SUCCESS || !Native)
