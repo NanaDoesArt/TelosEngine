@@ -287,6 +287,9 @@ namespace
         const FShaderUniform* ViewProjectionUniform,
         FDrawPacket& Packet)
     {
+        // Expose primitive-owned bindings before material application so
+        // FMaterial can merge them with its own texture bindings.
+        Packet.BorrowTextureBindings(Primitive.TextureBindings);
         const bool bHasMaterial =
             Primitive.Material.GetShaderSource().IsGraphics()
             || Primitive.Material.GetProgram().IsValid();
@@ -311,7 +314,6 @@ namespace
         Packet.VertexCount = Primitive.VertexCount;
         Packet.FirstVertex = Primitive.FirstVertex;
         Packet.InstanceCount = InstanceCount;
-        Packet.BorrowTextureBindings(Primitive.TextureBindings);
 
         if (TimeUniform)
             Packet.SetUniform(*TimeUniform, ElapsedTime, 1);
