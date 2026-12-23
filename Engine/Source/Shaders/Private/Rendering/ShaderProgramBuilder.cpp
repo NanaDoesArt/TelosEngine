@@ -965,6 +965,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
         || Desc.FragmentShader.Stage != EShaderStage::Fragment
         || Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath)
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_PROGRAM_DESCRIPTION_INVALID: '{}': graphics programs require valid vertex and pixel stages with distinct output paths.",
+            Desc.DebugName.CStr());
         return false;
     }
 
@@ -980,6 +983,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
             Device.GetGraphicsAPI(), EffectiveDesc.FragmentShader, FragmentShaderFormat)
         || FragmentShaderFormat != ShaderFormat)
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_TARGET_MISMATCH: '{}': vertex and pixel stages could not be compiled to the same target format.",
+            Desc.DebugName.CStr());
         return false;
     }
 
@@ -1082,6 +1088,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
             Device, VertexModule, FragmentModule, ProgramParameters,
             VertexInputs, CombinedSamplers))
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_RHI_MODULE_CREATION_FAILED: '{}': the RHI rejected validated shader modules or their reflected resource layout.",
+            Desc.DebugName.CStr());
         return false;
     }
 
