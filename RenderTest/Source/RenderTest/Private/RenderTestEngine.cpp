@@ -784,7 +784,6 @@ namespace
 
     bool ReadbackVisualTarget(
         IRHIDevice& RHI,
-        FRenderDevice& Device,
         FTexture& ColorTexture,
         uint32_t Width,
         uint32_t Height,
@@ -1187,7 +1186,7 @@ namespace
         {
             FTexture* ColorTexture = Target.GetColorTexture();
             return ColorTexture
-                && ReadbackVisualTarget(RHI, Device, *ColorTexture,
+                && ReadbackVisualTarget(RHI, *ColorTexture,
                     VisualTestTargetWidth, VisualTestTargetHeight, OutImage);
         }
 
