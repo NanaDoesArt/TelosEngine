@@ -3964,6 +3964,33 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
                 static_cast<uint32_t>(Attribute.Element), Attribute.Location,
                 Attribute.Binding, static_cast<uint32_t>(Attribute.Format), Attribute.Offset);
         }
+        TELOS_LOG(LogCore, Error,
+            "[RHI/NRI]   Native OM: depthCompare={}, depthWrite={}, stencilFrontCompare={}, "
+            "stencilBackCompare={}, depthStencilFormat={}, colorCount={}.",
+            static_cast<uint32_t>(OutputMerger.depth.compareOp),
+            OutputMerger.depth.write,
+            static_cast<uint32_t>(OutputMerger.stencil.front.compareOp),
+            static_cast<uint32_t>(OutputMerger.stencil.back.compareOp),
+            static_cast<uint32_t>(OutputMerger.depthStencilFormat),
+            OutputMerger.colorNum);
+        for (int32_t LayoutIndex = 0; LayoutIndex < Desc.ResourceLayouts.Num(); ++LayoutIndex)
+        {
+            const IRHIResourceLayout* ResourceLayout = Desc.ResourceLayouts[LayoutIndex];
+            if (!ResourceLayout)
+                continue;
+            const FRHIResourceLayoutDesc& LayoutDesc = ResourceLayout->GetDesc();
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   ResourceLayout space={} bindings={}.",
+                LayoutDesc.RegisterSpace, LayoutDesc.Bindings.Num());
+            for (const FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI]     Binding '{}' space={} register={} type={} stages={} arrayCount={} usedByShader={}.",
+                    Binding.Name.CStr(), Binding.RegisterSpace, Binding.Binding,
+                    static_cast<uint32_t>(Binding.Type), Binding.StageMask,
+                    Binding.ArrayCount, Binding.bDynamicOffset);
+            }
+        }
         return {};
     }
 
