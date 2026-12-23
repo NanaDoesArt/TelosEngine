@@ -4,6 +4,8 @@
 #include "Materials/MaterialInterface.h"
 #include "AssetReference.h"
 
+class RShader;
+
 #include "Material.generated.h"
 
 // Authored material asset. A material selects the shader asset that implements
