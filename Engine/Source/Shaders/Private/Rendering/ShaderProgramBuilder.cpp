@@ -94,14 +94,16 @@ namespace
 
     bool SemanticsEqual(const FString& Left, const FString& Right)
     {
+        const int32_t Length = Left.Len();
+        if (Length != Right.Len())
+            return false;
+
         const char* A = Left.CStr();
         const char* B = Right.CStr();
-        if (!A || !B)
-            return false;
-        while (*A && *B)
+        for (int32_t Index = 0; Index < Length; ++Index)
         {
-            char UpperA = *A++;
-            char UpperB = *B++;
+            char UpperA = A[Index];
+            char UpperB = B[Index];
             if (UpperA >= 'a' && UpperA <= 'z')
                 UpperA = static_cast<char>(UpperA - 'a' + 'A');
             if (UpperB >= 'a' && UpperB <= 'z')
@@ -109,7 +111,7 @@ namespace
             if (UpperA != UpperB)
                 return false;
         }
-        return *A == '\\0' && *B == '\\0';
+        return true;
     }
 
     bool IsSemantic(const FShaderInterfaceVariable& Variable, const char* Semantic)
