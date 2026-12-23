@@ -210,6 +210,34 @@ function(telos_setup_nri_dependency NAME SOURCE_DIR BINARY_DIR)
         add_library(NRI::NRI ALIAS NRI)
     endif()
 
+    # NRI v192's D3D12 rasterizer descriptor is zero-initialized, but its
+    # FillRasterizerState() implementation never enables scissor testing.
+    # CmdSetScissors() therefore has no effect on D3D12, unlike the Vulkan
+    # backend. Keep this correction inside the NRI dependency integration;
+    # the engine RHI remains backend-neutral.
+    set(_nri_d3d12_pipeline "${SOURCE_DIR}/Source/D3D12/PipelineD3D12.hpp")
+    if(EXISTS "${_nri_d3d12_pipeline}")
+        file(READ "${_nri_d3d12_pipeline}" _nri_d3d12_pipeline_content)
+        set(_nri_scissor_anchor
+            "rasterizerDesc.FrontCounterClockwise = (BOOL)r.frontCounterClockwise;")
+        set(_nri_scissor_fix
+            "rasterizerDesc.FrontCounterClockwise = (BOOL)r.frontCounterClockwise;\\n    rasterizerDesc.ScissorEnable = TRUE;")
+        string(FIND "${_nri_d3d12_pipeline_content}" "${_nri_scissor_anchor}" _nri_scissor_anchor_index)
+        if(NOT _nri_scissor_anchor_index EQUAL -1)
+            string(REPLACE "${_nri_scissor_anchor}" "${_nri_scissor_fix}"
+                _nri_d3d12_pipeline_content "${_nri_d3d12_pipeline_content}")
+            file(WRITE "${_nri_d3d12_pipeline}" "${_nri_d3d12_pipeline_content}")
+            message(STATUS "[Telos] Enabled dynamic scissor testing in NRI's D3D12 rasterizer state.")
+        else()
+            string(FIND "${_nri_d3d12_pipeline_content}" "rasterizerDesc.ScissorEnable = TRUE;"
+                _nri_scissor_fix_index)
+            if(_nri_scissor_fix_index EQUAL -1)
+                message(FATAL_ERROR
+                    "[Telos] The pinned NRI D3D12 rasterizer changed; review the scissor integration patch.")
+            endif()
+        endif()
+    endif()
+
     # NRI publishes an unevaluated generator-expression compile definition.
     # The module reflection command consumes target definitions as individual
     # arguments, so preserve the configured feature as a plain interface value.
