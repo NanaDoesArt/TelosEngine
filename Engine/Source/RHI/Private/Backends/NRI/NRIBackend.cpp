@@ -3822,8 +3822,16 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
         Rasterization.cullMode = bCullWindingIsFront
             ? nri::CullMode::FRONT : nri::CullMode::BACK;
     }
+    // Engine front-face state describes winding in clip-space. D3D's
+    // top-left-origin viewport reverses that winding before rasterization, so
+    // translate it to the native framebuffer-space convention here.
+    const ERHIGraphicsAPI GraphicsAPI = GetGraphicsAPI();
+    const bool bViewportFlipsWinding =
+        GraphicsAPI == ERHIGraphicsAPI::Direct3D11
+        || GraphicsAPI == ERHIGraphicsAPI::Direct3D12;
     Rasterization.frontCounterClockwise =
-        Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
+        (Desc.State.FrontFace == ERHIFrontFace::CounterClockwise)
+        != bViewportFlipsWinding;
     Rasterization.depthClamp = Desc.State.bDepthClampEnabled;
     Rasterization.depthBias.constant = Desc.State.DepthBiasConstant;
     Rasterization.depthBias.slope = Desc.State.DepthBiasSlope;
