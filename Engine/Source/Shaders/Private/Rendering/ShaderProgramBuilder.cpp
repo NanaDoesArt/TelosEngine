@@ -176,8 +176,10 @@ namespace
             TELOS_LOG(LogCore, Error,
                 "[Shaders] E_SHADER_INVALID_VERTEX_POSITION: '{}': SV_Position must be a single float4 value (reflected scalar={}, components={}, rows={}, columns={}, arrayCount={}).",
                 DebugName.CStr(), static_cast<uint32_t>(Position->ScalarType),
-                Position->ComponentCount, Position->RowCount,
-                Position->ColumnCount, Position->ArrayCount);
+                static_cast<uint32_t>(Position->ComponentCount),
+                static_cast<uint32_t>(Position->RowCount),
+                static_cast<uint32_t>(Position->ColumnCount),
+                static_cast<uint32_t>(Position->ArrayCount));
             return false;
         }
         return true;
@@ -302,10 +304,16 @@ namespace
                     "[Shaders] E_SHADER_STAGE_INTERFACE_TYPE_MISMATCH: '{}': {}{} differs between vertex output and pixel input (scalar={}, components={}, rows={}, columns={}, arrayCount={} versus scalar={}, components={}, rows={}, columns={}, arrayCount={}).",
                     DebugName.CStr(), Consumed.Semantic.CStr(),
                     Consumed.SemanticIndex,
-                    static_cast<uint32_t>(Produced.ScalarType), Produced.ComponentCount,
-                    Produced.RowCount, Produced.ColumnCount, Produced.ArrayCount,
-                    static_cast<uint32_t>(Consumed.ScalarType), Consumed.ComponentCount,
-                    Consumed.RowCount, Consumed.ColumnCount, Consumed.ArrayCount);
+                    static_cast<uint32_t>(Produced.ScalarType),
+                    static_cast<uint32_t>(Produced.ComponentCount),
+                    static_cast<uint32_t>(Produced.RowCount),
+                    static_cast<uint32_t>(Produced.ColumnCount),
+                    static_cast<uint32_t>(Produced.ArrayCount),
+                    static_cast<uint32_t>(Consumed.ScalarType),
+                    static_cast<uint32_t>(Consumed.ComponentCount),
+                    static_cast<uint32_t>(Consumed.RowCount),
+                    static_cast<uint32_t>(Consumed.ColumnCount),
+                    static_cast<uint32_t>(Consumed.ArrayCount));
                 bValid = false;
             }
         }
