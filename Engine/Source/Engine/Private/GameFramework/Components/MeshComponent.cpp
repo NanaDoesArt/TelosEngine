@@ -78,8 +78,25 @@ void WMeshComponent::SetMaterial(RMaterialInterface* InMaterial)
         return;
 
     Material = InMaterial;
+    RefreshMaterialShaderSource();
+}
+
+void WMeshComponent::RefreshMaterialShaderSource()
+{
+    FThreadContext::CheckGameThread("void WMeshComponent::RefreshMaterialShaderSource");
+
     FShaderProgramSourceDesc Source;
-    if (InMaterial)
-        ResolveMaterialShaderSource(InMaterial, Source);
+    if (RMaterialInterface* AssignedMaterial = Material.Get())
+        ResolveMaterialShaderSource(AssignedMaterial, Source);
     SetMaterialShaderSource(Source);
+}
+
+void WMeshComponent::OnRegister()
+{
+    FThreadContext::CheckGameThread("void WMeshComponent::OnRegister");
+    // Reflected properties may have been restored from an asset before the
+    // component enters a World, so resolve the material before registration
+    // captures the initial primitive snapshot.
+    RefreshMaterialShaderSource();
+    Super::OnRegister();
 }

@@ -24,7 +24,11 @@ public:
     void SetMaterial(RMaterialInterface* InMaterial);
     RMaterialInterface* GetMaterial() const { return Material.Get(); }
 
+protected:
+    void OnRegister() override;
+
 private:
+    void RefreshMaterialShaderSource();
     RPROPERTY()
     TSharedObjectPtr<RMaterialInterface> Material;
 };
