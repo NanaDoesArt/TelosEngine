@@ -3,6 +3,7 @@
 #include "RenderCoreAPI.h"
 #include "RenderCore/DrawPacket.h"
 #include "RenderCore/RenderState.h"
+#include "RenderCore/ShaderProgramFactory.h"
 #include "Templates/SmartPointer.h"
 
 #include <cstdint>
@@ -23,9 +24,11 @@ public:
     FMaterial() = default;
 
     void SetProgram(const TSharedPtr<FShaderProgram>& InProgram) { Program = InProgram; }
+    void SetShaderSource(const FShaderProgramSourceDesc& InSource) { ShaderSource = InSource; }
     void SetPipelineState(const FRenderPipelineState& InState) { PipelineState = InState; }
 
     const TSharedPtr<FShaderProgram>& GetProgram() const { return Program; }
+    const FShaderProgramSourceDesc& GetShaderSource() const { return ShaderSource; }
     const FRenderPipelineState& GetPipelineState() const { return PipelineState; }
 
     void SetUniformData(const FShaderUniform& Uniform, const void* Data, uint32_t Size, uint16_t Count = 1);
@@ -35,9 +38,11 @@ public:
     // Applies the material's immutable-for-this-draw snapshot to a reusable
     // packet. Geometry and per-object/per-view uniforms remain the caller's job.
     bool Apply(FDrawPacket& Packet) const;
+    bool Apply(FDrawPacket& Packet, const TSharedPtr<FShaderProgram>& ResolvedProgram) const;
 
 private:
     TSharedPtr<FShaderProgram> Program;
+    FShaderProgramSourceDesc ShaderSource;
     FRenderPipelineState PipelineState;
     TArray<FMaterialUniformValue> UniformValues;
     TArray<FDrawTextureBinding> TextureBindings;

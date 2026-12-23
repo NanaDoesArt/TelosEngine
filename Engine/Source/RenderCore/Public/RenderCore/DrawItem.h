@@ -2,6 +2,7 @@
 
 #include "RenderCoreAPI.h"
 #include "RenderCore/DrawPacket.h"
+#include "RenderCore/Material.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderState.h"
 #include "RenderCore/ShaderProgramFactory.h"
@@ -19,6 +20,9 @@ struct RenderCore_API FDrawItem
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
     TSharedPtr<FShaderProgram> Program;
+    // Shared renderer-independent material state. Scene, UI and other drawing
+    // layers can all carry the same RenderCore abstraction in their draw items.
+    FMaterial Material;
 
     // Optional source description used by a drawing layer to build and cache
     // a program when Program is null.

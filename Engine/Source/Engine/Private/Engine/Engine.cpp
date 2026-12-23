@@ -115,6 +115,11 @@ namespace
         Primitive.ShaderSource = bHasMaterialShader
             ? Data.MaterialShaderSource
             : Data.ShaderSource;
+        if (bHasMaterialShader)
+        {
+            Primitive.Material.SetShaderSource(Data.MaterialShaderSource);
+            Primitive.Material.SetPipelineState(Data.PipelineState);
+        }
         Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
         Primitive.WorldTransformUniform = Data.WorldTransformUniform;
         if (Data.BaseColorSampler.IsValid() && Data.BaseColorTexture.IsValid())

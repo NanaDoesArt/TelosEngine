@@ -65,10 +65,20 @@ void FMaterial::ClearParameters()
 
 bool FMaterial::Apply(FDrawPacket& Packet) const
 {
-    if (!Program.IsValid() || !Program->IsValid() || Program->IsCompute())
-        return false;
+    return Apply(Packet, Program);
+}
 
-    Packet.Program = Program;
+bool FMaterial::Apply(
+    FDrawPacket& Packet,
+    const TSharedPtr<FShaderProgram>& ResolvedProgram) const
+{
+    if (!ResolvedProgram.IsValid() || !ResolvedProgram->IsValid()
+        || ResolvedProgram->IsCompute())
+    {
+        return false;
+    }
+
+    Packet.Program = ResolvedProgram;
     Packet.PipelineState = PipelineState;
 
     for (const FMaterialUniformValue& Value : UniformValues)

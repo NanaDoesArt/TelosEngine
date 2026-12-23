@@ -286,8 +286,19 @@ namespace
         const FShaderUniform* ViewProjectionUniform,
         FDrawPacket& Packet)
     {
-        Packet.Program = std::move(Program);
-        Packet.PipelineState = Primitive.PipelineState;
+        const bool bHasMaterial =
+            Primitive.Material.GetShaderSource().IsGraphics()
+            || Primitive.Material.GetProgram().IsValid();
+        if (bHasMaterial)
+        {
+            if (!Primitive.Material.Apply(Packet, Program))
+                return;
+        }
+        else
+        {
+            Packet.Program = std::move(Program);
+            Packet.PipelineState = Primitive.PipelineState;
+        }
         Packet.VertexBuffer = Primitive.VertexBuffer;
         if (Primitive.IndexCount > 0)
         {
@@ -349,6 +360,11 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
         return Primitive.Program;
 
+    const FShaderProgramSourceDesc& Source =
+        Primitive.Material.GetShaderSource().IsGraphics()
+            ? Primitive.Material.GetShaderSource()
+            : Primitive.ShaderSource;
+
     if (!Context.ShaderPrograms)
         return TSharedPtr<FShaderProgram>();
 
@@ -362,7 +378,7 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
 
     for (FCachedProgram& Cached : CachedPrograms)
     {
-        if (!AreShaderSourcesEqual(Cached.SourceDesc, Primitive.ShaderSource))
+        if (!AreShaderSourcesEqual(Cached.SourceDesc, Source))
             continue;
 
         Cached.LastUsed = ProgramCacheClock;
@@ -388,16 +404,16 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     }
 
     FCachedProgram& Cached = CachedPrograms.Emplace();
-    Cached.SourceDesc = Primitive.ShaderSource;
+    Cached.SourceDesc = Source;
     Cached.LastUsed = ProgramCacheClock;
     Cached.Program = MakeShared<FShaderProgram>();
 
     if (!Context.ShaderPrograms->CreateProgram(
-        *Device, Primitive.ShaderSource, *Cached.Program))
+        *Device, Source, *Cached.Program))
     {
         TELOS_LOG(LogCore, Warning,
             "[Renderer] Failed to create shader program '{}'.",
-            Primitive.ShaderSource.DebugName.CStr());
+            Source.DebugName.CStr());
         return TSharedPtr<FShaderProgram>();
     }
 
