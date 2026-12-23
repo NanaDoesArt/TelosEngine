@@ -12,10 +12,9 @@ namespace
         float UV[2];
     };
 
-    constexpr const char* SurfaceTextureShader = R"(
-Texture2D<float4> u_sceneTexture;
-SamplerState u_sceneSampler;
-
+    // Keep stage modules separate so fragment-only resources are not reflected
+    // as vertex-stage bindings merely because both entry points share one source.
+    constexpr const char* SurfaceTextureVertexShader = R"(
 struct VertexInput
 {
     float2 Position : POSITION;
@@ -28,11 +27,6 @@ struct VertexOutput
     float2 UV : TEXCOORD0;
 };
 
-struct FragmentInput
-{
-    float2 UV : TEXCOORD0;
-};
-
 [shader("vertex")]
 VertexOutput VSMain(VertexInput input)
 {
@@ -41,6 +35,16 @@ VertexOutput VSMain(VertexInput input)
     output.UV = input.UV;
     return output;
 }
+)";
+
+    constexpr const char* SurfaceTextureFragmentShader = R"(
+Texture2D<float4> u_sceneTexture;
+SamplerState u_sceneSampler;
+
+struct FragmentInput
+{
+    float2 UV : TEXCOORD0;
+};
 
 [shader("fragment")]
 float4 PSMain(FragmentInput input) : SV_Target0
@@ -109,8 +113,8 @@ bool FSurfaceTextureViewport::Create(
     }
 
     FShaderProgramSourceDesc ShaderDesc;
-    ShaderDesc.VertexSource = SurfaceTextureShader;
-    ShaderDesc.FragmentSource = SurfaceTextureShader;
+    ShaderDesc.VertexSource = SurfaceTextureVertexShader;
+    ShaderDesc.FragmentSource = SurfaceTextureFragmentShader;
     ShaderDesc.VertexEntryPoint = "VSMain";
     ShaderDesc.FragmentEntryPoint = "PSMain";
     ShaderDesc.DebugName = "SurfaceTextureComposite";
