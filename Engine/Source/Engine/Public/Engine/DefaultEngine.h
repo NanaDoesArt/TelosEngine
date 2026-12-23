@@ -64,5 +64,5 @@ private:
     RPROPERTY(Config)
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;
 
-    virtual void CreateDefaultEngineWindow();
+    virtual void CreateMainEngineWindow();
 };

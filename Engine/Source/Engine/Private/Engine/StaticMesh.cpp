@@ -1,4 +1,4 @@
-#include "GameFramework/StaticMesh.h"
+#include "Engine/StaticMesh.h"
 
 #include "Async/ThreadContext.h"
 

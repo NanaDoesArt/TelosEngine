@@ -2228,17 +2228,28 @@ namespace
             return;
         }
 
+        TELOS_LOG(LogCore, Info, "[TRACE] visual VertexColor begin");
         Runner.Report("VertexColor", RunVisualVertexColorTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual Stress begin");
         Runner.Report("StressVertexColorPassthrough",
             RunVisualStressVertexColorTest(Runner, StressVertexBuffer, StressIndexBuffer));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual Depth begin");
         Runner.Report("Depth", RunVisualDepthTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual Blend begin");
         Runner.Report("Blend", RunVisualBlendTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual Cull begin");
         Runner.Report("Cull", RunVisualCullTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual Material begin");
         Runner.Report("Material", RunVisualMaterialTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual CrossStage begin");
         Runner.Report("CrossStageTexture", RunVisualCrossStageTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual Viewport begin");
         Runner.Report("ViewportAndLoad", RunVisualViewportAndLoadTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual ComputeBuffers begin");
         Runner.Report("ComputeBuffers", RunVisualComputeBuffersTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual ComputeReadOnly begin");
         Runner.Report("ComputeReadOnlyBuffer", RunVisualComputeReadOnlyBufferTest(Runner));
+        TELOS_LOG(LogCore, Info, "[TRACE] visual suite done");
 
         OutPassed = Runner.Passed;
         OutFailed = Runner.Failed;
@@ -2298,6 +2309,7 @@ bool RRenderTestEngine::RunVisualTests()
 void RRenderTestEngine::Init()
 {
     RDefaultEngine::Init();
+    TELOS_LOG(LogCore, Info, "[TRACE] init: RDefaultEngine::Init done");
 
     RWorld* World = GetWorld();
     FRenderDevice* Device = GetRenderDevice();
@@ -2309,16 +2321,20 @@ void RRenderTestEngine::Init()
         return;
     }
 
+    TELOS_LOG(LogCore, Info, "[TRACE] init: scene created");
     if (!InitializeRenderTests())
     {
         TELOS_LOG(LogCore, Error, "[RenderTest] Render test initialization failed.");
         RequestExit(1);
         return;
     }
+    TELOS_LOG(LogCore, Info, "[TRACE] init: InitializeRenderTests done");
 
     // Visual assertions report failures but do not prevent the test scene from
     // remaining visible for inspection.
+    TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests");
     RunVisualTests();
+    TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests done");
     bRenderTestsInitialized = true;
 }
 
@@ -2353,10 +2369,13 @@ bool RRenderTestEngine::InitializeRenderTests()
             TestPrimitives.Num(), TestPrimitiveCount);
         return false;
     }
+    TELOS_LOG(LogCore, Info, "[TRACE] init: graphics resources + grid done");
     if (!InitializeComputeTest())
         TELOS_LOG(LogCore, Error,
             "[RenderTest] Compute test setup/execution failed; graphics stress tests will continue.");
+    TELOS_LOG(LogCore, Info, "[TRACE] init: compute test done");
     RunCopyQueueTest();
+    TELOS_LOG(LogCore, Info, "[TRACE] init: copy queue test done");
     return true;
 }
 
@@ -2780,13 +2799,29 @@ bool RRenderTestEngine::RunCopyQueueTest()
                 ReadbackBarrier.Before = ERHIResourceState::CopyDestination;
                 ReadbackBarrier.After = ERHIResourceState::CopySource;
 
-                if (!CommandList->ResourceBarrier(InitialBarriers, 2)
-                    || !CommandList->CopyBuffer(*Destination, 0, *Source, 0, ByteCount)
-                    || !CommandList->ResourceBarrier(&ReadbackBarrier, 1)
-                    || !CommandList->End())
+                TELOS_LOG(LogCore, Info, "[TRACE] copy: record start");
+                if (!CommandList->ResourceBarrier(InitialBarriers, 2))
                 {
+                    TELOS_LOG(LogCore, Error, "[TRACE] copy: initial barriers failed");
                     return false;
                 }
+                if (!CommandList->CopyBuffer(*Destination, 0, *Source, 0, ByteCount))
+                {
+                    TELOS_LOG(LogCore, Error, "[TRACE] copy: CopyBuffer failed");
+                    return false;
+                }
+                if (!CommandList->ResourceBarrier(&ReadbackBarrier, 1))
+                {
+                    TELOS_LOG(LogCore, Error, "[TRACE] copy: readback barrier failed");
+                    return false;
+                }
+                TELOS_LOG(LogCore, Info, "[TRACE] copy: before End");
+                if (!CommandList->End())
+                {
+                    TELOS_LOG(LogCore, Error, "[TRACE] copy: End failed");
+                    return false;
+                }
+                TELOS_LOG(LogCore, Info, "[TRACE] copy: after End");
 
                 FRHIQueueSubmitDesc SubmitDesc;
                 SubmitDesc.CommandLists.Add(CommandList.Get());
@@ -2814,9 +2849,11 @@ bool RRenderTestEngine::RunCopyQueueTest()
                     if (ReadbackBytes[Index] != SourceBytes[Index])
                         return false;
 
+                TELOS_LOG(LogCore, Info, "[TRACE] copy: success");
                 return true;
             });
         });
+    TELOS_LOG(LogCore, Info, "[TRACE] copy: command returned");
 
     if (!bRenderThreadExecuted)
         bCopied = false;

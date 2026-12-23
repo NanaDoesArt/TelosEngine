@@ -2,7 +2,7 @@
 
 #include "EngineAPI.h"
 #include "GameFramework/Components/MeshComponent.h"
-#include "GameFramework/StaticMesh.h"
+#include "Engine/StaticMesh.h"
 
 #include "StaticMeshComponent.generated.h"
 

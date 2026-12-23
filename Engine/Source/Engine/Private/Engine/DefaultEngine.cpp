@@ -14,12 +14,12 @@ void RDefaultEngine::Init()
 {
     Super::Init();
 
-    CreateDefaultEngineWindow();
+    CreateMainEngineWindow();
 
     TELOS_LOG(LogCore, Info, "[DefaultEngine] DefaultEngine Class is being initialized!");
 }
 
-void RDefaultEngine::CreateDefaultEngineWindow()
+void RDefaultEngine::CreateMainEngineWindow()
 {
     FSurfaceWindowDefinition WindowDefinition;
     WindowDefinition.Title = WindowTitle.IsEmpty() ? FString("Telos Engine") : WindowTitle;

@@ -216,6 +216,162 @@ namespace
         return true;
     }
 
+    // Slang's DXIL/DXBC backends emit HLSL register classes (b/t/s/u) in
+    // register space 0 unless the source explicitly requests a space. Engine
+    // pipeline layouts assign one space per class (ShaderRegisterSpaces).
+    // Slang does not provide an option that maps implicit classes to register
+    // spaces for Direct3D targets, so lower the generated HLSL to explicit
+    // spaces before assembling the final Direct3D bytecode.
+    bool RewriteGeneratedHlslRegisterSpaces(const FString& HlslPath)
+    {
+        TArray<uint8_t> Bytes;
+        if (!FFileSystem::ReadFile(
+                HlslPath, Bytes, 64ull * 1024ull * 1024ull))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Could not read generated HLSL for descriptor space lowering.");
+            return false;
+        }
+        const std::string Text(
+            reinterpret_cast<const char*>(Bytes.GetData()),
+            static_cast<std::size_t>(Bytes.Num()));
+
+        // The generated pragma is ignored by Slang's HLSL frontend; the final
+        // compilation receives the matrix layout explicitly instead.
+        std::string Filtered;
+        Filtered.reserve(Text.size());
+        for (std::size_t LineStart = 0; LineStart < Text.size();)
+        {
+            const std::size_t LineEnd = Text.find('\n', LineStart);
+            const std::size_t WrapEnd =
+                LineEnd == std::string::npos ? Text.size() : LineEnd + 1;
+            std::size_t FirstNonSpace = LineStart;
+            while (FirstNonSpace < WrapEnd
+                && (Text[FirstNonSpace] == ' ' || Text[FirstNonSpace] == '\t'))
+                ++FirstNonSpace;
+            const bool bMatrixPragma =
+                Text.compare(FirstNonSpace, 19, "#pragma pack_matrix") == 0;
+            if (!bMatrixPragma)
+                Filtered.append(Text, LineStart, WrapEnd - LineStart);
+            LineStart = WrapEnd;
+        }
+
+        // Slang's HLSL frontend synthesizes a type named
+        // SLANG_ParameterGroup_<cbuffer> for each cbuffer, which collides with
+        // the helper structs Slang itself emits around cbuffer bodies. Rename
+        // the generated helper type before feeding the HLSL back to Slang.
+        const std::string ParameterGroupPrefix = "SLANG_ParameterGroup_";
+        const std::string SanitizedParameterGroupPrefix = "TelosParameterGroup_";
+        std::string Sanitized;
+        Sanitized.reserve(Filtered.size());
+        for (std::size_t Index = 0; Index < Filtered.size();)
+        {
+            if (Filtered.compare(Index, ParameterGroupPrefix.size(),
+                    ParameterGroupPrefix) == 0)
+            {
+                Sanitized.append(SanitizedParameterGroupPrefix);
+                Index += ParameterGroupPrefix.size();
+            }
+            else
+            {
+                Sanitized.push_back(Filtered[Index++]);
+            }
+        }
+
+        const auto SpaceForClass = [](char RegisterClass, uint32_t& OutSpace)
+        {
+            switch (RegisterClass)
+            {
+            case 'b': OutSpace = ShaderRegisterSpaces::UniformBuffer; return true;
+            case 't': OutSpace = ShaderRegisterSpaces::Texture; return true;
+            case 's': OutSpace = ShaderRegisterSpaces::Sampler; return true;
+            case 'u': OutSpace = ShaderRegisterSpaces::Storage; return true;
+            default: return false;
+            }
+        };
+        const auto IsIdentifierCharacter = [](char Character)
+        {
+            return std::isalnum(static_cast<unsigned char>(Character)) != 0
+                || Character == '_';
+        };
+
+        std::string Rewritten;
+        Rewritten.reserve(Sanitized.size() + 64);
+        for (std::size_t Index = 0; Index < Sanitized.size();)
+        {
+            const bool bRegisterToken =
+                Sanitized.compare(Index, 8, "register") == 0
+                && (Index == 0 || !IsIdentifierCharacter(Sanitized[Index - 1]))
+                && (Index + 8 >= Sanitized.size()
+                    || !IsIdentifierCharacter(Sanitized[Index + 8]));
+            if (bRegisterToken)
+            {
+                std::size_t OpenParen = Index + 8;
+                while (OpenParen < Sanitized.size()
+                    && (Sanitized[OpenParen] == ' ' || Sanitized[OpenParen] == '\t'))
+                    ++OpenParen;
+                if (OpenParen < Sanitized.size() && Sanitized[OpenParen] == '(')
+                {
+                    const std::size_t CloseParen = Sanitized.find(')', OpenParen + 1);
+                    if (CloseParen != std::string::npos)
+                    {
+                        std::size_t Cursor = OpenParen + 1;
+                        while (Cursor < CloseParen && Sanitized[Cursor] == ' ')
+                            ++Cursor;
+                        const char RegisterClass = Cursor < CloseParen
+                            ? static_cast<char>(std::tolower(
+                                static_cast<unsigned char>(Sanitized[Cursor])))
+                            : '\0';
+                        uint32_t RegisterSpace = 0;
+                        if (SpaceForClass(RegisterClass, RegisterSpace))
+                        {
+                            ++Cursor;
+                            const std::size_t DigitStart = Cursor;
+                            while (Cursor < CloseParen
+                                && std::isdigit(static_cast<unsigned char>(
+                                    Sanitized[Cursor])) != 0)
+                                ++Cursor;
+                            if (Cursor > DigitStart)
+                            {
+                                const std::string RegisterIndex =
+                                    Sanitized.substr(DigitStart, Cursor - DigitStart);
+                                std::size_t Tail = Cursor;
+                                while (Tail < CloseParen && Sanitized[Tail] == ' ')
+                                    ++Tail;
+                                const bool bOnlyOptionalSpace =
+                                    Tail == CloseParen
+                                    || Sanitized[Tail] == ',';
+                                if (bOnlyOptionalSpace)
+                                {
+                                    Rewritten.append("register(");
+                                    Rewritten.push_back(RegisterClass);
+                                    Rewritten.append(RegisterIndex);
+                                    Rewritten.append(", space");
+                                    Rewritten.append(std::to_string(RegisterSpace));
+                                    Rewritten.push_back(')');
+                                    Index = CloseParen + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rewritten.push_back(Sanitized[Index++]);
+        }
+
+        TArray<uint8_t> NewBytes;
+        NewBytes.SetNum(static_cast<int32_t>(Rewritten.size()));
+        std::memcpy(NewBytes.GetData(), Rewritten.data(), Rewritten.size());
+        if (!FFileSystem::WriteFileAtomically(HlslPath, NewBytes))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Could not write generated HLSL with lowered descriptor spaces.");
+            return false;
+        }
+        return true;
+    }
+
     struct FJsonValue
     {
         enum class EKind { Null, Boolean, Number, String, Object, Array } Kind = EKind::Null;
@@ -1208,9 +1364,15 @@ bool FShaderCompiler::CompileToTarget(
     const FString DependencyFilePath = Desc.DependencyFilePath.IsEmpty()
         ? FString((std::string(OutputPath.CStr(), static_cast<std::size_t>(OutputPath.Len())) + ".d").c_str())
         : FPaths::GetAbsolutePath(Desc.DependencyFilePath);
+    const bool bLowerHlslRegisterSpaces = Desc.Target == "dxil";
+    const FString HlslIntermediatePath = bLowerHlslRegisterSpaces
+        ? FString((std::string(OutputPath.CStr(), static_cast<std::size_t>(OutputPath.Len())) + ".hlsl").c_str())
+        : FString();
     FFileSystem::RemoveFile(OutputPath);
     FFileSystem::RemoveFile(ReflectionFilePath);
     FFileSystem::RemoveFile(DependencyFilePath);
+    if (!HlslIntermediatePath.IsEmpty())
+        FFileSystem::RemoveFile(HlslIntermediatePath);
     const FString CompilerPath = ResolveSlangCompiler(Desc.SlangCompilerPath);
     if (CompilerPath.IsEmpty())
     {
@@ -1219,71 +1381,156 @@ bool FShaderCompiler::CompileToTarget(
         return false;
     }
 
-    TArray<FString> Arguments;
-    Arguments.Add(SourcePath);
-    Arguments.Add("-target");
-    Arguments.Add(Desc.Target);
-    if (!Desc.Profile.IsEmpty())
+    const auto CleanupFailedCompile = [&]()
     {
-        Arguments.Add("-profile");
-        Arguments.Add(Desc.Profile);
-    }
-    if (Desc.Target == "spirv")
-    {
-        // Slang names SPIR-V entry points "main" by default. Keep the engine
-        // entry point name so RHI backends can address the compiled stage.
-        Arguments.Add("-fvk-use-entrypoint-name");
-
-        // RHI descriptor layouts use one binding namespace. HLSL's b/t/s/u
-        // register classes are independent, so ask Slang to apply the engine's
-        // class shifts even to resources without explicit register annotations.
-        const auto AddBindingShift = [&Arguments](const char* Option, uint32_t Shift)
-        {
-            Arguments.Add(Option);
-            Arguments.Add(FString(std::to_string(Shift).c_str()));
-            Arguments.Add("all");
-        };
-        AddBindingShift("-fvk-b-shift", Desc.BindingShifts.UniformBuffer);
-        AddBindingShift("-fvk-t-shift", Desc.BindingShifts.Texture);
-        AddBindingShift("-fvk-s-shift", Desc.BindingShifts.Sampler);
-        AddBindingShift("-fvk-u-shift", Desc.BindingShifts.Storage);
-    }
-    Arguments.Add(Desc.bColumnMajorMatrices
-        ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
-    Arguments.Add("-entry");
-    Arguments.Add(Desc.EntryPoint);
-    Arguments.Add("-stage");
-    Arguments.Add(GetStageName(Desc.Stage));
-    Arguments.Add("-o");
-    Arguments.Add(OutputPath);
-    Arguments.Add("-depfile");
-    Arguments.Add(DependencyFilePath);
-    if (OutInterface || OutReflection)
-    {
-        Arguments.Add("-reflection-json");
-        Arguments.Add(ReflectionFilePath);
-    }
-
-    for (const FString& IncludeDirectory : Desc.IncludeDirectories)
-    {
-        Arguments.Add("-I");
-        Arguments.Add(IncludeDirectory);
-    }
-    for (const FString& Definition : Desc.Definitions)
-    {
-        Arguments.Add("-D");
-        Arguments.Add(Definition);
-    }
-
-    if (!RunSlang(CompilerPath, Arguments, Desc.WorkingDirectory))
-    {
-        if (!Desc.bKeepIntermediate)
-        {
-            FFileSystem::RemoveFile(OutputPath);
-        }
+        FFileSystem::RemoveFile(OutputPath);
         FFileSystem::RemoveFile(ReflectionFilePath);
         FFileSystem::RemoveFile(DependencyFilePath);
-        return false;
+        if (!HlslIntermediatePath.IsEmpty() && !Desc.bKeepIntermediate)
+            FFileSystem::RemoveFile(HlslIntermediatePath);
+    };
+    const auto AddStageArguments = [&](TArray<FString>& Arguments,
+        const FString& InputPath, const FString& Target)
+    {
+        Arguments.Add(InputPath);
+        Arguments.Add("-target");
+        Arguments.Add(Target);
+        if (!Desc.Profile.IsEmpty())
+        {
+            Arguments.Add("-profile");
+            Arguments.Add(Desc.Profile);
+        }
+        Arguments.Add(Desc.bColumnMajorMatrices
+            ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
+        Arguments.Add("-entry");
+        Arguments.Add(Desc.EntryPoint);
+        Arguments.Add("-stage");
+        Arguments.Add(GetStageName(Desc.Stage));
+    };
+
+    // Direct3D 12 requires the compiled DXIL bindings to carry the same
+    // register spaces as the engine pipeline layouts. Slang's DXIL target
+    // assigns space 0 to implicit HLSL register classes, so generate HLSL
+    // first, lower its register annotations to explicit engine spaces, and
+    // assemble that HLSL into the final DXIL container.
+    if (bLowerHlslRegisterSpaces)
+    {
+        TArray<FString> HlslArguments;
+        HlslArguments.Add(SourcePath);
+        HlslArguments.Add("-target");
+        HlslArguments.Add("hlsl");
+        if (!Desc.Profile.IsEmpty())
+        {
+            HlslArguments.Add("-profile");
+            HlslArguments.Add(Desc.Profile);
+        }
+        HlslArguments.Add(Desc.bColumnMajorMatrices
+            ? "-matrix-layout-column-major" : "-matrix-layout-row-major");
+        HlslArguments.Add("-entry");
+        HlslArguments.Add(Desc.EntryPoint);
+        HlslArguments.Add("-stage");
+        HlslArguments.Add(GetStageName(Desc.Stage));
+        HlslArguments.Add("-o");
+        HlslArguments.Add(HlslIntermediatePath);
+        HlslArguments.Add("-depfile");
+        HlslArguments.Add(DependencyFilePath);
+        if (OutInterface || OutReflection)
+        {
+            HlslArguments.Add("-reflection-json");
+            HlslArguments.Add(ReflectionFilePath);
+        }
+        for (const FString& IncludeDirectory : Desc.IncludeDirectories)
+        {
+            HlslArguments.Add("-I");
+            HlslArguments.Add(IncludeDirectory);
+        }
+        for (const FString& Definition : Desc.Definitions)
+        {
+            HlslArguments.Add("-D");
+            HlslArguments.Add(Definition);
+        }
+        if (!RunSlang(CompilerPath, HlslArguments, Desc.WorkingDirectory))
+        {
+            CleanupFailedCompile();
+            return false;
+        }
+
+        uint64_t HlslSize = 0;
+        if (!FFileSystem::IsRegularFile(HlslIntermediatePath)
+            || !FFileSystem::GetFileSize(HlslIntermediatePath, HlslSize) || HlslSize == 0)
+        {
+            TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no intermediate HLSL output.");
+            CleanupFailedCompile();
+            return false;
+        }
+        if (!RewriteGeneratedHlslRegisterSpaces(HlslIntermediatePath))
+        {
+            CleanupFailedCompile();
+            return false;
+        }
+
+        TArray<FString> BytecodeArguments;
+        AddStageArguments(BytecodeArguments, HlslIntermediatePath, Desc.Target);
+        BytecodeArguments.Add("-o");
+        BytecodeArguments.Add(OutputPath);
+        if (!RunSlang(CompilerPath, BytecodeArguments, Desc.WorkingDirectory))
+        {
+            CleanupFailedCompile();
+            return false;
+        }
+        if (!Desc.bKeepIntermediate)
+            FFileSystem::RemoveFile(HlslIntermediatePath);
+    }
+    else
+    {
+        TArray<FString> Arguments;
+        AddStageArguments(Arguments, SourcePath, Desc.Target);
+        if (Desc.Target == "spirv")
+        {
+            // Slang names SPIR-V entry points "main" by default. Keep the engine
+            // entry point name so RHI backends can address the compiled stage.
+            Arguments.Add("-fvk-use-entrypoint-name");
+
+            // RHI descriptor layouts use one binding namespace. HLSL's b/t/s/u
+            // register classes are independent, so ask Slang to apply the engine's
+            // class shifts even to resources without explicit register annotations.
+            const auto AddBindingShift = [&Arguments](const char* Option, uint32_t Shift)
+            {
+                Arguments.Add(Option);
+                Arguments.Add(FString(std::to_string(Shift).c_str()));
+                Arguments.Add("all");
+            };
+            AddBindingShift("-fvk-b-shift", Desc.BindingShifts.UniformBuffer);
+            AddBindingShift("-fvk-t-shift", Desc.BindingShifts.Texture);
+            AddBindingShift("-fvk-s-shift", Desc.BindingShifts.Sampler);
+            AddBindingShift("-fvk-u-shift", Desc.BindingShifts.Storage);
+        }
+        Arguments.Add("-o");
+        Arguments.Add(OutputPath);
+        Arguments.Add("-depfile");
+        Arguments.Add(DependencyFilePath);
+        if (OutInterface || OutReflection)
+        {
+            Arguments.Add("-reflection-json");
+            Arguments.Add(ReflectionFilePath);
+        }
+
+        for (const FString& IncludeDirectory : Desc.IncludeDirectories)
+        {
+            Arguments.Add("-I");
+            Arguments.Add(IncludeDirectory);
+        }
+        for (const FString& Definition : Desc.Definitions)
+        {
+            Arguments.Add("-D");
+            Arguments.Add(Definition);
+        }
+
+        if (!RunSlang(CompilerPath, Arguments, Desc.WorkingDirectory))
+        {
+            CleanupFailedCompile();
+            return false;
+        }
     }
 
     uint64_t OutputSize = 0;
@@ -1291,17 +1538,13 @@ bool FShaderCompiler::CompileToTarget(
         || !FFileSystem::GetFileSize(OutputPath, OutputSize) || OutputSize == 0)
     {
         TELOS_LOG(LogCore, Error, "[Shaders] Slang produced no target output.");
-        FFileSystem::RemoveFile(OutputPath);
-        FFileSystem::RemoveFile(ReflectionFilePath);
-        FFileSystem::RemoveFile(DependencyFilePath);
+        CleanupFailedCompile();
         return false;
     }
     TArray<FString> Dependencies;
     if (!ReadSlangDependencies(DependencyFilePath, Dependencies))
     {
-        FFileSystem::RemoveFile(OutputPath);
-        FFileSystem::RemoveFile(ReflectionFilePath);
-        FFileSystem::RemoveFile(DependencyFilePath);
+        CleanupFailedCompile();
         TELOS_LOG(LogCore, Error, "[Shaders] Slang did not produce a valid dependency file.");
         return false;
     }
@@ -1315,9 +1558,7 @@ bool FShaderCompiler::CompileToTarget(
         if (!HasAnyBindingShift(Desc.BindingShifts)
             || !RewriteSpirvDescriptorBindingSpaces(OutputPath, Desc.BindingShifts))
         {
-            FFileSystem::RemoveFile(OutputPath);
-            FFileSystem::RemoveFile(ReflectionFilePath);
-            FFileSystem::RemoveFile(DependencyFilePath);
+            CleanupFailedCompile();
             if (!HasAnyBindingShift(Desc.BindingShifts))
             {
                 TELOS_LOG(LogCore, Error,

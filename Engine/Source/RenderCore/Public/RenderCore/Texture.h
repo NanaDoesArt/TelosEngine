@@ -32,6 +32,10 @@ struct FTextureDesc
     EPixelFormat Format = EPixelFormat::RGBA8;
     bool bRenderTarget = false;
     bool bStorage = false;
+    // Depth formats default to attachment-only so backends can deny shader
+    // resource creation on depth images. Set this to also sample the depth
+    // texture; creation fails if the backend does not report sampled support.
+    bool bSampleable = false;
 
     bool IsValid() const
     {

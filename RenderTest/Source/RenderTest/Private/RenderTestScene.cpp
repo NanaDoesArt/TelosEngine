@@ -5,7 +5,7 @@
 #include "GameFramework/Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerUnit.h"
-#include "GameFramework/StaticMesh.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/World.h"
 #include "Logging/Log.h"
 #include "Math/Math.h"

@@ -177,7 +177,7 @@ namespace
 
     nri::StageBits ToNriStageMask(uint32_t Mask)
     {
-        nri::StageBits Result = nri::StageBits::ALL;
+        nri::StageBits Result = nri::StageBits::NONE;
         if (Mask & RHI_STAGE_VERTEX) Result = Result | nri::StageBits::VERTEX_SHADER;
         if (Mask & RHI_STAGE_FRAGMENT) Result = Result | nri::StageBits::FRAGMENT_SHADER;
         if (Mask & RHI_STAGE_COMPUTE) Result = Result | nri::StageBits::COMPUTE_SHADER;
@@ -305,6 +305,36 @@ namespace
         case ERHIVertexElement::BlendWeights: return 8;
         default: return 0;
         }
+    }
+
+    nri::AccessStage ToNriAccessStage(ERHIResourceState State);
+    nri::Layout ToNriLayout(ERHIResourceState State);
+
+    // Direct3D 12 copy command lists only accept COPY/NONE barrier sync and access
+    // flags, so non-copy states must be neutralized there (e.g. Common -> CopySource).
+    nri::AccessStage ToNriAccessStage(ERHIResourceState State, ERHICommandQueueType QueueType)
+    {
+        if (QueueType == ERHICommandQueueType::Copy
+            && State != ERHIResourceState::CopySource
+            && State != ERHIResourceState::CopyDestination)
+        {
+            return {};
+        }
+        return ToNriAccessStage(State);
+    }
+
+    nri::Layout ToNriLayout(ERHIResourceState State, ERHICommandQueueType QueueType)
+    {
+        if (QueueType == ERHICommandQueueType::Copy
+            && State != ERHIResourceState::Undefined
+            && State != ERHIResourceState::CopySource
+            && State != ERHIResourceState::CopyDestination)
+        {
+            // NRI maps Layout::GENERAL to D3D12_BARRIER_LAYOUT_COMMON, the only
+            // non-discard layout accepted by copy command lists.
+            return nri::Layout::GENERAL;
+        }
+        return ToNriLayout(State);
     }
 
     nri::AccessStage ToNriAccessStage(ERHIResourceState State)
@@ -1855,7 +1885,12 @@ FNRICommandList::~FNRICommandList()
 
 bool FNRICommandList::Begin()
 {
-    if (!Device || !Native || !DescriptorPool || bRecording || bRenderPass)
+    if (!Device || !Native || bRecording || bRenderPass)
+        return false;
+
+    // Copy command lists cannot bind descriptor heaps, so they carry no pool.
+    const bool bUsesDescriptors = GetQueueType() != ERHICommandQueueType::Copy;
+    if (bUsesDescriptors && !DescriptorPool)
         return false;
 
     // The caller waits for this command list's prior submission before reuse.
@@ -1869,7 +1904,8 @@ bool FNRICommandList::Begin()
     BoundDescriptorSets.Empty();
     Device->ResetCommandDescriptorPool(DescriptorPool);
 
-    if (Device->GetCore().BeginCommandBuffer(*Native, DescriptorPool) != nri::Result::SUCCESS)
+    if (Device->GetCore().BeginCommandBuffer(*Native, bUsesDescriptors ? DescriptorPool : nullptr)
+        != nri::Result::SUCCESS)
         return false;
     CurrentLayout = nullptr;
     bRecording = true;
@@ -2474,14 +2510,14 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
             const FRHITextureDesc& TextureDesc = Texture.GetDesc();
             nri::TextureBarrierDesc NativeBarrier{};
             NativeBarrier.texture = Texture.GetNative();
-            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before);
-            const nri::AccessStage After = ToNriAccessStage(Barrier.After);
+            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before, GetQueueType());
+            const nri::AccessStage After = ToNriAccessStage(Barrier.After, GetQueueType());
             NativeBarrier.before.access = Before.access;
             NativeBarrier.before.stages = Before.stages;
-            NativeBarrier.before.layout = ToNriLayout(Barrier.Before);
+            NativeBarrier.before.layout = ToNriLayout(Barrier.Before, GetQueueType());
             NativeBarrier.after.access = After.access;
             NativeBarrier.after.stages = After.stages;
-            NativeBarrier.after.layout = ToNriLayout(Barrier.After);
+            NativeBarrier.after.layout = ToNriLayout(Barrier.After, GetQueueType());
 
             if (Barrier.Subresource == 0xFFFFFFFFu)
             {
@@ -2527,14 +2563,14 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
             const FRHITextureDesc& TextureDesc = Texture->GetDesc();
             nri::TextureBarrierDesc NativeBarrier{};
             NativeBarrier.texture = Texture->GetNative();
-            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before);
-            const nri::AccessStage After = ToNriAccessStage(Barrier.After);
+            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before, GetQueueType());
+            const nri::AccessStage After = ToNriAccessStage(Barrier.After, GetQueueType());
             NativeBarrier.before.access = Before.access;
             NativeBarrier.before.stages = Before.stages;
-            NativeBarrier.before.layout = ToNriLayout(Barrier.Before);
+            NativeBarrier.before.layout = ToNriLayout(Barrier.Before, GetQueueType());
             NativeBarrier.after.access = After.access;
             NativeBarrier.after.stages = After.stages;
-            NativeBarrier.after.layout = ToNriLayout(Barrier.After);
+            NativeBarrier.after.layout = ToNriLayout(Barrier.After, GetQueueType());
 
             if (Barrier.Subresource == 0xFFFFFFFFu)
             {
@@ -2569,8 +2605,8 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
                 return false;
             nri::BufferBarrierDesc NativeBarrier{};
             NativeBarrier.buffer = Buffer->GetNative();
-            NativeBarrier.before = ToNriAccessStage(Barrier.Before);
-            NativeBarrier.after = ToNriAccessStage(Barrier.After);
+            NativeBarrier.before = ToNriAccessStage(Barrier.Before, GetQueueType());
+            NativeBarrier.after = ToNriAccessStage(Barrier.After, GetQueueType());
             BufferBarriers.push_back(NativeBarrier);
         }
         else
@@ -3939,8 +3975,8 @@ TUniquePtr<IRHICommandList> FNRIDevice::CreateCommandList(ERHICommandQueueType T
     if (Core.CreateCommandBuffer(*NriAllocator->GetNative(), CommandBuffer) != nri::Result::SUCCESS || !CommandBuffer)
         return {};
 
-    nri::DescriptorPool* Pool = CreateCommandDescriptorPool();
-    if (!Pool)
+    nri::DescriptorPool* Pool = Type == ERHICommandQueueType::Copy ? nullptr : CreateCommandDescriptorPool();
+    if (Type != ERHICommandQueueType::Copy && !Pool)
     {
         Core.DestroyCommandBuffer(CommandBuffer);
         return {};

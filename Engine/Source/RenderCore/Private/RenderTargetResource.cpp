@@ -264,10 +264,13 @@ namespace
         }
     }
 
+    // Depth targets are attachments first. Sampling is an optional capability
+    // reported separately as bSampled and is only required when a depth texture
+    // explicitly asks for shader-resource usage.
     bool IsUsableDepthFormat(IRHIDevice& Device, ERHIFormat Format)
     {
         const FRHIFormatCapabilities Caps = Device.GetFormatCapabilities(Format);
-        return Caps.bIsKnown && Caps.bDepthStencil && Caps.bSampled
+        return Caps.bIsKnown && Caps.bDepthStencil
             && (Caps.SupportedSampleCounts & (1u << 1)) != 0;
     }
 
@@ -1775,7 +1778,7 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         if (DepthFormat == ERHIFormat::Unknown)
         {
             TELOS_LOG(LogCore, Warning,
-                "[RenderCore] Device supports no sampleable depth format; creating target without depth.");
+                "[RenderCore] Device supports no depth-stencil format; creating target without depth.");
         }
         else
         {

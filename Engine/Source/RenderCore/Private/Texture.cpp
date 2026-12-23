@@ -1,5 +1,6 @@
 #include "RenderCore/Texture.h"
 
+#include "Core.h"
 #include "RHI/RHIDevice.h"
 
 namespace
@@ -61,8 +62,9 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
         || InDesc.Format == EPixelFormat::D32Float;
     if (bDepthFormat)
     {
-        RHIDesc.UsageFlags =
-            ERHITextureUsageFlags::DepthStencil | ERHITextureUsageFlags::ShaderResource;
+        RHIDesc.UsageFlags = ERHITextureUsageFlags::DepthStencil;
+        if (InDesc.bSampleable)
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::ShaderResource;
     }
     else
     {
@@ -84,7 +86,13 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
 
     TUniquePtr<IRHITexture> NewTexture = NativeDevice->CreateTexture(RHIDesc);
     if (!NewTexture.IsValid() || !NewTexture->IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Failed to create texture (format={}, extent={}x{}, usage={}, sampleable={}).",
+            static_cast<uint32_t>(InDesc.Format), InDesc.Width, InDesc.Height,
+            static_cast<uint32_t>(RHIDesc.UsageFlags), InDesc.bSampleable);
         return false;
+    }
 
     FRHITextureViewDesc ViewDesc;
     ViewDesc.Texture = NewTexture.Get();
