@@ -108,3 +108,27 @@ their target's SIMD configuration. CMake supplies the host C++ standard-library
 include paths, while developer source builds can use the matching Clang resource
 directory from the installed LLVM/Clang toolchain. Windows runtime DLLs are
 copied beside the executable as well.
+
+## Shader Cooker
+
+ShaderCooker is an optional developer build tool. It does not contain a shader
+compiler implementation: it links Engine::Shaders and invokes FShaderCompiler
+to compile a single Slang entry point with the engine's canonical backend target,
+profile, matrix convention, and binding layout. Its runtime engine-module
+dependency closure is staged beside the executable under
+BuildTools/<platform>/. The cooker itself is never copied into runtime project
+outputs.
+
+Runtime projects can declare build-time shader jobs in
+<Project>/Shaders/ShaderManifest.cmake using telos_add_shader(). Each entry names
+a source, stage, entry point, and one or more graphics backends. Cooked binaries
+and their reflection/metadata sidecars are written to
+Build/Binaries/<config>/<Project>/Assets/Shaders/ and run in the PRE_BUILD
+stage after reflection generation.
+
+The prebuilt cooker distribution is optional until a platform package is
+published. A project without a shader manifest does not require it. When a
+manifest is present, normal builds require the prebuilt tool; engine developers
+can build it from source with TELOS_ENGINE_DEVELOPER=ON using a full workspace
+configuration. TELOS_BUILD_TOOLS_ONLY=ON continues to support standalone tools
+such as HeaderTool and skips tools that link runtime engine modules.

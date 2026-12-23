@@ -26,6 +26,8 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
     set(BAKED_IN_MODULES "")
     set(BUILD_STAGE "")
     set(BUILD_TOOL_CAPABILITY "")
+    set(BUILD_TOOL_OPTIONAL OFF)
+    set(BUILD_TOOL_DEPENDENCY_MODULES "")
 
     include("${PROJECT_DIRECTORY}/Target.cmake")
 
@@ -47,9 +49,10 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
     endif()
 
     if(PROJECT_KIND STREQUAL "RUNTIME")
-        if(NOT BUILD_STAGE STREQUAL "" OR NOT BUILD_TOOL_CAPABILITY STREQUAL "")
+        if(NOT BUILD_STAGE STREQUAL "" OR NOT BUILD_TOOL_CAPABILITY STREQUAL ""
+            OR BUILD_TOOL_OPTIONAL OR BUILD_TOOL_DEPENDENCY_MODULES)
             message(FATAL_ERROR
-                "[Telos] Runtime project '${PROJECT_DIRECTORY}' cannot declare BUILD_STAGE or BUILD_TOOL_CAPABILITY.")
+                "[Telos] Runtime project '${PROJECT_DIRECTORY}' cannot declare build-tool-only properties.")
         endif()
 
         if(TARGET_TYPE STREQUAL "EXECUTABLE" AND NOT ENTRY_POINT_MODULE)
@@ -81,11 +84,23 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
             message(FATAL_ERROR
                 "[Telos] Build-tool project '${PROJECT_DIRECTORY}' declares invalid BUILD_TOOL_CAPABILITY '${BUILD_TOOL_CAPABILITY}'.")
         endif()
+        if(NOT BUILD_TOOL_OPTIONAL STREQUAL "ON" AND NOT BUILD_TOOL_OPTIONAL STREQUAL "OFF")
+            message(FATAL_ERROR
+                "[Telos] Build-tool project '${PROJECT_DIRECTORY}' must set BUILD_TOOL_OPTIONAL to ON or OFF.")
+        endif()
+        list(REMOVE_DUPLICATES BUILD_TOOL_DEPENDENCY_MODULES)
+        foreach(DEPENDENCY_MODULE IN LISTS BUILD_TOOL_DEPENDENCY_MODULES)
+            if(NOT DEPENDENCY_MODULE MATCHES "^[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$")
+                message(FATAL_ERROR
+                    "[Telos] Build-tool project '${PROJECT_DIRECTORY}' declares invalid module dependency '${DEPENDENCY_MODULE}'. Use Project::Module.")
+            endif()
+        endforeach()
     endif()
 
     foreach(PROPERTY_NAME
             PROJECT_KIND TARGET_TYPE DEVELOPER_ONLY ENTRY_POINT_MODULE
-            BAKED_IN_MODULES BUILD_STAGE BUILD_TOOL_CAPABILITY)
+            BAKED_IN_MODULES BUILD_STAGE BUILD_TOOL_CAPABILITY
+            BUILD_TOOL_OPTIONAL BUILD_TOOL_DEPENDENCY_MODULES)
         set(${PROPERTY_NAME} "${${PROPERTY_NAME}}" PARENT_SCOPE)
     endforeach()
 endfunction()

@@ -73,6 +73,20 @@ if(BUILD_TOOL_PROJECT)
         message(FATAL_ERROR "[Telos] Build-tool target '${PROJECT_NAME}' must be an executable.")
     endif()
 
+    if(BUILD_TOOL_DEPENDENCY_MODULES)
+        foreach(DEPENDENCY_MODULE IN LISTS BUILD_TOOL_DEPENDENCY_MODULES)
+            if(NOT TARGET "${DEPENDENCY_MODULE}")
+                message(FATAL_ERROR
+                    "[Telos] Build tool '${PROJECT_NAME}' requires module '${DEPENDENCY_MODULE}', "
+                    "but that runtime module is not configured. Configure the full engine workspace instead of TELOS_BUILD_TOOLS_ONLY.")
+            endif()
+        endforeach()
+        target_link_libraries("${PROJECT_NAME}" PRIVATE ${BUILD_TOOL_DEPENDENCY_MODULES})
+    endif()
+    set_property(GLOBAL PROPERTY
+        "TELOS_BUILD_TOOL_${PROJECT_NAME}_DEPENDENCY_MODULES"
+        "${BUILD_TOOL_DEPENDENCY_MODULES}")
+
     set(TELOS_BUILD_TOOLS_DIR
         "${CMAKE_SOURCE_DIR}/BuildTools/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}")
     file(MAKE_DIRECTORY "${TELOS_BUILD_TOOLS_DIR}")
