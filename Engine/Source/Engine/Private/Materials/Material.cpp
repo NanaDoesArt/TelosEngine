@@ -1,4 +1,10 @@
 #include "Materials/Material.h"
+#include "Materials/Shader.h"
+
+RShader* RMaterial::LoadShader(FString* OutError) const
+{
+    return Shader.Load<RShader>(OutError);
+}
 
 void RMaterial::Serialize(FArchive& Ar)
 {

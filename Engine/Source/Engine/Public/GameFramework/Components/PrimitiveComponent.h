@@ -18,6 +18,9 @@ struct FPrimitiveComponentRenderData
     TSharedPtr<FIndexBuffer> IndexBuffer;
     TSharedPtr<FShaderProgram> Program;
     FShaderProgramSourceDesc ShaderSource;
+    // Resolved from an authored RMaterial/RMaterialInstance on the Game Thread.
+    // The renderer consumes this immutable source description without touching assets.
+    FShaderProgramSourceDesc MaterialShaderSource;
 
     FShaderUniform ViewProjectionUniform;
     FShaderUniform WorldTransformUniform;

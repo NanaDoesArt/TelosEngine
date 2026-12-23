@@ -19,6 +19,8 @@ public:
     void SetShader(const FAssetReference& InShader) { Shader = InShader; }
     void SetShaderPath(const FString& InShaderPath) { Shader.SetPath(InShaderPath); }
 
+    RShader* LoadShader(FString* OutError = nullptr) const;
+
     void Serialize(FArchive& Ar) override;
 
 private:
