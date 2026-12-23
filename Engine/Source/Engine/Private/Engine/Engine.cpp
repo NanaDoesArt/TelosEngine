@@ -105,8 +105,16 @@ namespace
         FScenePrimitive Primitive;
         Primitive.VertexBuffer = Data.VertexBuffer;
         Primitive.IndexBuffer = Data.IndexBuffer;
-        Primitive.Program = Data.Program;
-        Primitive.ShaderSource = Data.ShaderSource;
+        // An assigned authored material takes precedence over the legacy
+        // component-level program/source path. The material source was resolved
+        // on the Game Thread; the Renderer compiles/caches it on its own thread.
+        const bool bHasMaterialShader = Data.MaterialShaderSource.IsGraphics();
+        Primitive.Program = bHasMaterialShader
+            ? TSharedPtr<FShaderProgram>()
+            : Data.Program;
+        Primitive.ShaderSource = bHasMaterialShader
+            ? Data.MaterialShaderSource
+            : Data.ShaderSource;
         Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
         Primitive.WorldTransformUniform = Data.WorldTransformUniform;
         if (Data.BaseColorSampler.IsValid() && Data.BaseColorTexture.IsValid())
