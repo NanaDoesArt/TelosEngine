@@ -43,6 +43,7 @@ SamplerState u_sceneSampler;
 
 struct FragmentInput
 {
+    float4 Position : SV_Position;
     float2 UV : TEXCOORD0;
 };
 
