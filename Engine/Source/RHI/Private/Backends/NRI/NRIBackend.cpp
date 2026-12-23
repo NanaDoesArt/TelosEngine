@@ -3814,6 +3814,9 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
             ? nri::CullMode::FRONT : nri::CullMode::BACK;
     }
     Rasterization.frontCounterClockwise = Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
+    // Scissor rectangles are set dynamically through CmdSetScissors; the
+    // pipeline must enable scissor testing for those rectangles to take effect.
+    Rasterization.scissorEnable = true;
     Rasterization.depthClamp = Desc.State.bDepthClampEnabled;
     Rasterization.depthBias.constant = Desc.State.DepthBiasConstant;
     Rasterization.depthBias.slope = Desc.State.DepthBiasSlope;
