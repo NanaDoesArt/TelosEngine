@@ -6,6 +6,55 @@
 
 namespace
 {
+    uint64_t MakeMaterialShaderSourceHash(const FShaderProgramSourceDesc& Source)
+    {
+        uint64_t Hash = 1469598103934665603ull;
+        const auto MixByte = [&Hash](uint8_t Value)
+        {
+            Hash ^= Value;
+            Hash *= 1099511628211ull;
+        };
+        const auto MixInteger = [&MixByte](uint64_t Value)
+        {
+            for (uint32_t Shift = 0; Shift < 64; Shift += 8)
+                MixByte(static_cast<uint8_t>(Value >> Shift));
+        };
+        const auto MixString = [&MixByte](const FString& Value)
+        {
+            const char* Text = Value.CStr();
+            if (Text)
+            {
+                while (*Text)
+                    MixByte(static_cast<uint8_t>(*Text++));
+            }
+            // Delimit adjacent strings so different field boundaries cannot alias.
+            MixByte(0xff);
+        };
+        const auto MixStringArray = [&MixInteger, &MixString](const TArray<FString>& Values)
+        {
+            MixInteger(static_cast<uint64_t>(Values.Num()));
+            for (const FString& Value : Values)
+                MixString(Value);
+        };
+
+        MixString(Source.VertexSourcePath);
+        MixString(Source.FragmentSourcePath);
+        MixString(Source.ComputeSourcePath);
+        MixString(Source.VertexSource);
+        MixString(Source.FragmentSource);
+        MixString(Source.ComputeSource);
+        MixString(Source.VertexEntryPoint);
+        MixString(Source.FragmentEntryPoint);
+        MixString(Source.ComputeEntryPoint);
+        MixString(Source.ShaderSourceIdentity);
+        MixString(Source.WorkingDirectory);
+        MixStringArray(Source.IncludeDirectories);
+        MixStringArray(Source.Definitions);
+        MixString(Source.DebugName);
+        MixByte(Source.bKeepIntermediate ? 1 : 0);
+        return Hash == 0 ? 1 : Hash;
+    }
+
     bool IsMaterialUniformTypeCompatible(
         EMaterialParameterType Type,
         const FShaderProgramParameter& Parameter)
@@ -228,6 +277,13 @@ namespace
     }
 }
 
+void FMaterial::SetShaderSource(const FShaderProgramSourceDesc& InSource)
+{
+    ShaderSource = InSource;
+    ShaderSourceHash = MakeMaterialShaderSourceHash(ShaderSource);
+    InvalidateNamedBindingCache();
+}
+
 void FMaterial::InvalidateNamedBindingCache()
 {
     ++ParameterRevision;
@@ -246,14 +302,12 @@ bool FMaterial::ResolveNamedBindings(
     FShaderProgram& ResolvedProgram,
     const TSharedPtr<FShaderProgram>& ProgramOwner) const
 {
-    TSharedPtr<FShaderProgram> StrongOwner;
-    if (ProgramOwner.IsValid() && ProgramOwner.Get() == &ResolvedProgram)
-        StrongOwner = ProgramOwner;
-    else if (Program.IsValid() && Program.Get() == &ResolvedProgram)
-        StrongOwner = Program;
-
+    // Compare raw identities first. Copying ProgramOwner into a temporary
+    // TSharedPtr on every cache hit would add and release two references per draw.
+    const bool bProgramOwnerMatches = ProgramOwner.Get() == &ResolvedProgram;
+    const bool bMaterialProgramMatches = Program.Get() == &ResolvedProgram;
     const uint64_t ProgramParameterVersion = ResolvedProgram.GetParameterVersion();
-    if (StrongOwner.IsValid()
+    if ((bProgramOwnerMatches || bMaterialProgramMatches)
         && CachedProgramOwner.Get() == &ResolvedProgram
         && CachedProgram == &ResolvedProgram
         && CachedProgramParameterVersion == ProgramParameterVersion
@@ -261,6 +315,12 @@ bool FMaterial::ResolveNamedBindings(
     {
         return bResolvedNamedBindingsValid;
     }
+
+    TSharedPtr<FShaderProgram> StrongOwner;
+    if (bProgramOwnerMatches)
+        StrongOwner = ProgramOwner;
+    else if (bMaterialProgramMatches)
+        StrongOwner = Program;
 
     CachedProgram = &ResolvedProgram;
     CachedProgramOwner = StrongOwner;
