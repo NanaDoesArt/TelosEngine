@@ -57,6 +57,7 @@ namespace
 
             OutSource.VertexSourcePath = Shader->GetSourcePath();
             OutSource.FragmentSourcePath = Shader->GetSourcePath();
+            OutSource.ShaderSourceIdentity = Shader->GetSourcePath();
             OutSource.VertexEntryPoint = Shader->GetVertexEntryPoint();
             OutSource.FragmentEntryPoint = Shader->GetFragmentEntryPoint();
             OutSource.DebugName = Shader->GetSourcePath();

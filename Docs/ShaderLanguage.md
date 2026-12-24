@@ -220,9 +220,21 @@ development fallback and the catalog for already-cooked programs.
   their generated names are retained with the RenderCore program metadata.
 - ShaderCooker discovers project source files and attributed entry points,
   compiles each selected backend, and writes a generated ShaderCatalog.json
-  with paths relative to Assets/Shaders. The runtime catalog loader and cooked
-  binary path are still being integrated; runtime shader creation currently
-  compiles from the source description.
+  with paths relative to Assets/Shaders. The runtime shader factory locates
+  that catalog beside the executable, resolves an entry by project-relative
+  source identity, stage, entry point, and active backend, then loads the
+  compiled binary and its reflection/dependency sidecars without invoking
+  Slang. Reflection is reconstructed through the same compiler metadata path
+  used by source compilation; shader-interface validation, capability checks,
+  OpenGL SPIR-V lowering, and RHI program creation remain shared.
+- If the cooked catalog or requested record/artifacts are unavailable, the
+  factory falls back to compiling the source description. Packaged projects
+  should ship a complete catalog and its referenced artifacts so this
+  development fallback is not required.
+- Runtime GPU programs are cached by the rendering layer. A separate persistent
+  runtime stage cache with content/compiler fingerprints is not implemented;
+  build-time dependency tracking and compiler-tool dependencies currently
+  determine when cooked artifacts are regenerated.
 - The compiler records Slang depfile paths, including imported sources, in
   `FShaderStageReflection::Dependencies`, then carries them into the created
   RenderCore program as `GetSourceDependencies()` metadata.

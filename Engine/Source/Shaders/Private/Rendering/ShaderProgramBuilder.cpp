@@ -702,9 +702,12 @@ namespace
     {
         const FShaderCompileDesc& Vertex;
         const FShaderCompileDesc& Fragment;
+        bool bEnabled = true;
 
         ~FShaderOutputCleanup()
         {
+            if (!bEnabled)
+                return;
             if (!Vertex.bKeepIntermediate && !Vertex.OutputPath.IsEmpty())
                 FFileSystem::RemoveFile(Vertex.OutputPath);
             if (!Fragment.bKeepIntermediate && !Fragment.OutputPath.IsEmpty())
@@ -715,13 +718,12 @@ namespace
     struct FComputeShaderOutputCleanup
     {
         const FShaderCompileDesc& Compute;
+        bool bEnabled = true;
 
         ~FComputeShaderOutputCleanup()
         {
-            if (!Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
-            {
+            if (bEnabled && !Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
                 FFileSystem::RemoveFile(Compute.OutputPath);
-            }
         }
     };
 
@@ -885,10 +887,12 @@ namespace
     bool CompileComputeProgram(
         FRenderDevice& Device,
         const FShaderProgramCompileDesc& Desc,
-        FShaderProgram& OutProgram)
+        FShaderProgram& OutProgram,
+        bool bUseCooked)
     {
         if (Desc.ComputeShader.Stage != EShaderStage::Compute
-            || !Desc.ComputeShader.IsValid())
+            || Desc.ComputeShader.OutputPath.IsEmpty()
+            || (!bUseCooked && !Desc.ComputeShader.IsValid()))
         {
             return false;
         }
@@ -900,10 +904,24 @@ namespace
         {
             return false;
         }
-        FComputeShaderOutputCleanup Cleanup{ EffectiveDesc.ComputeShader };
+        FComputeShaderOutputCleanup Cleanup{ EffectiveDesc.ComputeShader, !bUseCooked };
 
         FShaderStageReflection Reflection;
-        if (!FShaderCompiler::CompileComputeToTarget(EffectiveDesc.ComputeShader, &Reflection))
+        const bool bStageLoaded = bUseCooked
+            ? FShaderCompiler::LoadCompiledStage(
+                EffectiveDesc.ComputeShader.OutputPath,
+                EffectiveDesc.ComputeShader.ReflectionPath.IsEmpty()
+                    ? FString((std::string(EffectiveDesc.ComputeShader.OutputPath.CStr())
+                        + ".reflection.json").c_str())
+                    : EffectiveDesc.ComputeShader.ReflectionPath,
+                EffectiveDesc.ComputeShader.DependencyFilePath,
+                EShaderStage::Compute,
+                EffectiveDesc.ComputeShader.EntryPoint,
+                EffectiveDesc.ComputeShader.BindingShifts,
+                nullptr, &Reflection)
+            : FShaderCompiler::CompileComputeToTarget(
+                EffectiveDesc.ComputeShader, &Reflection);
+        if (!bStageLoaded)
             return false;
 
         TArray<FShaderProgramParameter> ProgramParameters;
@@ -944,16 +962,19 @@ namespace
     }
 }
 
-bool FShaderProgramBuilder::CompileAndCreate(
+static bool CreateProgramInternal(
     FRenderDevice& Device,
     const FShaderProgramCompileDesc& Desc,
-    FShaderProgram& OutProgram)
+    FShaderProgram& OutProgram,
+    bool bUseCooked)
 {
     if (Desc.IsCompute())
-        return CompileComputeProgram(Device, Desc, OutProgram);
+        return CompileComputeProgram(Device, Desc, OutProgram, bUseCooked);
 
-    if (!Desc.VertexShader.IsValid()
-        || !Desc.FragmentShader.IsValid()
+    if (Desc.VertexShader.OutputPath.IsEmpty()
+        || Desc.FragmentShader.OutputPath.IsEmpty()
+        || (!bUseCooked
+            && (!Desc.VertexShader.IsValid() || !Desc.FragmentShader.IsValid()))
         || Desc.VertexShader.Stage != EShaderStage::Vertex
         || Desc.FragmentShader.Stage != EShaderStage::Fragment
         || Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath)
@@ -986,14 +1007,37 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FShaderStageInterface FragmentInterface;
     FShaderStageReflection VertexReflection;
     FShaderStageReflection FragmentReflection;
-    FShaderOutputCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
-    if (!FShaderCompiler::CompileProgramToTarget(
-        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
-        &VertexInterface, &FragmentInterface,
-        &VertexReflection, &FragmentReflection))
-    {
+    FShaderOutputCleanup Cleanup{
+        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader, !bUseCooked};
+    const bool bStagesReady = bUseCooked
+        ? FShaderCompiler::LoadCompiledStage(
+            EffectiveDesc.VertexShader.OutputPath,
+            EffectiveDesc.VertexShader.ReflectionPath.IsEmpty()
+                ? FString((std::string(EffectiveDesc.VertexShader.OutputPath.CStr())
+                    + ".reflection.json").c_str())
+                : EffectiveDesc.VertexShader.ReflectionPath,
+            EffectiveDesc.VertexShader.DependencyFilePath,
+            EShaderStage::Vertex,
+            EffectiveDesc.VertexShader.EntryPoint,
+            EffectiveDesc.VertexShader.BindingShifts,
+            &VertexInterface, &VertexReflection)
+            && FShaderCompiler::LoadCompiledStage(
+                EffectiveDesc.FragmentShader.OutputPath,
+                EffectiveDesc.FragmentShader.ReflectionPath.IsEmpty()
+                    ? FString((std::string(EffectiveDesc.FragmentShader.OutputPath.CStr())
+                        + ".reflection.json").c_str())
+                    : EffectiveDesc.FragmentShader.ReflectionPath,
+                EffectiveDesc.FragmentShader.DependencyFilePath,
+                EShaderStage::Fragment,
+                EffectiveDesc.FragmentShader.EntryPoint,
+                EffectiveDesc.FragmentShader.BindingShifts,
+                &FragmentInterface, &FragmentReflection)
+        : FShaderCompiler::CompileProgramToTarget(
+            EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
+            &VertexInterface, &FragmentInterface,
+            &VertexReflection, &FragmentReflection);
+    if (!bStagesReady)
         return false;
-    }
 
     TArray<FShaderProgramParameter> ProgramParameters;
     if (!MergeStageParameters(VertexReflection, ERHIShaderStage::Vertex, ProgramParameters)
@@ -1106,6 +1150,22 @@ bool FShaderProgramBuilder::CompileAndCreate(
 
     OutProgram = eastl::move(CreatedProgram);
     return true;
+}
+
+bool FShaderProgramBuilder::CompileAndCreate(
+    FRenderDevice& Device,
+    const FShaderProgramCompileDesc& Desc,
+    FShaderProgram& OutProgram)
+{
+    return CreateProgramInternal(Device, Desc, OutProgram, false);
+}
+
+bool FShaderProgramBuilder::CreateFromCooked(
+    FRenderDevice& Device,
+    const FShaderProgramCompileDesc& Desc,
+    FShaderProgram& OutProgram)
+{
+    return CreateProgramInternal(Device, Desc, OutProgram, true);
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(

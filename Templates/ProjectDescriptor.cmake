@@ -60,9 +60,9 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
         endif()
         list(REMOVE_DUPLICATES SHADER_BACKENDS)
         foreach(SHADER_BACKEND IN LISTS SHADER_BACKENDS)
-            if(NOT SHADER_BACKEND MATCHES "^(Vulkan|Direct3D11|Direct3D12|OpenGL)$")
+            if(NOT SHADER_BACKEND MATCHES "^(Vulkan|Direct3D11|Direct3D12|Metal|OpenGL)$")
                 message(FATAL_ERROR
-                    "[Telos] Project '${PROJECT_DIRECTORY}' declares unsupported SHADER_BACKENDS entry '${SHADER_BACKEND}'. Supported values are Vulkan, Direct3D11, Direct3D12, and OpenGL.")
+                    "[Telos] Project '${PROJECT_DIRECTORY}' declares unsupported SHADER_BACKENDS entry '${SHADER_BACKEND}'. Supported values are Vulkan, Direct3D11, Direct3D12, Metal, and OpenGL.")
             endif()
         endforeach()
 

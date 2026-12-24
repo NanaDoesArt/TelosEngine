@@ -33,7 +33,7 @@ namespace
             << "  --output-root <Build/Binaries/Config/Project>\n"
             << "  --depfile <shader-cook.d>\n"
             << "  --stamp <shader-cook.stamp>\n"
-            << "  --backend <Vulkan|Direct3D11|Direct3D12|OpenGL> (repeatable)\n\n"
+            << "  --backend <Vulkan|Direct3D11|Direct3D12|Metal|OpenGL> (repeatable)\n\n"
             << "Optional (repeatable):\n"
             << "  --include <directory>\n"
             << "  --define <name[=value]>\n"
@@ -139,11 +139,13 @@ namespace
             OutBackend = EShaderCompilerBackend::Direct3D11;
         else if (Normalized == "direct3d12" || Normalized == "d3d12")
             OutBackend = EShaderCompilerBackend::Direct3D12;
+        else if (Normalized == "metal")
+            OutBackend = EShaderCompilerBackend::Metal;
         else if (Normalized == "opengl") OutBackend = EShaderCompilerBackend::OpenGL;
         else
         {
             std::cerr << "Unsupported shader backend: " << Value
-                      << ". Supported backends are Vulkan, Direct3D11, Direct3D12, and OpenGL.\n";
+                      << ". Supported backends are Vulkan, Direct3D11, Direct3D12, Metal, and OpenGL.\n";
             return false;
         }
         return true;

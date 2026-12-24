@@ -198,6 +198,8 @@ struct FShaderCompileDesc
     FString EntryPoint;
     EShaderStage Stage = EShaderStage::Vertex;
     FString OutputPath;
+    // Optional explicit sidecar paths used by cooked shader catalogs.
+    FString ReflectionPath;
     FString DependencyFilePath;
 
     // Optional override. When empty, the engine resolves its checked-in BuildTools
@@ -301,4 +303,17 @@ public:
     static bool CompileComputeToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageReflection* OutReflection = nullptr);
+
+    // Loads a stage that was previously produced by CompileToTarget/CookProject.
+    // No compiler process is launched; the existing binary and Slang reflection
+    // sidecar are validated and reconstructed into the same runtime metadata.
+    static bool LoadCompiledStage(
+        const FString& OutputPath,
+        const FString& ReflectionPath,
+        const FString& DependencyFilePath,
+        EShaderStage Stage,
+        const FString& EntryPoint,
+        const FShaderBindingShifts& BindingShifts,
+        FShaderStageInterface* OutInterface,
+        FShaderStageReflection* OutReflection);
 };
