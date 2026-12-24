@@ -40,6 +40,8 @@ private:
     struct FCachedProgram
     {
         FShaderProgramSourceDesc SourceDesc;
+        uint64_t SourceHash = 0;
+        bool bUsesMaterialSourceHash = false;
         TSharedPtr<FShaderProgram> Program;
         uint64_t LastUsed = 0;
     };
