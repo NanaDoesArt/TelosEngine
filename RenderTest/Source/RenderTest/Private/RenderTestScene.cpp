@@ -14,7 +14,8 @@
 bool CreateRenderTestScene(
     RWorld& World,
     RStaticMesh& ReferenceMesh,
-    RMaterialInterface& VertexColorMaterial)
+    RMaterialInterface& VertexColorMaterial,
+    bool bCreateReferenceTriangle)
 {
     WPlayerUnit* PlayerUnit = World.SpawnObject<WPlayerUnit>();
     if (!PlayerUnit)
@@ -36,6 +37,9 @@ bool CreateRenderTestScene(
         return false;
     }
     PlayerController->SetInputWindowId(Windows[0]->GetWindowId());
+
+    if (!bCreateReferenceTriangle)
+        return true;
 
     WObject* TriangleObject = World.SpawnObject<WObject>();
     if (!TriangleObject)
