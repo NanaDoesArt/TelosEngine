@@ -76,9 +76,9 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     if (!bSkipBackgroundClear && !BackgroundPass)
         return;
 
-    // Sample the surface/present path independently from SceneRenderer so
-    // long swap-chain waits can be distinguished from compositor command work.
-    const bool bCapturePerformance = (++PerformanceDiagnosticFrame % 120u) == 1u;
+    // Sample more frequently than the scene profiler: this path can be where
+    // a GPU-bound frame blocks, and its three phases are cheap to time.
+    const bool bCapturePerformance = (++PerformanceDiagnosticFrame % 30u) == 1u;
     using FPerformanceClock = std::chrono::steady_clock;
     const auto FrameStart = bCapturePerformance
         ? FPerformanceClock::now() : FPerformanceClock::time_point{};
