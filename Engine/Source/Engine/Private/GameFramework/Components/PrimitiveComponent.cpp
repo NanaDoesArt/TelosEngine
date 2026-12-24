@@ -105,6 +105,11 @@ void WPrimitiveComponent::SetPipelineState(const FRenderPipelineState& State)
 void WPrimitiveComponent::SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetGeometryRange");
+    bHasGeometryRangeOverride = true;
+    bGeometryRangeOverrideIsIndexed = false;
+    GeometryRangeOverrideCount = InVertexCount;
+    GeometryRangeOverrideFirst = InFirstVertex;
+
     RenderData.VertexCount = InVertexCount;
     RenderData.FirstVertex = InFirstVertex;
     RenderData.IndexCount = 0;
@@ -115,6 +120,11 @@ void WPrimitiveComponent::SetGeometryRange(uint32_t InVertexCount, uint32_t InFi
 void WPrimitiveComponent::SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetIndexedGeometryRange");
+    bHasGeometryRangeOverride = true;
+    bGeometryRangeOverrideIsIndexed = true;
+    GeometryRangeOverrideCount = InIndexCount;
+    GeometryRangeOverrideFirst = InFirstIndex;
+
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstIndex = InFirstIndex;
     MarkRenderStateDirty();
@@ -166,6 +176,7 @@ void WPrimitiveComponent::SetMeshGeometry(
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstVertex = 0;
     RenderData.FirstIndex = 0;
+    ApplyGeometryRangeOverride(InVertexCount, InIndexCount);
     MarkRenderStateDirty();
 }
 
@@ -186,6 +197,7 @@ void WPrimitiveComponent::SetMeshGeometryAndBounds(
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstVertex = 0;
     RenderData.FirstIndex = 0;
+    ApplyGeometryRangeOverride(InVertexCount, InIndexCount);
     RenderData.BoundsCenter[0] = BoundsCenter.X;
     RenderData.BoundsCenter[1] = BoundsCenter.Y;
     RenderData.BoundsCenter[2] = BoundsCenter.Z;
@@ -193,6 +205,36 @@ void WPrimitiveComponent::SetMeshGeometryAndBounds(
     RenderData.bHasBounds = BoundsRadius >= 0.0f;
     // Geometry and bounds are one render-state snapshot; publish one update.
     MarkRenderStateDirty();
+}
+
+void WPrimitiveComponent::ApplyGeometryRangeOverride(
+    uint32_t MeshVertexCount,
+    uint32_t MeshIndexCount)
+{
+    if (!bHasGeometryRangeOverride)
+        return;
+
+    const uint32_t AvailableCount = bGeometryRangeOverrideIsIndexed
+        ? MeshIndexCount : MeshVertexCount;
+    const bool bRangeFits =
+        GeometryRangeOverrideFirst <= AvailableCount
+        && GeometryRangeOverrideCount <= AvailableCount - GeometryRangeOverrideFirst;
+
+    if (bGeometryRangeOverrideIsIndexed)
+    {
+        // An incompatible replacement mesh must not expand the draw to its full
+        // range. Keep the authored range request, but disable drawing until a
+        // compatible mesh is assigned again.
+        RenderData.IndexCount = bRangeFits ? GeometryRangeOverrideCount : 0;
+        RenderData.FirstIndex = GeometryRangeOverrideFirst;
+    }
+    else
+    {
+        RenderData.VertexCount = bRangeFits ? GeometryRangeOverrideCount : 0;
+        RenderData.FirstVertex = GeometryRangeOverrideFirst;
+        RenderData.IndexCount = 0;
+        RenderData.FirstIndex = 0;
+    }
 }
 
 
