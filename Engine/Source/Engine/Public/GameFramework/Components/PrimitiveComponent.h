@@ -20,8 +20,7 @@ struct FPrimitiveComponentRenderData
     TSharedPtr<FShaderProgram> Program;
     FShaderProgramSourceDesc ShaderSource;
     // Resolved from an authored RMaterial/RMaterialInstance on the Game Thread.
-    // The renderer consumes this immutable source description without touching assets.
-    FShaderProgramSourceDesc MaterialShaderSource;
+    // The renderer consumes this immutable snapshot without touching assets.
     FMaterial ResolvedMaterial;
 
     FShaderUniform ViewProjectionUniform;
@@ -92,8 +91,7 @@ protected:
         uint32_t InVertexCount,
         uint32_t InIndexCount);
 
-    void SetMaterialShaderSource(const FShaderProgramSourceDesc& Source);
-    void SetResolvedMaterial(const FMaterial& Material);
+    void SetResolvedMaterial(FMaterial&& Material);
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();
 
