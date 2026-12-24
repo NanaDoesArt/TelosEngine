@@ -2133,8 +2133,7 @@ bool FNRICommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
         return false;
 
     FNRIPipelineLayout* NewLayout = &NriPipeline->GetLayout();
-    if (CurrentLayout != NewLayout)
-        RootDescriptorStates.clear();
+    RootDescriptorStates.clear();
     BoundDescriptorSets.Empty();
     CurrentLayout = NewLayout;
     CurrentBindPoint = nri::BindPoint::GRAPHICS;
@@ -2152,8 +2151,7 @@ bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
         return false;
 
     FNRIPipelineLayout* NewLayout = &NriPipeline->GetLayout();
-    if (CurrentLayout != NewLayout)
-        RootDescriptorStates.clear();
+    RootDescriptorStates.clear();
     BoundDescriptorSets.Empty();
     CurrentLayout = NewLayout;
     CurrentBindPoint = nri::BindPoint::COMPUTE;
@@ -2406,13 +2404,17 @@ bool FNRICommandList::SetBindingSet(
             return false;
 
         uint64_t DynamicOffset = 0;
+        bool bFoundDynamicOffset = false;
         for (uint32_t Index = 0; Index < DynamicOffsetCount; ++Index)
             if (DynamicOffsets[Index].RegisterSpace == RegisterSpace
                 && DynamicOffsets[Index].Binding == Dynamic.Binding)
             {
                 DynamicOffset = DynamicOffsets[Index].Offset;
+                bFoundDynamicOffset = true;
                 break;
             }
+        if (!bFoundDynamicOffset)
+            return false;
 
         const uint64_t BufferSize = Buffer->GetDesc().Size;
         if (DynamicOffset > BufferSize - Dynamic.ResourceBufferOffset
