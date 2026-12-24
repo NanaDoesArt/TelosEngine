@@ -4455,7 +4455,7 @@ ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
                 AcquireTextureEnd - AcquireStart).count();
         TELOS_LOG(LogCore, Info,
             "[RHI/NRI/Acquire] frame={} semaphoreRetirementWaitMs={} acquireNextTextureMs={} totalMs={} imageIndex={}",
-            FrameIndex,
+            FrameIndex + 1,
             RetirementWaitMs,
             AcquireTextureMs,
             TotalAcquireMs,

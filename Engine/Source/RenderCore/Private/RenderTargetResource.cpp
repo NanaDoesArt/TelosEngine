@@ -1641,7 +1641,8 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         {
             PerformanceBindingSetCreateMilliseconds +=
                 (FPlatformTime::Seconds() - BindingSetCreateStartSeconds) * 1000.0;
-            ++PerformanceBindingSetCreateCount;
+            PerformanceBindingSetCreateCount +=
+                static_cast<uint32_t>(NewCache.BindingSets.Num());
         }
         if (NewCache.BindingSets.Num() != Program.ResourceLayouts.Num())
         {
@@ -1925,7 +1926,7 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         const double TotalMilliseconds =
             (FPlatformTime::Seconds() - PerformancePassStartSeconds) * 1000.0;
         TELOS_LOG(LogCore, Info,
-            "[RenderCore/Perf] pass='{}' window={} fenceWaitMs={} bindingCacheResetMs={} framebufferCreateMs={} bindingSetCreateMs={} bindingSetCreates={} queueSubmitMs={} presentCallMs={} totalMs={}",
+            "[RenderCore/Perf] pass='{}' window={} fenceWaitMs={} bindingCacheResetMs={} framebufferCreateMs={} bindingSetCreateMs={} bindingSetsCreated={} queueSubmitMs={} presentCallMs={} totalMs={}",
             DebugName ? DebugName : "<unnamed>",
             bWindowPass,
             PerformanceFenceWaitMilliseconds,
