@@ -90,6 +90,13 @@ protected:
         const TSharedPtr<FIndexBuffer>& InIndexBuffer,
         uint32_t InVertexCount,
         uint32_t InIndexCount);
+    void SetMeshGeometryAndBounds(
+        const TSharedPtr<FVertexBuffer>& InVertexBuffer,
+        const TSharedPtr<FIndexBuffer>& InIndexBuffer,
+        uint32_t InVertexCount,
+        uint32_t InIndexCount,
+        const FVector3f& BoundsCenter,
+        float BoundsRadius);
 
     void SetResolvedMaterial(FMaterial&& Material);
     void MarkRenderStateDirty();

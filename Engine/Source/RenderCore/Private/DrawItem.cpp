@@ -41,6 +41,7 @@ bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
         || (IndexBuffer.IsValid() && Other.IndexBuffer.IsValid()
             && IndexBuffer->GetGeneration() != Other.IndexBuffer->GetGeneration())
         || Program.Get() != Other.Program.Get()
+        || !Material.HasSameTextureResources(Other.Material)
         || (Program.IsValid() && Other.Program.IsValid()
             && Program->GetResourceGeneration() != Other.Program->GetResourceGeneration()))
     {

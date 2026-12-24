@@ -18,13 +18,17 @@ bool WStaticMeshComponent::RefreshStaticMeshResources()
     FThreadContext::CheckGameThread("bool WStaticMeshComponent::RefreshStaticMeshResources");
 
     RStaticMesh* Mesh = StaticMesh.Get();
-    if (!Mesh)
+    const auto SetEmptyMesh = [this]()
     {
-        SetMeshGeometry(
+        SetMeshGeometryAndBounds(
             TSharedPtr<FVertexBuffer>(),
             TSharedPtr<FIndexBuffer>(),
-            0, 0);
-        SetBounds(FVector3f::ZeroVector, -1.0f);
+            0, 0, FVector3f::ZeroVector, -1.0f);
+    };
+
+    if (!Mesh)
+    {
+        SetEmptyMesh();
         return true;
     }
 
@@ -36,11 +40,7 @@ bool WStaticMeshComponent::RefreshStaticMeshResources()
             TELOS_LOG(LogCore, Warning,
                 "[StaticMesh] Could not initialize GPU resources for '{}'.",
                 Mesh->GetAssetPath().CStr());
-            SetMeshGeometry(
-                TSharedPtr<FVertexBuffer>(),
-                TSharedPtr<FIndexBuffer>(),
-                0, 0);
-            SetBounds(FVector3f::ZeroVector, -1.0f);
+            SetEmptyMesh();
             return false;
         }
     }
@@ -48,38 +48,29 @@ bool WStaticMeshComponent::RefreshStaticMeshResources()
     {
         // A component may be configured before it is attached to an Engine.
         // Its asset reference is retained and resolved again during OnRegister.
-        SetMeshGeometry(
-            TSharedPtr<FVertexBuffer>(),
-            TSharedPtr<FIndexBuffer>(),
-            0, 0);
-        SetBounds(FVector3f::ZeroVector, -1.0f);
+        SetEmptyMesh();
         return true;
     }
 
     if (!Mesh->IsValid())
     {
-        SetMeshGeometry(
-            TSharedPtr<FVertexBuffer>(),
-            TSharedPtr<FIndexBuffer>(),
-            0, 0);
-        SetBounds(FVector3f::ZeroVector, -1.0f);
+        SetEmptyMesh();
         return false;
     }
 
-    SetMeshGeometry(
+    const FVector3f BoundsCenter = Mesh->HasBounds()
+        ? Mesh->GetBoundsCenter() : FVector3f::ZeroVector;
+    const float BoundsRadius = Mesh->HasBounds()
+        ? Mesh->GetBoundsRadius() : -1.0f;
+    SetMeshGeometryAndBounds(
         Mesh->GetVertexBufferOwner(),
         Mesh->GetIndexBufferOwner(),
         Mesh->GetVertexCount(),
-        Mesh->GetIndexCount());
-
-    if (Mesh->HasBounds())
-        SetBounds(Mesh->GetBoundsCenter(), Mesh->GetBoundsRadius());
-    else
-        SetBounds(FVector3f::ZeroVector, -1.0f);
-
+        Mesh->GetIndexCount(),
+        BoundsCenter,
+        BoundsRadius);
     return true;
 }
-
 void WStaticMeshComponent::ClearStaticMesh()
 {
     FThreadContext::CheckGameThread("void WStaticMeshComponent::ClearStaticMesh");

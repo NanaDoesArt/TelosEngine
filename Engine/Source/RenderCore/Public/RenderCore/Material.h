@@ -49,6 +49,19 @@ struct FMaterialNamedTextureValue
     TSharedPtr<FTexture> Texture;
 };
 
+struct FMaterialResolvedUniformBinding
+{
+    FShaderUniform Uniform;
+    const FShaderProgramParameter* Parameter = nullptr;
+    uint32_t UploadSize = 0;
+};
+
+struct FMaterialResolvedTextureBinding
+{
+    FShaderUniform Sampler;
+    const FShaderProgramParameter* Parameter = nullptr;
+};
+
 class FRenderPass;
 class FShaderProgram;
 
@@ -73,6 +86,7 @@ public:
     void SetTexture(const FString& Name, const TSharedPtr<FTexture>& Texture);
     void ClearParameters();
     bool HasSameParameters(const FMaterial& Other) const;
+    bool HasSameTextureResources(const FMaterial& Other) const;
 
     // Applies the material's immutable-for-this-draw snapshot to a reusable
     // packet. Geometry and per-object/per-view uniforms remain the caller's job.
@@ -85,6 +99,9 @@ public:
     bool Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const;
 
 private:
+    bool ResolveNamedBindings(FShaderProgram& ResolvedProgram) const;
+    void InvalidateNamedBindingCache();
+
     TSharedPtr<FShaderProgram> Program;
     FShaderProgramSourceDesc ShaderSource;
     FRenderPipelineState PipelineState;
@@ -92,4 +109,12 @@ private:
     TArray<FMaterialNamedUniformValue> NamedUniformValues;
     TArray<FDrawTextureBinding> TextureBindings;
     TArray<FMaterialNamedTextureValue> NamedTextureValues;
+
+    uint64_t ParameterRevision = 1;
+    mutable const FShaderProgram* CachedProgram = nullptr;
+    mutable uint64_t CachedProgramParameterVersion = 0;
+    mutable uint64_t CachedParameterRevision = 0;
+    mutable bool bResolvedNamedBindingsValid = false;
+    mutable TArray<FMaterialResolvedUniformBinding> ResolvedNamedUniforms;
+    mutable TArray<FMaterialResolvedTextureBinding> ResolvedNamedTextures;
 };

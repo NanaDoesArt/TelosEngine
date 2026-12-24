@@ -169,6 +169,33 @@ void WPrimitiveComponent::SetMeshGeometry(
     MarkRenderStateDirty();
 }
 
+void WPrimitiveComponent::SetMeshGeometryAndBounds(
+    const TSharedPtr<FVertexBuffer>& InVertexBuffer,
+    const TSharedPtr<FIndexBuffer>& InIndexBuffer,
+    uint32_t InVertexCount,
+    uint32_t InIndexCount,
+    const FVector3f& BoundsCenter,
+    float BoundsRadius)
+{
+    FThreadContext::CheckGameThread(
+        "void WPrimitiveComponent::SetMeshGeometryAndBounds");
+
+    RenderData.VertexBuffer = InVertexBuffer;
+    RenderData.IndexBuffer = InIndexBuffer;
+    RenderData.VertexCount = InVertexCount;
+    RenderData.IndexCount = InIndexCount;
+    RenderData.FirstVertex = 0;
+    RenderData.FirstIndex = 0;
+    RenderData.BoundsCenter[0] = BoundsCenter.X;
+    RenderData.BoundsCenter[1] = BoundsCenter.Y;
+    RenderData.BoundsCenter[2] = BoundsCenter.Z;
+    RenderData.BoundsRadius = BoundsRadius;
+    RenderData.bHasBounds = BoundsRadius >= 0.0f;
+    // Geometry and bounds are one render-state snapshot; publish one update.
+    MarkRenderStateDirty();
+}
+
+
 void WPrimitiveComponent::OnRegister()
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::OnRegister");
