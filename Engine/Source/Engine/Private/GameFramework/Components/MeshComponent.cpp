@@ -29,7 +29,7 @@ void WMeshComponent::RefreshMaterialShaderSource()
             Error.CStr());
     }
 
-    SetResolvedMaterial(ResolvedMaterial);
+    SetResolvedMaterial(eastl::move(ResolvedMaterial));
 }
 
 void WMeshComponent::OnRegister()
