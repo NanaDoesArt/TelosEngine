@@ -28,7 +28,8 @@ void FDrawPacket::SetUniformData(
     const FShaderUniform& Uniform,
     const void* Data,
     uint32_t Size,
-    uint16_t Count)
+    uint16_t Count,
+    bool bUseUploadSizeForBufferRange)
 {
     if (!Uniform.IsValid() || !Data || Size == 0 || Count == 0)
         return;
@@ -45,6 +46,7 @@ void FDrawPacket::SetUniformData(
     Binding.Offset = Offset;
     Binding.Size = Size;
     Binding.Count = Count;
+    Binding.bUseUploadSizeForBufferRange = bUseUploadSizeForBufferRange;
 }
 
 void FDrawPacket::AddTextureBinding(

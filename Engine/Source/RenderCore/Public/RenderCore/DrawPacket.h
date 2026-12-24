@@ -32,6 +32,8 @@ struct FDrawUniformBinding
     uint32_t Offset = 0;
     uint32_t Size = 0;
     uint16_t Count = 1;
+    // Only true when the shader is guaranteed to access this uploaded prefix only.
+    bool bUseUploadSizeForBufferRange = false;
 };
 
 // Renderer-agnostic draw packet: the resolved rendering inputs for one draw.
@@ -79,7 +81,8 @@ struct RenderCore_API FDrawPacket
         const FShaderUniform& Uniform,
         const void* Data,
         uint32_t Size,
-        uint16_t Count = 1);
+        uint16_t Count = 1,
+        bool bUseUploadSizeForBufferRange = false);
 
     template <typename T>
     void SetUniform(const FShaderUniform& Uniform, const T& Value, uint16_t Count = 1)

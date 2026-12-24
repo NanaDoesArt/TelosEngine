@@ -457,10 +457,11 @@ namespace
                 {
                     if (BindingIndex >= Uniforms.Num() || !Uniforms[BindingIndex])
                         return false;
-                    // Array upload counts describe the elements reachable by this draw.
-                    // Keep every other reflected field at its full size so unset values
-                    // remain zero-initialized and shader-visible.
-                    RequiredSize = Uniforms[BindingIndex]->Size;
+                    // Most arrays may be read beyond the uploaded prefix; retain their
+                    // reflected range and zero-initialized tail unless the caller has
+                    // explicitly guaranteed that only this prefix is shader-visible.
+                    if (Uniforms[BindingIndex]->bUseUploadSizeForBufferRange)
+                        RequiredSize = Uniforms[BindingIndex]->Size;
                     break;
                 }
             }

@@ -348,7 +348,8 @@ namespace
                     *InstanceTransformsUniform,
                     InstanceTransforms,
                     static_cast<uint32_t>(ByteSize64),
-                    InstanceCount);
+                    InstanceCount,
+                    true);
             }
         }
         else if (Primitive.WorldTransformUniform.IsValid())
