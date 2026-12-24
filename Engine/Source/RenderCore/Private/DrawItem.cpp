@@ -25,13 +25,18 @@ bool FDrawItem::BuildDrawPacket(
         Material.GetShaderSource().IsGraphics() || Material.GetProgram().IsValid();
     OutPacket.BorrowTextureBindings(TextureBindings);
 
-    const bool bMaterialApplied = bHasMaterialProgram
-        ? (ProgramOwner.IsValid()
+    bool bMaterialApplied = true;
+    if (bHasMaterialProgram)
+    {
+        bMaterialApplied = ProgramOwner.IsValid()
             ? Material.Apply(OutPacket, ResolvedProgram, ProgramOwner)
-            : Material.Apply(OutPacket, ResolvedProgram))
-        : (OutPacket.BorrowProgram(ResolvedProgram),
-           OutPacket.PipelineState = PipelineState,
-           true);
+            : Material.Apply(OutPacket, ResolvedProgram);
+    }
+    else
+    {
+        OutPacket.BorrowProgram(ResolvedProgram);
+        OutPacket.PipelineState = PipelineState;
+    }
 
     if (!bMaterialApplied)
     {
