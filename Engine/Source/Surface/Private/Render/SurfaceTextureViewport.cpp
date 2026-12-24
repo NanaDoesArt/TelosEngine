@@ -1,4 +1,5 @@
 #include "Render/SurfaceTextureViewport.h"
+#include "RenderCore/DrawList.h"
 
 #include "Core.h"
 
@@ -187,10 +188,14 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
         return;
     }
 
-    if (!Material.Apply(*Pass, Program)
-        || !Pass->BindVertexBuffer(Quad)
-        || !Pass->BindTexture(0, *TextureBinding, *Texture)
-        || !Pass->Draw(6))
+    FDrawPacket Packet;
+    Packet.BorrowProgram(Program);
+    Packet.PipelineState = Material.GetPipelineState();
+    Packet.BorrowVertexBuffer(Quad);
+    Packet.VertexCount = 6;
+    Packet.AddBorrowedTextureBinding(0, *TextureBinding, *Texture);
+    if (!Material.Apply(Packet, TSharedPtr<FShaderProgram>())
+        || !FDrawList::EmitPacket(*Pass, Packet))
     {
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to record the scene-texture composition draw.");
     }

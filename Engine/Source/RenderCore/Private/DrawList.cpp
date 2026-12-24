@@ -257,8 +257,8 @@ namespace
 
     FDrawPacketStateView MakeDrawPacketStateView(const FDrawPacket& Packet)
     {
-        return {Packet.Program.Get(), &Packet.PipelineState,
-            Packet.VertexBuffer.Get(), Packet.IndexBuffer.Get(),
+        return {Packet.GetProgram(), &Packet.PipelineState,
+            Packet.GetVertexBuffer(), Packet.GetIndexBuffer(),
             Packet.IndexCount, Packet.FirstIndex, Packet.VertexCount, Packet.FirstVertex,
             nullptr, &Packet.GetTextureBindings()};
     }
@@ -267,7 +267,7 @@ namespace
         const FDrawPacket& Packet,
         const FDrawUniformBinding& Binding)
     {
-        if (!Packet.Program.IsValid() || !Binding.Uniform
+        if (!Packet.GetProgram() || !Binding.Uniform
             || !Binding.Uniform->IsValid()
             || Binding.Count == 0 || Binding.Size == 0)
         {
@@ -280,7 +280,7 @@ namespace
 
         uint32_t ExpectedSize = 0;
         const FShaderProgramParameter* Parameter =
-            Packet.Program->ResolveUniformUpload(
+            Packet.GetProgram()->ResolveUniformUpload(
                 *Binding.Uniform, Binding.Count, ExpectedSize);
         if (!Parameter || Binding.Size != ExpectedSize
             || Packet.GetUniformData(Binding) == nullptr)
@@ -299,15 +299,15 @@ namespace
             OutEffectiveUniforms->Empty();
         if (OutEffectiveParameters)
             OutEffectiveParameters->Empty();
-        if (!Packet.Program.IsValid() || !Packet.Program->IsValid()
-            || Packet.Program->IsCompute()
-            || !Packet.VertexBuffer.IsValid() || !Packet.VertexBuffer->IsValid()
+        if (!Packet.GetProgram() || !Packet.GetProgram()->IsValid()
+            || Packet.GetProgram()->IsCompute()
+            || !Packet.GetVertexBuffer() || !Packet.GetVertexBuffer()->IsValid()
             || Packet.InstanceCount == 0)
         {
             return false;
         }
 
-        const FRenderVertexBufferDesc& VertexDesc = Packet.VertexBuffer->GetDesc();
+        const FRenderVertexBufferDesc& VertexDesc = Packet.GetVertexBuffer()->GetDesc();
         if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
             return false;
 
@@ -315,13 +315,13 @@ namespace
             VertexDesc.Size / static_cast<uint64_t>(VertexDesc.Layout.Stride);
         if (Packet.bIndexed)
         {
-            if (!Packet.IndexBuffer.IsValid() || !Packet.IndexBuffer->IsValid()
+            if (!Packet.GetIndexBuffer() || !Packet.GetIndexBuffer()->IsValid()
                 || Packet.IndexCount == 0)
             {
                 return false;
             }
 
-            const FRenderIndexBufferDesc& IndexDesc = Packet.IndexBuffer->GetDesc();
+            const FRenderIndexBufferDesc& IndexDesc = Packet.GetIndexBuffer()->GetDesc();
             const uint64_t IndexStride = IndexDesc.b32BitIndices
                 ? sizeof(uint32_t) : sizeof(uint16_t);
             if (IndexDesc.Size < IndexStride)
@@ -425,22 +425,22 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         return false;
     }
 
-    const uint64_t NextProgramGeneration = Packet.Program->GetResourceGeneration();
-    const uint64_t NextVertexGeneration = Packet.VertexBuffer->GetGeneration();
-    const bool bSameProgram = bValid && Program == Packet.Program.Get()
+    const uint64_t NextProgramGeneration = Packet.GetProgram()->GetResourceGeneration();
+    const uint64_t NextVertexGeneration = Packet.GetVertexBuffer()->GetGeneration();
+    const bool bSameProgram = bValid && Program == Packet.GetProgram()
         && ProgramGeneration == NextProgramGeneration;
     const bool bSamePipelineState = bValid && PipelineState == Packet.PipelineState;
-    const bool bSameVertexBuffer = bValid && VertexBuffer == Packet.VertexBuffer.Get()
+    const bool bSameVertexBuffer = bValid && VertexBuffer == Packet.GetVertexBuffer()
         && VertexBufferGeneration == NextVertexGeneration;
     const bool bSameVertexLayout =
-        bValid && VertexLayout == Packet.VertexBuffer->GetDesc().Layout;
+        bValid && VertexLayout == Packet.GetVertexBuffer()->GetDesc().Layout;
 
     int32_t EffectiveTextureCount = 0;
     for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
     {
         if (Binding.SamplerUniform.IsValid()
-            && Binding.Texture.IsValid()
-            && Binding.Texture->IsValid())
+            && Binding.GetTexture()
+            && Binding.GetTexture()->IsValid())
         {
             ++EffectiveTextureCount;
         }
@@ -460,10 +460,10 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
                 continue;
             }
             const FTextureBindingState& Previous = TextureBindings[StateIndex++];
-            const uint64_t TextureGeneration = Binding.Texture->GetGeneration();
+            const uint64_t TextureGeneration = Binding.GetTexture()->GetGeneration();
             if (Previous.Stage != Binding.Stage
                 || Previous.SamplerName != Binding.SamplerUniform.GetDesc().Name
-                || Previous.Texture != Binding.Texture.Get()
+                || Previous.Texture != Binding.GetTexture()
                 || Previous.TextureGeneration != TextureGeneration)
             {
                 bSameTextures = false;
@@ -526,7 +526,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     if (!bSameVertexBuffer)
     {
-        if (!Pass.BindVertexBuffer(Packet.VertexBuffer))
+        if (!(Packet.VertexBuffer.IsValid() ? Pass.BindVertexBuffer(Packet.VertexBuffer) : Pass.BindVertexBuffer(*Packet.GetVertexBuffer())))
         {
             Reset();
             return false;
@@ -536,7 +536,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     const bool bProgramBound = !bCanReuseProgram;
     if (bProgramBound)
     {
-        if (!Pass.BindProgram(Packet.Program))
+        if (!(Packet.Program.IsValid() ? Pass.BindProgram(Packet.Program) : Pass.BindProgram(*Packet.GetProgram())))
         {
             TELOS_LOG(LogCore, Warning,
                 "[RenderCore] Failed to bind shader program for draw packet.");
@@ -611,10 +611,10 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
         {
             if (Binding.SamplerUniform.IsValid()
-                && Binding.Texture.IsValid()
-                && Binding.Texture->IsValid())
+                && Binding.GetTexture()
+                && Binding.GetTexture()->IsValid())
             {
-                if (!Pass.BindTexture(Binding.Stage, Binding.SamplerUniform, Binding.Texture))
+                if (!(Binding.Texture.IsValid() ? Pass.BindTexture(Binding.Stage, Binding.SamplerUniform, Binding.Texture) : Pass.BindTexture(Binding.Stage, Binding.SamplerUniform, *Binding.GetTexture())))
                 {
                     TELOS_LOG(LogCore, Warning,
                         "[RenderCore] Failed to bind texture '{}' for draw packet.",
@@ -629,8 +629,8 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     const bool bSameIndexBuffer =
         bValid && bIndexBufferBound && Packet.bIndexed
-        && IndexBuffer == Packet.IndexBuffer.Get()
-        && IndexBufferGeneration == Packet.IndexBuffer->GetGeneration();
+        && IndexBuffer == Packet.GetIndexBuffer()
+        && IndexBufferGeneration == Packet.GetIndexBuffer()->GetGeneration();
     const bool bIndexBoundNow = Packet.bIndexed && !bSameIndexBuffer;
     if (bIndexBoundNow)
     {
@@ -658,14 +658,14 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     // Commit cached state only after setup and submission succeeded.
     PipelineState = Packet.PipelineState;
-    Program = Packet.Program.Get();
+    Program = Packet.GetProgram();
     // BindTexture may advance the program's resource generation; commit the
     // final generation so the next packet can actually reuse this bind.
     if (bTextureBound)
-        ProgramGeneration = Packet.Program->GetResourceGeneration();
+        ProgramGeneration = Packet.GetProgram()->GetResourceGeneration();
     else
         ProgramGeneration = NextProgramGeneration;
-    VertexBuffer = Packet.VertexBuffer.Get();
+    VertexBuffer = Packet.GetVertexBuffer();
     VertexBufferGeneration = NextVertexGeneration;
     VertexLayout = Packet.VertexBuffer->GetDesc().Layout;
     if (bIndexBoundNow)
@@ -690,7 +690,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
             : &TextureBindings.Emplace();
         State->Stage = Binding.Stage;
         State->SamplerName = Binding.SamplerUniform.GetDesc().Name;
-        State->Texture = Binding.Texture.Get();
+        State->Texture = Binding.GetTexture();
         State->TextureGeneration = Binding.Texture->GetGeneration();
     }
 

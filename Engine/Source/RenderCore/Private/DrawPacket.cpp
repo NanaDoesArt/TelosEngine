@@ -6,9 +6,12 @@
 void FDrawPacket::ResetForReuse()
 {
     Program.Reset();
+    BorrowedProgram = nullptr;
     PipelineState.Reset();
     VertexBuffer.Reset();
+    BorrowedVertexBuffer = nullptr;
     IndexBuffer.Reset();
+    BorrowedIndexBuffer = nullptr;
     bIndexed = false;
     IndexCount = 0;
     FirstIndex = 0;
@@ -57,4 +60,20 @@ void FDrawPacket::AddTextureBinding(
     Binding.Stage = Stage;
     Binding.SamplerUniform = Sampler;
     Binding.Texture = Texture;
+    Binding.BorrowedTexture = nullptr;
+}
+
+void FDrawPacket::AddBorrowedTextureBinding(
+    uint8_t Stage,
+    const FShaderUniform& Sampler,
+    FTexture& Texture)
+{
+    if (!Sampler.IsValid() || !Texture.IsValid())
+        return;
+
+    BorrowedTextureBindings = nullptr;
+    FDrawTextureBinding& Binding = TextureBindings.Emplace();
+    Binding.Stage = Stage;
+    Binding.SamplerUniform = Sampler;
+    Binding.BorrowedTexture = &Texture;
 }

@@ -15,6 +15,9 @@ struct FDrawTextureBinding
     uint8_t Stage = 0;
     FShaderUniform SamplerUniform;
     TSharedPtr<FTexture> Texture;
+    FTexture* BorrowedTexture = nullptr;
+
+    FTexture* GetTexture() const { return Texture.IsValid() ? Texture.Get() : BorrowedTexture; }
 };
 
 // A resolved shader uniform value carried by a draw packet. The payload bytes
@@ -38,10 +41,13 @@ struct FDrawUniformBinding
 struct RenderCore_API FDrawPacket
 {
     TSharedPtr<FShaderProgram> Program;
+    FShaderProgram* BorrowedProgram = nullptr;
     FRenderPipelineState PipelineState;
 
     TSharedPtr<FVertexBuffer> VertexBuffer;
+    FVertexBuffer* BorrowedVertexBuffer = nullptr;
     TSharedPtr<FIndexBuffer> IndexBuffer;
+    FIndexBuffer* BorrowedIndexBuffer = nullptr;
     bool bIndexed = false;
     uint32_t IndexCount = 0;
     uint32_t FirstIndex = 0;
@@ -90,6 +96,15 @@ struct RenderCore_API FDrawPacket
     {
         return BorrowedTextureBindings ? *BorrowedTextureBindings : TextureBindings;
     }
+
+    FShaderProgram* GetProgram() const { return Program.IsValid() ? Program.Get() : BorrowedProgram; }
+    FVertexBuffer* GetVertexBuffer() const { return VertexBuffer.IsValid() ? VertexBuffer.Get() : BorrowedVertexBuffer; }
+    FIndexBuffer* GetIndexBuffer() const { return IndexBuffer.IsValid() ? IndexBuffer.Get() : BorrowedIndexBuffer; }
+
+    void BorrowProgram(FShaderProgram& InProgram) { Program.Reset(); BorrowedProgram = &InProgram; }
+    void BorrowVertexBuffer(FVertexBuffer& InBuffer) { VertexBuffer.Reset(); BorrowedVertexBuffer = &InBuffer; }
+    void BorrowIndexBuffer(FIndexBuffer& InBuffer) { IndexBuffer.Reset(); BorrowedIndexBuffer = &InBuffer; }
+    void AddBorrowedTextureBinding(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
 
     void BorrowTextureBindings(const TArray<FDrawTextureBinding>& InTextureBindings)
     {
