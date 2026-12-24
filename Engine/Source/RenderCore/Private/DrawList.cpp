@@ -416,6 +416,7 @@ void FDrawEmitState::Reset()
     EffectiveUniforms.Empty();
     EffectiveParameters.Empty();
     UniformBufferSizes.Empty();
+    UniformBufferChanged.Empty();
 }
 
 namespace
@@ -599,6 +600,36 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         }
     }
 
+    UniformBufferChanged.SetNum(UniformBufferSizes.Num());
+    for (int32_t Index = 0; Index < UniformBufferChanged.Num(); ++Index)
+        UniformBufferChanged[Index] = 0;
+
+    if (bSameUniformSchema)
+    {
+        bool bValidChangeMap = true;
+        for (int32_t Index = 0; Index < UniformChanged.Num(); ++Index)
+        {
+            if (UniformChanged[Index] == 0)
+                continue;
+
+            const FShaderProgramParameter* Parameter =
+                Index < EffectiveParameters.Num() ? EffectiveParameters[Index] : nullptr;
+            if (!Parameter || Parameter->UniformBufferIndex < 0
+                || Parameter->UniformBufferIndex >= UniformBufferChanged.Num())
+            {
+                bValidChangeMap = false;
+                break;
+            }
+            UniformBufferChanged[Parameter->UniformBufferIndex] = 1;
+        }
+
+        // A malformed reflection-to-buffer mapping must never cause an unchanged
+        // buffer to be reused accidentally. Fall back to allocating every buffer.
+        if (!bValidChangeMap)
+            for (int32_t Index = 0; Index < UniformBufferChanged.Num(); ++Index)
+                UniformBufferChanged[Index] = 1;
+    }
+
     const bool bCanReuseProgram =
         bSameProgram && bSamePipelineState && bSameVertexLayout && bSameTextures;
 
@@ -674,7 +705,8 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         // Seed the new slice from the previous draw's values when the uniform
         // layout is unchanged, then upload only the values that changed.
         const bool bPreserve = bSameUniformSchema;
-        if (!Pass.BeginDrawUniforms(bPreserve, UniformBufferSizes))
+        if (!Pass.BeginDrawUniforms(
+                bPreserve, UniformBufferSizes, UniformBufferChanged))
         {
             TELOS_LOG(LogCore, Warning,
                 "[RenderCore] Failed to allocate uniform storage for draw packet.");
