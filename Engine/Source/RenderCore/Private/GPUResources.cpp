@@ -1463,6 +1463,21 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
     IRHIBuffer* DynamicUniformBuffer,
     const TArray<uint32_t>* DynamicUniformSizes)
 {
+    TArray<IRHIBuffer*> DynamicUniformBuffers;
+    if (!bCompute && DynamicUniformBuffer)
+    {
+        DynamicUniformBuffers.SetNum(UniformBuffers.Num());
+        for (int32_t Index = 0; Index < DynamicUniformBuffers.Num(); ++Index)
+            DynamicUniformBuffers[Index] = DynamicUniformBuffer;
+    }
+    return CreateBindingSets(Device, DynamicUniformBuffers, DynamicUniformSizes);
+}
+
+TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
+    IRHIDevice& Device,
+    const TArray<IRHIBuffer*>& DynamicUniformBuffers,
+    const TArray<uint32_t>* DynamicUniformSizes)
+{
     TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     for (int32_t LayoutIndex = 0; LayoutIndex < ResourceLayouts.Num(); ++LayoutIndex)
     {
@@ -1493,8 +1508,11 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
             }
             else
             {
-                if (!DynamicUniformBuffer)
+                if (BufferIndex >= DynamicUniformBuffers.Num()
+                    || !DynamicUniformBuffers[BufferIndex])
+                {
                     return TArray<TUniquePtr<IRHIBindingSet>>();
+                }
 
                 uint64_t RequestedSize = Buffer.Size;
                 if (DynamicUniformSizes
@@ -1510,7 +1528,7 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
                     1u, Device.GetCapabilities().ConstantBufferOffsetAlignment);
                 const uint64_t AlignedSize =
                     ((RequestedSize + Alignment - 1) / Alignment) * Alignment;
-                Resource.Buffer = DynamicUniformBuffer;
+                Resource.Buffer = DynamicUniformBuffers[BufferIndex];
                 Resource.BufferSize = AlignedSize;
             }
             Desc.Resources.Add(Resource);
