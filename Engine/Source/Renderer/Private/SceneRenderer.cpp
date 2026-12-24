@@ -472,8 +472,15 @@ void FSceneRenderer::RenderViewFamily(
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
             const TSharedPtr<FShaderProgram>& Program = ResolvedPrograms[PrimitiveIndex];
-            if (Primitive && Program.IsValid() && Program->IsValid()
-                && IsScenePipelineStateReorderable(Primitive->PipelineState))
+            // Invalid programs have already been reported by FindOrCreateProgram().
+            // Do not carry their primitives into packet ordering: the old fallback
+            // appended every failed primitive and logged the same failure again in
+            // the draw loop, producing thousands of warnings per frame for a
+            // missing shader.
+            if (!Primitive || !Program.IsValid() || !Program->IsValid())
+                continue;
+
+            if (IsScenePipelineStateReorderable(Primitive->PipelineState))
             {
                 const FShaderProgram* ProgramPtr = Program.Get();
                 uint64_t* Generation = ProgramSortGenerations.Find(ProgramPtr);
@@ -542,13 +549,12 @@ void FSceneRenderer::RenderViewFamily(
                 continue;
             }
             TSharedPtr<FShaderProgram> Program = ResolvedPrograms[VisibleIndex];
+            // Invalid programs are filtered before packet ordering. Keep a
+            // defensive guard here without emitting a per-primitive warning.
+            ++OrderIndex;
             if (!Program.IsValid() || !Program->IsValid())
-            {
-                TELOS_LOG(LogCore, Warning,
-                    "[Renderer] Primitive {} has no valid shader program; draw skipped.", Primitive->Id);
-                ++OrderIndex;
                 continue;
-            }
+            --OrderIndex;
 
             FSceneProgramBindings* ProgramBindings = ResolveSceneProgramBindings(Program.Get());
             FShaderUniform* InstanceUniform = ProgramBindings
