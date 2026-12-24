@@ -55,6 +55,37 @@ namespace
         return Hash == 0 ? 1 : Hash;
     }
 
+    bool AreMaterialShaderSourcesEqual(
+        const FShaderProgramSourceDesc& A,
+        const FShaderProgramSourceDesc& B)
+    {
+        if (A.VertexSourcePath != B.VertexSourcePath
+            || A.FragmentSourcePath != B.FragmentSourcePath
+            || A.ComputeSourcePath != B.ComputeSourcePath
+            || A.VertexSource != B.VertexSource
+            || A.FragmentSource != B.FragmentSource
+            || A.ComputeSource != B.ComputeSource
+            || A.VertexEntryPoint != B.VertexEntryPoint
+            || A.FragmentEntryPoint != B.FragmentEntryPoint
+            || A.ComputeEntryPoint != B.ComputeEntryPoint
+            || A.ShaderSourceIdentity != B.ShaderSourceIdentity
+            || A.WorkingDirectory != B.WorkingDirectory
+            || A.DebugName != B.DebugName
+            || A.bKeepIntermediate != B.bKeepIntermediate
+            || A.IncludeDirectories.Num() != B.IncludeDirectories.Num()
+            || A.Definitions.Num() != B.Definitions.Num())
+        {
+            return false;
+        }
+        for (int32_t Index = 0; Index < A.IncludeDirectories.Num(); ++Index)
+            if (A.IncludeDirectories[Index] != B.IncludeDirectories[Index])
+                return false;
+        for (int32_t Index = 0; Index < A.Definitions.Num(); ++Index)
+            if (A.Definitions[Index] != B.Definitions[Index])
+                return false;
+        return true;
+    }
+
     bool IsMaterialUniformTypeCompatible(
         EMaterialParameterType Type,
         const FShaderProgramParameter& Parameter)
@@ -571,6 +602,14 @@ bool FMaterial::HasSameParameters(const FMaterial& Other) const
             return false;
     }
     return true;
+}
+
+bool FMaterial::HasSameSnapshot(const FMaterial& Other) const
+{
+    return Program.Get() == Other.Program.Get()
+        && ShaderSourceHash == Other.ShaderSourceHash
+        && AreMaterialShaderSourcesEqual(ShaderSource, Other.ShaderSource)
+        && HasSameParameters(Other);
 }
 
 bool FMaterial::HasSameTextureResources(const FMaterial& Other) const

@@ -272,7 +272,9 @@ namespace
             || A.VertexCount != B.VertexCount
             || A.FirstVertex != B.FirstVertex
             || !AreUniformBindingsEqual(A.ViewProjectionUniform, B.ViewProjectionUniform)
-            || !A.Material.HasSameParameters(B.Material)
+            || (A.Material.Get() != B.Material.Get()
+                && (!A.Material.IsValid() || !B.Material.IsValid()
+                    || !A.Material->HasSameParameters(*B.Material)))
             || !AreInstanceTexturesEqual(A.TextureBindings, B.TextureBindings))
         {
             return false;
@@ -361,11 +363,15 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
 {
     OutProgramOwner = nullptr;
 
-    const TSharedPtr<FShaderProgram>& MaterialProgram = Primitive.Material.GetProgram();
-    if (MaterialProgram.IsValid() && MaterialProgram->IsValid())
+    if (Primitive.Material.IsValid())
     {
-        OutProgramOwner = &MaterialProgram;
-        return MaterialProgram.Get();
+        const TSharedPtr<FShaderProgram>& MaterialProgram =
+            Primitive.Material->GetProgram();
+        if (MaterialProgram.IsValid() && MaterialProgram->IsValid())
+        {
+            OutProgramOwner = &MaterialProgram;
+            return MaterialProgram.Get();
+        }
     }
 
     if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
@@ -374,12 +380,13 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
         return Primitive.Program.Get();
     }
 
-    const bool bHasMaterialSource = Primitive.Material.GetShaderSource().IsGraphics();
+    const bool bHasMaterialSource = Primitive.Material.IsValid()
+        && Primitive.Material->GetShaderSource().IsGraphics();
     const FShaderProgramSourceDesc& Source = bHasMaterialSource
-        ? Primitive.Material.GetShaderSource()
+        ? Primitive.Material->GetShaderSource()
         : Primitive.ShaderSource;
     const uint64_t SourceHash = bHasMaterialSource
-        ? Primitive.Material.GetShaderSourceHash()
+        ? Primitive.Material->GetShaderSourceHash()
         : 0;
 
     if (!Context.ShaderPrograms)

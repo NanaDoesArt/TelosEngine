@@ -18,6 +18,19 @@
 
 namespace
 {
+    struct FResolvedMaterialCacheEntry
+    {
+        const REngine* Engine = nullptr;
+        const FRenderDevice* Device = nullptr;
+        uint64_t MaterialId = 0;
+        TWeakPtr<FMaterial> Snapshot;
+    };
+
+    // Material resolution runs on the Game Thread. Weak entries canonicalize
+    // snapshots shared by components without extending material/texture lifetime.
+    TArray<FResolvedMaterialCacheEntry> ResolvedMaterialCache;
+    uint64_t MaterialResolveCallCount = 0;
+
     bool SetError(FString* OutError, const char* Message)
     {
         if (OutError)
@@ -180,27 +193,97 @@ namespace
 bool FMaterialResolver::Resolve(
     RMaterialInterface* Material,
     REngine* Engine,
-    FMaterial& OutMaterial,
+    TSharedPtr<FMaterial>& OutMaterial,
     FString* OutError)
 {
     FThreadContext::CheckGameThread("FMaterialResolver::Resolve");
     if (OutError)
         OutError->Empty();
+    OutMaterial.Reset();
 
-    OutMaterial = FMaterial();
     if (!Material)
         return true;
 
     TArray<TSharedObjectPtr<RAsset>> DependencyPins;
     if (!FAssetManager::Get().LoadDependencyClosure(
             Material, DependencyPins, OutError))
+    {
+        return false;
+    }
+
+    FMaterial Candidate;
+    TArray<uint64_t> Visited;
+    if (!ResolveRecursive(Material, Engine, Candidate, Visited, 0, OutError))
         return false;
 
-    TArray<uint64_t> Visited;
-    if (!ResolveRecursive(Material, Engine, OutMaterial, Visited, 0, OutError))
+    const FRenderDevice* Device = Engine ? Engine->GetRenderDevice() : nullptr;
+    const uint64_t MaterialId = Material->GetUniqueID();
+
+    // The cache is only accessed by the Game Thread. Prune dead weak entries
+    // periodically so transient material instances do not grow it indefinitely.
+    if ((++MaterialResolveCallCount & 0x7fu) == 0)
+    {
+        for (int32_t Index = ResolvedMaterialCache.Num() - 1; Index >= 0; --Index)
+        {
+            if (!ResolvedMaterialCache[Index].Snapshot.IsValid())
+                ResolvedMaterialCache.RemoveAtSwap(Index);
+        }
+    }
+
+    for (FResolvedMaterialCacheEntry& Entry : ResolvedMaterialCache)
+    {
+        if (Entry.Engine != Engine || Entry.Device != Device
+            || Entry.MaterialId != MaterialId)
+        {
+            continue;
+        }
+
+        TSharedPtr<FMaterial> Existing = Entry.Snapshot.Lock();
+        if (Existing.IsValid() && Existing->HasSameSnapshot(Candidate))
+        {
+            OutMaterial = eastl::move(Existing);
+            return true;
+        }
+
+        // The authored material or one of its dependencies changed. Replace
+        // only this root's weak canonical entry with the newly resolved snapshot.
+        TSharedPtr<FMaterial> Replacement =
+            MakeShared<FMaterial>(eastl::move(Candidate));
+        Entry.Snapshot = TWeakPtr<FMaterial>(Replacement);
+        OutMaterial = eastl::move(Replacement);
+        return true;
+    }
+
+    TSharedPtr<FMaterial> Snapshot = MakeShared<FMaterial>(eastl::move(Candidate));
+    if (!Snapshot.IsValid())
+    {
+        if (OutError)
+            *OutError = FString("Could not allocate the resolved material snapshot.");
+        return false;
+    }
+
+    FResolvedMaterialCacheEntry& Entry = ResolvedMaterialCache.Emplace();
+    Entry.Engine = Engine;
+    Entry.Device = Device;
+    Entry.MaterialId = MaterialId;
+    Entry.Snapshot = TWeakPtr<FMaterial>(Snapshot);
+    OutMaterial = eastl::move(Snapshot);
+    return true;
+}
+
+bool FMaterialResolver::Resolve(
+    RMaterialInterface* Material,
+    REngine* Engine,
+    FMaterial& OutMaterial,
+    FString* OutError)
+{
+    TSharedPtr<FMaterial> Snapshot;
+    if (!Resolve(Material, Engine, Snapshot, OutError))
     {
         OutMaterial = FMaterial();
         return false;
     }
+
+    OutMaterial = Snapshot.IsValid() ? *Snapshot : FMaterial();
     return true;
 }

@@ -20,16 +20,16 @@ bool FDrawItem::BuildDrawPacket(
 
     // Material-authored shader state selects the material pipeline. Legacy/basic
     // draw items use their own pipeline while still sharing the same packet path.
-    const bool bHasMaterialProgram =
-        Material.GetShaderSource().IsGraphics() || Material.GetProgram().IsValid();
+    const bool bHasMaterialProgram = Material.IsValid()
+        && (Material->GetShaderSource().IsGraphics() || Material->GetProgram().IsValid());
     OutPacket.BorrowTextureBindings(TextureBindings);
 
     bool bMaterialApplied = true;
     if (bHasMaterialProgram)
     {
         bMaterialApplied = ProgramOwner.IsValid()
-            ? Material.Apply(OutPacket, ResolvedProgram, ProgramOwner)
-            : Material.Apply(OutPacket, ResolvedProgram);
+            ? Material->Apply(OutPacket, ResolvedProgram, ProgramOwner)
+            : Material->Apply(OutPacket, ResolvedProgram);
     }
     else
     {
@@ -106,7 +106,9 @@ bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
         || (IndexBuffer.IsValid() && Other.IndexBuffer.IsValid()
             && IndexBuffer->GetGeneration() != Other.IndexBuffer->GetGeneration())
         || Program.Get() != Other.Program.Get()
-        || !Material.HasSameTextureResources(Other.Material)
+        || (Material.Get() != Other.Material.Get()
+            && (!Material.IsValid() || !Other.Material.IsValid()
+                || !Material->HasSameTextureResources(*Other.Material)))
         || (Program.IsValid() && Other.Program.IsValid()
             && Program->GetResourceGeneration() != Other.Program->GetResourceGeneration()))
     {

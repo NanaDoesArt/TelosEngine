@@ -14,6 +14,13 @@ public:
     static bool Resolve(
         RMaterialInterface* Material,
         REngine* Engine,
+        TSharedPtr<FMaterial>& OutMaterial,
+        FString* OutError = nullptr);
+
+    // Compatibility overload for callers that need a value-owned material.
+    static bool Resolve(
+        RMaterialInterface* Material,
+        REngine* Engine,
         FMaterial& OutMaterial,
         FString* OutError = nullptr);
 };

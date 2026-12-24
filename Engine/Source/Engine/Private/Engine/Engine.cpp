@@ -115,9 +115,9 @@ namespace
         // the Game-to-Render boundary. Reconstructing only its shader source here
         // would silently drop named uniforms, texture references and overrides.
         Primitive.Material = Data.ResolvedMaterial;
-        const bool bHasResolvedMaterial =
-            Data.ResolvedMaterial.GetShaderSource().IsGraphics()
-            || Data.ResolvedMaterial.GetProgram().IsValid();
+        const bool bHasResolvedMaterial = Data.ResolvedMaterial.IsValid()
+            && (Data.ResolvedMaterial->GetShaderSource().IsGraphics()
+                || Data.ResolvedMaterial->GetProgram().IsValid());
         Primitive.Program = bHasResolvedMaterial
             ? TSharedPtr<FShaderProgram>()
             : Data.Program;
@@ -136,7 +136,7 @@ namespace
             Primitive.TextureBindings.Add(Binding);
         }
         Primitive.PipelineState = bHasResolvedMaterial
-            ? Data.ResolvedMaterial.GetPipelineState()
+            ? Data.ResolvedMaterial->GetPipelineState()
             : Data.PipelineState;
         Primitive.Transform = Data.WorldTransform;
         Primitive.VertexCount = Data.VertexCount;

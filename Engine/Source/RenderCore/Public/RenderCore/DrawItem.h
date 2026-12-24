@@ -20,9 +20,9 @@ struct RenderCore_API FDrawItem
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
     TSharedPtr<FShaderProgram> Program;
-    // Shared renderer-independent material state. Scene, UI and other drawing
-    // layers can all carry the same RenderCore abstraction in their draw items.
-    FMaterial Material;
+    // Immutable renderer-independent material snapshot. Multiple scene primitives
+    // can share the same resolved asset state without copying its arrays/descriptors.
+    TSharedPtr<FMaterial> Material;
 
     // Optional source description used by a drawing layer to build and cache
     // a program when Program is null.
@@ -46,8 +46,8 @@ struct RenderCore_API FDrawItem
     // OutPacket must be empty or reset before the call; it remains empty on failure.
     // View-, transform- and renderer-specific uniforms remain the caller's responsibility.
     // ProgramOwner may be empty when the resolved program is otherwise guaranteed to
-    // outlive packet emission. When supplied, it must own ResolvedProgram; the packet
-    // borrows that program so per-draw construction does not add a shared reference.
+    // outlive packet emission. When supplied, the packet transfers it to the render
+    // pass so the program remains alive through the frame fence.
     bool BuildDrawPacket(
         FShaderProgram& ResolvedProgram,
         FDrawPacket& OutPacket,

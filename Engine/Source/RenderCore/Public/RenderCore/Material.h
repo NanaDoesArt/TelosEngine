@@ -94,6 +94,7 @@ public:
     void SetTexture(const FString& Name, const TSharedPtr<FTexture>& Texture);
     void ClearParameters();
     bool HasSameParameters(const FMaterial& Other) const;
+    bool HasSameSnapshot(const FMaterial& Other) const;
     bool HasSameTextureResources(const FMaterial& Other) const;
 
     // Applies the material's immutable-for-this-draw snapshot to a reusable

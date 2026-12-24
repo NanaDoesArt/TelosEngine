@@ -252,11 +252,16 @@ void WPrimitiveComponent::OnUnregister()
         World->UnregisterPrimitiveComponent(GetUniqueID());
 }
 
-void WPrimitiveComponent::SetResolvedMaterial(FMaterial&& Material)
+void WPrimitiveComponent::SetResolvedMaterial(TSharedPtr<FMaterial>&& Material)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetResolvedMaterial");
     RenderData.ResolvedMaterial = eastl::move(Material);
     MarkRenderStateDirty();
+}
+
+void WPrimitiveComponent::SetResolvedMaterial(FMaterial&& Material)
+{
+    SetResolvedMaterial(MakeShared<FMaterial>(eastl::move(Material)));
 }
 
 void WPrimitiveComponent::MarkRenderStateDirty()
