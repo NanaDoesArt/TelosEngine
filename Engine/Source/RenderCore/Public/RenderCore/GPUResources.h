@@ -173,6 +173,7 @@ public:
     uint64_t GetParameterVersion() const { return ParameterVersion; }
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
+    int32_t GetUniformBufferCount() const { return UniformBuffers.Num(); }
     const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
     const TArray<FString>& GetSourceDependencies() const { return SourceDependencies; }
     void SetSourceDependencies(const TArray<FString>& InDependencies) { SourceDependencies = InDependencies; }
