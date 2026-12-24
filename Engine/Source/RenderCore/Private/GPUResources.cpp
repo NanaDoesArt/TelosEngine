@@ -1459,7 +1459,9 @@ bool FShaderProgram::SetStorageBufferResource(const char* Name, FStorageBuffer& 
 }
 
 TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
-    IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer)
+    IRHIDevice& Device,
+    IRHIBuffer* DynamicUniformBuffer,
+    const TArray<uint32_t>* DynamicUniformSizes)
 {
     TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
     for (int32_t LayoutIndex = 0; LayoutIndex < ResourceLayouts.Num(); ++LayoutIndex)
@@ -1475,8 +1477,9 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
         Desc.Layout = Layout;
         Desc.DebugName = "ShaderProgramBindings";
 
-        for (const FUniformBuffer& Buffer : UniformBuffers)
+        for (int32_t BufferIndex = 0; BufferIndex < UniformBuffers.Num(); ++BufferIndex)
         {
+            const FUniformBuffer& Buffer = UniformBuffers[BufferIndex];
             if (Buffer.RegisterSpace != RegisterSpace)
                 continue;
 
@@ -1492,10 +1495,21 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
             {
                 if (!DynamicUniformBuffer)
                     return TArray<TUniquePtr<IRHIBindingSet>>();
+
+                uint64_t RequestedSize = Buffer.Size;
+                if (DynamicUniformSizes
+                    && BufferIndex < DynamicUniformSizes->Num()
+                    && (*DynamicUniformSizes)[BufferIndex] != 0)
+                {
+                    RequestedSize = (*DynamicUniformSizes)[BufferIndex];
+                }
+                if (RequestedSize == 0 || RequestedSize > Buffer.Size)
+                    return TArray<TUniquePtr<IRHIBindingSet>>();
+
                 const uint64_t Alignment = std::max(
                     1u, Device.GetCapabilities().ConstantBufferOffsetAlignment);
                 const uint64_t AlignedSize =
-                    ((static_cast<uint64_t>(Buffer.Size) + Alignment - 1) / Alignment) * Alignment;
+                    ((RequestedSize + Alignment - 1) / Alignment) * Alignment;
                 Resource.Buffer = DynamicUniformBuffer;
                 Resource.BufferSize = AlignedSize;
             }
@@ -1540,7 +1554,6 @@ TArray<TUniquePtr<IRHIBindingSet>> FShaderProgram::CreateBindingSets(
     }
     return BindingSets;
 }
-
 bool FShaderProgram::SetUniform(FRenderPass& Pass, const char* Name, const void* Data, uint16_t Count)
 {
     return !bCompute && SetUniformData(Pass, Name, Data, Count);

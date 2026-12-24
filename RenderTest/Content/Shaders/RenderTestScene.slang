@@ -14,6 +14,12 @@ cbuffer ViewParameters
 cbuffer ObjectParameters
 {
     float4x4 u_worldTransforms[80];
+};
+
+// This large block belongs only to the allocator-stress entry point. Keeping it
+// separate prevents normal VSMain draws from inheriting its 16 KiB descriptor range.
+cbuffer UniformAllocatorStressParameters
+{
     float4 u_padding[1024];
 };
 

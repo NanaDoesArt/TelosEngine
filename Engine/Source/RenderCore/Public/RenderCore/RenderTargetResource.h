@@ -54,7 +54,10 @@ public:
     // Binding calls report failure so draw emitters can avoid caching state that
     // was not actually established.
     bool BindProgram(FShaderProgram& Program);
+    bool BindProgram(FShaderProgram& Program, const TArray<uint32_t>& UniformBufferSizes);
     bool BindProgram(const TSharedPtr<FShaderProgram>& Program);
+    bool BindProgram(const TSharedPtr<FShaderProgram>& Program,
+        const TArray<uint32_t>& UniformBufferSizes);
     void RetainProgram(const TSharedPtr<FShaderProgram>& Program);
     bool BindVertexBuffer(FVertexBuffer& Buffer);
     bool BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer);
@@ -72,6 +75,8 @@ public:
     // set, the previous draw's uniform contents for that program seed the new
     // slice so consecutive draws only upload uniforms that actually changed.
     bool BeginDrawUniforms(bool bPreservePreviousValues = false);
+    bool BeginDrawUniforms(bool bPreservePreviousValues,
+        const TArray<uint32_t>& UniformBufferSizes);
     bool Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
     bool DrawInstanced(uint32_t VertexCount, uint32_t InstanceCount,
         uint32_t FirstVertex = 0, uint32_t FirstInstance = 0);
@@ -87,7 +92,8 @@ private:
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
     bool Submit(bool bPresentWindowFrame = false);
-    bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false);
+    bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false,
+        const TArray<uint32_t>* RequestedUniformBufferSizes = nullptr);
     void ResetUniformShadow();
     bool FlushUniformShadow();
     bool WriteUniformData(
@@ -120,6 +126,7 @@ private:
         IRHIBuffer* Buffer = nullptr;
         uint32_t RegisterSpace = 0;
         uint32_t Binding = 0;
+        uint32_t UniformBufferIndex = 0;
         uint64_t Offset = 0;
         uint64_t Size = 0;
         uint32_t UploadBlockIndex = 0;
@@ -162,6 +169,7 @@ private:
             const FShaderProgram* Program = nullptr;
             uint64_t ResourceGeneration = 0;
             IRHIBuffer* DynamicUniformBuffer = nullptr;
+            TArray<uint32_t> DynamicUniformSizes;
             TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
         };
         TArray<FProgramBindingCache> ProgramBindingCaches;
@@ -184,6 +192,7 @@ private:
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
     // Reused by every draw; Empty() preserves capacity between draws and frames.
     TArray<FRHIBindingOffset> ScratchDynamicOffsets;
+    TArray<uint32_t> ScratchUniformBufferSizes;
     // CPU shadow of the active program's frame-scoped uniform slices, used to
     // seed a new draw's slice when consecutive draws share a program. Stored in
     // flat reusable storage so per-draw allocation is avoided.

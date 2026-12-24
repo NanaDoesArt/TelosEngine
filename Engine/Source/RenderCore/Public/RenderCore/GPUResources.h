@@ -170,6 +170,7 @@ public:
     bool IsValid() const { return bCachedValid && ComputeIsValid(); }
     bool IsCompute() const { return bCompute; }
     uint64_t GetResourceGeneration() const;
+    uint64_t GetParameterVersion() const { return ParameterVersion; }
     const uint32_t* GetThreadGroupSize() const { return ThreadGroupSize; }
     const TArray<FShaderProgramParameter>& GetParameters() const { return Parameters; }
     const TArray<FShaderVertexInput>& GetVertexInputs() const { return VertexInputs; }
@@ -240,7 +241,8 @@ private:
     bool SetTextureResource(const FShaderProgramParameter& Parameter, FTexture& Texture);
     bool SetStorageBufferResource(const char* Name, FStorageBuffer& Buffer);
     TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(
-        IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer = nullptr);
+        IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer = nullptr,
+        const TArray<uint32_t>* DynamicUniformSizes = nullptr);
 
     struct FNameLookupSlot
     {

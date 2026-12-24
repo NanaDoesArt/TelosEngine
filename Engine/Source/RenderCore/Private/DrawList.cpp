@@ -414,11 +414,80 @@ void FDrawEmitState::Reset()
     UniformData.Empty();
     EffectiveUniforms.Empty();
     EffectiveParameters.Empty();
+    UniformBufferSizes.Empty();
+}
+
+namespace
+{
+    bool BuildUniformBufferSizes(
+        const FShaderProgram& Program,
+        const TArray<const FDrawUniformBinding*>& Uniforms,
+        const TArray<const FShaderProgramParameter*>& Parameters,
+        TArray<uint32_t>& OutSizes)
+    {
+        int32_t BufferCount = 0;
+        for (const FShaderProgramParameter& Parameter : Program.GetParameters())
+        {
+            if (Parameter.bUsed
+                && Parameter.Kind == ERenderShaderParameterKind::Uniform
+                && Parameter.UniformBufferIndex >= 0)
+            {
+                BufferCount = std::max(BufferCount, Parameter.UniformBufferIndex + 1);
+            }
+        }
+
+        OutSizes.SetNum(BufferCount);
+        for (int32_t Index = 0; Index < BufferCount; ++Index)
+            OutSizes[Index] = 0;
+
+        for (const FShaderProgramParameter& Parameter : Program.GetParameters())
+        {
+            if (!Parameter.bUsed
+                || Parameter.Kind != ERenderShaderParameterKind::Uniform
+                || Parameter.UniformBufferIndex < 0)
+            {
+                continue;
+            }
+
+            uint32_t RequiredSize = Parameter.Size;
+            for (int32_t BindingIndex = 0; BindingIndex < Parameters.Num(); ++BindingIndex)
+            {
+                if (Parameters[BindingIndex] == &Parameter)
+                {
+                    if (BindingIndex >= Uniforms.Num() || !Uniforms[BindingIndex])
+                        return false;
+                    // Array upload counts describe the elements reachable by this draw.
+                    // Keep every other reflected field at its full size so unset values
+                    // remain zero-initialized and shader-visible.
+                    RequiredSize = Uniforms[BindingIndex]->Size;
+                    break;
+                }
+            }
+
+            const uint64_t End = static_cast<uint64_t>(Parameter.Offset) + RequiredSize;
+            if (End > std::numeric_limits<uint32_t>::max())
+                return false;
+            const int32_t BufferIndex = Parameter.UniformBufferIndex;
+            if (BufferIndex >= OutSizes.Num())
+                return false;
+            OutSizes[BufferIndex] = std::max(
+                OutSizes[BufferIndex], static_cast<uint32_t>(End));
+        }
+        return true;
+    }
 }
 
 bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 {
     if (!IsPacketRenderable(Packet, &EffectiveUniforms, &EffectiveParameters))
+    {
+        EffectiveUniforms.Empty();
+        EffectiveParameters.Empty();
+        return false;
+    }
+
+    if (!BuildUniformBufferSizes(
+            *Packet.GetProgram(), EffectiveUniforms, EffectiveParameters, UniformBufferSizes))
     {
         EffectiveUniforms.Empty();
         EffectiveParameters.Empty();
@@ -536,7 +605,9 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     const bool bProgramBound = !bCanReuseProgram;
     if (bProgramBound)
     {
-        if (!(Packet.Program.IsValid() ? Pass.BindProgram(Packet.Program) : Pass.BindProgram(*Packet.GetProgram())))
+        if (!(Packet.Program.IsValid()
+                ? Pass.BindProgram(Packet.Program, UniformBufferSizes)
+                : Pass.BindProgram(*Packet.GetProgram(), UniformBufferSizes)))
         {
             TELOS_LOG(LogCore, Warning,
                 "[RenderCore] Failed to bind shader program for draw packet.");
@@ -591,7 +662,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         // Seed the new slice from the previous draw's values when the uniform
         // layout is unchanged, then upload only the values that changed.
         const bool bPreserve = bSameUniformSchema;
-        if (!Pass.BeginDrawUniforms(bPreserve))
+        if (!Pass.BeginDrawUniforms(bPreserve, UniformBufferSizes))
         {
             TELOS_LOG(LogCore, Warning,
                 "[RenderCore] Failed to allocate uniform storage for draw packet.");

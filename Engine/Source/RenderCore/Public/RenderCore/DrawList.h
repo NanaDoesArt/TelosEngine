@@ -107,6 +107,8 @@ private:
     // Per-binding changed flags computed once during schema/data comparison and
     // reused when writing only the values that differ from the previous draw.
     TArray<uint8_t> UniformChanged;
+    // Effective byte ranges for each reflected constant buffer in the current packet.
+    TArray<uint32_t> UniformBufferSizes;
 };
 
 // A submission-ordered list of draw packets shared by scene and UI drawing.
