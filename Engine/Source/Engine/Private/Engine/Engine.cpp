@@ -351,15 +351,15 @@ void REngine::Init()
     // this works for source-project and staged executable layouts alike.
     const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
     if (!ProjectDirectory.IsEmpty()
-        && !FAssetManager::Get().IsPackageMounted("/Game"))
+        && !FAssetManager::Get().IsPackageMounted(FAssetManager::ProjectContentPackagePath))
     {
         const FString ContentDirectory =
             FPaths::Combine(ProjectDirectory, FString("Content"));
         FString AssetMountError;
         if (FAssetManager::Get().MountPackage(
-                "/Game", ContentDirectory, &AssetMountError))
+                FAssetManager::ProjectContentPackagePath, ContentDirectory, &AssetMountError))
         {
-            bOwnsGameContentPackageMount = true;
+            bOwnsProjectContentPackageMount = true;
         }
         else
         {
@@ -522,19 +522,19 @@ void REngine::Shutdown()
     ReleaseStaticMeshAssetResources();
     ReleaseTextureAssetResources();
 
-    if (bOwnsGameContentPackageMount)
+    if (bOwnsProjectContentPackageMount)
     {
         FString UnmountError;
         if (FAssetManager::Get().UnmountPackage(
-                "/Game", true, &UnmountError))
+                FAssetManager::ProjectContentPackagePath, true, &UnmountError))
         {
-            bOwnsGameContentPackageMount = false;
+            bOwnsProjectContentPackageMount = false;
         }
         else
         {
             TELOS_LOG(LogCore, Warning,
-                "[Engine] Could not unmount project content package '/Game': {}",
-                UnmountError.CStr());
+                "[Engine] Could not unmount project content package '{}': {}",
+                FAssetManager::ProjectContentPackagePath, UnmountError.CStr());
         }
     }
 

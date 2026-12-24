@@ -231,27 +231,27 @@ bool InitializeRenderTestAssets(
         OutError->Empty();
 
     FAssetManager& Manager = FAssetManager::Get();
-    if (!Manager.IsPackageMounted("/Game"))
+    if (!Manager.IsPackageMounted(FAssetManager::ProjectContentPackagePath))
     {
         if (OutError)
-            *OutError = FString("The /Game content package must be mounted before test assets are loaded.");
+            *OutError = FString("The /Project content package must be mounted before test assets are loaded.");
         return false;
     }
 
-    if (!LoadShader("/Game/RenderTest/Shaders/Scene", "VSMain", "PSMain", OutError)
-        || !LoadShader("/Game/RenderTest/Shaders/SceneUniformStress",
+    if (!LoadShader("/Project/RenderTest/Shaders/Scene", "VSMain", "PSMain", OutError)
+        || !LoadShader("/Project/RenderTest/Shaders/SceneUniformStress",
             "VSUniformAllocatorStress", "PSMain", OutError)
-        || !LoadShader("/Game/RenderTest/Shaders/SceneAlternate",
+        || !LoadShader("/Project/RenderTest/Shaders/SceneAlternate",
             "VSMain", "PSAlternate", OutError)
-        || !LoadShader("/Game/RenderTest/Shaders/SceneAlternateUniformStress",
+        || !LoadShader("/Project/RenderTest/Shaders/SceneAlternateUniformStress",
             "VSUniformAllocatorStress", "PSAlternate", OutError))
         return false;
 
     RTexture2D* NeutralTexture = nullptr;
     RTexture2D* AccentTexture = nullptr;
-    if (!LoadTexture("/Game/RenderTest/Textures/NeutralGray",
+    if (!LoadTexture("/Project/RenderTest/Textures/NeutralGray",
             {{192, 192, 192, 255}}, OutError, NeutralTexture)
-        || !LoadTexture("/Game/RenderTest/Textures/Accent",
+        || !LoadTexture("/Project/RenderTest/Textures/Accent",
             {{255, 128, 192, 255}}, OutError, AccentTexture))
         return false;
 
@@ -292,30 +292,30 @@ bool InitializeRenderTestAssets(
     ReferenceIndices.Add(0);
     ReferenceIndices.Add(1);
     ReferenceIndices.Add(2);
-    if (!LoadMesh("/Game/RenderTest/Meshes/ReferenceTriangle",
+    if (!LoadMesh("/Project/RenderTest/Meshes/ReferenceTriangle",
             MakeReferenceVertices(), ReferenceIndices, OutError, ReferenceMesh))
         return false;
 
-    if (!LoadMesh("/Game/RenderTest/Meshes/StressTriangle",
+    if (!LoadMesh("/Project/RenderTest/Meshes/StressTriangle",
             StressVertices, StressIndices, OutError, StressMesh)
-        || !LoadMesh("/Game/RenderTest/Meshes/VertexReplacement",
+        || !LoadMesh("/Project/RenderTest/Meshes/VertexReplacement",
             VertexReplacement, StressIndices, OutError, VertexReplacementMesh)
-        || !LoadMesh("/Game/RenderTest/Meshes/IndexReplacement",
+        || !LoadMesh("/Project/RenderTest/Meshes/IndexReplacement",
             StressVertices, RotatedIndices, OutError, IndexReplacementMesh))
         return false;
 
-    if (!LoadMaterial("/Game/RenderTest/Materials/Scene",
-            "/Game/RenderTest/Shaders/Scene",
-            "/Game/RenderTest/Textures/NeutralGray", OutError)
-        || !LoadMaterial("/Game/RenderTest/Materials/SceneUniformStress",
-            "/Game/RenderTest/Shaders/SceneUniformStress",
-            "/Game/RenderTest/Textures/NeutralGray", OutError)
-        || !LoadMaterial("/Game/RenderTest/Materials/SceneAlternate",
-            "/Game/RenderTest/Shaders/SceneAlternate",
-            "/Game/RenderTest/Textures/NeutralGray", OutError)
-        || !LoadMaterial("/Game/RenderTest/Materials/SceneAlternateUniformStress",
-            "/Game/RenderTest/Shaders/SceneAlternateUniformStress",
-            "/Game/RenderTest/Textures/NeutralGray", OutError))
+    if (!LoadMaterial("/Project/RenderTest/Materials/Scene",
+            "/Project/RenderTest/Shaders/Scene",
+            "/Project/RenderTest/Textures/NeutralGray", OutError)
+        || !LoadMaterial("/Project/RenderTest/Materials/SceneUniformStress",
+            "/Project/RenderTest/Shaders/SceneUniformStress",
+            "/Project/RenderTest/Textures/NeutralGray", OutError)
+        || !LoadMaterial("/Project/RenderTest/Materials/SceneAlternate",
+            "/Project/RenderTest/Shaders/SceneAlternate",
+            "/Project/RenderTest/Textures/NeutralGray", OutError)
+        || !LoadMaterial("/Project/RenderTest/Materials/SceneAlternateUniformStress",
+            "/Project/RenderTest/Shaders/SceneAlternateUniformStress",
+            "/Project/RenderTest/Textures/NeutralGray", OutError))
         return false;
 
     RMaterialInstance* SceneInstance = nullptr;
@@ -324,20 +324,20 @@ bool InitializeRenderTestAssets(
     RMaterialInstance* TextureStressInstance = nullptr;
     RMaterialInstance* ShaderInstance = nullptr;
     RMaterialInstance* ShaderStressInstance = nullptr;
-    const FString AccentTexturePath("/Game/RenderTest/Textures/Accent");
-    if (!LoadMaterialInstance("/Game/RenderTest/Materials/SceneInstance",
-            "/Game/RenderTest/Materials/Scene", nullptr, OutError, SceneInstance)
-        || !LoadMaterialInstance("/Game/RenderTest/Materials/SceneUniformStressInstance",
-            "/Game/RenderTest/Materials/SceneUniformStress", nullptr, OutError, StressInstance)
-        || !LoadMaterialInstance("/Game/RenderTest/Materials/TextureReplacement",
-            "/Game/RenderTest/Materials/Scene", &AccentTexturePath, OutError, TextureInstance)
-        || !LoadMaterialInstance("/Game/RenderTest/Materials/TextureReplacementUniformStress",
-            "/Game/RenderTest/Materials/SceneUniformStress",
+    const FString AccentTexturePath("/Project/RenderTest/Textures/Accent");
+    if (!LoadMaterialInstance("/Project/RenderTest/Materials/SceneInstance",
+            "/Project/RenderTest/Materials/Scene", nullptr, OutError, SceneInstance)
+        || !LoadMaterialInstance("/Project/RenderTest/Materials/SceneUniformStressInstance",
+            "/Project/RenderTest/Materials/SceneUniformStress", nullptr, OutError, StressInstance)
+        || !LoadMaterialInstance("/Project/RenderTest/Materials/TextureReplacement",
+            "/Project/RenderTest/Materials/Scene", &AccentTexturePath, OutError, TextureInstance)
+        || !LoadMaterialInstance("/Project/RenderTest/Materials/TextureReplacementUniformStress",
+            "/Project/RenderTest/Materials/SceneUniformStress",
             &AccentTexturePath, OutError, TextureStressInstance)
-        || !LoadMaterialInstance("/Game/RenderTest/Materials/ShaderReplacement",
-            "/Game/RenderTest/Materials/SceneAlternate", nullptr, OutError, ShaderInstance)
-        || !LoadMaterialInstance("/Game/RenderTest/Materials/ShaderReplacementUniformStress",
-            "/Game/RenderTest/Materials/SceneAlternateUniformStress", nullptr,
+        || !LoadMaterialInstance("/Project/RenderTest/Materials/ShaderReplacement",
+            "/Project/RenderTest/Materials/SceneAlternate", nullptr, OutError, ShaderInstance)
+        || !LoadMaterialInstance("/Project/RenderTest/Materials/ShaderReplacementUniformStress",
+            "/Project/RenderTest/Materials/SceneAlternateUniformStress", nullptr,
             OutError, ShaderStressInstance))
         return false;
 

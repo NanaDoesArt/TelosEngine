@@ -18,6 +18,11 @@
 class Asset_API FAssetManager final
 {
 public:
+    // Virtual package namespace mounted to the current runtime project's
+    // Content/ directory. It is intentionally neutral: projects are not
+    // necessarily games.
+    static constexpr const char* ProjectContentPackagePath = "/Project";
+
     static FAssetManager& Get();
 
     FAssetManager(const FAssetManager&) = delete;

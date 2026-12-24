@@ -12,8 +12,9 @@
 # Their executable owns its own process entry point; declared engine modules are
 # linked to the tool and staged beside its host executable.
 #
-# Runtime projects may override SHADER_BACKENDS. The default is Vulkan,
-# Direct3D11, Direct3D12, and desktop OpenGL; this is project-wide, not per shader.
+# Runtime projects may override SHADER_BACKENDS. The default is selected for
+# the host shader-cooking toolchain (Windows: Vulkan/D3D11/D3D12/OpenGL;
+# macOS: Metal/OpenGL; Linux: Vulkan/OpenGL), not per individual shader.
 function(telos_load_project_descriptor PROJECT_DIRECTORY)
     if(NOT EXISTS "${PROJECT_DIRECTORY}/Target.cmake")
         message(FATAL_ERROR
@@ -56,7 +57,18 @@ function(telos_load_project_descriptor PROJECT_DIRECTORY)
 
     if(PROJECT_KIND STREQUAL "RUNTIME")
         if(NOT SHADER_BACKENDS)
-            set(SHADER_BACKENDS "Vulkan;Direct3D11;Direct3D12;OpenGL")
+            # Shader cooking runs as a host build tool. Only request backends
+            # whose compiler toolchain is normally available on that host;
+            # projects can explicitly override this list when cross-cooking.
+            if(CMAKE_HOST_WIN32)
+                set(SHADER_BACKENDS "Vulkan;Direct3D11;Direct3D12;OpenGL")
+            elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+                set(SHADER_BACKENDS "Metal;OpenGL")
+            elseif(CMAKE_HOST_UNIX)
+                set(SHADER_BACKENDS "Vulkan;OpenGL")
+            else()
+                set(SHADER_BACKENDS "Vulkan")
+            endif()
         endif()
         list(REMOVE_DUPLICATES SHADER_BACKENDS)
         foreach(SHADER_BACKEND IN LISTS SHADER_BACKENDS)

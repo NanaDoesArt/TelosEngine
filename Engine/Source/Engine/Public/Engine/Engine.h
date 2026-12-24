@@ -142,6 +142,6 @@ private:
     TUniquePtr<FRenderFrameState> RenderFrameState;
     TArray<TSharedObjectPtr<RAsset>> InitializedTextureAssets;
     TArray<TSharedObjectPtr<RAsset>> InitializedStaticMeshAssets;
-    bool bOwnsGameContentPackageMount = false;
+    bool bOwnsProjectContentPackageMount = false;
 };
 extern Engine_API class REngine* GEngine;
