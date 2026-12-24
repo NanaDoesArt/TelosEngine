@@ -1,0 +1,364 @@
+#include "RenderTestAssets.h"
+
+#include "AssetManager.h"
+#include "Materials/Material.h"
+#include "Materials/Shader.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include "Math/Math.h"
+
+#include <cmath>
+
+namespace
+{
+    struct FRenderTestVertex
+    {
+        float Position[3];
+        float Normal[3];
+        float UV0[2];
+        float UV1[2];
+        uint8_t Color[4];
+    };
+
+    constexpr uint32_t PrimitiveCount = 16384;
+    constexpr uint32_t UniqueTriangleCount = PrimitiveCount / 2;
+    constexpr uint32_t BatchVariantCount = 128;
+    constexpr uint32_t IndexTriangleCount = UniqueTriangleCount + BatchVariantCount;
+    constexpr uint32_t IndexCount = IndexTriangleCount * 3;
+
+    constexpr std::array<FRenderTestVertex, 3> MakeStressVertices()
+    {
+        return {{
+            {{-0.75f, -0.75f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {255, 92, 126, 255}},
+            {{-0.75f,  0.75f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {92, 255, 164, 255}},
+            {{ 0.75f,  0.00f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.5f, 1.0f}, {0.5f, 1.0f}, {104, 142, 255, 255}}
+        }};
+    }
+
+    constexpr std::array<FRenderTestVertex, 3> MakeReferenceVertices()
+    {
+        return {{
+            {{5.0f, -2.5f, -1.5f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {255, 51, 51, 255}},
+            {{5.0f,  2.5f, -1.5f}, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {51, 255, 51, 255}},
+            {{5.0f,  0.0f,  2.0f}, {1.0f, 0.0f, 0.0f}, {0.5f, 1.0f}, {0.5f, 1.0f}, {51, 102, 255, 255}}
+        }};
+    }
+
+    FRenderVertexLayout MakeVertexLayout()
+    {
+        FRenderVertexLayout Layout;
+        Layout.Stride = static_cast<uint16_t>(sizeof(FRenderTestVertex));
+        Layout.AttributeCount = 5;
+        Layout.Attributes[0] = {
+            ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+            static_cast<uint16_t>(offsetof(FRenderTestVertex, Position))};
+        Layout.Attributes[1] = {
+            ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
+            static_cast<uint16_t>(offsetof(FRenderTestVertex, Normal))};
+        Layout.Attributes[2] = {
+            ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
+            static_cast<uint16_t>(offsetof(FRenderTestVertex, UV0))};
+        Layout.Attributes[3] = {
+            ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
+            static_cast<uint16_t>(offsetof(FRenderTestVertex, UV1))};
+        Layout.Attributes[4] = {
+            ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
+            static_cast<uint16_t>(offsetof(FRenderTestVertex, Color))};
+        return Layout;
+    }
+
+    void SetBounds(RStaticMesh& Mesh, const std::array<FRenderTestVertex, 3>& Vertices)
+    {
+        FVector3f Center = FVector3f::ZeroVector;
+        for (const FRenderTestVertex& Vertex : Vertices)
+        {
+            Center.X += Vertex.Position[0] / 3.0f;
+            Center.Y += Vertex.Position[1] / 3.0f;
+            Center.Z += Vertex.Position[2] / 3.0f;
+        }
+
+        float RadiusSquared = 0.0f;
+        for (const FRenderTestVertex& Vertex : Vertices)
+        {
+            const float X = Vertex.Position[0] - Center.X;
+            const float Y = Vertex.Position[1] - Center.Y;
+            const float Z = Vertex.Position[2] - Center.Z;
+            const float DistanceSquared = X * X + Y * Y + Z * Z;
+            if (DistanceSquared > RadiusSquared)
+                RadiusSquared = DistanceSquared;
+        }
+        Mesh.SetBounds(Center, std::sqrt(RadiusSquared));
+    }
+
+    template <typename TAsset, typename TInitializer>
+    TAsset* LoadOrCreateAsset(
+        const FString& AssetPath,
+        TInitializer&& Initialize,
+        FString* OutError)
+    {
+        FAssetManager& Manager = FAssetManager::Get();
+        if (Manager.GetAssetRegistry().FindAssetData(AssetPath))
+            return Manager.LoadAsset<TAsset>(AssetPath, OutError);
+
+        TAsset* Asset = Manager.CreateAsset<TAsset>(AssetPath, OutError);
+        if (!Asset)
+            return nullptr;
+
+        if (!Initialize(*Asset) || !Manager.SaveAsset(Asset, OutError))
+        {
+            Destroy(Asset);
+            return nullptr;
+        }
+        return Asset;
+    }
+
+    bool LoadShader(
+        const FString& Path,
+        const FString& VertexEntryPoint,
+        const FString& FragmentEntryPoint,
+        FString* OutError)
+    {
+        RShader* Shader = LoadOrCreateAsset<RShader>(
+            Path,
+            [&](RShader& NewShader)
+            {
+                NewShader.SetSourcePath("RenderTestScene.slang");
+                NewShader.SetVertexEntryPoint(VertexEntryPoint);
+                NewShader.SetFragmentEntryPoint(FragmentEntryPoint);
+                return true;
+            },
+            OutError);
+        return Shader && Shader->IsGraphics()
+            && Shader->GetSourcePath() == "RenderTestScene.slang"
+            && Shader->GetVertexEntryPoint() == VertexEntryPoint
+            && Shader->GetFragmentEntryPoint() == FragmentEntryPoint;
+    }
+
+    bool LoadTexture(
+        const FString& Path,
+        const std::array<uint8_t, 4>& Pixel,
+        FString* OutError,
+        RTexture2D*& OutTexture)
+    {
+        OutTexture = LoadOrCreateAsset<RTexture2D>(
+            Path,
+            [&](RTexture2D& NewTexture)
+            {
+                return NewTexture.SetSourceData(
+                    1, 1, EPixelFormat::RGBA8, Pixel.data(),
+                    static_cast<uint32_t>(Pixel.size()));
+            },
+            OutError);
+        return OutTexture && OutTexture->HasSourceData();
+    }
+
+    bool LoadMesh(
+        const FString& Path,
+        const std::array<FRenderTestVertex, 3>& Vertices,
+        const TArray<uint16_t>& Indices,
+        FString* OutError,
+        RStaticMesh*& OutMesh)
+    {
+        OutMesh = LoadOrCreateAsset<RStaticMesh>(
+            Path,
+            [&](RStaticMesh& NewMesh)
+            {
+                return NewMesh.SetVertexData(
+                        MakeVertexLayout(), Vertices.data(),
+                        static_cast<uint32_t>(Vertices.size()), "RenderTestAssetMesh")
+                    && NewMesh.SetIndexData(
+                        Indices.GetData(), static_cast<uint32_t>(Indices.Num()),
+                        false, "RenderTestAssetIndices")
+                    && (SetBounds(NewMesh, Vertices), true);
+            },
+            OutError);
+        return OutMesh && OutMesh->HasSourceGeometry();
+    }
+
+    bool LoadMaterial(
+        const FString& Path,
+        const FString& ShaderPath,
+        const FString& TexturePath,
+        FString* OutError)
+    {
+        RMaterial* Material = LoadOrCreateAsset<RMaterial>(
+            Path,
+            [&](RMaterial& NewMaterial)
+            {
+                FRenderPipelineState PipelineState;
+                PipelineState.CullMode = ERenderCullMode::None;
+                PipelineState.bDepthTest = true;
+                PipelineState.bDepthWrite = true;
+                PipelineState.bBlendEnabled = false;
+                NewMaterial.SetShaderPath(ShaderPath);
+                NewMaterial.SetPipelineState(PipelineState);
+                constexpr float Tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+                return NewMaterial.SetColorParameter("u_tint", Tint)
+                    && NewMaterial.SetTextureParameter("u_baseColorTexture", TexturePath);
+            },
+            OutError);
+        return Material != nullptr;
+    }
+
+    bool LoadMaterialInstance(
+        const FString& Path,
+        const FString& ParentPath,
+        const FString* TextureOverride,
+        FString* OutError,
+        RMaterialInstance*& OutInstance)
+    {
+        OutInstance = LoadOrCreateAsset<RMaterialInstance>(
+            Path,
+            [&](RMaterialInstance& NewInstance)
+            {
+                NewInstance.SetParentPath(ParentPath);
+                return !TextureOverride
+                    || NewInstance.SetTextureParameter("u_baseColorTexture", *TextureOverride);
+            },
+            OutError);
+        return OutInstance != nullptr;
+    }
+}
+
+bool InitializeRenderTestAssets(
+    bool bUniformAllocatorStress,
+    FRenderTestAssets& OutAssets,
+    FString* OutError)
+{
+    if (OutError)
+        OutError->Empty();
+
+    FAssetManager& Manager = FAssetManager::Get();
+    if (!Manager.IsPackageMounted("/Game"))
+    {
+        if (OutError)
+            *OutError = FString("The /Game content package must be mounted before test assets are loaded.");
+        return false;
+    }
+
+    if (!LoadShader("/Game/RenderTest/Shaders/Scene", "VSMain", "PSMain", OutError)
+        || !LoadShader("/Game/RenderTest/Shaders/SceneUniformStress",
+            "VSUniformAllocatorStress", "PSMain", OutError)
+        || !LoadShader("/Game/RenderTest/Shaders/SceneAlternate",
+            "VSMain", "PSAlternate", OutError)
+        || !LoadShader("/Game/RenderTest/Shaders/SceneAlternateUniformStress",
+            "VSUniformAllocatorStress", "PSAlternate", OutError))
+        return false;
+
+    RTexture2D* NeutralTexture = nullptr;
+    RTexture2D* AccentTexture = nullptr;
+    if (!LoadTexture("/Game/RenderTest/Textures/NeutralGray",
+            {{192, 192, 192, 255}}, OutError, NeutralTexture)
+        || !LoadTexture("/Game/RenderTest/Textures/Accent",
+            {{255, 128, 192, 255}}, OutError, AccentTexture))
+        return false;
+
+    TArray<uint16_t> StressIndices;
+    StressIndices.SetNum(static_cast<int32_t>(IndexCount));
+    for (uint32_t TriangleIndex = 0; TriangleIndex < IndexTriangleCount; ++TriangleIndex)
+    {
+        const uint32_t FirstIndex = TriangleIndex * 3;
+        StressIndices[static_cast<int32_t>(FirstIndex + 0)] = 0;
+        StressIndices[static_cast<int32_t>(FirstIndex + 1)] = 1;
+        StressIndices[static_cast<int32_t>(FirstIndex + 2)] = 2;
+    }
+
+    TArray<uint16_t> RotatedIndices;
+    RotatedIndices.SetNum(static_cast<int32_t>(IndexCount));
+    for (uint32_t TriangleIndex = 0; TriangleIndex < IndexTriangleCount; ++TriangleIndex)
+    {
+        const uint32_t FirstIndex = TriangleIndex * 3;
+        RotatedIndices[static_cast<int32_t>(FirstIndex + 0)] = 1;
+        RotatedIndices[static_cast<int32_t>(FirstIndex + 1)] = 2;
+        RotatedIndices[static_cast<int32_t>(FirstIndex + 2)] = 0;
+    }
+
+    auto StressVertices = MakeStressVertices();
+    auto VertexReplacement = StressVertices;
+    for (FRenderTestVertex& Vertex : VertexReplacement)
+    {
+        const uint8_t OriginalRed = Vertex.Color[0];
+        Vertex.Color[0] = Vertex.Color[2];
+        Vertex.Color[2] = static_cast<uint8_t>(OriginalRed / 2);
+    }
+
+    RStaticMesh* ReferenceMesh = nullptr;
+    RStaticMesh* StressMesh = nullptr;
+    RStaticMesh* VertexReplacementMesh = nullptr;
+    RStaticMesh* IndexReplacementMesh = nullptr;
+    TArray<uint16_t> ReferenceIndices;
+    ReferenceIndices.Add(0);
+    ReferenceIndices.Add(1);
+    ReferenceIndices.Add(2);
+    if (!LoadMesh("/Game/RenderTest/Meshes/ReferenceTriangle",
+            MakeReferenceVertices(), ReferenceIndices, OutError, ReferenceMesh))
+        return false;
+
+    if (!LoadMesh("/Game/RenderTest/Meshes/StressTriangle",
+            StressVertices, StressIndices, OutError, StressMesh)
+        || !LoadMesh("/Game/RenderTest/Meshes/VertexReplacement",
+            VertexReplacement, StressIndices, OutError, VertexReplacementMesh)
+        || !LoadMesh("/Game/RenderTest/Meshes/IndexReplacement",
+            StressVertices, RotatedIndices, OutError, IndexReplacementMesh))
+        return false;
+
+    if (!LoadMaterial("/Game/RenderTest/Materials/Scene",
+            "/Game/RenderTest/Shaders/Scene",
+            "/Game/RenderTest/Textures/NeutralGray", OutError)
+        || !LoadMaterial("/Game/RenderTest/Materials/SceneUniformStress",
+            "/Game/RenderTest/Shaders/SceneUniformStress",
+            "/Game/RenderTest/Textures/NeutralGray", OutError)
+        || !LoadMaterial("/Game/RenderTest/Materials/SceneAlternate",
+            "/Game/RenderTest/Shaders/SceneAlternate",
+            "/Game/RenderTest/Textures/NeutralGray", OutError)
+        || !LoadMaterial("/Game/RenderTest/Materials/SceneAlternateUniformStress",
+            "/Game/RenderTest/Shaders/SceneAlternateUniformStress",
+            "/Game/RenderTest/Textures/NeutralGray", OutError))
+        return false;
+
+    RMaterialInstance* SceneInstance = nullptr;
+    RMaterialInstance* StressInstance = nullptr;
+    RMaterialInstance* TextureInstance = nullptr;
+    RMaterialInstance* TextureStressInstance = nullptr;
+    RMaterialInstance* ShaderInstance = nullptr;
+    RMaterialInstance* ShaderStressInstance = nullptr;
+    const FString AccentTexturePath("/Game/RenderTest/Textures/Accent");
+    if (!LoadMaterialInstance("/Game/RenderTest/Materials/SceneInstance",
+            "/Game/RenderTest/Materials/Scene", nullptr, OutError, SceneInstance)
+        || !LoadMaterialInstance("/Game/RenderTest/Materials/SceneUniformStressInstance",
+            "/Game/RenderTest/Materials/SceneUniformStress", nullptr, OutError, StressInstance)
+        || !LoadMaterialInstance("/Game/RenderTest/Materials/TextureReplacement",
+            "/Game/RenderTest/Materials/Scene", &AccentTexturePath, OutError, TextureInstance)
+        || !LoadMaterialInstance("/Game/RenderTest/Materials/TextureReplacementUniformStress",
+            "/Game/RenderTest/Materials/SceneUniformStress",
+            &AccentTexturePath, OutError, TextureStressInstance)
+        || !LoadMaterialInstance("/Game/RenderTest/Materials/ShaderReplacement",
+            "/Game/RenderTest/Materials/SceneAlternate", nullptr, OutError, ShaderInstance)
+        || !LoadMaterialInstance("/Game/RenderTest/Materials/ShaderReplacementUniformStress",
+            "/Game/RenderTest/Materials/SceneAlternateUniformStress", nullptr,
+            OutError, ShaderStressInstance))
+        return false;
+
+    OutAssets.ReferenceMesh = ReferenceMesh;
+    OutAssets.StressMesh = StressMesh;
+    OutAssets.VertexReplacementMesh = VertexReplacementMesh;
+    OutAssets.IndexReplacementMesh = IndexReplacementMesh;
+    OutAssets.NeutralTexture = NeutralTexture;
+    OutAssets.AccentTexture = AccentTexture;
+    OutAssets.SceneMaterial = bUniformAllocatorStress ? StressInstance : SceneInstance;
+    OutAssets.TextureReplacementMaterial =
+        bUniformAllocatorStress ? TextureStressInstance : TextureInstance;
+    OutAssets.ShaderReplacementMaterial =
+        bUniformAllocatorStress ? ShaderStressInstance : ShaderInstance;
+    return OutAssets.ReferenceMesh.IsValid()
+        && OutAssets.StressMesh.IsValid()
+        && OutAssets.VertexReplacementMesh.IsValid()
+        && OutAssets.IndexReplacementMesh.IsValid()
+        && OutAssets.NeutralTexture.IsValid()
+        && OutAssets.AccentTexture.IsValid()
+        && OutAssets.SceneMaterial.IsValid()
+        && OutAssets.TextureReplacementMaterial.IsValid()
+        && OutAssets.ShaderReplacementMaterial.IsValid();
+}

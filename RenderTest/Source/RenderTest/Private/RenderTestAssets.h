@@ -1,0 +1,26 @@
+#pragma once
+
+#include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/MaterialInstance.h"
+#include "Templates/SharedObjectPtr.h"
+
+struct FRenderTestAssets
+{
+    TSharedObjectPtr<RStaticMesh> ReferenceMesh;
+    TSharedObjectPtr<RStaticMesh> StressMesh;
+    TSharedObjectPtr<RStaticMesh> VertexReplacementMesh;
+    TSharedObjectPtr<RStaticMesh> IndexReplacementMesh;
+
+    TSharedObjectPtr<RTexture2D> NeutralTexture;
+    TSharedObjectPtr<RTexture2D> AccentTexture;
+
+    TSharedObjectPtr<RMaterialInstance> SceneMaterial;
+    TSharedObjectPtr<RMaterialInstance> TextureReplacementMaterial;
+    TSharedObjectPtr<RMaterialInstance> ShaderReplacementMaterial;
+};
+
+bool InitializeRenderTestAssets(
+    bool bUniformAllocatorStress,
+    FRenderTestAssets& OutAssets,
+    FString* OutError = nullptr);

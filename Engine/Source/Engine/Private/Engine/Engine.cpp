@@ -110,21 +110,20 @@ namespace
         FScenePrimitive Primitive;
         Primitive.VertexBuffer = Data.VertexBuffer;
         Primitive.IndexBuffer = Data.IndexBuffer;
-        // An assigned authored material takes precedence over the legacy
-        // component-level program/source path. The material source was resolved
-        // on the Game Thread; the Renderer compiles/caches it on its own thread.
-        const bool bHasMaterialShader = Data.MaterialShaderSource.IsGraphics();
-        Primitive.Program = bHasMaterialShader
+
+        // Carry the complete resolved, backend-neutral material snapshot across
+        // the Game-to-Render boundary. Reconstructing only its shader source here
+        // would silently drop named uniforms, texture references and overrides.
+        Primitive.Material = Data.ResolvedMaterial;
+        const bool bHasResolvedMaterial =
+            Data.ResolvedMaterial.GetShaderSource().IsGraphics()
+            || Data.ResolvedMaterial.GetProgram().IsValid();
+        Primitive.Program = bHasResolvedMaterial
             ? TSharedPtr<FShaderProgram>()
             : Data.Program;
-        Primitive.ShaderSource = bHasMaterialShader
-            ? Data.MaterialShaderSource
+        Primitive.ShaderSource = bHasResolvedMaterial
+            ? Data.ResolvedMaterial.GetShaderSource()
             : Data.ShaderSource;
-        if (bHasMaterialShader)
-        {
-            Primitive.Material.SetShaderSource(Data.MaterialShaderSource);
-            Primitive.Material.SetPipelineState(Data.PipelineState);
-        }
         Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
         Primitive.WorldTransformUniform = Data.WorldTransformUniform;
         if (Data.BaseColorSampler.IsValid() && Data.BaseColorTexture.IsValid())
@@ -135,7 +134,9 @@ namespace
             Binding.Texture = Data.BaseColorTexture;
             Primitive.TextureBindings.Add(Binding);
         }
-        Primitive.PipelineState = Data.PipelineState;
+        Primitive.PipelineState = bHasResolvedMaterial
+            ? Data.ResolvedMaterial.GetPipelineState()
+            : Data.PipelineState;
         Primitive.Transform = Data.WorldTransform;
         Primitive.VertexCount = Data.VertexCount;
         Primitive.IndexCount = Data.IndexCount;

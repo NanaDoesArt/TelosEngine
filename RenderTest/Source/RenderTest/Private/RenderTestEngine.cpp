@@ -1,11 +1,14 @@
 #include "RenderTest/RenderTestEngine.h"
 #include "RenderTestScene.h"
+#include "RenderTestAssets.h"
 
 #include "Core.h"
 #include "Engine/Engine.h"
+#include "Config/ConfigSystem.h"
+#include "Misc/Paths.h"
 #include "GameFramework/World.h"
 #include "GameFramework/WorldObject.h"
-#include "GameFramework/Components/PrimitiveComponent.h"
+#include "GameFramework/Components/StaticMeshComponent.h"
 #include "RenderCore/ShaderProgramFactory.h"
 #include "RHI/RHIDevice.h"
 #include "RHI/Primitives.h"
@@ -19,7 +22,6 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
-#include <vector>
 
 namespace
 {
@@ -74,168 +76,6 @@ namespace
         }
         return Indices;
     }
-
-    // Shared scene material: transformed geometry, vertex attributes, a
-    // texture sampled in both shader stages, procedural flow/noise, lighting,
-    // and time-driven color/opacity. Oversized buffer stress is opt-in.
-    constexpr const char* TestVertexShader = R"(
-        // ViewParameters is uploaded once per view and shared by all draws.
-        cbuffer ViewParameters
-        {
-            float4x4 u_viewProjection;
-            float u_time;
-            float3 u_animationPadding;
-        };
-
-        // ObjectParameters stores the batch transforms; SV_InstanceID selects one.
-        cbuffer ObjectParameters
-        {
-            float4x4 u_worldTransforms[80];
-#if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
-            float4 u_padding[1024];
-#endif
-        };
-
-        Texture2D<float4> u_baseColorTexture;
-        SamplerState u_baseColorSampler;
-
-        struct VertexInput
-        {
-            float3 Position : POSITION;
-            float3 Normal : NORMAL;
-            float2 UV0 : TEXCOORD0;
-            float2 UV1 : TEXCOORD1;
-            float4 Color : COLOR0;
-            uint InstanceId : SV_InstanceID;
-        };
-
-        struct VertexOutput
-        {
-            float4 Position : SV_Position;
-            float3 WorldPosition : TEXCOORD1;
-            float3 WorldNormal : TEXCOORD2;
-            float2 UV1 : TEXCOORD3;
-            float2 UV0 : TEXCOORD0;
-            float4 Color : COLOR0;
-            float4 VertexLookup : COLOR1;
-        };
-
-        [shader("vertex")]
-        VertexOutput VSMain(VertexInput input)
-        {
-            VertexOutput output;
-            float3 animatedPosition = input.Position;
-            float phase = input.UV1.x * 6.28318
-                + input.UV1.y * 3.2 + u_time * 1.6;
-            animatedPosition.x += sin(phase) * 0.025;
-            animatedPosition.y += cos(phase * 0.73) * 0.025;
-            float4 worldPosition = mul(
-                float4(animatedPosition, 1.0),
-                u_worldTransforms[input.InstanceId]);
-            output.Position = mul(worldPosition, u_viewProjection);
-#if defined(TELOS_TEST_UNIFORM_ALLOCATOR_STRESS)
-            output.Position.x += u_padding[1023].x * 0.000001;
-#endif
-            output.WorldPosition = worldPosition.xyz;
-            output.WorldNormal = normalize(mul(
-                float4(input.Normal, 0.0),
-                u_worldTransforms[input.InstanceId]).xyz);
-            output.UV0 = input.UV0;
-            output.UV1 = input.UV1;
-            output.Color = input.Color;
-            output.VertexLookup = u_baseColorTexture.SampleLevel(u_baseColorSampler, input.UV0, 0.0);
-            return output;
-        }
-    )";
-
-    constexpr const char* TestFragmentShader = R"(
-        // ViewParameters is uploaded once per view and shared by all draws.
-        cbuffer ViewParameters
-        {
-            float4x4 u_viewProjection;
-            float u_time;
-            float3 u_animationPadding;
-        };
-
-        Texture2D<float4> u_baseColorTexture;
-        SamplerState u_baseColorSampler;
-
-        struct PixelInput
-        {
-            float4 Position : SV_Position;
-            float3 WorldPosition : TEXCOORD1;
-            float3 WorldNormal : TEXCOORD2;
-            float2 UV1 : TEXCOORD3;
-            float2 UV0 : TEXCOORD0;
-            float4 Color : COLOR0;
-            float4 VertexLookup : COLOR1;
-        };
-
-        float Hash21(float2 Point)
-        {
-            Point = frac(Point * float2(123.34, 456.21));
-            Point += dot(Point, Point + 45.32);
-            return frac(Point.x * Point.y);
-        }
-
-        float ValueNoise(float2 Point)
-        {
-            float2 Cell = floor(Point);
-            float2 Local = frac(Point);
-            Local = Local * Local * (3.0 - 2.0 * Local);
-
-            float A = Hash21(Cell);
-            float B = Hash21(Cell + float2(1.0, 0.0));
-            float C = Hash21(Cell + float2(0.0, 1.0));
-            float D = Hash21(Cell + float2(1.0, 1.0));
-            return lerp(lerp(A, B, Local.x), lerp(C, D, Local.x), Local.y);
-        }
-
-        [shader("fragment")]
-        float4 PSMain(PixelInput input) : SV_Target0
-        {
-            float2 FlowUV = input.UV1 * float2(7.0, 5.0)
-                + float2(u_time * 0.17, -u_time * 0.11);
-            float Noise = ValueNoise(FlowUV * 2.0) * 0.55
-                + ValueNoise(FlowUV * 4.0) * 0.30
-                + ValueNoise(FlowUV * 8.0) * 0.15;
-
-            float Radius = length((input.UV1 - 0.5) * float2(1.2, 1.0));
-            float Rings = 0.5 + 0.5 * sin(
-                Radius * 38.0 - u_time * 3.0 + Noise * 5.0);
-            float Field = saturate(Noise * 0.58 + Rings * 0.42);
-
-            float3 Palette = 0.5 + 0.5 * cos(
-                6.28318 * (Field + float3(0.0, 0.33, 0.67) + u_time * 0.035));
-
-            float4 Albedo = u_baseColorTexture.Sample(u_baseColorSampler, input.UV0);
-            float3 Normal = normalize(input.WorldNormal);
-            float3 LightDirection = normalize(float3(-0.85, 0.35, 0.45));
-            float Diffuse = 0.22 + 0.78 * saturate(dot(Normal, LightDirection));
-            float3 ViewDirection = normalize(-input.WorldPosition);
-            float Fresnel = pow(1.0 - saturate(dot(Normal, ViewDirection)), 3.0);
-
-            float3 Surface = Albedo.rgb * input.VertexLookup.rgb * input.Color.rgb;
-            float3 Color = Surface * (0.30 + 0.48 * Diffuse)
-                + Palette * (0.24 + 0.58 * Field)
-                + Fresnel * float3(0.20, 0.70, 1.0);
-
-            float Alpha = Albedo.a * (0.70 + 0.25 * (
-                0.5 + 0.5 * sin(u_time * 1.1 + Radius * 16.0)));
-            return float4(saturate(Color), Alpha);
-        }
-    )";
-
-    constexpr const char* TestComputeShader = R"(
-        RWStructuredBuffer<uint> u_Output;
-
-        [shader("compute")]
-        [numthreads(64, 1, 1)]
-        void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
-        {
-            u_Output[dispatchThreadId.x] = dispatchThreadId.x + 1;
-        }
-    )";
 
     FTransform3f MakeWorldTransform(uint32_t Index)
     {
@@ -363,17 +203,54 @@ namespace
             Matrix.TransformVector(Vector));
     }
 
-    FShaderProgramSourceDesc MakeGraphicsProgramSource(bool bUniformAllocatorStress)
+    FString GetProjectShaderPath(const char* FileName)
+    {
+        const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
+        const FString ContentDirectory =
+            FPaths::Combine(ProjectDirectory, FString("Content"));
+        const FString ShaderDirectory =
+            FPaths::Combine(ContentDirectory, FString("Shaders"));
+        return FPaths::Combine(ShaderDirectory, FString(FileName));
+    }
+
+    void SetProjectShaderSourceMetadata(
+        FShaderProgramSourceDesc& Desc,
+        const char* SourceIdentity)
+    {
+        Desc.ShaderSourceIdentity = SourceIdentity;
+        Desc.WorkingDirectory = FConfigSystem::Get().GetProjectDirectory();
+        const FString ShaderDirectory =
+            FPaths::Combine(
+                FPaths::Combine(Desc.WorkingDirectory, FString("Content")),
+                FString("Shaders"));
+        Desc.IncludeDirectories.Add(ShaderDirectory);
+    }
+
+    FShaderProgramSourceDesc MakeGraphicsProgramSource(
+        bool bUniformAllocatorStress,
+        bool bAlternateFragment = false)
     {
         FShaderProgramSourceDesc Desc;
-        Desc.VertexSource = TestVertexShader;
-        Desc.FragmentSource = TestFragmentShader;
-        Desc.VertexEntryPoint = "VSMain";
-        Desc.FragmentEntryPoint = "PSMain";
+        const FString ShaderPath = GetProjectShaderPath("RenderTestScene.slang");
+        Desc.VertexSourcePath = ShaderPath;
+        Desc.FragmentSourcePath = ShaderPath;
+        Desc.VertexEntryPoint = bUniformAllocatorStress
+            ? "VSUniformAllocatorStress" : "VSMain";
+        Desc.FragmentEntryPoint = bAlternateFragment ? "PSAlternate" : "PSMain";
         Desc.DebugName = "RenderTestSharedGraphicsProgram";
         Desc.bKeepIntermediate = true;
-        if (bUniformAllocatorStress)
-            Desc.Definitions.Add("TELOS_TEST_UNIFORM_ALLOCATOR_STRESS=1");
+        SetProjectShaderSourceMetadata(Desc, "RenderTestScene.slang");
+        return Desc;
+    }
+
+    FShaderProgramSourceDesc MakeComputeProgramSource()
+    {
+        FShaderProgramSourceDesc Desc;
+        Desc.ComputeSourcePath = GetProjectShaderPath("RenderTestCompute.slang");
+        Desc.ComputeEntryPoint = "CSMain";
+        Desc.DebugName = "RenderTestComputeProgram";
+        Desc.bKeepIntermediate = true;
+        SetProjectShaderSourceMetadata(Desc, "RenderTestCompute.slang");
         return Desc;
     }
 
@@ -406,7 +283,7 @@ namespace
         uint32_t Width = 0;
         uint32_t Height = 0;
         uint32_t RowPitch = 0;
-        std::vector<uint8_t> Pixels;
+        TArray<uint8_t> Pixels;
     };
 
     constexpr const char* VisualSolidVertexShader = R"(
@@ -739,15 +616,15 @@ namespace
         uint8_t OutRGBA[4])
     {
         if (X >= Image.Width || Y >= Image.Height
-            || Image.Pixels.empty())
+            || Image.Pixels.IsEmpty())
         {
             return false;
         }
         const size_t Offset = static_cast<size_t>(Y) * Image.RowPitch
             + static_cast<size_t>(X) * 4u;
-        if (Offset + 4 > Image.Pixels.size())
+        if (Offset + 4 > static_cast<size_t>(Image.Pixels.Num()))
             return false;
-        std::memcpy(OutRGBA, Image.Pixels.data() + Offset, 4);
+        std::memcpy(OutRGBA, Image.Pixels.GetData() + Offset, 4);
         return true;
     }
 
@@ -876,8 +753,8 @@ namespace
         OutImage.Width = Width;
         OutImage.Height = Height;
         OutImage.RowPitch = static_cast<uint32_t>(RowPitch);
-        OutImage.Pixels.resize(static_cast<size_t>(SlicePitch));
-        return ReadbackBuffer->Readback(0, OutImage.Pixels.data(), SlicePitch);
+        OutImage.Pixels.SetNum(static_cast<int32_t>(SlicePitch));
+        return ReadbackBuffer->Readback(0, OutImage.Pixels.GetData(), SlicePitch);
     }
 
     constexpr std::array<FVisualSolidVertex, 6> MakeVisualFullscreenQuad()
@@ -2300,10 +2177,11 @@ void RRenderTestEngine::Init()
 
     RWorld* World = GetWorld();
     FRenderDevice* Device = GetRenderDevice();
-    if (!World || !Device || !CreateRenderTestScene(*World, *Device))
+    if (!World || !Device || !InitializeTestAssets()
+        || !CreateRenderTestScene(*World, *ReferenceMesh, *SceneMaterial))
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest] Failed to create the render-test reference scene.");
+            "[RenderTest] Failed to load authored assets or create the render-test reference scene.");
         RequestExit(1);
         return;
     }
@@ -2323,6 +2201,34 @@ void RRenderTestEngine::Init()
     RunVisualTests();
     TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests done");
     bRenderTestsInitialized = true;
+}
+
+bool RRenderTestEngine::InitializeTestAssets()
+{
+    FRenderTestAssets Assets;
+    FString Error;
+    if (!InitializeRenderTestAssets(UniformAllocatorStress, Assets, &Error))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Assets] Could not initialize project assets: {}",
+            Error.CStr());
+        return false;
+    }
+
+    ReferenceMesh = eastl::move(Assets.ReferenceMesh);
+    StressMesh = eastl::move(Assets.StressMesh);
+    VertexReplacementMesh = eastl::move(Assets.VertexReplacementMesh);
+    IndexReplacementMesh = eastl::move(Assets.IndexReplacementMesh);
+    NeutralTextureAsset = eastl::move(Assets.NeutralTexture);
+    AccentTextureAsset = eastl::move(Assets.AccentTexture);
+    SceneMaterial = eastl::move(Assets.SceneMaterial);
+    TextureReplacementMaterial = eastl::move(Assets.TextureReplacementMaterial);
+    ShaderReplacementMaterial = eastl::move(Assets.ShaderReplacementMaterial);
+    return ReferenceMesh.IsValid() && StressMesh.IsValid()
+        && VertexReplacementMesh.IsValid() && IndexReplacementMesh.IsValid()
+        && NeutralTextureAsset.IsValid() && AccentTextureAsset.IsValid()
+        && SceneMaterial.IsValid() && TextureReplacementMaterial.IsValid()
+        && ShaderReplacementMaterial.IsValid();
 }
 
 bool RRenderTestEngine::InitializeRenderTests()
@@ -2513,21 +2419,17 @@ bool RRenderTestEngine::RunShaderValidationTests()
     return true;
 }
 
-bool RRenderTestEngine::CreateTestProgram(FShaderProgram& OutProgram)
+bool RRenderTestEngine::CreateTestProgram(
+    FShaderProgram& OutProgram,
+    const FShaderProgramSourceDesc& Source)
 {
     FRenderDevice* Device = GetRenderDevice();
     IShaderProgramFactory* ShaderFactory = GetShaderProgramFactory();
     if (!Device || !ShaderFactory)
         return false;
 
-    const FShaderProgramSourceDesc Source = MakeGraphicsProgramSource(UniformAllocatorStress);
-    if (!ShaderFactory->CreateProgram(*Device, Source, OutProgram)
-        || !OutProgram.IsValid())
-    {
-        return false;
-    }
-
-    return true;
+    return ShaderFactory->CreateProgram(*Device, Source, OutProgram)
+        && OutProgram.IsValid();
 }
 
 bool RRenderTestEngine::CreateTestTexture(FTexture& OutTexture)
@@ -2561,6 +2463,8 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     OffscreenTargetA = MakeUnique<FRenderTargetResource>();
     OffscreenTargetB = MakeUnique<FRenderTargetResource>();
 
+    const FShaderProgramSourceDesc ProgramSource =
+        MakeGraphicsProgramSource(UniformAllocatorStress);
     constexpr auto Vertices = MakeTestTriangleVertices();
     const auto Indices = MakeTestIndexBufferData();
 
@@ -2606,10 +2510,12 @@ bool RRenderTestEngine::InitializeGraphicsResources()
 
     bool bResourcesCreated = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc, &bResourcesCreated]()
+        [this, Device, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc,
+            &ProgramSource, &bResourcesCreated]()
         {
             bResourcesCreated = Device->ExecuteRHICommand(
-                [this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc](IRHIDevice&)
+                [this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc,
+                    &ProgramSource](IRHIDevice&)
                 {
                     if (!RunShaderValidationTests())
                     {
@@ -2628,7 +2534,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
                         TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create the shared index buffer.");
                         return false;
                     }
-                    if (!CreateTestProgram(*TestProgram))
+                    if (!CreateTestProgram(*TestProgram, ProgramSource))
                     {
                         TELOS_LOG(LogCore, Error,
                             "[RenderTest] Failed to compile or create graphics program '{}'.",
@@ -2705,21 +2611,10 @@ bool RRenderTestEngine::InitializeGraphicsResources()
 bool RRenderTestEngine::CreatePrimitiveGrid()
 {
     RWorld* World = GetWorld();
-    if (!World || !TestVertexBuffer.IsValid() || !TestIndexBuffer.IsValid()
-        || !TestProgram.IsValid() || !TestTexture.IsValid())
-    {
+    if (!World || !StressMesh.IsValid() || !SceneMaterial.IsValid())
         return false;
-    }
 
-    FRenderPipelineState PipelineState;
-    // This 80-instance grid is an opaque batching benchmark. Alpha blending is
-    // covered independently by the visual blend tests; keeping this scene opaque
-    // lets the renderer safely combine compatible instances into one draw.
-    PipelineState.CullMode = ERenderCullMode::Clockwise;
-    PipelineState.bDepthTest = true;
-    PipelineState.bDepthWrite = true;
-    PipelineState.bBlendEnabled = false;
-
+    TestPrimitives.Reserve(TestPrimitiveCount);
     for (uint32_t Index = 0; Index < TestPrimitiveCount; ++Index)
     {
         WObject* Owner = World->SpawnObject<WObject>();
@@ -2730,40 +2625,34 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
             return false;
         }
 
-        WPrimitiveComponent* Primitive = NewObject<WPrimitiveComponent>(Owner);
+        WStaticMeshComponent* Primitive =
+            NewObject<WStaticMeshComponent>(Owner);
         if (!Primitive)
         {
             TELOS_LOG(LogCore, Error,
-                "[RenderTest] Failed to construct primitive component {}.", Index);
+                "[RenderTest] Failed to construct static-mesh component {}.", Index);
             return false;
         }
 
-        if (!Primitive->SetViewProjectionUniformName("u_viewProjection"))
+        if (!Primitive->SetViewProjectionUniformName("u_viewProjection")
+            || !Primitive->SetStaticMesh(StressMesh.Get()))
         {
             TELOS_LOG(LogCore, Error,
-                "[RenderTest] Failed to configure view-projection uniform for primitive {}.", Index);
+                "[RenderTest] Failed to configure mesh or view-projection binding for primitive {}.",
+                Index);
             return false;
         }
 
-        // Even-indexed primitives each address a unique index range and therefore
-        // cannot instance with any other primitive. Odd-indexed primitives cycle
-        // through 128 shared ranges. Each shared range is encountered 64 times,
-        // interleaved with unique ranges throughout VisiblePrimitives.
+        // Even-indexed primitives address unique index ranges. Odd-indexed
+        // primitives cycle through 128 shared ranges, interleaved in submission
+        // order. The renderer's opaque sort should gather each compatible group.
         const uint32_t PrimitiveOrdinal = Index / 2;
         const uint32_t TriangleRange = (Index % 2 == 0)
             ? PrimitiveOrdinal
             : TestUniqueDrawCount + (PrimitiveOrdinal % TestInterleavedBatchVariantCount);
-        const uint32_t FirstIndex = TriangleRange * 3;
-        const FTransform3f WorldTransform = MakeStressWorldTransform(Index);
-
-        Primitive->SetVertexBuffer(TestVertexBuffer);
-        Primitive->SetIndexBuffer(TestIndexBuffer);
-        Primitive->SetProgram(TestProgram);
-        Primitive->SetWorldTransformUniform(WorldTransformsUniform);
-        Primitive->SetBaseColor(BaseColorSampler, TestTexture);
-        Primitive->SetPipelineState(PipelineState);
-        Primitive->SetIndexedGeometryRange(3, FirstIndex);
-        Primitive->SetWorldTransform(WorldTransform);
+        Primitive->SetIndexedGeometryRange(3, TriangleRange * 3);
+        Primitive->SetWorldTransform(MakeStressWorldTransform(Index));
+        Primitive->SetMaterial(SceneMaterial.Get());
         TestPrimitives.Add(Primitive);
     }
 
@@ -2799,11 +2688,7 @@ bool RRenderTestEngine::InitializeComputeTest()
     TSharedPtr<FStorageBuffer> OutputBuffer = MakeShared<FStorageBuffer>();
     ComputePass = MakeUnique<FComputePass>();
 
-    FShaderProgramSourceDesc Source;
-    Source.ComputeSource = TestComputeShader;
-    Source.ComputeEntryPoint = "CSMain";
-    Source.DebugName = "RenderTestComputeProgram";
-    Source.bKeepIntermediate = true;
+    const FShaderProgramSourceDesc Source = MakeComputeProgramSource();
 
     bool bSubmitted = false;
     const bool bInitialized = ExecuteRenderThreadCommand(
@@ -2896,10 +2781,13 @@ bool RRenderTestEngine::RunCopyQueueTest()
                 }
 
                 constexpr uint64_t ByteCount = 1024ull * 1024ull;
-                std::vector<uint8_t> SourceBytes(static_cast<size_t>(ByteCount));
-                std::vector<uint8_t> ReadbackBytes(static_cast<size_t>(ByteCount));
-                for (uint32_t Index = 0; Index < ByteCount; ++Index)
-                    SourceBytes[Index] = static_cast<uint8_t>((Index * 37u + 11u) & 0xffu);
+                TArray<uint8_t> SourceBytes;
+                TArray<uint8_t> ReadbackBytes;
+                SourceBytes.SetNum(static_cast<int32_t>(ByteCount));
+                ReadbackBytes.SetNum(static_cast<int32_t>(ByteCount));
+                for (int32_t Index = 0; Index < static_cast<int32_t>(ByteCount); ++Index)
+                    SourceBytes[Index] = static_cast<uint8_t>(
+                        (static_cast<uint32_t>(Index) * 37u + 11u) & 0xffu);
 
                 FRHIBufferCreateDesc SourceDesc;
                 SourceDesc.Size = ByteCount;
@@ -2913,7 +2801,7 @@ bool RRenderTestEngine::RunCopyQueueTest()
                 DestinationDesc.bHostReadable = true;
                 DestinationDesc.DebugName = "RenderTestCopyReadback";
 
-                TUniquePtr<IRHIBuffer> Source = RHI.CreateBuffer(SourceDesc, SourceBytes.data());
+                TUniquePtr<IRHIBuffer> Source = RHI.CreateBuffer(SourceDesc, SourceBytes.GetData());
                 TUniquePtr<IRHIBuffer> Destination = RHI.CreateBuffer(DestinationDesc);
                 TUniquePtr<IRHICommandAllocator> Allocator =
                     RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
@@ -2963,10 +2851,10 @@ bool RRenderTestEngine::RunCopyQueueTest()
                     return false;
                 }
 
-                if (!Destination->Readback(0, ReadbackBytes.data(), ByteCount))
+                if (!Destination->Readback(0, ReadbackBytes.GetData(), ByteCount))
                     return false;
 
-                for (uint32_t Index = 0; Index < ByteCount; ++Index)
+                for (int32_t Index = 0; Index < static_cast<int32_t>(ByteCount); ++Index)
                     if (ReadbackBytes[Index] != SourceBytes[Index])
                         return false;
 
@@ -3025,18 +2913,21 @@ bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uin
                     Pass->SetPipelineState(PipelineState);
 
                     FShaderUniform* TimeUniform = TestProgram->FindUniformBinding("u_time");
-                    if (!TimeUniform)
+                    FShaderUniform* TintUniform = TestProgram->FindUniformBinding("u_tint");
+                    if (!TimeUniform || !TintUniform)
                     {
                         Target.EndFrame();
                         return false;
                     }
 
+                    constexpr std::array<float, 4> Tint{{1.0f, 1.0f, 1.0f, 1.0f}};
                     bool bDrawsSucceeded =
                         Pass->BindVertexBuffer(TestVertexBuffer)
                         && Pass->BindIndexBuffer(TestIndexBuffer)
                         && Pass->BindProgram(TestProgram)
                         && Pass->BindTexture(0, BaseColorSampler, TestTexture)
-                        && Pass->SetUniform(*TimeUniform, &TimeSeconds, 1);
+                        && Pass->SetUniform(*TimeUniform, &TimeSeconds, 1)
+                        && Pass->SetUniform(*TintUniform, Tint.data(), 1);
 
                     for (uint32_t Index = 0; bDrawsSucceeded && Index < DrawCount; ++Index)
                     {
@@ -3230,11 +3121,13 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         return false;
                     }
 
-                    std::vector<uint8_t> Pixels(static_cast<size_t>(SlicePitch));
-                    std::vector<uint8_t> TestTexturePixels(static_cast<size_t>(TextureSlicePitch));
-                    if (!ReadbackBuffer->Readback(0, Pixels.data(), SlicePitch)
+                    TArray<uint8_t> Pixels;
+                    TArray<uint8_t> TestTexturePixels;
+                    Pixels.SetNum(static_cast<int32_t>(SlicePitch));
+                    TestTexturePixels.SetNum(static_cast<int32_t>(TextureSlicePitch));
+                    if (!ReadbackBuffer->Readback(0, Pixels.GetData(), SlicePitch)
                         || !TestTextureReadbackBuffer->Readback(
-                            0, TestTexturePixels.data(), TextureSlicePitch))
+                            0, TestTexturePixels.GetData(), TextureSlicePitch))
                         return false;
 
                     const uint8_t SourceR = TestTexturePixels[0];
@@ -3256,9 +3149,10 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                         {
                             const size_t Offset = static_cast<size_t>(Y) * Layout.RowPitch
                                 + static_cast<size_t>(X) * BytesPerPixel;
-                            const uint8_t R = Pixels[Offset + 0];
-                            const uint8_t G = Pixels[Offset + 1];
-                            const uint8_t B = Pixels[Offset + 2];
+                            const int32_t PixelOffset = static_cast<int32_t>(Offset);
+                            const uint8_t R = Pixels[PixelOffset + 0];
+                            const uint8_t G = Pixels[PixelOffset + 1];
+                            const uint8_t B = Pixels[PixelOffset + 2];
                             if (R > 32 || G > 32 || B > 32)
                             {
                                 ++ColoredPixelCount;
@@ -3356,9 +3250,9 @@ bool RRenderTestEngine::ReplaceVertexBuffer()
     if (!bRenderThreadExecuted || !bCreated)
         return false;
 
-    for (WPrimitiveComponent* Primitive : TestPrimitives)
+    for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
-            Primitive->SetVertexBuffer(Replacement);
+            Primitive->SetStaticMesh(VertexReplacementMesh.Get());
     TestVertexBuffer = Replacement;
     return true;
 }
@@ -3387,9 +3281,9 @@ bool RRenderTestEngine::ReplaceIndexBuffer()
     if (!bRenderThreadExecuted || !bCreated)
         return false;
 
-    for (WPrimitiveComponent* Primitive : TestPrimitives)
+    for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
-            Primitive->SetIndexBuffer(Replacement);
+            Primitive->SetStaticMesh(IndexReplacementMesh.Get());
     TestIndexBuffer = Replacement;
     return true;
 }
@@ -3413,9 +3307,9 @@ bool RRenderTestEngine::ReplaceTexture()
     if (!bRenderThreadExecuted || !bCreated)
         return false;
 
-    for (WPrimitiveComponent* Primitive : TestPrimitives)
+    for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
-            Primitive->SetBaseColor(BaseColorSampler, Replacement);
+            Primitive->SetMaterial(TextureReplacementMaterial.Get());
     TestTexture = Replacement;
     return true;
 }
@@ -3426,22 +3320,25 @@ bool RRenderTestEngine::ReplaceProgram()
     if (!Device)
         return false;
 
+    const FShaderProgramSourceDesc ReplacementSource =
+        MakeGraphicsProgramSource(UniformAllocatorStress, true);
     TSharedPtr<FShaderProgram> Replacement = MakeShared<FShaderProgram>();
     bool bCreated = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Replacement, &bCreated]()
+        [this, Device, &Replacement, &ReplacementSource, &bCreated]()
         {
-            bCreated = Device->ExecuteRHICommand([this, &Replacement](IRHIDevice&)
-            {
-                return CreateTestProgram(*Replacement);
-            });
+            bCreated = Device->ExecuteRHICommand(
+                [this, &Replacement, &ReplacementSource](IRHIDevice&)
+                {
+                    return CreateTestProgram(*Replacement, ReplacementSource);
+                });
         });
     if (!bRenderThreadExecuted || !bCreated)
         return false;
 
-    for (WPrimitiveComponent* Primitive : TestPrimitives)
+    for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
-            Primitive->SetProgram(Replacement);
+            Primitive->SetMaterial(ShaderReplacementMaterial.Get());
     TestProgram = Replacement;
     return true;
 }
@@ -3545,6 +3442,18 @@ void RRenderTestEngine::Shutdown()
     TestProgram.Reset();
     TestIndexBuffer.Reset();
     TestVertexBuffer.Reset();
+
+    // Components are destroyed by the base engine shutdown. Release this
+    // engine's asset pins first, while the /Game package is still mounted.
+    ReferenceMesh.Reset();
+    StressMesh.Reset();
+    VertexReplacementMesh.Reset();
+    IndexReplacementMesh.Reset();
+    NeutralTextureAsset.Reset();
+    AccentTextureAsset.Reset();
+    SceneMaterial.Reset();
+    TextureReplacementMaterial.Reset();
+    ShaderReplacementMaterial.Reset();
 
     RDefaultEngine::Shutdown();
 }

@@ -1,8 +1,12 @@
 #pragma once
 
-class FRenderDevice;
+class RMaterialInterface;
+class RStaticMesh;
 class RWorld;
 
-// Builds the free-fly camera and reference triangle used by the render test project.
-// Kept out of RDefaultEngine so ordinary applications start with an empty world.
-bool CreateRenderTestScene(RWorld& World, FRenderDevice& Device);
+// Builds the free-fly camera and the authored-asset reference triangle used by
+// the render test project. The mesh and material are loaded from /Game assets.
+bool CreateRenderTestScene(
+    RWorld& World,
+    RStaticMesh& ReferenceMesh,
+    RMaterialInterface& Material);
