@@ -206,6 +206,7 @@ void FMaterial::InvalidateNamedBindingCache()
     if (ParameterRevision == 0)
         ++ParameterRevision;
     CachedProgram = nullptr;
+    CachedProgramOwner.Reset();
     CachedProgramParameterVersion = 0;
     CachedParameterRevision = 0;
     bResolvedNamedBindingsValid = false;
@@ -213,10 +214,20 @@ void FMaterial::InvalidateNamedBindingCache()
     ResolvedNamedTextures.Empty();
 }
 
-bool FMaterial::ResolveNamedBindings(FShaderProgram& ResolvedProgram) const
+bool FMaterial::ResolveNamedBindings(
+    FShaderProgram& ResolvedProgram,
+    const TSharedPtr<FShaderProgram>& ProgramOwner) const
 {
+    TSharedPtr<FShaderProgram> StrongOwner;
+    if (ProgramOwner.IsValid() && ProgramOwner.Get() == &ResolvedProgram)
+        StrongOwner = ProgramOwner;
+    else if (Program.IsValid() && Program.Get() == &ResolvedProgram)
+        StrongOwner = Program;
+
     const uint64_t ProgramParameterVersion = ResolvedProgram.GetParameterVersion();
-    if (CachedProgram == &ResolvedProgram
+    if (StrongOwner.IsValid()
+        && CachedProgramOwner.Get() == &ResolvedProgram
+        && CachedProgram == &ResolvedProgram
         && CachedProgramParameterVersion == ProgramParameterVersion
         && CachedParameterRevision == ParameterRevision)
     {
@@ -224,6 +235,7 @@ bool FMaterial::ResolveNamedBindings(FShaderProgram& ResolvedProgram) const
     }
 
     CachedProgram = &ResolvedProgram;
+    CachedProgramOwner = StrongOwner;
     CachedProgramParameterVersion = ProgramParameterVersion;
     CachedParameterRevision = ParameterRevision;
     bResolvedNamedBindingsValid = true;
@@ -529,7 +541,7 @@ bool FMaterial::Apply(
         return false;
     }
 
-    if (!ResolveNamedBindings(*ResolvedProgram))
+    if (!ResolveNamedBindings(*ResolvedProgram, ResolvedProgram))
         return false;
 
     Packet.Program = ResolvedProgram;
@@ -562,10 +574,21 @@ bool FMaterial::Apply(
 
 bool FMaterial::Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) const
 {
+    const TSharedPtr<FShaderProgram> ProgramOwner =
+        Program.IsValid() && Program.Get() == &ResolvedProgram
+            ? Program : TSharedPtr<FShaderProgram>();
+    return Apply(Packet, ResolvedProgram, ProgramOwner);
+}
+
+bool FMaterial::Apply(
+    FDrawPacket& Packet,
+    FShaderProgram& ResolvedProgram,
+    const TSharedPtr<FShaderProgram>& ProgramOwner) const
+{
     if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute())
         return false;
 
-    if (!ResolveNamedBindings(ResolvedProgram))
+    if (!ResolveNamedBindings(ResolvedProgram, ProgramOwner))
         return false;
 
     Packet.BorrowProgram(ResolvedProgram);
@@ -598,7 +621,10 @@ bool FMaterial::Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const
     if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute())
         return false;
 
-    if (!ResolveNamedBindings(ResolvedProgram))
+    const TSharedPtr<FShaderProgram> ProgramOwner =
+        Program.IsValid() && Program.Get() == &ResolvedProgram
+            ? Program : TSharedPtr<FShaderProgram>();
+    if (!ResolveNamedBindings(ResolvedProgram, ProgramOwner))
         return false;
 
     Pass.SetPipelineState(PipelineState);

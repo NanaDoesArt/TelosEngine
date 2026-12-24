@@ -281,6 +281,7 @@ namespace
         const FSceneView& View,
         float ElapsedTime,
         FShaderProgram& Program,
+        const TSharedPtr<FShaderProgram>& ProgramOwner,
         const FShaderUniform* TimeUniform,
         const FShaderUniform* InstanceTransformsUniform,
         const FMatrix4x4f* InstanceTransforms,
@@ -296,7 +297,7 @@ namespace
             || Primitive.Material.GetProgram().IsValid();
         if (bHasMaterial)
         {
-            if (!Primitive.Material.Apply(Packet, Program))
+            if (!Primitive.Material.Apply(Packet, Program, ProgramOwner))
                 return;
         }
         else
@@ -623,7 +624,7 @@ void FSceneRenderer::RenderViewFamily(
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
 
-            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, *Program,
+            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, *Program, Program,
                 ProgramBindings ? ProgramBindings->TimeUniform : nullptr,
                 InstanceUniform, InstanceTransforms, InstanceCount,
                 ProgramBindings ? ProgramBindings->ViewProjectionUniform : nullptr,

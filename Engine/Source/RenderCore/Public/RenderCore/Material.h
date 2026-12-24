@@ -93,13 +93,17 @@ public:
     bool Apply(FDrawPacket& Packet) const;
     bool Apply(FDrawPacket& Packet, const TSharedPtr<FShaderProgram>& ResolvedProgram) const;
     bool Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) const;
+    bool Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram,
+        const TSharedPtr<FShaderProgram>& ProgramOwner) const;
 
     // Applies the same material state to a specialized pass-based draw path.
     // The caller retains reference-bound resources through the pass frame fence.
     bool Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const;
 
 private:
-    bool ResolveNamedBindings(FShaderProgram& ResolvedProgram) const;
+    bool ResolveNamedBindings(
+        FShaderProgram& ResolvedProgram,
+        const TSharedPtr<FShaderProgram>& ProgramOwner = TSharedPtr<FShaderProgram>()) const;
     void InvalidateNamedBindingCache();
 
     TSharedPtr<FShaderProgram> Program;
@@ -112,6 +116,9 @@ private:
 
     uint64_t ParameterRevision = 1;
     mutable const FShaderProgram* CachedProgram = nullptr;
+    // The reflection handles below contain program-local parameter pointers.
+    // Keep their owner alive whenever this cache is reused across frames.
+    mutable TSharedPtr<FShaderProgram> CachedProgramOwner;
     mutable uint64_t CachedProgramParameterVersion = 0;
     mutable uint64_t CachedParameterRevision = 0;
     mutable bool bResolvedNamedBindingsValid = false;
