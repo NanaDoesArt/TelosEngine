@@ -19,6 +19,8 @@
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Templates/SmartPointer.h"
+#include "Templates/Function.h"
+#include "Delegates/Delegate.h"
 
 
 // Module Interface

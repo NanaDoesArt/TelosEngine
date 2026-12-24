@@ -155,6 +155,14 @@ namespace
         Primitive.bVisible = Data.bVisible;
         return Primitive;
     }
+
+    template <typename Functor>
+    FRenderThread::FCommand MakeRenderThreadCommand(Functor&& InCommand)
+    {
+        FRenderThread::FCommand Command;
+        Command.BindLambda(eastl::forward<Functor>(InCommand));
+        return Command;
+    }
 }
 
 REngine::REngine()
@@ -623,7 +631,7 @@ void REngine::Tick(const FFrameTime& FrameTime)
 
             FSurfaceApplication* ApplicationPtr = &Application;
             if (!RenderThread->Enqueue(
-                [this, RenderCommand = std::move(RenderCommand), ApplicationPtr,
+                [this, RenderCommand = eastl::move(RenderCommand), ApplicationPtr,
                     DeltaSeconds, Metrics]() mutable
             {
                 const double RenderThreadStartSeconds =
@@ -643,8 +651,8 @@ void REngine::Tick(const FFrameTime& FrameTime)
                         {
                             const double SceneStartSeconds =
                                 Metrics.bCollectStats ? FPlatformTime::Seconds() : 0.0;
-                            if (RenderCommand)
-                                RenderCommand();
+                            if (RenderCommand.IsBound())
+                                RenderCommand.Execute();
                             if (Metrics.bCollectStats)
                             {
                                 Metrics.Timing.SceneViewportRenderMilliseconds =
@@ -737,8 +745,8 @@ bool REngine::FlushPendingSceneUpdates()
     if (RenderThread->Enqueue([Updates]()
     {
         for (FRenderThread::FCommand& Update : *Updates)
-            if (Update)
-                Update();
+            if (Update.IsBound())
+                Update.Execute();
     }))
     {
         return true;
@@ -831,15 +839,16 @@ FRenderThread::FCommand REngine::CreateRenderCommand()
     if (SceneViewportManager)
         PreparedFrame = SceneViewportManager->TakePreparedFrame();
 
-    return [ViewportManager = SceneViewportManager,
-            RendererScenesPtr = RendererScenes.Get(),
-            ShaderPrograms = ShaderProgramFactory,
-            PreparedFrame = eastl::move(PreparedFrame)]()
-    {
-        if (ViewportManager && RendererScenesPtr)
-            ViewportManager->RenderPrepared(
-                *RendererScenesPtr, ShaderPrograms, PreparedFrame);
-    };
+    return MakeRenderThreadCommand(
+        [ViewportManager = SceneViewportManager,
+         RendererScenesPtr = RendererScenes.Get(),
+         ShaderPrograms = ShaderProgramFactory,
+         PreparedFrame = eastl::move(PreparedFrame)]()
+        {
+            if (ViewportManager && RendererScenesPtr)
+                ViewportManager->RenderPrepared(
+                    *RendererScenesPtr, ShaderPrograms, PreparedFrame);
+        });
 }
 
 
@@ -891,7 +900,7 @@ void REngine::RegisterWorldPrimitive(
         return;
 
     const FScenePrimitive Primitive = MakeScenePrimitive(Data);
-    RenderFrameState->PendingSceneUpdates.Add(
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
         [this, SceneId, ComponentId, Primitive]()
         {
             if (!RendererScenes
@@ -901,7 +910,7 @@ void REngine::RegisterWorldPrimitive(
                     "[Engine] Failed to register component {} in Renderer scene {}.",
                     ComponentId, SceneId);
             }
-        });
+        }));
 }
 
 void REngine::UpdateWorldPrimitive(
@@ -914,12 +923,12 @@ void REngine::UpdateWorldPrimitive(
         return;
 
     const FScenePrimitive Primitive = MakeScenePrimitive(Data);
-    RenderFrameState->PendingSceneUpdates.Add(
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
         [this, SceneId, ComponentId, Primitive]()
         {
             if (RendererScenes)
                 RendererScenes->UpdatePrimitive(SceneId, ComponentId, Primitive);
-        });
+        }));
 }
 
 void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
@@ -928,10 +937,10 @@ void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
     if (!RenderThread.IsValid() || !RendererScenes.IsValid())
         return;
 
-    RenderFrameState->PendingSceneUpdates.Add(
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
         [this, SceneId, ComponentId]()
         {
             if (RendererScenes)
                 RendererScenes->UnregisterPrimitive(SceneId, ComponentId);
-        });
+        }));
 }

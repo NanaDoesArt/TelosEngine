@@ -47,7 +47,7 @@ struct FTextureDesc
 class RenderCore_API FTexture : public FRenderResource
 {
 public:
-    FTexture() = default;
+    FTexture() noexcept;
     ~FTexture() override;
 
     bool Create(const FTextureDesc& InDesc);

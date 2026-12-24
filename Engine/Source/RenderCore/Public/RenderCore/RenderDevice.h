@@ -2,10 +2,11 @@
 
 #include "RenderCoreAPI.h"
 #include "Templates/SmartPointer.h"
+#include "Delegates/Delegate.h"
 #include "TypeRegistration.h"
 
 #include <cstdint>
-#include <functional>
+#include <type_traits>
 
 #include "RHI/Types.h"
 
@@ -57,10 +58,31 @@ public:
     // Executes one backend queue operation on the device's submission owner.
     // Backends that do not opt into a dedicated RHI thread execute inline on the
     // calling Render Thread, preserving context/thread-affinity constraints.
-    bool ExecuteRHICommand(std::function<bool()> Command);
+    using FExecuteRHICommand = TDelegate<bool()>;
+    using FExecuteRHICommandWithDevice = TDelegate<bool(IRHIDevice&)>;
+
+    bool ExecuteRHICommand(FExecuteRHICommand Command);
     // Provides a provider-neutral device interface only for the duration of a
     // command on the device's serialized RHI owner thread.
-    bool ExecuteRHICommand(std::function<bool(IRHIDevice&)> Command);
+    bool ExecuteRHICommand(FExecuteRHICommandWithDevice Command);
+
+    template <typename Functor>
+        requires std::is_invocable_r_v<bool, Functor&>
+    bool ExecuteRHICommand(Functor&& InCommand)
+    {
+        FExecuteRHICommand Command;
+        Command.BindLambda(eastl::forward<Functor>(InCommand));
+        return ExecuteRHICommand(eastl::move(Command));
+    }
+
+    template <typename Functor>
+        requires std::is_invocable_r_v<bool, Functor&, IRHIDevice&>
+    bool ExecuteRHICommand(Functor&& InCommand)
+    {
+        FExecuteRHICommandWithDevice Command;
+        Command.BindLambda(eastl::forward<Functor>(InCommand));
+        return ExecuteRHICommand(eastl::move(Command));
+    }
 
     bool IsInitialized() const;
     ERenderGraphicsAPI GetGraphicsAPI() const;

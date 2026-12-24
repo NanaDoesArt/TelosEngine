@@ -1,6 +1,7 @@
 #pragma once
 #include <EASTL/functional.h>
 #include <cstddef>
+#include <type_traits>
 #include <utility>
 
 template <typename Signature>

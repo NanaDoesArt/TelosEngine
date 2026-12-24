@@ -21,6 +21,8 @@ namespace
     }
 }
 
+FTexture::FTexture() noexcept = default;
+
 FTexture::~FTexture()
 {
     Destroy();

@@ -6,13 +6,14 @@
 #include "Misc/Paths.h"
 #include "Misc/FileSystem.h"
 #include "Logging/Log.h"
+#include "Containers/Array.h"
+#include "Templates/Function.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <cstdlib>
 #include <format>
-#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,7 +43,7 @@ namespace
     bool MakeValueAssignment(
         const FString& Text,
         void* Destination,
-        std::function<void()>& OutAssignment)
+        TFunction<void()>& OutAssignment)
     {
         if (!Destination)
             return false;
@@ -52,9 +53,9 @@ namespace
             return false;
 
         TValue* Target = static_cast<TValue*>(Destination);
-        OutAssignment = [Target, Parsed = std::move(Parsed)]() mutable
+        OutAssignment = [Target, Parsed = eastl::move(Parsed)]() mutable
         {
-            *Target = std::move(Parsed);
+            *Target = eastl::move(Parsed);
         };
         return true;
     }
@@ -81,7 +82,7 @@ namespace
         const FString& Text,
         const FTypeInfo& Type,
         void* Destination,
-        std::function<void()>& OutAssignment,
+        TFunction<void()>& OutAssignment,
         bool& bInvalidValue)
     {
         if (!Destination)
@@ -146,7 +147,7 @@ namespace
         const FString& Text,
         const FTypeInfo& Type,
         void* Destination,
-        std::function<void()>& OutAssignment,
+        TFunction<void()>& OutAssignment,
         bool& bInvalidEnumValue)
     {
         if (Type.Name == QualifiedTypeName<FString>())
@@ -821,9 +822,9 @@ bool FConfigSystem::ApplyObjectConfig(
 
     struct FPendingConfigWrite
     {
-        std::function<void()> Apply;
+        TFunction<void()> Apply;
     };
-    std::vector<FPendingConfigWrite> PendingWrites;
+    TArray<FPendingConfigWrite> PendingWrites;
 
     void* CurrentAddress = Object.GetReflectionAddress();
     for (const FClassInfo* Current = RuntimeClass; Current; Current = Current->SuperClass)
@@ -856,7 +857,7 @@ bool FConfigSystem::ApplyObjectConfig(
                 }
 
                 void* Destination = Property.GetMutable(CurrentAddress);
-                std::function<void()> Assignment;
+                TFunction<void()> Assignment;
                 bool bInvalidEnumValue = false;
                 const FString Value = Source.GetValue(Type->Path.CStr(), Property.Name.CStr());
                 if (!MakeConfigAssignment(
@@ -882,7 +883,11 @@ bool FConfigSystem::ApplyObjectConfig(
                 }
 
                 if (Assignment)
-                    PendingWrites.push_back({std::move(Assignment)});
+                {
+                    FPendingConfigWrite Write;
+                    Write.Apply = eastl::move(Assignment);
+                    PendingWrites.Add(eastl::move(Write));
+                }
             }
         }
 

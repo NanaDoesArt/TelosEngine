@@ -2,10 +2,10 @@
 
 #include "Async/ThreadContext.h"
 #include "Logging/Log.h"
+#include "Templates/SmartPointer.h"
 
 #include <exception>
 #include <future>
-#include <memory>
 #include <utility>
 
 FRenderThread::~FRenderThread()
@@ -42,7 +42,7 @@ void FRenderThread::Stop()
         if (!Thread.joinable())
             return;
 
-        if (std::this_thread::get_id() == ThreadID)
+        if (IsCurrentThread())
         {
             TELOS_LOG(LogCore, Fatal,
                 "[RenderThread] Stop() cannot join the Render Thread from itself.");
@@ -56,8 +56,7 @@ void FRenderThread::Stop()
     Thread.join();
 
     std::lock_guard<std::mutex> Lock(Mutex);
-    PendingCommands.clear();
-    ThreadID = std::thread::id();
+    PendingCommands.Empty();
     bRunning = false;
     bStartupComplete = false;
     bStopRequested = false;
@@ -65,14 +64,14 @@ void FRenderThread::Stop()
 
 bool FRenderThread::Enqueue(FCommand Command)
 {
-    if (!Command)
+    if (!Command.IsBound())
         return false;
 
     {
         std::lock_guard<std::mutex> Lock(Mutex);
         if (!bRunning || bStopRequested)
             return false;
-        PendingCommands.emplace_back(std::move(Command));
+        PendingCommands.Add(eastl::move(Command));
     }
 
     WakeCondition.notify_one();
@@ -81,29 +80,31 @@ bool FRenderThread::Enqueue(FCommand Command)
 
 bool FRenderThread::ExecuteSync(FCommand Command)
 {
-    if (!Command)
+    if (!Command.IsBound())
         return false;
 
     if (IsCurrentThread())
     {
-        Command();
+        Command.Execute();
         return true;
     }
 
-    const auto Completion = std::make_shared<std::promise<void>>();
+    TSharedPtr<std::promise<void>> Completion = MakeShared<std::promise<void>>();
     std::future<void> Result = Completion->get_future();
-    if (!Enqueue([Command = std::move(Command), Completion]() mutable
+    FCommand QueuedCommand;
+    QueuedCommand.BindLambda([Command = eastl::move(Command), Completion]() mutable
     {
         try
         {
-            Command();
+            Command.Execute();
             Completion->set_value();
         }
         catch (...)
         {
             Completion->set_exception(std::current_exception());
         }
-    }))
+    });
+    if (!Enqueue(eastl::move(QueuedCommand)))
     {
         return false;
     }
@@ -148,7 +149,6 @@ void FRenderThread::Run()
 
     {
         std::lock_guard<std::mutex> Lock(Mutex);
-        ThreadID = std::this_thread::get_id();
         bRunning = true;
         bStartupComplete = true;
     }
@@ -156,34 +156,39 @@ void FRenderThread::Run()
 
     for (;;)
     {
-        FCommand Command;
+        TArray<FCommand> CommandsToRun;
         {
             std::unique_lock<std::mutex> Lock(Mutex);
             WakeCondition.wait(Lock, [this]()
             {
-                return bStopRequested || !PendingCommands.empty();
+                return bStopRequested || !PendingCommands.IsEmpty();
             });
 
-            if (PendingCommands.empty() && bStopRequested)
+            if (PendingCommands.IsEmpty() && bStopRequested)
                 break;
 
-            Command = std::move(PendingCommands.front());
-            PendingCommands.pop_front();
+            // Swap an ordered batch out while holding the lock. Commands enqueued
+            // during execution are handled by the next pass without front erases.
+            CommandsToRun.Swap(PendingCommands);
         }
 
-        try
+        for (FCommand& Command : CommandsToRun)
         {
-            Command();
-        }
-        catch (const std::exception& Error)
-        {
-            TELOS_LOG(LogCore, Error,
-                "[RenderThread] Command raised an exception: {}.", Error.what());
-        }
-        catch (...)
-        {
-            TELOS_LOG(LogCore, Error,
-                "[RenderThread] Command raised an unknown exception.");
+            try
+            {
+                if (Command.IsBound())
+                    Command.Execute();
+            }
+            catch (const std::exception& Error)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RenderThread] Command raised an exception: {}.", Error.what());
+            }
+            catch (...)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RenderThread] Command raised an unknown exception.");
+            }
         }
     }
 
