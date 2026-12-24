@@ -631,7 +631,11 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     if (!bSameVertexBuffer)
     {
-        if (!(Packet.VertexBuffer.IsValid() ? Pass.BindVertexBuffer(Packet.VertexBuffer) : Pass.BindVertexBuffer(*Packet.GetVertexBuffer())))
+        const TSharedPtr<FVertexBuffer>* BufferOwner = Packet.GetVertexBufferOwner();
+        const bool bBound = BufferOwner && BufferOwner->IsValid()
+            ? Pass.BindVertexBuffer(*BufferOwner)
+            : Pass.BindVertexBuffer(*Packet.GetVertexBuffer());
+        if (!bBound)
         {
             Reset();
             return false;
@@ -742,7 +746,11 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     const bool bIndexBoundNow = Packet.bIndexed && !bSameIndexBuffer;
     if (bIndexBoundNow)
     {
-        if (!(Packet.IndexBuffer.IsValid() ? Pass.BindIndexBuffer(Packet.IndexBuffer) : Pass.BindIndexBuffer(*Packet.GetIndexBuffer())))
+        const TSharedPtr<FIndexBuffer>* BufferOwner = Packet.GetIndexBufferOwner();
+        const bool bBound = BufferOwner && BufferOwner->IsValid()
+            ? Pass.BindIndexBuffer(*BufferOwner)
+            : Pass.BindIndexBuffer(*Packet.GetIndexBuffer());
+        if (!bBound)
         {
             Reset();
             return false;
