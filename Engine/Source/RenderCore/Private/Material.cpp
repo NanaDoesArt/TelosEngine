@@ -316,14 +316,13 @@ bool FMaterial::ResolveNamedBindings(
         return bResolvedNamedBindingsValid;
     }
 
-    TSharedPtr<FShaderProgram> StrongOwner;
-    if (bProgramOwnerMatches)
-        StrongOwner = ProgramOwner;
-    else if (bMaterialProgramMatches)
-        StrongOwner = Program;
-
     CachedProgram = &ResolvedProgram;
-    CachedProgramOwner = StrongOwner;
+    if (bProgramOwnerMatches)
+        CachedProgramOwner = ProgramOwner;
+    else if (bMaterialProgramMatches)
+        CachedProgramOwner = Program;
+    else
+        CachedProgramOwner.Reset();
     CachedProgramParameterVersion = ProgramParameterVersion;
     CachedParameterRevision = ParameterRevision;
     bResolvedNamedBindingsValid = true;
