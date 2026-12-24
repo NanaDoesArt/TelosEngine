@@ -211,13 +211,13 @@ namespace
             Result = CompareUniformBindings(Left.SamplerUniform, Right.SamplerUniform);
             if (Result != 0)
                 return Result;
-            Result = ComparePointer(Left.Texture.Get(), Right.Texture.Get());
+            Result = ComparePointer(Left.GetTexture(), Right.GetTexture());
             if (Result != 0)
                 return Result;
-            if (Left.Texture.IsValid() && Right.Texture.IsValid())
+            if (Left.GetTexture() && Right.GetTexture())
             {
-                Result = CompareU64(Left.Texture->GetGeneration(),
-                    Right.Texture->GetGeneration());
+                Result = CompareU64(Left.GetTexture()->GetGeneration(),
+                    Right.GetTexture()->GetGeneration());
                 if (Result != 0)
                     return Result;
             }
@@ -454,8 +454,8 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
         {
             if (!Binding.SamplerUniform.IsValid()
-                || !Binding.Texture.IsValid()
-                || !Binding.Texture->IsValid())
+                || !Binding.GetTexture()
+                || !Binding.GetTexture()->IsValid())
             {
                 continue;
             }
@@ -634,7 +634,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     const bool bIndexBoundNow = Packet.bIndexed && !bSameIndexBuffer;
     if (bIndexBoundNow)
     {
-        if (!Pass.BindIndexBuffer(Packet.IndexBuffer))
+        if (!(Packet.IndexBuffer.IsValid() ? Pass.BindIndexBuffer(Packet.IndexBuffer) : Pass.BindIndexBuffer(*Packet.GetIndexBuffer())))
         {
             Reset();
             return false;
@@ -667,11 +667,11 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         ProgramGeneration = NextProgramGeneration;
     VertexBuffer = Packet.GetVertexBuffer();
     VertexBufferGeneration = NextVertexGeneration;
-    VertexLayout = Packet.VertexBuffer->GetDesc().Layout;
+    VertexLayout = Packet.GetVertexBuffer()->GetDesc().Layout;
     if (bIndexBoundNow)
     {
-        IndexBuffer = Packet.IndexBuffer.Get();
-        IndexBufferGeneration = Packet.IndexBuffer->GetGeneration();
+        IndexBuffer = Packet.GetIndexBuffer();
+        IndexBufferGeneration = Packet.GetIndexBuffer()->GetGeneration();
         bIndexBufferBound = true;
     }
 
@@ -679,8 +679,8 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
     for (const FDrawTextureBinding& Binding : Packet.GetTextureBindings())
     {
         if (!Binding.SamplerUniform.IsValid()
-            || !Binding.Texture.IsValid()
-            || !Binding.Texture->IsValid())
+            || !Binding.GetTexture()
+            || !Binding.GetTexture()->IsValid())
         {
             continue;
         }
@@ -691,7 +691,7 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         State->Stage = Binding.Stage;
         State->SamplerName = Binding.SamplerUniform.GetDesc().Name;
         State->Texture = Binding.GetTexture();
-        State->TextureGeneration = Binding.Texture->GetGeneration();
+        State->TextureGeneration = Binding.GetTexture()->GetGeneration();
     }
 
     UniformBindingCount = 0;

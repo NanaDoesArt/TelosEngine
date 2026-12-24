@@ -137,6 +137,32 @@ bool FMaterial::Apply(
     return true;
 }
 
+bool FMaterial::Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) const
+{
+    if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute())
+        return false;
+
+    Packet.BorrowProgram(ResolvedProgram);
+    Packet.PipelineState = PipelineState;
+
+    for (const FMaterialUniformValue& Value : UniformValues)
+        Packet.SetUniformData(Value.Uniform, Value.Data.GetData(),
+            static_cast<uint32_t>(Value.Data.Num()), Value.Count);
+
+    if (Packet.BorrowedTextureBindings)
+    {
+        const TArray<FDrawTextureBinding>& Borrowed = *Packet.BorrowedTextureBindings;
+        for (const FDrawTextureBinding& Binding : Borrowed)
+            Packet.TextureBindings.Add(Binding);
+        Packet.BorrowedTextureBindings = nullptr;
+    }
+
+    for (const FDrawTextureBinding& Binding : TextureBindings)
+        Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
+
+    return true;
+}
+
 bool FMaterial::Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const
 {
     if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute())

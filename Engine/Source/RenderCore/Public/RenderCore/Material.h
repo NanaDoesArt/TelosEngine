@@ -43,6 +43,7 @@ public:
     // packet. Geometry and per-object/per-view uniforms remain the caller's job.
     bool Apply(FDrawPacket& Packet) const;
     bool Apply(FDrawPacket& Packet, const TSharedPtr<FShaderProgram>& ResolvedProgram) const;
+    bool Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) const;
 
     // Applies the same material state to a specialized pass-based draw path.
     // The caller retains reference-bound resources through the pass frame fence.

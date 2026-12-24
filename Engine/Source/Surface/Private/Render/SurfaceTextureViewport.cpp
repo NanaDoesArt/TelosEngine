@@ -194,7 +194,7 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     Packet.BorrowVertexBuffer(Quad);
     Packet.VertexCount = 6;
     Packet.AddBorrowedTextureBinding(0, *TextureBinding, *Texture);
-    if (!Material.Apply(Packet, TSharedPtr<FShaderProgram>())
+    if (!Material.Apply(Packet, Program)
         || !FDrawList::EmitPacket(*Pass, Packet))
     {
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to record the scene-texture composition draw.");
