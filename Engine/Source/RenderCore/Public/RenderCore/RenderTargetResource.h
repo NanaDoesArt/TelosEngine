@@ -218,6 +218,8 @@ private:
     bool bRecording = false;
     bool bWindowPass = false;
     const char* DebugName = nullptr;
+    // Prime sampling interval avoids locking diagnostics to one of the three frame slots.
+    uint64_t PerformanceDiagnosticFrame = 0;
 };
 
 // Renderer-owned target. A window target owns a native surface and swapchain;
