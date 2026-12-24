@@ -109,6 +109,8 @@ private:
     TArray<uint8_t> UniformChanged;
     // Effective byte ranges for each reflected constant buffer in the current packet.
     TArray<uint32_t> UniformBufferSizes;
+    // Constant buffers containing at least one changed uniform in this packet.
+    TArray<uint8_t> UniformBufferChanged;
 };
 
 // A submission-ordered list of draw packets shared by scene and UI drawing.
