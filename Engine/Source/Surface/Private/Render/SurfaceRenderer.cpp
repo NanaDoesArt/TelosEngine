@@ -7,7 +7,6 @@
 #include "RenderCore/RenderTargetResource.h"
 #include "Window/SurfaceWindow.h"
 
-#include <chrono>
 
 FSurfaceRenderer::FSurfaceRenderer(FRenderDevice* InDevice)
     : Device(InDevice)
@@ -76,26 +75,13 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     if (!bSkipBackgroundClear && !BackgroundPass)
         return;
 
-    // Sample more frequently than the scene profiler: this path can be where
-    // a GPU-bound frame blocks, and its three phases are cheap to time.
-    const bool bCapturePerformance = (++PerformanceDiagnosticFrame % 30u) == 1u;
-    using FPerformanceClock = std::chrono::steady_clock;
-    const auto FrameStart = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-
     // The first opaque fullscreen layer can replace the separate background
     // pass. Otherwise retain the clear so partial/transparent layers have a
     // well-defined destination.
-    const auto BeginFrameStart = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     const bool bBeganFrame = Resource.BeginFrame();
-    const auto BeginFrameEnd = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     if (!bBeganFrame)
         return;
 
-    const auto BackgroundStart = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     if (!bSkipBackgroundClear)
     {
         BackgroundPass->SetClearColor(Target->GetClearColor());
@@ -103,38 +89,12 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
         BackgroundPass->Clear();
         BackgroundPass->End();
     }
-    const auto BackgroundEnd = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
-    const auto CompositorStart = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     Compositor->Render(Context);
-    const auto CompositorEnd = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
     // The final render pass may have performed the present transition and
     // signaled the window-frame fence as part of its own queue submission.
-    const auto PresentStart = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     const bool bFrameEnded = !Resource.IsFrameActive() || Resource.EndFrame();
-    const auto PresentEnd = bCapturePerformance
-        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     if (!bFrameEnded)
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");
-
-    if (bCapturePerformance)
-    {
-        const auto ToMilliseconds = [](const FPerformanceClock::time_point& Start,
-                                       const FPerformanceClock::time_point& End)
-        {
-            return std::chrono::duration<double, std::milli>(End - Start).count();
-        };
-        TELOS_LOG(LogCore, Info,
-            "[Surface/Perf] beginFrameMs={} backgroundMs={} compositorMs={} presentMs={} totalMs={}",
-            ToMilliseconds(BeginFrameStart, BeginFrameEnd),
-            ToMilliseconds(BackgroundStart, BackgroundEnd),
-            ToMilliseconds(CompositorStart, CompositorEnd),
-            ToMilliseconds(PresentStart, PresentEnd),
-            ToMilliseconds(FrameStart, PresentEnd));
-    }
 }
