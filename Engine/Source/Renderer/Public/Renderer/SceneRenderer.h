@@ -77,5 +77,6 @@ private:
     FDrawList DrawList;
     FDrawEmitState EmitState;
     uint64_t ProgramCacheClock = 0;
+    uint64_t PerformanceDiagnosticFrame = 0;
     static constexpr uint32_t MaxCachedPrograms = 128;
 };
