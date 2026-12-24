@@ -40,10 +40,14 @@ namespace
     {
         return A.VertexSourcePath == B.VertexSourcePath
             && A.FragmentSourcePath == B.FragmentSourcePath
+            && A.ComputeSourcePath == B.ComputeSourcePath
             && A.VertexSource == B.VertexSource
             && A.FragmentSource == B.FragmentSource
+            && A.ComputeSource == B.ComputeSource
             && A.VertexEntryPoint == B.VertexEntryPoint
             && A.FragmentEntryPoint == B.FragmentEntryPoint
+            && A.ComputeEntryPoint == B.ComputeEntryPoint
+            && A.ShaderSourceIdentity == B.ShaderSourceIdentity
             && A.WorkingDirectory == B.WorkingDirectory
             && A.DebugName == B.DebugName
             && A.bKeepIntermediate == B.bKeepIntermediate
@@ -371,10 +375,13 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
     if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
         return Primitive.Program;
 
-    const FShaderProgramSourceDesc& Source =
-        Primitive.Material.GetShaderSource().IsGraphics()
-            ? Primitive.Material.GetShaderSource()
-            : Primitive.ShaderSource;
+    const bool bHasMaterialSource = Primitive.Material.GetShaderSource().IsGraphics();
+    const FShaderProgramSourceDesc& Source = bHasMaterialSource
+        ? Primitive.Material.GetShaderSource()
+        : Primitive.ShaderSource;
+    const uint64_t SourceHash = bHasMaterialSource
+        ? Primitive.Material.GetShaderSourceHash()
+        : 0;
 
     if (!Context.ShaderPrograms)
         return TSharedPtr<FShaderProgram>();
@@ -389,7 +396,10 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
 
     for (FCachedProgram& Cached : CachedPrograms)
     {
-        if (!AreShaderSourcesEqual(Cached.SourceDesc, Source))
+        const bool bSameSource = bHasMaterialSource
+            ? Cached.bUsesMaterialSourceHash && Cached.SourceHash == SourceHash
+            : !Cached.bUsesMaterialSourceHash && AreShaderSourcesEqual(Cached.SourceDesc, Source);
+        if (!bSameSource)
             continue;
 
         Cached.LastUsed = ProgramCacheClock;
@@ -416,6 +426,8 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
 
     FCachedProgram& Cached = CachedPrograms.Emplace();
     Cached.SourceDesc = Source;
+    Cached.SourceHash = SourceHash;
+    Cached.bUsesMaterialSourceHash = bHasMaterialSource;
     Cached.LastUsed = ProgramCacheClock;
     Cached.Program = MakeShared<FShaderProgram>();
 
