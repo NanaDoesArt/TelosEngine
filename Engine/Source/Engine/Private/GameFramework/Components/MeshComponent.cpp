@@ -19,7 +19,7 @@ void WMeshComponent::RefreshMaterialShaderSource()
 {
     FThreadContext::CheckGameThread("void WMeshComponent::RefreshMaterialShaderSource");
 
-    TSharedPtr<FMaterial> ResolvedMaterial;
+    TSharedPtr<const FMaterial> ResolvedMaterial;
     REngine* Engine = GetTypedOuter<REngine>();
     FString Error;
     if (!FMaterialResolver::Resolve(Material.Get(), Engine, ResolvedMaterial, &Error))

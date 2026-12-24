@@ -22,7 +22,7 @@ struct RenderCore_API FDrawItem
     TSharedPtr<FShaderProgram> Program;
     // Immutable renderer-independent material snapshot. Multiple scene primitives
     // can share the same resolved asset state without copying its arrays/descriptors.
-    TSharedPtr<FMaterial> Material;
+    TSharedPtr<const FMaterial> Material;
 
     // Optional source description used by a drawing layer to build and cache
     // a program when Program is null.

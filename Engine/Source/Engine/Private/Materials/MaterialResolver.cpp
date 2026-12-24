@@ -23,7 +23,7 @@ namespace
         const REngine* Engine = nullptr;
         const FRenderDevice* Device = nullptr;
         uint64_t MaterialId = 0;
-        TWeakPtr<FMaterial> Snapshot;
+        TWeakPtr<const FMaterial> Snapshot;
     };
 
     // Material resolution runs on the Game Thread. Weak entries canonicalize
@@ -193,7 +193,7 @@ namespace
 bool FMaterialResolver::Resolve(
     RMaterialInterface* Material,
     REngine* Engine,
-    TSharedPtr<FMaterial>& OutMaterial,
+    TSharedPtr<const FMaterial>& OutMaterial,
     FString* OutError)
 {
     FThreadContext::CheckGameThread("FMaterialResolver::Resolve");
@@ -247,26 +247,29 @@ bool FMaterialResolver::Resolve(
 
         // The authored material or one of its dependencies changed. Replace
         // only this root's weak canonical entry with the newly resolved snapshot.
-        TSharedPtr<FMaterial> Replacement =
+        TSharedPtr<FMaterial> MutableReplacement =
             MakeShared<FMaterial>(eastl::move(Candidate));
-        Entry.Snapshot = TWeakPtr<FMaterial>(Replacement);
+        TSharedPtr<const FMaterial> Replacement(MutableReplacement);
+        Entry.Snapshot = TWeakPtr<const FMaterial>(Replacement);
         OutMaterial = eastl::move(Replacement);
         return true;
     }
 
-    TSharedPtr<FMaterial> Snapshot = MakeShared<FMaterial>(eastl::move(Candidate));
-    if (!Snapshot.IsValid())
+    TSharedPtr<FMaterial> MutableSnapshot =
+        MakeShared<FMaterial>(eastl::move(Candidate));
+    if (!MutableSnapshot.IsValid())
     {
         if (OutError)
             *OutError = FString("Could not allocate the resolved material snapshot.");
         return false;
     }
 
+    TSharedPtr<const FMaterial> Snapshot(MutableSnapshot);
     FResolvedMaterialCacheEntry& Entry = ResolvedMaterialCache.Emplace();
     Entry.Engine = Engine;
     Entry.Device = Device;
     Entry.MaterialId = MaterialId;
-    Entry.Snapshot = TWeakPtr<FMaterial>(Snapshot);
+    Entry.Snapshot = TWeakPtr<const FMaterial>(Snapshot);
     OutMaterial = eastl::move(Snapshot);
     return true;
 }
@@ -277,7 +280,7 @@ bool FMaterialResolver::Resolve(
     FMaterial& OutMaterial,
     FString* OutError)
 {
-    TSharedPtr<FMaterial> Snapshot;
+    TSharedPtr<const FMaterial> Snapshot;
     if (!Resolve(Material, Engine, Snapshot, OutError))
     {
         OutMaterial = FMaterial();

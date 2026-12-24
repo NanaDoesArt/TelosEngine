@@ -21,7 +21,7 @@ struct FPrimitiveComponentRenderData
     FShaderProgramSourceDesc ShaderSource;
     // Resolved from an authored RMaterial/RMaterialInstance on the Game Thread.
     // The renderer consumes this immutable snapshot without touching assets.
-    TSharedPtr<FMaterial> ResolvedMaterial;
+    TSharedPtr<const FMaterial> ResolvedMaterial;
 
     FShaderUniform ViewProjectionUniform;
     FShaderUniform WorldTransformUniform;
@@ -98,7 +98,7 @@ protected:
         const FVector3f& BoundsCenter,
         float BoundsRadius);
 
-    void SetResolvedMaterial(TSharedPtr<FMaterial>&& Material);
+    void SetResolvedMaterial(TSharedPtr<const FMaterial>&& Material);
     void SetResolvedMaterial(FMaterial&& Material);
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();
