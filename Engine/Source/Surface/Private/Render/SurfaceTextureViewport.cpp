@@ -180,6 +180,8 @@ void FSurfaceTextureViewport::Destroy()
 
     DrawItem.TextureBindings.Empty();
     DrawItem.VertexBuffer.Reset();
+    if (DrawItem.Program.IsValid())
+        DrawItem.Program->Destroy();
     DrawItem.Program.Reset();
     if (Quad.IsValid())
         Quad->Destroy();
