@@ -1,5 +1,6 @@
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/GameInstance.h"
 #include "GameFramework/World.h"
 
@@ -388,6 +389,32 @@ void REngine::ReleaseTextureAssetResources()
     InitializedTextureAssetIds.Empty();
 }
 
+bool REngine::InitializeStaticMeshAssetResource(RStaticMesh& Mesh)
+{
+    FThreadContext::CheckGameThread("REngine::InitializeStaticMeshAssetResource");
+    if (!RenderDevice.IsValid() || !RenderDevice->IsInitialized()
+        || !Mesh.InitializeResources(*RenderDevice))
+        return false;
+
+    const uint64_t ObjectId = Mesh.GetUniqueID();
+    if (ObjectId != 0 && !InitializedStaticMeshAssetIds.Contains(ObjectId))
+        InitializedStaticMeshAssetIds.Add(ObjectId);
+    return true;
+}
+
+void REngine::ReleaseStaticMeshAssetResources()
+{
+    FThreadContext::CheckGameThread("REngine::ReleaseStaticMeshAssetResources");
+    for (uint64_t ObjectId : InitializedStaticMeshAssetIds)
+    {
+        RStaticMesh* Mesh = Cast<RStaticMesh>(
+            FObjectRegistry::Get().FindInstance(ObjectId));
+        if (Mesh)
+            Mesh->ReleaseResources();
+    }
+    InitializedStaticMeshAssetIds.Empty();
+}
+
 void REngine::Shutdown()
 {
     if (RenderFrameState.IsValid())
@@ -439,6 +466,7 @@ void REngine::Shutdown()
 
     FSurfaceApplication::Destroy();
 
+    ReleaseStaticMeshAssetResources();
     ReleaseTextureAssetResources();
     if (RenderDevice.IsValid())
     {

@@ -251,8 +251,14 @@ demand. The Engine tracks resources initialized through material resolution and
 releases them before its render device is shut down. The current texture asset
 accepts uncompressed BGRA8/RGBA8/RGBA8-sRGB/RGBA16F/RGBA32F pixel payloads;
 image-file import, mip generation, streaming and multi-device resource variants
-are not implemented. `RStaticMesh` still needs serializable CPU-side geometry
-and a corresponding device-resource rebuild path.
+are not implemented.
+
+`RStaticMesh` serializes its vertex layout, CPU vertex/index bytes, index
+format, counts and local bounds. Its RenderCore vertex/index buffers are derived
+resources and can be rebuilt for the active Engine device. Static mesh components
+hold object-aware asset references, so the mesh remains alive while assigned.
+Mesh importers, skeletal meshes, LODs, mesh streaming and multi-device resources
+are not implemented.
 
 The Asset module does not yet include asset import pipelines, editor/content
 browser integration, asset renaming/deletion, or a general asynchronous loading

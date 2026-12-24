@@ -3,6 +3,7 @@
 #include "EngineAPI.h"
 #include "GameFramework/Components/MeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Templates/SharedObjectPtr.h"
 
 #include "StaticMeshComponent.generated.h"
 
@@ -15,11 +16,17 @@ class Engine_API WStaticMeshComponent : public WMeshComponent
     GENERATED()
 
 public:
-    bool SetStaticMesh(const RStaticMesh* InMesh);
+    bool SetStaticMesh(RStaticMesh* InMesh);
     void ClearStaticMesh();
 
-    const RStaticMesh* GetStaticMesh() const { return StaticMesh; }
+    RStaticMesh* GetStaticMesh() const { return StaticMesh.Get(); }
+
+protected:
+    void OnRegister() override;
 
 private:
-    const RStaticMesh* StaticMesh = nullptr;
+    bool RefreshStaticMeshResources();
+
+    RPROPERTY()
+    TSharedObjectPtr<RStaticMesh> StaticMesh;
 };

@@ -10,12 +10,8 @@
 
 #include <cstdint>
 
-// Engine-side static mesh asset. It owns the geometry GPU buffers shared by
-// components that reference it (the equivalent of UStaticMesh's render data)
-// and carries no per-component or scene state.
-// StaticMesh is a reflected RObject so it participates in the object runtime,
-// and it is an RAsset (addressable content base) so it can be registered,
-// serialized and looked up as an asset.
+// Addressable static geometry asset. CPU vertex/index data is the serialized
+// source of truth; the RenderCore buffers are rebuilt for the active device.
 RCLASS()
 class Engine_API RStaticMesh : public RAsset
 {
@@ -28,8 +24,19 @@ public:
     RStaticMesh(const RStaticMesh&) = delete;
     RStaticMesh& operator=(const RStaticMesh&) = delete;
 
-    // Creates the vertex buffer from a contiguous array of InVertexCount
-    // vertices matching Layout.Stride.
+    bool SetVertexData(
+        const FRenderVertexLayout& Layout,
+        const void* Vertices,
+        uint32_t InVertexCount,
+        const char* DebugName = nullptr);
+    bool SetIndexData(
+        const void* Indices,
+        uint32_t InIndexCount,
+        bool b32BitIndices = true,
+        const char* DebugName = nullptr);
+    void ClearIndexData();
+
+    // Compatibility helpers for tools that already have a render device.
     bool CreateVertexBuffer(
         FRenderDevice& Device,
         const FRenderVertexLayout& Layout,
@@ -41,8 +48,6 @@ public:
         const FRenderVertexBufferDesc& Desc,
         const void* InitialData,
         uint32_t InVertexCount);
-
-    // Creates the index buffer from a contiguous array of InIndexCount indices.
     bool CreateIndexBuffer(
         FRenderDevice& Device,
         const void* Indices,
@@ -55,7 +60,10 @@ public:
         const void* InitialData,
         uint32_t InIndexCount);
 
+    bool InitializeResources(FRenderDevice& Device);
     void ReleaseResources();
+
+    bool HasSourceGeometry() const;
     bool IsValid() const;
     bool HasVertexBuffer() const { return VertexBuffer.IsValid() && VertexBuffer->IsValid(); }
     bool HasIndexBuffer() const { return IndexBuffer.IsValid() && IndexBuffer->IsValid(); }
@@ -67,17 +75,33 @@ public:
 
     uint32_t GetVertexCount() const { return VertexCount; }
     uint32_t GetIndexCount() const { return IndexCount; }
+    const FRenderVertexLayout& GetVertexLayout() const { return VertexLayout; }
+    const TArray<uint8_t>& GetVertexData() const { return VertexData; }
+    const TArray<uint8_t>& GetIndexData() const { return IndexData; }
+    bool Uses32BitIndices() const { return b32BitIndices; }
 
     void SetBounds(const FVector3f& Center, float Radius);
     const FVector3f& GetBoundsCenter() const { return BoundsCenter; }
     float GetBoundsRadius() const { return BoundsRadius; }
     bool HasBounds() const { return bHasBounds; }
 
+    void Serialize(FArchive& Ar) override;
+
 private:
-    TSharedPtr<FVertexBuffer> VertexBuffer;
-    TSharedPtr<FIndexBuffer> IndexBuffer;
+    bool ValidateSourceGeometry() const;
+
+    FRenderVertexLayout VertexLayout;
+    TArray<uint8_t> VertexData;
+    TArray<uint8_t> IndexData;
+    FString VertexDebugName;
+    FString IndexDebugName;
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
+    bool b32BitIndices = true;
+
+    TSharedPtr<FVertexBuffer> VertexBuffer;
+    TSharedPtr<FIndexBuffer> IndexBuffer;
+
     FVector3f BoundsCenter = FVector3f::ZeroVector;
     float BoundsRadius = 0.0f;
     bool bHasBounds = false;

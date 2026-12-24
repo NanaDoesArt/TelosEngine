@@ -74,6 +74,7 @@ namespace
             return false;
 
         OutData.SetNum(static_cast<int32_t>(ExpectedSize));
+        std::memset(OutData.GetData(), 0, ExpectedSize);
         for (uint16_t Index = 0; Index < Value.Count; ++Index)
         {
             std::memcpy(

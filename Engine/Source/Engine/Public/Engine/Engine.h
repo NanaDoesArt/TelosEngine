@@ -18,6 +18,7 @@ class IShaderProgramFactory;
 class FRendererSceneManager;
 class FSceneViewportManager;
 class RTexture2D;
+class RStaticMesh;
 struct FPrimitiveComponentRenderData;
 struct FRenderFrameState;
 struct FEngineFrameTimingSample;
@@ -70,6 +71,7 @@ public:
     bool GetLatestFrameMetrics(FEngineFrameMetrics& OutMetrics) const;
     FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }
     bool InitializeTextureAssetResource(RTexture2D& Texture);
+    bool InitializeStaticMeshAssetResource(RStaticMesh& Mesh);
     IShaderProgramFactory* GetShaderProgramFactory() const { return ShaderProgramFactory; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
@@ -124,6 +126,7 @@ private:
     bool FlushPendingSceneUpdates();
     void CompleteRenderFrame(const FEngineFrameTimingSample& Metrics);
     void ReleaseTextureAssetResources();
+    void ReleaseStaticMeshAssetResources();
 
     RGameInstance* GameInstance = nullptr; // Session lifetime is independent of world lifetime.
     TArray<FWorldContext> WorldContexts;
@@ -136,5 +139,6 @@ private:
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
     TUniquePtr<FRenderFrameState> RenderFrameState;
     TArray<uint64_t> InitializedTextureAssetIds;
+    TArray<uint64_t> InitializedStaticMeshAssetIds;
 };
 extern Engine_API class REngine* GEngine;
