@@ -232,6 +232,18 @@ private:
     bool bRecording = false;
     bool bWindowPass = false;
     const char* DebugName = nullptr;
+
+    // Low-frequency timing diagnostics. Timing calls are made only on sampled passes.
+    uint64_t PerformanceDiagnosticFrame = 0;
+    bool bCapturePerformance = false;
+    double PerformancePassStartSeconds = 0.0;
+    double PerformanceFenceWaitMilliseconds = 0.0;
+    double PerformanceBindingCacheResetMilliseconds = 0.0;
+    double PerformanceFramebufferCreateMilliseconds = 0.0;
+    double PerformanceBindingSetCreateMilliseconds = 0.0;
+    double PerformanceQueueSubmitMilliseconds = 0.0;
+    double PerformancePresentMilliseconds = 0.0;
+    uint32_t PerformanceBindingSetCreateCount = 0;
 };
 
 // Renderer-owned target. A window target owns a native surface and swapchain;
@@ -316,4 +328,5 @@ private:
     uint32_t Width = 0;
     uint32_t Height = 0;
     bool bWindowTarget = false;
+    uint64_t PerformanceDiagnosticFrame = 0;
 };

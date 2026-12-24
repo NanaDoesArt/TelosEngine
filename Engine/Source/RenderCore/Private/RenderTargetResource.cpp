@@ -1,6 +1,7 @@
 #include "RenderCore/RenderTargetResource.h"
 
 #include "Core.h"
+#include "HAL/PlatformTime.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderStateConversions.h"
 
@@ -378,13 +379,34 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     if (bRecording && !End())
         return false;
 
+    bCapturePerformance = (++PerformanceDiagnosticFrame % 120u) == 1u;
+    PerformancePassStartSeconds = bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
+    PerformanceFenceWaitMilliseconds = 0.0;
+    PerformanceBindingCacheResetMilliseconds = 0.0;
+    PerformanceFramebufferCreateMilliseconds = 0.0;
+    PerformanceBindingSetCreateMilliseconds = 0.0;
+    PerformanceQueueSubmitMilliseconds = 0.0;
+    PerformancePresentMilliseconds = 0.0;
+    PerformanceBindingSetCreateCount = 0;
+
     ActiveFrameIndex = NextFrameIndex;
     NextFrameIndex = (NextFrameIndex + 1) % FrameResourceCount;
     FFrameResources& Frame = GetActiveFrameResources();
-    if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
+    const double FenceWaitStartSeconds = bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
+    const bool bFrameFenceReady = !Frame.FenceValue
+        || RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX));
+    if (bCapturePerformance)
+        PerformanceFenceWaitMilliseconds =
+            (FPlatformTime::Seconds() - FenceWaitStartSeconds) * 1000.0;
+    if (!bFrameFenceReady)
         return false;
 
+    const double BindingCacheResetStartSeconds =
+        bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
     Frame.ProgramBindingCaches.Empty();
+    if (bCapturePerformance)
+        PerformanceBindingCacheResetMilliseconds =
+            (FPlatformTime::Seconds() - BindingCacheResetStartSeconds) * 1000.0;
     Frame.ActiveUniformSlices.Empty();
     ResetUniformShadow();
     for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
@@ -448,7 +470,13 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
 
     Target = &InTarget;
     bWindowPass = Target->IsWindowTarget();
-    if (!CreateFramebufferForPass() || !Frame.CommandList->Begin())
+    const double FramebufferCreateStartSeconds =
+        bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
+    const bool bFramebufferReady = CreateFramebufferForPass();
+    if (bCapturePerformance)
+        PerformanceFramebufferCreateMilliseconds =
+            (FPlatformTime::Seconds() - FramebufferCreateStartSeconds) * 1000.0;
+    if (!bFramebufferReady || !Frame.CommandList->Begin())
         return false;
     bHasActiveFrame = true;
 
@@ -1605,8 +1633,16 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         NewCache.ResourceGeneration = ResourceGeneration;
         NewCache.DynamicUniformBuffers = ScratchDynamicUniformBuffers;
         NewCache.DynamicUniformSizes = ScratchUniformBufferSizes;
+        const double BindingSetCreateStartSeconds =
+            bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
         NewCache.BindingSets = Program.CreateBindingSets(
             *Device, ScratchDynamicUniformBuffers, &ScratchUniformBufferSizes);
+        if (bCapturePerformance)
+        {
+            PerformanceBindingSetCreateMilliseconds +=
+                (FPlatformTime::Seconds() - BindingSetCreateStartSeconds) * 1000.0;
+            ++PerformanceBindingSetCreateCount;
+        }
         if (NewCache.BindingSets.Num() != Program.ResourceLayouts.Num())
         {
             Frame.ProgramBindingCaches.RemoveAt(CacheIndex);
@@ -1746,7 +1782,13 @@ bool FRenderPass::Submit(bool bPresentWindowFrame)
         Desc.Signals.Add(RetirementSignal);
     }
 
-    if (!RHIIsSuccess(Queue->Submit(Desc)))
+    const double QueueSubmitStartSeconds =
+        bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
+    const bool bQueueSubmitSucceeded = RHIIsSuccess(Queue->Submit(Desc));
+    if (bCapturePerformance)
+        PerformanceQueueSubmitMilliseconds +=
+            (FPlatformTime::Seconds() - QueueSubmitStartSeconds) * 1000.0;
+    if (!bQueueSubmitSucceeded)
         return false;
     if (bNeedsAcquireWait)
         Target->bAcquireFenceConsumed = true;
@@ -1838,7 +1880,12 @@ bool FRenderPass::End(bool bPresentWindowFrame)
             FRHIQueueFencePoint WaitPoint;
             WaitPoint.Fence = WindowFrame.Fence.Get();
             WaitPoint.Value = WindowFrame.FenceValue;
+            const double PresentStartSeconds =
+                bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
             const ERHIResult PresentResult = Target->SwapChain->Present(&WaitPoint, 1);
+            if (bCapturePerformance)
+                PerformancePresentMilliseconds =
+                    (FPlatformTime::Seconds() - PresentStartSeconds) * 1000.0;
             bPresented = RHIIsSuccess(PresentResult);
 
             // The queue submission has consumed the acquire semaphore and
@@ -1871,6 +1918,24 @@ bool FRenderPass::End(bool bPresentWindowFrame)
             "[RenderCore] Failed to finish/submit render pass '{}' (renderPassEnded={}, barriersRecorded={}, commandListEnded={}).",
             DebugName ? DebugName : "<unnamed>",
             bRenderPassEnded, bBarriersRecorded, bCommandListEnded);
+    }
+
+    if (bCapturePerformance)
+    {
+        const double TotalMilliseconds =
+            (FPlatformTime::Seconds() - PerformancePassStartSeconds) * 1000.0;
+        TELOS_LOG(LogCore, Info,
+            "[RenderCore/Perf] pass='{}' window={} fenceWaitMs={} bindingCacheResetMs={} framebufferCreateMs={} bindingSetCreateMs={} bindingSetCreates={} queueSubmitMs={} presentCallMs={} totalMs={}",
+            DebugName ? DebugName : "<unnamed>",
+            bWindowPass,
+            PerformanceFenceWaitMilliseconds,
+            PerformanceBindingCacheResetMilliseconds,
+            PerformanceFramebufferCreateMilliseconds,
+            PerformanceBindingSetCreateMilliseconds,
+            PerformanceBindingSetCreateCount,
+            PerformanceQueueSubmitMilliseconds,
+            PerformancePresentMilliseconds,
+            TotalMilliseconds);
     }
 
     bRecording = false;
@@ -2070,16 +2135,31 @@ bool FRenderTargetResource::BeginFrame()
         || WindowFrameResources.Num() != static_cast<int32_t>(WindowFrameResourceCount))
         return false;
 
+    const bool bCaptureFramePerformance =
+        (++PerformanceDiagnosticFrame % 120u) == 1u;
+    const double FrameStartSeconds =
+        bCaptureFramePerformance ? FPlatformTime::Seconds() : 0.0;
+
     ActiveWindowFrameIndex = NextWindowFrameIndex;
     NextWindowFrameIndex = (NextWindowFrameIndex + 1) % WindowFrameResourceCount;
     FWindowFrameResources& Frame = GetActiveWindowFrameResources();
-    if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
+    const double FrameFenceWaitStartSeconds =
+        bCaptureFramePerformance ? FPlatformTime::Seconds() : 0.0;
+    const bool bFrameFenceReady = !Frame.FenceValue
+        || RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX));
+    const double FrameFenceWaitMilliseconds = bCaptureFramePerformance
+        ? (FPlatformTime::Seconds() - FrameFenceWaitStartSeconds) * 1000.0 : 0.0;
+    if (!bFrameFenceReady)
         return false;
 
     IRHITextureView* Image = nullptr;
     IRHIFence* AcquireFence = nullptr;
+    const double AcquireStartSeconds =
+        bCaptureFramePerformance ? FPlatformTime::Seconds() : 0.0;
     const ERHIResult AcquireResult =
         SwapChain->AcquireNextImage(Image, AcquireFence, UINT64_MAX);
+    const double AcquireMilliseconds = bCaptureFramePerformance
+        ? (FPlatformTime::Seconds() - AcquireStartSeconds) * 1000.0 : 0.0;
     if (!RHIIsSuccess(AcquireResult) || !Image || !AcquireFence)
         return false;
 
@@ -2094,6 +2174,15 @@ bool FRenderTargetResource::BeginFrame()
     AcquiredColorState = SwapChainImageStates[static_cast<int32_t>(ImageIndex)];
     bHasActiveWindowFrame = true;
     bFrameActive = true;
+    if (bCaptureFramePerformance)
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderCore/Perf] windowFrame={} frameFenceWaitMs={} acquireMs={} totalMs={}",
+            PerformanceDiagnosticFrame,
+            FrameFenceWaitMilliseconds,
+            AcquireMilliseconds,
+            (FPlatformTime::Seconds() - FrameStartSeconds) * 1000.0);
+    }
     return true;
 }
 

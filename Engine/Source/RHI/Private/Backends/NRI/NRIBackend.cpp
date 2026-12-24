@@ -4406,9 +4406,14 @@ ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
         return ERHIResult::SurfaceLost;
     }
 
+    const bool bCaptureAcquireTiming = (FrameIndex % 120u) == 0u;
+    const auto AcquireStart = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const uint32_t SemaphoreIndex = static_cast<uint32_t>(FrameIndex % AcquireSemaphores.Num());
     const uint64_t RetirementValue =
         AcquireSemaphoreRetirementValues[static_cast<int32_t>(SemaphoreIndex)];
+    const auto RetirementWaitStart = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (RetirementValue > 0
         && AcquireConsumptionFence->GetCompletedValue() < RetirementValue)
     {
@@ -4417,11 +4422,17 @@ ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
         if (!RHIIsSuccess(WaitResult))
             return WaitResult;
     }
+    const auto RetirementWaitEnd = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
     FNRIFence* AcquireFence = AcquireSemaphores[static_cast<int32_t>(SemaphoreIndex)].Get();
     uint32_t ImageIndex = 0;
+    const auto AcquireTextureStart = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const nri::Result Result = Device->GetSwapChainInterface().AcquireNextTexture(
         *Native, *AcquireFence->GetNative(), ImageIndex);
+    const auto AcquireTextureEnd = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (Result != nri::Result::SUCCESS)
         return ToRHIResult(Result);
     if (ImageIndex >= static_cast<uint32_t>(ImageViews.Num()))
@@ -4431,6 +4442,25 @@ ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
     CurrentImageIndex = ImageIndex;
     OutImage = ImageViews[static_cast<int32_t>(ImageIndex)].Get();
     OutAcquireFence = AcquireFence;
+    if (bCaptureAcquireTiming)
+    {
+        const double RetirementWaitMs =
+            std::chrono::duration<double, std::milli>(
+                RetirementWaitEnd - RetirementWaitStart).count();
+        const double AcquireTextureMs =
+            std::chrono::duration<double, std::milli>(
+                AcquireTextureEnd - AcquireTextureStart).count();
+        const double TotalAcquireMs =
+            std::chrono::duration<double, std::milli>(
+                AcquireTextureEnd - AcquireStart).count();
+        TELOS_LOG(LogCore, Info,
+            "[RHI/NRI/Acquire] frame={} semaphoreRetirementWaitMs={} acquireNextTextureMs={} totalMs={} imageIndex={}",
+            FrameIndex,
+            RetirementWaitMs,
+            AcquireTextureMs,
+            TotalAcquireMs,
+            ImageIndex);
+    }
     ++FrameIndex;
     return ERHIResult::Success;
 }
@@ -4489,18 +4519,15 @@ ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
             ReleaseSubmitEnd - ReleaseSubmitStart).count();
         const double QueuePresentMs = std::chrono::duration<double, std::milli>(
             QueuePresentEnd - QueuePresentStart).count();
-        if (ReleaseSubmitMs >= 2.0 || QueuePresentMs >= 2.0)
-        {
-            TELOS_LOG(LogCore, Warning,
-                "[RHI/NRI/Present] id={} api={} vsync={} allowTearing={} releaseSubmitMs={} queuePresentMs={} result={}",
-                PresentId,
-                static_cast<uint32_t>(Device->GetGraphicsAPI()),
-                Desc.bVSync,
-                !Desc.bVSync,
-                ReleaseSubmitMs,
-                QueuePresentMs,
-                static_cast<uint32_t>(NativePresentResult));
-        }
+        TELOS_LOG(LogCore, Info,
+            "[RHI/NRI/Present] id={} api={} vsync={} allowTearing={} releaseSubmitMs={} queuePresentMs={} result={}",
+            PresentId,
+            static_cast<uint32_t>(Device->GetGraphicsAPI()),
+            Desc.bVSync,
+            !Desc.bVSync,
+            ReleaseSubmitMs,
+            QueuePresentMs,
+            static_cast<uint32_t>(NativePresentResult));
     }
     return ToRHIResult(NativePresentResult);
 }
