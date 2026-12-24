@@ -261,8 +261,11 @@ loads the referenced shader and texture assets on the Game Thread and produces
 the backend-neutral RenderCore material snapshot consumed by the renderers.
 
 `RTexture2D` serializes CPU-side pixel data and creates a device resource on
-demand. The Engine tracks resources initialized through material resolution and
-releases them before its render device is shut down. The current texture asset
+demand. The Engine retains object-aware pins for texture and static-mesh assets
+whose GPU resources it initializes, releases those resources during shutdown,
+and only then drops the pins. This prevents an asset from being unloaded while
+the Engine still needs to tear down its device-owned resource. The current
+texture asset
 accepts uncompressed BGRA8/RGBA8/RGBA8-sRGB/RGBA16F/RGBA32F pixel payloads;
 image-file import, mip generation, streaming and multi-device resource variants
 are not implemented.

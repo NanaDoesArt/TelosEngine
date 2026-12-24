@@ -1,6 +1,8 @@
 #pragma once
 #include "EngineAPI.h"
 #include "Object/Object.h"
+#include "Assets/Asset.h"
+#include "Templates/SharedObjectPtr.h"
 #include "Archive.h"
 #include "Delegates/Delegate.h"
 #include "Engine/FrameTime.h"
@@ -138,7 +140,7 @@ private:
     TSharedPtr<FSceneViewportManager> SceneViewportManager;
     IShaderProgramFactory* ShaderProgramFactory = nullptr;
     TUniquePtr<FRenderFrameState> RenderFrameState;
-    TArray<uint64_t> InitializedTextureAssetIds;
-    TArray<uint64_t> InitializedStaticMeshAssetIds;
+    TArray<TSharedObjectPtr<RAsset>> InitializedTextureAssets;
+    TArray<TSharedObjectPtr<RAsset>> InitializedStaticMeshAssets;
 };
 extern Engine_API class REngine* GEngine;

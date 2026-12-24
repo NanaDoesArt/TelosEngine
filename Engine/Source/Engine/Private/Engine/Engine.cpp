@@ -370,23 +370,33 @@ bool REngine::InitializeTextureAssetResource(RTexture2D& Texture)
     if (!Texture.InitializeResource(*RenderDevice))
         return false;
 
-    const uint64_t ObjectId = Texture.GetUniqueID();
-    if (ObjectId != 0 && !InitializedTextureAssetIds.Contains(ObjectId))
-        InitializedTextureAssetIds.Add(ObjectId);
+    bool bAlreadyTracked = false;
+    for (const TSharedObjectPtr<RAsset>& Existing : InitializedTextureAssets)
+        bAlreadyTracked = bAlreadyTracked || Existing.GetUniqueID() == Texture.GetUniqueID();
+    if (!bAlreadyTracked)
+    {
+        TSharedObjectPtr<RAsset> Pin(&Texture);
+        if (!Pin.IsValid())
+        {
+            Texture.ReleaseResource();
+            return false;
+        }
+        InitializedTextureAssets.Add(eastl::move(Pin));
+    }
     return true;
 }
 
 void REngine::ReleaseTextureAssetResources()
 {
     FThreadContext::CheckGameThread("REngine::ReleaseTextureAssetResources");
-    for (uint64_t ObjectId : InitializedTextureAssetIds)
+    for (TSharedObjectPtr<RAsset>& Asset : InitializedTextureAssets)
     {
-        RTexture2D* Texture = Cast<RTexture2D>(
-            FObjectRegistry::Get().FindInstance(ObjectId));
-        if (Texture)
+        if (RTexture2D* Texture = Cast<RTexture2D>(Asset.Get()))
             Texture->ReleaseResource();
     }
-    InitializedTextureAssetIds.Empty();
+    // Releasing the pins after the derived resources prevents asset unload
+    // while renderer snapshots or the Engine still own the GPU resource.
+    InitializedTextureAssets.Empty();
 }
 
 bool REngine::InitializeStaticMeshAssetResource(RStaticMesh& Mesh)
@@ -396,23 +406,31 @@ bool REngine::InitializeStaticMeshAssetResource(RStaticMesh& Mesh)
         || !Mesh.InitializeResources(*RenderDevice))
         return false;
 
-    const uint64_t ObjectId = Mesh.GetUniqueID();
-    if (ObjectId != 0 && !InitializedStaticMeshAssetIds.Contains(ObjectId))
-        InitializedStaticMeshAssetIds.Add(ObjectId);
+    bool bAlreadyTracked = false;
+    for (const TSharedObjectPtr<RAsset>& Existing : InitializedStaticMeshAssets)
+        bAlreadyTracked = bAlreadyTracked || Existing.GetUniqueID() == Mesh.GetUniqueID();
+    if (!bAlreadyTracked)
+    {
+        TSharedObjectPtr<RAsset> Pin(&Mesh);
+        if (!Pin.IsValid())
+        {
+            Mesh.ReleaseResources();
+            return false;
+        }
+        InitializedStaticMeshAssets.Add(eastl::move(Pin));
+    }
     return true;
 }
 
 void REngine::ReleaseStaticMeshAssetResources()
 {
     FThreadContext::CheckGameThread("REngine::ReleaseStaticMeshAssetResources");
-    for (uint64_t ObjectId : InitializedStaticMeshAssetIds)
+    for (TSharedObjectPtr<RAsset>& Asset : InitializedStaticMeshAssets)
     {
-        RStaticMesh* Mesh = Cast<RStaticMesh>(
-            FObjectRegistry::Get().FindInstance(ObjectId));
-        if (Mesh)
+        if (RStaticMesh* Mesh = Cast<RStaticMesh>(Asset.Get()))
             Mesh->ReleaseResources();
     }
-    InitializedStaticMeshAssetIds.Empty();
+    InitializedStaticMeshAssets.Empty();
 }
 
 void REngine::Shutdown()
