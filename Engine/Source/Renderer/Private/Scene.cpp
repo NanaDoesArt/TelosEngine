@@ -166,6 +166,38 @@ const FScenePrimitive* FScene::FindPrimitive(uint64_t PrimitiveId) const
         ? &Primitives[*PrimitiveIndex] : nullptr;
 }
 
+bool FScene::UpdatePrimitiveTransform(
+    uint64_t PrimitiveId,
+    const FTransform3f& WorldTransform,
+    const FVector3f& LocalBoundsCenter,
+    float LocalBoundsRadius,
+    bool bHasBounds)
+{
+    const int32_t* PrimitiveIndex = PrimitiveIndices.Find(PrimitiveId);
+    if (!PrimitiveIndex || !Primitives.IsValidIndex(*PrimitiveIndex))
+        return false;
+
+    FScenePrimitive& Primitive = Primitives[*PrimitiveIndex];
+    Primitive.Transform = WorldTransform;
+    Primitive.CachedWorldMatrix = WorldTransform.ToMatrix();
+    Primitive.bHasBounds = bHasBounds;
+    if (bHasBounds)
+    {
+        const FVector3f WorldBoundsCenter =
+            WorldTransform.TransformPosition(LocalBoundsCenter);
+        Primitive.BoundsCenter[0] = WorldBoundsCenter.X;
+        Primitive.BoundsCenter[1] = WorldBoundsCenter.Y;
+        Primitive.BoundsCenter[2] = WorldBoundsCenter.Z;
+        Primitive.BoundsRadius =
+            LocalBoundsRadius * WorldTransform.GetMaximumAxisScale();
+    }
+
+    // Transform and bounds do not participate in SortKey. Preserve the existing
+    // material/geometry key while invalidating cached view visibility/order.
+    AdvanceRevision();
+    return true;
+}
+
 bool FScene::RemovePrimitive(uint64_t PrimitiveId)
 {
     const int32_t* FoundIndex = PrimitiveIndices.Find(PrimitiveId);
