@@ -1008,7 +1008,6 @@ bool FRenderPass::AllocateUniformSlices(
     };
 
     const auto BuildSlices = [&](uint64_t BaseOffset,
-        uint32_t BlockIndex,
         uint64_t& OutEnd,
         TArray<FUniformBindingSlice>& OutSlices)
     {
@@ -1252,7 +1251,7 @@ bool FRenderPass::AllocateUniformSlices(
 
             uint64_t NewOffset = 0;
             ScratchUniformSlices.Empty();
-            if (BuildSlices(Block.Offset, BlockIndex, NewOffset, ScratchUniformSlices)
+            if (BuildSlices(Block.Offset, NewOffset, ScratchUniformSlices)
                 && NewOffset <= Block.Capacity)
             {
                 if (!BindSlicesToBlock(Block, BlockIndex, NewOffset))
@@ -1270,7 +1269,7 @@ bool FRenderPass::AllocateUniformSlices(
 
         uint64_t RequiredSize = 0;
         ScratchUniformSlices.Empty();
-        if (!BuildSlices(0, BlockIndex, RequiredSize, ScratchUniformSlices))
+        if (!BuildSlices(0, RequiredSize, ScratchUniformSlices))
         {
             ResetUniformShadow();
             return false;
