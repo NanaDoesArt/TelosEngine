@@ -75,6 +75,8 @@ private:
     // program pointers never outlive the resolved program array.
     TArray<FSceneProgramBindings> SceneProgramBindings;
     TArray<FMatrix4x4f> InstanceTransformScratch;
+    // Per-worker result arrays retain their backing capacity across view submissions.
+    TArray<TArray<const FScenePrimitive*>> GatherTaskResults;
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;
     FDrawEmitState EmitState;

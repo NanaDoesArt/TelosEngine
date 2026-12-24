@@ -64,6 +64,8 @@ private:
     std::condition_variable WakeCondition;
     std::condition_variable StartupCondition;
     TArray<FCommand> PendingCommands;
+    // Render-thread-owned batch storage; reuse capacity after each swap.
+    TArray<FCommand> CommandsToRun;
     std::thread Thread;
     bool bStartupComplete = false;
     bool bRunning = false;

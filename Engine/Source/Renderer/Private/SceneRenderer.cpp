@@ -62,20 +62,31 @@ namespace
     void GatherVisiblePrimitivesParallel(
         const FScene& Scene,
         const FSceneView& View,
+        TArray<TArray<const FScenePrimitive*>>& TaskResults,
         TArray<const FScenePrimitive*>& OutPrimitives)
     {
         auto GatherSerial = [&]()
         {
             Scene.GatherVisiblePrimitives(View.VisibilityMask, OutPrimitives);
-            for (int32_t Index = OutPrimitives.Num() - 1; Index >= 0; --Index)
+
+            // Compact rejected entries in one forward pass. RemoveAt() shifts the
+            // tail on every rejection and can turn a heavily-culled serial gather
+            // into quadratic work.
+            int32_t WriteIndex = 0;
+            for (int32_t ReadIndex = 0; ReadIndex < OutPrimitives.Num(); ++ReadIndex)
             {
-                const FScenePrimitive* Primitive = OutPrimitives[Index];
+                const FScenePrimitive* Primitive = OutPrimitives[ReadIndex];
                 if (!Primitive || (Primitive->bHasBounds
                     && !View.IntersectsSphere(Primitive->BoundsCenter, Primitive->BoundsRadius)))
                 {
-                    OutPrimitives.RemoveAt(Index);
+                    continue;
                 }
+
+                if (WriteIndex != ReadIndex)
+                    OutPrimitives[WriteIndex] = Primitive;
+                ++WriteIndex;
             }
+            OutPrimitives.SetNum(WriteIndex);
         };
 
         // Avoid worker and latch overhead for small scenes.
@@ -94,9 +105,9 @@ namespace
         const uint32_t TaskCount = std::min(WorkerCount, ChunksBySize);
         const uint32_t ChunkSize = (PrimitiveCount + TaskCount - 1) / TaskCount;
 
-        TArray<TArray<const FScenePrimitive*>> TaskResults;
-        for (uint32_t TaskIndex = 0; TaskIndex < TaskCount; ++TaskIndex)
-            TaskResults.Emplace();
+        TaskResults.SetNum(static_cast<int32_t>(TaskCount));
+        for (TArray<const FScenePrimitive*>& LocalResults : TaskResults)
+            LocalResults.Empty();
 
         std::latch Completion(static_cast<std::ptrdiff_t>(TaskCount));
         std::atomic<bool> bTaskFailed{false};
@@ -454,7 +465,7 @@ void FSceneRenderer::RenderViewFamily(
         SceneProgramBindings.Empty();
         const auto GatherStart = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, VisiblePrimitives);
+        GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, GatherTaskResults, VisiblePrimitives);
         const auto GatherEnd = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         // Resolve shader programs before opening the pass, then sort only visible

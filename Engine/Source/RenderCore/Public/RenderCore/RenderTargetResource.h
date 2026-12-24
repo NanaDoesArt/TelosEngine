@@ -160,6 +160,10 @@ private:
         TUniquePtr<IRHICommandList> CommandList;
         TUniquePtr<IRHIFence> Fence;
         TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+        // Reused after this frame slot's fence completes to avoid per-pass
+        // temporary heap allocations while assembling resource barriers.
+        TArray<FRHIResourceBarrierDesc> BeginBarriers;
+        TArray<FRHIResourceBarrierDesc> EndBarriers;
         // Upload blocks are reused only after this frame slot's fence completes.
         TArray<FUniformUploadBlock> UniformUploadBlocks;
         uint32_t ActiveUniformUploadBlockIndex = 0;

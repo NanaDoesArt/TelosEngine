@@ -156,7 +156,6 @@ void FRenderThread::Run()
 
     for (;;)
     {
-        TArray<FCommand> CommandsToRun;
         {
             std::unique_lock<std::mutex> Lock(Mutex);
             WakeCondition.wait(Lock, [this]()
@@ -190,6 +189,10 @@ void FRenderThread::Run()
                     "[RenderThread] Command raised an unknown exception.");
             }
         }
+
+        // Release captured callables on the Render Thread, while retaining the
+        // array's allocation for the next ordered batch.
+        CommandsToRun.Empty();
     }
 
     FThreadContext::BindCurrentThread(EThreadRole::Unknown);

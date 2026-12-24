@@ -480,7 +480,8 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         return false;
     bHasActiveFrame = true;
 
-    TArray<FRHIResourceBarrierDesc> BeginBarriers;
+    TArray<FRHIResourceBarrierDesc>& BeginBarriers = Frame.BeginBarriers;
+    BeginBarriers.Empty();
     FRHIResourceBarrierDesc ColorBegin;
     ColorBegin.Resource = bWindowPass ? static_cast<IRHIResource*>(AcquiredColorImage)
         : static_cast<IRHIResource*>(Target->ColorTexture.GetRHITextureView());
@@ -1827,7 +1828,8 @@ bool FRenderPass::End(bool bPresentWindowFrame)
 
     const bool bRenderPassEnded = Frame.CommandList->EndRenderPass();
 
-    TArray<FRHIResourceBarrierDesc> EndBarriers;
+    TArray<FRHIResourceBarrierDesc>& EndBarriers = Frame.EndBarriers;
+    EndBarriers.Empty();
     if (bFinalizeWindowFrame)
     {
         FRHIResourceBarrierDesc PresentEnd;
