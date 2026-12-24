@@ -1,3 +1,42 @@
+function(telos_stage_project_content PROJ OUT_DIR)
+    set(PROJECT_CONTENT_DIR "${CMAKE_SOURCE_DIR}/${PROJ}/Content")
+    if(NOT IS_DIRECTORY "${PROJECT_CONTENT_DIR}")
+        return()
+    endif()
+
+    # Track additions and removals through the configured source list. The
+    # copy is a merge: runtime-created package descriptors/assets in the output
+    # directory are not deleted when source content is incrementally restaged.
+    file(GLOB_RECURSE PROJECT_CONTENT_FILES
+        CONFIGURE_DEPENDS
+        LIST_DIRECTORIES false
+        "${PROJECT_CONTENT_DIR}/*")
+    string(REPLACE ";" "\n" PROJECT_CONTENT_LIST_CONTENT "${PROJECT_CONTENT_FILES}")
+    set(PROJECT_CONTENT_LIST_FILE
+        "${CMAKE_CURRENT_BINARY_DIR}/${PROJ}.ContentFiles.txt")
+    file(CONFIGURE
+        OUTPUT "${PROJECT_CONTENT_LIST_FILE}"
+        CONTENT "${PROJECT_CONTENT_LIST_CONTENT}\n"
+        NEWLINE_STYLE UNIX)
+
+    set(CONTENT_STAGE_STAMP "${OUT_DIR}/.contentstage.stamp")
+    add_custom_command(
+        OUTPUT "${CONTENT_STAGE_STAMP}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${OUT_DIR}/Content"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${PROJECT_CONTENT_DIR}" "${OUT_DIR}/Content"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${CONTENT_STAGE_STAMP}"
+        DEPENDS ${PROJECT_CONTENT_FILES} "${PROJECT_CONTENT_LIST_FILE}"
+        COMMENT "Staging ${PROJ}/Content beside its runtime executable..."
+        VERBATIM
+    )
+
+    set(CONTENT_STAGE_TARGET "${PROJ}_StageContent")
+    add_custom_target("${CONTENT_STAGE_TARGET}" DEPENDS "${CONTENT_STAGE_STAMP}")
+    set_target_properties("${CONTENT_STAGE_TARGET}" PROPERTIES FOLDER "Packaging")
+    add_dependencies("${PROJ}" "${CONTENT_STAGE_TARGET}")
+endfunction()
+
 function(telos_stage_project_config PROJ OUT_DIR)
     set(PROJECT_CONFIG_DIR "${CMAKE_SOURCE_DIR}/${PROJ}/Config")
     if(NOT IS_DIRECTORY "${PROJECT_CONFIG_DIR}")
@@ -331,4 +370,7 @@ function(telos_package_project PROJ)
     # Every project owns its config, regardless of whether it packages an executable
     # or a library. This keeps Editor and Game settings independent.
     telos_stage_project_config("${PROJ}" "${PROJ_OUT_DIR}")
+    if(TARGET_TYPE STREQUAL "EXECUTABLE")
+        telos_stage_project_content("${PROJ}" "${PROJ_OUT_DIR}")
+    endif()
 endfunction()

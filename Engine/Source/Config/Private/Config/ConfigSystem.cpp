@@ -279,6 +279,26 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
             UserConfigDirectory = FPaths::Combine(
                 FPaths::Combine(FPaths::GetDirectoryName(Directory), FString("Saved")),
                 FString("Config"));
+
+            std::string ProjectArgument = FindArgument("--ProjectDir=");
+            if (ProjectArgument.empty())
+                ProjectArgument = FindArgument("-ProjectDir=");
+            if (!ProjectArgument.empty())
+                ProjectDirectory = FPaths::GetAbsolutePath(
+                    FString(ProjectArgument.c_str()));
+            else if (const char* Environment = std::getenv("TELOS_PROJECT_DIR");
+                Environment && *Environment)
+                ProjectDirectory = FPaths::GetAbsolutePath(FString(Environment));
+            else
+                ProjectDirectory = FPaths::GetDirectoryName(
+                    FPlatformProcess::GetExecutablePath());
+
+            if (ProjectDirectory.IsEmpty()
+                || !FFileSystem::IsDirectory(ProjectDirectory))
+            {
+                SetError(OutError, "The selected project directory does not exist or is not a directory.");
+                return false;
+            }
         }
         return bLoadedExplicit;
     }
@@ -372,8 +392,12 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         UserConfig
     };
 
-    return LoadFromLayeredDirectories(
+    const FString SelectedProjectDirectory = ProjectDirectory;
+    const bool bLoadedLayers = LoadFromLayeredDirectories(
         Layers, sizeof(Layers) / sizeof(Layers[0]), OutError, UserConfig);
+    if (bLoadedLayers)
+        this->ProjectDirectory = SelectedProjectDirectory;
+    return bLoadedLayers;
 }
 
 bool FConfigSystem::LoadFromFile(const FString& Path, FString* OutError)
@@ -692,6 +716,7 @@ void FConfigSystem::Reset()
     UserCategoryFiles.Empty();
     LoadedPath.Empty();
     UserConfigDirectory.Empty();
+    ProjectDirectory.Empty();
     bLoaded = false;
 }
 

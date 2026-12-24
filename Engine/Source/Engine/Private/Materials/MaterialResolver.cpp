@@ -8,6 +8,13 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Shader.h"
+#include "Config/ConfigSystem.h"
+#include "Misc/Paths.h"
+
+#include <algorithm>
+#include <cctype>
+#include <string>
+#include <string_view>
 
 namespace
 {
@@ -113,12 +120,56 @@ namespace
                 "The material's shader asset does not describe a graphics program.");
 
         FShaderProgramSourceDesc Source;
-        Source.VertexSourcePath = Shader->GetSourcePath();
-        Source.FragmentSourcePath = Shader->GetSourcePath();
-        Source.ShaderSourceIdentity = Shader->GetSourcePath();
+        const FString AuthoredShaderPath = Shader->GetSourcePath();
+        std::string ShaderIdentity(
+            AuthoredShaderPath.CStr(),
+            static_cast<std::size_t>(AuthoredShaderPath.Len()));
+        std::replace(ShaderIdentity.begin(), ShaderIdentity.end(), '\\', '/');
+
+        // RShader source identities are relative to Content/Shaders. Reduce
+        // either a project-relative or absolute development path to that stable
+        // identity so cooked lookup never depends on the authoring machine.
+        constexpr std::string_view ContentShaderPrefix = "Content/Shaders/";
+        const std::size_t ContentRootPosition =
+            ShaderIdentity.find(ContentShaderPrefix);
+        const bool bHasContentShaderRoot =
+            ContentRootPosition != std::string::npos;
+        if (bHasContentShaderRoot)
+            ShaderIdentity.erase(
+                0, ContentRootPosition + ContentShaderPrefix.size());
+
+        const FString ProjectDirectory =
+            FConfigSystem::Get().GetProjectDirectory();
+        const bool bAbsoluteSourcePath =
+            !ShaderIdentity.empty()
+            && (ShaderIdentity.front() == '/'
+                || (ShaderIdentity.size() > 2
+                    && std::isalpha(static_cast<unsigned char>(ShaderIdentity[0]))
+                    && ShaderIdentity[1] == ':'));
+
+        FString ResolvedShaderPath;
+        if (!ProjectDirectory.IsEmpty()
+            && (!bAbsoluteSourcePath || bHasContentShaderRoot))
+        {
+            const FString ShaderDirectory = FPaths::Combine(
+                FPaths::Combine(ProjectDirectory, FString("Content")),
+                FString("Shaders"));
+            ResolvedShaderPath = FPaths::Combine(
+                ShaderDirectory, FString(ShaderIdentity.c_str()));
+            Source.WorkingDirectory = ProjectDirectory;
+            Source.IncludeDirectories.Add(ShaderDirectory);
+        }
+        else
+        {
+            ResolvedShaderPath = AuthoredShaderPath;
+        }
+
+        Source.VertexSourcePath = ResolvedShaderPath;
+        Source.FragmentSourcePath = ResolvedShaderPath;
+        Source.ShaderSourceIdentity = FString(ShaderIdentity.c_str());
         Source.VertexEntryPoint = Shader->GetVertexEntryPoint();
         Source.FragmentEntryPoint = Shader->GetFragmentEntryPoint();
-        Source.DebugName = Shader->GetSourcePath();
+        Source.DebugName = AuthoredShaderPath;
 
         OutMaterial.SetShaderSource(Source);
         OutMaterial.SetPipelineState(BaseMaterial->GetPipelineState());

@@ -195,6 +195,15 @@ and asks Slang for the entry points annotated with `[shader("vertex")]`,
 dependencies, target selection, binding shifts, and compilation all remain in
 the same module.
 
+### Shader asset identity
+
+An authored `RShader` stores its source identity relative to
+`<Project>/Content/Shaders`, for example `Basic/Surface.slang`. The Engine
+resolves that identity against the Config-selected project root for development
+source compilation. The same relative identity is used to look up cooked
+catalog records, so the asset does not need to serialize an absolute path from
+the authoring machine.
+
 CMake only schedules one project-wide `PRE_BUILD` operation when the project
 contains Slang files. The operation invokes ShaderCooker, a thin executable
 that calls the project-cooking API in Engine::Shaders. The selected

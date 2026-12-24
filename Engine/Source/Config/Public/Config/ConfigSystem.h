@@ -105,6 +105,7 @@ public:
     bool SaveCategoryToFile(const FString& Category, const FString& Path, FString* OutError = nullptr) const;
     bool SaveCategory(const FString& Category, FString* OutError = nullptr) const;
     const FString& GetUserConfigDirectory() const { return UserConfigDirectory; }
+    const FString& GetProjectDirectory() const { return ProjectDirectory; }
     void SetString(const char* Category, const char* Section, const char* Key, const FString& Value);
     void Reset();
 
@@ -189,5 +190,6 @@ private:
     TMap<FString, FConfigFile> UserCategoryFiles;
     FString LoadedPath;
     FString UserConfigDirectory;
+    FString ProjectDirectory;
     bool bLoaded = false;
 };

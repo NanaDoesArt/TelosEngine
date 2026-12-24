@@ -7,6 +7,9 @@
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
 #include "Core.h"
+#include "Config/ConfigSystem.h"
+#include "AssetManager.h"
+#include "Misc/Paths.h"
 #include "HAL/PlatformTime.h"
 
 #include "Modules/ModuleManager.h"
@@ -334,6 +337,29 @@ void REngine::Init()
     FSurfaceApplication::Get().Initialize(RenderDevice.Get());
     SceneViewportManager = MakeShared<FSceneViewportManager>();
 
+    // Mount the project's content package before worlds and game systems
+    // begin resolving authored assets. Config owns project-root discovery, so
+    // this works for source-project and staged executable layouts alike.
+    const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
+    if (!ProjectDirectory.IsEmpty()
+        && !FAssetManager::Get().IsPackageMounted("/Game"))
+    {
+        const FString ContentDirectory =
+            FPaths::Combine(ProjectDirectory, FString("Content"));
+        FString AssetMountError;
+        if (FAssetManager::Get().MountPackage(
+                "/Game", ContentDirectory, &AssetMountError))
+        {
+            bOwnsGameContentPackageMount = true;
+        }
+        else
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Engine] Could not mount project content at '{}': {}",
+                ContentDirectory.CStr(), AssetMountError.CStr());
+        }
+    }
+
     Subsystems.Initialize();
 
     GameInstance = NewObject<RGameInstance>(this);
@@ -486,6 +512,23 @@ void REngine::Shutdown()
 
     ReleaseStaticMeshAssetResources();
     ReleaseTextureAssetResources();
+
+    if (bOwnsGameContentPackageMount)
+    {
+        FString UnmountError;
+        if (FAssetManager::Get().UnmountPackage(
+                "/Game", true, &UnmountError))
+        {
+            bOwnsGameContentPackageMount = false;
+        }
+        else
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Engine] Could not unmount project content package '/Game': {}",
+                UnmountError.CStr());
+        }
+    }
+
     if (RenderDevice.IsValid())
     {
         RenderDevice->Shutdown();

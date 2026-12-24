@@ -22,7 +22,23 @@ fails rather than silently publishing a partial index when a directory cannot be
 The Asset module depends on RObject and Serialization. It owns the asset domain,
 including asset identity, package persistence, discovery, references and lifetime
 policy. RObject remains a generic object runtime and does not depend on Asset.
-Config is not involved in asset construction or loading.
+Config does not construct or deserialize assets; it supplies the project root
+that Engine uses to locate the project's content directory.
+
+## Runtime package mounting
+
+During `REngine::Init`, Engine mounts the selected project's `Content/`
+directory as `/Game`. The project root comes from Config's normal executable
+layout or the `--ProjectDir` / `TELOS_PROJECT_DIR` override. Runtime executable
+packages stage the project's `Content/` beside the executable, alongside
+`Config/` and cooked `Assets/Shaders/`. This makes paths such as
+`/Game/Materials/Surface` available without application-specific mount code.
+
+Engine unmounts the package it owns during shutdown, after releasing GPU
+resources created from its texture and static-mesh assets. A package mounted
+by another system is not claimed or automatically unmounted by Engine.
+Tools and applications can still mount additional, non-overlapping package
+namespaces explicitly through `FAssetManager`.
 
 ## Identity
 
@@ -72,7 +88,9 @@ other device-owned resources must not be serialized as asset payload.
 
 ## Basic usage
 
-Mount a content directory once the object runtime and asset classes are registered:
+The runtime Engine mounts the project's `Content/` directory as `/Game`
+automatically. Tools and applications that need an additional package can mount
+it explicitly once the object runtime and asset classes are registered:
 
 ```cpp
 FString Error;
