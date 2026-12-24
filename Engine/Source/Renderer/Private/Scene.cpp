@@ -1,10 +1,13 @@
 #include "Renderer/Scene.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
 namespace
 {
+    std::atomic<uint64_t> NextSceneInstanceId{1};
+
     constexpr uint64_t SceneSortHashOffset = 1469598103934665603ull;
     constexpr uint64_t SceneSortHashPrime = 1099511628211ull;
 
@@ -113,6 +116,20 @@ namespace
     }
 }
 
+FScene::FScene()
+{
+    InstanceId = NextSceneInstanceId.fetch_add(1, std::memory_order_relaxed);
+    if (InstanceId == 0)
+        InstanceId = NextSceneInstanceId.fetch_add(1, std::memory_order_relaxed);
+}
+
+void FScene::AdvanceRevision()
+{
+    ++Revision;
+    if (Revision == 0)
+        ++Revision;
+}
+
 uint64_t FScene::AddPrimitive(const FScenePrimitive& InPrimitive)
 {
     FScenePrimitive Primitive = InPrimitive;
@@ -123,6 +140,7 @@ uint64_t FScene::AddPrimitive(const FScenePrimitive& InPrimitive)
     const int32_t PrimitiveIndex = Primitives.Num();
     Primitives.Add(Primitive);
     PrimitiveIndices.Add(Primitive.Id, PrimitiveIndex);
+    AdvanceRevision();
     return Primitive.Id;
 }
 
@@ -136,6 +154,7 @@ bool FScene::UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& InPrim
     Primitive = InPrimitive;
     Primitive.Id = StableId;
     RefreshScenePrimitiveDerivedData(Primitive);
+    AdvanceRevision();
     return true;
 }
 
@@ -161,6 +180,7 @@ bool FScene::RemovePrimitive(uint64_t PrimitiveId)
     }
     Primitives.RemoveAt(LastIndex);
     PrimitiveIndices.Remove(PrimitiveId);
+    AdvanceRevision();
     return true;
 }
 

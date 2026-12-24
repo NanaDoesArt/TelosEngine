@@ -467,112 +467,214 @@ void FSceneRenderer::RenderViewFamily(
     const auto FrameStart = bCapturePerformance
         ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
-    VisiblePrimitives.Empty();
-    ResolvedPrograms.Empty();
+    const bool bUseSingleViewCache = ViewFamily.Views.Num() == 1;
+    if (!bUseSingleViewCache)
+        bHasPreparedView = false;
+
     for (const FSceneView& View : ViewFamily.Views)
     {
         if (!View.IsValid())
+        {
+            bHasPreparedView = false;
             continue;
+        }
 
-        VisiblePrimitives.Empty();
         SceneProgramBindings.Empty();
-        const auto GatherStart = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, GatherTaskResults, VisiblePrimitives);
-        const auto GatherEnd = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        // Resolve shader programs before opening the pass, then sort only visible
-        // indices. The packed scene array and its parallel-gather pointers stay intact.
-        ResolvedPrograms.SetNum(VisiblePrimitives.Num());
-        ResolvedProgramOwnerIndices.SetNum(VisiblePrimitives.Num());
-        for (int32_t Index = 0; Index < ResolvedProgramOwnerIndices.Num(); ++Index)
-            ResolvedProgramOwnerIndices[Index] = -1;
-        ResolvedProgramOwners.Empty();
-        ResolvedProgramOwnerLookup.Empty();
+        bool bProgramsUnchanged = bHasPreparedView
+            && PreparedProgramResourceGenerations.Num() == ResolvedProgramOwners.Num()
+            && PreparedProgramParameterVersions.Num() == ResolvedProgramOwners.Num();
+        for (int32_t OwnerIndex = 0;
+            bProgramsUnchanged && OwnerIndex < ResolvedProgramOwners.Num();
+            ++OwnerIndex)
+        {
+            const TSharedPtr<FShaderProgram>& ProgramOwner = ResolvedProgramOwners[OwnerIndex];
+            bProgramsUnchanged = ProgramOwner.IsValid() && ProgramOwner->IsValid()
+                && ProgramOwner->GetResourceGeneration()
+                    == PreparedProgramResourceGenerations[OwnerIndex]
+                && ProgramOwner->GetParameterVersion()
+                    == PreparedProgramParameterVersions[OwnerIndex];
+        }
+
+        bool bSameView = bHasPreparedView
+            && PreparedViewRect == View.ViewRect
+            && PreparedVisibilityMask == View.VisibilityMask;
+        const float* CurrentViewProjection = View.ViewProjectionMatrix.GetData();
+        const float* PreviousViewProjection = PreparedViewProjectionMatrix.GetData();
+        for (uint32_t MatrixIndex = 0;
+            bSameView && MatrixIndex < 16;
+            ++MatrixIndex)
+        {
+            bSameView = CurrentViewProjection[MatrixIndex]
+                == PreviousViewProjection[MatrixIndex];
+        }
+
+        const bool bReusePreparedView = bUseSingleViewCache
+            && bHasPreparedView
+            && bProgramsUnchanged
+            && bSameView
+            && PreparedSceneInstanceId == ViewFamily.Scene->GetInstanceId()
+            && PreparedSceneRevision == ViewFamily.Scene->GetRevision();
+
         uint32_t ResolvedProgramCount = 0;
-        const auto ProgramResolveStart = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
-        {
-            const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
-            const TSharedPtr<FShaderProgram>* ProgramOwner = nullptr;
-            FShaderProgram* Program = Primitive
-                ? FindOrCreateProgram(Context, *Primitive, ProgramOwner)
-                : nullptr;
-            ResolvedPrograms[PrimitiveIndex] = Program;
-            if (!Program || !Program->IsValid() || !ProgramOwner
-                || ProgramOwner->Get() != Program)
-            {
-                continue;
-            }
+        int32_t ReorderablePrimitiveCount = 0;
+        FPerformanceClock::time_point GatherStart{};
+        FPerformanceClock::time_point GatherEnd{};
+        FPerformanceClock::time_point ProgramResolveStart{};
+        FPerformanceClock::time_point ProgramResolveEnd{};
+        FPerformanceClock::time_point SortEnd{};
 
-            int32_t* OwnerIndex = ResolvedProgramOwnerLookup.Find(Program);
-            if (!OwnerIndex)
+        if (bReusePreparedView)
+        {
+            ResolvedProgramCount = PreparedResolvedProgramCount;
+            ReorderablePrimitiveCount = PreparedReorderablePrimitiveCount;
+            if (bCapturePerformance)
             {
-                const int32_t NewOwnerIndex = ResolvedProgramOwners.Num();
-                ResolvedProgramOwners.Add(*ProgramOwner);
-                ResolvedProgramOwnerLookup.Add(Program, NewOwnerIndex);
-                OwnerIndex = ResolvedProgramOwnerLookup.Find(Program);
+                const auto Now = FPerformanceClock::now();
+                GatherStart = Now;
+                GatherEnd = Now;
+                ProgramResolveStart = Now;
+                ProgramResolveEnd = Now;
+                SortEnd = Now;
             }
-            ResolvedProgramOwnerIndices[PrimitiveIndex] = *OwnerIndex;
-            ++ResolvedProgramCount;
         }
-        const auto ProgramResolveEnd = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        // Sort keys are refreshed on scene mutations. Resolve each program's
-        // resource generation once per unique program, not inside sort comparisons.
-        ScenePrimitiveOrder.Empty();
-        OrderedPrimitiveIndices.Empty();
-        SceneSortEntries.Empty();
-        SceneSortEntries.Reserve(VisiblePrimitives.Num());
-        ProgramSortGenerations.Empty();
-        for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
+        else
         {
-            const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
-            FShaderProgram* Program = ResolvedPrograms[PrimitiveIndex];
-            // Invalid programs have already been reported by FindOrCreateProgram().
-            // Do not carry their primitives into packet ordering: the old fallback
-            // appended every failed primitive and logged the same failure again in
-            // the draw loop, producing thousands of warnings per frame for a
-            // missing shader.
-            if (!Primitive || !Program || !Program->IsValid())
-                continue;
-
-            if (IsScenePipelineStateReorderable(Primitive->PipelineState))
+            bHasPreparedView = false;
+            VisiblePrimitives.Empty();
+            ResolvedPrograms.Empty();
+            const auto LocalGatherStart = bCapturePerformance
+                ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+            GatherVisiblePrimitivesParallel(
+                *ViewFamily.Scene, View, GatherTaskResults, VisiblePrimitives);
+            const auto LocalGatherEnd = bCapturePerformance
+                ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+            if (bCapturePerformance)
             {
-                const FShaderProgram* ProgramPtr = Program;
-                uint64_t* Generation = ProgramSortGenerations.Find(ProgramPtr);
-                if (!Generation)
+                GatherStart = LocalGatherStart;
+                GatherEnd = LocalGatherEnd;
+            }
+
+            ResolvedPrograms.SetNum(VisiblePrimitives.Num());
+            ResolvedProgramOwnerIndices.SetNum(VisiblePrimitives.Num());
+            for (int32_t Index = 0; Index < ResolvedProgramOwnerIndices.Num(); ++Index)
+                ResolvedProgramOwnerIndices[Index] = -1;
+            ResolvedProgramOwners.Empty();
+            ResolvedProgramOwnerLookup.Empty();
+
+            const auto LocalProgramResolveStart = bCapturePerformance
+                ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+            for (int32_t PrimitiveIndex = 0;
+                PrimitiveIndex < VisiblePrimitives.Num();
+                ++PrimitiveIndex)
+            {
+                const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
+                const TSharedPtr<FShaderProgram>* ProgramOwner = nullptr;
+                FShaderProgram* Program = Primitive
+                    ? FindOrCreateProgram(Context, *Primitive, ProgramOwner)
+                    : nullptr;
+                ResolvedPrograms[PrimitiveIndex] = Program;
+                if (!Program || !Program->IsValid() || !ProgramOwner
+                    || ProgramOwner->Get() != Program)
                 {
-                    ProgramSortGenerations.Add(ProgramPtr, Program->GetResourceGeneration());
-                    Generation = ProgramSortGenerations.Find(ProgramPtr);
+                    continue;
                 }
-                FSceneSortEntry& Entry = SceneSortEntries.Emplace();
-                Entry.Key = MakeResolvedSceneSortKey(
-                    Primitive->SortKey, ProgramPtr, *Generation);
-                Entry.Index = PrimitiveIndex;
+
+                int32_t* OwnerIndex = ResolvedProgramOwnerLookup.Find(Program);
+                if (!OwnerIndex)
+                {
+                    const int32_t NewOwnerIndex = ResolvedProgramOwners.Num();
+                    ResolvedProgramOwners.Add(*ProgramOwner);
+                    ResolvedProgramOwnerLookup.Add(Program, NewOwnerIndex);
+                    OwnerIndex = ResolvedProgramOwnerLookup.Find(Program);
+                }
+                ResolvedProgramOwnerIndices[PrimitiveIndex] = *OwnerIndex;
+                ++ResolvedProgramCount;
             }
-            else
+            const auto LocalProgramResolveEnd = bCapturePerformance
+                ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+            if (bCapturePerformance)
             {
-                OrderedPrimitiveIndices.Add(PrimitiveIndex);
+                ProgramResolveStart = LocalProgramResolveStart;
+                ProgramResolveEnd = LocalProgramResolveEnd;
+            }
+
+            ScenePrimitiveOrder.Empty();
+            OrderedPrimitiveIndices.Empty();
+            SceneSortEntries.Empty();
+            SceneSortEntries.Reserve(VisiblePrimitives.Num());
+            ProgramSortGenerations.Empty();
+            for (int32_t PrimitiveIndex = 0;
+                PrimitiveIndex < VisiblePrimitives.Num();
+                ++PrimitiveIndex)
+            {
+                const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
+                FShaderProgram* Program = ResolvedPrograms[PrimitiveIndex];
+                if (!Primitive || !Program || !Program->IsValid())
+                    continue;
+
+                if (IsScenePipelineStateReorderable(Primitive->PipelineState))
+                {
+                    const FShaderProgram* ProgramPtr = Program;
+                    uint64_t* Generation = ProgramSortGenerations.Find(ProgramPtr);
+                    if (!Generation)
+                    {
+                        ProgramSortGenerations.Add(
+                            ProgramPtr, Program->GetResourceGeneration());
+                        Generation = ProgramSortGenerations.Find(ProgramPtr);
+                    }
+                    FSceneSortEntry& Entry = SceneSortEntries.Emplace();
+                    Entry.Key = MakeResolvedSceneSortKey(
+                        Primitive->SortKey, ProgramPtr, *Generation);
+                    Entry.Index = PrimitiveIndex;
+                }
+                else
+                {
+                    OrderedPrimitiveIndices.Add(PrimitiveIndex);
+                }
+            }
+
+            std::sort(SceneSortEntries.begin(), SceneSortEntries.end(),
+                [](const FSceneSortEntry& A, const FSceneSortEntry& B)
+                {
+                    return A.Key != B.Key ? A.Key < B.Key : A.Index < B.Index;
+                });
+            ScenePrimitiveOrder.Reserve(VisiblePrimitives.Num());
+            for (const FSceneSortEntry& Entry : SceneSortEntries)
+                ScenePrimitiveOrder.Add(Entry.Index);
+            ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
+            for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
+                ScenePrimitiveOrder.Add(PrimitiveIndex);
+
+            if (bCapturePerformance)
+                SortEnd = FPerformanceClock::now();
+
+            if (bUseSingleViewCache)
+            {
+                bHasPreparedView = true;
+                PreparedSceneInstanceId = ViewFamily.Scene->GetInstanceId();
+                PreparedSceneRevision = ViewFamily.Scene->GetRevision();
+                PreparedViewRect = View.ViewRect;
+                PreparedVisibilityMask = View.VisibilityMask;
+                PreparedViewProjectionMatrix = View.ViewProjectionMatrix;
+                PreparedResolvedProgramCount = ResolvedProgramCount;
+                PreparedReorderablePrimitiveCount = ReorderablePrimitiveCount;
+
+                PreparedProgramResourceGenerations.SetNum(ResolvedProgramOwners.Num());
+                PreparedProgramParameterVersions.SetNum(ResolvedProgramOwners.Num());
+                for (int32_t OwnerIndex = 0;
+                    OwnerIndex < ResolvedProgramOwners.Num();
+                    ++OwnerIndex)
+                {
+                    const TSharedPtr<FShaderProgram>& ProgramOwner =
+                        ResolvedProgramOwners[OwnerIndex];
+                    PreparedProgramResourceGenerations[OwnerIndex] =
+                        ProgramOwner.IsValid() ? ProgramOwner->GetResourceGeneration() : 0;
+                    PreparedProgramParameterVersions[OwnerIndex] =
+                        ProgramOwner.IsValid() ? ProgramOwner->GetParameterVersion() : 0;
+                }
             }
         }
 
-        // Sort compact key/index pairs so comparisons touch contiguous memory
-        // instead of randomly indexing the per-primitive key array.
-        std::sort(SceneSortEntries.begin(), SceneSortEntries.end(),
-            [](const FSceneSortEntry& A, const FSceneSortEntry& B)
-            {
-                return A.Key != B.Key ? A.Key < B.Key : A.Index < B.Index;
-            });
-        ScenePrimitiveOrder.Reserve(VisiblePrimitives.Num());
-        for (const FSceneSortEntry& Entry : SceneSortEntries)
-            ScenePrimitiveOrder.Add(Entry.Index);
-        const int32_t ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
-        for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
-            ScenePrimitiveOrder.Add(PrimitiveIndex);
-        const auto SortEnd = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         const auto PassSetupStart = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         Context.Pass.SetClearColor(View.BackgroundColor);

@@ -33,7 +33,7 @@ struct FScenePrimitive : FDrawItem
 class Renderer_API FScene
 {
 public:
-    FScene() = default;
+    FScene();
     ~FScene() = default;
 
     FScene(const FScene&) = delete;
@@ -46,9 +46,15 @@ public:
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
     const FScenePrimitive* GetPrimitiveAt(uint32_t Index) const;
     uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
+    uint64_t GetInstanceId() const { return InstanceId; }
+    uint64_t GetRevision() const { return Revision; }
 
 private:
+    void AdvanceRevision();
+
     TArray<FScenePrimitive> Primitives;
     TMap<uint64_t, int32_t> PrimitiveIndices;
     uint64_t NextPrimitiveId = 1;
+    uint64_t InstanceId = 0;
+    uint64_t Revision = 1;
 };

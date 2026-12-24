@@ -83,6 +83,20 @@ private:
     TArray<FMatrix4x4f> InstanceTransformScratch;
     // Per-worker result arrays retain their backing capacity across view submissions.
     TArray<TArray<const FScenePrimitive*>> GatherTaskResults;
+
+    // Cache visibility, program resolution and ordering only for the common
+    // single-view path. Draw packets and per-frame uniforms are always rebuilt.
+    bool bHasPreparedView = false;
+    uint64_t PreparedSceneInstanceId = 0;
+    uint64_t PreparedSceneRevision = 0;
+    FIntRect PreparedViewRect;
+    uint32_t PreparedVisibilityMask = 0;
+    FMatrix4x4f PreparedViewProjectionMatrix;
+    uint32_t PreparedResolvedProgramCount = 0;
+    int32_t PreparedReorderablePrimitiveCount = 0;
+    TArray<uint64_t> PreparedProgramResourceGenerations;
+    TArray<uint64_t> PreparedProgramParameterVersions;
+
     // Reused across views/frames; Clear() keeps packet and binding storage.
     FDrawList DrawList;
     FDrawEmitState EmitState;
