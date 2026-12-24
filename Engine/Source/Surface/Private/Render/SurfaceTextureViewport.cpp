@@ -1,5 +1,4 @@
 #include "Render/SurfaceTextureViewport.h"
-#include "RenderCore/DrawList.h"
 
 #include "Core.h"
 
@@ -188,17 +187,21 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
         return;
     }
 
-    FDrawPacket Packet;
-    Packet.BorrowProgram(Program);
-    Packet.PipelineState = Material.GetPipelineState();
+    DrawList.Clear();
+    FDrawPacket& Packet = DrawList.AddPacket();
     Packet.BorrowVertexBuffer(Quad);
     Packet.VertexCount = 6;
     Packet.AddBorrowedTextureBinding(0, *TextureBinding, *Texture);
-    if (!Material.Apply(Packet, Program)
-        || !FDrawList::EmitPacket(*Pass, Packet))
+    if (!Material.Apply(Packet, Program))
     {
-        TELOS_LOG(LogCore, Warning, "[Surface] Failed to record the scene-texture composition draw.");
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to build the scene-texture composition packet.");
     }
+    else
+    {
+        DrawList.Emit(*Pass, EmitState);
+    }
+    DrawList.Clear();
+    EmitState.Reset();
     if (!Pass->End(Context.bIsFinalLayer))
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to end the scene-texture composition pass.");
 }
