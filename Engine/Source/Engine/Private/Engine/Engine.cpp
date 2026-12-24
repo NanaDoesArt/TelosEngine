@@ -383,8 +383,8 @@ void REngine::Init()
 
 bool REngine::ExecuteRenderThreadCommand(FRenderThread::FCommand Command)
 {
-    return Command && RenderThread.IsValid() && RenderThread->IsRunning()
-        && RenderThread->ExecuteSync(std::move(Command));
+    return Command.IsBound() && RenderThread.IsValid() && RenderThread->IsRunning()
+        && RenderThread->ExecuteSync(eastl::move(Command));
 }
 
 void REngine::Start()
