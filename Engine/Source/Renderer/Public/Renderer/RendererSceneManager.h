@@ -35,6 +35,13 @@ public:
         uint64_t SceneId,
         uint64_t ComponentId,
         const FScenePrimitive& Primitive);
+    bool UpdatePrimitiveTransform(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FTransform3f& WorldTransform,
+        const FVector3f& LocalBoundsCenter,
+        float LocalBoundsRadius,
+        bool bHasBounds);
     bool UnregisterPrimitive(uint64_t SceneId, uint64_t ComponentId);
 
     FScene* FindScene(uint64_t SceneId);
