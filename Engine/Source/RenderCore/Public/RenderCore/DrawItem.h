@@ -42,6 +42,16 @@ struct RenderCore_API FDrawItem
     bool bHasBounds = false;
     bool bVisible = true;
 
+    // Builds the common geometry/material portion of a resolved draw packet.
+    // View-, transform- and renderer-specific uniforms remain the caller's responsibility.
+    // ProgramOwner may be empty when the resolved program is otherwise guaranteed to
+    // outlive packet emission. When supplied, it must own ResolvedProgram; the packet
+    // borrows that program so per-draw construction does not add a shared reference.
+    bool BuildDrawPacket(
+        FShaderProgram& ResolvedProgram,
+        FDrawPacket& OutPacket,
+        const TSharedPtr<FShaderProgram>& ProgramOwner) const;
+
     bool IsRenderable() const;
     bool HasSameResourceBindings(const FDrawItem& Other) const;
 };

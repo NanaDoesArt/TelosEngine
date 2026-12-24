@@ -1,5 +1,60 @@
 #include "RenderCore/DrawItem.h"
 
+bool FDrawItem::BuildDrawPacket(
+    FShaderProgram& ResolvedProgram,
+    FDrawPacket& OutPacket,
+    const TSharedPtr<FShaderProgram>& ProgramOwner) const
+{
+    // A draw-list slot is reusable. Always clear it first so a failed build cannot
+    // leave bindings from the previous occupant available to a later emission.
+    OutPacket.ResetForReuse();
+
+    if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute()
+        || !VertexBuffer.IsValid() || !VertexBuffer->IsValid()
+        || (IndexCount > 0 && (!IndexBuffer.IsValid() || !IndexBuffer->IsValid())))
+    {
+        return false;
+    }
+
+    if (ProgramOwner.IsValid() && ProgramOwner.Get() != &ResolvedProgram)
+        return false;
+
+    // Material-authored shader state selects the material pipeline. Legacy/basic
+    // draw items use their own pipeline while still sharing the same packet path.
+    const bool bHasMaterialProgram =
+        Material.GetShaderSource().IsGraphics() || Material.GetProgram().IsValid();
+    OutPacket.BorrowTextureBindings(TextureBindings);
+
+    const bool bMaterialApplied = bHasMaterialProgram
+        ? (ProgramOwner.IsValid()
+            ? Material.Apply(OutPacket, ResolvedProgram, ProgramOwner)
+            : Material.Apply(OutPacket, ResolvedProgram))
+        : (OutPacket.BorrowProgram(ResolvedProgram),
+           OutPacket.PipelineState = PipelineState,
+           true);
+
+    if (!bMaterialApplied)
+    {
+        OutPacket.ResetForReuse();
+        return false;
+    }
+
+    // Keep the resource owners on the draw item. FDrawEmitState transfers an
+    // owner to the render pass when the resource is first bound, retaining it
+    // through the GPU frame fence without a shared-pointer copy per packet.
+    OutPacket.BorrowVertexBuffer(VertexBuffer);
+    if (IndexCount > 0)
+    {
+        OutPacket.bIndexed = true;
+        OutPacket.BorrowIndexBuffer(IndexBuffer);
+        OutPacket.IndexCount = IndexCount;
+        OutPacket.FirstIndex = FirstIndex;
+    }
+    OutPacket.VertexCount = VertexCount;
+    OutPacket.FirstVertex = FirstVertex;
+    return true;
+}
+
 bool FDrawItem::IsRenderable() const
 {
     if (!bVisible || !VertexBuffer.IsValid() || !VertexBuffer->IsValid())

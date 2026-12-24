@@ -293,37 +293,11 @@ namespace
         const FShaderUniform* ViewProjectionUniform,
         FDrawPacket& Packet)
     {
-        // Expose primitive-owned bindings before material application so
-        // FMaterial can merge them with its own texture bindings.
-        Packet.BorrowTextureBindings(Primitive.TextureBindings);
-        const bool bHasMaterial =
-            Primitive.Material.GetShaderSource().IsGraphics()
-            || Primitive.Material.GetProgram().IsValid();
-        if (bHasMaterial)
-        {
-            if (!Primitive.Material.Apply(Packet, Program, ProgramOwner))
-                return;
-        }
-        else
-        {
-            // ResolvedPrograms owns the program until this view's draw list
-            // has been synchronously emitted, so packets can borrow it.
-            Packet.BorrowProgram(Program);
-            Packet.PipelineState = Primitive.PipelineState;
-        }
-        // Borrow the scene's shared handles without incrementing their
-        // refcounts per packet. FDrawEmitState passes the owner handle to the
-        // render pass on the first bind, where it is retained through the frame fence.
-        Packet.BorrowVertexBuffer(Primitive.VertexBuffer);
-        if (Primitive.IndexCount > 0)
-        {
-            Packet.bIndexed = true;
-            Packet.BorrowIndexBuffer(Primitive.IndexBuffer);
-            Packet.IndexCount = Primitive.IndexCount;
-            Packet.FirstIndex = Primitive.FirstIndex;
-        }
-        Packet.VertexCount = Primitive.VertexCount;
-        Packet.FirstVertex = Primitive.FirstVertex;
+        // RenderCore builds the shared geometry/material/resource portion. Scene
+        // rendering adds only view- and object-specific data below.
+        if (!Primitive.BuildDrawPacket(Program, Packet, ProgramOwner))
+            return;
+
         Packet.InstanceCount = InstanceCount;
 
         if (TimeUniform)
@@ -334,9 +308,9 @@ namespace
             // Scene primitives may carry a name-only placeholder uniform. Prefer
             // the program-owned handle so parameter resolution is cached; fall
             // back to the primitive handle for generic scene data.
-            if (!ViewProjectionUniform && Packet.Program.IsValid())
+            if (!ViewProjectionUniform && Packet.GetProgram())
             {
-                ViewProjectionUniform = Packet.Program->FindUniformBinding(
+                ViewProjectionUniform = Packet.GetProgram()->FindUniformBinding(
                     Primitive.ViewProjectionUniform.GetDesc().Name.CStr());
             }
             const FShaderUniform& Uniform =
@@ -364,6 +338,7 @@ namespace
             Packet.SetUniform(Primitive.WorldTransformUniform, Primitive.CachedWorldMatrix, 1);
         }
     }
+
 }
 
 FSceneRenderer::~FSceneRenderer() = default;
