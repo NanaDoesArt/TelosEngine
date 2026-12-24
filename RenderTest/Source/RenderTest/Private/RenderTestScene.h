@@ -10,4 +10,5 @@ class RWorld;
 bool CreateRenderTestScene(
     RWorld& World,
     RStaticMesh& ReferenceMesh,
-    RMaterialInterface& Material);
+    RMaterialInterface& Material,
+    bool bCreateReferenceTriangle = true);
