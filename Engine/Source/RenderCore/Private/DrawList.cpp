@@ -451,20 +451,30 @@ namespace
             }
 
             uint32_t RequiredSize = Parameter.Size;
+            uint32_t ActivePrefixSize = 0;
+            bool bHasPacketBinding = false;
+            bool bAllBindingsAreActivePrefixes = true;
             for (int32_t BindingIndex = 0; BindingIndex < Parameters.Num(); ++BindingIndex)
             {
-                if (Parameters[BindingIndex] == &Parameter)
+                if (Parameters[BindingIndex] != &Parameter)
+                    continue;
+                if (BindingIndex >= Uniforms.Num() || !Uniforms[BindingIndex])
+                    return false;
+
+                bHasPacketBinding = true;
+                if (!Uniforms[BindingIndex]->bUseUploadSizeForBufferRange)
                 {
-                    if (BindingIndex >= Uniforms.Num() || !Uniforms[BindingIndex])
-                        return false;
-                    // Most arrays may be read beyond the uploaded prefix; retain their
-                    // reflected range and zero-initialized tail unless the caller has
-                    // explicitly guaranteed that only this prefix is shader-visible.
-                    if (Uniforms[BindingIndex]->bUseUploadSizeForBufferRange)
-                        RequiredSize = Uniforms[BindingIndex]->Size;
-                    break;
+                    bAllBindingsAreActivePrefixes = false;
+                    continue;
                 }
+                ActivePrefixSize = std::max(
+                    ActivePrefixSize, Uniforms[BindingIndex]->Size);
             }
+
+            // Any ordinary write may leave shader-visible array elements beyond
+            // its payload, so trim only when every write explicitly opts in.
+            if (bHasPacketBinding && bAllBindingsAreActivePrefixes && ActivePrefixSize != 0)
+                RequiredSize = ActivePrefixSize;
 
             const uint64_t End = static_cast<uint64_t>(Parameter.Offset) + RequiredSize;
             if (End > std::numeric_limits<uint32_t>::max())
