@@ -46,15 +46,21 @@ private:
         uint64_t LastUsed = 0;
     };
 
-    TSharedPtr<FShaderProgram> FindOrCreateProgram(
+    FShaderProgram* FindOrCreateProgram(
         FSceneRenderContext& Context,
-        const struct FScenePrimitive& Primitive);
+        const struct FScenePrimitive& Primitive,
+        const TSharedPtr<FShaderProgram>*& OutProgramOwner);
 
     TArray<FCachedProgram> CachedPrograms;
     // Reused across views/frames to avoid allocating visibility and program
     // resolution arrays every frame.
     TArray<const FScenePrimitive*> VisiblePrimitives;
-    TArray<TSharedPtr<FShaderProgram>> ResolvedPrograms;
+    // One raw program pointer per visible primitive, with shared ownership
+    // retained once per unique program rather than once per primitive.
+    TArray<FShaderProgram*> ResolvedPrograms;
+    TArray<int32_t> ResolvedProgramOwnerIndices;
+    TArray<TSharedPtr<FShaderProgram>> ResolvedProgramOwners;
+    TMap<const FShaderProgram*, int32_t> ResolvedProgramOwnerLookup;
     TArray<int32_t> ScenePrimitiveOrder;
     TArray<int32_t> OrderedPrimitiveIndices;
     struct FSceneSortEntry

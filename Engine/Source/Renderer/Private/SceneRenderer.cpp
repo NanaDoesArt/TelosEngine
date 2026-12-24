@@ -354,15 +354,25 @@ namespace
 
 FSceneRenderer::~FSceneRenderer() = default;
 
-TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
+FShaderProgram* FSceneRenderer::FindOrCreateProgram(
     FSceneRenderContext& Context,
-    const FScenePrimitive& Primitive)
+    const FScenePrimitive& Primitive,
+    const TSharedPtr<FShaderProgram>*& OutProgramOwner)
 {
-    if (Primitive.Material.GetProgram().IsValid()
-        && Primitive.Material.GetProgram()->IsValid())
-        return Primitive.Material.GetProgram();
+    OutProgramOwner = nullptr;
+
+    const TSharedPtr<FShaderProgram>& MaterialProgram = Primitive.Material.GetProgram();
+    if (MaterialProgram.IsValid() && MaterialProgram->IsValid())
+    {
+        OutProgramOwner = &MaterialProgram;
+        return MaterialProgram.Get();
+    }
+
     if (Primitive.Program.IsValid() && Primitive.Program->IsValid())
-        return Primitive.Program;
+    {
+        OutProgramOwner = &Primitive.Program;
+        return Primitive.Program.Get();
+    }
 
     const bool bHasMaterialSource = Primitive.Material.GetShaderSource().IsGraphics();
     const FShaderProgramSourceDesc& Source = bHasMaterialSource
@@ -373,11 +383,11 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
         : 0;
 
     if (!Context.ShaderPrograms)
-        return TSharedPtr<FShaderProgram>();
+        return nullptr;
 
     FRenderDevice* Device = Context.Target.GetRenderDevice();
     if (!Device)
-        return TSharedPtr<FShaderProgram>();
+        return nullptr;
 
     ++ProgramCacheClock;
     if (ProgramCacheClock == 0)
@@ -394,9 +404,11 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
         Cached.LastUsed = ProgramCacheClock;
         // Retain failed compiles too, so an unchanged broken source does not
         // repeatedly launch the external compiler every frame.
-        return Cached.Program.IsValid() && Cached.Program->IsValid()
-            ? Cached.Program
-            : TSharedPtr<FShaderProgram>();
+        if (!Cached.Program.IsValid() || !Cached.Program->IsValid())
+            return nullptr;
+
+        OutProgramOwner = &Cached.Program;
+        return Cached.Program.Get();
     }
 
     // Bound cache growth for tools and long-running sessions that generate or
@@ -426,10 +438,11 @@ TSharedPtr<FShaderProgram> FSceneRenderer::FindOrCreateProgram(
         TELOS_LOG(LogCore, Warning,
             "[Renderer] Failed to create shader program '{}'.",
             Source.DebugName.CStr());
-        return TSharedPtr<FShaderProgram>();
+        return nullptr;
     }
 
-    return Cached.Program;
+    OutProgramOwner = &Cached.Program;
+    return Cached.Program.Get();
 }
 
 void FSceneRenderer::RenderViewFamily(
@@ -471,20 +484,38 @@ void FSceneRenderer::RenderViewFamily(
         // Resolve shader programs before opening the pass, then sort only visible
         // indices. The packed scene array and its parallel-gather pointers stay intact.
         ResolvedPrograms.SetNum(VisiblePrimitives.Num());
+        ResolvedProgramOwnerIndices.SetNum(VisiblePrimitives.Num());
+        for (int32_t Index = 0; Index < ResolvedProgramOwnerIndices.Num(); ++Index)
+            ResolvedProgramOwnerIndices[Index] = -1;
+        ResolvedProgramOwners.Empty();
+        ResolvedProgramOwnerLookup.Empty();
         uint32_t ResolvedProgramCount = 0;
         const auto ProgramResolveStart = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
-            ResolvedPrograms[PrimitiveIndex] = Primitive
-                ? FindOrCreateProgram(Context, *Primitive)
-                : TSharedPtr<FShaderProgram>();
-            if (ResolvedPrograms[PrimitiveIndex].IsValid()
-                && ResolvedPrograms[PrimitiveIndex]->IsValid())
+            const TSharedPtr<FShaderProgram>* ProgramOwner = nullptr;
+            FShaderProgram* Program = Primitive
+                ? FindOrCreateProgram(Context, *Primitive, ProgramOwner)
+                : nullptr;
+            ResolvedPrograms[PrimitiveIndex] = Program;
+            if (!Program || !Program->IsValid() || !ProgramOwner
+                || ProgramOwner->Get() != Program)
             {
-                ++ResolvedProgramCount;
+                continue;
             }
+
+            int32_t* OwnerIndex = ResolvedProgramOwnerLookup.Find(Program);
+            if (!OwnerIndex)
+            {
+                const int32_t NewOwnerIndex = ResolvedProgramOwners.Num();
+                ResolvedProgramOwners.Add(*ProgramOwner);
+                ResolvedProgramOwnerLookup.Add(Program, NewOwnerIndex);
+                OwnerIndex = ResolvedProgramOwnerLookup.Find(Program);
+            }
+            ResolvedProgramOwnerIndices[PrimitiveIndex] = *OwnerIndex;
+            ++ResolvedProgramCount;
         }
         const auto ProgramResolveEnd = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
@@ -498,18 +529,18 @@ void FSceneRenderer::RenderViewFamily(
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
-            const TSharedPtr<FShaderProgram>& Program = ResolvedPrograms[PrimitiveIndex];
+            FShaderProgram* Program = ResolvedPrograms[PrimitiveIndex];
             // Invalid programs have already been reported by FindOrCreateProgram().
             // Do not carry their primitives into packet ordering: the old fallback
             // appended every failed primitive and logged the same failure again in
             // the draw loop, producing thousands of warnings per frame for a
             // missing shader.
-            if (!Primitive || !Program.IsValid() || !Program->IsValid())
+            if (!Primitive || !Program || !Program->IsValid())
                 continue;
 
             if (IsScenePipelineStateReorderable(Primitive->PipelineState))
             {
-                const FShaderProgram* ProgramPtr = Program.Get();
+                const FShaderProgram* ProgramPtr = Program;
                 uint64_t* Generation = ProgramSortGenerations.Find(ProgramPtr);
                 if (!Generation)
                 {
@@ -583,16 +614,26 @@ void FSceneRenderer::RenderViewFamily(
                 ++OrderIndex;
                 continue;
             }
-            const TSharedPtr<FShaderProgram>& Program = ResolvedPrograms[VisibleIndex];
+            FShaderProgram* Program = ResolvedPrograms[VisibleIndex];
             // Invalid programs are filtered before packet ordering. Keep a
             // defensive guard here without emitting a per-primitive warning.
-            if (!Program.IsValid() || !Program->IsValid())
+            if (!Program || !Program->IsValid())
             {
                 ++OrderIndex;
                 continue;
             }
 
-            FSceneProgramBindings* ProgramBindings = ResolveSceneProgramBindings(Program.Get());
+            const int32_t ProgramOwnerIndex = ResolvedProgramOwnerIndices[VisibleIndex];
+            if (!ResolvedProgramOwners.IsValidIndex(ProgramOwnerIndex)
+                || ResolvedProgramOwners[ProgramOwnerIndex].Get() != Program)
+            {
+                ++OrderIndex;
+                continue;
+            }
+            const TSharedPtr<FShaderProgram>& ProgramOwner =
+                ResolvedProgramOwners[ProgramOwnerIndex];
+
+            FSceneProgramBindings* ProgramBindings = ResolveSceneProgramBindings(Program);
             FShaderUniform* InstanceUniform = ProgramBindings
                 ? ProgramBindings->InstanceTransformsUniform : nullptr;
             const uint16_t InstanceUniformCount = InstanceUniform
@@ -605,9 +646,9 @@ void FSceneRenderer::RenderViewFamily(
                 {
                     const int32_t CandidateVisibleIndex = ScenePrimitiveOrder[OrderIndex + InstanceCount];
                     const FScenePrimitive* Candidate = VisiblePrimitives[CandidateVisibleIndex];
-                    const TSharedPtr<FShaderProgram>& CandidateProgram = ResolvedPrograms[CandidateVisibleIndex];
+                    FShaderProgram* CandidateProgram = ResolvedPrograms[CandidateVisibleIndex];
                     if (!Candidate
-                        || !CanInstanceScenePrimitives(*Primitive, *Candidate, Program.Get(), CandidateProgram.Get()))
+                        || !CanInstanceScenePrimitives(*Primitive, *Candidate, Program, CandidateProgram))
                         break;
                     ++InstanceCount;
                 }
@@ -626,7 +667,7 @@ void FSceneRenderer::RenderViewFamily(
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
 
-            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, *Program, Program,
+            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, *Program, ProgramOwner,
                 ProgramBindings ? ProgramBindings->TimeUniform : nullptr,
                 InstanceUniform, InstanceTransforms, InstanceCount,
                 ProgramBindings ? ProgramBindings->ViewProjectionUniform : nullptr,
