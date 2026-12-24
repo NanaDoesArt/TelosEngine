@@ -114,11 +114,12 @@ bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
     {
         const FDrawTextureBinding& A = TextureBindings[Index];
         const FDrawTextureBinding& B = Other.TextureBindings[Index];
+        FTexture* ATexture = A.GetTexture();
+        FTexture* BTexture = B.GetTexture();
         if (A.Stage != B.Stage
             || A.SamplerUniform.GetDesc().Name != B.SamplerUniform.GetDesc().Name
-            || A.Texture.Get() != B.Texture.Get()
-            || (A.Texture.IsValid() && B.Texture.IsValid()
-                && A.Texture->GetGeneration() != B.Texture->GetGeneration()))
+            || ATexture != BTexture
+            || (ATexture && ATexture->GetGeneration() != BTexture->GetGeneration()))
         {
             return false;
         }

@@ -119,14 +119,15 @@ bool FSurfaceTextureViewport::Create(
     ShaderDesc.VertexEntryPoint = "VSMain";
     ShaderDesc.FragmentEntryPoint = "PSMain";
     ShaderDesc.DebugName = "SurfaceTextureComposite";
-    if (!ShaderPrograms.CreateProgram(Device, ShaderDesc, Program))
+    DrawItem.Program = MakeShared<FShaderProgram>();
+    if (!ShaderPrograms.CreateProgram(Device, ShaderDesc, *DrawItem.Program))
     {
         TELOS_LOG(LogCore, Error, "[Surface] Failed to create the scene-texture composition shader.");
         Destroy();
         return false;
     }
 
-    for (const FShaderProgramParameter& Parameter : Program.GetParameters())
+    for (const FShaderProgramParameter& Parameter : DrawItem.Program->GetParameters())
     {
         if (Parameter.Kind != ERenderShaderParameterKind::Texture
             && Parameter.Kind != ERenderShaderParameterKind::Sampler)
@@ -134,7 +135,7 @@ bool FSurfaceTextureViewport::Create(
             continue;
         }
 
-        TextureBinding = Program.FindTextureBinding(Parameter.Name.CStr());
+        TextureBinding = DrawItem.Program->FindTextureBinding(Parameter.Name.CStr());
         if (TextureBinding)
             break;
     }
@@ -152,7 +153,7 @@ bool FSurfaceTextureViewport::Create(
     MaterialPipelineState.bDepthTest = false;
     MaterialPipelineState.bDepthWrite = false;
     MaterialPipelineState.bBlendEnabled = false;
-    Material.SetPipelineState(MaterialPipelineState);
+    DrawItem.PipelineState = MaterialPipelineState;
 
     if (!CreateQuad(InTexture.GetDesc().Width, InTexture.GetDesc().Height))
     {
@@ -161,14 +162,29 @@ bool FSurfaceTextureViewport::Create(
         return false;
     }
 
+    DrawItem.VertexBuffer = Quad;
+    DrawItem.VertexCount = 6;
+    FDrawTextureBinding& TextureDrawBinding = DrawItem.TextureBindings.Emplace();
+    TextureDrawBinding.Stage = 0;
+    TextureDrawBinding.SamplerUniform = *TextureBinding;
+    TextureDrawBinding.BorrowedTexture = &InTexture;
+
     return true;
 }
 
 void FSurfaceTextureViewport::Destroy()
 {
+    DrawList.Clear();
+    EmitState.Reset();
     Pass.Reset();
-    Quad.Destroy();
-    Program.Destroy();
+
+    DrawItem.TextureBindings.Empty();
+    DrawItem.VertexBuffer.Reset();
+    DrawItem.Program.Reset();
+    if (Quad.IsValid())
+        Quad->Destroy();
+    Quad.Reset();
+
     TextureBinding = nullptr;
     Texture = nullptr;
     Target = nullptr;
@@ -189,15 +205,15 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
 
     DrawList.Clear();
     FDrawPacket& Packet = DrawList.AddPacket();
-    Packet.BorrowProgram(Program);
-    Packet.PipelineState = Material.GetPipelineState();
-    Packet.BorrowVertexBuffer(Quad);
-    Packet.VertexCount = 6;
-    Packet.AddBorrowedTextureBinding(0, *TextureBinding, *Texture);
-    // This fixed compositor has no material parameters. Keep the already-resolved
-    // shader, pipeline and texture bindings on the packet instead of resolving an
-    // otherwise-empty FMaterial on every surface frame.
-    DrawList.Emit(*Pass, EmitState);
+    if (DrawItem.BuildDrawPacket(*DrawItem.Program, Packet, DrawItem.Program))
+    {
+        DrawList.Emit(*Pass, EmitState);
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] Failed to prepare the scene-texture composition draw packet.");
+    }
     DrawList.Clear();
     EmitState.Reset();
     if (!Pass->End(Context.bIsFinalLayer))
@@ -226,7 +242,8 @@ bool FSurfaceTextureViewport::IsViewportValid() const
 {
     return Target && Target->IsValid() && Target->IsWindowTarget()
         && Texture && Texture->IsValid()
-        && Pass.IsValid() && Quad.IsValid() && Program.IsValid()
+        && Pass.IsValid() && Quad.IsValid() && Quad->IsValid()
+        && DrawItem.Program.IsValid() && DrawItem.Program->IsValid()
         && TextureBinding && !Definition.Rect.IsEmpty();
 }
 
@@ -311,7 +328,9 @@ bool FSurfaceTextureViewport::CreateQuad(uint32_t TextureWidth, uint32_t Texture
         static_cast<uint16_t>(offsetof(FSurfaceTextureVertex, UV))
     };
 
-    return Quad.Create(*Device, VertexDesc, Vertices);
+    if (!Quad.IsValid())
+        Quad = MakeShared<FVertexBuffer>();
+    return Quad->Create(*Device, VertexDesc, Vertices);
 }
 
 void FSurfaceTextureViewport::ClampRectToTarget()
