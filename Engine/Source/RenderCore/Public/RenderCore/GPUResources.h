@@ -243,6 +243,9 @@ private:
     TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(
         IRHIDevice& Device, IRHIBuffer* DynamicUniformBuffer = nullptr,
         const TArray<uint32_t>* DynamicUniformSizes = nullptr);
+    TArray<TUniquePtr<IRHIBindingSet>> CreateBindingSets(
+        IRHIDevice& Device, const TArray<IRHIBuffer*>& DynamicUniformBuffers,
+        const TArray<uint32_t>* DynamicUniformSizes = nullptr);
 
     struct FNameLookupSlot
     {
