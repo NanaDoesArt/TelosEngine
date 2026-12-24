@@ -28,7 +28,8 @@ struct Core_API FPlatformProcess
         const FString& Executable,
         const TArray<FString>& Arguments,
         const FString& WorkingDirectory,
-        int32_t& OutReturnCode);
+        int32_t& OutReturnCode,
+        FString* OutError = nullptr);
 
     // Adds the executable's directory to the dynamic-library search path inherited by
     // child processes. Windows already searches the application directory by default;
