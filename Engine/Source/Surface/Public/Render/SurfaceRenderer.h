@@ -26,5 +26,4 @@ public:
 
 private:
     FRenderDevice* Device = nullptr; // Non-owning; Engine controls its lifetime.
-    uint64_t PerformanceDiagnosticFrame = 0;
 };
