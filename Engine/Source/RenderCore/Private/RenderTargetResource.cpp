@@ -928,7 +928,33 @@ bool FRenderPass::BeginDrawUniforms(
         return false;
 
     if (!AllocateUniformSlices(*CurrentProgram, bPreservePreviousValues,
-            &UniformBufferSizes))
+            &UniformBufferSizes, nullptr))
+    {
+        CurrentProgram = nullptr;
+        CurrentPipeline = nullptr;
+        BoundPipelineProgram = nullptr;
+        BoundPipelineProgramGeneration = 0;
+        bHasBoundPipeline = false;
+        CurrentBoundTextureSlots.Empty();
+        ResetUniformShadow();
+        GetActiveFrameResources().ActiveUniformSlices.Empty();
+        return false;
+    }
+    return true;
+}
+
+bool FRenderPass::BeginDrawUniforms(
+    bool bPreservePreviousValues,
+    const TArray<uint32_t>& UniformBufferSizes,
+    const TArray<uint8_t>& ChangedUniformBuffers)
+{
+    if (!bRecording || !CurrentProgram || !CurrentProgram->IsValid())
+        return false;
+
+    const TArray<uint8_t>* ChangeMask =
+        ChangedUniformBuffers.IsEmpty() ? nullptr : &ChangedUniformBuffers;
+    if (!AllocateUniformSlices(*CurrentProgram, bPreservePreviousValues,
+            &UniformBufferSizes, ChangeMask))
     {
         CurrentProgram = nullptr;
         CurrentPipeline = nullptr;
@@ -946,7 +972,8 @@ bool FRenderPass::BeginDrawUniforms(
 bool FRenderPass::AllocateUniformSlices(
     FShaderProgram& Program,
     bool bPreservePreviousValues,
-    const TArray<uint32_t>* RequestedUniformBufferSizes)
+    const TArray<uint32_t>* RequestedUniformBufferSizes,
+    const TArray<uint8_t>* ChangedUniformBuffers)
 {
     FFrameResources& Frame = GetActiveFrameResources();
     if (!bPreservePreviousValues)
@@ -980,24 +1007,6 @@ bool FRenderPass::AllocateUniformSlices(
         return Buffer.Size;
     };
 
-    bool bCanReuseViewSlices =
-        bPreservePreviousValues
-        && ActiveUniformShadowProgram == &Program
-        && ActiveUniformShadowOffsets.size() == static_cast<size_t>(Program.UniformBuffers.Num())
-        && ActiveUniformShadowSizes.size() == static_cast<size_t>(Program.UniformBuffers.Num());
-    if (bCanReuseViewSlices)
-    {
-        for (int32_t Index = 0; Index < Program.UniformBuffers.Num(); ++Index)
-        {
-            if (ActiveUniformShadowSizes[static_cast<size_t>(Index)]
-                != GetRequestedBufferSize(Index, Program.UniformBuffers[Index]))
-            {
-                bCanReuseViewSlices = false;
-                break;
-            }
-        }
-    }
-
     const auto BuildSlices = [&](uint64_t BaseOffset,
         uint32_t BlockIndex,
         uint64_t& OutEnd,
@@ -1015,36 +1024,43 @@ bool FRenderPass::AllocateUniformSlices(
             const uint64_t AllocationSize =
                 ((RequestedSize + Alignment - 1) / Alignment) * Alignment;
 
-            // View-frequency constant buffers keep the same GPU slice across
-            // draws in this view. All other buffers receive a fresh draw slice.
-            bool bReusedViewSlice = false;
-            if (Buffer.bPerView && bCanReuseViewSlices)
+            // Reuse an existing slice whenever the draw emitter confirms that
+            // this particular constant buffer did not change. The previous
+            // slice may reside in a different upload block from this draw's new slices.
+            const bool bExplicitlyUnchanged =
+                ChangedUniformBuffers
+                && BufferIndex < ChangedUniformBuffers->Num()
+                && (*ChangedUniformBuffers)[BufferIndex] == 0;
+            const bool bLegacyPerViewReuse =
+                !ChangedUniformBuffers && Buffer.bPerView;
+            bool bReusedSlice = false;
+            if (bPreservePreviousValues
+                && ActiveUniformShadowProgram == &Program
+                && (bExplicitlyUnchanged || bLegacyPerViewReuse)
+                && Frame.ActiveUniformSlices.Num() == Program.UniformBuffers.Num())
             {
-                for (const FUniformBindingSlice& Previous : Frame.ActiveUniformSlices)
+                const FUniformBindingSlice& Previous =
+                    Frame.ActiveUniformSlices[BufferIndex];
+                const bool bPreviousBlockIsValid =
+                    Previous.UploadBlockIndex < static_cast<uint32_t>(Frame.UniformUploadBlocks.Num())
+                    && Frame.UniformUploadBlocks[static_cast<int32_t>(Previous.UploadBlockIndex)]
+                        .Buffer.Get() == Previous.Buffer;
+                if (Previous.Program == &Program
+                    && Previous.RegisterSpace == Buffer.RegisterSpace
+                    && Previous.Binding == Buffer.Binding
+                    && Previous.UniformBufferIndex == static_cast<uint32_t>(BufferIndex)
+                    && Previous.Size == RequestedSize
+                    && Previous.Buffer
+                    && bPreviousBlockIsValid)
                 {
-                    if (Previous.Program == &Program
-                        && Previous.RegisterSpace == Buffer.RegisterSpace
-                        && Previous.Binding == Buffer.Binding
-                        && Previous.bPerView
-                        && Previous.UniformBufferIndex == static_cast<uint32_t>(BufferIndex)
-                        && Previous.UploadBlockIndex == BlockIndex
-                        && Previous.Size == RequestedSize)
-                    {
-                        if (Previous.Offset > std::numeric_limits<uint64_t>::max() - AllocationSize)
-                            return false;
-
-                        FUniformBindingSlice& Slice = OutSlices.Emplace();
-                        Slice = Previous;
-                        Slice.bPerView = true;
-                        Slice.bPreservedViewSlice = true;
-                        Cursor = std::max(Cursor, Previous.Offset + AllocationSize);
-                        bReusedViewSlice = true;
-                        break;
-                    }
+                    FUniformBindingSlice& Slice = OutSlices.Emplace();
+                    Slice = Previous;
+                    Slice.bPreservedSlice = true;
+                    bReusedSlice = true;
                 }
             }
 
-            if (bReusedViewSlice)
+            if (bReusedSlice)
                 continue;
 
             if (Cursor > std::numeric_limits<uint64_t>::max() - (Alignment - 1))
@@ -1061,7 +1077,7 @@ bool FRenderPass::AllocateUniformSlices(
             Slice.Offset = Offset;
             Slice.Size = RequestedSize;
             Slice.bPerView = Buffer.bPerView;
-            Slice.bPreservedViewSlice = false;
+            Slice.bPreservedSlice = false;
             Cursor = Offset + AllocationSize;
         }
 
@@ -1079,23 +1095,22 @@ bool FRenderPass::AllocateUniformSlices(
         const int32_t SliceCount = ScratchUniformSlices.Num();
         const size_t SliceCountSize = static_cast<size_t>(SliceCount);
 
-        // Keep the previous values in place when the program layout matches;
-        // this avoids copying or reallocating nested storage for every draw.
         bool bCanPreserve =
             bPreservePreviousValues
             && ActiveUniformShadowProgram == &Program
+            && Frame.ActiveUniformSlices.Num() == Program.UniformBuffers.Num()
             && ActiveUniformShadowOffsets.size() == SliceCountSize
             && ActiveUniformShadowSizes.size() == SliceCountSize;
+
         if (bCanPreserve)
         {
             for (int32_t Index = 0; Index < SliceCount; ++Index)
             {
-                const size_t OffsetIndex = static_cast<size_t>(Index);
-                const uint64_t PreviousOffset = ActiveUniformShadowOffsets[OffsetIndex];
-                const uint64_t PreviousSize = ActiveUniformShadowSizes[OffsetIndex];
-                if (PreviousSize != ScratchUniformSlices[Index].Size
-                    || PreviousOffset > std::numeric_limits<uint64_t>::max() - PreviousSize
-                    || PreviousOffset + PreviousSize > ActiveUniformShadow.size())
+                const uint64_t BufferCapacity = Program.UniformBuffers[Index].Size;
+                const uint64_t ShadowOffset = ActiveUniformShadowOffsets[static_cast<size_t>(Index)];
+                if (ActiveUniformShadowSizes[static_cast<size_t>(Index)] != BufferCapacity
+                    || ShadowOffset > ActiveUniformShadow.size()
+                    || BufferCapacity > ActiveUniformShadow.size() - ShadowOffset)
                 {
                     bCanPreserve = false;
                     break;
@@ -1105,44 +1120,72 @@ bool FRenderPass::AllocateUniformSlices(
 
         if (!bCanPreserve)
         {
+            // Keep stable CPU shadow offsets for the reflected buffer capacities;
+            // only the GPU slice's active range varies from draw to draw.
             uint64_t TotalSize = 0;
             ActiveUniformShadowOffsets.resize(SliceCountSize);
             ActiveUniformShadowSizes.resize(SliceCountSize);
             for (int32_t Index = 0; Index < SliceCount; ++Index)
             {
-                const uint64_t SliceSize = ScratchUniformSlices[Index].Size;
-                if (SliceSize > std::numeric_limits<uint64_t>::max() - TotalSize)
+                const uint64_t BufferCapacity = Program.UniformBuffers[Index].Size;
+                if (BufferCapacity == 0
+                    || BufferCapacity > std::numeric_limits<uint64_t>::max() - TotalSize)
                     return false;
                 ActiveUniformShadowOffsets[static_cast<size_t>(Index)] = TotalSize;
-                ActiveUniformShadowSizes[static_cast<size_t>(Index)] = SliceSize;
-                TotalSize += SliceSize;
+                ActiveUniformShadowSizes[static_cast<size_t>(Index)] = BufferCapacity;
+                TotalSize += BufferCapacity;
             }
             if (TotalSize > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
                 return false;
-            ActiveUniformShadow.resize(static_cast<size_t>(TotalSize));
+
+            ActiveUniformShadow.assign(static_cast<size_t>(TotalSize), uint8_t{0});
             ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
             ResizeUniformDirtyBits(ActiveUniformShadowValid, ActiveUniformShadow.size());
-
-            // A new program/layout starts from zero. Clear only bytes previously
-            // known to contain valid uniform values.
-            if (!ActiveUniformShadowValid.empty())
-            {
-                VisitUniformDirtyRanges(ActiveUniformShadowValid, 0,
-                    ActiveUniformShadow.size(),
-                    [this](uint64_t RunStart, uint64_t RunSize) -> bool
-                    {
-                        std::memset(ActiveUniformShadow.data() + static_cast<size_t>(RunStart),
-                            0, static_cast<size_t>(RunSize));
-                        return true;
-                    });
-                ClearUniformDirtyBits(ActiveUniformShadowValid);
-            }
             ClearUniformDirtyBits(ActiveUniformShadowDirty);
+            ClearUniformDirtyBits(ActiveUniformShadowValid);
         }
         else
         {
             ResizeUniformDirtyBits(ActiveUniformShadowDirty, ActiveUniformShadow.size());
             ResizeUniformDirtyBits(ActiveUniformShadowValid, ActiveUniformShadow.size());
+
+            // If one active prefix grows or shrinks, clear only that buffer's tail.
+            // The other constant buffers keep their prior shadow and GPU slices.
+            for (int32_t Index = 0; Index < SliceCount; ++Index)
+            {
+                const uint64_t PreviousSize = Frame.ActiveUniformSlices[Index].Size;
+                const uint64_t CurrentSize = ScratchUniformSlices[Index].Size;
+                if (PreviousSize == CurrentSize)
+                    continue;
+
+                const uint64_t ClearStart = std::min(PreviousSize, CurrentSize);
+                const uint64_t ClearEnd = std::max(PreviousSize, CurrentSize);
+                const uint64_t ShadowStart =
+                    ActiveUniformShadowOffsets[static_cast<size_t>(Index)] + ClearStart;
+                const uint64_t ClearSize = ClearEnd - ClearStart;
+                if (ShadowStart > ActiveUniformShadow.size()
+                    || ClearSize > ActiveUniformShadow.size() - ShadowStart)
+                    return false;
+
+                std::memset(ActiveUniformShadow.data() + static_cast<size_t>(ShadowStart),
+                    0, static_cast<size_t>(ClearSize));
+                ClearUniformDirtyBitsInRange(
+                    ActiveUniformShadowDirty, ShadowStart, ClearSize);
+                ClearUniformDirtyBitsInRange(
+                    ActiveUniformShadowValid, ShadowStart, ClearSize);
+
+                // Dirty tracking is chunk-based. If the tail begins mid-chunk,
+                // retain the prefix bytes in that boundary chunk as valid/dirty.
+                const uint64_t PrefixChunkStart =
+                    (ShadowStart / UniformDirtyChunkSize) * UniformDirtyChunkSize;
+                if (PrefixChunkStart < ShadowStart)
+                {
+                    MarkUniformDirtyRangePair(
+                        ActiveUniformShadowDirty, ActiveUniformShadowValid,
+                        ActiveUniformShadow.size(), PrefixChunkStart,
+                        ShadowStart - PrefixChunkStart);
+                }
+            }
         }
 
         for (int32_t Index = 0; Index < SliceCount; ++Index)
@@ -1150,11 +1193,13 @@ bool FRenderPass::AllocateUniformSlices(
             FUniformBindingSlice& Slice = ScratchUniformSlices[Index];
             const size_t OffsetIndex = static_cast<size_t>(Index);
             const uint64_t ShadowOffset = ActiveUniformShadowOffsets[OffsetIndex];
+            const uint64_t ShadowCapacity = ActiveUniformShadowSizes[OffsetIndex];
             if (ShadowOffset > ActiveUniformShadow.size()
-                || Slice.Size > ActiveUniformShadow.size() - ShadowOffset)
+                || ShadowCapacity > ActiveUniformShadow.size() - ShadowOffset
+                || Slice.Size > ShadowCapacity)
                 return false;
 
-            if (bCanPreserve && !Slice.bPreservedViewSlice
+            if (bCanPreserve && !Slice.bPreservedSlice
                 && !ActiveUniformShadowValid.empty())
             {
                 const uint64_t ShadowStart = ShadowOffset;
@@ -1168,8 +1213,19 @@ bool FRenderPass::AllocateUniformSlices(
                     });
             }
 
-            Slice.Buffer = Block.Buffer.Get();
-            Slice.UploadBlockIndex = BlockIndex;
+            if (!Slice.bPreservedSlice)
+            {
+                Slice.Buffer = Block.Buffer.Get();
+                Slice.UploadBlockIndex = BlockIndex;
+            }
+            else
+            {
+                if (!Slice.Buffer
+                    || Slice.UploadBlockIndex >= static_cast<uint32_t>(Frame.UniformUploadBlocks.Num())
+                    || Frame.UniformUploadBlocks[static_cast<int32_t>(Slice.UploadBlockIndex)]
+                        .Buffer.Get() != Slice.Buffer)
+                    return false;
+            }
         }
 
         // Exchange rather than copy the slice descriptors; the next call
@@ -1380,7 +1436,7 @@ bool FRenderPass::FlushUniformShadow()
 
         if (Slice.Size <= UniformFullUploadThreshold)
         {
-            if (Slice.bPreservedViewSlice)
+            if (Slice.bPreservedSlice)
             {
                 bool bHasDirtyViewData = false;
                 VisitUniformDirtyRanges(ActiveUniformShadowDirty,
@@ -1479,6 +1535,7 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         return false;
 
     ScratchDynamicOffsets.Empty();
+    ScratchDynamicUniformBuffers.SetNum(Program.UniformBuffers.Num());
     ScratchUniformBufferSizes.SetNum(Program.UniformBuffers.Num());
     for (int32_t Index = 0; Index < Frame.ActiveUniformSlices.Num(); ++Index)
     {
@@ -1492,6 +1549,7 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
             return false;
         }
 
+        ScratchDynamicUniformBuffers[Index] = Slice.Buffer;
         ScratchUniformBufferSizes[Index] = static_cast<uint32_t>(Slice.Size);
         FRHIBindingOffset& Offset = ScratchDynamicOffsets.Emplace();
         Offset.RegisterSpace = Slice.RegisterSpace;
@@ -1499,30 +1557,29 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         Offset.Offset = Slice.Offset;
     }
 
-    IRHIBuffer* DynamicUniformBuffer = Frame.ActiveUniformSlices.IsEmpty()
-        ? nullptr : Frame.ActiveUniformSlices[0].Buffer;
     const uint64_t ResourceGeneration = Program.GetResourceGeneration();
     FFrameResources::FProgramBindingCache* Cache = nullptr;
     for (FFrameResources::FProgramBindingCache& Candidate : Frame.ProgramBindingCaches)
     {
         if (Candidate.Program != &Program
             || Candidate.ResourceGeneration != ResourceGeneration
-            || Candidate.DynamicUniformBuffer != DynamicUniformBuffer
+            || Candidate.DynamicUniformBuffers.Num() != ScratchDynamicUniformBuffers.Num()
             || Candidate.DynamicUniformSizes.Num() != ScratchUniformBufferSizes.Num())
         {
             continue;
         }
 
-        bool bSameRanges = true;
+        bool bSameBindings = true;
         for (int32_t Index = 0; Index < ScratchUniformBufferSizes.Num(); ++Index)
         {
-            if (Candidate.DynamicUniformSizes[Index] != ScratchUniformBufferSizes[Index])
+            if (Candidate.DynamicUniformBuffers[Index] != ScratchDynamicUniformBuffers[Index]
+                || Candidate.DynamicUniformSizes[Index] != ScratchUniformBufferSizes[Index])
             {
-                bSameRanges = false;
+                bSameBindings = false;
                 break;
             }
         }
-        if (bSameRanges)
+        if (bSameBindings)
         {
             Cache = &Candidate;
             break;
@@ -1535,10 +1592,10 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
         FFrameResources::FProgramBindingCache& NewCache = Frame.ProgramBindingCaches.Emplace();
         NewCache.Program = &Program;
         NewCache.ResourceGeneration = ResourceGeneration;
-        NewCache.DynamicUniformBuffer = DynamicUniformBuffer;
+        NewCache.DynamicUniformBuffers = ScratchDynamicUniformBuffers;
         NewCache.DynamicUniformSizes = ScratchUniformBufferSizes;
         NewCache.BindingSets = Program.CreateBindingSets(
-            *Device, DynamicUniformBuffer, &ScratchUniformBufferSizes);
+            *Device, ScratchDynamicUniformBuffers, &ScratchUniformBufferSizes);
         if (NewCache.BindingSets.Num() != Program.ResourceLayouts.Num())
         {
             Frame.ProgramBindingCaches.RemoveAt(CacheIndex);
