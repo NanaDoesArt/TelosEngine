@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <chrono>
 
 namespace
 {
@@ -35,6 +36,26 @@ namespace
         float UV1[2];
         uint8_t Color[4];
     };
+    
+    struct FSingleMeshBenchmarkVertex
+    {
+        float Position[3];
+        uint8_t Color[4];
+    };
+
+    // 4,000 x 2,500 quads produce exactly 20,000,000 triangles.
+    // The 10,006,501 shared vertices require 32-bit indices.
+    constexpr uint32_t SingleMeshBenchmarkCellsX = 4000;
+    constexpr uint32_t SingleMeshBenchmarkCellsY = 2500;
+    constexpr uint32_t SingleMeshBenchmarkVertexWidth =
+        SingleMeshBenchmarkCellsX + 1;
+    constexpr uint32_t SingleMeshBenchmarkVertexCount =
+        SingleMeshBenchmarkVertexWidth * (SingleMeshBenchmarkCellsY + 1);
+    constexpr uint32_t SingleMeshBenchmarkTriangleCount =
+        SingleMeshBenchmarkCellsX * SingleMeshBenchmarkCellsY * 2;
+    constexpr uint32_t SingleMeshBenchmarkIndexCount =
+        SingleMeshBenchmarkTriangleCount * 3;
+    static_assert(SingleMeshBenchmarkTriangleCount == 20'000'000);
 
     constexpr std::array<FRenderTestVertex, 3> MakeTestTriangleVertices()
     {
@@ -2140,7 +2161,9 @@ void RRenderTestEngine::Init()
     RWorld* World = GetWorld();
     FRenderDevice* Device = GetRenderDevice();
     if (!World || !Device || !InitializeTestAssets()
-        || !CreateRenderTestScene(*World, *ReferenceMesh, *ReferenceVertexColorMaterial))
+        || !CreateRenderTestScene(
+            *World, *ReferenceMesh, *ReferenceVertexColorMaterial,
+            !SingleMeshTriangleBenchmark))
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest] Failed to load authored assets or create the render-test reference scene.");
@@ -2157,11 +2180,19 @@ void RRenderTestEngine::Init()
     }
     TELOS_LOG(LogCore, Info, "[TRACE] init: InitializeRenderTests done");
 
-    // Visual assertions report failures but do not prevent the test scene from
-    // remaining visible for inspection.
-    TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests");
-    RunVisualTests();
-    TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests done");
+    if (!SingleMeshTriangleBenchmark)
+    {
+        // Visual assertions report failures but do not prevent the test scene from
+        // remaining visible for inspection.
+        TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests");
+        RunVisualTests();
+        TELOS_LOG(LogCore, Info, "[TRACE] init: RunVisualTests done");
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest] Single-mesh benchmark active; visual/resource stress suites are disabled.");
+    }
     bRenderTestsInitialized = true;
 }
 
@@ -2212,6 +2243,9 @@ bool RRenderTestEngine::InitializeRenderTests()
             "[RenderTest] The engine, render device, shader factory or active world is unavailable.");
         return false;
     }
+
+    if (SingleMeshTriangleBenchmark)
+        return CreateSingleMeshTriangleBenchmark();
 
     if (!InitializeGraphicsResources())
     {
@@ -2570,6 +2604,172 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
     }
 
     return TestPrimitives.Num() == static_cast<int32_t>(TestPrimitiveCount);
+}
+
+bool RRenderTestEngine::CreateSingleMeshTriangleBenchmark()
+{
+    RWorld* World = GetWorld();
+    FRenderDevice* Device = GetRenderDevice();
+    if (!World || !Device || !Device->IsInitialized()
+        || !ReferenceVertexColorMaterial.IsValid())
+    {
+        return false;
+    }
+
+    using FBenchmarkClock = std::chrono::steady_clock;
+    const auto BuildStart = FBenchmarkClock::now();
+
+    RStaticMesh* Mesh = NewObject<RStaticMesh>(World);
+    if (!Mesh)
+        return false;
+    SingleMeshBenchmarkMesh = Mesh;
+    if (!SingleMeshBenchmarkMesh.IsValid())
+        return false;
+
+    FRenderVertexLayout Layout;
+    Layout.Stride = static_cast<uint16_t>(sizeof(FSingleMeshBenchmarkVertex));
+    Layout.AttributeCount = 2;
+    Layout.Attributes[0] = {
+        ERenderVertexElement::Position,
+        ERenderVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FSingleMeshBenchmarkVertex, Position))
+    };
+    Layout.Attributes[1] = {
+        ERenderVertexElement::Color0,
+        ERenderVertexFormat::UNorm8x4,
+        static_cast<uint16_t>(offsetof(FSingleMeshBenchmarkVertex, Color))
+    };
+
+    // Keep peak CPU memory bounded: upload the position/color array into the
+    // mesh's owned source data, then let this temporary array die before
+    // allocating the much larger 32-bit index array.
+    {
+        TArray<FSingleMeshBenchmarkVertex> Vertices;
+        Vertices.SetNum(static_cast<int32_t>(SingleMeshBenchmarkVertexCount));
+
+        for (uint32_t Row = 0; Row <= SingleMeshBenchmarkCellsY; ++Row)
+        {
+            const float V = static_cast<float>(Row)
+                / static_cast<float>(SingleMeshBenchmarkCellsY);
+            for (uint32_t Column = 0; Column <= SingleMeshBenchmarkCellsX; ++Column)
+            {
+                const float U = static_cast<float>(Column)
+                    / static_cast<float>(SingleMeshBenchmarkCellsX);
+                const uint32_t VertexIndex =
+                    Row * SingleMeshBenchmarkVertexWidth + Column;
+                FSingleMeshBenchmarkVertex& Vertex =
+                    Vertices[static_cast<int32_t>(VertexIndex)];
+
+                // Same plane and extents as the existing reference triangle,
+                // facing the render-test camera along +X.
+                Vertex.Position[0] = 5.0f;
+                Vertex.Position[1] = (U - 0.5f) * 5.0f;
+                Vertex.Position[2] = (V - 0.5f) * 3.0f;
+                Vertex.Color[0] = static_cast<uint8_t>(U * 255.0f);
+                Vertex.Color[1] = static_cast<uint8_t>(V * 255.0f);
+                Vertex.Color[2] = static_cast<uint8_t>((1.0f - U) * 255.0f);
+                Vertex.Color[3] = 255;
+            }
+        }
+
+        if (!Mesh->SetVertexData(
+                Layout, Vertices.GetData(),
+                SingleMeshBenchmarkVertexCount, "RenderTest20MTriangleVertices"))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/MeshBenchmark] Failed to create the {}-vertex source buffer.",
+                SingleMeshBenchmarkVertexCount);
+            SingleMeshBenchmarkMesh.Reset();
+            Destroy(Mesh);
+            return false;
+        }
+    }
+
+    {
+        TArray<uint32_t> Indices;
+        Indices.SetNum(static_cast<int32_t>(SingleMeshBenchmarkIndexCount));
+        for (uint32_t Row = 0; Row < SingleMeshBenchmarkCellsY; ++Row)
+        {
+            for (uint32_t Column = 0; Column < SingleMeshBenchmarkCellsX; ++Column)
+            {
+                const uint32_t FirstVertex =
+                    Row * SingleMeshBenchmarkVertexWidth + Column;
+                const uint32_t UpperVertex = FirstVertex + SingleMeshBenchmarkVertexWidth;
+                const uint32_t FirstIndex =
+                    (Row * SingleMeshBenchmarkCellsX + Column) * 6;
+
+                // Two consistently wound triangles per quad. All triangles
+                // share grid vertices, so this is a real indexed mesh rather
+                // than 60 million duplicated position records.
+                Indices[static_cast<int32_t>(FirstIndex + 0)] = FirstVertex;
+                Indices[static_cast<int32_t>(FirstIndex + 1)] = FirstVertex + 1;
+                Indices[static_cast<int32_t>(FirstIndex + 2)] = UpperVertex + 1;
+                Indices[static_cast<int32_t>(FirstIndex + 3)] = FirstVertex;
+                Indices[static_cast<int32_t>(FirstIndex + 4)] = UpperVertex + 1;
+                Indices[static_cast<int32_t>(FirstIndex + 5)] = UpperVertex;
+            }
+        }
+
+        if (!Mesh->SetIndexData(
+                Indices.GetData(), SingleMeshBenchmarkIndexCount, true,
+                "RenderTest20MTriangleIndices"))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/MeshBenchmark] Failed to create the {}-index 32-bit buffer.",
+                SingleMeshBenchmarkIndexCount);
+            SingleMeshBenchmarkMesh.Reset();
+            Destroy(Mesh);
+            return false;
+        }
+    }
+
+    Mesh->SetBounds(
+        FVector3f(5.0f, 0.0f, 0.0f),
+        std::sqrt(2.5f * 2.5f + 1.5f * 1.5f));
+
+    WObject* Owner = World->SpawnObject<WObject>();
+    if (!Owner)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/MeshBenchmark] Failed to create the single-mesh owner.");
+        SingleMeshBenchmarkMesh.Reset();
+        Destroy(Mesh);
+        return false;
+    }
+
+    WStaticMeshComponent* Primitive = NewObject<WStaticMeshComponent>(Owner);
+    if (!Primitive
+        || !Primitive->SetViewProjectionUniformName("u_viewProjection")
+        || !Primitive->SetStaticMesh(Mesh))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/MeshBenchmark] Failed to register the 20-million-triangle mesh.");
+        SingleMeshBenchmarkMesh.Reset();
+        Destroy(Mesh);
+        Destroy(Owner);
+        return false;
+    }
+    Primitive->SetMaterial(ReferenceVertexColorMaterial.Get());
+
+    const double BuildMilliseconds =
+        std::chrono::duration<double, std::milli>(
+            FBenchmarkClock::now() - BuildStart).count();
+    constexpr uint64_t VertexBytes =
+        static_cast<uint64_t>(SingleMeshBenchmarkVertexCount)
+        * sizeof(FSingleMeshBenchmarkVertex);
+    constexpr uint64_t IndexBytes =
+        static_cast<uint64_t>(SingleMeshBenchmarkIndexCount) * sizeof(uint32_t);
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/MeshBenchmark] Ready: triangles={} vertices={} indices={} "
+        "indexFormat=uint32 vertexBufferMiB={:.2f} indexBufferMiB={:.2f} "
+        "sourceBuildMs={:.2f} draws=1",
+        SingleMeshBenchmarkTriangleCount,
+        SingleMeshBenchmarkVertexCount,
+        SingleMeshBenchmarkIndexCount,
+        static_cast<double>(VertexBytes) / (1024.0 * 1024.0),
+        static_cast<double>(IndexBytes) / (1024.0 * 1024.0),
+        BuildMilliseconds);
+    return true;
 }
 
 bool RRenderTestEngine::InitializeOffscreenViewports()
@@ -3125,8 +3325,11 @@ bool RRenderTestEngine::ReplaceProgram()
 void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
 {
     RDefaultEngine::Tick(FrameTime);
-    if (!bRenderTestsInitialized || !GetRenderDevice() || !GetRenderDevice()->IsInitialized())
+    if (!bRenderTestsInitialized || !GetRenderDevice() || !GetRenderDevice()->IsInitialized()
+        || SingleMeshTriangleBenchmark)
+    {
         return;
+    }
 
     ++TestFrameNumber;
     const bool bRunOffscreenStress =
@@ -3203,6 +3406,7 @@ void RRenderTestEngine::Shutdown()
     TestIndexBuffer.Reset();
     TestVertexBuffer.Reset();
 
+    SingleMeshBenchmarkMesh.Reset();
     ReferenceMesh.Reset();
     ReferenceVertexColorMaterial.Reset();
     StressMesh.Reset();
