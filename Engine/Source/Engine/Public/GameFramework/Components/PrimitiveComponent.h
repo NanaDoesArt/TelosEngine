@@ -103,5 +103,15 @@ protected:
     void MarkRenderTransformDirty();
 
 private:
+    void ApplyGeometryRangeOverride(uint32_t MeshVertexCount, uint32_t MeshIndexCount);
+
     FPrimitiveComponentRenderData RenderData;
+
+    // Geometry ranges authored on the component override the complete range
+    // supplied by a mesh asset. Keep the request independently of the currently
+    // assigned GPU resources so replacing/reinitializing a mesh cannot erase it.
+    bool bHasGeometryRangeOverride = false;
+    bool bGeometryRangeOverrideIsIndexed = false;
+    uint32_t GeometryRangeOverrideCount = 0;
+    uint32_t GeometryRangeOverrideFirst = 0;
 };
