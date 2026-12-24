@@ -70,8 +70,19 @@ class RenderCore_API FMaterial
 public:
     FMaterial() = default;
 
-    void SetProgram(const TSharedPtr<FShaderProgram>& InProgram) { Program = InProgram; }
-    void SetShaderSource(const FShaderProgramSourceDesc& InSource) { ShaderSource = InSource; }
+    void SetProgram(const TSharedPtr<FShaderProgram>& InProgram)
+    {
+        if (Program.Get() != InProgram.Get())
+        {
+            Program = InProgram;
+            InvalidateNamedBindingCache();
+        }
+    }
+    void SetShaderSource(const FShaderProgramSourceDesc& InSource)
+    {
+        ShaderSource = InSource;
+        InvalidateNamedBindingCache();
+    }
     void SetPipelineState(const FRenderPipelineState& InState) { PipelineState = InState; }
 
     const TSharedPtr<FShaderProgram>& GetProgram() const { return Program; }
