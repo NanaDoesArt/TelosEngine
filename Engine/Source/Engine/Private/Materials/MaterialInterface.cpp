@@ -393,6 +393,18 @@ void RMaterialInterface::ClearParameters()
     Parameters.Empty();
 }
 
+void RMaterialInterface::GatherAssetDependencies(TArray<FString>& OutPaths) const
+{
+    for (const FMaterialParameter& Parameter : Parameters)
+    {
+        if (Parameter.Type == EMaterialParameterType::Texture2D
+            && !Parameter.Texture.IsNull())
+        {
+            OutPaths.Add(Parameter.Texture.GetPath());
+        }
+    }
+}
+
 void RMaterialInterface::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);

@@ -1,6 +1,7 @@
 #include "Materials/MaterialResolver.h"
 
 #include "Async/ThreadContext.h"
+#include "AssetManager.h"
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Materials/Material.h"
@@ -138,6 +139,11 @@ bool FMaterialResolver::Resolve(
     OutMaterial = FMaterial();
     if (!Material)
         return true;
+
+    TArray<TSharedObjectPtr<RAsset>> DependencyPins;
+    if (!FAssetManager::Get().LoadDependencyClosure(
+            Material, DependencyPins, OutError))
+        return false;
 
     TArray<uint64_t> Visited;
     if (!ResolveRecursive(Material, Engine, OutMaterial, Visited, 0, OutError))

@@ -25,6 +25,8 @@ public:
         return Parent.Load<RMaterialInterface>(OutError);
     }
 
+    void GatherAssetDependencies(TArray<FString>& OutPaths) const override;
+
     void SetPipelineStateOverride(const FRenderPipelineState& InState)
     {
         PipelineState = InState;

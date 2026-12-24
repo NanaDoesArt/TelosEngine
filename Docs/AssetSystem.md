@@ -143,11 +143,13 @@ Material->SetTextureParameter(
 ```
 
 A material instance references its parent by asset path and stores only its own
-overrides. Resolution walks to the base material, applies its defaults, then
-applies each instance from parent to child. Uniform values are checked against
-the compiled program's reflected type and upload size before submission.
-Texture values reference `RTexture2D` assets; serialized CPU pixels are used to
-build RenderCore resources for the active Engine device.
+overrides. Resolution first loads and pins the complete dependency closure, then
+walks to the base material, applies its defaults, and applies each instance from
+parent to child. The temporary dependency pins are released after the resolved
+RenderCore state has retained the GPU texture resources it needs. Uniform values
+are checked against the compiled program's reflected type and upload size
+before submission. Texture values reference `RTexture2D` assets; serialized
+CPU pixels are used to build RenderCore resources for the active Engine device.
 
 Pipeline state is serialized on the base material. An instance may optionally
 replace the complete pipeline state. GPU objects and compiled shader programs
@@ -236,9 +238,13 @@ currently run on that thread. Loading is synchronous.
 
 The current foundation includes package mounting, persistent package identity,
 metadata scanning, per-asset files, object-graph persistence, path-backed
-references and conservative unload checks. Loading and dependency resolution
-are still synchronous and caller-orchestrated; a general asynchronous dependency
-scheduler is not implemented.
+references and conservative unload checks. Each asset can declare its
+path-backed dependencies through `RAsset::GatherAssetDependencies`.
+`FAssetManager::LoadDependencyClosure` loads the transitive closure and returns
+`TSharedObjectPtr` pins for the root and dependencies. The caller controls the
+pin lifetime and must release the closure on the Game Thread. Dependency loading
+remains synchronous; an asynchronous scheduler and background loading are not
+implemented.
 
 The Engine material layer serializes named scalar/vector defaults and texture
 asset references on `RMaterial` and `RMaterialInstance`. Material instances

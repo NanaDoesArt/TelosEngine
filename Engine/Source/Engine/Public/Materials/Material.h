@@ -23,6 +23,8 @@ public:
 
     RShader* LoadShader(FString* OutError = nullptr) const;
 
+    void GatherAssetDependencies(TArray<FString>& OutPaths) const override;
+
     void SetPipelineState(const FRenderPipelineState& InState) { PipelineState = InState; }
     const FRenderPipelineState& GetPipelineState() const { return PipelineState; }
 

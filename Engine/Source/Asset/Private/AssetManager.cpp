@@ -868,6 +868,86 @@ void FAssetManager::IndexLoadedAssetsInMountedPackages()
     }
 }
 
+bool FAssetManager::LoadDependencyClosure(
+    RAsset* Root,
+    TArray<TSharedObjectPtr<RAsset>>& OutClosure,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::LoadDependencyClosure");
+    OutClosure.Empty();
+
+    if (!Root || !Root->HasAssetPath())
+        return SetError(OutError,
+            "Dependency loading requires a registered root asset with an asset path.");
+
+    std::vector<RAsset*> Pending;
+    Pending.push_back(Root);
+    std::unordered_set<std::string> VisitedPaths;
+
+    for (std::size_t Index = 0; Index < Pending.size(); ++Index)
+    {
+        RAsset* Asset = Pending[Index];
+        if (!Asset || !Asset->HasAssetPath())
+        {
+            OutClosure.Empty();
+            return SetError(OutError,
+                "The dependency graph contains an invalid or unsaved asset.");
+        }
+
+        const FString& AssetPath = Asset->GetAssetPath();
+        const std::string PathText(
+            AssetPath.CStr(), static_cast<std::size_t>(AssetPath.Len()));
+        if (!VisitedPaths.insert(PathText).second)
+            continue;
+
+        TSharedObjectPtr<RAsset> AssetPin(Asset);
+        if (!AssetPin.IsValid())
+        {
+            OutClosure.Empty();
+            return SetError(OutError,
+                "The object registry could not pin an asset in the dependency graph.");
+        }
+        OutClosure.Add(eastl::move(AssetPin));
+
+        TArray<FString> DependencyPaths;
+        Asset->GatherAssetDependencies(DependencyPaths);
+        for (const FString& DependencyPath : DependencyPaths)
+        {
+            if (DependencyPath.IsEmpty())
+                continue;
+
+            const std::string DependencyText(
+                DependencyPath.CStr(),
+                static_cast<std::size_t>(DependencyPath.Len()));
+            if (VisitedPaths.find(DependencyText) != VisitedPaths.end())
+                continue;
+
+            FString DependencyError;
+            RAsset* Dependency = LoadAsset(
+                DependencyPath, nullptr, &DependencyError);
+            if (!Dependency)
+            {
+                if (OutError)
+                {
+                    *OutError = FString(
+                        (std::string("Could not load dependency '")
+                            + DependencyText + "' referenced by '"
+                            + PathText + "': "
+                            + DependencyError.CStr()).c_str());
+                }
+                OutClosure.Empty();
+                return false;
+            }
+
+            Pending.push_back(Dependency);
+        }
+    }
+
+    return true;
+}
+
 bool FAssetManager::UnloadAsset(const FString& AssetPath)
 {
     FObjectRegistry& Registry = FObjectRegistry::Get();

@@ -27,6 +27,10 @@ public:
     // Returns the package namespace that owns this asset, if it is package-owned.
     RPackage* GetPackage() const;
 
+    // Enumerates path-backed asset dependencies owned by this asset. Dependencies
+    // are loaded explicitly by FAssetManager; this does not pin or load them itself.
+    virtual void GatherAssetDependencies(TArray<FString>&) const {}
+
     virtual void Serialize(FArchive& Ar) override;
 
 private:

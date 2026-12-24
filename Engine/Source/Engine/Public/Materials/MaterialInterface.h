@@ -52,6 +52,7 @@ public:
     bool RemoveParameter(const FString& Name);
     void ClearParameters();
 
+    void GatherAssetDependencies(TArray<FString>& OutPaths) const override;
     void Serialize(FArchive& Ar) override;
 
 private:
