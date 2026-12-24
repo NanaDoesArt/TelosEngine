@@ -382,9 +382,13 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
 
     const bool bHasMaterialSource = Primitive.Material.IsValid()
         && Primitive.Material->GetShaderSource().IsGraphics();
+    static const FShaderProgramSourceDesc EmptyShaderSource;
+    const FShaderProgramSourceDesc& LegacySource = Primitive.ShaderSource.IsValid()
+        ? *Primitive.ShaderSource
+        : EmptyShaderSource;
     const FShaderProgramSourceDesc& Source = bHasMaterialSource
         ? Primitive.Material->GetShaderSource()
-        : Primitive.ShaderSource;
+        : LegacySource;
     const uint64_t SourceHash = bHasMaterialSource
         ? Primitive.Material->GetShaderSourceHash()
         : 0;

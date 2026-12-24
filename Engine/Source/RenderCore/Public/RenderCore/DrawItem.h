@@ -26,7 +26,7 @@ struct RenderCore_API FDrawItem
 
     // Optional source description used by a drawing layer to build and cache
     // a program when Program is null.
-    FShaderProgramSourceDesc ShaderSource;
+    TSharedPtr<const FShaderProgramSourceDesc> ShaderSource;
 
     FRenderPipelineState PipelineState;
     TArray<FDrawTextureBinding> TextureBindings;

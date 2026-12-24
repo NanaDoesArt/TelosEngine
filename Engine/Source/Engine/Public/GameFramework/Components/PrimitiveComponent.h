@@ -18,7 +18,7 @@ struct FPrimitiveComponentRenderData
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
     TSharedPtr<FShaderProgram> Program;
-    FShaderProgramSourceDesc ShaderSource;
+    TSharedPtr<const FShaderProgramSourceDesc> ShaderSource;
     // Resolved from an authored RMaterial/RMaterialInstance on the Game Thread.
     // The renderer consumes this immutable snapshot without touching assets.
     TSharedPtr<const FMaterial> ResolvedMaterial;

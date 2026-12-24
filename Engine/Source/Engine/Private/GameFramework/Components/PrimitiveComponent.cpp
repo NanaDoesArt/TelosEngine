@@ -57,7 +57,8 @@ void WPrimitiveComponent::SetProgram(const TSharedPtr<FShaderProgram>& Program)
 void WPrimitiveComponent::SetShaderSource(const FShaderProgramSourceDesc& Source)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetShaderSource");
-    RenderData.ShaderSource = Source;
+    RenderData.ShaderSource =
+        MakeShared<FShaderProgramSourceDesc>(Source);
     MarkRenderStateDirty();
 }
 
