@@ -1128,8 +1128,20 @@ bool FRenderPass::AllocateUniformSlices(
             {
                 const uint64_t BufferCapacity = Program.UniformBuffers[Index].Size;
                 if (BufferCapacity == 0
-                    || BufferCapacity > std::numeric_limits<uint64_t>::max() - TotalSize)
+                    || TotalSize > std::numeric_limits<uint64_t>::max()
+                        - (UniformDirtyChunkSize - 1))
+                {
                     return false;
+                }
+
+                // Dirty bits cover whole 16-byte chunks. Keep each shadow region
+                // on a chunk boundary so clearing one buffer's tail cannot
+                // invalidate neighboring buffer data that shares the same chunk.
+                TotalSize = ((TotalSize + UniformDirtyChunkSize - 1)
+                    / UniformDirtyChunkSize) * UniformDirtyChunkSize;
+                if (BufferCapacity > std::numeric_limits<uint64_t>::max() - TotalSize)
+                    return false;
+
                 ActiveUniformShadowOffsets[static_cast<size_t>(Index)] = TotalSize;
                 ActiveUniformShadowSizes[static_cast<size_t>(Index)] = BufferCapacity;
                 TotalSize += BufferCapacity;
