@@ -56,7 +56,8 @@ public:
     void SetMaxContainerElements(uint64_t MaxElements) { MaxContainerElements = MaxElements; }
 
     // Optional enclosing-record version. This is archive context, not bytes in
-    // the stream; record owners set it before serializing a versioned payload.
+    // the stream; zero means an unversioned archive uses the current payload
+    // layout. Record owners set a non-zero version for versioned payloads.
     uint32_t GetFormatVersion() const { return FormatVersion; }
     void SetFormatVersion(uint32_t Version) { FormatVersion = Version; }
 

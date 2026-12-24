@@ -410,7 +410,7 @@ void RMaterialInterface::Serialize(FArchive& Ar)
     Super::Serialize(Ar);
     // Asset envelope v2 predates authored material parameters. Preserve its
     // original derived-field layout when loading older material files.
-    if (Ar.GetFormatVersion() < 3)
+    if (Ar.GetFormatVersion() == 2)
         return;
 
     uint32_t Count = Ar.IsSaving()
