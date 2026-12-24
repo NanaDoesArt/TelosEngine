@@ -14,7 +14,7 @@
 bool CreateRenderTestScene(
     RWorld& World,
     RStaticMesh& ReferenceMesh,
-    RMaterialInterface& Material)
+    RMaterialInterface& VertexColorMaterial)
 {
     WPlayerUnit* PlayerUnit = World.SpawnObject<WPlayerUnit>();
     if (!PlayerUnit)
@@ -56,6 +56,6 @@ bool CreateRenderTestScene(
         return false;
     }
 
-    MeshComponent->SetMaterial(&Material);
+    MeshComponent->SetMaterial(&VertexColorMaterial);
     return true;
 }

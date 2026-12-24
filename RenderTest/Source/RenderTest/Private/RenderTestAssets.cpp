@@ -22,9 +22,9 @@ namespace
         uint8_t Color[4];
     };
 
-    constexpr uint32_t PrimitiveCount = 16384;
+    constexpr uint32_t PrimitiveCount = 80;
     constexpr uint32_t UniqueTriangleCount = PrimitiveCount / 2;
-    constexpr uint32_t BatchVariantCount = 128;
+    constexpr uint32_t BatchVariantCount = 8;
     constexpr uint32_t IndexTriangleCount = UniqueTriangleCount + BatchVariantCount;
     constexpr uint32_t IndexCount = IndexTriangleCount * 3;
 
@@ -202,6 +202,28 @@ namespace
         return Material != nullptr;
     }
 
+    bool LoadVertexColorMaterial(
+        const FString& Path,
+        const FString& ShaderPath,
+        FString* OutError)
+    {
+        RMaterial* Material = LoadOrCreateAsset<RMaterial>(
+            Path,
+            [&](RMaterial& NewMaterial)
+            {
+                FRenderPipelineState PipelineState;
+                PipelineState.CullMode = ERenderCullMode::None;
+                PipelineState.bDepthTest = true;
+                PipelineState.bDepthWrite = true;
+                PipelineState.bBlendEnabled = false;
+                NewMaterial.SetShaderPath(ShaderPath);
+                NewMaterial.SetPipelineState(PipelineState);
+                return true;
+            },
+            OutError);
+        return Material != nullptr;
+    }
+
     bool LoadMaterialInstance(
         const FString& Path,
         const FString& ParentPath,
@@ -238,7 +260,9 @@ bool InitializeRenderTestAssets(
         return false;
     }
 
-    if (!LoadShader("/Project/RenderTest/Shaders/Scene", "VSMain", "PSMain", OutError)
+    if (!LoadShader("/Project/RenderTest/Shaders/ReferenceVertexColor",
+            "VSVertexColor", "PSVertexColor", OutError)
+        || !LoadShader("/Project/RenderTest/Shaders/Scene", "VSMain", "PSMain", OutError)
         || !LoadShader("/Project/RenderTest/Shaders/SceneUniformStress",
             "VSUniformAllocatorStress", "PSMain", OutError)
         || !LoadShader("/Project/RenderTest/Shaders/SceneAlternate",
@@ -304,7 +328,10 @@ bool InitializeRenderTestAssets(
             StressVertices, RotatedIndices, OutError, IndexReplacementMesh))
         return false;
 
-    if (!LoadMaterial("/Project/RenderTest/Materials/Scene",
+    if (!LoadVertexColorMaterial(
+            "/Project/RenderTest/Materials/ReferenceVertexColor",
+            "/Project/RenderTest/Shaders/ReferenceVertexColor", OutError)
+        || !LoadMaterial("/Project/RenderTest/Materials/Scene",
             "/Project/RenderTest/Shaders/Scene",
             "/Project/RenderTest/Textures/NeutralGray", OutError)
         || !LoadMaterial("/Project/RenderTest/Materials/SceneUniformStress",
@@ -342,6 +369,8 @@ bool InitializeRenderTestAssets(
         return false;
 
     OutAssets.ReferenceMesh = ReferenceMesh;
+    OutAssets.ReferenceVertexColorMaterial =
+        Manager.LoadAsset<RMaterial>("/Project/RenderTest/Materials/ReferenceVertexColor", OutError);
     OutAssets.StressMesh = StressMesh;
     OutAssets.VertexReplacementMesh = VertexReplacementMesh;
     OutAssets.IndexReplacementMesh = IndexReplacementMesh;
@@ -358,6 +387,7 @@ bool InitializeRenderTestAssets(
         && OutAssets.IndexReplacementMesh.IsValid()
         && OutAssets.NeutralTexture.IsValid()
         && OutAssets.AccentTexture.IsValid()
+        && OutAssets.ReferenceVertexColorMaterial.IsValid()
         && OutAssets.SceneMaterial.IsValid()
         && OutAssets.TextureReplacementMaterial.IsValid()
         && OutAssets.ShaderReplacementMaterial.IsValid();

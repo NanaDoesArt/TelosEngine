@@ -165,3 +165,29 @@ float4 PSAlternate(PixelInput input) : SV_Target0
     Color.rgb = lerp(Color.rgb, float3(1.0, 0.20, 0.55), 0.22);
     return Color;
 }
+
+// Simple reference-triangle path. It consumes only POSITION and COLOR0 and
+// returns the interpolated authored vertex colors unchanged.
+struct VertexColorOutput
+{
+    float4 Position : SV_Position;
+    float4 Color : COLOR0;
+};
+
+[shader("vertex")]
+VertexColorOutput VSVertexColor(VertexInput input)
+{
+    VertexColorOutput output;
+    float4 WorldPosition = mul(
+        float4(input.Position, 1.0),
+        u_worldTransforms[input.InstanceId]);
+    output.Position = mul(WorldPosition, u_viewProjection);
+    output.Color = input.Color;
+    return output;
+}
+
+[shader("fragment")]
+float4 PSVertexColor(VertexColorOutput input) : SV_Target0
+{
+    return input.Color;
+}

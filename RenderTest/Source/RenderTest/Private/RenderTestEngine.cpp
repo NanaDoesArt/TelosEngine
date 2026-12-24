@@ -50,9 +50,11 @@ namespace
     // The scene stress workload is intentionally adversarial: unique geometry ranges
     // alternate with repeated ranges so compatible instances are scattered throughout
     // the original scene order instead of arriving in contiguous batches.
-    constexpr uint32_t TestPrimitiveCount = 16384;
+    // Keep the visible benchmark small and responsive. Its interleaved ordering
+    // still verifies that sorting gathers compatible variants into instance batches.
+    constexpr uint32_t TestPrimitiveCount = 80;
     constexpr uint32_t TestUniqueDrawCount = TestPrimitiveCount / 2;
-    constexpr uint32_t TestInterleavedBatchVariantCount = 128;
+    constexpr uint32_t TestInterleavedBatchVariantCount = 8;
     constexpr uint32_t TestInterleavedBatchPrimitiveCount = TestPrimitiveCount / 2;
     constexpr uint32_t TestInterleavedBatchInstancesPerVariant =
         TestInterleavedBatchPrimitiveCount / TestInterleavedBatchVariantCount;
@@ -81,20 +83,23 @@ namespace
 
     FTransform3f MakeStressWorldTransform(uint32_t Index)
     {
-        constexpr uint32_t GridWidth = 128;
-        constexpr float GridSpacing = 0.03f;
-        constexpr float GridScale = 0.018f;
+        constexpr uint32_t GridWidth = 10;
+        constexpr float GridSpacing = 0.50f;
+        constexpr float GridScale = 0.28f;
 
         const uint32_t Column = Index % GridWidth;
         const uint32_t Row = Index / GridWidth;
 
         FTransform3f Transform;
+        // The reference triangle lies on X=5.0. Move the small grid slightly
+        // farther from the camera (+X) so depth testing has stable ordering
+        // instead of letting coplanar triangles z-fight.
         Transform.Translation = FVector3f(
-            5.0f,
-            (static_cast<float>(Column) - 63.5f) * GridSpacing,
-            (static_cast<float>(Row) - 63.5f) * GridSpacing);
+            5.05f,
+            (static_cast<float>(Column) - 4.5f) * GridSpacing,
+            (static_cast<float>(Row) - 3.5f) * GridSpacing);
         Transform.Rotation = FRotator3f(90.0f, 0.0f, 0.0f);
-        Transform.Scale = FVector3f(GridScale, GridScale, GridScale);
+        Transform.Scale = FVector3f(GridScale, GridScale, 1.0f);
         return Transform;
     }
 
@@ -2133,7 +2138,7 @@ void RRenderTestEngine::Init()
     RWorld* World = GetWorld();
     FRenderDevice* Device = GetRenderDevice();
     if (!World || !Device || !InitializeTestAssets()
-        || !CreateRenderTestScene(*World, *ReferenceMesh, *SceneMaterial))
+        || !CreateRenderTestScene(*World, *ReferenceMesh, *ReferenceVertexColorMaterial))
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest] Failed to load authored assets or create the render-test reference scene.");
@@ -2171,6 +2176,8 @@ bool RRenderTestEngine::InitializeTestAssets()
     }
 
     ReferenceMesh = eastl::move(Assets.ReferenceMesh);
+    ReferenceVertexColorMaterial =
+        eastl::move(Assets.ReferenceVertexColorMaterial);
     StressMesh = eastl::move(Assets.StressMesh);
     VertexReplacementMesh = eastl::move(Assets.VertexReplacementMesh);
     IndexReplacementMesh = eastl::move(Assets.IndexReplacementMesh);
@@ -2182,6 +2189,7 @@ bool RRenderTestEngine::InitializeTestAssets()
     return ReferenceMesh.IsValid() && StressMesh.IsValid()
         && VertexReplacementMesh.IsValid() && IndexReplacementMesh.IsValid()
         && NeutralTextureAsset.IsValid() && AccentTextureAsset.IsValid()
+        && ReferenceVertexColorMaterial.IsValid()
         && SceneMaterial.IsValid() && TextureReplacementMaterial.IsValid()
         && ShaderReplacementMaterial.IsValid();
 }
@@ -3194,6 +3202,7 @@ void RRenderTestEngine::Shutdown()
     TestVertexBuffer.Reset();
 
     ReferenceMesh.Reset();
+    ReferenceVertexColorMaterial.Reset();
     StressMesh.Reset();
     VertexReplacementMesh.Reset();
     IndexReplacementMesh.Reset();

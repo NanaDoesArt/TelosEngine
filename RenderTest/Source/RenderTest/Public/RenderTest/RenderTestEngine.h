@@ -4,6 +4,7 @@
 #include "Engine/SceneViewport.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "RenderTestAPI.h"
 #include "Containers/Array.h"
@@ -57,6 +58,7 @@ private:
     TArray<WStaticMeshComponent*> TestPrimitives;
 
     TSharedObjectPtr<RStaticMesh> ReferenceMesh;
+    TSharedObjectPtr<RMaterial> ReferenceVertexColorMaterial;
     TSharedObjectPtr<RStaticMesh> StressMesh;
     TSharedObjectPtr<RStaticMesh> VertexReplacementMesh;
     TSharedObjectPtr<RStaticMesh> IndexReplacementMesh;

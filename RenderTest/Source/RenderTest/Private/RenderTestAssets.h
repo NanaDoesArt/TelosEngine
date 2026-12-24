@@ -2,6 +2,7 @@
 
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Templates/SharedObjectPtr.h"
 
@@ -15,6 +16,7 @@ struct FRenderTestAssets
     TSharedObjectPtr<RTexture2D> NeutralTexture;
     TSharedObjectPtr<RTexture2D> AccentTexture;
 
+    TSharedObjectPtr<RMaterial> ReferenceVertexColorMaterial;
     TSharedObjectPtr<RMaterialInstance> SceneMaterial;
     TSharedObjectPtr<RMaterialInstance> TextureReplacementMaterial;
     TSharedObjectPtr<RMaterialInstance> ShaderReplacementMaterial;
