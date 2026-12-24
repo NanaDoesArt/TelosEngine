@@ -190,6 +190,27 @@ bool FRendererSceneManager::UpdatePrimitive(
     return Entry->Scene->UpdatePrimitive(*PrimitiveId, Primitive);
 }
 
+bool FRendererSceneManager::UpdatePrimitiveTransform(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FTransform3f& WorldTransform,
+    const FVector3f& LocalBoundsCenter,
+    float LocalBoundsRadius,
+    bool bHasBounds)
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::UpdatePrimitiveTransform");
+    FSceneEntry* Entry = FindEntry(SceneId);
+    if (!Entry || !Entry->Scene.IsValid())
+        return false;
+
+    const uint64_t* PrimitiveId = Entry->PrimitiveIdsByComponent.Find(ComponentId);
+    if (!PrimitiveId)
+        return false;
+
+    return Entry->Scene->UpdatePrimitiveTransform(
+        *PrimitiveId, WorldTransform, LocalBoundsCenter, LocalBoundsRadius, bHasBounds);
+}
+
 bool FRendererSceneManager::UnregisterPrimitive(uint64_t SceneId, uint64_t ComponentId)
 {
     FThreadContext::CheckRenderThread("FRendererSceneManager::UnregisterPrimitive");
