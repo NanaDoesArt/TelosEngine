@@ -551,10 +551,11 @@ void FSceneRenderer::RenderViewFamily(
             TSharedPtr<FShaderProgram> Program = ResolvedPrograms[VisibleIndex];
             // Invalid programs are filtered before packet ordering. Keep a
             // defensive guard here without emitting a per-primitive warning.
-            ++OrderIndex;
             if (!Program.IsValid() || !Program->IsValid())
+            {
+                ++OrderIndex;
                 continue;
-            --OrderIndex;
+            }
 
             FSceneProgramBindings* ProgramBindings = ResolveSceneProgramBindings(Program.Get());
             FShaderUniform* InstanceUniform = ProgramBindings
