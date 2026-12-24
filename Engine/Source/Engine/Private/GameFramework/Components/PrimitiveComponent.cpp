@@ -269,7 +269,6 @@ void WPrimitiveComponent::MarkRenderStateDirty()
 void WPrimitiveComponent::MarkRenderTransformDirty()
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::MarkRenderTransformDirty");
-    // The initial proxy carries transform and bounds together; a later stage can
-    // split transform-only updates from material and geometry changes.
-    MarkRenderStateDirty();
+    if (RWorld* World = GetRegisteredWorld())
+        World->UpdatePrimitiveComponentTransform(*this);
 }
