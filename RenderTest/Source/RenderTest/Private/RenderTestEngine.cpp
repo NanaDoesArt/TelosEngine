@@ -2762,7 +2762,7 @@ bool RRenderTestEngine::CreateSingleMeshTriangleBenchmark()
     TELOS_LOG(LogCore, Info,
         "[RenderTest/MeshBenchmark] Ready: triangles={} vertices={} indices={} "
         "indexFormat=uint32 vertexBufferMiB={:.2f} indexBufferMiB={:.2f} "
-        "sourceBuildMs={:.2f} draws=1",
+        "meshReadyMs={:.2f} draws=1",
         SingleMeshBenchmarkTriangleCount,
         SingleMeshBenchmarkVertexCount,
         SingleMeshBenchmarkIndexCount,
