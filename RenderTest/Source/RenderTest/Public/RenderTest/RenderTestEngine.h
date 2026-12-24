@@ -38,11 +38,17 @@ private:
     RPROPERTY(Config)
     bool UniformAllocatorStress = false;
 
+    // When enabled, run only the single-draw 20-million-triangle mesh benchmark.
+    // Disable to run the normal scene/material/resource stress and visual suites.
+    RPROPERTY(Config)
+    bool SingleMeshTriangleBenchmark = true;
+
     bool InitializeTestAssets();
     bool InitializeRenderTests();
     bool RunShaderValidationTests();
     bool InitializeGraphicsResources();
     bool CreatePrimitiveGrid();
+    bool CreateSingleMeshTriangleBenchmark();
     bool InitializeOffscreenViewports();
     bool InitializeComputeTest();
     bool RunCopyQueueTest();
@@ -57,6 +63,7 @@ private:
     TSharedPtr<FIndexBuffer> TestIndexBuffer;
     TArray<WStaticMeshComponent*> TestPrimitives;
 
+    TSharedObjectPtr<RStaticMesh> SingleMeshBenchmarkMesh;
     TSharedObjectPtr<RStaticMesh> ReferenceMesh;
     TSharedObjectPtr<RMaterial> ReferenceVertexColorMaterial;
     TSharedObjectPtr<RStaticMesh> StressMesh;
