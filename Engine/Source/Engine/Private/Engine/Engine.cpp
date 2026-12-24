@@ -121,9 +121,10 @@ namespace
         Primitive.Program = bHasResolvedMaterial
             ? TSharedPtr<FShaderProgram>()
             : Data.Program;
-        Primitive.ShaderSource = bHasResolvedMaterial
-            ? Data.ResolvedMaterial.GetShaderSource()
-            : Data.ShaderSource;
+        // The material already owns its shader description. Keep the legacy
+        // field only for primitives that use the pre-material program path.
+        if (!bHasResolvedMaterial)
+            Primitive.ShaderSource = Data.ShaderSource;
         Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
         Primitive.WorldTransformUniform = Data.WorldTransformUniform;
         if (Data.BaseColorSampler.IsValid() && Data.BaseColorTexture.IsValid())
