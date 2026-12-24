@@ -5,16 +5,13 @@ bool FDrawItem::IsRenderable() const
     if (!bVisible || !VertexBuffer.IsValid() || !VertexBuffer->IsValid())
         return false;
 
-    if (!Program.IsValid() || !Program->IsValid())
-    {
-        const bool bHasShaderSource =
-            (!ShaderSource.VertexSourcePath.IsEmpty() || !ShaderSource.VertexSource.IsEmpty())
-            && (!ShaderSource.FragmentSourcePath.IsEmpty() || !ShaderSource.FragmentSource.IsEmpty())
-            && !ShaderSource.VertexEntryPoint.IsEmpty()
-            && !ShaderSource.FragmentEntryPoint.IsEmpty();
-        if (!bHasShaderSource)
-            return false;
-    }
+    const bool bHasPrimitiveProgram = Program.IsValid() && Program->IsValid();
+    const bool bHasMaterialProgram =
+        Material.GetProgram().IsValid() && Material.GetProgram()->IsValid();
+    const bool bHasShaderSource =
+        Material.GetShaderSource().IsGraphics() || ShaderSource.IsGraphics();
+    if (!bHasPrimitiveProgram && !bHasMaterialProgram && !bHasShaderSource)
+        return false;
 
     const FRenderVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
     if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
