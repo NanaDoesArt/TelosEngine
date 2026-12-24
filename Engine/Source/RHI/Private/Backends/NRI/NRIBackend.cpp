@@ -4152,7 +4152,12 @@ bool FNRISwapChain::CreateNative()
     // Ask for that count up front instead of relying on a driver-side clamp.
     NativeDesc.textureNum = static_cast<uint8_t>(std::clamp(Desc.BufferCount, 3u, 8u));
     NativeDesc.format = nri::SwapChainFormat::BT709_G22_8BIT;
-    NativeDesc.flags = Desc.bVSync ? nri::SwapChainBits::VSYNC : nri::SwapChainBits::NONE;
+    // Non-VSync means an unpaced present. Explicit backends still require
+    // ALLOW_TEARING to opt out of the compositor's refresh-bound present path.
+    // NRI checks platform support and falls back to a supported present mode.
+    NativeDesc.flags = Desc.bVSync
+        ? nri::SwapChainBits::VSYNC
+        : nri::SwapChainBits::ALLOW_TEARING;
     NativeDesc.queuedFrameNum = static_cast<uint8_t>(
         std::min(2u, NativeDesc.textureNum > 1 ? static_cast<uint32_t>(NativeDesc.textureNum) - 1u : 1u));
 
@@ -4384,7 +4389,14 @@ ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
         QueueSubmitDesc.Waits.Add(Waits[Index]);
     QueueSubmitDesc.Signals.Add(FRHIQueueFencePoint{ ReleaseFence, 0 });
     QueueSubmitDesc.Signals.Add(FRHIQueueFencePoint{ AcquireConsumptionFence.Get(), RetirementValue });
+    const uint64_t NextPresentId = PresentId + 1;
+    const bool bCapturePresentTiming = ((NextPresentId - 1) % 120u) == 0u;
+    using FPresentClock = std::chrono::steady_clock;
+    const auto ReleaseSubmitStart = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
     const ERHIResult SubmitResult = Queue->Submit(QueueSubmitDesc);
+    const auto ReleaseSubmitEnd = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
     if (!RHIIsSuccess(SubmitResult))
         return SubmitResult;
 
@@ -4392,8 +4404,34 @@ ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
     AcquireSemaphoreRetirementValues[static_cast<int32_t>(CurrentAcquireSemaphoreIndex)] =
         RetirementValue;
 
-    ++PresentId;
-    return ToRHIResult(Device->GetSwapChainInterface().QueuePresent(*Native, *ReleaseFence->GetNative(), PresentId));
+    PresentId = NextPresentId;
+    const auto QueuePresentStart = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
+    const nri::Result NativePresentResult = Device->GetSwapChainInterface().QueuePresent(
+        *Native, *ReleaseFence->GetNative(), PresentId);
+    const auto QueuePresentEnd = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
+
+    if (bCapturePresentTiming)
+    {
+        const double ReleaseSubmitMs = std::chrono::duration<double, std::milli>(
+            ReleaseSubmitEnd - ReleaseSubmitStart).count();
+        const double QueuePresentMs = std::chrono::duration<double, std::milli>(
+            QueuePresentEnd - QueuePresentStart).count();
+        if (ReleaseSubmitMs >= 2.0 || QueuePresentMs >= 2.0)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RHI/NRI/Present] id={} api={} vsync={} allowTearing={} releaseSubmitMs={} queuePresentMs={} result={}",
+                PresentId,
+                static_cast<uint32_t>(Device->GetGraphicsAPI()),
+                Desc.bVSync,
+                !Desc.bVSync,
+                ReleaseSubmitMs,
+                QueuePresentMs,
+                static_cast<uint32_t>(NativePresentResult));
+        }
+    }
+    return ToRHIResult(NativePresentResult);
 }
 
 bool FNRIBackend::SupportsAPI(ERHIGraphicsAPI API) const
