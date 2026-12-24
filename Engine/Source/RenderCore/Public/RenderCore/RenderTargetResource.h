@@ -77,6 +77,9 @@ public:
     bool BeginDrawUniforms(bool bPreservePreviousValues = false);
     bool BeginDrawUniforms(bool bPreservePreviousValues,
         const TArray<uint32_t>& UniformBufferSizes);
+    bool BeginDrawUniforms(bool bPreservePreviousValues,
+        const TArray<uint32_t>& UniformBufferSizes,
+        const TArray<uint8_t>& ChangedUniformBuffers);
     bool Draw(uint32_t VertexCount, uint32_t FirstVertex = 0);
     bool DrawInstanced(uint32_t VertexCount, uint32_t InstanceCount,
         uint32_t FirstVertex = 0, uint32_t FirstInstance = 0);
@@ -93,7 +96,8 @@ private:
     bool CreateFramebufferForPass();
     bool Submit(bool bPresentWindowFrame = false);
     bool AllocateUniformSlices(FShaderProgram& Program, bool bPreservePreviousValues = false,
-        const TArray<uint32_t>* RequestedUniformBufferSizes = nullptr);
+        const TArray<uint32_t>* RequestedUniformBufferSizes = nullptr,
+        const TArray<uint8_t>* ChangedUniformBuffers = nullptr);
     void ResetUniformShadow();
     bool FlushUniformShadow();
     bool WriteUniformData(
@@ -131,8 +135,8 @@ private:
         uint64_t Size = 0;
         uint32_t UploadBlockIndex = 0;
         bool bPerView = false;
-        // True when this allocation reuses the view's existing slice/contents.
-        bool bPreservedViewSlice = false;
+        // True when this allocation reuses the previous draw's slice/contents.
+        bool bPreservedSlice = false;
     };
 
     struct FFrameResources
@@ -168,7 +172,7 @@ private:
         {
             const FShaderProgram* Program = nullptr;
             uint64_t ResourceGeneration = 0;
-            IRHIBuffer* DynamicUniformBuffer = nullptr;
+            TArray<IRHIBuffer*> DynamicUniformBuffers;
             TArray<uint32_t> DynamicUniformSizes;
             TArray<TUniquePtr<IRHIBindingSet>> BindingSets;
         };
@@ -192,6 +196,7 @@ private:
     TArray<FGraphicsPipelineCacheEntry> PipelineCache;
     // Reused by every draw; Empty() preserves capacity between draws and frames.
     TArray<FRHIBindingOffset> ScratchDynamicOffsets;
+    TArray<IRHIBuffer*> ScratchDynamicUniformBuffers;
     TArray<uint32_t> ScratchUniformBufferSizes;
     // CPU shadow of the active program's frame-scoped uniform slices, used to
     // seed a new draw's slice when consecutive draws share a program. Stored in
