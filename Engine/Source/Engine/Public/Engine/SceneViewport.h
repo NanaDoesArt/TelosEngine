@@ -52,6 +52,8 @@ public:
     void OnSurfaceResized(uint32_t Width, uint32_t Height);
 
     bool IsViewportValid() const;
+    void SetRenderEnabled(bool bEnabled);
+    bool IsRenderEnabled() const { return bRenderEnabled; }
     const FSceneViewportDefinition& GetDefinition() const { return Definition; }
     FTexture* GetSceneTexture() const;
 
@@ -84,4 +86,5 @@ private:
     uint64_t WorldId = 0;
     uint64_t StateGeneration = 1;
     bool bFocused = false;
+    bool bRenderEnabled = true;
 };

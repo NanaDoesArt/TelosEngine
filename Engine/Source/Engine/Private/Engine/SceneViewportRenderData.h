@@ -14,6 +14,7 @@ struct FSceneViewportRenderData
     double TimeSeconds = 0.0;
     FSceneView View;
     bool bHasView = false;
+    bool bRenderEnabled = true;
 };
 
 struct FPreparedSceneViewport

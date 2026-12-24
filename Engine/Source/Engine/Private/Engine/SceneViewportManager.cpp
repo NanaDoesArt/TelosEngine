@@ -104,6 +104,45 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     return Viewport;
 }
 
+TSharedPtr<FSceneViewport> FSceneViewportManager::CreateOffscreenViewport(
+    const FSceneViewportDefinition& Definition,
+    uint32_t TargetWidth,
+    uint32_t TargetHeight,
+    FRenderDevice& Device,
+    RWorld* InWorld)
+{
+    FThreadContext::CheckGameThread("FSceneViewportManager::CreateOffscreenViewport");
+    auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
+    if (!Device.IsInitialized() || TargetWidth == 0 || TargetHeight == 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Cannot create an offscreen scene viewport without a live render device and non-zero dimensions.");
+        return TSharedPtr<FSceneViewport>();
+    }
+
+    TSharedRef<FSceneViewport> Viewport = MakeSharedRef<FSceneViewport>();
+    if (!Viewport->Create(Device, TargetWidth, TargetHeight, Definition))
+        return TSharedPtr<FSceneViewport>();
+
+    Viewport->SetWorld(InWorld);
+    Viewport->SetRenderEnabled(false);
+
+    TUniquePtr<FSurfaceTextureViewport> EmptySurfaceLayer;
+    Entries.Emplace(FViewportEntry{
+        Viewport,
+        eastl::move(EmptySurfaceLayer),
+        nullptr,
+        FDelegateHandle()
+    });
+    Viewports.Add(Viewport);
+
+    TELOS_LOG(LogCore, Info,
+        "[Engine] Created standalone offscreen scene viewport {}x{}.",
+        Viewport->GetRect().Width(),
+        Viewport->GetRect().Height());
+    return Viewport;
+}
+
 bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
 {
     auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();

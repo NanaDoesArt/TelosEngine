@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/DefaultEngine.h"
+#include "Engine/SceneViewport.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstance.h"
@@ -41,6 +42,7 @@ private:
     bool RunShaderValidationTests();
     bool InitializeGraphicsResources();
     bool CreatePrimitiveGrid();
+    bool InitializeOffscreenViewports();
     bool InitializeComputeTest();
     bool RunCopyQueueTest();
     bool RunVisualTests();
@@ -48,22 +50,10 @@ private:
     bool ReplaceIndexBuffer();
     bool ReplaceTexture();
     bool ReplaceProgram();
-    bool CreateTestProgram(
-        FShaderProgram& OutProgram,
-        const FShaderProgramSourceDesc& Source);
-    bool CreateTestTexture(FTexture& OutTexture);
-    bool RenderOffscreenTarget(FRenderTargetResource& Target, uint32_t DrawCount);
-    bool ValidateOffscreenReadback(FRenderTargetResource& Target);
+    bool ValidateOffscreenReadback(FSceneViewport& Viewport);
 
     TSharedPtr<FVertexBuffer> TestVertexBuffer;
     TSharedPtr<FIndexBuffer> TestIndexBuffer;
-    TSharedPtr<FShaderProgram> TestProgram;
-    TSharedPtr<FTexture> TestTexture;
-
-    FShaderUniform ViewProjectionUniform;
-    FShaderUniform WorldTransformsUniform;
-    FShaderUniform BaseColorSampler;
-
     TArray<WStaticMeshComponent*> TestPrimitives;
 
     TSharedObjectPtr<RStaticMesh> ReferenceMesh;
@@ -75,12 +65,11 @@ private:
     TSharedObjectPtr<RMaterialInstance> SceneMaterial;
     TSharedObjectPtr<RMaterialInstance> TextureReplacementMaterial;
     TSharedObjectPtr<RMaterialInstance> ShaderReplacementMaterial;
-    TUniquePtr<FRenderTargetResource> OffscreenTargetA;
-    TUniquePtr<FRenderTargetResource> OffscreenTargetB;
+    TSharedPtr<FSceneViewport> OffscreenViewportA;
+    TSharedPtr<FSceneViewport> OffscreenViewportB;
     TUniquePtr<FComputePass> ComputePass;
 
     uint64_t TestFrameNumber = 0;
-    double TestTimeSeconds = 0.0;
     bool bRenderTestsInitialized = false;
     bool bOffscreenReadbackAttempted = false;
 };

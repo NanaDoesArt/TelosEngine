@@ -4,6 +4,8 @@
 
 #include "Core.h"
 #include "Engine/Engine.h"
+#include "Engine/SceneViewport.h"
+#include "Engine/SceneViewportManager.h"
 #include "Config/ConfigSystem.h"
 #include "Misc/Paths.h"
 #include "GameFramework/World.h"
@@ -49,7 +51,6 @@ namespace
     // alternate with repeated ranges so compatible instances are scattered throughout
     // the original scene order instead of arriving in contiguous batches.
     constexpr uint32_t TestPrimitiveCount = 16384;
-    constexpr uint32_t TestOffscreenDrawCount = 80;
     constexpr uint32_t TestUniqueDrawCount = TestPrimitiveCount / 2;
     constexpr uint32_t TestInterleavedBatchVariantCount = 128;
     constexpr uint32_t TestInterleavedBatchPrimitiveCount = TestPrimitiveCount / 2;
@@ -77,23 +78,6 @@ namespace
         return Indices;
     }
 
-    FTransform3f MakeWorldTransform(uint32_t Index)
-    {
-        const uint32_t Column = Index % 10;
-        const uint32_t Row = Index / 10;
-        constexpr float GridSpacing = 0.50f;
-
-        FTransform3f Transform;
-        // Positive pitch maps local +X to world +Z and local +Z to world -X.
-        // This keeps the shared local-XY test triangle upright in the world YZ plane.
-        Transform.Translation = FVector3f(
-            5.0f,
-            (static_cast<float>(Column) - 4.5f) * GridSpacing,
-            (static_cast<float>(Row) - 3.5f) * GridSpacing);
-        Transform.Rotation = FRotator3f(90.0f, 0.0f, 0.0f);
-        Transform.Scale = FVector3f(0.28f, 0.28f, 1.0f);
-        return Transform;
-    }
 
     FTransform3f MakeStressWorldTransform(uint32_t Index)
     {
@@ -114,19 +98,6 @@ namespace
         return Transform;
     }
 
-    FMatrix4x4f MakeTestViewProjection(uint32_t DrawIndex)
-    {
-        // The offscreen stress target views the same world-space YZ grid head-on.
-        // Row-vector mapping: clip.x <- world.y, clip.y <- world.z.
-        FMatrix4x4f Matrix = FMatrix4x4f::Identity();
-        Matrix.At(0, 0) = 0.0f;
-        Matrix.At(1, 1) = 0.0f;
-        Matrix.At(2, 2) = 0.0f;
-        Matrix.At(1, 0) = 0.40f + static_cast<float>(DrawIndex) * 0.00002f;
-        Matrix.At(2, 1) = 0.40f;
-        Matrix.At(3, 2) = 0.50f;
-        return Matrix;
-    }
 
     bool ValidateTransformMath()
     {
@@ -226,22 +197,6 @@ namespace
         Desc.IncludeDirectories.Add(ShaderDirectory);
     }
 
-    FShaderProgramSourceDesc MakeGraphicsProgramSource(
-        bool bUniformAllocatorStress,
-        bool bAlternateFragment = false)
-    {
-        FShaderProgramSourceDesc Desc;
-        const FString ShaderPath = GetProjectShaderPath("RenderTestScene.slang");
-        Desc.VertexSourcePath = ShaderPath;
-        Desc.FragmentSourcePath = ShaderPath;
-        Desc.VertexEntryPoint = bUniformAllocatorStress
-            ? "VSUniformAllocatorStress" : "VSMain";
-        Desc.FragmentEntryPoint = bAlternateFragment ? "PSAlternate" : "PSMain";
-        Desc.DebugName = "RenderTestSharedGraphicsProgram";
-        Desc.bKeepIntermediate = true;
-        SetProjectShaderSourceMetadata(Desc, "RenderTestScene.slang");
-        return Desc;
-    }
 
     FShaderProgramSourceDesc MakeComputeProgramSource()
     {
@@ -2262,6 +2217,12 @@ bool RRenderTestEngine::InitializeRenderTests()
             TestPrimitives.Num(), TestPrimitiveCount);
         return false;
     }
+    if (!InitializeOffscreenViewports())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Standalone scene viewport creation failed.");
+        return false;
+    }
     TELOS_LOG(LogCore, Info, "[TRACE] init: graphics resources + grid done");
     if (!InitializeComputeTest())
         TELOS_LOG(LogCore, Error,
@@ -2419,37 +2380,6 @@ bool RRenderTestEngine::RunShaderValidationTests()
     return true;
 }
 
-bool RRenderTestEngine::CreateTestProgram(
-    FShaderProgram& OutProgram,
-    const FShaderProgramSourceDesc& Source)
-{
-    FRenderDevice* Device = GetRenderDevice();
-    IShaderProgramFactory* ShaderFactory = GetShaderProgramFactory();
-    if (!Device || !ShaderFactory)
-        return false;
-
-    return ShaderFactory->CreateProgram(*Device, Source, OutProgram)
-        && OutProgram.IsValid();
-}
-
-bool RRenderTestEngine::CreateTestTexture(FTexture& OutTexture)
-{
-    FRenderDevice* Device = GetRenderDevice();
-    if (!Device)
-        return false;
-
-    FTextureDesc Desc;
-    Desc.Width = 1;
-    Desc.Height = 1;
-    Desc.Format = EPixelFormat::RGBA8;
-    if (!OutTexture.Create(*Device, Desc))
-        return false;
-
-    constexpr std::array<uint8_t, 4> Texel{{192, 192, 192, 255}};
-    return OutTexture.Update(0, 0, 0, 1, 1, Texel.data(),
-        static_cast<uint32_t>(Texel.size()));
-}
-
 bool RRenderTestEngine::InitializeGraphicsResources()
 {
     FRenderDevice* Device = GetRenderDevice();
@@ -2458,13 +2388,7 @@ bool RRenderTestEngine::InitializeGraphicsResources()
 
     TestVertexBuffer = MakeShared<FVertexBuffer>();
     TestIndexBuffer = MakeShared<FIndexBuffer>();
-    TestProgram = MakeShared<FShaderProgram>();
-    TestTexture = MakeShared<FTexture>();
-    OffscreenTargetA = MakeUnique<FRenderTargetResource>();
-    OffscreenTargetB = MakeUnique<FRenderTargetResource>();
 
-    const FShaderProgramSourceDesc ProgramSource =
-        MakeGraphicsProgramSource(UniformAllocatorStress);
     constexpr auto Vertices = MakeTestTriangleVertices();
     const auto Indices = MakeTestIndexBufferData();
 
@@ -2474,48 +2398,31 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     VertexDesc.Layout.Stride = static_cast<uint16_t>(sizeof(FRenderTestVertex));
     VertexDesc.Layout.AttributeCount = 5;
     VertexDesc.Layout.Attributes[0] = {
-        ERenderVertexElement::Position,
-        ERenderVertexFormat::Float3,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, Position))
-    };
+        ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Position))};
     VertexDesc.Layout.Attributes[1] = {
-        ERenderVertexElement::Normal,
-        ERenderVertexFormat::Float3,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, Normal))
-    };
+        ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Normal))};
     VertexDesc.Layout.Attributes[2] = {
-        ERenderVertexElement::TexCoord0,
-        ERenderVertexFormat::Float2,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV0))
-    };
+        ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV0))};
     VertexDesc.Layout.Attributes[3] = {
-        ERenderVertexElement::TexCoord1,
-        ERenderVertexFormat::Float2,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV1))
-    };
+        ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV1))};
     VertexDesc.Layout.Attributes[4] = {
-        ERenderVertexElement::Color0,
-        ERenderVertexFormat::UNorm8x4,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, Color))
-    };
+        ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
+        static_cast<uint16_t>(offsetof(FRenderTestVertex, Color))};
 
     FRenderIndexBufferDesc IndexDesc;
     IndexDesc.DebugName = "RenderTestSharedTriangleIndices";
     IndexDesc.Size = static_cast<uint32_t>(sizeof(Indices));
 
-    FRenderTargetResourceDesc TargetDesc;
-    TargetDesc.Width = TestTargetWidth;
-    TargetDesc.Height = TestTargetHeight;
-    TargetDesc.ColorFormat = EPixelFormat::RGBA8;
-
     bool bResourcesCreated = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc,
-            &ProgramSource, &bResourcesCreated]()
+        [this, Device, &VertexDesc, Vertices, &IndexDesc, Indices, &bResourcesCreated]()
         {
             bResourcesCreated = Device->ExecuteRHICommand(
-                [this, &VertexDesc, Vertices, &IndexDesc, Indices, &TargetDesc,
-                    &ProgramSource](IRHIDevice&)
+                [this, &VertexDesc, Vertices, &IndexDesc, Indices](IRHIDevice&)
                 {
                     if (!RunShaderValidationTests())
                     {
@@ -2523,39 +2430,16 @@ bool RRenderTestEngine::InitializeGraphicsResources()
                             "[RenderTest] Shader validation regression tests failed.");
                         return false;
                     }
-
                     if (!TestVertexBuffer->Create(*GetRenderDevice(), VertexDesc, Vertices.data()))
                     {
-                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create the shared vertex buffer.");
+                        TELOS_LOG(LogCore, Error,
+                            "[RenderTest] Failed to create the shared vertex buffer.");
                         return false;
                     }
                     if (!TestIndexBuffer->Create(*GetRenderDevice(), IndexDesc, Indices.data()))
                     {
-                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create the shared index buffer.");
-                        return false;
-                    }
-                    if (!CreateTestProgram(*TestProgram, ProgramSource))
-                    {
                         TELOS_LOG(LogCore, Error,
-                            "[RenderTest] Failed to compile or create graphics program '{}'.",
-                            "RenderTestSharedGraphicsProgram");
-                        return false;
-                    }
-                    if (!CreateTestTexture(*TestTexture))
-                    {
-                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create or upload the shared test texture.");
-                        return false;
-                    }
-                    if (!OffscreenTargetA->Create(*GetRenderDevice(), TargetDesc))
-                    {
-                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create offscreen target A ({}x{}).",
-                            TargetDesc.Width, TargetDesc.Height);
-                        return false;
-                    }
-                    if (!OffscreenTargetB->Create(*GetRenderDevice(), TargetDesc))
-                    {
-                        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to create offscreen target B ({}x{}).",
-                            TargetDesc.Width, TargetDesc.Height);
+                            "[RenderTest] Failed to create the shared index buffer.");
                         return false;
                     }
                     return true;
@@ -2572,37 +2456,6 @@ bool RRenderTestEngine::InitializeGraphicsResources()
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest] The RHI resource-creation command failed; see the first resource error above.");
-        return false;
-    }
-
-    FShaderUniformDesc ViewProjectionDesc;
-    ViewProjectionDesc.Name = "u_viewProjection";
-    FShaderUniformDesc WorldTransformsDesc;
-    WorldTransformsDesc.Name = "u_worldTransforms";
-    FShaderUniformDesc SamplerDesc;
-    SamplerDesc.Name = "u_baseColorSampler";
-
-    if (!ViewProjectionUniform.Create(ViewProjectionDesc))
-    {
-        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize uniform '{}'.",
-            ViewProjectionDesc.Name.CStr());
-        return false;
-    }
-    if (!WorldTransformsUniform.Create(WorldTransformsDesc))
-    {
-        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize uniform '{}'.",
-            WorldTransformsDesc.Name.CStr());
-        return false;
-    }
-    if (!BaseColorSampler.Create(SamplerDesc))
-    {
-        TELOS_LOG(LogCore, Error, "[RenderTest] Failed to initialize sampler '{}'.",
-            SamplerDesc.Name.CStr());
-        return false;
-    }
-    if (!TestProgram->FindUniformBinding("u_time"))
-    {
-        TELOS_LOG(LogCore, Error, "[RenderTest] Shared procedural program is missing uniform 'u_time'.");
         return false;
     }
     return true;
@@ -2625,8 +2478,7 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
             return false;
         }
 
-        WStaticMeshComponent* Primitive =
-            NewObject<WStaticMeshComponent>(Owner);
+        WStaticMeshComponent* Primitive = NewObject<WStaticMeshComponent>(Owner);
         if (!Primitive)
         {
             TELOS_LOG(LogCore, Error,
@@ -2643,9 +2495,6 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
             return false;
         }
 
-        // Even-indexed primitives address unique index ranges. Odd-indexed
-        // primitives cycle through 128 shared ranges, interleaved in submission
-        // order. The renderer's opaque sort should gather each compatible group.
         const uint32_t PrimitiveOrdinal = Index / 2;
         const uint32_t TriangleRange = (Index % 2 == 0)
             ? PrimitiveOrdinal
@@ -2657,6 +2506,40 @@ bool RRenderTestEngine::CreatePrimitiveGrid()
     }
 
     return TestPrimitives.Num() == static_cast<int32_t>(TestPrimitiveCount);
+}
+
+bool RRenderTestEngine::InitializeOffscreenViewports()
+{
+    FRenderDevice* Device = GetRenderDevice();
+    FSceneViewportManager* ViewportManager = GetSceneViewportManager();
+    RWorld* World = GetWorld();
+    if (!Device || !ViewportManager || !World)
+        return false;
+
+    FSceneViewportDefinition Definition;
+    Definition.DebugName = "RenderTestOffscreenSceneA";
+    Definition.ClearColor = FLinearColor(0.025f, 0.035f, 0.05f, 1.0f);
+    OffscreenViewportA = ViewportManager->CreateOffscreenViewport(
+        Definition, TestTargetWidth, TestTargetHeight, *Device, World);
+    if (!OffscreenViewportA.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Failed to create offscreen scene viewport A.");
+        return false;
+    }
+
+    Definition.DebugName = "RenderTestOffscreenSceneB";
+    OffscreenViewportB = ViewportManager->CreateOffscreenViewport(
+        Definition, TestTargetWidth, TestTargetHeight, *Device, World);
+    if (!OffscreenViewportB.IsValid())
+    {
+        ViewportManager->DestroyViewport(*OffscreenViewportA);
+        OffscreenViewportA.Reset();
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Failed to create offscreen scene viewport B.");
+        return false;
+    }
+    return true;
 }
 
 bool RRenderTestEngine::InitializeComputeTest()
@@ -2872,127 +2755,53 @@ bool RRenderTestEngine::RunCopyQueueTest()
     return bCopied;
 }
 
-bool RRenderTestEngine::RenderOffscreenTarget(FRenderTargetResource& Target, uint32_t DrawCount)
+bool RRenderTestEngine::ValidateOffscreenReadback(FSceneViewport& Viewport)
 {
     FRenderDevice* Device = GetRenderDevice();
-    if (!Device || !TestVertexBuffer.IsValid() || !TestIndexBuffer.IsValid()
-        || !TestProgram.IsValid() || !TestTexture.IsValid() || !Target.IsValid())
-    {
+    FTexture* ColorTexture = Viewport.GetSceneTexture();
+    FTexture2D* NeutralTexture = NeutralTextureAsset.IsValid()
+        ? NeutralTextureAsset->GetTextureResource()
+        : nullptr;
+    const FIntRect ViewRect = Viewport.GetRect();
+    const uint32_t Width = ViewRect.Width() > 0
+        ? static_cast<uint32_t>(ViewRect.Width()) : 0;
+    const uint32_t Height = ViewRect.Height() > 0
+        ? static_cast<uint32_t>(ViewRect.Height()) : 0;
+    if (!Device || !ColorTexture || !ColorTexture->GetRHITexture()
+        || !NeutralTexture || !NeutralTexture->GetRHITexture()
+        || Width == 0 || Height == 0)
         return false;
-    }
-
-    const float TimeSeconds = static_cast<float>(TestTimeSeconds);
-    bool bSubmitted = false;
-    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Target, DrawCount, TimeSeconds, &bSubmitted]()
-        {
-            bSubmitted = Device->ExecuteRHICommand(
-                [this, &Target, DrawCount, TimeSeconds](IRHIDevice&)
-                {
-                    if (!Target.BeginFrame())
-                        return false;
-
-                    FRenderPass* Pass = Target.GetPrimaryPass();
-                    if (!Pass)
-                    {
-                        Target.EndFrame();
-                        return false;
-                    }
-
-                    Pass->SetClearColor(FLinearColor(0.025f, 0.035f, 0.05f, 1.0f));
-                    if (!Pass->Begin(Target, Target.GetRect()))
-                    {
-                        Target.EndFrame();
-                        return false;
-                    }
-
-                    FRenderPipelineState PipelineState;
-                    PipelineState.CullMode = ERenderCullMode::None;
-                    PipelineState.bDepthTest = false;
-                    PipelineState.bDepthWrite = false;
-                    Pass->SetPipelineState(PipelineState);
-
-                    FShaderUniform* TimeUniform = TestProgram->FindUniformBinding("u_time");
-                    FShaderUniform* TintUniform = TestProgram->FindUniformBinding("u_tint");
-                    if (!TimeUniform || !TintUniform)
-                    {
-                        Target.EndFrame();
-                        return false;
-                    }
-
-                    constexpr std::array<float, 4> Tint{{1.0f, 1.0f, 1.0f, 1.0f}};
-                    bool bDrawsSucceeded =
-                        Pass->BindVertexBuffer(TestVertexBuffer)
-                        && Pass->BindIndexBuffer(TestIndexBuffer)
-                        && Pass->BindProgram(TestProgram)
-                        && Pass->BindTexture(0, BaseColorSampler, TestTexture)
-                        && Pass->SetUniform(*TimeUniform, &TimeSeconds, 1)
-                        && Pass->SetUniform(*TintUniform, Tint.data(), 1);
-
-                    for (uint32_t Index = 0; bDrawsSucceeded && Index < DrawCount; ++Index)
-                    {
-                        if (Index > 0 && !Pass->BeginDrawUniforms(true))
-                        {
-                            bDrawsSucceeded = false;
-                            break;
-                        }
-
-                        const FMatrix4x4f ViewProjection = MakeTestViewProjection(Index);
-                        const FMatrix4x4f WorldTransform = MakeWorldTransform(Index).ToMatrix();
-                        if (!Pass->SetUniform(ViewProjectionUniform, &ViewProjection, 1)
-                            || !Pass->SetUniform(WorldTransformsUniform, &WorldTransform, 1)
-                            || !Pass->DrawIndexed(3, 0))
-                        {
-                            bDrawsSucceeded = false;
-                            break;
-                        }
-                    }
-
-                    const bool bPassSubmitted = Pass->End();
-                    const bool bFrameEnded = Target.EndFrame();
-                    return bDrawsSucceeded && bPassSubmitted && bFrameEnded;
-                });
-        });
-
-    return bRenderThreadExecuted && bSubmitted;
-}
-
-bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
-{
-    FRenderDevice* Device = GetRenderDevice();
-    FTexture* ColorTexture = Target.GetColorTexture();
-    if (!Device || !ColorTexture || !ColorTexture->GetRHITexture())
-        return false;
+    IRHITexture* SourceTextureResource = NeutralTexture->GetRHITexture();
 
     bool bReadbackValid = false;
     bool bDetailedFailureLogged = false;
     const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Target, ColorTexture, &bReadbackValid, &bDetailedFailureLogged]()
+        [this, Device, ColorTexture, SourceTextureResource, Width, Height,
+            &bReadbackValid, &bDetailedFailureLogged]()
         {
             bReadbackValid = Device->ExecuteRHICommand(
-                [this, &Target, ColorTexture, &bDetailedFailureLogged](IRHIDevice& RHI)
+                [this, ColorTexture, SourceTextureResource, Width, Height,
+                    &bDetailedFailureLogged](IRHIDevice& RHI)
                 {
                     IRHICommandQueue* CopyQueue =
                         RHI.GetCommandQueue(ERHICommandQueueType::Copy);
-                    IRHITexture* TestTextureResource =
-                        TestTexture.IsValid() ? TestTexture->GetRHITexture() : nullptr;
-                    if (!CopyQueue || !TestTextureResource)
+                    if (!CopyQueue || !SourceTextureResource)
                     {
                         TELOS_LOG(LogCore, Error,
-                            "[RenderTest] Copy queue or source test texture unavailable; required readback cannot run.");
+                            "[RenderTest] Copy queue or authored material texture unavailable; required readback cannot run.");
                         return false;
                     }
 
-                    constexpr uint32_t BytesPerPixel = 4; // Test target is RGBA8.
+                    constexpr uint32_t BytesPerPixel = 4; // Scene viewport target is BGRA8.
                     const uint64_t MinimumRowPitch =
-                        static_cast<uint64_t>(Target.GetWidth()) * BytesPerPixel;
+                        static_cast<uint64_t>(Width) * BytesPerPixel;
                     const uint32_t RowAlignment = std::max(
                         1u, RHI.GetCapabilities().TextureTransferRowPitchAlignment);
                     const uint64_t RowPitch =
                         ((MinimumRowPitch + RowAlignment - 1) / RowAlignment) * RowAlignment;
                     const uint32_t SliceAlignment = std::max(
                         1u, RHI.GetCapabilities().TextureTransferSlicePitchAlignment);
-                    const uint64_t MinimumSlicePitch = RowPitch * Target.GetHeight();
+                    const uint64_t MinimumSlicePitch = RowPitch * Height;
                     const uint64_t SlicePitch =
                         ((MinimumSlicePitch + SliceAlignment - 1) / SliceAlignment) * SliceAlignment;
                     if (RowPitch > UINT32_MAX || SlicePitch > UINT32_MAX)
@@ -3003,8 +2812,8 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     Layout.SlicePitch = static_cast<uint32_t>(SlicePitch);
 
                     FRHITextureRegion Region;
-                    Region.Width = Target.GetWidth();
-                    Region.Height = Target.GetHeight();
+                    Region.Width = Width;
+                    Region.Height = Height;
                     Region.Depth = 1;
 
                     FRHIBufferCreateDesc ReadbackDesc;
@@ -3020,27 +2829,27 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     if (TextureRowPitch > UINT32_MAX || TextureSlicePitch > UINT32_MAX)
                         return false;
 
-                    FRHITextureDataLayout TestTextureLayout;
-                    TestTextureLayout.RowPitch = static_cast<uint32_t>(TextureRowPitch);
-                    TestTextureLayout.SlicePitch = static_cast<uint32_t>(TextureSlicePitch);
+                    FRHITextureDataLayout MaterialTextureLayout;
+                    MaterialTextureLayout.RowPitch = static_cast<uint32_t>(TextureRowPitch);
+                    MaterialTextureLayout.SlicePitch = static_cast<uint32_t>(TextureSlicePitch);
 
-                    FRHITextureRegion TestTextureRegion;
-                    TestTextureRegion.Width = 1;
-                    TestTextureRegion.Height = 1;
-                    TestTextureRegion.Depth = 1;
+                    FRHITextureRegion MaterialTextureRegion;
+                    MaterialTextureRegion.Width = 1;
+                    MaterialTextureRegion.Height = 1;
+                    MaterialTextureRegion.Depth = 1;
 
-                    FRHIBufferCreateDesc TestTextureReadbackDesc;
-                    TestTextureReadbackDesc.Size = TextureSlicePitch;
-                    TestTextureReadbackDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
-                    TestTextureReadbackDesc.bHostReadable = true;
-                    TestTextureReadbackDesc.DebugName = "RenderTestSourceTextureReadback";
+                    FRHIBufferCreateDesc MaterialTextureReadbackDesc;
+                    MaterialTextureReadbackDesc.Size = TextureSlicePitch;
+                    MaterialTextureReadbackDesc.Usage = ERHIBufferUsageFlags::TransferDestination;
+                    MaterialTextureReadbackDesc.bHostReadable = true;
+                    MaterialTextureReadbackDesc.DebugName = "RenderTestAuthoredMaterialTextureReadback";
 
                     TUniquePtr<IRHIBuffer> ReadbackBuffer = RHI.CreateBuffer(ReadbackDesc);
-                    TUniquePtr<IRHIBuffer> TestTextureReadbackBuffer =
-                        RHI.CreateBuffer(TestTextureReadbackDesc);
+                    TUniquePtr<IRHIBuffer> MaterialTextureReadbackBuffer =
+                        RHI.CreateBuffer(MaterialTextureReadbackDesc);
                     TUniquePtr<IRHICommandAllocator> Allocator =
                         RHI.CreateCommandAllocator(ERHICommandQueueType::Copy);
-                    if (!ReadbackBuffer.IsValid() || !TestTextureReadbackBuffer.IsValid()
+                    if (!ReadbackBuffer.IsValid() || !MaterialTextureReadbackBuffer.IsValid()
                         || !Allocator.IsValid())
                         return false;
 
@@ -3064,25 +2873,25 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     BackToShaderResource.Before = ERHIResourceState::CopySource;
                     BackToShaderResource.After = ERHIResourceState::ShaderResource;
 
-                    FRHIResourceBarrierDesc TestTextureToCopySource;
-                    TestTextureToCopySource.Resource = TestTextureResource;
-                    TestTextureToCopySource.Before = ERHIResourceState::ShaderResource;
-                    TestTextureToCopySource.After = ERHIResourceState::CopySource;
+                    FRHIResourceBarrierDesc MaterialTextureToCopySource;
+                    MaterialTextureToCopySource.Resource = SourceTextureResource;
+                    MaterialTextureToCopySource.Before = ERHIResourceState::ShaderResource;
+                    MaterialTextureToCopySource.After = ERHIResourceState::CopySource;
 
-                    FRHIResourceBarrierDesc TestTextureBackToShaderResource;
-                    TestTextureBackToShaderResource.Resource = TestTextureResource;
-                    TestTextureBackToShaderResource.Before = ERHIResourceState::CopySource;
-                    TestTextureBackToShaderResource.After = ERHIResourceState::ShaderResource;
+                    FRHIResourceBarrierDesc MaterialTextureBackToShaderResource;
+                    MaterialTextureBackToShaderResource.Resource = SourceTextureResource;
+                    MaterialTextureBackToShaderResource.Before = ERHIResourceState::CopySource;
+                    MaterialTextureBackToShaderResource.After = ERHIResourceState::ShaderResource;
 
                     if (!CommandList->ResourceBarrier(&ToCopySource, 1)
-                        || !CommandList->ResourceBarrier(&TestTextureToCopySource, 1)
+                        || !CommandList->ResourceBarrier(&MaterialTextureToCopySource, 1)
                         || !CommandList->CopyTextureToBuffer(
                             *ReadbackBuffer, Layout, *SourceTexture, Region)
                         || !CommandList->CopyTextureToBuffer(
-                            *TestTextureReadbackBuffer, TestTextureLayout,
-                            *TestTextureResource, TestTextureRegion)
+                            *MaterialTextureReadbackBuffer, MaterialTextureLayout,
+                            *SourceTextureResource, MaterialTextureRegion)
                         || !CommandList->ResourceBarrier(&BackToShaderResource, 1)
-                        || !CommandList->ResourceBarrier(&TestTextureBackToShaderResource, 1)
+                        || !CommandList->ResourceBarrier(&MaterialTextureBackToShaderResource, 1)
                         || !CommandList->End())
                     {
                         return false;
@@ -3122,30 +2931,30 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
                     }
 
                     TArray<uint8_t> Pixels;
-                    TArray<uint8_t> TestTexturePixels;
+                    TArray<uint8_t> MaterialTexturePixels;
                     Pixels.SetNum(static_cast<int32_t>(SlicePitch));
-                    TestTexturePixels.SetNum(static_cast<int32_t>(TextureSlicePitch));
+                    MaterialTexturePixels.SetNum(static_cast<int32_t>(TextureSlicePitch));
                     if (!ReadbackBuffer->Readback(0, Pixels.GetData(), SlicePitch)
-                        || !TestTextureReadbackBuffer->Readback(
-                            0, TestTexturePixels.GetData(), TextureSlicePitch))
+                        || !MaterialTextureReadbackBuffer->Readback(
+                            0, MaterialTexturePixels.GetData(), TextureSlicePitch))
                         return false;
 
-                    const uint8_t SourceR = TestTexturePixels[0];
-                    const uint8_t SourceG = TestTexturePixels[1];
-                    const uint8_t SourceB = TestTexturePixels[2];
-                    const uint8_t SourceA = TestTexturePixels[3];
+                    const uint8_t SourceR = MaterialTexturePixels[0];
+                    const uint8_t SourceG = MaterialTexturePixels[1];
+                    const uint8_t SourceB = MaterialTexturePixels[2];
+                    const uint8_t SourceA = MaterialTexturePixels[3];
                     const bool bSourceTextureIsNeutralGray =
                         SourceR == 192 && SourceG == 192 && SourceB == 192 && SourceA == 255;
                     uint64_t ColoredPixelCount = 0;
                     uint8_t MinColor[3] = { 255, 255, 255 };
                     uint8_t MaxColor[3] = { 0, 0, 0 };
-                    uint32_t MinX = Target.GetWidth();
-                    uint32_t MinY = Target.GetHeight();
+                    uint32_t MinX = Width;
+                    uint32_t MinY = Height;
                     uint32_t MaxX = 0;
                     uint32_t MaxY = 0;
-                    for (uint32_t Y = 0; Y < Target.GetHeight(); ++Y)
+                    for (uint32_t Y = 0; Y < Height; ++Y)
                     {
-                        for (uint32_t X = 0; X < Target.GetWidth(); ++X)
+                        for (uint32_t X = 0; X < Width; ++X)
                         {
                             const size_t Offset = static_cast<size_t>(Y) * Layout.RowPitch
                                 + static_cast<size_t>(X) * BytesPerPixel;
@@ -3211,135 +3020,41 @@ bool RRenderTestEngine::ValidateOffscreenReadback(FRenderTargetResource& Target)
 
 bool RRenderTestEngine::ReplaceVertexBuffer()
 {
-    FRenderDevice* Device = GetRenderDevice();
-    if (!Device)
+    if (!VertexReplacementMesh.IsValid() || TestPrimitives.IsEmpty())
         return false;
-
-    constexpr auto Vertices = MakeTestTriangleVertices();
-    FRenderVertexBufferDesc Desc;
-    Desc.DebugName = "RenderTestReplacementVertices";
-    Desc.Size = static_cast<uint32_t>(sizeof(Vertices));
-    Desc.Layout.Stride = static_cast<uint16_t>(sizeof(FRenderTestVertex));
-    Desc.Layout.AttributeCount = 5;
-    Desc.Layout.Attributes[0] = {
-        ERenderVertexElement::Position, ERenderVertexFormat::Float3,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, Position))};
-    Desc.Layout.Attributes[1] = {
-        ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, Normal))};
-    Desc.Layout.Attributes[2] = {
-        ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV0))};
-    Desc.Layout.Attributes[3] = {
-        ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, UV1))};
-    Desc.Layout.Attributes[4] = {
-        ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
-        static_cast<uint16_t>(offsetof(FRenderTestVertex, Color))};
-
-    TSharedPtr<FVertexBuffer> Replacement = MakeShared<FVertexBuffer>();
-    bool bCreated = false;
-    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Replacement, &Desc, Vertices, &bCreated]()
-        {
-            bCreated = Device->ExecuteRHICommand([this, &Replacement, &Desc, Vertices](IRHIDevice&)
-            {
-                return Replacement->Create(*GetRenderDevice(), Desc, Vertices.data());
-            });
-        });
-    if (!bRenderThreadExecuted || !bCreated)
-        return false;
-
     for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
             Primitive->SetStaticMesh(VertexReplacementMesh.Get());
-    TestVertexBuffer = Replacement;
     return true;
 }
 
 bool RRenderTestEngine::ReplaceIndexBuffer()
 {
-    FRenderDevice* Device = GetRenderDevice();
-    if (!Device)
+    if (!IndexReplacementMesh.IsValid() || TestPrimitives.IsEmpty())
         return false;
-
-    const auto Indices = MakeTestIndexBufferData();
-    FRenderIndexBufferDesc Desc;
-    Desc.DebugName = "RenderTestReplacementIndices";
-    Desc.Size = static_cast<uint32_t>(sizeof(Indices));
-
-    TSharedPtr<FIndexBuffer> Replacement = MakeShared<FIndexBuffer>();
-    bool bCreated = false;
-    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Replacement, &Desc, Indices, &bCreated]()
-        {
-            bCreated = Device->ExecuteRHICommand([this, &Replacement, &Desc, Indices](IRHIDevice&)
-            {
-                return Replacement->Create(*GetRenderDevice(), Desc, Indices.data());
-            });
-        });
-    if (!bRenderThreadExecuted || !bCreated)
-        return false;
-
     for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
             Primitive->SetStaticMesh(IndexReplacementMesh.Get());
-    TestIndexBuffer = Replacement;
     return true;
 }
 
 bool RRenderTestEngine::ReplaceTexture()
 {
-    FRenderDevice* Device = GetRenderDevice();
-    if (!Device)
+    if (!TextureReplacementMaterial.IsValid() || TestPrimitives.IsEmpty())
         return false;
-
-    TSharedPtr<FTexture> Replacement = MakeShared<FTexture>();
-    bool bCreated = false;
-    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Replacement, &bCreated]()
-        {
-            bCreated = Device->ExecuteRHICommand([this, &Replacement](IRHIDevice&)
-            {
-                return CreateTestTexture(*Replacement);
-            });
-        });
-    if (!bRenderThreadExecuted || !bCreated)
-        return false;
-
     for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
             Primitive->SetMaterial(TextureReplacementMaterial.Get());
-    TestTexture = Replacement;
     return true;
 }
 
 bool RRenderTestEngine::ReplaceProgram()
 {
-    FRenderDevice* Device = GetRenderDevice();
-    if (!Device)
+    if (!ShaderReplacementMaterial.IsValid() || TestPrimitives.IsEmpty())
         return false;
-
-    const FShaderProgramSourceDesc ReplacementSource =
-        MakeGraphicsProgramSource(UniformAllocatorStress, true);
-    TSharedPtr<FShaderProgram> Replacement = MakeShared<FShaderProgram>();
-    bool bCreated = false;
-    const bool bRenderThreadExecuted = ExecuteRenderThreadCommand(
-        [this, Device, &Replacement, &ReplacementSource, &bCreated]()
-        {
-            bCreated = Device->ExecuteRHICommand(
-                [this, &Replacement, &ReplacementSource](IRHIDevice&)
-                {
-                    return CreateTestProgram(*Replacement, ReplacementSource);
-                });
-        });
-    if (!bRenderThreadExecuted || !bCreated)
-        return false;
-
     for (WStaticMeshComponent* Primitive : TestPrimitives)
         if (Primitive)
             Primitive->SetMaterial(ShaderReplacementMaterial.Get());
-    TestProgram = Replacement;
     return true;
 }
 
@@ -3350,43 +3065,26 @@ void RRenderTestEngine::Tick(const FFrameTime& FrameTime)
         return;
 
     ++TestFrameNumber;
-    // u_time for the offscreen stress loop must follow real elapsed time,
-    // matching the scene renderer's wall-clock u_time accumulation.
-    TestTimeSeconds = std::isfinite(FrameTime.TimeSeconds)
-        ? std::fmod(std::max(0.0, FrameTime.TimeSeconds), 4096.0)
-        : 0.0;
-
-    // Run offscreen validation for the first five frames only. These targets
-    // are not part of the steady-state benchmark unless stress is requested.
     const bool bRunOffscreenStress =
         ContinuousOffscreenStress || TestFrameNumber <= 5;
-    if (bRunOffscreenStress)
-    {
-        if (OffscreenTargetA.IsValid())
-        {
-            const bool bOffA = RenderOffscreenTarget(*OffscreenTargetA, TestOffscreenDrawCount);
-            if (!bOffA)
-            {
-                TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target A failed to record or submit its draw workload.");
-                RequestExit(1);
-                return;
-            }
-            else if (TestFrameNumber == 1 && !bOffscreenReadbackAttempted)
-            {
-                bOffscreenReadbackAttempted = true;
-                ValidateOffscreenReadback(*OffscreenTargetA);
-            }
-        }
+    if (OffscreenViewportA.IsValid())
+        OffscreenViewportA->SetRenderEnabled(bRunOffscreenStress);
+    if (OffscreenViewportB.IsValid())
+        OffscreenViewportB->SetRenderEnabled(bRunOffscreenStress);
 
-        const bool bOffB = OffscreenTargetB.IsValid()
-            && RenderOffscreenTarget(*OffscreenTargetB, TestOffscreenDrawCount);
-        if (OffscreenTargetB.IsValid() && !bOffB)
+    // Base Tick already enqueued the current scene-render command. This synchronous
+    // readback follows that command and validates SceneRenderer's offscreen output.
+    if (TestFrameNumber == 2 && !bOffscreenReadbackAttempted
+        && OffscreenViewportA.IsValid())
+    {
+        bOffscreenReadbackAttempted = true;
+        if (!ValidateOffscreenReadback(*OffscreenViewportA))
         {
-            TELOS_LOG(LogCore, Error, "[RenderTest] Offscreen target B failed to record or submit its draw workload.");
-            RequestExit(1);
-            return;
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest] Scene-rendered offscreen readback validation failed.");
         }
     }
+
     if (TestFrameNumber == 4 && ComputePass.IsValid())
     {
         bool bComputeFencePassed = false;
@@ -3428,23 +3126,19 @@ void RRenderTestEngine::Shutdown()
                 Device->ExecuteRHICommand([this](IRHIDevice&)
                 {
                     ComputePass.Reset();
-                    OffscreenTargetA.Reset();
-                    OffscreenTargetB.Reset();
                     return true;
                 });
             }
         });
     }
 
-    // World scenes still retain the component resources here. Their teardown in
-    // RDefaultEngine/REngine drains graphics work before the RHI device is destroyed.
-    TestTexture.Reset();
-    TestProgram.Reset();
+    // The viewport manager owns both targets and destroys them after draining
+    // prepared frames during base Engine shutdown.
+    OffscreenViewportA.Reset();
+    OffscreenViewportB.Reset();
     TestIndexBuffer.Reset();
     TestVertexBuffer.Reset();
 
-    // Components are destroyed by the base engine shutdown. Release this
-    // engine's asset pins first, while the /Game package is still mounted.
     ReferenceMesh.Reset();
     StressMesh.Reset();
     VertexReplacementMesh.Reset();

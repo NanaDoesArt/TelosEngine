@@ -8,6 +8,8 @@
 #include "Engine/FrameTime.h"
 #include "Engine/FrameMetrics.h"
 #include "Engine/RenderThread.h"
+
+#include <type_traits>
 #include "RenderCore/RenderDevice.h"
 #include "Subsystems/Subsystem.h"
 #include "Containers/Array.h"
@@ -93,6 +95,16 @@ protected:
     // Execute backend work on the Render Thread. RHI backends with a dedicated
     // submission thread may then marshal the operation to that owner internally.
     bool ExecuteRenderThreadCommand(FRenderThread::FCommand Command);
+
+    template <typename Functor>
+        requires (!std::is_same_v<std::remove_cvref_t<Functor>, FRenderThread::FCommand>)
+    bool ExecuteRenderThreadCommand(Functor&& InCommand)
+    {
+        FRenderThread::FCommand Command;
+        Command.BindLambda(eastl::forward<Functor>(InCommand));
+        return ExecuteRenderThreadCommand(eastl::move(Command));
+    }
+
     FRendererSceneManager* GetRendererSceneManager() const { return RendererScenes.Get(); }
     FSceneViewportManager* GetSceneViewportManager() const { return SceneViewportManager.Get(); }
 

@@ -35,6 +35,15 @@ public:
         IShaderProgramFactory& ShaderPrograms,
         RWorld* InWorld = nullptr);
 
+    // Standalone offscreen targets use the same prepared scene-render path,
+    // without adding a compositor layer to a window.
+    TSharedPtr<FSceneViewport> CreateOffscreenViewport(
+        const FSceneViewportDefinition& Definition,
+        uint32_t TargetWidth,
+        uint32_t TargetHeight,
+        FRenderDevice& Device,
+        RWorld* InWorld = nullptr);
+
     bool DestroyViewport(FSceneViewport& Viewport);
     void DestroyAllViewports();
 

@@ -85,6 +85,7 @@ void FSceneViewport::Destroy()
 {
     AdvanceStateGeneration();
     WorldId = 0;
+    bRenderEnabled = true;
     SceneRenderer.Reset();
     Pass.Reset();
     bFocused = false;
@@ -101,6 +102,12 @@ void FSceneViewport::ClearSceneTarget()
     Pass->SetClearColor(Definition.ClearColor);
     Pass->Begin(*OwnedTarget, OwnedTarget->GetRect());
     Pass->End();
+}
+
+void FSceneViewport::SetRenderEnabled(bool bEnabled)
+{
+    FThreadContext::CheckGameThread("FSceneViewport::SetRenderEnabled");
+    bRenderEnabled = bEnabled;
 }
 
 void FSceneViewport::SetWorld(RWorld* InWorld)
@@ -128,8 +135,9 @@ bool FSceneViewport::BuildRenderSnapshot(
     OutData.SceneId = WorldId;
     OutData.ViewportGeneration = StateGeneration;
     OutData.TimeSeconds = TimeSeconds;
+    OutData.bRenderEnabled = bRenderEnabled;
 
-    if (!IsViewportValid())
+    if (!bRenderEnabled || !IsViewportValid())
         return false;
 
     RWorld* World = GetWorld();
@@ -207,7 +215,7 @@ void FSceneViewport::RenderPreparedScene(
 {
     FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
 
-    if (!IsViewportValid())
+    if (!RenderData.bRenderEnabled || !IsViewportValid())
         return;
 
     // A queued snapshot may outlive a target resize. Never apply an old view rect
