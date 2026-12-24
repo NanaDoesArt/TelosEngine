@@ -104,6 +104,8 @@ public:
     bool Apply(FDrawPacket& Packet) const;
     bool Apply(FDrawPacket& Packet, const TSharedPtr<FShaderProgram>& ResolvedProgram) const;
     bool Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) const;
+    // Scene-only fast path: ProgramOwner must match ResolvedProgram, and the caller
+    // must retain this material snapshot through the scene's graphics retirement fence.
     bool Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram,
         const TSharedPtr<FShaderProgram>& ProgramOwner) const;
 

@@ -174,6 +174,34 @@ namespace
         return true;
     }
 
+    bool ApplyNamedTextureValuesBorrowed(
+        FDrawPacket& Packet,
+        const TArray<FMaterialNamedTextureValue>& Values,
+        const TArray<FMaterialResolvedTextureBinding>& Resolved)
+    {
+        if (Values.Num() != Resolved.Num())
+            return false;
+
+        for (int32_t Index = 0; Index < Values.Num(); ++Index)
+        {
+            const FMaterialNamedTextureValue& Value = Values[Index];
+            const FMaterialResolvedTextureBinding& Binding = Resolved[Index];
+            if (!Binding.Parameter || !Binding.Sampler.IsValid()
+                || !Value.Texture.IsValid() || !Value.Texture->IsValid())
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Material texture '{}' does not match a valid shader resource binding.",
+                    Value.Name.CStr());
+                return false;
+            }
+
+            // The scene's FMaterial snapshot owns Value.Texture through the
+            // corresponding graphics retirement fence.
+            Packet.AddBorrowedTextureBinding(0, Binding.Sampler, *Value.Texture);
+        }
+        return true;
+    }
+
     bool ApplyNamedTextureValues(
         FRenderPass& Pass,
         const TArray<FMaterialNamedTextureValue>& Values,
@@ -574,10 +602,9 @@ bool FMaterial::Apply(
 
 bool FMaterial::Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) const
 {
-    const TSharedPtr<FShaderProgram> ProgramOwner =
-        Program.IsValid() && Program.Get() == &ResolvedProgram
-            ? Program : TSharedPtr<FShaderProgram>();
-    return Apply(Packet, ResolvedProgram, ProgramOwner);
+    // Without an explicit scene-snapshot lifetime guarantee, packet texture
+    // bindings remain owning shared references.
+    return Apply(Packet, ResolvedProgram, TSharedPtr<FShaderProgram>());
 }
 
 bool FMaterial::Apply(
@@ -588,6 +615,8 @@ bool FMaterial::Apply(
     if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute())
         return false;
 
+    const bool bCanBorrowResources =
+        ProgramOwner.IsValid() && ProgramOwner.Get() == &ResolvedProgram;
     if (!ResolveNamedBindings(ResolvedProgram, ProgramOwner))
         return false;
 
@@ -609,9 +638,31 @@ bool FMaterial::Apply(
     }
 
     for (const FDrawTextureBinding& Binding : TextureBindings)
-        Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
-    if (!ApplyNamedTextureValues(Packet, NamedTextureValues, ResolvedNamedTextures))
+    {
+        if (!Binding.Texture.IsValid() || !Binding.Texture->IsValid())
+            continue;
+        if (bCanBorrowResources)
+        {
+            Packet.AddBorrowedTextureBinding(
+                Binding.Stage, Binding.SamplerUniform, *Binding.Texture);
+        }
+        else
+        {
+            Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
+        }
+    }
+
+    if (bCanBorrowResources)
+    {
+        if (!ApplyNamedTextureValuesBorrowed(
+                Packet, NamedTextureValues, ResolvedNamedTextures))
+            return false;
+    }
+    else if (!ApplyNamedTextureValues(
+            Packet, NamedTextureValues, ResolvedNamedTextures))
+    {
         return false;
+    }
 
     return true;
 }
