@@ -311,11 +311,14 @@ namespace
             Packet.BorrowProgram(Program);
             Packet.PipelineState = Primitive.PipelineState;
         }
-        Packet.VertexBuffer = Primitive.VertexBuffer;
+        // Borrow the scene's shared handles without incrementing their
+        // refcounts per packet. FDrawEmitState passes the owner handle to the
+        // render pass on the first bind, where it is retained through the frame fence.
+        Packet.BorrowVertexBuffer(Primitive.VertexBuffer);
         if (Primitive.IndexCount > 0)
         {
             Packet.bIndexed = true;
-            Packet.IndexBuffer = Primitive.IndexBuffer;
+            Packet.BorrowIndexBuffer(Primitive.IndexBuffer);
             Packet.IndexCount = Primitive.IndexCount;
             Packet.FirstIndex = Primitive.FirstIndex;
         }
