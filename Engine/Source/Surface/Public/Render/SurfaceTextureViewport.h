@@ -4,6 +4,7 @@
 #include "Viewport/SurfaceViewport.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/ShaderProgramFactory.h"
+#include "RenderCore/Material.h"
 
 class Surface_API FSurfaceTextureViewport : public ISurfaceViewport
 {
@@ -54,5 +55,6 @@ private:
     TUniquePtr<FRenderPass> Pass;
     FVertexBuffer Quad;
     FShaderProgram Program;
+    FMaterial Material;
     FShaderUniform* TextureBinding = nullptr;
 };

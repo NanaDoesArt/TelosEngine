@@ -147,6 +147,13 @@ bool FSurfaceTextureViewport::Create(
         return false;
     }
 
+    FRenderPipelineState MaterialPipelineState;
+    MaterialPipelineState.CullMode = ERenderCullMode::None;
+    MaterialPipelineState.bDepthTest = false;
+    MaterialPipelineState.bDepthWrite = false;
+    MaterialPipelineState.bBlendEnabled = false;
+    Material.SetPipelineState(MaterialPipelineState);
+
     if (!CreateQuad(InTexture.GetDesc().Width, InTexture.GetDesc().Height))
     {
         TELOS_LOG(LogCore, Error, "[Surface] Failed to create the scene-texture composition geometry.");
@@ -180,15 +187,8 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
         return;
     }
 
-    FRenderPipelineState PipelineState;
-    PipelineState.CullMode = ERenderCullMode::None;
-    PipelineState.bDepthTest = false;
-    PipelineState.bDepthWrite = false;
-    PipelineState.bBlendEnabled = false;
-
-    Pass->SetPipelineState(PipelineState);
-    if (!Pass->BindVertexBuffer(Quad)
-        || !Pass->BindProgram(Program)
+    if (!Material.Apply(*Pass, Program)
+        || !Pass->BindVertexBuffer(Quad)
         || !Pass->BindTexture(0, *TextureBinding, *Texture)
         || !Pass->Draw(6))
     {

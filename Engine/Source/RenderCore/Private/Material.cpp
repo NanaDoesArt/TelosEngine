@@ -1,5 +1,7 @@
 #include "RenderCore/Material.h"
 
+#include "RenderCore/RenderTargetResource.h"
+
 void FMaterial::SetUniformData(
     const FShaderUniform& Uniform,
     const void* Data,
@@ -131,6 +133,33 @@ bool FMaterial::Apply(
 
     for (const FDrawTextureBinding& Binding : TextureBindings)
         Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
+
+    return true;
+}
+
+bool FMaterial::Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const
+{
+    if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute())
+        return false;
+
+    Pass.SetPipelineState(PipelineState);
+    if (!Pass.BindProgram(ResolvedProgram))
+        return false;
+
+    for (const FMaterialUniformValue& Value : UniformValues)
+    {
+        if (!Pass.SetUniform(Value.Uniform, Value.Data.GetData(), Value.Count))
+            return false;
+    }
+
+    for (const FDrawTextureBinding& Binding : TextureBindings)
+    {
+        if (!Binding.Texture.IsValid() || !Binding.Texture->IsValid()
+            || !Pass.BindTexture(Binding.Stage, Binding.SamplerUniform, Binding.Texture))
+        {
+            return false;
+        }
+    }
 
     return true;
 }

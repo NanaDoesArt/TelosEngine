@@ -18,6 +18,9 @@ struct FMaterialUniformValue
     uint16_t Count = 1;
 };
 
+class FRenderPass;
+class FShaderProgram;
+
 class RenderCore_API FMaterial
 {
 public:
@@ -40,6 +43,10 @@ public:
     // packet. Geometry and per-object/per-view uniforms remain the caller's job.
     bool Apply(FDrawPacket& Packet) const;
     bool Apply(FDrawPacket& Packet, const TSharedPtr<FShaderProgram>& ResolvedProgram) const;
+
+    // Applies the same material state to a specialized pass-based draw path.
+    // The caller retains reference-bound resources through the pass frame fence.
+    bool Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const;
 
 private:
     TSharedPtr<FShaderProgram> Program;
