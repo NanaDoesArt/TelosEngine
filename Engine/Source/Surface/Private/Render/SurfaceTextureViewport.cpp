@@ -189,17 +189,15 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
 
     DrawList.Clear();
     FDrawPacket& Packet = DrawList.AddPacket();
+    Packet.BorrowProgram(Program);
+    Packet.PipelineState = Material.GetPipelineState();
     Packet.BorrowVertexBuffer(Quad);
     Packet.VertexCount = 6;
     Packet.AddBorrowedTextureBinding(0, *TextureBinding, *Texture);
-    if (!Material.Apply(Packet, Program))
-    {
-        TELOS_LOG(LogCore, Warning, "[Surface] Failed to build the scene-texture composition packet.");
-    }
-    else
-    {
-        DrawList.Emit(*Pass, EmitState);
-    }
+    // This fixed compositor has no material parameters. Keep the already-resolved
+    // shader, pipeline and texture bindings on the packet instead of resolving an
+    // otherwise-empty FMaterial on every surface frame.
+    DrawList.Emit(*Pass, EmitState);
     DrawList.Clear();
     EmitState.Reset();
     if (!Pass->End(Context.bIsFinalLayer))
