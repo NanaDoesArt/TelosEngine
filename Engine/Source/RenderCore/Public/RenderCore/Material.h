@@ -78,15 +78,12 @@ public:
             InvalidateNamedBindingCache();
         }
     }
-    void SetShaderSource(const FShaderProgramSourceDesc& InSource)
-    {
-        ShaderSource = InSource;
-        InvalidateNamedBindingCache();
-    }
+    void SetShaderSource(const FShaderProgramSourceDesc& InSource);
     void SetPipelineState(const FRenderPipelineState& InState) { PipelineState = InState; }
 
     const TSharedPtr<FShaderProgram>& GetProgram() const { return Program; }
     const FShaderProgramSourceDesc& GetShaderSource() const { return ShaderSource; }
+    uint64_t GetShaderSourceHash() const { return ShaderSourceHash; }
     const FRenderPipelineState& GetPipelineState() const { return PipelineState; }
 
     void SetUniformData(const FShaderUniform& Uniform, const void* Data, uint32_t Size, uint16_t Count = 1);
@@ -121,6 +118,8 @@ private:
 
     TSharedPtr<FShaderProgram> Program;
     FShaderProgramSourceDesc ShaderSource;
+    // Computed when the immutable source descriptor is assigned, not per draw.
+    uint64_t ShaderSourceHash = 0;
     FRenderPipelineState PipelineState;
     TArray<FMaterialUniformValue> UniformValues;
     TArray<FMaterialNamedUniformValue> NamedUniformValues;
