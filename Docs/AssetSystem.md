@@ -52,12 +52,20 @@ Content/
 ```
 
 The corresponding virtual paths are `/Game/Characters/Hero` and
-`/Game/Materials/HeroMaterial`. The version-2 asset file stores a versioned envelope
-containing its virtual path and reflected class path, followed by the existing
-RObject object-graph record. The registry reads the envelope only; loading then
-uses the object runtime's graph serializer. Use `RefreshPackage()` after external
-tools add, remove or replace asset files. Refresh currently requires the package's
-asset objects to be unloaded.
+`/Game/Materials/HeroMaterial`. The version-2 and version-3 asset files store a versioned envelope
+containing their virtual path and reflected class path, followed by the existing
+RObject object-graph record. Version 3 adds the authored material parameter
+payloads, material render state, and CPU-side texture/static-mesh source data.
+The registry accepts both supported envelope versions; serializers receive the
+enclosing version as archive context so version-2 material and static-mesh
+payloads retain their original field layout. Version-2 static meshes load as
+logical assets without geometry because that format did not persist CPU mesh
+data. Newly introduced `RTexture2D` assets require version 3.
+
+The registry reads the envelope only; loading then uses the object runtime's
+graph serializer. Use `RefreshPackage()` after external tools add, remove or
+replace asset files. Refresh currently requires the package's asset objects to
+be unloaded.
 
 Current package and asset envelopes are versioned independently. GPU handles and
 other device-owned resources must not be serialized as asset payload.

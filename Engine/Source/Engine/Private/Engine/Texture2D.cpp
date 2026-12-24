@@ -121,6 +121,13 @@ void RTexture2D::ReleaseResource()
 void RTexture2D::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);
+    // RTexture2D was introduced with asset envelope v3 and has no legacy payload.
+    if (Ar.GetFormatVersion() < 3)
+    {
+        Ar.SetError();
+        return;
+    }
+
     if (Ar.IsSaving()
         && !IsValidTexturePayload(
             Width, Height, Format, static_cast<uint32_t>(SourcePixels.Num())))
