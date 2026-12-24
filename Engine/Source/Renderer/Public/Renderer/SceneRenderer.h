@@ -89,6 +89,8 @@ private:
     bool bHasPreparedView = false;
     uint64_t PreparedSceneInstanceId = 0;
     uint64_t PreparedSceneRevision = 0;
+    const FRenderDevice* PreparedRenderDevice = nullptr;
+    const IShaderProgramFactory* PreparedShaderPrograms = nullptr;
     FIntRect PreparedViewRect;
     uint32_t PreparedVisibilityMask = 0;
     FMatrix4x4f PreparedViewProjectionMatrix;

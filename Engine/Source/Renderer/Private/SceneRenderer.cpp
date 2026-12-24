@@ -513,7 +513,9 @@ void FSceneRenderer::RenderViewFamily(
             && bProgramsUnchanged
             && bSameView
             && PreparedSceneInstanceId == ViewFamily.Scene->GetInstanceId()
-            && PreparedSceneRevision == ViewFamily.Scene->GetRevision();
+            && PreparedSceneRevision == ViewFamily.Scene->GetRevision()
+            && PreparedRenderDevice == Context.Target.GetRenderDevice()
+            && PreparedShaderPrograms == Context.ShaderPrograms;
 
         uint32_t ResolvedProgramCount = 0;
         int32_t ReorderablePrimitiveCount = 0;
@@ -653,6 +655,8 @@ void FSceneRenderer::RenderViewFamily(
                 bHasPreparedView = true;
                 PreparedSceneInstanceId = ViewFamily.Scene->GetInstanceId();
                 PreparedSceneRevision = ViewFamily.Scene->GetRevision();
+                PreparedRenderDevice = Context.Target.GetRenderDevice();
+                PreparedShaderPrograms = Context.ShaderPrograms;
                 PreparedViewRect = View.ViewRect;
                 PreparedVisibilityMask = View.VisibilityMask;
                 PreparedViewProjectionMatrix = View.ViewProjectionMatrix;

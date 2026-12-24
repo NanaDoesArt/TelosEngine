@@ -43,6 +43,12 @@ bool FDrawItem::BuildDrawPacket(
         return false;
     }
 
+    // The packet transfers the resolved program owner to FRenderPass, which
+    // retains it through the active frame fence. This also covers legacy
+    // source-based items whose program is owned only by the renderer cache.
+    if (ProgramOwner.IsValid())
+        OutPacket.Program = ProgramOwner;
+
     // Keep the resource owners on the draw item. FDrawEmitState transfers an
     // owner to the render pass when the resource is first bound, retaining it
     // through the GPU frame fence without a shared-pointer copy per packet.
