@@ -63,6 +63,47 @@ namespace
         Quoted += '"';
         return Quoted;
     }
+
+    std::string DescribeWindowsError(DWORD ErrorCode)
+    {
+        char ErrorBuffer[1024]{};
+        const DWORD ErrorLength = FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr,
+            ErrorCode,
+            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            ErrorBuffer,
+            static_cast<DWORD>(sizeof(ErrorBuffer)),
+            nullptr);
+
+        std::string Message = "Win32 error " + std::to_string(ErrorCode);
+        if (ErrorLength > 0)
+        {
+            std::string Description(ErrorBuffer, ErrorLength);
+            while (!Description.empty()
+                && (Description.back() == '\r' || Description.back() == '\n'))
+                Description.pop_back();
+            Message += ": " + Description;
+        }
+        return Message;
+    }
+
+    void SetWindowsProcessError(
+        FString* OutError,
+        const char* Action,
+        const FString& Executable,
+        DWORD ErrorCode)
+    {
+        if (!OutError)
+            return;
+
+        std::string Message = Action ? Action : "Child process operation failed";
+        Message += " '";
+        Message.append(Executable.CStr(), static_cast<std::size_t>(Executable.Len()));
+        Message += "': ";
+        Message += DescribeWindowsError(ErrorCode);
+        *OutError = FString(Message.c_str());
+    }
 #endif
 }
 
@@ -310,11 +351,16 @@ bool FPlatformProcess::ExecProcess(
     const FString& Executable,
     const TArray<FString>& Arguments,
     const FString& WorkingDirectory,
-    int32_t& OutReturnCode)
+    int32_t& OutReturnCode,
+    FString* OutError)
 {
     OutReturnCode = -1;
+    if (OutError)
+        OutError->Empty();
     if (Executable.IsEmpty())
     {
+        if (OutError)
+            *OutError = FString("Cannot launch a child process with an empty executable path.");
         return false;
     }
 
@@ -350,6 +396,8 @@ bool FPlatformProcess::ExecProcess(
         &ProcessInfo);
     if (!bCreated)
     {
+        const DWORD ErrorCode = GetLastError();
+        SetWindowsProcessError(OutError, "CreateProcessA failed for", Executable, ErrorCode);
         return false;
     }
 
@@ -357,11 +405,19 @@ bool FPlatformProcess::ExecProcess(
     DWORD ExitCode = static_cast<DWORD>(-1);
     const BOOL bReadExitCode = WaitResult == WAIT_OBJECT_0
         && GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    const DWORD WaitError = WaitResult == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(ProcessInfo.hProcess);
 
     if (!bReadExitCode)
     {
+        SetWindowsProcessError(
+            OutError,
+            WaitResult == WAIT_OBJECT_0
+                ? "Could not read the child-process exit code for"
+                : "Waiting for child process failed for",
+            Executable,
+            WaitError);
         return false;
     }
 
