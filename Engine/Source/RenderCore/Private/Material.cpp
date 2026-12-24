@@ -104,6 +104,18 @@ namespace
                     Value.Name.CStr());
                 return false;
             }
+            // Most authored material values (notably float4 colors/tints)
+            // are already tightly packed exactly as the reflected upload expects.
+            // Avoid allocating and copying a temporary TArray for every draw packet
+            // in that common case. Arrays/vectors with cbuffer padding still take
+            // the layout-conversion path below.
+            if (ExpectedSize == static_cast<uint32_t>(Value.Data.Num()))
+            {
+                Packet.SetUniformData(
+                    *Uniform, Value.Data.GetData(), ExpectedSize, Value.Count);
+                continue;
+            }
+
             TArray<uint8_t> UploadData;
             if (!BuildMaterialUniformUpload(Value, ExpectedSize, UploadData))
                 return false;
