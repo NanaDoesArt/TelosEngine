@@ -55,12 +55,6 @@ public:
     uint64_t GetMaxContainerElements() const { return MaxContainerElements; }
     void SetMaxContainerElements(uint64_t MaxElements) { MaxContainerElements = MaxElements; }
 
-    // Optional enclosing-record version. This is archive context, not bytes in
-    // the stream; zero means an unversioned archive uses the current payload
-    // layout. Record owners set a non-zero version for versioned payloads.
-    uint32_t GetFormatVersion() const { return FormatVersion; }
-    void SetFormatVersion(uint32_t Version) { FormatVersion = Version; }
-
     // FString is encoded as a uint32 byte count followed by UTF-8 bytes without a
     // terminator. The archive does not validate or normalize UTF-8.
     void SerializeString(FString& Value);
@@ -69,7 +63,6 @@ protected:
     bool bError = false;
     uint64_t MaxStringBytes = 64ull * 1024ull * 1024ull;
     uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
-    uint32_t FormatVersion = 0;
     FReferenceSerializer ReferenceSerializer = nullptr;
     void* ReferenceSerializerContext = nullptr;
 

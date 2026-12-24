@@ -1,4 +1,5 @@
 #include "Materials/Shader.h"
+#include "Serialization.h"
 
 void RShader::Serialize(FArchive& Ar)
 {

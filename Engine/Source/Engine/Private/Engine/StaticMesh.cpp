@@ -318,15 +318,6 @@ void RStaticMesh::Serialize(FArchive& Ar)
     if (Ar.IsError())
         return;
 
-    // Version 2 static meshes only stored their asset base. They remain
-    // loadable as empty logical assets; version 3 adds CPU-side geometry.
-    if (Ar.GetFormatVersion() == 2)
-    {
-        if (Ar.IsLoading())
-            ReleaseResources();
-        return;
-    }
-
     if (Ar.IsSaving()
         && (!ValidateSourceGeometry()
             || VertexCount > Ar.GetMaxContainerElements()

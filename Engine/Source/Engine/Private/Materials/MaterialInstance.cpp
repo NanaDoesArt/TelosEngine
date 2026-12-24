@@ -12,9 +12,6 @@ void RMaterialInstance::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);
     Ar << Parent;
-    if (Ar.GetFormatVersion() != 2)
-    {
-        Ar << bOverridesPipelineState;
-        SerializeMaterialPipelineState(Ar, PipelineState);
-    }
+    Ar << bOverridesPipelineState;
+    SerializeMaterialPipelineState(Ar, PipelineState);
 }

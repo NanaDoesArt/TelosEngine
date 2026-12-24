@@ -408,11 +408,6 @@ void RMaterialInterface::GatherAssetDependencies(TArray<FString>& OutPaths) cons
 void RMaterialInterface::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);
-    // Asset envelope v2 predates authored material parameters. Preserve its
-    // original derived-field layout when loading older material files.
-    if (Ar.GetFormatVersion() == 2)
-        return;
-
     uint32_t Count = Ar.IsSaving()
         ? static_cast<uint32_t>(Parameters.Num()) : 0;
     Ar << Count;

@@ -554,8 +554,6 @@ bool FAssetManager::SaveAsset(
     Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
-    Archive.SetFormatVersion(Version);
-
     if (!Archive.IsError() && !SaveObjectGraph(Archive, Asset))
         Archive.SetError();
 
@@ -685,14 +683,13 @@ RAsset* FAssetManager::LoadAsset(
     Archive << StoredClassPath;
 
     if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
-        !AssetFileFormat::IsSupportedAssetVersion(Version)
-        || StoredPath != AssetPath || StoredClassPath.IsEmpty()
-        || StoredClassPath != AssetData->ClassPath)
+        Version != AssetFileFormat::AssetVersion ||
+        StoredPath != AssetPath || StoredClassPath.IsEmpty() ||
+        StoredClassPath != AssetData->ClassPath)
     {
-        SetError(OutError, "The asset file header is invalid, unsupported, or does not match its registry metadata.");
+        SetError(OutError, "The asset file header is invalid or does not match its registry metadata.");
         return nullptr;
     }
-    Archive.SetFormatVersion(Version);
 
     RObject* RootObject = nullptr;
     const bool bGraphLoaded =

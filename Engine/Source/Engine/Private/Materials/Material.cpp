@@ -18,6 +18,5 @@ void RMaterial::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);
     Ar << Shader;
-    if (Ar.GetFormatVersion() != 2)
-        SerializeMaterialPipelineState(Ar, PipelineState);
+    SerializeMaterialPipelineState(Ar, PipelineState);
 }

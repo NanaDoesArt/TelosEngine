@@ -185,7 +185,7 @@ bool FAssetRegistry::ScanPackage(
         Archive << Version;
         Archive << StoredAssetPath;
         if (!Archive.IsError() && Tag == AssetFileFormat::AssetTag &&
-            AssetFileFormat::IsSupportedAssetVersion(Version))
+            Version == AssetFileFormat::AssetVersion)
             Archive << ClassPath;
 
         std::string RelativeText(RelativeFile.CStr(),
@@ -201,7 +201,7 @@ bool FAssetRegistry::ScanPackage(
             std::string(PackagePath.CStr()) + "/" + RelativeText;
         const FString AssetPath(AssetPathText.c_str());
         if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
-            !AssetFileFormat::IsSupportedAssetVersion(Version) ||
+            Version != AssetFileFormat::AssetVersion ||
             StoredAssetPath != AssetPath || ClassPath.IsEmpty() ||
             !IsValidRegistryPath(AssetPath))
             return SetError(OutError, "An asset file has an invalid or mismatched header.");
