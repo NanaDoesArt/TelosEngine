@@ -1,4 +1,5 @@
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/GameInstance.h"
 #include "GameFramework/World.h"
 
@@ -360,6 +361,33 @@ void REngine::Start()
             Context.World->BeginPlay();
 }
 
+bool REngine::InitializeTextureAssetResource(RTexture2D& Texture)
+{
+    FThreadContext::CheckGameThread("REngine::InitializeTextureAssetResource");
+    if (!RenderDevice.IsValid() || !RenderDevice->IsInitialized())
+        return false;
+    if (!Texture.InitializeResource(*RenderDevice))
+        return false;
+
+    const uint64_t ObjectId = Texture.GetUniqueID();
+    if (ObjectId != 0 && !InitializedTextureAssetIds.Contains(ObjectId))
+        InitializedTextureAssetIds.Add(ObjectId);
+    return true;
+}
+
+void REngine::ReleaseTextureAssetResources()
+{
+    FThreadContext::CheckGameThread("REngine::ReleaseTextureAssetResources");
+    for (uint64_t ObjectId : InitializedTextureAssetIds)
+    {
+        RTexture2D* Texture = Cast<RTexture2D>(
+            FObjectRegistry::Get().FindInstance(ObjectId));
+        if (Texture)
+            Texture->ReleaseResource();
+    }
+    InitializedTextureAssetIds.Empty();
+}
+
 void REngine::Shutdown()
 {
     if (RenderFrameState.IsValid())
@@ -411,6 +439,7 @@ void REngine::Shutdown()
 
     FSurfaceApplication::Destroy();
 
+    ReleaseTextureAssetResources();
     if (RenderDevice.IsValid())
     {
         RenderDevice->Shutdown();

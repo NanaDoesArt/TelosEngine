@@ -190,6 +190,14 @@ void WPrimitiveComponent::SetMaterialShaderSource(const FShaderProgramSourceDesc
     MarkRenderStateDirty();
 }
 
+void WPrimitiveComponent::SetResolvedMaterial(const FMaterial& Material)
+{
+    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetResolvedMaterial");
+    RenderData.ResolvedMaterial = Material;
+    RenderData.MaterialShaderSource = Material.GetShaderSource();
+    MarkRenderStateDirty();
+}
+
 void WPrimitiveComponent::MarkRenderStateDirty()
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::MarkRenderStateDirty");

@@ -3,6 +3,7 @@
 #include "EngineAPI.h"
 #include "Materials/MaterialInterface.h"
 #include "AssetReference.h"
+#include "RenderCore/RenderState.h"
 
 #include "MaterialInstance.generated.h"
 
@@ -24,9 +25,21 @@ public:
         return Parent.Load<RMaterialInterface>(OutError);
     }
 
+    void SetPipelineStateOverride(const FRenderPipelineState& InState)
+    {
+        PipelineState = InState;
+        bOverridesPipelineState = true;
+    }
+    void ClearPipelineStateOverride() { bOverridesPipelineState = false; }
+    bool HasPipelineStateOverride() const { return bOverridesPipelineState; }
+    const FRenderPipelineState& GetPipelineStateOverride() const { return PipelineState; }
+
     void Serialize(FArchive& Ar) override;
 
 private:
     RPROPERTY()
     FAssetReference Parent;
+
+    bool bOverridesPipelineState = false;
+    FRenderPipelineState PipelineState;
 };

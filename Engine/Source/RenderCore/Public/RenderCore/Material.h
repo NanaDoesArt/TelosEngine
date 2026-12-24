@@ -18,6 +18,37 @@ struct FMaterialUniformValue
     uint16_t Count = 1;
 };
 
+enum class EMaterialParameterType : uint8_t
+{
+    Float,
+    Float2,
+    Float3,
+    Float4,
+    Int,
+    Int2,
+    Int3,
+    Int4,
+    UInt,
+    UInt2,
+    UInt3,
+    UInt4,
+    Texture2D
+};
+
+struct FMaterialNamedUniformValue
+{
+    FString Name;
+    EMaterialParameterType Type = EMaterialParameterType::Float;
+    TArray<uint8_t> Data;
+    uint16_t Count = 1;
+};
+
+struct FMaterialNamedTextureValue
+{
+    FString Name;
+    TSharedPtr<FTexture> Texture;
+};
+
 class FRenderPass;
 class FShaderProgram;
 
@@ -35,7 +66,11 @@ public:
     const FRenderPipelineState& GetPipelineState() const { return PipelineState; }
 
     void SetUniformData(const FShaderUniform& Uniform, const void* Data, uint32_t Size, uint16_t Count = 1);
+    bool SetUniformData(
+        const FString& Name, EMaterialParameterType Type,
+        const void* Data, uint32_t Size, uint16_t Count = 1);
     void SetTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
+    void SetTexture(const FString& Name, const TSharedPtr<FTexture>& Texture);
     void ClearParameters();
     bool HasSameParameters(const FMaterial& Other) const;
 
@@ -54,5 +89,7 @@ private:
     FShaderProgramSourceDesc ShaderSource;
     FRenderPipelineState PipelineState;
     TArray<FMaterialUniformValue> UniformValues;
+    TArray<FMaterialNamedUniformValue> NamedUniformValues;
     TArray<FDrawTextureBinding> TextureBindings;
+    TArray<FMaterialNamedTextureValue> NamedTextureValues;
 };

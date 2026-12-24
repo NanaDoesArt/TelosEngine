@@ -2,6 +2,193 @@
 
 #include "RenderCore/RenderTargetResource.h"
 
+#include <cstring>
+
+namespace
+{
+    bool IsMaterialUniformTypeCompatible(
+        EMaterialParameterType Type,
+        const FShaderProgramParameter& Parameter)
+    {
+        if (Parameter.Kind != ERenderShaderParameterKind::Uniform
+            || Parameter.RowCount != 1 || Parameter.ColumnCount != 1)
+            return false;
+
+        ERenderShaderScalarType Scalar = ERenderShaderScalarType::Unknown;
+        uint8_t Components = 0;
+        switch (Type)
+        {
+        case EMaterialParameterType::Float: Scalar = ERenderShaderScalarType::Float; Components = 1; break;
+        case EMaterialParameterType::Float2: Scalar = ERenderShaderScalarType::Float; Components = 2; break;
+        case EMaterialParameterType::Float3: Scalar = ERenderShaderScalarType::Float; Components = 3; break;
+        case EMaterialParameterType::Float4: Scalar = ERenderShaderScalarType::Float; Components = 4; break;
+        case EMaterialParameterType::Int: Scalar = ERenderShaderScalarType::Int; Components = 1; break;
+        case EMaterialParameterType::Int2: Scalar = ERenderShaderScalarType::Int; Components = 2; break;
+        case EMaterialParameterType::Int3: Scalar = ERenderShaderScalarType::Int; Components = 3; break;
+        case EMaterialParameterType::Int4: Scalar = ERenderShaderScalarType::Int; Components = 4; break;
+        case EMaterialParameterType::UInt: Scalar = ERenderShaderScalarType::UInt; Components = 1; break;
+        case EMaterialParameterType::UInt2: Scalar = ERenderShaderScalarType::UInt; Components = 2; break;
+        case EMaterialParameterType::UInt3: Scalar = ERenderShaderScalarType::UInt; Components = 3; break;
+        case EMaterialParameterType::UInt4: Scalar = ERenderShaderScalarType::UInt; Components = 4; break;
+        case EMaterialParameterType::Texture2D: return false;
+        }
+        return Parameter.ScalarType == Scalar
+            && Parameter.ComponentCount == Components;
+    }
+
+    uint32_t GetMaterialUniformElementSize(EMaterialParameterType Type)
+    {
+        switch (Type)
+        {
+        case EMaterialParameterType::Float:
+        case EMaterialParameterType::Int:
+        case EMaterialParameterType::UInt: return 4;
+        case EMaterialParameterType::Float2:
+        case EMaterialParameterType::Int2:
+        case EMaterialParameterType::UInt2: return 8;
+        case EMaterialParameterType::Float3:
+        case EMaterialParameterType::Int3:
+        case EMaterialParameterType::UInt3: return 12;
+        case EMaterialParameterType::Float4:
+        case EMaterialParameterType::Int4:
+        case EMaterialParameterType::UInt4: return 16;
+        case EMaterialParameterType::Texture2D:
+        default: return 0;
+        }
+    }
+
+    bool BuildMaterialUniformUpload(
+        const FMaterialNamedUniformValue& Value,
+        uint32_t ExpectedSize,
+        TArray<uint8_t>& OutData)
+    {
+        const uint32_t ElementSize = GetMaterialUniformElementSize(Value.Type);
+        if (ElementSize == 0 || Value.Count == 0
+            || static_cast<uint64_t>(ElementSize) * Value.Count
+                != static_cast<uint64_t>(Value.Data.Num())
+            || ExpectedSize % Value.Count != 0)
+            return false;
+
+        const uint32_t ElementStride = ExpectedSize / Value.Count;
+        if (ElementStride < ElementSize)
+            return false;
+
+        OutData.SetNum(static_cast<int32_t>(ExpectedSize));
+        for (uint16_t Index = 0; Index < Value.Count; ++Index)
+        {
+            std::memcpy(
+                OutData.GetData() + static_cast<uint32_t>(Index) * ElementStride,
+                Value.Data.GetData() + static_cast<uint32_t>(Index) * ElementSize,
+                ElementSize);
+        }
+        return true;
+    }
+
+    bool ApplyNamedUniformValues(
+        FDrawPacket& Packet,
+        FShaderProgram& Program,
+        const TArray<FMaterialNamedUniformValue>& Values)
+    {
+        for (const FMaterialNamedUniformValue& Value : Values)
+        {
+            const FShaderProgramParameter* Parameter = Program.FindParameter(Value.Name.CStr());
+            FShaderUniform* Uniform = Program.FindUniformBinding(Value.Name.CStr());
+            uint32_t ExpectedSize = 0;
+            if (!Parameter || !Uniform
+                || !IsMaterialUniformTypeCompatible(Value.Type, *Parameter)
+                || !Program.GetUniformUploadSize(Value.Name.CStr(), Value.Count, ExpectedSize))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Material uniform '{}' does not match the resolved shader interface.",
+                    Value.Name.CStr());
+                return false;
+            }
+            TArray<uint8_t> UploadData;
+            if (!BuildMaterialUniformUpload(Value, ExpectedSize, UploadData))
+                return false;
+            Packet.SetUniformData(
+                *Uniform, UploadData.GetData(), ExpectedSize, Value.Count);
+        }
+        return true;
+    }
+
+    bool ApplyNamedTextureValues(
+        FDrawPacket& Packet,
+        FShaderProgram& Program,
+        const TArray<FMaterialNamedTextureValue>& Values)
+    {
+        for (const FMaterialNamedTextureValue& Value : Values)
+        {
+            FShaderUniform* Binding = Program.FindTextureBinding(Value.Name.CStr());
+            const FShaderProgramParameter* Parameter = Program.FindParameter(Value.Name.CStr());
+            if (!Binding || !Parameter
+                || Parameter->Kind != ERenderShaderParameterKind::Texture
+                || Parameter->Dimension != ERenderShaderResourceDimension::Texture2D
+                || !Value.Texture.IsValid() || !Value.Texture->IsValid())
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Material texture '{}' does not match a valid shader resource binding.",
+                    Value.Name.CStr());
+                return false;
+            }
+            Packet.AddTextureBinding(0, *Binding, Value.Texture);
+        }
+        return true;
+    }
+
+    bool ApplyNamedUniformValues(
+        FRenderPass& Pass,
+        FShaderProgram& Program,
+        const TArray<FMaterialNamedUniformValue>& Values)
+    {
+        for (const FMaterialNamedUniformValue& Value : Values)
+        {
+            const FShaderProgramParameter* Parameter = Program.FindParameter(Value.Name.CStr());
+            FShaderUniform* Uniform = Program.FindUniformBinding(Value.Name.CStr());
+            uint32_t ExpectedSize = 0;
+            if (!Parameter || !Uniform
+                || !IsMaterialUniformTypeCompatible(Value.Type, *Parameter)
+                || !Program.GetUniformUploadSize(Value.Name.CStr(), Value.Count, ExpectedSize))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Material uniform '{}' does not match the resolved shader interface.",
+                    Value.Name.CStr());
+                return false;
+            }
+
+            TArray<uint8_t> UploadData;
+            if (!BuildMaterialUniformUpload(Value, ExpectedSize, UploadData)
+                || !Pass.SetUniform(*Uniform, UploadData.GetData(), Value.Count))
+                return false;
+        }
+        return true;
+    }
+
+    bool ApplyNamedTextureValues(
+        FRenderPass& Pass,
+        FShaderProgram& Program,
+        const TArray<FMaterialNamedTextureValue>& Values)
+    {
+        for (const FMaterialNamedTextureValue& Value : Values)
+        {
+            FShaderUniform* Binding = Program.FindTextureBinding(Value.Name.CStr());
+            const FShaderProgramParameter* Parameter = Program.FindParameter(Value.Name.CStr());
+            if (!Binding || !Parameter
+                || Parameter->Kind != ERenderShaderParameterKind::Texture
+                || Parameter->Dimension != ERenderShaderResourceDimension::Texture2D
+                || !Value.Texture.IsValid() || !Value.Texture->IsValid()
+                || !Pass.BindTexture(0, *Binding, Value.Texture))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Material texture '{}' does not match a valid shader resource binding.",
+                    Value.Name.CStr());
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 void FMaterial::SetUniformData(
     const FShaderUniform& Uniform,
     const void* Data,
@@ -34,6 +221,70 @@ void FMaterial::SetUniformData(
     Value.Count = Count;
 }
 
+bool FMaterial::SetUniformData(
+    const FString& Name,
+    EMaterialParameterType Type,
+    const void* Data,
+    uint32_t Size,
+    uint16_t Count)
+{
+    if (Name.IsEmpty() || !Data || Size == 0 || Count == 0
+        || Type == EMaterialParameterType::Texture2D)
+        return false;
+
+    for (int32_t Index = NamedTextureValues.Num() - 1; Index >= 0; --Index)
+        if (NamedTextureValues[Index].Name == Name)
+            NamedTextureValues.RemoveAt(Index);
+
+    for (FMaterialNamedUniformValue& Value : NamedUniformValues)
+    {
+        if (Value.Name != Name)
+            continue;
+
+        Value.Type = Type;
+        Value.Count = Count;
+        Value.Data.Empty();
+        const uint8_t* Bytes = static_cast<const uint8_t*>(Data);
+        for (uint32_t Index = 0; Index < Size; ++Index)
+            Value.Data.Add(Bytes[Index]);
+        return true;
+    }
+
+    FMaterialNamedUniformValue& Value = NamedUniformValues.Emplace();
+    Value.Name = Name;
+    Value.Type = Type;
+    Value.Count = Count;
+    const uint8_t* Bytes = static_cast<const uint8_t*>(Data);
+    for (uint32_t Index = 0; Index < Size; ++Index)
+        Value.Data.Add(Bytes[Index]);
+    return true;
+}
+
+void FMaterial::SetTexture(
+    const FString& Name,
+    const TSharedPtr<FTexture>& Texture)
+{
+    if (Name.IsEmpty())
+        return;
+
+    for (int32_t Index = NamedUniformValues.Num() - 1; Index >= 0; --Index)
+        if (NamedUniformValues[Index].Name == Name)
+            NamedUniformValues.RemoveAt(Index);
+
+    for (FMaterialNamedTextureValue& Value : NamedTextureValues)
+    {
+        if (Value.Name == Name)
+        {
+            Value.Texture = Texture;
+            return;
+        }
+    }
+
+    FMaterialNamedTextureValue& Value = NamedTextureValues.Emplace();
+    Value.Name = Name;
+    Value.Texture = Texture;
+}
+
 void FMaterial::SetTexture(
     uint8_t Stage,
     const FShaderUniform& Sampler,
@@ -62,14 +313,18 @@ void FMaterial::SetTexture(
 void FMaterial::ClearParameters()
 {
     UniformValues.Empty();
+    NamedUniformValues.Empty();
     TextureBindings.Empty();
+    NamedTextureValues.Empty();
 }
 
 bool FMaterial::HasSameParameters(const FMaterial& Other) const
 {
     if (!(PipelineState == Other.PipelineState)
         || UniformValues.Num() != Other.UniformValues.Num()
-        || TextureBindings.Num() != Other.TextureBindings.Num())
+        || NamedUniformValues.Num() != Other.NamedUniformValues.Num()
+        || TextureBindings.Num() != Other.TextureBindings.Num()
+        || NamedTextureValues.Num() != Other.NamedTextureValues.Num())
         return false;
 
     for (int32_t Index = 0; Index < UniformValues.Num(); ++Index)
@@ -77,6 +332,18 @@ bool FMaterial::HasSameParameters(const FMaterial& Other) const
         const FMaterialUniformValue& A = UniformValues[Index];
         const FMaterialUniformValue& B = Other.UniformValues[Index];
         if (A.Uniform.GetDesc().Name != B.Uniform.GetDesc().Name
+            || A.Count != B.Count || A.Data.Num() != B.Data.Num())
+            return false;
+        for (int32_t ByteIndex = 0; ByteIndex < A.Data.Num(); ++ByteIndex)
+            if (A.Data[ByteIndex] != B.Data[ByteIndex])
+                return false;
+    }
+
+    for (int32_t Index = 0; Index < NamedUniformValues.Num(); ++Index)
+    {
+        const FMaterialNamedUniformValue& A = NamedUniformValues[Index];
+        const FMaterialNamedUniformValue& B = Other.NamedUniformValues[Index];
+        if (A.Name != B.Name || A.Type != B.Type
             || A.Count != B.Count || A.Data.Num() != B.Data.Num())
             return false;
         for (int32_t ByteIndex = 0; ByteIndex < A.Data.Num(); ++ByteIndex)
@@ -93,6 +360,16 @@ bool FMaterial::HasSameParameters(const FMaterial& Other) const
             || A.Texture.Get() != B.Texture.Get())
             return false;
         if (A.Texture.IsValid() && A.Texture->GetGeneration() != B.Texture->GetGeneration())
+            return false;
+    }
+    for (int32_t Index = 0; Index < NamedTextureValues.Num(); ++Index)
+    {
+        const FMaterialNamedTextureValue& A = NamedTextureValues[Index];
+        const FMaterialNamedTextureValue& B = Other.NamedTextureValues[Index];
+        if (A.Name != B.Name || A.Texture.Get() != B.Texture.Get())
+            return false;
+        if (A.Texture.IsValid()
+            && A.Texture->GetGeneration() != B.Texture->GetGeneration())
             return false;
     }
     return true;
@@ -119,6 +396,8 @@ bool FMaterial::Apply(
     for (const FMaterialUniformValue& Value : UniformValues)
         Packet.SetUniformData(Value.Uniform, Value.Data.GetData(),
             static_cast<uint32_t>(Value.Data.Num()), Value.Count);
+    if (!ApplyNamedUniformValues(Packet, *ResolvedProgram, NamedUniformValues))
+        return false;
 
     // A scene primitive may already provide borrowed per-object textures. Once
     // the material adds its own bindings the packet must own the combined list;
@@ -133,6 +412,8 @@ bool FMaterial::Apply(
 
     for (const FDrawTextureBinding& Binding : TextureBindings)
         Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
+    if (!ApplyNamedTextureValues(Packet, *ResolvedProgram, NamedTextureValues))
+        return false;
 
     return true;
 }
@@ -148,6 +429,8 @@ bool FMaterial::Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) cons
     for (const FMaterialUniformValue& Value : UniformValues)
         Packet.SetUniformData(Value.Uniform, Value.Data.GetData(),
             static_cast<uint32_t>(Value.Data.Num()), Value.Count);
+    if (!ApplyNamedUniformValues(Packet, ResolvedProgram, NamedUniformValues))
+        return false;
 
     if (Packet.BorrowedTextureBindings)
     {
@@ -159,6 +442,8 @@ bool FMaterial::Apply(FDrawPacket& Packet, FShaderProgram& ResolvedProgram) cons
 
     for (const FDrawTextureBinding& Binding : TextureBindings)
         Packet.AddTextureBinding(Binding.Stage, Binding.SamplerUniform, Binding.Texture);
+    if (!ApplyNamedTextureValues(Packet, ResolvedProgram, NamedTextureValues))
+        return false;
 
     return true;
 }
@@ -177,6 +462,8 @@ bool FMaterial::Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const
         if (!Pass.SetUniform(Value.Uniform, Value.Data.GetData(), Value.Count))
             return false;
     }
+    if (!ApplyNamedUniformValues(Pass, ResolvedProgram, NamedUniformValues))
+        return false;
 
     for (const FDrawTextureBinding& Binding : TextureBindings)
     {
@@ -186,6 +473,8 @@ bool FMaterial::Apply(FRenderPass& Pass, FShaderProgram& ResolvedProgram) const
             return false;
         }
     }
+    if (!ApplyNamedTextureValues(Pass, ResolvedProgram, NamedTextureValues))
+        return false;
 
     return true;
 }

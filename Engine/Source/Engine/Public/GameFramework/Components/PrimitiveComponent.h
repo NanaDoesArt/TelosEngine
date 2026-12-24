@@ -4,6 +4,7 @@
 #include "GameFramework/Components/Component.h"
 #include "Math/Math.h"
 #include "RenderCore/GPUResources.h"
+#include "RenderCore/Material.h"
 #include "RenderCore/Texture.h"
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Templates/SmartPointer.h"
@@ -21,6 +22,7 @@ struct FPrimitiveComponentRenderData
     // Resolved from an authored RMaterial/RMaterialInstance on the Game Thread.
     // The renderer consumes this immutable source description without touching assets.
     FShaderProgramSourceDesc MaterialShaderSource;
+    FMaterial ResolvedMaterial;
 
     FShaderUniform ViewProjectionUniform;
     FShaderUniform WorldTransformUniform;
@@ -91,6 +93,7 @@ protected:
         uint32_t InIndexCount);
 
     void SetMaterialShaderSource(const FShaderProgramSourceDesc& Source);
+    void SetResolvedMaterial(const FMaterial& Material);
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();
 

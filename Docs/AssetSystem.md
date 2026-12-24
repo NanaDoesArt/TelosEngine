@@ -125,6 +125,34 @@ Calling `Super::Serialize` preserves the common asset path. Ordinary values use
 the Serialization operators. `FAssetReference` has an explicit
 `Serialize(FArchive&)` implementation and can be serialized the same way.
 
+## Material assets and runtime resolution
+
+A base material references a shader asset and stores named defaults:
+
+```cpp
+RMaterial* Material =
+    FAssetManager::Get().CreateAsset<RMaterial>(
+        "/Game/Materials/Surface", &Error);
+Material->SetShaderPath("/Game/Shaders/Surface");
+
+Material->SetFloatParameter("Roughness", 0.35f);
+const float BaseColor[4] = { 0.8f, 0.4f, 0.2f, 1.0f };
+Material->SetColorParameter("BaseColor", BaseColor);
+Material->SetTextureParameter(
+    "AlbedoTexture", "/Game/Textures/Albedo");
+```
+
+A material instance references its parent by asset path and stores only its own
+overrides. Resolution walks to the base material, applies its defaults, then
+applies each instance from parent to child. Uniform values are checked against
+the compiled program's reflected type and upload size before submission.
+Texture values reference `RTexture2D` assets; serialized CPU pixels are used to
+build RenderCore resources for the active Engine device.
+
+Pipeline state is serialized on the base material. An instance may optionally
+replace the complete pipeline state. GPU objects and compiled shader programs
+are derived runtime data and are never written into `.tasset` files.
+
 ## Asset references
 
 Use an ordinary RObject reference when another object is part of the same
@@ -208,8 +236,24 @@ currently run on that thread. Loading is synchronous.
 
 The current foundation includes package mounting, persistent package identity,
 metadata scanning, per-asset files, object-graph persistence, path-backed
-references and conservative unload checks. It does not yet include asynchronous
-loading, dependency scheduling, asset import pipelines, editor/content-browser
-integration, asset renaming/deletion, or render-resource streaming. Concrete
-render assets such as static meshes still need their own serializable CPU-side
-asset data before their existing GPU-resource containers can be migrated.
+references and conservative unload checks. Loading and dependency resolution
+are still synchronous and caller-orchestrated; a general asynchronous dependency
+scheduler is not implemented.
+
+The Engine material layer serializes named scalar/vector defaults and texture
+asset references on `RMaterial` and `RMaterialInstance`. Material instances
+resolve their parent first, then apply child overrides. `FMaterialResolver`
+loads the referenced shader and texture assets on the Game Thread and produces
+the backend-neutral RenderCore material snapshot consumed by the renderers.
+
+`RTexture2D` serializes CPU-side pixel data and creates a device resource on
+demand. The Engine tracks resources initialized through material resolution and
+releases them before its render device is shut down. The current texture asset
+accepts uncompressed BGRA8/RGBA8/RGBA8-sRGB/RGBA16F/RGBA32F pixel payloads;
+image-file import, mip generation, streaming and multi-device resource variants
+are not implemented. `RStaticMesh` still needs serializable CPU-side geometry
+and a corresponding device-resource rebuild path.
+
+The Asset module does not yet include asset import pipelines, editor/content
+browser integration, asset renaming/deletion, or a general asynchronous loading
+and dependency-scheduling system.

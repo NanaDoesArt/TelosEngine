@@ -1,5 +1,6 @@
 #include "Materials/Material.h"
 #include "Materials/Shader.h"
+#include "Materials/MaterialSerialization.h"
 
 RShader* RMaterial::LoadShader(FString* OutError) const
 {
@@ -10,4 +11,5 @@ void RMaterial::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);
     Ar << Shader;
+    SerializeMaterialPipelineState(Ar, PipelineState);
 }

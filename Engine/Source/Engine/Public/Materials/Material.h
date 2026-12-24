@@ -3,14 +3,14 @@
 #include "EngineAPI.h"
 #include "Materials/MaterialInterface.h"
 #include "AssetReference.h"
+#include "RenderCore/RenderState.h"
 
 class RShader;
 
 #include "Material.generated.h"
 
-// Authored material asset. A material selects the shader asset that implements
-// its rendering behavior; parameter defaults and render-state overrides are
-// layered on this asset in subsequent material-system stages.
+// Authored base material. It owns shader selection, parameter defaults and the
+// backend-neutral pipeline state inherited by its material instances.
 RCLASS()
 class Engine_API RMaterial : public RMaterialInterface
 {
@@ -23,9 +23,14 @@ public:
 
     RShader* LoadShader(FString* OutError = nullptr) const;
 
+    void SetPipelineState(const FRenderPipelineState& InState) { PipelineState = InState; }
+    const FRenderPipelineState& GetPipelineState() const { return PipelineState; }
+
     void Serialize(FArchive& Ar) override;
 
 private:
     RPROPERTY()
     FAssetReference Shader;
+
+    FRenderPipelineState PipelineState;
 };
