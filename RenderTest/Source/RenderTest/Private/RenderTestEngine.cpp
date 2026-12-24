@@ -2315,6 +2315,60 @@ bool RRenderTestEngine::RunShaderValidationTests()
     TELOS_LOG(LogCore, Info,
         "[RenderTest/ShaderValidation] Matching vertex/pixel signatures accepted.");
 
+    constexpr const char* SampledTextureFragmentSource = R"(
+        struct PixelInput
+        {
+            float4 Position : SV_Position;
+            float4 Color : COLOR0;
+        };
+
+        Texture2D<float4> u_testTexture;
+        SamplerState u_testSampler;
+
+        [shader("fragment")]
+        float4 PSMain(PixelInput Input) : SV_Target0
+        {
+            return u_testTexture.Sample(
+                u_testSampler, float2(0.5, 0.5)) * Input.Color;
+        }
+    )";
+
+    FShaderProgram SampledTextureProgram;
+    const FShaderProgramSourceDesc SampledTextureSource =
+        MakeSource(SampledTextureFragmentSource, "RenderTestTextureResourceReflection");
+    if (!Factory->CreateProgram(*Device, SampledTextureSource, SampledTextureProgram)
+        || !SampledTextureProgram.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/ShaderValidation] A valid Texture2D/SamplerState shader was rejected.");
+        SampledTextureProgram.Destroy();
+        return false;
+    }
+
+    const FShaderProgramParameter* TextureParameter =
+        SampledTextureProgram.FindParameter("u_testTexture");
+    const FShaderProgramParameter* SamplerParameter =
+        SampledTextureProgram.FindParameter("u_testSampler");
+    const FShaderUniform* TextureBinding =
+        SampledTextureProgram.FindTextureBinding("u_testTexture");
+    const bool bTextureReflectionValid =
+        TextureParameter
+        && TextureParameter->Kind == ERenderShaderParameterKind::Texture
+        && TextureParameter->Dimension == ERenderShaderResourceDimension::Texture2D
+        && SamplerParameter
+        && SamplerParameter->Kind == ERenderShaderParameterKind::Sampler
+        && SamplerParameter->BindingSlot == TextureParameter->BindingSlot
+        && TextureBinding && TextureBinding->IsValid();
+    SampledTextureProgram.Destroy();
+    if (!bTextureReflectionValid)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/ShaderValidation] Texture2D reflection did not expose a valid texture/sampler binding pair.");
+        return false;
+    }
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/ShaderValidation] Texture2D dimensions and sampler pairing reflected correctly.");
+
     const ERenderGraphicsAPI GraphicsAPI = Device->GetGraphicsAPI();
     if (GraphicsAPI == ERenderGraphicsAPI::Direct3D11
         || GraphicsAPI == ERenderGraphicsAPI::Direct3D12)

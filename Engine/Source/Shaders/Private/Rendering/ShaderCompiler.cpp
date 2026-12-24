@@ -537,6 +537,13 @@ namespace
         catch (...) { return Default; }
     }
 
+    bool IsJsonTrue(const FJsonValue* Value)
+    {
+        return Value
+            && Value->Kind == FJsonValue::EKind::Boolean
+            && Value->Text == "true";
+    }
+
     EShaderParameterAccess ParseAccess(const std::string* Access)
     {
         if (!Access) return EShaderParameterAccess::None;
@@ -714,11 +721,38 @@ namespace
                 ? EShaderParameterValueType::Texture
                 : EShaderParameterValueType::Storage;
 
-            if (NormalizedShape.find("structuredbuffer") != std::string::npos)
+            // Slang reflection reports the base resource shape separately from
+            // array and multisample flags (for example, texture2D + array=true).
+            // Preserve those flags when converting it to RenderCore's canonical
+            // resource dimension so material validation sees the real resource type.
+            const bool bArray = IsJsonTrue(Type->Find("array"));
+            const bool bMultisample = IsJsonTrue(Type->Find("multisample"));
+            if (NormalizedShape == "texture1d" && !bArray && !bMultisample)
+                Result.Dimension = EShaderResourceDimension::Texture1D;
+            else if (NormalizedShape == "texture2d")
+            {
+                if (bMultisample)
+                    Result.Dimension = bArray
+                        ? EShaderResourceDimension::Texture2DMSArray
+                        : EShaderResourceDimension::Texture2DMS;
+                else
+                    Result.Dimension = bArray
+                        ? EShaderResourceDimension::Texture2DArray
+                        : EShaderResourceDimension::Texture2D;
+            }
+            else if (NormalizedShape == "texture3d" && !bArray && !bMultisample)
+                Result.Dimension = EShaderResourceDimension::Texture3D;
+            else if (NormalizedShape == "texturecube" && !bMultisample)
+                Result.Dimension = bArray
+                    ? EShaderResourceDimension::TextureCubeArray
+                    : EShaderResourceDimension::TextureCube;
+            else if (NormalizedShape == "texturebuffer")
+                Result.Dimension = EShaderResourceDimension::TypedBuffer;
+            else if (NormalizedShape.find("structuredbuffer") != std::string::npos)
                 Result.Dimension = EShaderResourceDimension::StructuredBuffer;
             else if (NormalizedShape.find("byteaddressbuffer") != std::string::npos)
                 Result.Dimension = EShaderResourceDimension::ByteAddressBuffer;
-            else if (NormalizedShape.find("buffer") != std::string::npos)
+            else if (!bTexture && NormalizedShape.find("buffer") != std::string::npos)
                 Result.Dimension = EShaderResourceDimension::TypedBuffer;
 
             if (const std::string* Access = GetString(Type->Find("access")))
