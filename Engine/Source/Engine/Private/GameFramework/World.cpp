@@ -309,6 +309,14 @@ void RWorld::UpdatePrimitiveComponent(WPrimitiveComponent& Component)
         Engine->UpdateWorldPrimitive(GetUniqueID(), Component.GetUniqueID(), Component.GetRenderData());
 }
 
+void RWorld::UpdatePrimitiveComponentTransform(WPrimitiveComponent& Component)
+{
+    FThreadContext::CheckGameThread("RWorld::UpdatePrimitiveComponentTransform");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->UpdateWorldPrimitiveTransform(
+            GetUniqueID(), Component.GetUniqueID(), Component.GetRenderData());
+}
+
 void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
 {
     FThreadContext::CheckGameThread("RWorld::UnregisterPrimitiveComponent");
