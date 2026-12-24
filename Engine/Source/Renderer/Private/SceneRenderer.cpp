@@ -580,7 +580,7 @@ void FSceneRenderer::RenderViewFamily(
                 ++OrderIndex;
                 continue;
             }
-            TSharedPtr<FShaderProgram> Program = ResolvedPrograms[VisibleIndex];
+            const TSharedPtr<FShaderProgram>& Program = ResolvedPrograms[VisibleIndex];
             // Invalid programs are filtered before packet ordering. Keep a
             // defensive guard here without emitting a per-primitive warning.
             if (!Program.IsValid() || !Program->IsValid())
