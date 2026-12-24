@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <chrono>
 #include <limits>
 #include <vector>
 
@@ -378,12 +379,24 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     if (bRecording && !End())
         return false;
 
+    const bool bCapturePerformance = (++PerformanceDiagnosticFrame % 29u) == 1u;
+    using FPerformanceClock = std::chrono::steady_clock;
+    const auto BeginStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+
     ActiveFrameIndex = NextFrameIndex;
     NextFrameIndex = (NextFrameIndex + 1) % FrameResourceCount;
     FFrameResources& Frame = GetActiveFrameResources();
+
+    const auto FenceWaitStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     if (Frame.FenceValue && !RHIIsSuccess(Frame.Fence->Wait(Frame.FenceValue, UINT64_MAX)))
         return false;
+    const auto FenceWaitEnd = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
+    const auto FrameResetStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     Frame.ProgramBindingCaches.Empty();
     Frame.ActiveUniformSlices.Empty();
     ResetUniformShadow();
@@ -445,13 +458,21 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.TransientFramebuffer.Reset();
     if (!Frame.Allocator->Reset())
         return false;
+    const auto FrameResetEnd = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
+    const auto TargetSetupStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     Target = &InTarget;
     bWindowPass = Target->IsWindowTarget();
     if (!CreateFramebufferForPass() || !Frame.CommandList->Begin())
         return false;
     bHasActiveFrame = true;
+    const auto TargetSetupEnd = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
+    const auto BarrierStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     TArray<FRHIResourceBarrierDesc> BeginBarriers;
     FRHIResourceBarrierDesc ColorBegin;
     ColorBegin.Resource = bWindowPass ? static_cast<IRHIResource*>(AcquiredColorImage)
@@ -478,7 +499,11 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         bHasActiveFrame = false;
         return false;
     }
+    const auto BarrierEnd = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
+    const auto NativePassStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     FRHIRenderPassDesc Desc;
     Desc.Framebuffer = bWindowPass ? Frame.TransientFramebuffer.Get() : Target->Framebuffer.Get();
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
@@ -500,7 +525,11 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         bHasActiveFrame = false;
         return false;
     }
+    const auto NativePassEnd = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
+    const auto ViewportStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
     FRHIViewport RHIViewport;
     RHIViewport.X = static_cast<float>(Viewport.Min.X);
     RHIViewport.Y = static_cast<float>(Viewport.Min.Y);
@@ -528,6 +557,29 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     BoundPipelineProgram = nullptr;
     BoundPipelineProgramGeneration = 0;
     bHasBoundPipeline = false;
+    const auto ViewportEnd = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+
+    if (bCapturePerformance)
+    {
+        const auto ToMilliseconds = [](const FPerformanceClock::time_point& Start,
+                                       const FPerformanceClock::time_point& End)
+        {
+            return std::chrono::duration<double, std::milli>(End - Start).count();
+        };
+        TELOS_LOG(LogCore, Info,
+            "[RenderPass/Perf] pass='{}' window={} slot={} fenceWaitMs={} frameResetMs={} targetSetupMs={} barrierMs={} nativePassMs={} viewportMs={} totalMs={}",
+            DebugName ? DebugName : "<unnamed>",
+            bWindowPass,
+            ActiveFrameIndex,
+            ToMilliseconds(FenceWaitStart, FenceWaitEnd),
+            ToMilliseconds(FrameResetStart, FrameResetEnd),
+            ToMilliseconds(TargetSetupStart, TargetSetupEnd),
+            ToMilliseconds(BarrierStart, BarrierEnd),
+            ToMilliseconds(NativePassStart, NativePassEnd),
+            ToMilliseconds(ViewportStart, ViewportEnd),
+            ToMilliseconds(BeginStart, ViewportEnd));
+    }
     return true;
 }
 void FRenderPass::SetPipelineState(const FRHIPipelineState& State)
