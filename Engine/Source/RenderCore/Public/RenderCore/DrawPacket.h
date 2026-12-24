@@ -48,8 +48,12 @@ struct RenderCore_API FDrawPacket
 
     TSharedPtr<FVertexBuffer> VertexBuffer;
     FVertexBuffer* BorrowedVertexBuffer = nullptr;
+    // Optional pointer to the scene-owned shared handle. The pass copies it once
+    // into its frame-fence retention list when this buffer is first bound.
+    const TSharedPtr<FVertexBuffer>* BorrowedVertexBufferOwner = nullptr;
     TSharedPtr<FIndexBuffer> IndexBuffer;
     FIndexBuffer* BorrowedIndexBuffer = nullptr;
+    const TSharedPtr<FIndexBuffer>* BorrowedIndexBufferOwner = nullptr;
     bool bIndexed = false;
     uint32_t IndexCount = 0;
     uint32_t FirstIndex = 0;
@@ -103,10 +107,40 @@ struct RenderCore_API FDrawPacket
     FShaderProgram* GetProgram() const { return Program.IsValid() ? Program.Get() : BorrowedProgram; }
     FVertexBuffer* GetVertexBuffer() const { return VertexBuffer.IsValid() ? VertexBuffer.Get() : BorrowedVertexBuffer; }
     FIndexBuffer* GetIndexBuffer() const { return IndexBuffer.IsValid() ? IndexBuffer.Get() : BorrowedIndexBuffer; }
+    const TSharedPtr<FVertexBuffer>* GetVertexBufferOwner() const
+    {
+        return VertexBuffer.IsValid() ? &VertexBuffer : BorrowedVertexBufferOwner;
+    }
+    const TSharedPtr<FIndexBuffer>* GetIndexBufferOwner() const
+    {
+        return IndexBuffer.IsValid() ? &IndexBuffer : BorrowedIndexBufferOwner;
+    }
 
     void BorrowProgram(FShaderProgram& InProgram) { Program.Reset(); BorrowedProgram = &InProgram; }
-    void BorrowVertexBuffer(FVertexBuffer& InBuffer) { VertexBuffer.Reset(); BorrowedVertexBuffer = &InBuffer; }
-    void BorrowIndexBuffer(FIndexBuffer& InBuffer) { IndexBuffer.Reset(); BorrowedIndexBuffer = &InBuffer; }
+    void BorrowVertexBuffer(FVertexBuffer& InBuffer)
+    {
+        VertexBuffer.Reset();
+        BorrowedVertexBuffer = &InBuffer;
+        BorrowedVertexBufferOwner = nullptr;
+    }
+    void BorrowVertexBuffer(const TSharedPtr<FVertexBuffer>& InBuffer)
+    {
+        VertexBuffer.Reset();
+        BorrowedVertexBuffer = InBuffer.Get();
+        BorrowedVertexBufferOwner = &InBuffer;
+    }
+    void BorrowIndexBuffer(FIndexBuffer& InBuffer)
+    {
+        IndexBuffer.Reset();
+        BorrowedIndexBuffer = &InBuffer;
+        BorrowedIndexBufferOwner = nullptr;
+    }
+    void BorrowIndexBuffer(const TSharedPtr<FIndexBuffer>& InBuffer)
+    {
+        IndexBuffer.Reset();
+        BorrowedIndexBuffer = InBuffer.Get();
+        BorrowedIndexBufferOwner = &InBuffer;
+    }
     void AddBorrowedTextureBinding(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
 
     void BorrowTextureBindings(const TArray<FDrawTextureBinding>& InTextureBindings)
