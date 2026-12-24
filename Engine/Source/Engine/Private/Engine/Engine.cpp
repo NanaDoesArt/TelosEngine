@@ -933,6 +933,36 @@ void REngine::UpdateWorldPrimitive(
         }));
 }
 
+void REngine::UpdateWorldPrimitiveTransform(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FPrimitiveComponentRenderData& Data)
+{
+    FThreadContext::CheckGameThread("REngine::UpdateWorldPrimitiveTransform");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    // Capture only transform and local bounds. Avoid reconstructing or copying
+    // material state, shader descriptors, and GPU resource handles for this update.
+    const FTransform3f WorldTransform = Data.WorldTransform;
+    const FVector3f LocalBoundsCenter(
+        Data.BoundsCenter[0], Data.BoundsCenter[1], Data.BoundsCenter[2]);
+    const float LocalBoundsRadius = Data.BoundsRadius;
+    const bool bHasBounds = Data.bHasBounds;
+
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
+        [this, SceneId, ComponentId, WorldTransform, LocalBoundsCenter,
+            LocalBoundsRadius, bHasBounds]()
+        {
+            if (RendererScenes)
+            {
+                RendererScenes->UpdatePrimitiveTransform(
+                    SceneId, ComponentId, WorldTransform,
+                    LocalBoundsCenter, LocalBoundsRadius, bHasBounds);
+            }
+        }));
+}
+
 void REngine::UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId)
 {
     FThreadContext::CheckGameThread("REngine::UnregisterWorldPrimitive");
