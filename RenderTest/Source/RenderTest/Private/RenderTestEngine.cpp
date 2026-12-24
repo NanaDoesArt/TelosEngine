@@ -52,9 +52,9 @@ namespace
     // the original scene order instead of arriving in contiguous batches.
     // Keep the visible benchmark small and responsive. Its interleaved ordering
     // still verifies that sorting gathers compatible variants into instance batches.
-    constexpr uint32_t TestPrimitiveCount = 80;
+    constexpr uint32_t TestPrimitiveCount = 16384;
     constexpr uint32_t TestUniqueDrawCount = TestPrimitiveCount / 2;
-    constexpr uint32_t TestInterleavedBatchVariantCount = 8;
+    constexpr uint32_t TestInterleavedBatchVariantCount = 128;
     constexpr uint32_t TestInterleavedBatchPrimitiveCount = TestPrimitiveCount / 2;
     constexpr uint32_t TestInterleavedBatchInstancesPerVariant =
         TestInterleavedBatchPrimitiveCount / TestInterleavedBatchVariantCount;
@@ -83,9 +83,9 @@ namespace
 
     FTransform3f MakeStressWorldTransform(uint32_t Index)
     {
-        constexpr uint32_t GridWidth = 10;
-        constexpr float GridSpacing = 0.50f;
-        constexpr float GridScale = 0.28f;
+        constexpr uint32_t GridWidth = 128;
+        constexpr float GridSpacing = 0.03f;
+        constexpr float GridScale = 0.018f;
 
         const uint32_t Column = Index % GridWidth;
         const uint32_t Row = Index / GridWidth;
@@ -94,12 +94,14 @@ namespace
         // The reference triangle lies on X=5.0. Move the small grid slightly
         // farther from the camera (+X) so depth testing has stable ordering
         // instead of letting coplanar triangles z-fight.
+        // Keep the original 128x128 workload and move it slightly behind
+        // the reference triangle to avoid coplanar depth fighting.
         Transform.Translation = FVector3f(
             5.05f,
-            (static_cast<float>(Column) - 4.5f) * GridSpacing,
-            (static_cast<float>(Row) - 3.5f) * GridSpacing);
+            (static_cast<float>(Column) - 63.5f) * GridSpacing,
+            (static_cast<float>(Row) - 63.5f) * GridSpacing);
         Transform.Rotation = FRotator3f(90.0f, 0.0f, 0.0f);
-        Transform.Scale = FVector3f(GridScale, GridScale, 1.0f);
+        Transform.Scale = FVector3f(GridScale, GridScale, GridScale);
         return Transform;
     }
 

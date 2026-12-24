@@ -22,9 +22,9 @@ namespace
         uint8_t Color[4];
     };
 
-    constexpr uint32_t PrimitiveCount = 80;
+    constexpr uint32_t PrimitiveCount = 16384;
     constexpr uint32_t UniqueTriangleCount = PrimitiveCount / 2;
-    constexpr uint32_t BatchVariantCount = 8;
+    constexpr uint32_t BatchVariantCount = 128;
     constexpr uint32_t IndexTriangleCount = UniqueTriangleCount + BatchVariantCount;
     constexpr uint32_t IndexCount = IndexTriangleCount * 3;
 
