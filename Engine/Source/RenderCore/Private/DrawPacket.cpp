@@ -10,8 +10,10 @@ void FDrawPacket::ResetForReuse()
     PipelineState.Reset();
     VertexBuffer.Reset();
     BorrowedVertexBuffer = nullptr;
+    BorrowedVertexBufferOwner = nullptr;
     IndexBuffer.Reset();
     BorrowedIndexBuffer = nullptr;
+    BorrowedIndexBufferOwner = nullptr;
     bIndexed = false;
     IndexCount = 0;
     FirstIndex = 0;
