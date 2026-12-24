@@ -879,10 +879,21 @@ private:
         uint64_t BufferRange = 0;
         uint32_t RootIndex = 0;
         nri::Descriptor* Descriptor = nullptr;
-        // Root descriptor push offsets are command-list state. Re-emitting the
-        // same offset for a buffer that did not change is wasted work.
-        uint32_t LastDynamicOffset = 0;
-        bool bHasLastDynamicOffset = false;
+    };
+    struct FDynamicBufferViewCache
+    {
+        FNRIBuffer* Buffer = nullptr;
+        uint64_t ResourceBufferOffset = 0;
+        uint64_t BufferRange = 0;
+        nri::Descriptor* Descriptor = nullptr;
+    };
+    struct FDynamicRootDescriptorState
+    {
+        const FNRIPipelineLayout* PipelineLayout = nullptr;
+        nri::BindPoint BindPoint = nri::BindPoint::GRAPHICS;
+        uint32_t RootIndex = 0;
+        nri::Descriptor* Descriptor = nullptr;
+        uint32_t Offset = 0;
     };
     struct FNativeBindingSetCache
     {
@@ -902,6 +913,12 @@ private:
     };
 
     std::vector<nri::Descriptor*> OwnedBufferViews;
+    // Dynamic CBV views are shared between binding-set variants for the same
+    // buffer/range and live until this command list's next fence-safe Begin().
+    std::vector<FDynamicBufferViewCache> DynamicBufferViews;
+    // Root descriptor state belongs to the command list, not one binding-set
+    // variant. This avoids redundant CmdSetRootDescriptor calls when variants switch.
+    std::vector<FDynamicRootDescriptorState> RootDescriptorStates;
     std::vector<FNativeBindingSetCache> NativeBindingSets;
     std::vector<FPendingTextureState> PendingTextureStates;
     TMap<uint32_t, const FNRIBindingSet*> BoundDescriptorSets;
@@ -1912,6 +1929,8 @@ bool FNRICommandList::Begin()
         if (Descriptor)
             Device->GetCore().DestroyDescriptor(Descriptor);
     OwnedBufferViews.clear();
+    DynamicBufferViews.clear();
+    RootDescriptorStates.clear();
     NativeBindingSets.clear();
     PendingTextureStates.clear();
     BoundDescriptorSets.Empty();
@@ -2113,8 +2132,11 @@ bool FNRICommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
     if (!NriPipeline || NriPipeline->GetDevice() != Device || !NriPipeline->IsValid())
         return false;
 
+    FNRIPipelineLayout* NewLayout = &NriPipeline->GetLayout();
+    if (CurrentLayout != NewLayout)
+        RootDescriptorStates.clear();
     BoundDescriptorSets.Empty();
-    CurrentLayout = &NriPipeline->GetLayout();
+    CurrentLayout = NewLayout;
     CurrentBindPoint = nri::BindPoint::GRAPHICS;
     Device->GetCore().CmdSetPipelineLayout(*Native, CurrentBindPoint, *CurrentLayout->GetNative());
     Device->GetCore().CmdSetPipeline(*Native, *NriPipeline->GetNative());
@@ -2129,8 +2151,11 @@ bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
     if (!NriPipeline || NriPipeline->GetDevice() != Device || !NriPipeline->IsValid())
         return false;
 
+    FNRIPipelineLayout* NewLayout = &NriPipeline->GetLayout();
+    if (CurrentLayout != NewLayout)
+        RootDescriptorStates.clear();
     BoundDescriptorSets.Empty();
-    CurrentLayout = &NriPipeline->GetLayout();
+    CurrentLayout = NewLayout;
     CurrentBindPoint = nri::BindPoint::COMPUTE;
     Device->GetCore().CmdSetPipelineLayout(*Native, CurrentBindPoint, *CurrentLayout->GetNative());
     Device->GetCore().CmdSetPipeline(*Native, *NriPipeline->GetNative());
@@ -2308,14 +2333,37 @@ bool FNRICommandList::SetBindingSet(
                 return false;
 
             nri::Descriptor* Descriptor = nullptr;
-            nri::BufferViewDesc ViewDesc{};
-            ViewDesc.buffer = Buffer->GetNative();
-            ViewDesc.type = nri::BufferView::CONSTANT_BUFFER;
-            ViewDesc.offset = Resource.BufferOffset;
-            ViewDesc.size = BufferRange;
-            if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
-                return false;
-            OwnedBufferViews.push_back(Descriptor);
+            for (const FDynamicBufferViewCache& ExistingView : DynamicBufferViews)
+            {
+                if (ExistingView.Buffer == Buffer
+                    && ExistingView.ResourceBufferOffset == Resource.BufferOffset
+                    && ExistingView.BufferRange == BufferRange)
+                {
+                    Descriptor = ExistingView.Descriptor;
+                    break;
+                }
+            }
+
+            if (!Descriptor)
+            {
+                nri::BufferViewDesc ViewDesc{};
+                ViewDesc.buffer = Buffer->GetNative();
+                ViewDesc.type = nri::BufferView::CONSTANT_BUFFER;
+                ViewDesc.offset = Resource.BufferOffset;
+                ViewDesc.size = BufferRange;
+                if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS
+                    || !Descriptor)
+                {
+                    return false;
+                }
+
+                OwnedBufferViews.push_back(Descriptor);
+                FDynamicBufferViewCache& NewView = DynamicBufferViews.emplace_back();
+                NewView.Buffer = Buffer;
+                NewView.ResourceBufferOffset = Resource.BufferOffset;
+                NewView.BufferRange = BufferRange;
+                NewView.Descriptor = Descriptor;
+            }
 
             FDynamicBindingCache& Dynamic = NewCache.DynamicBindings.emplace_back();
             Dynamic.Binding = Resource.Binding;
@@ -2377,7 +2425,24 @@ bool FNRICommandList::SetBindingSet(
             return false;
 
         const uint32_t RootOffset = static_cast<uint32_t>(DynamicOffset);
-        if (!Dynamic.bHasLastDynamicOffset || Dynamic.LastDynamicOffset != RootOffset)
+        FDynamicRootDescriptorState* RootState = nullptr;
+        for (FDynamicRootDescriptorState& ExistingState : RootDescriptorStates)
+        {
+            if (ExistingState.PipelineLayout == CurrentLayout
+                && ExistingState.BindPoint == CurrentBindPoint
+                && ExistingState.RootIndex == Dynamic.RootIndex)
+            {
+                RootState = &ExistingState;
+                break;
+            }
+        }
+        if (!RootState)
+            RootState = &RootDescriptorStates.emplace_back();
+
+        if (RootState->Descriptor != Dynamic.Descriptor
+            || RootState->Offset != RootOffset
+            || RootState->PipelineLayout != CurrentLayout
+            || RootState->BindPoint != CurrentBindPoint)
         {
             nri::SetRootDescriptorDesc RootDesc{};
             RootDesc.rootDescriptorIndex = Dynamic.RootIndex;
@@ -2385,8 +2450,12 @@ bool FNRICommandList::SetBindingSet(
             RootDesc.offset = RootOffset;
             RootDesc.bindPoint = CurrentBindPoint;
             Device->GetCore().CmdSetRootDescriptor(*Native, RootDesc);
-            Dynamic.LastDynamicOffset = RootOffset;
-            Dynamic.bHasLastDynamicOffset = true;
+
+            RootState->PipelineLayout = CurrentLayout;
+            RootState->BindPoint = CurrentBindPoint;
+            RootState->RootIndex = Dynamic.RootIndex;
+            RootState->Descriptor = Dynamic.Descriptor;
+            RootState->Offset = RootOffset;
         }
     }
 
