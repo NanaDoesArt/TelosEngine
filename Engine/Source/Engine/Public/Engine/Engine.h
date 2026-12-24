@@ -135,6 +135,10 @@ private:
         uint64_t SceneId,
         uint64_t ComponentId,
         const FPrimitiveComponentRenderData& Data);
+    void UpdateWorldPrimitiveTransform(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FPrimitiveComponentRenderData& Data);
     void UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId);
     bool WaitForRenderFrameSlot();
     bool FlushPendingSceneUpdates();
