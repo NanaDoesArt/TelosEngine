@@ -280,7 +280,7 @@ namespace
         const FScenePrimitive& Primitive,
         const FSceneView& View,
         float ElapsedTime,
-        TSharedPtr<FShaderProgram> Program,
+        FShaderProgram& Program,
         const FShaderUniform* TimeUniform,
         const FShaderUniform* InstanceTransformsUniform,
         const FMatrix4x4f* InstanceTransforms,
@@ -301,7 +301,9 @@ namespace
         }
         else
         {
-            Packet.Program = std::move(Program);
+            // ResolvedPrograms owns the program until this view's draw list
+            // has been synchronously emitted, so packets can borrow it.
+            Packet.BorrowProgram(Program);
             Packet.PipelineState = Primitive.PipelineState;
         }
         Packet.VertexBuffer = Primitive.VertexBuffer;
@@ -621,7 +623,7 @@ void FSceneRenderer::RenderViewFamily(
                 InstanceTransforms = InstanceTransformScratch.GetData();
             }
 
-            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, std::move(Program),
+            BuildSceneDrawPacket(*Primitive, View, ElapsedTimeSeconds, *Program,
                 ProgramBindings ? ProgramBindings->TimeUniform : nullptr,
                 InstanceUniform, InstanceTransforms, InstanceCount,
                 ProgramBindings ? ProgramBindings->ViewProjectionUniform : nullptr,
