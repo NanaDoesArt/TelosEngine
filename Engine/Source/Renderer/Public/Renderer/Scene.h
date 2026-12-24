@@ -41,6 +41,12 @@ public:
 
     uint64_t AddPrimitive(const FScenePrimitive& Primitive);
     bool UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& Primitive);
+    bool UpdatePrimitiveTransform(
+        uint64_t PrimitiveId,
+        const FTransform3f& WorldTransform,
+        const FVector3f& LocalBoundsCenter,
+        float LocalBoundsRadius,
+        bool bHasBounds);
     bool RemovePrimitive(uint64_t PrimitiveId);
     const FScenePrimitive* FindPrimitive(uint64_t PrimitiveId) const;
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
