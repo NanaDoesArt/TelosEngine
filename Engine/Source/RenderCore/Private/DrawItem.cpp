@@ -5,9 +5,8 @@ bool FDrawItem::BuildDrawPacket(
     FDrawPacket& OutPacket,
     const TSharedPtr<FShaderProgram>& ProgramOwner) const
 {
-    // A draw-list slot is reusable. Always clear it first so a failed build cannot
-    // leave bindings from the previous occupant available to a later emission.
-    OutPacket.ResetForReuse();
+    // FDrawList hands out an already-reset slot. Avoid clearing its retained
+    // packet storage a second time on this per-draw hot path.
 
     if (!ResolvedProgram.IsValid() || ResolvedProgram.IsCompute()
         || !VertexBuffer.IsValid() || !VertexBuffer->IsValid()

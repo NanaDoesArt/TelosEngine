@@ -43,6 +43,7 @@ struct RenderCore_API FDrawItem
     bool bVisible = true;
 
     // Builds the common geometry/material portion of a resolved draw packet.
+    // OutPacket must be empty or reset before the call; it remains empty on failure.
     // View-, transform- and renderer-specific uniforms remain the caller's responsibility.
     // ProgramOwner may be empty when the resolved program is otherwise guaranteed to
     // outlive packet emission. When supplied, it must own ResolvedProgram; the packet
