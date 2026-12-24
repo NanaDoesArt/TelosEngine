@@ -427,17 +427,10 @@ namespace
         const TArray<const FShaderProgramParameter*>& Parameters,
         TArray<uint32_t>& OutSizes)
     {
-        int32_t BufferCount = 0;
-        for (const FShaderProgramParameter& Parameter : Program.GetParameters())
-        {
-            if (Parameter.bUsed
-                && Parameter.Kind == ERenderShaderParameterKind::Uniform
-                && Parameter.UniformBufferIndex >= 0)
-            {
-                BufferCount = std::max(BufferCount, Parameter.UniformBufferIndex + 1);
-            }
-        }
-
+        // Include every reflected constant buffer, even when it has no
+        // packet-uploaded member. Such buffers keep their full reflected range
+        // and still participate in the per-buffer unchanged-slice mask.
+        const int32_t BufferCount = Program.GetUniformBufferCount();
         OutSizes.SetNum(BufferCount);
         for (int32_t Index = 0; Index < BufferCount; ++Index)
             OutSizes[Index] = 0;
