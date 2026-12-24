@@ -2,7 +2,7 @@
 #include "Rendering/ShaderProjectCooker.h"
 
 // ShaderCooker is a standalone host executable rather than a runtime module.
- // Its public API exchanges FString/TArray with Engine::Shaders.dll, so it must
+// Its public API exchanges FString/TArray with Engine::Shaders.dll, so it must
  // use the same process-wide mimalloc-backed allocation operators as the modules.
 TELOS_MODULE_ALLOCATORS
 
