@@ -81,6 +81,7 @@ private:
 
     void RegisterPrimitiveComponent(WPrimitiveComponent& Component);
     void UpdatePrimitiveComponent(WPrimitiveComponent& Component);
+    void UpdatePrimitiveComponentTransform(WPrimitiveComponent& Component);
     void UnregisterPrimitiveComponent(uint64_t ComponentId);
     FSubsystemCollection<RWorldSubsystem> Subsystems;
 
