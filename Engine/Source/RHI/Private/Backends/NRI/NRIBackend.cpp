@@ -11,6 +11,7 @@
 #include <Extensions/NRISwapChain.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,8 @@ namespace
     void NRI_CALL IgnoreNRIAbortExecution(void*)
     {
     }
+
+    std::atomic<uint64_t> GNRIRequestWaitDiagnosticCounter{0};
 
     constexpr uint32_t RHI_STAGE_VERTEX = 1u << 0;
     constexpr uint32_t RHI_STAGE_FRAGMENT = 1u << 1;
@@ -759,6 +762,14 @@ private:
     FRHISurfaceDesc Desc;
 };
 
+struct FDeferredCollectionDiagnostics
+{
+    double MutexWaitMilliseconds = 0.0;
+    double CollectionMilliseconds = 0.0;
+    uint64_t ObjectsExamined = 0;
+    uint64_t ObjectsDestroyed = 0;
+};
+
 class FNRIFence final : public IRHIFence
 {
 public:
@@ -1053,7 +1064,7 @@ private:
     FQueueRetirementPoint CaptureRetirementPointLocked() const;
     bool IsRetirementPointCompleteLocked(const FQueueRetirementPoint& Point) const;
     void CollectDeferredResourcesLocked();
-    void CollectDeferredResources();
+    FDeferredCollectionDiagnostics CollectDeferredResources(bool bCaptureDiagnostics = false);
     void DestroyDeferredResourcesLocked();
 
     bool LoadInterfaces();
@@ -1704,22 +1715,98 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
     if (Type == ERHIFenceType::Binary)
         return ERHIResult::Unsupported;
 
-    const auto Complete = [this, Value]()
+    const uint64_t DiagnosticSample =
+        GNRIRequestWaitDiagnosticCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+    const bool bCaptureDiagnostics = (DiagnosticSample % 120u) == 1u;
+    const double WaitStartSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+
+    uint64_t CompletedBeforeWait = 0;
+    bool bHasCompletedBeforeWait = false;
+    bool bNativeWaitPerformed = false;
+    double NativeWaitMilliseconds = 0.0;
+    uint32_t CollectionCallCount = 0;
+    FDeferredCollectionDiagnostics CollectionDiagnostics;
+
+    const auto Complete = [this, Value, bCaptureDiagnostics, &CompletedBeforeWait,
+        &bHasCompletedBeforeWait, &CollectionCallCount, &CollectionDiagnostics]()
     {
-        if (GetCompletedValue() < Value)
+        const uint64_t CompletedValue = GetCompletedValue();
+        if (!bHasCompletedBeforeWait)
+        {
+            CompletedBeforeWait = CompletedValue;
+            bHasCompletedBeforeWait = true;
+        }
+        if (CompletedValue < Value)
             return false;
-        Device->CollectDeferredResources();
+
+        const FDeferredCollectionDiagnostics CurrentCollection =
+            Device->CollectDeferredResources(bCaptureDiagnostics);
+        if (bCaptureDiagnostics)
+        {
+            ++CollectionCallCount;
+            CollectionDiagnostics.MutexWaitMilliseconds +=
+                CurrentCollection.MutexWaitMilliseconds;
+            CollectionDiagnostics.CollectionMilliseconds +=
+                CurrentCollection.CollectionMilliseconds;
+            CollectionDiagnostics.ObjectsExamined += CurrentCollection.ObjectsExamined;
+            CollectionDiagnostics.ObjectsDestroyed += CurrentCollection.ObjectsDestroyed;
+        }
         return true;
     };
 
+    const auto LogWait = [this, Value, TimeoutNanoseconds, DiagnosticSample,
+        bCaptureDiagnostics, WaitStartSeconds, &CompletedBeforeWait, &bNativeWaitPerformed,
+        &NativeWaitMilliseconds, &CollectionCallCount, &CollectionDiagnostics](ERHIResult Result)
+    {
+        if (!bCaptureDiagnostics)
+            return;
+
+        const double TotalMilliseconds =
+            (FPlatformTime::Seconds() - WaitStartSeconds) * 1000.0;
+        TELOS_LOG(LogCore, Info,
+            "[RHI/NRI/FenceWait] sample={} fence={} type={} value={} timeoutNs={} completedBefore={} nativeWait={} nativeWaitMs={} collectionCalls={} collectionMutexWaitMs={} collectionWorkMs={} deferredExamined={} deferredDestroyed={} totalMs={} result={}",
+            DiagnosticSample,
+            reinterpret_cast<uintptr_t>(Native),
+            static_cast<uint32_t>(Type),
+            Value,
+            TimeoutNanoseconds,
+            CompletedBeforeWait,
+            bNativeWaitPerformed,
+            NativeWaitMilliseconds,
+            CollectionCallCount,
+            CollectionDiagnostics.MutexWaitMilliseconds,
+            CollectionDiagnostics.CollectionMilliseconds,
+            CollectionDiagnostics.ObjectsExamined,
+            CollectionDiagnostics.ObjectsDestroyed,
+            TotalMilliseconds,
+            static_cast<uint32_t>(Result));
+    };
+
     if (Complete())
+    {
+        LogWait(ERHIResult::Success);
         return ERHIResult::Success;
+    }
     if (TimeoutNanoseconds == 0)
+    {
+        LogWait(ERHIResult::Timeout);
         return ERHIResult::Timeout;
+    }
     if (TimeoutNanoseconds == std::numeric_limits<uint64_t>::max())
     {
+        bNativeWaitPerformed = true;
+        const double NativeWaitStartSeconds =
+            bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
         Device->GetCore().Wait(*Native, Value);
-        return Complete() ? ERHIResult::Success : ERHIResult::Failure;
+        if (bCaptureDiagnostics)
+            NativeWaitMilliseconds =
+                (FPlatformTime::Seconds() - NativeWaitStartSeconds) * 1000.0;
+
+        const ERHIResult Result = Complete()
+            ? ERHIResult::Success : ERHIResult::Failure;
+        LogWait(Result);
+        return Result;
     }
 
     const uint64_t StartNanoseconds = FPlatformTime::Nanoseconds64();
@@ -1729,10 +1816,17 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
     while (FPlatformTime::Nanoseconds64() - StartNanoseconds < Timeout)
     {
         if (Complete())
+        {
+            LogWait(ERHIResult::Success);
             return ERHIResult::Success;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return Complete() ? ERHIResult::Success : ERHIResult::Timeout;
+
+    const ERHIResult Result = Complete()
+        ? ERHIResult::Success : ERHIResult::Timeout;
+    LogWait(Result);
+    return Result;
 }
 
 uint64_t FNRIFence::GetCompletedValue() const
@@ -3229,10 +3323,41 @@ void FNRIDevice::CollectDeferredResourcesLocked()
     }
 }
 
-void FNRIDevice::CollectDeferredResources()
+FDeferredCollectionDiagnostics FNRIDevice::CollectDeferredResources(bool bCaptureDiagnostics)
 {
-    std::lock_guard<std::mutex> Lock(ApiMutex);
-    CollectDeferredResourcesLocked();
+    FDeferredCollectionDiagnostics Diagnostics;
+    const double LockStartSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+    std::unique_lock<std::mutex> Lock(ApiMutex);
+    const double LockAcquiredSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+    if (bCaptureDiagnostics)
+        Diagnostics.MutexWaitMilliseconds =
+            (LockAcquiredSeconds - LockStartSeconds) * 1000.0;
+
+    const double CollectionStartSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+    if (bCaptureDiagnostics)
+    {
+        const size_t DeferredCountBefore =
+            DeferredPipelines.size() + DeferredPipelineLayouts.size()
+            + DeferredDescriptors.size() + DeferredBuffers.size() + DeferredTextures.size();
+        CollectDeferredResourcesLocked();
+        const size_t DeferredCountAfter =
+            DeferredPipelines.size() + DeferredPipelineLayouts.size()
+            + DeferredDescriptors.size() + DeferredBuffers.size() + DeferredTextures.size();
+        Diagnostics.ObjectsExamined = static_cast<uint64_t>(DeferredCountBefore);
+        Diagnostics.ObjectsDestroyed = static_cast<uint64_t>(
+            DeferredCountBefore - DeferredCountAfter);
+    }
+    else
+    {
+        CollectDeferredResourcesLocked();
+    }
+    if (bCaptureDiagnostics)
+        Diagnostics.CollectionMilliseconds =
+            (FPlatformTime::Seconds() - CollectionStartSeconds) * 1000.0;
+    return Diagnostics;
 }
 
 void FNRIDevice::DestroyDeferredResourcesLocked()
