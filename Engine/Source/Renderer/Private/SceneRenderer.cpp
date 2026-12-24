@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstddef>
 #include <latch>
 #include <limits>
@@ -441,6 +442,13 @@ void FSceneRenderer::RenderViewFamily(
         ? static_cast<float>(std::fmod(std::max(0.0, Context.TimeSeconds), 4096.0))
         : 0.0f;
 
+    // Keep renderer profiling cheap and bounded: one sampled frame per 120
+    // view-family submissions, with no clock reads or packet scans otherwise.
+    const bool bCapturePerformance = (++PerformanceDiagnosticFrame % 120u) == 1u;
+    using FPerformanceClock = std::chrono::steady_clock;
+    const auto FrameStart = bCapturePerformance
+        ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+
     VisiblePrimitives.Empty();
     ResolvedPrograms.Empty();
     for (const FSceneView& View : ViewFamily.Views)
@@ -450,17 +458,31 @@ void FSceneRenderer::RenderViewFamily(
 
         VisiblePrimitives.Empty();
         SceneProgramBindings.Empty();
+        const auto GatherStart = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         GatherVisiblePrimitivesParallel(*ViewFamily.Scene, View, VisiblePrimitives);
+        const auto GatherEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         // Resolve shader programs before opening the pass, then sort only visible
         // indices. The packed scene array and its parallel-gather pointers stay intact.
         ResolvedPrograms.SetNum(VisiblePrimitives.Num());
+        uint32_t ResolvedProgramCount = 0;
+        const auto ProgramResolveStart = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         for (int32_t PrimitiveIndex = 0; PrimitiveIndex < VisiblePrimitives.Num(); ++PrimitiveIndex)
         {
             const FScenePrimitive* Primitive = VisiblePrimitives[PrimitiveIndex];
             ResolvedPrograms[PrimitiveIndex] = Primitive
                 ? FindOrCreateProgram(Context, *Primitive)
                 : TSharedPtr<FShaderProgram>();
+            if (ResolvedPrograms[PrimitiveIndex].IsValid()
+                && ResolvedPrograms[PrimitiveIndex]->IsValid())
+            {
+                ++ResolvedProgramCount;
+            }
         }
+        const auto ProgramResolveEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         // Sort keys are refreshed on scene mutations. Resolve each program's
         // resource generation once per unique program, not inside sort comparisons.
         ScenePrimitiveOrder.Empty();
@@ -513,6 +535,10 @@ void FSceneRenderer::RenderViewFamily(
         const int32_t ReorderablePrimitiveCount = ScenePrimitiveOrder.Num();
         for (int32_t PrimitiveIndex : OrderedPrimitiveIndices)
             ScenePrimitiveOrder.Add(PrimitiveIndex);
+        const auto SortEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+        const auto PassSetupStart = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         Context.Pass.SetClearColor(View.BackgroundColor);
         if (!Context.Pass.Begin(Context.Target, View.ViewRect))
         {
@@ -520,8 +546,12 @@ void FSceneRenderer::RenderViewFamily(
             continue;
         }
         Context.Pass.Clear();
+        const auto PassSetupEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         // Build packets in the sorted opaque prefix followed by the untouched
         // submission order for non-reorderable primitives.
+        const auto PacketBuildStart = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         DrawList.Clear();
         DrawList.Reserve(VisiblePrimitives.Num());
         const auto ResolveSceneProgramBindings =
@@ -598,13 +628,61 @@ void FSceneRenderer::RenderViewFamily(
                 DrawList.AddPacket());
             OrderIndex += InstanceCount;
         }
+        const auto PacketBuildEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
         EmitState.Reset();
         // ScenePrimitiveOrder already sorts the opaque prefix and appends
         // order-dependent primitives in their original order. Preserve that
         // ordering here instead of sorting the completed packets a second time.
+        const auto EmitStart = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         DrawList.Emit(Context.Pass, EmitState);
+        const auto EmitEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
         Context.Pass.End();
+        const auto PassEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+
+        if (bCapturePerformance)
+        {
+            uint32_t ValidPacketCount = 0;
+            uint32_t InstancedPacketCount = 0;
+            uint64_t InstanceTotal = 0;
+            for (int32_t PacketIndex = 0; PacketIndex < DrawList.Num(); ++PacketIndex)
+            {
+                const FDrawPacket& Packet = DrawList.GetPacket(PacketIndex);
+                if (!Packet.GetProgram())
+                    continue;
+                ++ValidPacketCount;
+                InstanceTotal += Packet.InstanceCount;
+                if (Packet.InstanceCount > 1)
+                    ++InstancedPacketCount;
+            }
+
+            const auto ToMilliseconds = [](const FPerformanceClock::time_point& Start,
+                                            const FPerformanceClock::time_point& End)
+            {
+                return std::chrono::duration<double, std::milli>(End - Start).count();
+            };
+            TELOS_LOG(LogCore, Info,
+                "[Renderer/Perf] scene={} visible={} programs={}/{} reorderable={} ordered={} packets={} validPackets={} instancedPackets={} instances={} gatherMs={} resolveMs={} sortMs={} passSetupMs={} packetBuildMs={} emitMs={} passEndMs={} totalMs={} programCache={}",
+                ViewFamily.Scene->GetPrimitiveCount(),
+                VisiblePrimitives.Num(),
+                ResolvedProgramCount, VisiblePrimitives.Num(),
+                ReorderablePrimitiveCount, OrderedPrimitiveIndices.Num(),
+                DrawList.Num(), ValidPacketCount, InstancedPacketCount, InstanceTotal,
+                ToMilliseconds(GatherStart, GatherEnd),
+                ToMilliseconds(ProgramResolveStart, ProgramResolveEnd),
+                ToMilliseconds(ProgramResolveEnd, SortEnd),
+                ToMilliseconds(PassSetupStart, PassSetupEnd),
+                ToMilliseconds(PacketBuildStart, PacketBuildEnd),
+                ToMilliseconds(EmitStart, EmitEnd),
+                ToMilliseconds(EmitEnd, PassEnd),
+                ToMilliseconds(FrameStart, PassEnd),
+                CachedPrograms.Num());
+        }
+
         // Clear borrowed views after synchronous emission and before scene mutation can occur.
         DrawList.Clear();
     }
