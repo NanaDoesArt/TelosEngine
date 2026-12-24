@@ -5,6 +5,7 @@
 #include "Misc/Paths.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <sstream>
 #include <string>
@@ -185,6 +186,7 @@ bool FShaderProjectCooker::CookProject(
     FString* OutError)
 {
     ClearError(OutError);
+    const auto CookStartTime = std::chrono::steady_clock::now();
     if (Desc.SourceDirectory.IsEmpty() || Desc.OutputDirectory.IsEmpty()
         || Desc.StampFilePath.IsEmpty() || Desc.DependencyFilePath.IsEmpty())
         return SetError(OutError, "Shader cooking requires source, output, stamp, and dependency paths.");
@@ -199,6 +201,10 @@ bool FShaderProjectCooker::CookProject(
     if (!FFileSystem::EnumerateFilesRecursively(
             Desc.SourceDirectory, FString(".slang"), RelativeSources, OutError))
         return SetError(OutError, "Could not completely enumerate the project's Slang shader sources.");
+
+    TELOS_LOG(LogCore, Info,
+        "[Shaders] Found {} Slang source files for {} target backends.",
+        RelativeSources.Num(), Desc.Backends.Num());
 
     TArray<FString> IncludeDirectories = Desc.IncludeDirectories;
     AddUniquePath(IncludeDirectories, Desc.SourceDirectory);
@@ -235,6 +241,10 @@ bool FShaderProjectCooker::CookProject(
         DiscoveryDesc.IncludeDirectories = IncludeDirectories;
         DiscoveryDesc.Definitions = Desc.Definitions;
 
+        TELOS_LOG(LogCore, Info,
+            "[Shaders] Discovering entry points in '{}'.", SourcePath.CStr());
+        const auto DiscoveryStartTime = std::chrono::steady_clock::now();
+
         TArray<FShaderEntryPointDesc> EntryPoints;
         TArray<FString> SourceDependencies;
         if (!FShaderCompiler::DiscoverEntryPoints(
@@ -242,6 +252,12 @@ bool FShaderProjectCooker::CookProject(
         {
             return SetError(OutError, "Could not discover entry points in a project shader source.");
         }
+        const int64_t DiscoveryMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - DiscoveryStartTime).count();
+        TELOS_LOG(LogCore, Info,
+            "[Shaders] Discovered {} entry points in '{}' in {} ms.",
+            EntryPoints.Num(), SourcePath.CStr(), DiscoveryMilliseconds);
+
         for (const FString& Dependency : SourceDependencies)
             AddUniquePath(Dependencies, Dependency);
 
@@ -285,10 +301,23 @@ bool FShaderProjectCooker::CookProject(
                 CompileDesc.DependencyFilePath =
                     FString((std::string(CompileDesc.OutputPath.CStr()) + ".d").c_str());
 
+                TELOS_LOG(LogCore, Info,
+                    "[Shaders] Cooking {} entry '{}' for backend '{}' (target '{}').",
+                    GetStageName(EntryPoint.Stage), EntryPoint.Name.CStr(),
+                    GetBackendName(Backend), CompileDesc.Target.CStr());
+                const auto CompileStartTime = std::chrono::steady_clock::now();
+
                 FShaderStageReflection Reflection;
                 if (!FShaderCompiler::CompileToTarget(
                         CompileDesc, nullptr, &Reflection))
                     return SetError(OutError, "Failed to compile one of the discovered shader entry points.");
+
+                const int64_t CompileMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - CompileStartTime).count();
+                TELOS_LOG(LogCore, Info,
+                    "[Shaders] Cooked {} entry '{}' for backend '{}' in {} ms.",
+                    GetStageName(EntryPoint.Stage), EntryPoint.Name.CStr(),
+                    GetBackendName(Backend), CompileMilliseconds);
 
                 for (const FString& Dependency : Reflection.Dependencies)
                     AddUniquePath(Dependencies, Dependency);
@@ -338,8 +367,11 @@ bool FShaderProjectCooker::CookProject(
     if (!WriteTextFile(Desc.StampFilePath, Catalog.str()))
         return SetError(OutError, "Could not publish the shader cook completion stamp.");
 
+    const int64_t TotalCookMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - CookStartTime).count();
     TELOS_LOG(LogCore, Info,
-        "[Shaders] Cooked {} shader entry-point/backend combinations into '{}'.",
-        static_cast<uint32_t>(CookedRecords.size()), CookedShaderDirectory.CStr());
+        "[Shaders] Cooked {} shader entry-point/backend combinations into '{}' in {} ms.",
+        static_cast<uint32_t>(CookedRecords.size()), CookedShaderDirectory.CStr(),
+        TotalCookMilliseconds);
     return true;
 }
