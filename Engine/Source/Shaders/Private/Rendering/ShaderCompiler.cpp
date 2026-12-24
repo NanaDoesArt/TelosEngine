@@ -1297,19 +1297,47 @@ namespace
                 "[Shaders] Could not prepare the library search path for compiler '{}'.",
                 Executable.CStr());
         }
-        int32_t ReturnCode = -1;
-        if (!FPlatformProcess::ExecProcess(
-            Executable, Arguments, WorkingDirectory, ReturnCode))
+        const FString InputPath = Arguments.IsEmpty() ? FString() : Arguments[0];
+        const char* TargetName = "unknown";
+        for (int32_t Index = 0; Index + 1 < Arguments.Num(); ++Index)
         {
-            TELOS_LOG(LogCore, Error, "[Shaders] Failed to start Slang compiler '{}'.",
-                Executable.CStr());
+            if (Arguments[Index] == "-target")
+            {
+                TargetName = Arguments[Index + 1].CStr();
+                break;
+            }
+        }
+
+        TELOS_LOG(LogCore, Info,
+            "[Shaders] Launching slangc target '{}' for '{}'.",
+            TargetName, InputPath.CStr());
+
+        const auto StartTime = std::chrono::steady_clock::now();
+        int32_t ReturnCode = -1;
+        FString ProcessError;
+        if (!FPlatformProcess::ExecProcess(
+            Executable, Arguments, WorkingDirectory, ReturnCode, &ProcessError))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Could not run Slang compiler '{}' for target '{}' and input '{}': {}",
+                Executable.CStr(), TargetName, InputPath.CStr(),
+                ProcessError.IsEmpty() ? "no platform diagnostic was returned" : ProcessError.CStr());
             return false;
         }
+
+        const int64_t ElapsedMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - StartTime).count();
         if (ReturnCode != 0)
         {
-            TELOS_LOG(LogCore, Error, "[Shaders] Slang compiler failed with exit code {}.", ReturnCode);
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Slang target '{}' for '{}' failed with exit code {} after {} ms.",
+                TargetName, InputPath.CStr(), ReturnCode, ElapsedMilliseconds);
             return false;
         }
+
+        TELOS_LOG(LogCore, Info,
+            "[Shaders] Slang target '{}' for '{}' finished in {} ms.",
+            TargetName, InputPath.CStr(), ElapsedMilliseconds);
         return true;
     }
 
