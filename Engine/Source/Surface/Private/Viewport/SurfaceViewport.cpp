@@ -108,8 +108,9 @@ bool FSurfaceViewport::BeginSurfacePass(const FSurfaceRenderContext& Context)
             static_cast<int32_t>(Definition.Rect.Max.X * ScaleX),
             static_cast<int32_t>(Definition.Rect.Max.Y * ScaleY));
     }
-    Pass->Begin(*Target, PhysicalRect);
-    return true;
+    // Propagate pass setup failure so callers never attempt to end a pass
+    // that did not begin recording.
+    return Pass->Begin(*Target, PhysicalRect);
 }
 
 void FSurfaceViewport::EndSurfacePass()
@@ -129,21 +130,28 @@ void FSurfaceViewport::ClampRectToTarget(const FIntPoint& LogicalSize)
     }
 
     const FIntRect TargetRect(0, 0, LogicalSize.X, LogicalSize.Y);
-    if (Definition.Rect.Min.X >= TargetRect.Max.X || Definition.Rect.Min.Y >= TargetRect.Max.Y)
+    if (Definition.Rect.Min.X >= TargetRect.Max.X
+        || Definition.Rect.Min.Y >= TargetRect.Max.Y
+        || Definition.Rect.Max.X <= TargetRect.Min.X
+        || Definition.Rect.Max.Y <= TargetRect.Min.Y)
     {
         Definition.Rect = FIntRect();
         return;
     }
 
-    Definition.Rect.Min.X = Definition.Rect.Min.X < 0 ? 0 : Definition.Rect.Min.X;
-    Definition.Rect.Min.Y = Definition.Rect.Min.Y < 0 ? 0 : Definition.Rect.Min.Y;
-
+    if (Definition.Rect.Min.X < TargetRect.Min.X)
+        Definition.Rect.Min.X = TargetRect.Min.X;
+    if (Definition.Rect.Min.Y < TargetRect.Min.Y)
+        Definition.Rect.Min.Y = TargetRect.Min.Y;
     if (Definition.Rect.Max.X > TargetRect.Max.X)
-    {
         Definition.Rect.Max.X = TargetRect.Max.X;
-    }
     if (Definition.Rect.Max.Y > TargetRect.Max.Y)
-    {
         Definition.Rect.Max.Y = TargetRect.Max.Y;
+
+    // Clamping can collapse a partially out-of-bounds rectangle to zero area.
+    if (Definition.Rect.Min.X >= Definition.Rect.Max.X
+        || Definition.Rect.Min.Y >= Definition.Rect.Max.Y)
+    {
+        Definition.Rect = FIntRect();
     }
 }
