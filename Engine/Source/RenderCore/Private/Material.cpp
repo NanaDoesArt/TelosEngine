@@ -694,10 +694,12 @@ uint64_t FMaterial::GetBatchingHash() const
 {
     uint64_t Hash = MaterialBatchHashOffset;
 
-    // Shader identity is relevant to scene sorting even when the scene primitive
-    // resolves its program through this material rather than FDrawItem::Program.
-    MixMaterialHashInteger(Hash, reinterpret_cast<std::uintptr_t>(Program.Get()));
-    MixMaterialHashInteger(Hash, ShaderSourceHash);
+    // Match the renderer's resolution path: a valid explicit program wins;
+    // otherwise the material source hash identifies the cached program request.
+    const bool bHasResolvedProgram = Program.IsValid() && Program->IsValid();
+    MixMaterialHashInteger(Hash, bHasResolvedProgram
+        ? reinterpret_cast<std::uintptr_t>(Program.Get()) : 0);
+    MixMaterialHashInteger(Hash, bHasResolvedProgram ? 0 : ShaderSourceHash);
     MixMaterialHashPipelineState(Hash, PipelineState);
 
     MixMaterialHashInteger(Hash, static_cast<uint64_t>(UniformValues.Num()));

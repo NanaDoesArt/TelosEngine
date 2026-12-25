@@ -324,6 +324,12 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
 {
     if (bExecuting || !Device.IsInitialized())
         return false;
+    if (PoolDevice && PoolDevice != &Device)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore/RDG] Render graph pool belongs to a different device; call ClearPool() while the original device is still alive.");
+        return false;
+    }
     if (Passes.IsEmpty())
         return true;
 

@@ -129,7 +129,8 @@ public:
     // Drops graph-local handles and callbacks, retaining compatible pooled
     // allocations for the next graph execution.
     void ReleaseAll();
-    // Explicit pool purge. Render-target destruction waits for in-flight work.
+    // Explicit pool purge. Call while the original FRenderDevice is still alive;
+    // pooled resources hold backend allocations owned by that device.
     void ClearPool();
 
     int32_t GetNumTextures() const { return Textures.Num(); }
