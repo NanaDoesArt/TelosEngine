@@ -1459,9 +1459,27 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
             return false;
     }
 
+    TSharedPtr<FStorageBuffer> NewTileBounds;
+    if (!TileBoundsData.empty())
+    {
+        const uint64_t BoundsBytes =
+            static_cast<uint64_t>(TileBoundsData.size()) * sizeof(FStaticMeshTileBounds);
+        if (BoundsBytes > std::numeric_limits<uint32_t>::max())
+            return false;
+
+        FRHIStorageBufferDesc BoundsDesc;
+        BoundsDesc.Size = BoundsBytes;
+        BoundsDesc.Access = ERHIAccess::Read;
+        BoundsDesc.DebugName = "StaticMesh16BitTileBounds";
+        NewTileBounds = MakeShared<FStorageBuffer>();
+        if (!NewTileBounds->Create(Device, BoundsDesc, TileBoundsData.data()))
+            return false;
+    }
+
     VertexBuffer = eastl::move(NewVertexBuffer);
     IndexBuffer = eastl::move(NewIndexBuffer);
     IndirectArguments = eastl::move(NewIndirectArguments);
+    TileBounds = eastl::move(NewTileBounds);
     IndirectDrawCount = static_cast<uint32_t>(TileDrawArguments.size());
     this->RuntimeVertexCount = NewRuntimeVertexCount;
     return true;
@@ -1473,6 +1491,7 @@ void RStaticMesh::ReleaseResources()
     VertexBuffer.Reset();
     IndexBuffer.Reset();
     IndirectArguments.Reset();
+    TileBounds.Reset();
     IndirectDrawCount = 0;
     RuntimeVertexCount = 0;
 }
