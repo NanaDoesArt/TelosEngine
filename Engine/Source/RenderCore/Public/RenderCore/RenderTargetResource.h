@@ -72,6 +72,7 @@ public:
     // Add a timeline dependency on a submitted compute pass. Call after Begin()
     // and before End(); the compute pass must remain alive through submission.
     bool WaitForComputePass(const FComputePass& ComputePass);
+    bool WaitForComputePass(const TSharedPtr<FComputePass>& ComputePass);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
@@ -188,6 +189,7 @@ private:
         TArray<TSharedPtr<FVertexBuffer>> RetainedVertexBuffers;
         TArray<TSharedPtr<FIndexBuffer>> RetainedIndexBuffers;
         TArray<TSharedPtr<FStorageBuffer>> RetainedStorageBuffers;
+        TArray<TSharedPtr<FComputePass>> RetainedComputePasses;
         TArray<TSharedPtr<FTexture>> RetainedTextures;
         TArray<TSharedPtr<FShaderProgram>> RetainedPrograms;
         struct FProgramBindingCache
