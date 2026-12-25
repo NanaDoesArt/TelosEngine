@@ -524,9 +524,13 @@ namespace
 
         FRenderDevice* Device = Pass.GetRenderDevice();
         FShaderProgram& Program = *Packet.TileVisibilityProgram;
+        const TSharedPtr<FStorageBuffer>* ArgumentsOwner =
+            Packet.GetIndirectArgumentsOwner();
+        FStorageBuffer* Arguments = Packet.GetIndirectArguments();
         if (!Device || !Program.IsValid() || !Program.IsCompute()
             || !Packet.TileBounds.IsValid() || !Packet.TileCommandSource.IsValid()
-            || !Packet.IndirectArguments.IsValid())
+            || !ArgumentsOwner || !ArgumentsOwner->IsValid()
+            || !Arguments || ArgumentsOwner->Get() != Arguments)
         {
             return false;
         }
@@ -558,7 +562,7 @@ namespace
             || !ComputePass->BindStorageBuffer(
                 0, 1, Packet.TileCommandSource, ERHIAccess::Read)
             || !ComputePass->BindStorageBuffer(
-                0, 2, Packet.IndirectArguments, ERHIAccess::ReadWrite)
+                0, 2, *ArgumentsOwner, ERHIAccess::ReadWrite)
             || !ComputePass->SetUniform(
                 *ViewProjectionUniform, &Packet.TileCullViewProjection, 1)
             || !ComputePass->SetUniform(
