@@ -260,7 +260,8 @@ namespace
     {
         return {Packet.GetProgram(), &Packet.PipelineState,
             Packet.GetVertexBuffer(), Packet.GetIndexBuffer(),
-            Packet.IndexCount, Packet.FirstIndex, Packet.VertexCount, Packet.FirstVertex,
+            Packet.IndexCount, Packet.FirstIndex, Packet.VertexOffset,
+            Packet.VertexCount, Packet.FirstVertex,
             nullptr, &Packet.GetTextureBindings()};
     }
 
@@ -334,6 +335,13 @@ namespace
             {
                 return false;
             }
+
+            if (Packet.VertexOffset >= 0 && Packet.VertexCount > 0
+                && static_cast<uint64_t>(Packet.VertexOffset) + Packet.VertexCount
+                    > AvailableVertices)
+            {
+                return false;
+            }
         }
         else
         {
@@ -386,6 +394,8 @@ int32_t CompareDrawPacketState(const FDrawPacketStateView& A, const FDrawPacketS
         Result = CompareU64(AGeometry[Index], BGeometry[Index]);
         if (Result != 0) return Result;
     }
+    if (A.VertexOffset != B.VertexOffset)
+        return A.VertexOffset < B.VertexOffset ? -1 : 1;
     if (A.ViewProjectionUniform && B.ViewProjectionUniform)
         Result = CompareUniformBindings(*A.ViewProjectionUniform, *B.ViewProjectionUniform);
     else if (A.ViewProjectionUniform != B.ViewProjectionUniform)
