@@ -27,11 +27,15 @@ namespace
         return Access == ERDGResourceAccess::Write || Access == ERDGResourceAccess::ReadWrite;
     }
 
+    bool IsKnownResourceState(ERHIResourceState State)
+    {
+        return static_cast<uint8_t>(State)
+            <= static_cast<uint8_t>(ERHIResourceState::HostWrite);
+    }
+
     bool IsValidResourceState(ERHIResourceState State)
     {
-        const uint8_t Value = static_cast<uint8_t>(State);
-        return Value > static_cast<uint8_t>(ERHIResourceState::Undefined)
-            && Value <= static_cast<uint8_t>(ERHIResourceState::HostWrite);
+        return State != ERHIResourceState::Undefined && IsKnownResourceState(State);
     }
 
     bool IsValidTextureAccess(const FTextureDesc& Desc, const FRDGTextureAccess& Access)
@@ -351,7 +355,7 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     FRenderTargetResource* Target)
 {
     if (bExecuting || !Texture.IsValid()
-        || (!Target && !IsValidResourceState(InitialState)))
+        || (!Target && !IsKnownResourceState(InitialState)))
         return nullptr;
     if (Target && (!Target->IsValid() || Target->GetColorTexture() != &Texture))
         return nullptr;
