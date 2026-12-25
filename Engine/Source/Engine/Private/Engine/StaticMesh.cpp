@@ -1158,6 +1158,8 @@ void RStaticMesh::ClearIndexData()
 {
     FThreadContext::CheckGameThread("RStaticMesh::ClearIndexData");
     IndexBuffer.Reset();
+    IndirectArguments.Reset();
+    IndirectDrawCount = 0;
     IndexData.Empty();
     IndexCount = 0;
     IndexDebugName.Empty();
