@@ -93,7 +93,18 @@ bool FDrawItem::IsRenderable() const
         const uint64_t IndexStride = IndexBuffer->GetDesc().b32BitIndices
             ? sizeof(uint32_t) : sizeof(uint16_t);
         const uint64_t AvailableIndices = IndexBuffer->GetDesc().Size / IndexStride;
-        return static_cast<uint64_t>(FirstIndex) + IndexCount <= AvailableIndices;
+        if (static_cast<uint64_t>(FirstIndex) + IndexCount > AvailableIndices)
+            return false;
+
+        // Positive base vertices are used to address tiled ranges packed into
+        // one shared vertex buffer. Validate that the tile's vertex interval
+        // remains inside the bound buffer allocation.
+        if (VertexOffset >= 0 && VertexCount > 0
+            && static_cast<uint64_t>(VertexOffset) + VertexCount > AvailableVertices)
+        {
+            return false;
+        }
+        return true;
     }
 
     return VertexCount > 0
