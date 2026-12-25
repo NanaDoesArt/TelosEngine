@@ -994,20 +994,46 @@ bool FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
 
 bool FRenderPass::PrepareIndirectBuffer(FStorageBuffer& Buffer)
 {
-    if (bRecording || !Buffer.IsValid() || !Buffer.Desc.bIndirectArguments
-        || !Buffer.OwnerDevice)
+    if (!Buffer.IsValid() || !Buffer.Desc.bIndirectArguments
+        || !Buffer.OwnerDevice || !Target
+        || Target->RenderDevice != Buffer.OwnerDevice)
     {
         return false;
     }
-    if (Target && Target->RenderDevice != Buffer.OwnerDevice)
-        return false;
 
     for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
         if (Pending.Buffer == &Buffer)
             return true;
 
+    // Draw-list emission happens after Begin(), so preparation must support
+    // both pre-recording setup and the normal active-pass path.
+    if (bRecording && Buffer.CurrentState != ERHIResourceState::IndirectArgument)
+    {
+        FRHIResourceBarrierDesc Barrier;
+        Barrier.Resource = Buffer.Resource.Get();
+        Barrier.Before = Buffer.CurrentState;
+        Barrier.After = ERHIResourceState::IndirectArgument;
+        if (!GetActiveFrameResources().CommandList->ResourceBarrier(&Barrier, 1))
+            return false;
+    }
+
     FPendingIndirectBuffer& Pending = PendingIndirectBuffers.Emplace();
     Pending.Buffer = &Buffer;
+
+    if (bRecording)
+    {
+        FFrameResources& Frame = GetActiveFrameResources();
+        bool bAlreadyRetained = false;
+        for (const TSharedPtr<FStorageBuffer>& Retained : Frame.RetainedStorageBuffers)
+            if (Retained.Get() == &Buffer)
+            {
+                bAlreadyRetained = true;
+                break;
+            }
+        // A reference overload is borrowed by contract; shared overloads below
+        // install the owning handle before any draw command can use the resource.
+        (void)bAlreadyRetained;
+    }
     return true;
 }
 
@@ -1020,6 +1046,19 @@ bool FRenderPass::PrepareIndirectBuffer(const TSharedPtr<FStorageBuffer>& Buffer
         if (Pending.Buffer == Buffer.Get())
         {
             Pending.Owner = Buffer;
+            if (bRecording)
+            {
+                FFrameResources& Frame = GetActiveFrameResources();
+                bool bAlreadyRetained = false;
+                for (const TSharedPtr<FStorageBuffer>& Retained : Frame.RetainedStorageBuffers)
+                    if (Retained.Get() == Buffer.Get())
+                    {
+                        bAlreadyRetained = true;
+                        break;
+                    }
+                if (!bAlreadyRetained)
+                    Frame.RetainedStorageBuffers.Add(Buffer);
+            }
             return true;
         }
     return false;
