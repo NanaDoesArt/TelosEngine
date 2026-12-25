@@ -1244,6 +1244,20 @@ bool RStaticMesh::SetIndexData(
     return true;
 }
 
+void RStaticMesh::SetTileVisibilityProgram(
+    const TSharedPtr<FShaderProgram>& Program)
+{
+    FThreadContext::CheckGameThread("RStaticMesh::SetTileVisibilityProgram");
+    if (Program.IsValid() && (!Program->IsValid() || !Program->IsCompute()))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[StaticMesh] Ignoring a non-compute tile visibility program for '{}'.",
+            GetAssetPath().CStr());
+        return;
+    }
+    TileVisibilityProgram = Program;
+}
+
 void RStaticMesh::ClearIndexData()
 {
     FThreadContext::CheckGameThread("RStaticMesh::ClearIndexData");
