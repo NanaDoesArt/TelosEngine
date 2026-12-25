@@ -216,6 +216,7 @@ enum class ERHIVertexFormat : uint8_t
     SNorm16x2,
     SNorm16x4,
     Float16x2,
+    Float16x3,
     Float16x4,
     UNorm16x2,
     UNorm16x4,
