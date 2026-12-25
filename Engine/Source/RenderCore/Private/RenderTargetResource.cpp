@@ -482,6 +482,7 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.RetainedVertexBuffers.Empty();
     Frame.RetainedIndexBuffers.Empty();
     Frame.RetainedStorageBuffers.Empty();
+    Frame.RetainedComputePasses.Empty();
     Frame.RetainedTextures.Empty();
     PendingComputeWaits.Empty();
 
@@ -1085,6 +1086,21 @@ bool FRenderPass::WaitForComputePass(const FComputePass& ComputePass)
     Wait.Fence = ComputePass.Fence.Get();
     Wait.Value = ComputePass.FenceValue;
     PendingComputeWaits.Add(Wait);
+    return true;
+}
+
+bool FRenderPass::WaitForComputePass(
+    const TSharedPtr<FComputePass>& ComputePass)
+{
+    if (!ComputePass.IsValid() || !WaitForComputePass(*ComputePass))
+        return false;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    for (const TSharedPtr<FComputePass>& Retained : Frame.RetainedComputePasses)
+        if (Retained.Get() == ComputePass.Get())
+            return true;
+
+    Frame.RetainedComputePasses.Add(ComputePass);
     return true;
 }
 
