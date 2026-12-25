@@ -1213,35 +1213,152 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     if (!ValidateSourceGeometry())
         return false;
 
-    if (HasVertexBuffer() && (IndexCount == 0 || HasIndexBuffer()))
+    if (HasVertexBuffer() && (IndexCount == 0 || HasIndexBuffer())
+        && (IndirectDrawCount == 0 || (IndirectArguments.IsValid() && IndirectArguments->IsValid())))
+    {
         return true;
+    }
+
+    // Keep the serialized source buffers untouched. Every device receives a
+    // compact runtime stream that can be rebuilt after resource loss.
+    FRenderVertexLayout RuntimeLayout;
+    std::vector<uint8_t> RuntimeVertices;
+    if (!BuildCompressedVertexStream(
+            VertexLayout, VertexData.GetData(), VertexCount, RuntimeLayout, RuntimeVertices))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[StaticMesh] Could not build a valid runtime vertex stream for '{}'.",
+            GetAssetPath().CStr());
+        return false;
+    }
+
+    bool bRuntime32BitIndices = b32BitIndices;
+    std::vector<uint8_t> RuntimeIndices;
+    std::vector<FStaticMeshIndexedIndirectArguments> TileDrawArguments;
+    uint32_t RuntimeVertexCount = VertexCount;
+
+    if (IndexCount != 0)
+    {
+        if (!b32BitIndices)
+        {
+            RuntimeIndices.assign(IndexData.GetData(), IndexData.GetData() + IndexData.Num());
+            bRuntime32BitIndices = false;
+        }
+        else
+        {
+            uint32_t MaximumIndex = 0;
+            for (uint32_t Index = 0; Index < IndexCount; ++Index)
+            {
+                uint32_t Value = 0;
+                std::memcpy(&Value,
+                    IndexData.GetData() + static_cast<uint64_t>(Index) * sizeof(uint32_t),
+                    sizeof(Value));
+                MaximumIndex = std::max(MaximumIndex, Value);
+            }
+
+            std::vector<uint16_t> CompactIndices;
+            if (MaximumIndex <= UINT16_MAX
+                && Convert32BitIndicesTo16Bit(IndexData.GetData(), IndexCount, CompactIndices))
+            {
+                RuntimeIndices.resize(CompactIndices.size() * sizeof(uint16_t));
+                std::memcpy(RuntimeIndices.data(), CompactIndices.data(), RuntimeIndices.size());
+                bRuntime32BitIndices = false;
+            }
+            else if (IndexCount % 3 == 0)
+            {
+                std::vector<uint8_t> TiledVertices;
+                std::vector<uint16_t> TiledIndices;
+                if (!BuildTiled16BitGeometry(
+                        RuntimeVertices,
+                        VertexCount,
+                        RuntimeLayout.Stride,
+                        IndexData.GetData(),
+                        IndexCount,
+                        TiledVertices,
+                        TiledIndices,
+                        TileDrawArguments))
+                {
+                    TELOS_LOG(LogCore, Warning,
+                        "[StaticMesh] Could not tile indexed mesh '{}' into 16-bit ranges.",
+                        GetAssetPath().CStr());
+                    return false;
+                }
+
+                if (TiledVertices.size() / RuntimeLayout.Stride > INT32_MAX)
+                    return false;
+                RuntimeVertexCount = static_cast<uint32_t>(
+                    TiledVertices.size() / RuntimeLayout.Stride);
+                RuntimeVertices.swap(TiledVertices);
+
+                RuntimeIndices.resize(TiledIndices.size() * sizeof(uint16_t));
+                std::memcpy(RuntimeIndices.data(), TiledIndices.data(), RuntimeIndices.size());
+                bRuntime32BitIndices = false;
+            }
+            else
+            {
+                // Non-triangle topologies cannot be partitioned safely without
+                // knowing primitive restart and strip/fan boundaries.
+                RuntimeIndices.assign(IndexData.GetData(), IndexData.GetData() + IndexData.Num());
+            }
+        }
+
+        if (RuntimeIndices.empty() || RuntimeIndices.size() > MaxMeshBufferBytes)
+            return false;
+    }
+
+    if (RuntimeVertices.empty() || RuntimeVertices.size() > MaxMeshBufferBytes
+        || RuntimeVertexCount == 0)
+    {
+        return false;
+    }
 
     FRenderVertexBufferDesc VertexDesc;
-    VertexDesc.Size = static_cast<uint32_t>(VertexData.Num());
-    VertexDesc.Layout = VertexLayout;
+    VertexDesc.Size = static_cast<uint32_t>(RuntimeVertices.size());
+    VertexDesc.Layout = RuntimeLayout;
     VertexDesc.DebugName = VertexDebugName.IsEmpty()
         ? GetAssetPath() : VertexDebugName;
 
     TSharedPtr<FVertexBuffer> NewVertexBuffer = MakeShared<FVertexBuffer>();
-    if (!NewVertexBuffer->Create(Device, VertexDesc, VertexData.GetData()))
+    if (!NewVertexBuffer->Create(Device, VertexDesc, RuntimeVertices.data()))
         return false;
 
     TSharedPtr<FIndexBuffer> NewIndexBuffer;
     if (IndexCount > 0)
     {
         FRenderIndexBufferDesc IndexDesc;
-        IndexDesc.Size = static_cast<uint32_t>(IndexData.Num());
-        IndexDesc.b32BitIndices = b32BitIndices;
+        IndexDesc.Size = static_cast<uint32_t>(RuntimeIndices.size());
+        IndexDesc.b32BitIndices = bRuntime32BitIndices;
         IndexDesc.DebugName = IndexDebugName.IsEmpty()
             ? GetAssetPath() : IndexDebugName;
 
         NewIndexBuffer = MakeShared<FIndexBuffer>();
-        if (!NewIndexBuffer->Create(Device, IndexDesc, IndexData.GetData()))
+        if (!NewIndexBuffer->Create(Device, IndexDesc, RuntimeIndices.data()))
+            return false;
+    }
+
+    TSharedPtr<FStorageBuffer> NewIndirectArguments;
+    if (TileDrawArguments.size() > 1)
+    {
+        const uint64_t ArgumentBytes =
+            static_cast<uint64_t>(TileDrawArguments.size())
+            * sizeof(FStaticMeshIndexedIndirectArguments);
+        if (ArgumentBytes > std::numeric_limits<uint32_t>::max())
+            return false;
+
+        FRHIStorageBufferDesc ArgumentDesc;
+        ArgumentDesc.Size = ArgumentBytes;
+        ArgumentDesc.bIndirectArguments = true;
+        ArgumentDesc.DebugName = "StaticMesh16BitTileIndirectArguments";
+        NewIndirectArguments = MakeShared<FStorageBuffer>();
+        if (!NewIndirectArguments->Create(Device, ArgumentDesc, TileDrawArguments.data()))
             return false;
     }
 
     VertexBuffer = eastl::move(NewVertexBuffer);
     IndexBuffer = eastl::move(NewIndexBuffer);
+    IndirectArguments = eastl::move(NewIndirectArguments);
+    IndirectDrawCount = static_cast<uint32_t>(TileDrawArguments.size());
+    RuntimeVertexCount = RuntimeVertexCount;
     return true;
 }
 
@@ -1250,6 +1367,9 @@ void RStaticMesh::ReleaseResources()
     FThreadContext::CheckGameThread("RStaticMesh::ReleaseResources");
     VertexBuffer.Reset();
     IndexBuffer.Reset();
+    IndirectArguments.Reset();
+    IndirectDrawCount = 0;
+    RuntimeVertexCount = 0;
 }
 
 bool RStaticMesh::HasSourceGeometry() const
