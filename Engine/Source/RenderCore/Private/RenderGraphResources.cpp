@@ -584,6 +584,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
                 || !AreTextureDescsEqual(Texture->Desc, Texture->ExternalTexture->GetDesc())
                 || (Texture->ExternalTarget
                     && (!Texture->ExternalTarget->IsValid()
+                        || Texture->ExternalTarget->GetRenderDevice() != &Device
                         || Texture->ExternalTarget->GetColorTexture() != Texture->ExternalTexture)))
             {
                 TELOS_LOG(LogCore, Warning,

@@ -99,6 +99,8 @@ public:
 
     // Queues graph-declared resource transitions on a render pass. Call before
     // Begin(); the barriers are recorded before the native render pass begins.
+    // Every pass with declared texture accesses must prepare them (or use
+    // BeginRenderPass, which prepares its declared accesses automatically).
     bool Prepare(FRenderPass& Pass) const;
 
     // Begins the graph-owned render target declared as a write in this pass.
