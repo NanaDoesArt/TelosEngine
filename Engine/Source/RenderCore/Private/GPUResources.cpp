@@ -92,6 +92,56 @@ namespace
             && RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
     }
 
+    // Immutable vertex and index data is read repeatedly by the GPU. Keep the
+    // final resource in device memory and use a temporary host-visible staging
+    // buffer for the one-time upload instead of leaving the geometry in HOST_UPLOAD.
+    bool CreateDeviceLocalBufferFromData(
+        IRHIDevice& Device,
+        const FRHIBufferCreateDesc& SourceDesc,
+        const void* InitialData,
+        ERHIResourceState FinalState,
+        TUniquePtr<IRHIBuffer>& OutResource)
+    {
+        OutResource.Reset();
+        if (!SourceDesc.IsValid() || !InitialData)
+            return false;
+
+        FRHIBufferCreateDesc DeviceDesc = SourceDesc;
+        DeviceDesc.Usage =
+            DeviceDesc.Usage | ERHIBufferUsageFlags::TransferDestination;
+
+        TUniquePtr<IRHIBuffer> DeviceBuffer = Device.CreateBuffer(DeviceDesc);
+        if (!DeviceBuffer.IsValid() || !DeviceBuffer->IsValid())
+            return false;
+
+        FRHIBufferCreateDesc UploadDesc;
+        UploadDesc.Size = SourceDesc.Size;
+        UploadDesc.Usage = ERHIBufferUsageFlags::TransferSource;
+        UploadDesc.bHostVisible = true;
+        UploadDesc.DebugName = SourceDesc.DebugName;
+
+        TUniquePtr<IRHIBuffer> UploadBuffer = Device.CreateBuffer(UploadDesc);
+        if (!UploadBuffer.IsValid() || !UploadBuffer->IsValid()
+            || !UploadBuffer->Update(0, InitialData, SourceDesc.Size)
+            || !CopyBufferAndWait(
+                Device,
+                *DeviceBuffer, 0,
+                *UploadBuffer, 0,
+                SourceDesc.Size,
+                ERHIResourceState::Common,
+                ERHIResourceState::Common,
+                ERHIResourceState::Common,
+                ERHIResourceState::Common,
+                ERHIResourceState::CopyDestination,
+                FinalState))
+        {
+            return false;
+        }
+
+        OutResource = eastl::move(DeviceBuffer);
+        return true;
+    }
+
     bool TransitionBufferAndWait(
         IRHIDevice& Device,
         IRHIBuffer& Buffer,
@@ -281,8 +331,9 @@ bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc&
     if (!NativeDevice) return false;
     Desc = InDesc;
     const FRHIVertexBufferDesc NativeDesc = RenderCoreStateConversion::ToRHI(Desc);
-    Resource = NativeDevice->CreateBuffer(NativeDesc, InitialData);
-    if (!Resource.IsValid() || !Resource->IsValid())
+    if (!CreateDeviceLocalBufferFromData(
+            *NativeDevice, NativeDesc, InitialData,
+            ERHIResourceState::VertexBuffer, Resource))
     {
         Destroy();
         return false;
@@ -325,8 +376,9 @@ bool FIndexBuffer::Create(FRenderDevice& Device, const FRenderIndexBufferDesc& I
     if (!NativeDevice) return false;
     Desc = InDesc;
     const FRHIIndexBufferDesc NativeDesc = RenderCoreStateConversion::ToRHI(Desc);
-    Resource = NativeDevice->CreateBuffer(NativeDesc, InitialData);
-    if (!Resource.IsValid() || !Resource->IsValid())
+    if (!CreateDeviceLocalBufferFromData(
+            *NativeDevice, NativeDesc, InitialData,
+            ERHIResourceState::IndexBuffer, Resource))
     {
         Destroy();
         return false;
