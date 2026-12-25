@@ -17,6 +17,7 @@
 class FRenderTargetResource;
 class FVertexBuffer;
 class FIndexBuffer;
+class FStorageBuffer;
 class FShaderProgram;
 struct FShaderProgramParameter;
 class FShaderUniform;
