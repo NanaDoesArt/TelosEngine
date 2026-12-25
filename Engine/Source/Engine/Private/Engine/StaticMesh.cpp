@@ -3,9 +3,12 @@
 #include "Async/ThreadContext.h"
 #include "Serialization.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
+#include <vector>
 #include <unordered_map>
 #include <vector>
 
@@ -655,6 +658,418 @@ namespace
             const uint16_t SmallValue = static_cast<uint16_t>(Value);
             std::memcpy(OutIndices.GetData() + static_cast<std::size_t>(Index) * sizeof(uint16_t),
                 &SmallValue, sizeof(SmallValue));
+        }
+        return true;
+    }
+    }
+
+    uint16_t FloatToHalf(float Value)
+    {
+        uint32_t Bits = 0;
+        std::memcpy(&Bits, &Value, sizeof(Bits));
+        const uint32_t Sign = (Bits >> 16) & 0x8000u;
+        const uint32_t Exponent = (Bits >> 23) & 0xFFu;
+        uint32_t Mantissa = Bits & 0x7FFFFFu;
+
+        if (Exponent == 0xFFu)
+            return static_cast<uint16_t>(Sign | (Mantissa ? 0x7E00u : 0x7C00u));
+
+        const int32_t HalfExponent = static_cast<int32_t>(Exponent) - 127 + 15;
+        if (HalfExponent >= 31)
+            return static_cast<uint16_t>(Sign | 0x7C00u);
+
+        if (HalfExponent <= 0)
+        {
+            if (HalfExponent < -10)
+                return static_cast<uint16_t>(Sign);
+
+            Mantissa |= 0x800000u;
+            const uint32_t Shift = static_cast<uint32_t>(14 - HalfExponent);
+            uint32_t HalfMantissa = Mantissa >> Shift;
+            const uint32_t Remainder = Mantissa & ((1u << Shift) - 1u);
+            const uint32_t Halfway = 1u << (Shift - 1u);
+            if (Remainder > Halfway || (Remainder == Halfway && (HalfMantissa & 1u)))
+                ++HalfMantissa;
+            return static_cast<uint16_t>(Sign | HalfMantissa);
+        }
+
+        uint32_t HalfMantissa = Mantissa >> 13;
+        const uint32_t Remainder = Mantissa & 0x1FFFu;
+        if (Remainder > 0x1000u || (Remainder == 0x1000u && (HalfMantissa & 1u)))
+        {
+            ++HalfMantissa;
+            if (HalfMantissa == 0x400u)
+            {
+                HalfMantissa = 0;
+                if (HalfExponent + 1 >= 31)
+                    return static_cast<uint16_t>(Sign | 0x7C00u);
+                return static_cast<uint16_t>(
+                    Sign | (static_cast<uint32_t>(HalfExponent + 1) << 10));
+            }
+        }
+
+        return static_cast<uint16_t>(
+            Sign | (static_cast<uint32_t>(HalfExponent) << 10) | HalfMantissa);
+    }
+
+    float HalfToFloat(uint16_t Half)
+    {
+        const uint32_t Sign = (static_cast<uint32_t>(Half & 0x8000u)) << 16;
+        uint32_t Exponent = (Half >> 10) & 0x1Fu;
+        uint32_t Mantissa = Half & 0x3FFu;
+        uint32_t Bits = 0;
+
+        if (Exponent == 0)
+        {
+            if (Mantissa == 0)
+                Bits = Sign;
+            else
+            {
+                int32_t E = -14;
+                while ((Mantissa & 0x400u) == 0)
+                {
+                    Mantissa <<= 1;
+                    --E;
+                }
+                Mantissa &= 0x3FFu;
+                Bits = Sign
+                    | (static_cast<uint32_t>(E + 127) << 23)
+                    | (Mantissa << 13);
+            }
+        }
+        else if (Exponent == 0x1Fu)
+        {
+            Bits = Sign | 0x7F800000u | (Mantissa << 13);
+        }
+        else
+        {
+            Bits = Sign
+                | ((Exponent - 15u + 127u) << 23)
+                | (Mantissa << 13);
+        }
+
+        float Result = 0.0f;
+        std::memcpy(&Result, &Bits, sizeof(Result));
+        return Result;
+    }
+
+    uint32_t GetVertexFormatComponentCount(ERenderVertexFormat Format)
+    {
+        switch (Format)
+        {
+        case ERenderVertexFormat::Float1: return 1;
+        case ERenderVertexFormat::Float2:
+        case ERenderVertexFormat::Float16x2:
+        case ERenderVertexFormat::UNorm16x2:
+        case ERenderVertexFormat::Int16x2:
+        case ERenderVertexFormat::SNorm16x2: return 2;
+        case ERenderVertexFormat::Float3:
+        case ERenderVertexFormat::Float16x3: return 3;
+        case ERenderVertexFormat::Float4:
+        case ERenderVertexFormat::Float16x4:
+        case ERenderVertexFormat::UInt8x4:
+        case ERenderVertexFormat::UNorm8x4:
+        case ERenderVertexFormat::Int16x4:
+        case ERenderVertexFormat::SNorm16x4:
+        case ERenderVertexFormat::UNorm16x4:
+        case ERenderVertexFormat::SNorm8x4: return 4;
+        default: return 0;
+        }
+    }
+
+    bool IsFloatFormat(ERenderVertexFormat Format)
+    {
+        return Format == ERenderVertexFormat::Float1
+            || Format == ERenderVertexFormat::Float2
+            || Format == ERenderVertexFormat::Float3
+            || Format == ERenderVertexFormat::Float4;
+    }
+
+    bool TryChooseCompressedFormat(
+        ERenderVertexElement Element,
+        ERenderVertexFormat SourceFormat,
+        const uint8_t* SourceVertices,
+        uint32_t VertexCount,
+        uint16_t SourceStride,
+        uint16_t SourceOffset,
+        ERenderVertexFormat& OutFormat)
+    {
+        OutFormat = SourceFormat;
+        if (!IsFloatFormat(SourceFormat))
+            return false;
+
+        const uint32_t Components = GetVertexFormatComponentCount(SourceFormat);
+        const uint32_t ComponentBytes = sizeof(float);
+        const bool bDirectionAttribute =
+            Element == ERenderVertexElement::Normal
+            || Element == ERenderVertexElement::Tangent
+            || Element == ERenderVertexElement::Binormal;
+
+        if (SourceFormat == ERenderVertexFormat::Float4 && bDirectionAttribute)
+        {
+            for (uint32_t Vertex = 0; Vertex < VertexCount; ++Vertex)
+            {
+                const uint8_t* Attribute = SourceVertices
+                    + static_cast<uint64_t>(Vertex) * SourceStride + SourceOffset;
+                for (uint32_t Component = 0; Component < 4; ++Component)
+                {
+                    float Value = 0.0f;
+                    std::memcpy(&Value, Attribute + Component * ComponentBytes, sizeof(Value));
+                    if (!std::isfinite(Value) || Value < -1.001f || Value > 1.001f)
+                        return false;
+                }
+            }
+            OutFormat = ERenderVertexFormat::SNorm8x4;
+            return true;
+        }
+
+        if (SourceFormat != ERenderVertexFormat::Float2
+            && SourceFormat != ERenderVertexFormat::Float3
+            && SourceFormat != ERenderVertexFormat::Float4)
+        {
+            return false;
+        }
+
+        // Only compress UVs and geometric vectors. Arbitrary Float4 payloads
+        // may contain colors, weights or application data with wider ranges.
+        if (SourceFormat == ERenderVertexFormat::Float2
+            && Element != ERenderVertexElement::TexCoord)
+            return false;
+        if (SourceFormat == ERenderVertexFormat::Float3 && !bDirectionAttribute
+            && Element != ERenderVertexElement::Position)
+            return false;
+
+        for (uint32_t Vertex = 0; Vertex < VertexCount; ++Vertex)
+        {
+            const uint8_t* Attribute = SourceVertices
+                + static_cast<uint64_t>(Vertex) * SourceStride + SourceOffset;
+            for (uint32_t Component = 0; Component < Components; ++Component)
+            {
+                float Value = 0.0f;
+                std::memcpy(&Value, Attribute + Component * ComponentBytes, sizeof(Value));
+                if (!std::isfinite(Value) || std::fabs(Value) > 65504.0f)
+                    return false;
+
+                const float Reconstructed = HalfToFloat(FloatToHalf(Value));
+                const float AllowedError = std::max(1.0e-4f, std::fabs(Value) * 5.0e-4f);
+                if (!std::isfinite(Reconstructed)
+                    || std::fabs(Reconstructed - Value) > AllowedError)
+                {
+                    return false;
+                }
+            }
+        }
+
+        OutFormat = SourceFormat == ERenderVertexFormat::Float2
+            ? ERenderVertexFormat::Float16x2
+            : (SourceFormat == ERenderVertexFormat::Float3
+                ? ERenderVertexFormat::Float16x3
+                : ERenderVertexFormat::Float16x4);
+        return true;
+    }
+
+    bool BuildCompressedVertexStream(
+        const FRenderVertexLayout& SourceLayout,
+        const uint8_t* SourceVertices,
+        uint32_t VertexCount,
+        FRenderVertexLayout& OutLayout,
+        std::vector<uint8_t>& OutVertices)
+    {
+        if (!SourceVertices || VertexCount == 0 || !IsValidVertexLayout(SourceLayout))
+            return false;
+
+        OutLayout = SourceLayout;
+        uint32_t NewStride = 0;
+        for (uint8_t Index = 0; Index < SourceLayout.AttributeCount; ++Index)
+        {
+            FRenderVertexAttribute& Attribute = OutLayout.Attributes[Index];
+            ERenderVertexFormat CompressedFormat = Attribute.Format;
+            TryChooseCompressedFormat(
+                Attribute.Element, Attribute.Format, SourceVertices, VertexCount,
+                SourceLayout.Stride, Attribute.Offset, CompressedFormat);
+            Attribute.Format = CompressedFormat;
+            const uint32_t AttributeSize = GetVertexFormatSize(CompressedFormat);
+            if (AttributeSize == 0 || NewStride + AttributeSize > UINT16_MAX)
+                return false;
+            Attribute.Offset = static_cast<uint16_t>(NewStride);
+            NewStride += AttributeSize;
+        }
+
+        if (NewStride == 0
+            || static_cast<uint64_t>(NewStride) * VertexCount > MaxMeshBufferBytes)
+        {
+            return false;
+        }
+        OutLayout.Stride = static_cast<uint16_t>(NewStride);
+        OutVertices.resize(static_cast<size_t>(NewStride) * VertexCount);
+
+        uint32_t DestinationOffset = 0;
+        for (uint8_t Index = 0; Index < SourceLayout.AttributeCount; ++Index)
+        {
+            const FRenderVertexAttribute& SourceAttribute = SourceLayout.Attributes[Index];
+            const FRenderVertexAttribute& DestinationAttribute = OutLayout.Attributes[Index];
+            const uint32_t Components = GetVertexFormatComponentCount(SourceAttribute.Format);
+            const uint32_t SourceSize = GetVertexFormatSize(SourceAttribute.Format);
+            const uint32_t DestinationSize = GetVertexFormatSize(DestinationAttribute.Format);
+            for (uint32_t Vertex = 0; Vertex < VertexCount; ++Vertex)
+            {
+                const uint8_t* Source = SourceVertices
+                    + static_cast<uint64_t>(Vertex) * SourceLayout.Stride
+                    + SourceAttribute.Offset;
+                uint8_t* Destination = OutVertices.data()
+                    + static_cast<uint64_t>(Vertex) * NewStride
+                    + DestinationAttribute.Offset;
+
+                if (DestinationAttribute.Format == ERenderVertexFormat::Float16x2
+                    || DestinationAttribute.Format == ERenderVertexFormat::Float16x3
+                    || DestinationAttribute.Format == ERenderVertexFormat::Float16x4)
+                {
+                    for (uint32_t Component = 0; Component < Components; ++Component)
+                    {
+                        float Value = 0.0f;
+                        std::memcpy(&Value, Source + Component * sizeof(float), sizeof(Value));
+                        const uint16_t Half = FloatToHalf(Value);
+                        std::memcpy(Destination + Component * sizeof(uint16_t), &Half, sizeof(Half));
+                    }
+                }
+                else if (DestinationAttribute.Format == ERenderVertexFormat::SNorm8x4)
+                {
+                    for (uint32_t Component = 0; Component < 4; ++Component)
+                    {
+                        float Value = 0.0f;
+                        std::memcpy(&Value, Source + Component * sizeof(float), sizeof(Value));
+                        const int32_t Quantized = static_cast<int32_t>(
+                            std::lrint(std::max(-1.0f, std::min(1.0f, Value)) * 127.0f));
+                        const int8_t Packed = static_cast<int8_t>(Quantized);
+                        std::memcpy(Destination + Component, &Packed, sizeof(Packed));
+                    }
+                }
+                else
+                {
+                    std::memcpy(Destination, Source, std::min(SourceSize, DestinationSize));
+                }
+            }
+            DestinationOffset += DestinationSize;
+        }
+        return true;
+    }
+
+    struct FStaticMeshIndexedIndirectArguments
+    {
+        uint32_t IndexCountPerInstance = 0;
+        uint32_t InstanceCount = 1;
+        uint32_t StartIndexLocation = 0;
+        int32_t BaseVertexLocation = 0;
+        uint32_t StartInstanceLocation = 0;
+    };
+    static_assert(sizeof(FStaticMeshIndexedIndirectArguments) == 20);
+
+    bool BuildTiled16BitGeometry(
+        const std::vector<uint8_t>& SourceVertices,
+        uint32_t SourceVertexCount,
+        uint32_t VertexStride,
+        const uint8_t* SourceIndices,
+        uint32_t IndexCount,
+        std::vector<uint8_t>& OutVertices,
+        std::vector<uint16_t>& OutIndices,
+        std::vector<FStaticMeshIndexedIndirectArguments>& OutArguments)
+    {
+        if (!SourceIndices || IndexCount == 0 || (IndexCount % 3) != 0
+            || VertexStride == 0 || SourceVertices.size()
+                != static_cast<uint64_t>(SourceVertexCount) * VertexStride)
+        {
+            return false;
+        }
+
+        std::unordered_map<uint32_t, uint16_t> Remap;
+        Remap.reserve(65536);
+        uint32_t TileFirstIndex = 0;
+        uint32_t TileBaseVertex = 0;
+
+        const auto FlushTile = [&]()
+        {
+            const uint32_t TileIndexCount =
+                static_cast<uint32_t>(OutIndices.size()) - TileFirstIndex;
+            if (TileIndexCount == 0)
+                return;
+            FStaticMeshIndexedIndirectArguments Arguments;
+            Arguments.IndexCountPerInstance = TileIndexCount;
+            Arguments.InstanceCount = 1;
+            Arguments.StartIndexLocation = TileFirstIndex;
+            Arguments.BaseVertexLocation = static_cast<int32_t>(TileBaseVertex);
+            OutArguments.push_back(Arguments);
+            TileFirstIndex = static_cast<uint32_t>(OutIndices.size());
+            TileBaseVertex = static_cast<uint32_t>(OutVertices.size() / VertexStride);
+            Remap.clear();
+        };
+
+        for (uint32_t FirstIndex = 0; FirstIndex < IndexCount; FirstIndex += 3)
+        {
+            uint32_t Triangle[3]{};
+            std::memcpy(Triangle,
+                SourceIndices + static_cast<uint64_t>(FirstIndex) * sizeof(uint32_t),
+                sizeof(Triangle));
+
+            uint32_t NewUniqueVertices = 0;
+            for (uint32_t Corner = 0; Corner < 3; ++Corner)
+            {
+                if (Remap.find(Triangle[Corner]) != Remap.end())
+                    continue;
+                bool bDuplicateInTriangle = false;
+                for (uint32_t Previous = 0; Previous < Corner; ++Previous)
+                    if (Triangle[Previous] == Triangle[Corner])
+                    {
+                        bDuplicateInTriangle = true;
+                        break;
+                    }
+                if (!bDuplicateInTriangle)
+                    ++NewUniqueVertices;
+            }
+
+            if (!Remap.empty() && Remap.size() + NewUniqueVertices > 65536u)
+                FlushTile();
+
+            for (uint32_t Corner = 0; Corner < 3; ++Corner)
+            {
+                const uint32_t GlobalIndex = Triangle[Corner];
+                auto It = Remap.find(GlobalIndex);
+                if (It == Remap.end())
+                {
+                    if (GlobalIndex >= SourceVertexCount || Remap.size() >= 65536u)
+                        return false;
+                    const uint16_t LocalIndex = static_cast<uint16_t>(Remap.size());
+                    It = Remap.emplace(GlobalIndex, LocalIndex).first;
+                    const uint8_t* Vertex = SourceVertices.data()
+                        + static_cast<uint64_t>(GlobalIndex) * VertexStride;
+                    OutVertices.insert(OutVertices.end(), Vertex, Vertex + VertexStride);
+                }
+                OutIndices.push_back(It->second);
+            }
+        }
+
+        FlushTile();
+        return !OutArguments.empty()
+            && OutVertices.size() <= MaxMeshBufferBytes
+            && OutIndices.size() * sizeof(uint16_t) <= MaxMeshBufferBytes;
+    }
+
+    bool Convert32BitIndicesTo16Bit(
+        const uint8_t* SourceIndices,
+        uint32_t IndexCount,
+        std::vector<uint16_t>& OutIndices)
+    {
+        if (!SourceIndices || IndexCount == 0)
+            return false;
+        OutIndices.resize(IndexCount);
+        for (uint32_t Index = 0; Index < IndexCount; ++Index)
+        {
+            uint32_t Value = 0;
+            std::memcpy(&Value,
+                SourceIndices + static_cast<uint64_t>(Index) * sizeof(uint32_t),
+                sizeof(Value));
+            if (Value > UINT16_MAX)
+                return false;
+            OutIndices[Index] = static_cast<uint16_t>(Value);
         }
         return true;
     }
