@@ -69,9 +69,11 @@ window. `GameResolutionWidth` and `GameResolutionHeight` set the logical scene
 and Surface UI resolution independently; zero for both follows the drawable
 size. `VSync` controls swap-chain presentation synchronization. It is separate
 from `[Engine] FrameRate`, where zero means uncapped software frame pacing.
-`UpscalingFilter` selects `Nearest` or `Bilinear` filtering when game resolution
-is scaled to the window. The compositor clamps sampling to the scene texture
-edge so filtering cannot wrap the last row onto the first.
+`UpscalingFilter` selects the scene-texture presentation filter: `Nearest`,
+`Bilinear`, or `FXAA`. Nearest uses point sampling; Bilinear uses linear
+sampling; FXAA uses linear sampling and applies edge-aware anti-aliasing in the
+fullscreen composition shader. The compositor clamps sampling to the scene
+texture edge so filtering cannot wrap the last row onto the first.
 
 ### Frame submission and ordering
 

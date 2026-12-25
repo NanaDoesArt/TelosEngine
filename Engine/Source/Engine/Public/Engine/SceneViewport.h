@@ -27,7 +27,6 @@ struct FSceneViewportDefinition
     FIntRect Rect;
     FLinearColor ClearColor{ 0.07f, 0.09f, 0.12f, 1.0f };
     bool bFillSurface = false;
-    bool bApplyFXAA = false;
 };
 
 class Engine_API FSceneViewport : public FViewport

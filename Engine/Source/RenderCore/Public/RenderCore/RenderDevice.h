@@ -32,7 +32,8 @@ RENUM()
 enum class ERenderUpscalingFilter : uint8_t
 {
     Nearest,
-    Bilinear
+    Bilinear,
+    FXAA
 };
 
 struct FRenderDeviceDesc

@@ -18,7 +18,6 @@ struct FSurfaceViewportDefinition
     FIntRect Rect;
     FLinearColor ClearColor{ 0.10f, 0.12f, 0.16f, 1.0f };
     bool bFillSurface = false;
-    bool bApplyFXAA = false;
     int32_t SortOrder = 10;
 };
 

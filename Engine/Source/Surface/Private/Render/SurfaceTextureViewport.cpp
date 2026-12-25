@@ -125,6 +125,8 @@ bool FSurfaceTextureViewport::Create(
 
     // Clamp prevents linear filtering at v=0 from wrapping to the final row.
     FRHISamplerDesc SamplerDesc;
+    // FXAA operates on the linearly sampled scene image; Nearest preserves
+    // point sampling, while Bilinear and FXAA both use linear filtering.
     const ERHIFilter Filter = UpscalingFilter == ERenderUpscalingFilter::Nearest
         ? ERHIFilter::Nearest : ERHIFilter::Linear;
     SamplerDesc.MinFilter = Filter;
@@ -156,7 +158,7 @@ bool FSurfaceTextureViewport::Create(
     FShaderProgramSourceDesc ShaderDesc;
     ShaderDesc.VertexSource = SurfaceTextureVertexShader;
     ShaderDesc.FragmentSource = SurfaceTextureFragmentShader;
-    if (Definition.bApplyFXAA)
+    if (UpscalingFilter == ERenderUpscalingFilter::FXAA)
         ShaderDesc.Definitions.Add("SURFACE_ENABLE_FXAA=1");
     ShaderDesc.VertexEntryPoint = "VSMain";
     ShaderDesc.FragmentEntryPoint = "PSMain";
