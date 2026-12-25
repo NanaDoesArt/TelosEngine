@@ -363,7 +363,7 @@ FRenderPass* FRDGPassContext::BeginRenderPass(
     {
         // Suppress the target's implicit depth transitions whenever the graph
         // declares its depth attachment, whether this pass reads or writes it.
-        if (Access.Texture && Access.Texture->bExternalDepthAttachment
+        if (Access.Texture && IsDepthFormat(Access.Texture->Desc.Format)
             && Access.Texture->GetRenderTargetResource() == Target)
         {
             bGraphManagesOutputDepth = true;
@@ -1103,9 +1103,12 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         for (const FRDGTextureAccess& Access : Desc.Textures)
         {
             FRDGTexture* Texture = Access.Texture;
-            if (Texture->bExternalDepthAttachment && Texture->ExternalTarget)
+            if (IsDepthFormat(Texture->Desc.Format))
             {
-                Texture->ExternalTarget->SetDepthResourceState(Access.State);
+                if (Texture->bExternalDepthAttachment && Texture->ExternalTarget)
+                    Texture->ExternalTarget->SetDepthResourceState(Access.State);
+                else
+                    Texture->CurrentState = Access.State;
             }
             else if (!Texture->Desc.bRenderTarget)
                 Texture->CurrentState = Access.State;
