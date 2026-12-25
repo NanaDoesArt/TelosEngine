@@ -117,7 +117,7 @@ namespace
         case ERHIVertexFormat::SNorm16x2: return nri::Format::RG16_SNORM;
         case ERHIVertexFormat::SNorm16x4: return nri::Format::RGBA16_SNORM;
         case ERHIVertexFormat::Float16x2: return nri::Format::RG16_SFLOAT;
-        case ERHIVertexFormat::Float16x3: return nri::Format::RGB16_SFLOAT;
+        case ERHIVertexFormat::Float16x3: return nri::Format::RGBA16_SFLOAT;
         case ERHIVertexFormat::Float16x4: return nri::Format::RGBA16_SFLOAT;
         case ERHIVertexFormat::UNorm16x2: return nri::Format::RG16_UNORM;
         case ERHIVertexFormat::UNorm16x4: return nri::Format::RGBA16_UNORM;
