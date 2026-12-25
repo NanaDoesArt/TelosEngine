@@ -2335,9 +2335,9 @@ void FRenderTargetResource::Destroy()
         EndFrame();
     if (Device && Device->IsInitialized())
         Device->WaitIdle();
+    PrimaryPass.Reset();
     // Destroy framebuffers before swapchain images or depth views they reference.
     WindowFramebuffers.Empty();
-    PrimaryPass.Reset();
     Framebuffer.Reset();
     SwapChain.Reset();
     Surface.Reset();
