@@ -377,14 +377,18 @@ ERenderGraphicsAPI FRenderDevice::GetGraphicsAPI() const
 
 uint64_t FRenderDevice::GetNextGraphicsRetirementValue() const
 {
-    return LastGraphicsRetirementValue == std::numeric_limits<uint64_t>::max()
-        ? 0 : LastGraphicsRetirementValue + 1;
+    const uint64_t LastValue = LastGraphicsRetirementValue.load(std::memory_order_relaxed);
+    return LastValue == std::numeric_limits<uint64_t>::max() ? 0 : LastValue + 1;
 }
 
 void FRenderDevice::CommitGraphicsRetirementValue(uint64_t Value)
 {
-    if (Value > LastGraphicsRetirementValue)
-        LastGraphicsRetirementValue = Value;
+    uint64_t LastValue = LastGraphicsRetirementValue.load(std::memory_order_relaxed);
+    while (Value > LastValue
+        && !LastGraphicsRetirementValue.compare_exchange_weak(
+            LastValue, Value, std::memory_order_release, std::memory_order_relaxed))
+    {
+    }
 }
 
 IRHIDevice* FRenderDevice::GetRHI() const
