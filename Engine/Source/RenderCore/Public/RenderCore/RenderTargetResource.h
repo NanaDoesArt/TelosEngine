@@ -323,6 +323,7 @@ public:
     FRenderDevice* GetRenderDevice() const { return RenderDevice; }
     ERHIFormat GetColorFormat() const { return ColorFormat; }
     ERHIFormat GetDepthFormat() const { return DepthFormat; }
+    ERHIResourceState GetColorResourceState() const { return ColorState; }
 
 private:
     friend class FRenderPass;

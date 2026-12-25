@@ -56,6 +56,9 @@ private:
     FTextureDesc Desc;
     FRDGBuilder* Owner = nullptr;
     TSharedPtr<IPoolRenderTarget> PooledTarget;
+    FTexture* ExternalTexture = nullptr;
+    FRenderTargetResource* ExternalTarget = nullptr;
+    bool bExternal = false;
     ERHIResourceState CurrentState = ERHIResourceState::Undefined;
 };
 
@@ -123,6 +126,12 @@ public:
     FRDGBuilder& operator=(const FRDGBuilder&) = delete;
 
     FRDGTextureRef CreateTexture(const FTextureDesc& Desc);
+    // Registers a target-owned texture without taking ownership. The external
+    // texture and optional target must outlive graph execution.
+    FRDGTextureRef RegisterExternalTexture(
+        FTexture& Texture,
+        ERHIResourceState InitialState = ERHIResourceState::ShaderResource,
+        FRenderTargetResource* Target = nullptr);
     bool AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex = nullptr);
     bool Execute(FRenderDevice& Device);
 

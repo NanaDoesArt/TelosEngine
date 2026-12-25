@@ -127,16 +127,22 @@ IPoolRenderTarget::~IPoolRenderTarget() = default;
 
 FTexture* FRDGTexture::GetTexture() const
 {
+    if (bExternal)
+        return ExternalTexture;
     return PooledTarget.IsValid() ? PooledTarget->GetTexture() : nullptr;
 }
 
 const FTexture* FRDGTexture::GetTexture() const
 {
+    if (bExternal)
+        return ExternalTexture;
     return PooledTarget.IsValid() ? PooledTarget->GetTexture() : nullptr;
 }
 
 FRenderTargetResource* FRDGTexture::GetRenderTargetResource() const
 {
+    if (bExternal)
+        return ExternalTarget;
     return PooledTarget.IsValid() ? PooledTarget->GetRenderTargetResource() : nullptr;
 }
 
@@ -253,6 +259,29 @@ FRDGTextureRef FRDGBuilder::CreateTexture(const FTextureDesc& Desc)
     return Textures[Textures.Num() - 1].Get();
 }
 
+FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
+    FTexture& Texture,
+    ERHIResourceState InitialState,
+    FRenderTargetResource* Target)
+{
+    if (bExecuting || !Texture.IsValid())
+        return nullptr;
+    if (Target && (!Target->IsValid() || Target->GetColorTexture() != &Texture))
+        return nullptr;
+
+    TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(Texture.GetDesc()));
+    GraphTexture->Owner = this;
+    GraphTexture->ExternalTexture = &Texture;
+    GraphTexture->ExternalTarget = Target;
+    GraphTexture->bExternal = true;
+    GraphTexture->CurrentState = Target
+        ? Target->GetColorResourceState() : InitialState;
+
+    Textures.Add(eastl::move(GraphTexture));
+    return Textures[Textures.Num() - 1].Get();
+}
+
+
 bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
 {
     if (bExecuting || !Desc.Execute.IsBound())
@@ -343,6 +372,20 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
     // Realize all transient resources before invoking any pass callback.
     for (const TUniquePtr<FRDGTexture>& Texture : Textures)
     {
+        if (Texture->bExternal)
+        {
+            if (!Texture->ExternalTexture || !Texture->ExternalTexture->IsValid()
+                || (Texture->ExternalTarget && !Texture->ExternalTarget->IsValid()))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore/RDG] An external texture or its target became invalid before graph execution.");
+                return false;
+            }
+            if (Texture->ExternalTarget)
+                Texture->CurrentState = Texture->ExternalTarget->GetColorResourceState();
+            continue;
+        }
+
         auto* Existing = Texture->PooledTarget.IsValid()
             ? static_cast<FGraphPooledRenderTarget*>(Texture->PooledTarget.Get()) : nullptr;
         if (!Existing || !Existing->IsCompatible(Device, Texture->Desc))
@@ -382,10 +425,13 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
     struct FResourceHistory
     {
         int32_t LastWriter = -1;
+        bool bHasInitialContents = false;
         TArray<uint32_t> Readers;
     };
     TArray<FResourceHistory> Histories;
     Histories.SetNum(Textures.Num());
+    for (int32_t Index = 0; Index < Textures.Num(); ++Index)
+        Histories[Index].bHasInitialContents = Textures[Index]->bExternal;
 
     for (uint32_t PassIndex = 0; PassIndex < PassCount; ++PassIndex)
     {
@@ -408,14 +454,15 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             FResourceHistory& History = Histories[TextureIndex];
             if (IsReadAccess(Access.Access))
             {
-                if (History.LastWriter < 0)
+                if (History.LastWriter < 0 && !History.bHasInitialContents)
                 {
                     TELOS_LOG(LogCore, Warning,
                         "[RenderCore/RDG] Pass '{}' reads a transient texture before any pass writes it.",
                         Desc.Name.CStr());
                     return false;
                 }
-                AddDependency(static_cast<uint32_t>(History.LastWriter), PassIndex);
+                if (History.LastWriter >= 0)
+                    AddDependency(static_cast<uint32_t>(History.LastWriter), PassIndex);
             }
 
             if (IsWriteAccess(Access.Access))
@@ -502,7 +549,8 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
                     if (!Access.Texture->Desc.bRenderTarget || !IsWriteAccess(Access.Access))
                         continue;
                     Access.Texture->CurrentState = GetRenderTargetFinalState(Access.Texture->Desc);
-                    Access.Texture->PooledTarget->SetCurrentState(Access.Texture->CurrentState);
+                    if (Access.Texture->PooledTarget.IsValid())
+                        Access.Texture->PooledTarget->SetCurrentState(Access.Texture->CurrentState);
                 }
             }
 
@@ -519,7 +567,8 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
                 Texture->CurrentState = Access.State;
             else if (IsWriteAccess(Access.Access))
                 Texture->CurrentState = GetRenderTargetFinalState(Texture->Desc);
-            Texture->PooledTarget->SetCurrentState(Texture->CurrentState);
+            if (Texture->PooledTarget.IsValid())
+                Texture->PooledTarget->SetCurrentState(Texture->CurrentState);
         }
     }
 

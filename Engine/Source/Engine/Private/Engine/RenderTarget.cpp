@@ -18,9 +18,16 @@ const FTexture* FRenderTarget::GetShaderResourceTexture() const
 
 FRDGTextureRef FRenderTarget::GetRenderTargetTexture(FRDGBuilder& GraphBuilder) const
 {
-    // The graph does not yet support registering external (target-owned) textures.
-    (void)GraphBuilder;
-    return nullptr;
+    const FTexture* Texture = GetRenderTargetTexture();
+    if (!Texture)
+        return nullptr;
+
+    // The target owns this renderer texture. The graph only tracks its lifetime
+    // and state; the target must remain alive through graph execution.
+    return GraphBuilder.RegisterExternalTexture(
+        *const_cast<FTexture*>(Texture),
+        ERHIResourceState::ShaderResource,
+        GetRenderTargetResource());
 }
 
 float FRenderTarget::GetDisplayGamma() const
