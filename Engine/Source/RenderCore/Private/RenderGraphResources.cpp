@@ -661,6 +661,9 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
     if (Passes.IsEmpty())
         return true;
 
+    if (!PoolDevice)
+        PoolDevice = &Device;
+
     bExecuting = true;
     struct FExecutionGuard
     {
@@ -670,8 +673,10 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
 
     const uint32_t PassCount = static_cast<uint32_t>(Passes.Num());
     TArray<TArray<uint32_t>> Dependents;
+    TArray<TArray<uint32_t>> Prerequisites;
     TArray<uint32_t> Indegree;
     Dependents.SetNum(static_cast<int32_t>(PassCount));
+    Prerequisites.SetNum(static_cast<int32_t>(PassCount));
     Indegree.SetNum(static_cast<int32_t>(PassCount));
 
     const auto AddDependency = [&](uint32_t Before, uint32_t After)
@@ -683,6 +688,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             if (Existing == After)
                 return;
         Edges.Add(After);
+        Prerequisites[static_cast<int32_t>(After)].Add(Before);
         ++Indegree[static_cast<int32_t>(After)];
     };
 
@@ -765,46 +771,215 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         return false;
     }
 
-    // Realize all transient resources before invoking any pass callback.
-    for (const TUniquePtr<FRDGTexture>& Texture : Textures)
+    // Compute each transient resource's first/last scheduled use. A single RHI
+    // allocation may back multiple logical graph handles when their intervals
+    // do not overlap. The alias edge also carries cross-queue synchronization.
+    struct FTextureLifetime
     {
-        if (Texture->bExternal)
+        int32_t FirstUse = -1;
+        int32_t LastUse = -1;
+        uint32_t FirstPass = 0;
+        uint32_t LastPass = 0;
+    };
+    TArray<FTextureLifetime> Lifetimes;
+    Lifetimes.SetNum(Textures.Num());
+
+    for (int32_t Position = 0; Position < Schedule.Num(); ++Position)
+    {
+        const uint32_t PassIndex = Schedule[Position];
+        const FRDGPassDesc& Desc = Passes[static_cast<int32_t>(PassIndex)]->Desc;
+        for (const FRDGTextureAccess& Access : Desc.Textures)
         {
-            if (!Texture->ExternalTexture || !Texture->ExternalTexture->IsValid()
-                || !AreTextureDescsEqual(Texture->Desc, Texture->ExternalTexture->GetDesc())
-                || (Texture->ExternalTarget
-                    && (!Texture->ExternalTarget->IsValid()
-                        || Texture->ExternalTarget->GetRenderDevice() != &Device
-                        || Texture->ExternalTarget->GetColorTexture(
-                            Texture->ExternalColorAttachmentIndex) != Texture->ExternalTexture)))
+            const int32_t TextureIndex = Access.Texture->GraphIndex;
+            FTextureLifetime& Lifetime = Lifetimes[TextureIndex];
+            if (Lifetime.FirstUse < 0)
+            {
+                Lifetime.FirstUse = Position;
+                Lifetime.FirstPass = PassIndex;
+            }
+            Lifetime.LastUse = Position;
+            Lifetime.LastPass = PassIndex;
+        }
+    }
+
+    // Drop this graph's previous frame associations before building the
+    // current alias plan. The pool itself retains every backing allocation.
+    for (const TUniquePtr<FRDGTexture>& Texture : Textures)
+        if (!Texture->bExternal)
+            Texture->PooledTarget.Reset();
+
+    TArray<int32_t> LifetimeOrder;
+    for (int32_t Index = 0; Index < Textures.Num(); ++Index)
+        if (!Textures[Index]->bExternal && Lifetimes[Index].FirstUse >= 0)
+            LifetimeOrder.Add(Index);
+
+    // Stable insertion sort by first use.
+    for (int32_t Index = 1; Index < LifetimeOrder.Num(); ++Index)
+    {
+        const int32_t Value = LifetimeOrder[Index];
+        int32_t InsertAt = Index;
+        while (InsertAt > 0
+            && Lifetimes[Value].FirstUse
+                < Lifetimes[LifetimeOrder[InsertAt - 1]].FirstUse)
+        {
+            LifetimeOrder[InsertAt] = LifetimeOrder[InsertAt - 1];
+            --InsertAt;
+        }
+        LifetimeOrder[InsertAt] = Value;
+    }
+
+    struct FAliasSlot
+    {
+        TSharedPtr<IPoolRenderTarget> Target;
+        FTextureDesc Desc;
+        int32_t LastUse = -1;
+        uint32_t LastPass = 0;
+    };
+    TArray<FAliasSlot> AliasSlots;
+
+    for (int32_t TextureIndex : LifetimeOrder)
+    {
+        FRDGTexture& Texture = *Textures[TextureIndex];
+        const FTextureLifetime& Lifetime = Lifetimes[TextureIndex];
+        FAliasSlot* ChosenSlot = nullptr;
+        for (FAliasSlot& Slot : AliasSlots)
+        {
+            if (Slot.LastUse < Lifetime.FirstUse
+                && AreTextureDescsEqual(Slot.Desc, Texture.Desc))
+            {
+                ChosenSlot = &Slot;
+                break;
+            }
+        }
+
+        if (ChosenSlot)
+        {
+            // The previous logical resource's final access must complete before
+            // the new logical resource begins using the shared image.
+            if (ChosenSlot->LastUse >= 0)
+                AddDependency(ChosenSlot->LastPass, Lifetime.FirstPass);
+            Texture.PooledTarget = ChosenSlot->Target;
+            ChosenSlot->LastUse = Lifetime.LastUse;
+            ChosenSlot->LastPass = Lifetime.LastPass;
+        }
+        else
+        {
+            TSharedPtr<IPoolRenderTarget> Allocation =
+                AcquirePooledTarget(Device, Texture.Desc);
+            if (!Allocation.IsValid())
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore/RDG] Failed to allocate transient texture for alias plan.");
+                return false;
+            }
+            FAliasSlot& Slot = AliasSlots.Emplace();
+            Slot.Target = Allocation;
+            Slot.Desc = Texture.Desc;
+            Slot.LastUse = Lifetime.LastUse;
+            Slot.LastPass = Lifetime.LastPass;
+            Texture.PooledTarget = Allocation;
+        }
+    }
+
+    // Validate imports and realize all resources that participate in the graph.
+    for (int32_t Index = 0; Index < Textures.Num(); ++Index)
+    {
+        FRDGTexture& Texture = *Textures[Index];
+        if (Texture.bExternal)
+        {
+            if (!Texture.ExternalTexture || !Texture.ExternalTexture->IsValid()
+                || !AreTextureDescsEqual(Texture.Desc, Texture.ExternalTexture->GetDesc())
+                || (Texture.ExternalTarget
+                    && (!Texture.ExternalTarget->IsValid()
+                        || Texture.ExternalTarget->GetRenderDevice() != &Device
+                        || Texture.ExternalTarget->GetColorTexture(
+                            Texture.ExternalColorAttachmentIndex) != Texture.ExternalTexture)))
             {
                 TELOS_LOG(LogCore, Warning,
                     "[RenderCore/RDG] An external texture or its target became invalid or changed before graph execution.");
                 return false;
             }
-            if (Texture->ExternalTarget)
-                Texture->CurrentState = Texture->ExternalTarget->GetColorResourceState(
-                    Texture->ExternalColorAttachmentIndex);
+            if (Texture.ExternalTarget)
+                Texture.CurrentState = Texture.ExternalTarget->GetColorResourceState(
+                    Texture.ExternalColorAttachmentIndex);
             continue;
         }
 
-        auto* Existing = Texture->PooledTarget.IsValid()
-            ? static_cast<FGraphPooledRenderTarget*>(Texture->PooledTarget.Get()) : nullptr;
-        if (!Existing || !Existing->IsCompatible(Device, Texture->Desc))
-        {
-            Texture->PooledTarget = AcquirePooledTarget(Device, Texture->Desc);
-            Texture->CurrentState = ERHIResourceState::Undefined;
-        }
-        if (!Texture->PooledTarget.IsValid()
-            || !Texture->GetTexture() || !Texture->GetTexture()->IsValid())
+        // Unused transient declarations do not need a GPU allocation.
+        if (Lifetimes[Index].FirstUse < 0)
+            continue;
+        if (!Texture.PooledTarget.IsValid()
+            || !Texture.GetTexture() || !Texture.GetTexture()->IsValid())
         {
             TELOS_LOG(LogCore, Warning, "[RenderCore/RDG] Failed to realize transient texture.");
             return false;
         }
-        // A new logical graph handle may reuse an allocation from a previous
-        // graph execution. Continue from the allocation's actual last state.
-        Texture->CurrentState = Texture->PooledTarget->GetCurrentState();
+        Texture.CurrentState = Texture.PooledTarget->GetCurrentState();
     }
+
+    // Allocate three reusable compute command/fence slots for every compute
+    // pass ordinal. Reusing a slot waits only for that slot's previous submission.
+    uint32_t ComputePassCount = 0;
+    for (uint32_t PassIndex : Schedule)
+        if (Passes[static_cast<int32_t>(PassIndex)]->Desc.Type == ERDGPassType::Compute)
+            ++ComputePassCount;
+
+    constexpr uint32_t ComputeFramesInFlight = 3;
+    const uint32_t RequiredComputePassSlots = ComputePassCount * ComputeFramesInFlight;
+    while (static_cast<uint32_t>(ComputePassPool.Num()) < RequiredComputePassSlots)
+        ComputePassPool.Add(TUniquePtr<FComputePass>(new FComputePass()));
+
+    for (uint32_t Index = 0; Index < RequiredComputePassSlots; ++Index)
+    {
+        FComputePass* ComputePass = ComputePassPool[static_cast<int32_t>(Index)].Get();
+        if (!ComputePass->IsValid() && !ComputePass->Create(Device, "RenderGraphComputePass"))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore/RDG] Failed to create compute command slot {}.", Index);
+            return false;
+        }
+    }
+
+    const uint32_t ActiveComputeFrame = ComputePassCount
+        ? ComputeFrameIndex : 0;
+    if (ComputePassCount)
+        ComputeFrameIndex = (ComputeFrameIndex + 1) % ComputeFramesInFlight;
+
+    const uint64_t PreviousGraphicsRetirementValue =
+        Device.GetCommittedGraphicsRetirementValue();
+    const TArray<FComputePass*> PreviousComputePasses = PreviousExecutionComputePasses;
+
+    TArray<FComputePass*> ExecutedComputePasses;
+    ExecutedComputePasses.SetNum(static_cast<int32_t>(PassCount));
+    TArray<FRenderPass*> ExecutedGraphicsPasses;
+    ExecutedGraphicsPasses.SetNum(static_cast<int32_t>(PassCount));
+    TArray<FComputePass*> CurrentExecutionComputePasses;
+
+    bool bPreviousComputeWaitConsumed = false;
+    bool bPreviousGraphicsWaitConsumed = false;
+    uint32_t ComputePassOrdinal = 0;
+
+    const auto UpdatePassResourceStates = [&](const FRDGPassDesc& Desc)
+    {
+        for (const FRDGTextureAccess& Access : Desc.Textures)
+        {
+            FRDGTexture* Texture = Access.Texture;
+            if (!Texture->Desc.bRenderTarget)
+                Texture->CurrentState = Access.State;
+            else if (IsWriteAccess(Access.Access))
+                Texture->CurrentState = GetRenderTargetFinalState(Texture->Desc);
+            if (Texture->PooledTarget.IsValid())
+                Texture->PooledTarget->SetCurrentState(Texture->CurrentState);
+        }
+    };
+
+    const auto StoreCurrentComputePasses = [&]()
+    {
+        if (!CurrentExecutionComputePasses.IsEmpty())
+            PreviousExecutionComputePasses = CurrentExecutionComputePasses;
+        else if (bPreviousComputeWaitConsumed)
+            PreviousExecutionComputePasses.Empty();
+    };
 
     for (uint32_t PassIndex : Schedule)
     {
@@ -824,53 +999,119 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             }
         }
 
-        FRDGPassContext Context(Device, Desc.Name, Desc.Textures);
-        const bool bPassSucceeded = Desc.Execute.Execute(Context);
-        const bool bOutputWasWritten = !RenderTargetOutput
-            || (Context.bBeganRenderPass && Context.ActiveOutput == RenderTargetOutput
-                && Context.bEndedRenderPass && Context.bRenderPassSucceeded);
-        const bool bResourcesPrepared = Desc.Textures.IsEmpty() || Context.bPrepared;
-        if (!bPassSucceeded || Context.ActiveRenderPass || !bOutputWasWritten
-            || (Context.bBeganRenderPass && !Context.bEndedRenderPass)
-            || !bResourcesPrepared)
+        TArray<FComputePass*> ComputeDependencies;
+        TArray<FRenderPass*> GraphicsDependencies;
+        for (uint32_t Dependency : Prerequisites[static_cast<int32_t>(PassIndex)])
         {
-            if (Context.ActiveRenderPass)
-                Context.EndRenderPass();
+            if (ExecutedComputePasses[static_cast<int32_t>(Dependency)])
+                ComputeDependencies.Add(ExecutedComputePasses[static_cast<int32_t>(Dependency)]);
+            if (ExecutedGraphicsPasses[static_cast<int32_t>(Dependency)])
+                GraphicsDependencies.Add(ExecutedGraphicsPasses[static_cast<int32_t>(Dependency)]);
+        }
 
-            // EndRenderPass may have submitted successfully even if the callback
-            // later reported failure. Keep the pool's state in sync with the
-            // target's completed attachment transitions before returning.
-            if (Context.bBeganRenderPass && Context.bEndedRenderPass
-                && Context.bRenderPassSucceeded)
+        const bool bComputePass = Desc.Type == ERDGPassType::Compute;
+        FComputePass* AvailableComputePass = nullptr;
+        if (bComputePass)
+        {
+            const uint32_t SlotIndex =
+                ComputePassOrdinal * ComputeFramesInFlight + ActiveComputeFrame;
+            AvailableComputePass = ComputePassPool[static_cast<int32_t>(SlotIndex)].Get();
+            ++ComputePassOrdinal;
+        }
+
+        TArray<FComputePass*> PreviousFrameComputeDependencies;
+        if (!bComputePass && !bPreviousComputeWaitConsumed)
+            PreviousFrameComputeDependencies = PreviousComputePasses;
+        const uint64_t PreviousGraphicsWait = bComputePass && !bPreviousGraphicsWaitConsumed
+            ? PreviousGraphicsRetirementValue : 0;
+
+        FRDGPassContext Context(
+            Device,
+            Desc.Name,
+            Desc.Textures,
+            bComputePass,
+            AvailableComputePass,
+            ComputeDependencies,
+            GraphicsDependencies,
+            PreviousFrameComputeDependencies,
+            PreviousGraphicsWait);
+
+        const bool bPassSucceeded = Desc.Execute.Execute(Context);
+        const bool bResourcesPrepared = Desc.Textures.IsEmpty() || Context.bPrepared;
+        bool bPassCompleted = false;
+
+        if (bComputePass)
+        {
+            bPassCompleted = Context.bBeganComputePass && Context.bEndedComputePass
+                && Context.bComputePassSucceeded && !Context.ActiveComputePass;
+            if (Context.bPreviousGraphicsDependencyQueued)
+                bPreviousGraphicsWaitConsumed = true;
+
+            if (Context.bEndedComputePass && Context.bComputePassSucceeded)
             {
-                for (const FRDGTextureAccess& Access : Desc.Textures)
-                {
-                    if (!Access.Texture->Desc.bRenderTarget || !IsWriteAccess(Access.Access))
-                        continue;
-                    Access.Texture->CurrentState = GetRenderTargetFinalState(Access.Texture->Desc);
-                    if (Access.Texture->PooledTarget.IsValid())
-                        Access.Texture->PooledTarget->SetCurrentState(Access.Texture->CurrentState);
-                }
+                ExecutedComputePasses[static_cast<int32_t>(PassIndex)] = AvailableComputePass;
+                bool bAlreadyTracked = false;
+                for (FComputePass* Existing : CurrentExecutionComputePasses)
+                    if (Existing == AvailableComputePass)
+                    {
+                        bAlreadyTracked = true;
+                        break;
+                    }
+                if (!bAlreadyTracked)
+                    CurrentExecutionComputePasses.Add(AvailableComputePass);
             }
 
-            TELOS_LOG(LogCore, Warning,
-                "[RenderCore/RDG] Pass '{}' failed, skipped resource preparation, or left its render pass unfinished.",
-                Desc.Name.CStr());
-            return false;
+            if (!bPassSucceeded || !bPassCompleted || !bResourcesPrepared)
+            {
+                if (Context.ActiveComputePass)
+                    Context.ActiveComputePass->Abort();
+                if (bPassCompleted)
+                    UpdatePassResourceStates(Desc);
+                StoreCurrentComputePasses();
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore/RDG] Compute pass '{}' failed, skipped preparation, or did not submit.",
+                    Desc.Name.CStr());
+                return false;
+            }
+        }
+        else
+        {
+            const bool bOutputWasWritten = !RenderTargetOutput
+                || (Context.bBeganRenderPass && Context.ActiveOutput == RenderTargetOutput
+                    && Context.bEndedRenderPass && Context.bRenderPassSucceeded);
+            bPassCompleted = !Context.ActiveRenderPass && !Context.ActiveComputePass
+                && bOutputWasWritten
+                && !(Context.bBeganRenderPass && !Context.bEndedRenderPass);
+
+            if (Context.bPreviousComputeDependenciesQueued)
+                bPreviousComputeWaitConsumed = true;
+
+            if (Context.bBeganRenderPass && Context.bEndedRenderPass
+                && Context.bRenderPassSucceeded && DeclaredOutputTarget)
+            {
+                ExecutedGraphicsPasses[static_cast<int32_t>(PassIndex)] =
+                    DeclaredOutputTarget->GetPrimaryPass();
+            }
+
+            if (!bPassSucceeded || !bPassCompleted || !bResourcesPrepared)
+            {
+                if (Context.ActiveRenderPass)
+                    Context.EndRenderPass();
+                if (Context.bBeganRenderPass && Context.bEndedRenderPass
+                    && Context.bRenderPassSucceeded)
+                    UpdatePassResourceStates(Desc);
+                StoreCurrentComputePasses();
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore/RDG] Graphics pass '{}' failed, skipped preparation, or left its render pass unfinished.",
+                    Desc.Name.CStr());
+                return false;
+            }
         }
 
-        for (const FRDGTextureAccess& Access : Desc.Textures)
-        {
-            FRDGTexture* Texture = Access.Texture;
-            if (!Texture->Desc.bRenderTarget)
-                Texture->CurrentState = Access.State;
-            else if (IsWriteAccess(Access.Access))
-                Texture->CurrentState = GetRenderTargetFinalState(Texture->Desc);
-            if (Texture->PooledTarget.IsValid())
-                Texture->PooledTarget->SetCurrentState(Texture->CurrentState);
-        }
+        UpdatePassResourceStates(Desc);
     }
 
+    StoreCurrentComputePasses();
     return true;
 }
 
