@@ -10,8 +10,6 @@
 #include <limits>
 #include <unordered_map>
 #include <vector>
-#include <unordered_map>
-#include <vector>
 
 namespace
 {
@@ -664,97 +662,6 @@ namespace
         }
         return true;
     }
-    }
-
-    uint16_t FloatToHalf(float Value)
-    {
-        uint32_t Bits = 0;
-        std::memcpy(&Bits, &Value, sizeof(Bits));
-        const uint32_t Sign = (Bits >> 16) & 0x8000u;
-        const uint32_t Exponent = (Bits >> 23) & 0xFFu;
-        uint32_t Mantissa = Bits & 0x7FFFFFu;
-
-        if (Exponent == 0xFFu)
-            return static_cast<uint16_t>(Sign | (Mantissa ? 0x7E00u : 0x7C00u));
-
-        const int32_t HalfExponent = static_cast<int32_t>(Exponent) - 127 + 15;
-        if (HalfExponent >= 31)
-            return static_cast<uint16_t>(Sign | 0x7C00u);
-
-        if (HalfExponent <= 0)
-        {
-            if (HalfExponent < -10)
-                return static_cast<uint16_t>(Sign);
-
-            Mantissa |= 0x800000u;
-            const uint32_t Shift = static_cast<uint32_t>(14 - HalfExponent);
-            uint32_t HalfMantissa = Mantissa >> Shift;
-            const uint32_t Remainder = Mantissa & ((1u << Shift) - 1u);
-            const uint32_t Halfway = 1u << (Shift - 1u);
-            if (Remainder > Halfway || (Remainder == Halfway && (HalfMantissa & 1u)))
-                ++HalfMantissa;
-            return static_cast<uint16_t>(Sign | HalfMantissa);
-        }
-
-        uint32_t HalfMantissa = Mantissa >> 13;
-        const uint32_t Remainder = Mantissa & 0x1FFFu;
-        if (Remainder > 0x1000u || (Remainder == 0x1000u && (HalfMantissa & 1u)))
-        {
-            ++HalfMantissa;
-            if (HalfMantissa == 0x400u)
-            {
-                HalfMantissa = 0;
-                if (HalfExponent + 1 >= 31)
-                    return static_cast<uint16_t>(Sign | 0x7C00u);
-                return static_cast<uint16_t>(
-                    Sign | (static_cast<uint32_t>(HalfExponent + 1) << 10));
-            }
-        }
-
-        return static_cast<uint16_t>(
-            Sign | (static_cast<uint32_t>(HalfExponent) << 10) | HalfMantissa);
-    }
-
-    float HalfToFloat(uint16_t Half)
-    {
-        const uint32_t Sign = (static_cast<uint32_t>(Half & 0x8000u)) << 16;
-        uint32_t Exponent = (Half >> 10) & 0x1Fu;
-        uint32_t Mantissa = Half & 0x3FFu;
-        uint32_t Bits = 0;
-
-        if (Exponent == 0)
-        {
-            if (Mantissa == 0)
-                Bits = Sign;
-            else
-            {
-                int32_t E = -14;
-                while ((Mantissa & 0x400u) == 0)
-                {
-                    Mantissa <<= 1;
-                    --E;
-                }
-                Mantissa &= 0x3FFu;
-                Bits = Sign
-                    | (static_cast<uint32_t>(E + 127) << 23)
-                    | (Mantissa << 13);
-            }
-        }
-        else if (Exponent == 0x1Fu)
-        {
-            Bits = Sign | 0x7F800000u | (Mantissa << 13);
-        }
-        else
-        {
-            Bits = Sign
-                | ((Exponent - 15u + 127u) << 23)
-                | (Mantissa << 13);
-        }
-
-        float Result = 0.0f;
-        std::memcpy(&Result, &Bits, sizeof(Result));
-        return Result;
-    }
 
     uint32_t GetVertexFormatComponentCount(ERenderVertexFormat Format)
     {
@@ -806,7 +713,7 @@ namespace
         const bool bDirectionAttribute =
             Element == ERenderVertexElement::Normal
             || Element == ERenderVertexElement::Tangent
-            || Element == ERenderVertexElement::Binormal;
+            || Element == ERenderVertexElement::Bitangent;
 
         if ((SourceFormat == ERenderVertexFormat::Float3
                 || SourceFormat == ERenderVertexFormat::Float4)
@@ -829,7 +736,7 @@ namespace
         }
 
         if (SourceFormat == ERenderVertexFormat::Float4
-            && (Element == ERenderVertexElement::Color
+            && (Element == ERenderVertexElement::Color0
                 || Element == ERenderVertexElement::BlendWeights))
         {
             for (uint32_t Vertex = 0; Vertex < VertexCount; ++Vertex)
@@ -858,7 +765,8 @@ namespace
         // Only compress UVs and geometric vectors. Arbitrary Float4 payloads
         // may contain colors, weights or application data with wider ranges.
         if (SourceFormat == ERenderVertexFormat::Float2
-            && Element != ERenderVertexElement::TexCoord)
+            && Element != ERenderVertexElement::TexCoord0
+                && Element != ERenderVertexElement::TexCoord1)
             return false;
         if (SourceFormat == ERenderVertexFormat::Float3 && !bDirectionAttribute
             && Element != ERenderVertexElement::Position)
