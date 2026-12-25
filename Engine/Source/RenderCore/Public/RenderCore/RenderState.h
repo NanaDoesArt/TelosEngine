@@ -34,7 +34,13 @@ enum class ERenderVertexFormat : uint8_t
     Int16x2,
     Int16x4,
     SNorm16x2,
-    SNorm16x4
+    SNorm16x4,
+    // Additional compact formats for half-float UVs and normalized packed data.
+    Float16x2,
+    Float16x4,
+    UNorm16x2,
+    UNorm16x4,
+    SNorm8x4
 };
 
 struct FRenderVertexAttribute
