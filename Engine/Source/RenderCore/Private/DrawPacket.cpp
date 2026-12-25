@@ -15,6 +15,11 @@ void FDrawPacket::ResetForReuse()
     BorrowedIndexBuffer = nullptr;
     BorrowedIndexBufferOwner = nullptr;
     IndirectArguments.Reset();
+    TileBounds.Reset();
+    TileCommandSource.Reset();
+    TileVisibilityProgram.Reset();
+    TileCullViewProjection = FMatrix4x4f::Identity();
+    TileCullWorld = FMatrix4x4f::Identity();
     BorrowedIndirectArguments = nullptr;
     BorrowedIndirectArgumentsOwner = nullptr;
     IndirectDrawCount = 0;
