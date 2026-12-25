@@ -69,6 +69,7 @@ private:
 using FRDGTextureRef = FRDGTexture*;
 
 enum class ERDGResourceAccess : uint8_t { Read, Write, ReadWrite };
+enum class ERDGPassType : uint8_t { Graphics, Compute };
 
 struct FRDGTextureAccess
 {
@@ -82,6 +83,7 @@ struct FRDGTextureAccess
 struct FRDGPassDesc
 {
     FString Name;
+    ERDGPassType Type = ERDGPassType::Graphics;
     TArray<FRDGTextureAccess> Textures;
     // Explicit dependencies are pass indices returned by AddPass and must refer
     // to passes already added to this builder.
@@ -103,6 +105,13 @@ public:
     // Every pass with declared texture accesses must prepare them (or use
     // BeginRenderPass, which prepares its declared accesses automatically).
     bool Prepare(FRenderPass& Pass) const;
+    // Compute accesses are transitioned in the compute command list before dispatch.
+    bool Prepare(FComputePass& Pass) const;
+
+    // Begins the compute command list assigned to this graph pass. The graph
+    // resolves queue dependencies and prepares all declared texture transitions.
+    FComputePass* BeginComputePass();
+    bool EndComputePass();
 
     // Begins the graph-owned render target declared as a write in this pass.
     // The returned pass is target-owned and remains reusable across frames.
@@ -112,17 +121,35 @@ public:
 private:
     friend class FRDGBuilder;
     FRDGPassContext(FRenderDevice& InDevice, const FString& InPassName,
-        const TArray<FRDGTextureAccess>& InTextures);
+        const TArray<FRDGTextureAccess>& InTextures,
+        bool bInComputePass,
+        FComputePass* InAvailableComputePass,
+        const TArray<FComputePass*>& InComputeDependencies,
+        const TArray<FRenderPass*>& InGraphicsDependencies,
+        const TArray<FComputePass*>& InPreviousFrameComputeDependencies,
+        uint64_t InPreviousGraphicsRetirementValue);
     const FRDGTextureAccess* FindAccess(FRDGTextureRef Texture) const;
 
     FRenderDevice& Device;
     FString PassName;
     const TArray<FRDGTextureAccess>& Textures;
+    bool bComputePass = false;
+    FComputePass* AvailableComputePass = nullptr;
+    FComputePass* ActiveComputePass = nullptr;
+    TArray<FComputePass*> ComputeDependencies;
+    TArray<FRenderPass*> GraphicsDependencies;
+    TArray<FComputePass*> PreviousFrameComputeDependencies;
+    uint64_t PreviousGraphicsRetirementValue = 0;
     FRenderPass* ActiveRenderPass = nullptr;
     FRDGTextureRef ActiveOutput = nullptr;
     bool bBeganRenderPass = false;
     bool bEndedRenderPass = false;
     bool bRenderPassSucceeded = true;
+    bool bBeganComputePass = false;
+    bool bEndedComputePass = false;
+    bool bComputePassSucceeded = true;
+    bool bPreviousComputeDependenciesQueued = false;
+    bool bPreviousGraphicsDependencyQueued = false;
     mutable bool bPrepared = false;
 };
 
@@ -164,6 +191,10 @@ private:
     TArray<TUniquePtr<FRDGTexture>> Textures;
     TArray<TUniquePtr<struct FRDGPass>> Passes;
     TArray<TSharedPtr<IPoolRenderTarget>> PooledTargets;
+    // Reused command/fence slots keep compute submission asynchronous across frames.
+    TArray<TUniquePtr<FComputePass>> ComputePassPool;
+    TArray<FComputePass*> PreviousExecutionComputePasses;
+    uint32_t ComputeFrameIndex = 0;
     FRenderDevice* PoolDevice = nullptr;
     bool bExecuting = false;
 };

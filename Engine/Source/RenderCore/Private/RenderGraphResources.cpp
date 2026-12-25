@@ -1,6 +1,7 @@
 #include "RenderCore/RenderGraphResources.h"
 
 #include "Core.h"
+#include "RenderCore/GPUResources.h"
 
 namespace
 {
@@ -196,8 +197,22 @@ FRenderTargetResource* FRDGTexture::GetRenderTargetResource() const
 FRDGPassContext::FRDGPassContext(
     FRenderDevice& InDevice,
     const FString& InPassName,
-    const TArray<FRDGTextureAccess>& InTextures)
-    : Device(InDevice), PassName(InPassName), Textures(InTextures)
+    const TArray<FRDGTextureAccess>& InTextures,
+    bool bInComputePass,
+    FComputePass* InAvailableComputePass,
+    const TArray<FComputePass*>& InComputeDependencies,
+    const TArray<FRenderPass*>& InGraphicsDependencies,
+    const TArray<FComputePass*>& InPreviousFrameComputeDependencies,
+    uint64_t InPreviousGraphicsRetirementValue)
+    : Device(InDevice),
+      PassName(InPassName),
+      Textures(InTextures),
+      bComputePass(bInComputePass),
+      AvailableComputePass(InAvailableComputePass),
+      ComputeDependencies(InComputeDependencies),
+      GraphicsDependencies(InGraphicsDependencies),
+      PreviousFrameComputeDependencies(InPreviousFrameComputeDependencies),
+      PreviousGraphicsRetirementValue(InPreviousGraphicsRetirementValue)
 {
 }
 
@@ -286,7 +301,8 @@ bool FRDGPassContext::Prepare(FRenderPass& Pass) const
 FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear)
 {
     const FRDGTextureAccess* DeclaredAccess = FindAccess(Output);
-    if (ActiveRenderPass || !Output || !Output->Desc.bRenderTarget
+    if (bComputePass || ActiveRenderPass || ActiveComputePass
+        || !Output || !Output->Desc.bRenderTarget
         || !DeclaredAccess || !IsWriteAccess(DeclaredAccess->Access))
         return nullptr;
 
@@ -318,6 +334,26 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
         return nullptr;
     }
 
+    for (FComputePass* Dependency : ComputeDependencies)
+    {
+        if (Dependency && !Pass->WaitForComputePass(*Dependency))
+        {
+            Pass->End(false);
+            ActiveOutput = nullptr;
+            return nullptr;
+        }
+    }
+    for (FComputePass* Dependency : PreviousFrameComputeDependencies)
+    {
+        if (Dependency && !Pass->WaitForComputePass(*Dependency))
+        {
+            Pass->End(false);
+            ActiveOutput = nullptr;
+            return nullptr;
+        }
+    }
+    bPreviousComputeDependenciesQueued = !PreviousFrameComputeDependencies.IsEmpty();
+
     ActiveRenderPass = Pass;
     bBeganRenderPass = true;
     bEndedRenderPass = false;
@@ -334,6 +370,91 @@ bool FRDGPassContext::EndRenderPass()
     ActiveRenderPass = nullptr;
     bEndedRenderPass = true;
     return bRenderPassSucceeded;
+}
+
+bool FRDGPassContext::Prepare(FComputePass& Pass) const
+{
+    if (!bComputePass || !Pass.IsRecording())
+        return false;
+
+    TArray<FRHIResourceBarrierDesc> Barriers;
+    for (const FRDGTextureAccess& Access : Textures)
+    {
+        FRDGTexture* Texture = Access.Texture;
+        if (!Texture || (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access)))
+            return false;
+
+        FTexture* Resource = Texture->GetTexture();
+        if (!Resource || !Resource->IsValid())
+            return false;
+
+        const ERHIResourceState Before = Texture->GetCurrentState();
+        if (Before == Access.State)
+            continue;
+
+        IRHITextureView* View = Resource->GetRHITextureView();
+        if (!View)
+            return false;
+
+        FRHIResourceBarrierDesc& Barrier = Barriers.Emplace();
+        Barrier.Resource = View;
+        Barrier.Before = Before;
+        Barrier.After = Access.State;
+    }
+
+    if (!Pass.PrepareResourceBarriers(Barriers))
+        return false;
+    bPrepared = true;
+    return true;
+}
+
+FComputePass* FRDGPassContext::BeginComputePass()
+{
+    if (!bComputePass || !AvailableComputePass || ActiveComputePass
+        || ActiveRenderPass || !AvailableComputePass->Begin())
+        return nullptr;
+
+    ActiveComputePass = AvailableComputePass;
+    bBeganComputePass = true;
+    bEndedComputePass = false;
+    bComputePassSucceeded = true;
+
+    for (FRenderPass* Dependency : GraphicsDependencies)
+    {
+        if (Dependency && !ActiveComputePass->WaitForRenderPass(*Dependency))
+        {
+            ActiveComputePass->Abort();
+            ActiveComputePass = nullptr;
+            return nullptr;
+        }
+    }
+    if (PreviousGraphicsRetirementValue
+        && !ActiveComputePass->WaitForGraphicsRetirement(PreviousGraphicsRetirementValue))
+    {
+        ActiveComputePass->Abort();
+        ActiveComputePass = nullptr;
+        return nullptr;
+    }
+    bPreviousGraphicsDependencyQueued = PreviousGraphicsRetirementValue != 0;
+
+    if (!Prepare(*ActiveComputePass))
+    {
+        ActiveComputePass->Abort();
+        ActiveComputePass = nullptr;
+        return nullptr;
+    }
+    return ActiveComputePass;
+}
+
+bool FRDGPassContext::EndComputePass()
+{
+    if (!ActiveComputePass || !bBeganComputePass || bEndedComputePass)
+        return false;
+
+    bComputePassSucceeded = ActiveComputePass->End();
+    ActiveComputePass = nullptr;
+    bEndedComputePass = true;
+    return bComputePassSucceeded;
 }
 
 FRDGBuilder::FRDGBuilder() = default;
@@ -398,10 +519,12 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
 
 bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
 {
-    if (bExecuting || !Desc.Execute.IsBound())
+    if (bExecuting || !Desc.Execute.IsBound()
+        || (Desc.Type != ERDGPassType::Graphics && Desc.Type != ERDGPassType::Compute))
         return false;
 
     uint32_t RenderTargetWriteCount = 0;
+    bool bHasUnownedRenderTargetWrite = false;
     FRenderTargetResource* DeclaredOutputTarget = nullptr;
     for (int32_t Index = 0; Index < Desc.Textures.Num(); ++Index)
     {
@@ -414,20 +537,37 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
             || !IsValidTextureAccess(Texture->Desc, Access))
             return false;
 
+        if (Desc.Type == ERDGPassType::Compute
+            && Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
+            return false;
+        if (Desc.Type == ERDGPassType::Compute && IsWriteAccess(Access.Access)
+            && Access.State != ERHIResourceState::UnorderedAccess)
+            return false;
+        if (Desc.Type == ERDGPassType::Graphics
+            && Access.State == ERHIResourceState::UnorderedAccess)
+            return false;
+        if (Desc.Type == ERDGPassType::Compute && IsReadAccess(Access.Access)
+            && Access.Access != ERDGResourceAccess::ReadWrite
+            && Access.State != ERHIResourceState::ShaderResource)
+            return false;
+
         if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
         {
             ++RenderTargetWriteCount;
             FRenderTargetResource* Target = Texture->GetRenderTargetResource();
-            if (Texture->bExternal && !Target)
-                return false;
             if (Target)
             {
-                if (DeclaredOutputTarget && DeclaredOutputTarget != Target)
+                if (bHasUnownedRenderTargetWrite
+                    || (DeclaredOutputTarget && DeclaredOutputTarget != Target))
                     return false;
                 DeclaredOutputTarget = Target;
             }
-            else if (RenderTargetWriteCount > 1)
-                return false;
+            else
+            {
+                if (DeclaredOutputTarget || RenderTargetWriteCount > 1)
+                    return false;
+                bHasUnownedRenderTargetWrite = true;
+            }
         }
         if (RenderTargetWriteCount > 1
             && !DeclaredOutputTarget)
@@ -757,5 +897,8 @@ void FRDGBuilder::ClearPool()
     if (PoolDevice && PoolDevice->IsInitialized())
         PoolDevice->WaitIdle();
     PooledTargets.Empty();
+    PreviousExecutionComputePasses.Empty();
+    ComputePassPool.Empty();
+    ComputeFrameIndex = 0;
     PoolDevice = nullptr;
 }
