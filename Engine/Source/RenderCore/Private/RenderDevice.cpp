@@ -1,4 +1,5 @@
 #include "RenderCore/RenderDevice.h"
+#include "RenderCore/GPUResources.h"
 
 #include "Async/ThreadContext.h"
 #include "Logging/Log.h"
@@ -262,6 +263,9 @@ void FRenderDevice::Shutdown()
 {
     if (!Device.IsValid())
     {
+        if (GeometryBufferPool.IsValid())
+            GeometryBufferPool->Shutdown();
+        GeometryBufferPool.Reset();
         GraphicsRetirementFence.Reset();
         LastGraphicsRetirementValue = 0;
         if (SubmissionThread.IsValid())
@@ -278,6 +282,12 @@ void FRenderDevice::Shutdown()
         {
             if (Device->IsInitialized())
                 Device->WaitIdle();
+
+            // Geometry ranges are only reclaimed after frame owners have been
+            // released. At shutdown, idle the device before destroying the pages.
+            if (GeometryBufferPool.IsValid())
+                GeometryBufferPool->Shutdown();
+            GeometryBufferPool.Reset();
 
             // The fence is an RHI object whose destructor calls the live
             // device interface. Release it before destroying the native device.
