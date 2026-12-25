@@ -98,6 +98,9 @@ namespace
             return StandaloneTexture.Get();
         }
         FRenderTargetResource* GetRenderTargetResource() override { return Target.Get(); }
+        ERHIResourceState GetCurrentState() const override { return CurrentState; }
+        void SetCurrentState(ERHIResourceState State) override { CurrentState = State; }
+
         bool IsCompatible(FRenderDevice& InDevice, const FTextureDesc& InDesc) const
         {
             return Device == &InDevice && AreTextureDescsEqual(Desc, InDesc)
@@ -110,6 +113,7 @@ namespace
         TUniquePtr<FTexture> StandaloneTexture;
         TUniquePtr<FRenderTargetResource> Target;
         bool bDepthTarget = false;
+        ERHIResourceState CurrentState = ERHIResourceState::Undefined;
     };
 }
 
@@ -287,8 +291,14 @@ TSharedPtr<IPoolRenderTarget> FRDGBuilder::AcquirePooledTarget(
     FRenderDevice& Device,
     const FTextureDesc& Desc)
 {
+    // GPU allocations retain raw backend-device ownership. The graph must be
+    // cleared while its original device is still alive before changing devices.
     if (PoolDevice && PoolDevice != &Device)
-        PooledTargets.Empty();
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore/RDG] Render graph pool belongs to a different device; call ClearPool() before reusing this builder.");
+        return TSharedPtr<IPoolRenderTarget>();
+    }
     PoolDevice = &Device;
 
     for (TSharedPtr<IPoolRenderTarget>& Pooled : PooledTargets)
@@ -340,6 +350,9 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             TELOS_LOG(LogCore, Warning, "[RenderCore/RDG] Failed to realize transient texture.");
             return false;
         }
+        // A new logical graph handle may reuse an allocation from a previous
+        // graph execution. Continue from the allocation's actual last state.
+        Texture->CurrentState = Texture->PooledTarget->GetCurrentState();
     }
 
     const uint32_t PassCount = static_cast<uint32_t>(Passes.Num());
@@ -471,6 +484,22 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         {
             if (Context.ActiveRenderPass)
                 Context.EndRenderPass();
+
+            // EndRenderPass may have submitted successfully even if the callback
+            // later reported failure. Keep the pool's state in sync with the
+            // target's completed attachment transitions before returning.
+            if (Context.bBeganRenderPass && Context.bEndedRenderPass
+                && Context.bRenderPassSucceeded)
+            {
+                for (const FRDGTextureAccess& Access : Desc.Textures)
+                {
+                    if (!Access.Texture->Desc.bRenderTarget || !IsWriteAccess(Access.Access))
+                        continue;
+                    Access.Texture->CurrentState = GetRenderTargetFinalState(Access.Texture->Desc);
+                    Access.Texture->PooledTarget->SetCurrentState(Access.Texture->CurrentState);
+                }
+            }
+
             TELOS_LOG(LogCore, Warning,
                 "[RenderCore/RDG] Pass '{}' failed or left its render pass unfinished.",
                 Desc.Name.CStr());
@@ -484,6 +513,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
                 Texture->CurrentState = Access.State;
             else if (IsWriteAccess(Access.Access))
                 Texture->CurrentState = GetRenderTargetFinalState(Texture->Desc);
+            Texture->PooledTarget->SetCurrentState(Texture->CurrentState);
         }
     }
 

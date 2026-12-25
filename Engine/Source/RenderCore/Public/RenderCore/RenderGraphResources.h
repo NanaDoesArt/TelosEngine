@@ -32,6 +32,8 @@ public:
     virtual FTexture* GetTexture() = 0;
     virtual const FTexture* GetTexture() const = 0;
     virtual FRenderTargetResource* GetRenderTargetResource() { return nullptr; }
+    virtual ERHIResourceState GetCurrentState() const = 0;
+    virtual void SetCurrentState(ERHIResourceState State) = 0;
 protected:
     IPoolRenderTarget() = default;
 };
@@ -44,7 +46,10 @@ public:
     FTexture* GetTexture() const;
     const FTexture* GetTexture() const;
     FRenderTargetResource* GetRenderTargetResource() const;
-    ERHIResourceState GetCurrentState() const { return CurrentState; }
+    ERHIResourceState GetCurrentState() const
+    {
+        return PooledTarget.IsValid() ? PooledTarget->GetCurrentState() : CurrentState;
+    }
 private:
     friend class FRDGBuilder;
     friend class FRDGPassContext;
