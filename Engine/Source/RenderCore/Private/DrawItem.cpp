@@ -60,6 +60,16 @@ bool FDrawItem::BuildDrawPacket(
         OutPacket.IndexCount = IndexCount;
         OutPacket.FirstIndex = FirstIndex;
         OutPacket.VertexOffset = VertexOffset;
+        if (IndirectDrawCount != 0)
+        {
+            if (!IndirectArguments.IsValid())
+            {
+                OutPacket.ResetForReuse();
+                return false;
+            }
+            OutPacket.BorrowIndirectArguments(IndirectArguments);
+            OutPacket.IndirectDrawCount = IndirectDrawCount;
+        }
     }
     OutPacket.VertexCount = VertexCount;
     OutPacket.FirstVertex = FirstVertex;
@@ -104,7 +114,13 @@ bool FDrawItem::IsRenderable() const
         {
             return false;
         }
-        return true;
+        if (IndirectDrawCount != 0)
+        {
+            return IndirectArguments.IsValid()
+                && IndirectArguments->IsValid()
+                && IndirectArguments->GetDesc().bIndirectArguments;
+        }
+        return !IndirectArguments.IsValid();
     }
 
     return VertexCount > 0
