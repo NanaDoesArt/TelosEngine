@@ -64,10 +64,8 @@ namespace
         {
         case ERDGResourceAccess::Read:
             return Access.State == ERHIResourceState::ShaderResource
-                || Access.State == ERHIResourceState::CopySource;
-        case ERDGResourceAccess::Write:
-            return Access.State == ERHIResourceState::CopyDestination
                 || (Desc.bStorage && Access.State == ERHIResourceState::UnorderedAccess);
+        case ERDGResourceAccess::Write:
         case ERDGResourceAccess::ReadWrite:
             return Desc.bStorage && Access.State == ERHIResourceState::UnorderedAccess;
         default:
@@ -574,7 +572,11 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
         if (Desc.Type == ERDGPassType::Compute
             && Access.Access == ERDGResourceAccess::Read
             && Access.State != (IsDepthFormat(Texture->Desc.Format)
-                ? ERHIResourceState::DepthRead : ERHIResourceState::ShaderResource))
+                ? ERHIResourceState::DepthRead
+                : (Texture->Desc.bStorage
+                    && Access.State == ERHIResourceState::UnorderedAccess
+                    ? ERHIResourceState::UnorderedAccess
+                    : ERHIResourceState::ShaderResource)))
             return false;
         if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
         {
