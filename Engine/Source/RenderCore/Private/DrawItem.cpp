@@ -130,6 +130,8 @@ bool FDrawItem::IsRenderable() const
 bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
 {
     if (VertexBuffer.Get() != Other.VertexBuffer.Get()
+        || IndirectArguments.Get() != Other.IndirectArguments.Get()
+        || IndirectDrawCount != Other.IndirectDrawCount
         || (VertexBuffer.IsValid() && Other.VertexBuffer.IsValid()
             && VertexBuffer->GetGeneration() != Other.VertexBuffer->GetGeneration())
         || IndexBuffer.Get() != Other.IndexBuffer.Get()
