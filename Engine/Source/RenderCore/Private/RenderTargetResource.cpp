@@ -1737,21 +1737,27 @@ bool FRenderPass::DrawInstanced(
             VertexCount, InstanceCount, FirstVertex, FirstInstance);
 }
 
-bool FRenderPass::DrawIndexed(uint32_t IndexCount, uint32_t FirstIndex)
+bool FRenderPass::DrawIndexed(
+    uint32_t IndexCount, uint32_t FirstIndex, int32_t VertexOffset)
 {
     return bRecording && CurrentProgram && CurrentPipeline && IndexCount
         && RefreshProgramBindings(*CurrentProgram)
-        && GetActiveFrameResources().CommandList->DrawIndexed(IndexCount, 1, FirstIndex, 0, 0);
+        && GetActiveFrameResources().CommandList->DrawIndexed(
+            IndexCount, 1, FirstIndex, VertexOffset, 0);
 }
 
 bool FRenderPass::DrawIndexedInstanced(
-    uint32_t IndexCount, uint32_t InstanceCount, uint32_t FirstIndex, uint32_t FirstInstance)
+    uint32_t IndexCount,
+    uint32_t InstanceCount,
+    uint32_t FirstIndex,
+    uint32_t FirstInstance,
+    int32_t VertexOffset)
 {
     return bRecording && CurrentProgram && CurrentPipeline
         && IndexCount && InstanceCount
         && RefreshProgramBindings(*CurrentProgram)
         && GetActiveFrameResources().CommandList->DrawIndexed(
-            IndexCount, InstanceCount, FirstIndex, 0, FirstInstance);
+            IndexCount, InstanceCount, FirstIndex, VertexOffset, FirstInstance);
 }
 bool FRenderPass::Submit(bool bPresentWindowFrame)
 {
