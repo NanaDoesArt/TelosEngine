@@ -38,6 +38,7 @@ struct FDrawPacketStateView
     const FIndexBuffer* IndexBuffer = nullptr;
     uint32_t IndexCount = 0;
     uint32_t FirstIndex = 0;
+    int32_t VertexOffset = 0;
     uint32_t VertexCount = 0;
     uint32_t FirstVertex = 0;
     const FShaderUniform* ViewProjectionUniform = nullptr;
