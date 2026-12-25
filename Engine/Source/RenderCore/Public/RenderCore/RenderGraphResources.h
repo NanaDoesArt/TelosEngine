@@ -119,6 +119,7 @@ public:
     bool EndRenderPass();
 
 private:
+    void DiscardPreparedResourceBarriers();
     friend class FRDGBuilder;
     FRDGPassContext(FRenderDevice& InDevice, const FString& InPassName,
         const TArray<FRDGTextureAccess>& InTextures,
@@ -141,6 +142,7 @@ private:
     TArray<FComputePass*> PreviousFrameComputeDependencies;
     uint64_t PreviousGraphicsRetirementValue = 0;
     FRenderPass* ActiveRenderPass = nullptr;
+    FRenderPass* PreparedRenderPass = nullptr;
     FRDGTextureRef ActiveOutput = nullptr;
     bool bBeganRenderPass = false;
     bool bEndedRenderPass = false;

@@ -255,6 +255,22 @@ bool FRDGPassContext::Prepare(FRenderPass& Pass) const
     if (Pass.GetRenderDevice() != &Device)
         return false;
 
+    // Graphics texture accesses are tied to one declared output target. The
+    // context cannot safely prepare arbitrary render passes outside that target.
+    FRenderTargetResource* OutputTarget = nullptr;
+    for (const FRDGTextureAccess& Access : Textures)
+    {
+        if (!IsWriteAccess(Access.Access) || !Access.Texture->Desc.bRenderTarget)
+            continue;
+        FRenderTargetResource* Candidate = Access.Texture->GetRenderTargetResource();
+        if (!Candidate || (OutputTarget && OutputTarget != Candidate))
+            return false;
+        OutputTarget = Candidate;
+    }
+    if (!OutputTarget || OutputTarget->GetPrimaryPass() != &Pass
+        || (PreparedRenderPass && PreparedRenderPass != &Pass))
+        return false;
+
     // Build the complete transition batch first. FRenderPass appends it only
     // after validating every resource and duplicate transition.
     TArray<FRHIResourceBarrierDesc> Barriers;
@@ -294,8 +310,16 @@ bool FRDGPassContext::Prepare(FRenderPass& Pass) const
 
     if (!Pass.PrepareResourceBarriers(Barriers))
         return false;
+    PreparedRenderPass = &Pass;
     bPrepared = true;
     return true;
+}
+
+void FRDGPassContext::DiscardPreparedResourceBarriers()
+{
+    if (PreparedRenderPass && !bBeganRenderPass)
+        PreparedRenderPass->DiscardPreparedResourceBarriers();
+    PreparedRenderPass = nullptr;
 }
 
 FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear)
@@ -602,6 +626,10 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
                 return false;
         }
     }
+
+    if (Desc.Type == ERDGPassType::Graphics
+        && !Desc.Textures.IsEmpty() && RenderTargetWriteCount == 0)
+        return false;
 
     const uint32_t PassIndex = static_cast<uint32_t>(Passes.Num());
     for (uint32_t Dependency : Desc.Dependencies)
@@ -1099,6 +1127,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             {
                 if (Context.ActiveRenderPass)
                     Context.EndRenderPass();
+                Context.DiscardPreparedResourceBarriers();
                 if (Context.bBeganRenderPass && Context.bEndedRenderPass
                     && Context.bRenderPassSucceeded)
                     UpdatePassResourceStates(Desc);
@@ -1110,6 +1139,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             }
         }
 
+        Context.DiscardPreparedResourceBarriers();
         UpdatePassResourceStates(Desc);
     }
 
