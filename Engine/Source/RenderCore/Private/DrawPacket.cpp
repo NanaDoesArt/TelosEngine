@@ -17,6 +17,7 @@ void FDrawPacket::ResetForReuse()
     bIndexed = false;
     IndexCount = 0;
     FirstIndex = 0;
+    VertexOffset = 0;
     VertexCount = 0;
     FirstVertex = 0;
     InstanceCount = 1;
