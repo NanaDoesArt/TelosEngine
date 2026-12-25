@@ -550,6 +550,10 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
             BeginBarriers.Add(DepthBegin);
     }
 
+    // Graph-declared resources transition before entering the native render pass.
+    for (const FRHIResourceBarrierDesc& GraphBarrier : PendingGraphBarriers)
+        BeginBarriers.Add(GraphBarrier);
+
     // Compute-produced indexed draw arguments become consumable only after
     // the compute timeline wait (added at Submit) and this UAV->INDIRECT barrier.
     for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
@@ -572,16 +576,20 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         bHasActiveFrame = false;
         return false;
     }
+    PendingGraphBarriers.Empty();
 
     FRHIRenderPassDesc Desc;
     Desc.Framebuffer = Frame.ActiveFramebuffer;
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
-    FRHIColorAttachmentOps ColorOps;
-    ColorOps.LoadOp = bClear ? ERHIAttachmentLoadOp::Clear : ERHIAttachmentLoadOp::Load;
-    ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
-    ColorOps.ClearValue = ClearColor;
-    Desc.ColorAttachments.Add(ColorOps);
+    if (bWindowPass || Target->ColorTexture.GetRHITextureView())
+    {
+        FRHIColorAttachmentOps ColorOps;
+        ColorOps.LoadOp = bClear ? ERHIAttachmentLoadOp::Clear : ERHIAttachmentLoadOp::Load;
+        ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
+        ColorOps.ClearValue = ClearColor;
+        Desc.ColorAttachments.Add(ColorOps);
+    }
     Desc.DepthStencil.DepthLoadOp = bClear
         ? ERHIAttachmentLoadOp::Clear
         : ERHIAttachmentLoadOp::Load;
@@ -812,7 +820,8 @@ bool FRenderPass::BindProgram(
                 Desc.ResourceLayouts.Add(ResourceLayout.Get());
             Desc.Topology = ERHIPrimitiveTopology::TriangleList;
             Desc.State = PipelineState;
-            Desc.ColorFormats.Add(Target->GetColorFormat());
+            if (Target->GetColorFormat() != ERHIFormat::Unknown)
+                Desc.ColorFormats.Add(Target->GetColorFormat());
             Desc.DepthStencilFormat = Target->GetDepthFormat();
             Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
 
@@ -990,6 +999,30 @@ bool FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
         if (Retained.Get() == Buffer.Get())
             return true;
     Frame.RetainedIndexBuffers.Add(Buffer);
+    return true;
+}
+
+bool FRenderPass::PrepareResourceBarrier(
+    IRHIResource& Resource,
+    ERHIResourceState Before,
+    ERHIResourceState After)
+{
+    if (bRecording || !Resource.IsValid())
+        return false;
+    if (Before == After)
+        return true;
+
+    for (const FRHIResourceBarrierDesc& Existing : PendingGraphBarriers)
+    {
+        if (Existing.Resource != &Resource)
+            continue;
+        return Existing.Before == Before && Existing.After == After;
+    }
+
+    FRHIResourceBarrierDesc& Barrier = PendingGraphBarriers.Emplace();
+    Barrier.Resource = &Resource;
+    Barrier.Before = Before;
+    Barrier.After = After;
     return true;
 }
 
@@ -2090,9 +2123,14 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         EndBarriers.Add(ColorEnd);
     }
 
-    // The target's depth attachment is private and is never exposed for sampling.
-    // Keep it in DepthWrite between passes instead of issuing a DepthWrite->DepthRead
-    // transition every frame; the next Begin can reuse the attachment layout.
+    if (Target && Target->bSampleableDepth && Target->DepthTexture.GetRHITextureView())
+    {
+        FRHIResourceBarrierDesc DepthEnd;
+        DepthEnd.Resource = Target->DepthTexture.GetRHITextureView();
+        DepthEnd.Before = ERHIResourceState::DepthWrite;
+        DepthEnd.After = ERHIResourceState::DepthRead;
+        EndBarriers.Add(DepthEnd);
+    }
 
     const bool bBarriersRecorded = bRenderPassEnded && (EndBarriers.IsEmpty()
         || Frame.CommandList->ResourceBarrier(
@@ -2149,7 +2187,8 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         }
 
         if (Target->DepthTexture.GetRHITextureView())
-            Target->DepthState = ERHIResourceState::DepthWrite;
+            Target->DepthState = Target->bSampleableDepth
+                ? ERHIResourceState::DepthRead : ERHIResourceState::DepthWrite;
     }
     else
     {
@@ -2192,6 +2231,7 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     AcquiredColorImage = nullptr;
     bHasActiveFrame = false;
     PendingIndirectBuffers.Empty();
+    PendingGraphBarriers.Empty();
     PendingComputeWaits.Empty();
     return bSubmitted && bPresented;
 }
@@ -2215,6 +2255,8 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
     bWindowTarget = Desc.bWindow;
     ColorFormat = ToRHIFormat(Desc.ColorFormat);
     DepthFormat = ToRHIFormat(Desc.DepthFormat);
+    bColorStorage = Desc.bColorStorage;
+    bSampleableDepth = Desc.bSampleableDepth;
     if (DepthFormat != ERHIFormat::Unknown && !IsUsableDepthFormat(*Device, DepthFormat))
     {
         const ERHIFormat PreferredDepthFormat = DepthFormat;
@@ -2301,6 +2343,7 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
             FTextureDesc DepthDesc;
             DepthDesc.Width = Width; DepthDesc.Height = Height; DepthDesc.Format = ToPixelFormat(DepthFormat);
             DepthDesc.bRenderTarget = true;
+            DepthDesc.bSampleable = bSampleableDepth;
             if (!DepthTexture.Create(*RenderDevice, DepthDesc))
             {
                 TELOS_LOG(LogCore, Error, "[RenderCore] Failed to create window depth texture (format={}, extent={}x{}).",
@@ -2332,30 +2375,39 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
     if (!Device)
         return false;
 
-    FTextureDesc ColorDesc;
-    ColorDesc.Width = Width; ColorDesc.Height = Height;
-    ColorDesc.Format = ColorFormat == ERHIFormat::BGRA8Unorm ? EPixelFormat::BGRA8
-        : (ColorFormat == ERHIFormat::RGBA8Srgb ? EPixelFormat::RGBA8Srgb
-        : (ColorFormat == ERHIFormat::RGBA16Float ? EPixelFormat::RGBA16Float
-        : (ColorFormat == ERHIFormat::RGBA32Float ? EPixelFormat::RGBA32Float : EPixelFormat::RGBA8)));
-    ColorDesc.bRenderTarget = true;
-    if (!ColorTexture.Create(*RenderDevice, ColorDesc))
-        return false;
+    if (ColorFormat != ERHIFormat::Unknown)
+    {
+        FTextureDesc ColorDesc;
+        ColorDesc.Width = Width;
+        ColorDesc.Height = Height;
+        ColorDesc.Format = ColorFormat == ERHIFormat::BGRA8Unorm ? EPixelFormat::BGRA8
+            : (ColorFormat == ERHIFormat::RGBA8Srgb ? EPixelFormat::RGBA8Srgb
+            : (ColorFormat == ERHIFormat::RGBA16Float ? EPixelFormat::RGBA16Float
+            : (ColorFormat == ERHIFormat::RGBA32Float ? EPixelFormat::RGBA32Float : EPixelFormat::RGBA8)));
+        ColorDesc.bRenderTarget = true;
+        ColorDesc.bStorage = bColorStorage;
+        if (!ColorTexture.Create(*RenderDevice, ColorDesc))
+            return false;
+    }
 
     if (DepthFormat != ERHIFormat::Unknown)
     {
         FTextureDesc DepthDesc;
-        DepthDesc.Width = Width; DepthDesc.Height = Height;
+        DepthDesc.Width = Width;
+        DepthDesc.Height = Height;
         DepthDesc.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
         DepthDesc.bRenderTarget = true;
+        DepthDesc.bSampleable = bSampleableDepth;
         if (!DepthTexture.Create(*RenderDevice, DepthDesc))
             return false;
     }
 
     FRHIFramebufferDesc Desc;
-    Desc.ColorAttachments.Add(ColorTexture.GetRHITextureView());
+    if (IRHITextureView* ColorView = ColorTexture.GetRHITextureView())
+        Desc.ColorAttachments.Add(ColorView);
     Desc.DepthStencilAttachment = DepthTexture.GetRHITextureView();
-    Desc.Width = Width; Desc.Height = Height;
+    Desc.Width = Width;
+    Desc.Height = Height;
     Desc.DebugName = "RenderCoreOffscreenFramebuffer";
     Framebuffer = Device->CreateFramebuffer(Desc);
     return Framebuffer.IsValid() && Framebuffer->IsValid();
@@ -2567,6 +2619,8 @@ void FRenderTargetResource::Destroy()
     Device = nullptr;
     Width = Height = 0;
     bWindowTarget = false;
+    bColorStorage = false;
+    bSampleableDepth = false;
     ColorFormat = ERHIFormat::BGRA8Unorm;
     DepthFormat = ERHIFormat::D24S8;
     ColorState = ERHIResourceState::Undefined;
@@ -2577,7 +2631,7 @@ bool FRenderTargetResource::IsValid() const
     if (!Device || !PrimaryPass.IsValid() || !Width || !Height)
         return false;
     return bWindowTarget ? (Surface.IsValid() && SwapChain.IsValid() && SwapChain->IsValid())
-        : (Framebuffer.IsValid() && ColorTexture.IsValid());
+        : (Framebuffer.IsValid() && (ColorTexture.IsValid() || DepthTexture.IsValid()));
 }
 float FRenderTargetResource::GetAspectRatio() const
 {
@@ -2610,6 +2664,7 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
             D.Width = Width; D.Height = Height;
             D.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
             D.bRenderTarget = true;
+            D.bSampleable = bSampleableDepth;
             if (!DepthTexture.Create(*RenderDevice, D)) return false;
         }
         return true;

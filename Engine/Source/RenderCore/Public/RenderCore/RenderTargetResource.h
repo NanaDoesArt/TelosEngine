@@ -31,6 +31,8 @@ struct FRenderTargetResourceDesc
     EPixelFormat DepthFormat = EPixelFormat::D24S8;
     bool bWindow = false;
     bool bVSync = false;
+    bool bColorStorage = false;
+    bool bSampleableDepth = false;
     FNativeWindowHandle Window;
 };
 
@@ -48,6 +50,8 @@ public:
     bool Begin(FRenderTargetResource& Target, const FIntRect& Viewport, bool bClear = true);
     void SetClearColor(const FLinearColor& Color);
     void Clear();
+    bool PrepareResourceBarrier(IRHIResource& Resource,
+        ERHIResourceState Before, ERHIResourceState After);
     void SetPipelineState(const FRHIPipelineState& State);
     void SetPipelineState(const FRenderPipelineState& State);
 
@@ -214,6 +218,7 @@ private:
         TSharedPtr<FStorageBuffer> Owner;
     };
     TArray<FPendingIndirectBuffer> PendingIndirectBuffers;
+    TArray<FRHIResourceBarrierDesc> PendingGraphBarriers;
     TArray<FRHIQueueFencePoint> PendingComputeWaits;
 
     static constexpr uint32_t FrameResourceCount = 3;
@@ -312,6 +317,8 @@ public:
     const FLinearColor& GetClearColor() const { return ClearColor; }
     FTexture* GetColorTexture() { return ColorTexture.IsValid() ? &ColorTexture : nullptr; }
     const FTexture* GetColorTexture() const { return ColorTexture.IsValid() ? &ColorTexture : nullptr; }
+    FTexture* GetDepthTexture() { return DepthTexture.IsValid() ? &DepthTexture : nullptr; }
+    const FTexture* GetDepthTexture() const { return DepthTexture.IsValid() ? &DepthTexture : nullptr; }
     void Clear();
     FRenderDevice* GetRenderDevice() const { return RenderDevice; }
     ERHIFormat GetColorFormat() const { return ColorFormat; }
@@ -378,5 +385,7 @@ private:
     uint32_t Width = 0;
     uint32_t Height = 0;
     bool bWindowTarget = false;
+    bool bColorStorage = false;
+    bool bSampleableDepth = false;
     uint64_t PerformanceDiagnosticFrame = 0;
 };
