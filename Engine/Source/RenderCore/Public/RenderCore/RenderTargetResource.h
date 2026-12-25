@@ -52,6 +52,11 @@ public:
     void Clear();
     bool PrepareResourceBarrier(IRHIResource& Resource,
         ERHIResourceState Before, ERHIResourceState After);
+    // Validates a batch before appending any barriers, so a failed preparation
+    // cannot leave a partially queued transition set on this pass.
+    bool PrepareResourceBarriers(const TArray<FRHIResourceBarrierDesc>& Barriers);
+    // Drops barriers that were prepared but whose pass never began recording.
+    void DiscardPreparedResourceBarriers();
     void SetPipelineState(const FRHIPipelineState& State);
     void SetPipelineState(const FRenderPipelineState& State);
 

@@ -1007,23 +1007,73 @@ bool FRenderPass::PrepareResourceBarrier(
     ERHIResourceState Before,
     ERHIResourceState After)
 {
-    if (bRecording || !Resource.IsValid())
-        return false;
-    if (Before == After)
-        return true;
-
-    for (const FRHIResourceBarrierDesc& Existing : PendingGraphBarriers)
-    {
-        if (Existing.Resource != &Resource)
-            continue;
-        return Existing.Before == Before && Existing.After == After;
-    }
-
-    FRHIResourceBarrierDesc& Barrier = PendingGraphBarriers.Emplace();
+    FRHIResourceBarrierDesc Barrier;
     Barrier.Resource = &Resource;
     Barrier.Before = Before;
     Barrier.After = After;
+    TArray<FRHIResourceBarrierDesc> Barriers;
+    Barriers.Add(Barrier);
+    return PrepareResourceBarriers(Barriers);
+}
+
+bool FRenderPass::PrepareResourceBarriers(
+    const TArray<FRHIResourceBarrierDesc>& Barriers)
+{
+    if (bRecording)
+        return false;
+
+    // Validate the complete batch, including conflicts with previously queued
+    // barriers, before mutating PendingGraphBarriers.
+    for (int32_t Index = 0; Index < Barriers.Num(); ++Index)
+    {
+        const FRHIResourceBarrierDesc& Barrier = Barriers[Index];
+        if (!Barrier.Resource || !Barrier.Resource->IsValid())
+            return false;
+        if (Barrier.Before == Barrier.After)
+            continue;
+        if (Barrier.After == ERHIResourceState::Undefined)
+            return false;
+
+        for (const FRHIResourceBarrierDesc& Existing : PendingGraphBarriers)
+        {
+            if (Existing.Resource == Barrier.Resource
+                && (Existing.Before != Barrier.Before || Existing.After != Barrier.After))
+                return false;
+        }
+        for (int32_t Previous = 0; Previous < Index; ++Previous)
+        {
+            const FRHIResourceBarrierDesc& Existing = Barriers[Previous];
+            if (Existing.Resource == Barrier.Resource
+                && (Existing.Before != Barrier.Before || Existing.After != Barrier.After))
+                return false;
+        }
+    }
+
+    // Append only one transition per resource. Identical entries are idempotent.
+    for (const FRHIResourceBarrierDesc& Barrier : Barriers)
+    {
+        if (Barrier.Before == Barrier.After)
+            continue;
+
+        bool bAlreadyQueued = false;
+        for (const FRHIResourceBarrierDesc& Existing : PendingGraphBarriers)
+        {
+            if (Existing.Resource == Barrier.Resource)
+            {
+                bAlreadyQueued = true;
+                break;
+            }
+        }
+        if (!bAlreadyQueued)
+            PendingGraphBarriers.Add(Barrier);
+    }
     return true;
+}
+
+void FRenderPass::DiscardPreparedResourceBarriers()
+{
+    if (!bRecording)
+        PendingGraphBarriers.Empty();
 }
 
 bool FRenderPass::PrepareIndirectBuffer(FStorageBuffer& Buffer)

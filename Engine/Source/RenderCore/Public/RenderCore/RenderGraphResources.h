@@ -57,6 +57,7 @@ private:
     friend class FRDGPassContext;
     FTextureDesc Desc;
     FRDGBuilder* Owner = nullptr;
+    int32_t GraphIndex = -1;
     TSharedPtr<IPoolRenderTarget> PooledTarget;
     FTexture* ExternalTexture = nullptr;
     FRenderTargetResource* ExternalTarget = nullptr;
@@ -92,6 +93,7 @@ class RenderCore_API FRDGPassContext
 public:
     FRenderDevice& GetRenderDevice() const { return Device; }
     const FString& GetPassName() const { return PassName; }
+    // Returns resources only when they were declared in this pass.
     FTexture* GetTexture(FRDGTextureRef Texture) const;
     FRenderTargetResource* GetRenderTargetResource(FRDGTextureRef Texture) const;
 
@@ -108,6 +110,7 @@ private:
     friend class FRDGBuilder;
     FRDGPassContext(FRenderDevice& InDevice, const FString& InPassName,
         const TArray<FRDGTextureAccess>& InTextures);
+    const FRDGTextureAccess* FindAccess(FRDGTextureRef Texture) const;
 
     FRenderDevice& Device;
     FString PassName;
@@ -117,6 +120,7 @@ private:
     bool bBeganRenderPass = false;
     bool bEndedRenderPass = false;
     bool bRenderPassSucceeded = true;
+    mutable bool bPrepared = false;
 };
 
 class RenderCore_API FRDGBuilder
@@ -138,7 +142,7 @@ public:
     bool Execute(FRenderDevice& Device);
 
     // Drops graph-local handles and callbacks, retaining compatible pooled
-    // allocations for the next graph execution.
+    // allocations for the next graph execution. Mutations are rejected during Execute().
     void ReleaseAll();
     // Explicit pool purge. Call while the original FRenderDevice is still alive;
     // pooled resources hold backend allocations owned by that device.

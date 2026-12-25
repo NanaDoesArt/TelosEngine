@@ -27,6 +27,49 @@ namespace
         return Access == ERDGResourceAccess::Write || Access == ERDGResourceAccess::ReadWrite;
     }
 
+    bool IsValidResourceState(ERHIResourceState State)
+    {
+        const uint8_t Value = static_cast<uint8_t>(State);
+        return Value > static_cast<uint8_t>(ERHIResourceState::Undefined)
+            && Value <= static_cast<uint8_t>(ERHIResourceState::HostWrite);
+    }
+
+    bool IsValidTextureAccess(const FTextureDesc& Desc, const FRDGTextureAccess& Access)
+    {
+        const bool bDepth = IsDepthFormat(Desc.Format);
+
+        if (Desc.bRenderTarget)
+        {
+            // Attachment writes are transitioned by FRenderTargetResource itself.
+            // A read-only attachment must be in its sampleable final state.
+            if (Access.Access == ERDGResourceAccess::Read)
+                return bDepth
+                    ? (Desc.bSampleable && Access.State == ERHIResourceState::DepthRead)
+                    : Access.State == ERHIResourceState::ShaderResource;
+            return Access.Access == ERDGResourceAccess::Write
+                || Access.Access == ERDGResourceAccess::ReadWrite;
+        }
+
+        if (bDepth)
+            return Access.Access == ERDGResourceAccess::Read
+                && Desc.bSampleable
+                && Access.State == ERHIResourceState::DepthRead;
+
+        switch (Access.Access)
+        {
+        case ERDGResourceAccess::Read:
+            return Access.State == ERHIResourceState::ShaderResource
+                || Access.State == ERHIResourceState::CopySource;
+        case ERDGResourceAccess::Write:
+            return Access.State == ERHIResourceState::CopyDestination
+                || (Desc.bStorage && Access.State == ERHIResourceState::UnorderedAccess);
+        case ERDGResourceAccess::ReadWrite:
+            return Desc.bStorage && Access.State == ERHIResourceState::UnorderedAccess;
+        default:
+            return false;
+        }
+    }
+
     ERHIResourceState GetRenderTargetFinalState(const FTextureDesc& Desc)
     {
         return IsDepthFormat(Desc.Format)
@@ -154,14 +197,38 @@ FRDGPassContext::FRDGPassContext(
 {
 }
 
+const FRDGTextureAccess* FRDGPassContext::FindAccess(FRDGTextureRef Texture) const
+{
+    if (!Texture)
+        return nullptr;
+    for (const FRDGTextureAccess& Access : Textures)
+        if (Access.Texture == Texture)
+            return &Access;
+    return nullptr;
+}
+
 FTexture* FRDGPassContext::GetTexture(FRDGTextureRef Texture) const
 {
-    return Texture ? Texture->GetTexture() : nullptr;
+    if (!FindAccess(Texture))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore/RDG] Pass '{}' attempted to access an undeclared texture.",
+            PassName.CStr());
+        return nullptr;
+    }
+    return Texture->GetTexture();
 }
 
 FRenderTargetResource* FRDGPassContext::GetRenderTargetResource(FRDGTextureRef Texture) const
 {
-    return Texture ? Texture->GetRenderTargetResource() : nullptr;
+    if (!FindAccess(Texture))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore/RDG] Pass '{}' attempted to access an undeclared render target.",
+            PassName.CStr());
+        return nullptr;
+    }
+    return Texture->GetRenderTargetResource();
 }
 
 bool FRDGPassContext::Prepare(FRenderPass& Pass) const
@@ -169,55 +236,73 @@ bool FRDGPassContext::Prepare(FRenderPass& Pass) const
     if (Pass.GetRenderDevice() != &Device)
         return false;
 
+    // Build the complete transition batch first. FRenderPass appends it only
+    // after validating every resource and duplicate transition.
+    TArray<FRHIResourceBarrierDesc> Barriers;
     for (const FRDGTextureAccess& Access : Textures)
     {
         FRDGTexture* Texture = Access.Texture;
-        if (!Texture || !Texture->GetTexture() || !Texture->GetTexture()->IsValid())
+        FTexture* Resource = Texture ? Texture->GetTexture() : nullptr;
+        if (!Resource || !Resource->IsValid())
             return false;
 
-        // The active attachment transitions through the target's own state tracker.
-        if (Texture == ActiveOutput)
+        // Render-target writes use the target's attachment state tracker. This
+        // also permits depth ReadWrite attachment use without shader sampling.
+        if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
             continue;
 
-        if (IsDepthFormat(Texture->Desc.Format) && !Texture->Desc.bSampleable
-            && IsReadAccess(Access.Access))
+        if (IsDepthFormat(Texture->Desc.Format) && IsReadAccess(Access.Access)
+            && !Texture->Desc.bSampleable)
             return false;
 
-        if (Texture->Desc.bRenderTarget && IsReadAccess(Access.Access)
+        if (Texture->Desc.bRenderTarget && Access.Access == ERDGResourceAccess::Read
             && Access.State != GetRenderTargetFinalState(Texture->Desc))
             return false;
 
-        const ERHIResourceState Before = Texture->CurrentState;
+        const ERHIResourceState Before = Texture->GetCurrentState();
         if (Before == Access.State)
             continue;
 
-        IRHITextureView* View = Texture->GetTexture()->GetRHITextureView();
-        if (!View || !Pass.PrepareResourceBarrier(*View, Before, Access.State))
+        IRHITextureView* View = Resource->GetRHITextureView();
+        if (!View)
             return false;
+
+        FRHIResourceBarrierDesc& Barrier = Barriers.Emplace();
+        Barrier.Resource = View;
+        Barrier.Before = Before;
+        Barrier.After = Access.State;
     }
+
+    if (!Pass.PrepareResourceBarriers(Barriers))
+        return false;
+    bPrepared = true;
     return true;
 }
 
 FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear)
 {
-    if (ActiveRenderPass || !Output || !Output->GetRenderTargetResource())
-        return nullptr;
-
-    bool bDeclaredWritable = false;
-    for (const FRDGTextureAccess& Access : Textures)
-        if (Access.Texture == Output && IsWriteAccess(Access.Access))
-            bDeclaredWritable = true;
-    if (!bDeclaredWritable)
+    const FRDGTextureAccess* DeclaredAccess = FindAccess(Output);
+    if (ActiveRenderPass || !Output || !Output->Desc.bRenderTarget
+        || !DeclaredAccess || !IsWriteAccess(DeclaredAccess->Access))
         return nullptr;
 
     FRenderTargetResource* Target = Output->GetRenderTargetResource();
+    if (!Target || Target->GetRenderDevice() != &Device)
+        return nullptr;
+
     FRenderPass* Pass = Target->GetPrimaryPass();
     if (!Pass)
         return nullptr;
 
     ActiveOutput = Output;
-    if (!Prepare(*Pass) || !Pass->Begin(*Target, Target->GetRect(), bClear))
+    if (!Prepare(*Pass))
     {
+        ActiveOutput = nullptr;
+        return nullptr;
+    }
+    if (!Pass->Begin(*Target, Target->GetRect(), bClear))
+    {
+        Pass->DiscardPreparedResourceBarriers();
         ActiveOutput = nullptr;
         return nullptr;
     }
@@ -255,6 +340,7 @@ FRDGTextureRef FRDGBuilder::CreateTexture(const FTextureDesc& Desc)
 
     TUniquePtr<FRDGTexture> Texture(new FRDGTexture(Desc));
     Texture->Owner = this;
+    Texture->GraphIndex = Textures.Num();
     Textures.Add(eastl::move(Texture));
     return Textures[Textures.Num() - 1].Get();
 }
@@ -264,7 +350,8 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     ERHIResourceState InitialState,
     FRenderTargetResource* Target)
 {
-    if (bExecuting || !Texture.IsValid())
+    if (bExecuting || !Texture.IsValid()
+        || (!Target && !IsValidResourceState(InitialState)))
         return nullptr;
     if (Target && (!Target->IsValid() || Target->GetColorTexture() != &Texture))
         return nullptr;
@@ -280,6 +367,7 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
 
     TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(Texture.GetDesc()));
     GraphTexture->Owner = this;
+    GraphTexture->GraphIndex = Textures.Num();
     GraphTexture->ExternalTexture = &Texture;
     GraphTexture->ExternalTarget = Target;
     GraphTexture->bExternal = true;
@@ -296,19 +384,31 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
     if (bExecuting || !Desc.Execute.IsBound())
         return false;
 
+    uint32_t RenderTargetWriteCount = 0;
     for (int32_t Index = 0; Index < Desc.Textures.Num(); ++Index)
     {
         const FRDGTextureAccess& Access = Desc.Textures[Index];
-        if (!Access.Texture || Access.Texture->Owner != this
-            || Access.State == ERHIResourceState::Undefined)
+        FRDGTextureRef Texture = Access.Texture;
+        if (!Texture || Texture->Owner != this || Texture->GraphIndex < 0
+            || Texture->GraphIndex >= Textures.Num()
+            || Textures[Texture->GraphIndex].Get() != Texture
+            || !IsValidResourceState(Access.State)
+            || !IsValidTextureAccess(Texture->Desc, Access))
             return false;
 
-        if (IsDepthFormat(Access.Texture->Desc.Format)
-            && IsReadAccess(Access.Access) && !Access.Texture->Desc.bSampleable)
+        if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
+        {
+            ++RenderTargetWriteCount;
+            // An imported texture can only be attached when its owning target
+            // was registered with the graph as well.
+            if (Texture->bExternal && !Texture->ExternalTarget)
+                return false;
+        }
+        if (RenderTargetWriteCount > 1)
             return false;
 
         for (int32_t Previous = 0; Previous < Index; ++Previous)
-            if (Desc.Textures[Previous].Texture == Access.Texture)
+            if (Desc.Textures[Previous].Texture == Texture)
                 return false;
     }
 
@@ -378,44 +478,6 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         ~FExecutionGuard() { Flag = false; }
     } Guard{bExecuting};
 
-    // Realize all transient resources before invoking any pass callback.
-    for (const TUniquePtr<FRDGTexture>& Texture : Textures)
-    {
-        if (Texture->bExternal)
-        {
-            if (!Texture->ExternalTexture || !Texture->ExternalTexture->IsValid()
-                || !AreTextureDescsEqual(Texture->Desc, Texture->ExternalTexture->GetDesc())
-                || (Texture->ExternalTarget
-                    && (!Texture->ExternalTarget->IsValid()
-                        || Texture->ExternalTarget->GetColorTexture() != Texture->ExternalTexture)))
-            {
-                TELOS_LOG(LogCore, Warning,
-                    "[RenderCore/RDG] An external texture or its target became invalid or changed before graph execution.");
-                return false;
-            }
-            if (Texture->ExternalTarget)
-                Texture->CurrentState = Texture->ExternalTarget->GetColorResourceState();
-            continue;
-        }
-
-        auto* Existing = Texture->PooledTarget.IsValid()
-            ? static_cast<FGraphPooledRenderTarget*>(Texture->PooledTarget.Get()) : nullptr;
-        if (!Existing || !Existing->IsCompatible(Device, Texture->Desc))
-        {
-            Texture->PooledTarget = AcquirePooledTarget(Device, Texture->Desc);
-            Texture->CurrentState = ERHIResourceState::Undefined;
-        }
-        if (!Texture->PooledTarget.IsValid()
-            || !Texture->GetTexture() || !Texture->GetTexture()->IsValid())
-        {
-            TELOS_LOG(LogCore, Warning, "[RenderCore/RDG] Failed to realize transient texture.");
-            return false;
-        }
-        // A new logical graph handle may reuse an allocation from a previous
-        // graph execution. Continue from the allocation's actual last state.
-        Texture->CurrentState = Texture->PooledTarget->GetCurrentState();
-    }
-
     const uint32_t PassCount = static_cast<uint32_t>(Passes.Num());
     TArray<TArray<uint32_t>> Dependents;
     TArray<uint32_t> Indegree;
@@ -453,14 +515,9 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
 
         for (const FRDGTextureAccess& Access : Desc.Textures)
         {
-            int32_t TextureIndex = -1;
-            for (int32_t Index = 0; Index < Textures.Num(); ++Index)
-                if (Textures[Index].Get() == Access.Texture)
-                {
-                    TextureIndex = Index;
-                    break;
-                }
-            if (TextureIndex < 0)
+            const int32_t TextureIndex = Access.Texture->GraphIndex;
+            if (TextureIndex < 0 || TextureIndex >= Textures.Num()
+                || Textures[TextureIndex].Get() != Access.Texture)
                 return false;
 
             FResourceHistory& History = Histories[TextureIndex];
@@ -518,6 +575,44 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         return false;
     }
 
+    // Realize all transient resources before invoking any pass callback.
+    for (const TUniquePtr<FRDGTexture>& Texture : Textures)
+    {
+        if (Texture->bExternal)
+        {
+            if (!Texture->ExternalTexture || !Texture->ExternalTexture->IsValid()
+                || !AreTextureDescsEqual(Texture->Desc, Texture->ExternalTexture->GetDesc())
+                || (Texture->ExternalTarget
+                    && (!Texture->ExternalTarget->IsValid()
+                        || Texture->ExternalTarget->GetColorTexture() != Texture->ExternalTexture)))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore/RDG] An external texture or its target became invalid or changed before graph execution.");
+                return false;
+            }
+            if (Texture->ExternalTarget)
+                Texture->CurrentState = Texture->ExternalTarget->GetColorResourceState();
+            continue;
+        }
+
+        auto* Existing = Texture->PooledTarget.IsValid()
+            ? static_cast<FGraphPooledRenderTarget*>(Texture->PooledTarget.Get()) : nullptr;
+        if (!Existing || !Existing->IsCompatible(Device, Texture->Desc))
+        {
+            Texture->PooledTarget = AcquirePooledTarget(Device, Texture->Desc);
+            Texture->CurrentState = ERHIResourceState::Undefined;
+        }
+        if (!Texture->PooledTarget.IsValid()
+            || !Texture->GetTexture() || !Texture->GetTexture()->IsValid())
+        {
+            TELOS_LOG(LogCore, Warning, "[RenderCore/RDG] Failed to realize transient texture.");
+            return false;
+        }
+        // A new logical graph handle may reuse an allocation from a previous
+        // graph execution. Continue from the allocation's actual last state.
+        Texture->CurrentState = Texture->PooledTarget->GetCurrentState();
+    }
+
     for (uint32_t PassIndex : Schedule)
     {
         FRDGPassDesc& Desc = Passes[static_cast<int32_t>(PassIndex)]->Desc;
@@ -544,8 +639,10 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         const bool bOutputWasWritten = !RenderTargetOutput
             || (Context.bBeganRenderPass && Context.ActiveOutput == RenderTargetOutput
                 && Context.bEndedRenderPass && Context.bRenderPassSucceeded);
+        const bool bResourcesPrepared = Desc.Textures.IsEmpty() || Context.bPrepared;
         if (!bPassSucceeded || Context.ActiveRenderPass || !bOutputWasWritten
-            || (Context.bBeganRenderPass && !Context.bEndedRenderPass))
+            || (Context.bBeganRenderPass && !Context.bEndedRenderPass)
+            || !bResourcesPrepared)
         {
             if (Context.ActiveRenderPass)
                 Context.EndRenderPass();
@@ -567,7 +664,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             }
 
             TELOS_LOG(LogCore, Warning,
-                "[RenderCore/RDG] Pass '{}' failed or left its render pass unfinished.",
+                "[RenderCore/RDG] Pass '{}' failed, skipped resource preparation, or left its render pass unfinished.",
                 Desc.Name.CStr());
             return false;
         }
@@ -589,12 +686,24 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
 
 void FRDGBuilder::ReleaseAll()
 {
+    if (bExecuting)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore/RDG] Cannot release graph resources while Execute() is running.");
+        return;
+    }
     Passes.Empty();
     Textures.Empty();
 }
 
 void FRDGBuilder::ClearPool()
 {
+    if (bExecuting)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore/RDG] Cannot clear the transient pool while Execute() is running.");
+        return;
+    }
     if (PoolDevice && PoolDevice->IsInitialized())
         PoolDevice->WaitIdle();
     PooledTargets.Empty();
