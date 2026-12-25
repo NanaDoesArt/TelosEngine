@@ -24,9 +24,15 @@ namespace
         case ERenderVertexFormat::Int16x2:
         case ERenderVertexFormat::SNorm16x2:
             return 4;
+        case ERenderVertexFormat::Float16x4:
+        case ERenderVertexFormat::UNorm16x4:
         case ERenderVertexFormat::Int16x4:
         case ERenderVertexFormat::SNorm16x4:
             return 8;
+        case ERenderVertexFormat::Float16x2:
+        case ERenderVertexFormat::UNorm16x2:
+        case ERenderVertexFormat::SNorm8x4:
+            return 4;
         default:
             return 0;
         }
@@ -43,7 +49,7 @@ namespace
             if (static_cast<uint8_t>(Attribute.Element)
                     > static_cast<uint8_t>(ERenderVertexElement::BlendWeights)
                 || static_cast<uint8_t>(Attribute.Format)
-                    > static_cast<uint8_t>(ERenderVertexFormat::SNorm16x4))
+                    > static_cast<uint8_t>(ERenderVertexFormat::SNorm8x4))
                 return false;
 
             const uint32_t AttributeSize = GetVertexFormatSize(Attribute.Format);
