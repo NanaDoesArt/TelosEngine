@@ -72,8 +72,17 @@ public:
     FVertexBuffer* GetVertexBuffer() const { return VertexBuffer.Get(); }
     TSharedPtr<FIndexBuffer> GetIndexBufferOwner() const { return IndexBuffer; }
     FIndexBuffer* GetIndexBuffer() const { return IndexBuffer.Get(); }
+    TSharedPtr<FStorageBuffer> GetIndirectArgumentsOwner() const { return IndirectArguments; }
+    bool UsesIndirectDraws() const { return IndirectDrawCount != 0 && IndirectArguments.IsValid(); }
+    uint32_t GetIndirectDrawCount() const { return IndirectDrawCount; }
 
     uint32_t GetVertexCount() const { return VertexCount; }
+    uint32_t GetRenderVertexCount() const
+    {
+        return HasVertexBuffer()
+            ? VertexBuffer->GetDesc().Size / VertexBuffer->GetDesc().Layout.Stride
+            : VertexCount;
+    }
     uint32_t GetIndexCount() const { return IndexCount; }
     const FRenderVertexLayout& GetVertexLayout() const { return VertexLayout; }
     const TArray<uint8_t>& GetVertexData() const { return VertexData; }
@@ -101,6 +110,8 @@ private:
 
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
+    TSharedPtr<FStorageBuffer> IndirectArguments;
+    uint32_t IndirectDrawCount = 0;
 
     FVector3f BoundsCenter = FVector3f::ZeroVector;
     float BoundsRadius = 0.0f;
