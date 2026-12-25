@@ -322,9 +322,18 @@ void FRDGPassContext::DiscardPreparedResourceBarriers()
 
 FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear)
 {
+    if (!Output)
+        return nullptr;
+    FRenderTargetResource* Target = Output->GetRenderTargetResource();
+    return Target ? BeginRenderPass(Output, Target->GetRect(), bClear) : nullptr;
+}
+
+FRenderPass* FRDGPassContext::BeginRenderPass(
+    FRDGTextureRef Output, const FIntRect& Viewport, bool bClear)
+{
     const FRDGTextureAccess* DeclaredAccess = FindAccess(Output);
     if (bComputePass || ActiveRenderPass || ActiveComputePass
-        || !Output || !Output->Desc.bRenderTarget
+        || !Output || !Output->Desc.bRenderTarget || Viewport.IsEmpty()
         || !DeclaredAccess || !IsWriteAccess(DeclaredAccess->Access))
         return nullptr;
 
@@ -352,7 +361,7 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
         ActiveOutput = nullptr;
         return nullptr;
     }
-    if (!Pass->Begin(*Target, Target->GetRect(), bClear))
+    if (!Pass->Begin(*Target, Viewport, bClear))
     {
         Pass->DiscardPreparedResourceBarriers();
         ActiveOutput = nullptr;

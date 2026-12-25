@@ -9,6 +9,7 @@
 #include "RenderCore/DrawList.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderCore/RenderGraphResources.h"
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Templates/SmartPointer.h"
 
@@ -20,7 +21,6 @@ struct FSceneRenderContext
 {
     FRenderTargetResource& Target;
     FIntRect ViewportRect;
-    FRenderPass& Pass;
     double TimeSeconds = 0.0;
     IShaderProgramFactory* ShaderPrograms = nullptr;
 };
@@ -34,7 +34,11 @@ public:
     FSceneRenderer(const FSceneRenderer&) = delete;
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
-    void RenderViewFamily(FSceneRenderContext& Context, const FSceneViewFamily& ViewFamily);
+    bool RenderViewFamily(
+        FSceneRenderContext& Context,
+        const FSceneViewFamily& ViewFamily,
+        FRDGPassContext& PassContext,
+        FRDGTextureRef ColorOutput);
 
 private:
     struct FCachedProgram

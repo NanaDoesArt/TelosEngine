@@ -10,6 +10,7 @@
 #include <cmath>
 #include <GameFramework/Components/CameraComponent.h>
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderCore/RenderGraphResources.h"
 #include "Renderer/SceneRenderer.h"
 #include "Renderer/SceneViewFamily.h"
 #include "Renderer/RendererSceneManager.h"
@@ -68,15 +69,7 @@ bool FSceneViewport::Create(
         ClampRectToTarget();
     SetRect(Definition.Rect);
 
-    Pass = OwnedTarget->CreatePass(Definition.DebugName.CStr());
-    if (!Pass.IsValid())
-    {
-        TELOS_LOG(LogCore, Error, "[Engine] Failed to create the scene viewport render pass.");
-        SetRenderTargetResource(nullptr);
-        OwnedTarget.Reset();
-        return false;
-    }
-
+    RenderGraph = MakeUnique<FRDGBuilder>();
     SceneRenderer = MakeUnique<FSceneRenderer>();
     return true;
 }
@@ -87,7 +80,12 @@ void FSceneViewport::Destroy()
     WorldId = 0;
     bRenderEnabled = true;
     SceneRenderer.Reset();
-    Pass.Reset();
+    if (RenderGraph.IsValid())
+    {
+        RenderGraph->ReleaseAll();
+        RenderGraph->ClearPool();
+        RenderGraph.Reset();
+    }
     bFocused = false;
     SetRenderTargetResource(nullptr);
     OwnedTarget.Reset();
@@ -96,12 +94,11 @@ void FSceneViewport::Destroy()
 
 void FSceneViewport::ClearSceneTarget()
 {
-    if (!OwnedTarget || !Pass.IsValid() || !OwnedTarget->IsValid())
+    if (!OwnedTarget || !OwnedTarget->IsValid())
         return;
 
-    Pass->SetClearColor(Definition.ClearColor);
-    Pass->Begin(*OwnedTarget, OwnedTarget->GetRect());
-    Pass->End();
+    OwnedTarget->SetClearColor(Definition.ClearColor);
+    OwnedTarget->Clear();
 }
 
 void FSceneViewport::SetRenderEnabled(bool bEnabled)
@@ -147,7 +144,7 @@ bool FSceneViewport::BuildRenderSnapshot(
     FRenderTargetResource* Resource = OwnedTarget.Get();
     WCamera* Camera = World->GetActiveCamera();
     WCameraComponent* CameraComponent = Camera ? nullptr : World->GetActiveCameraComponent();
-    if (!Resource || !Pass.IsValid() || (!Camera && !CameraComponent))
+    if (!Resource || (!Camera && !CameraComponent))
         return false;
 
     const FIntRect& Rect = GetRect();
@@ -237,7 +234,7 @@ void FSceneViewport::RenderPreparedScene(
     // the Renderer-owned scene manager on the Render Thread.
     FScene* Scene = Scenes.FindScene(RenderData.SceneId);
     FRenderTargetResource* Resource = OwnedTarget.Get();
-    if (!Scene || !Resource || !Pass.IsValid())
+    if (!Scene || !Resource || !RenderGraph.IsValid())
     {
         ClearSceneTarget();
         return;
@@ -249,13 +246,51 @@ void FSceneViewport::RenderPreparedScene(
     FSceneRenderContext Context{
         *Resource,
         RenderData.View.ViewRect,
-        *Pass.Get(),
         RenderData.TimeSeconds,
         ShaderPrograms
     };
 
-    if (SceneRenderer)
-        SceneRenderer->RenderViewFamily(Context, ViewFamily);
+    // Rebuild graph-local handles and callbacks every frame while retaining the
+    // builder's compatible transient pool and command/fence resources.
+    RenderGraph->ReleaseAll();
+    FTexture* SceneColorTexture = Resource->GetColorTexture();
+    FRDGTextureRef SceneColor = SceneColorTexture
+        ? RenderGraph->RegisterExternalTexture(
+            *SceneColorTexture, ERHIResourceState::ShaderResource, Resource, 0)
+        : nullptr;
+    if (!SceneColor)
+    {
+        TELOS_LOG(LogCore, Warning, "[Engine] Failed to import the scene viewport color attachment into RDG.");
+        ClearSceneTarget();
+        return;
+    }
+
+    FRDGPassDesc ScenePass;
+    ScenePass.Name = Definition.DebugName;
+    ScenePass.Type = ERDGPassType::Graphics;
+    FRDGTextureAccess& SceneColorOutput = ScenePass.Textures.Emplace();
+    SceneColorOutput.Texture = SceneColor;
+    SceneColorOutput.Access = ERDGResourceAccess::Write;
+    SceneColorOutput.State = ERHIResourceState::ShaderResource;
+    ScenePass.Execute.BindLambda(
+        [this, &Context, &ViewFamily, SceneColor](FRDGPassContext& PassContext)
+        {
+            return SceneRenderer
+                && SceneRenderer->RenderViewFamily(Context, ViewFamily, PassContext, SceneColor);
+        });
+
+    const bool bAdded = RenderGraph->AddPass(ScenePass);
+    const bool bExecuted = bAdded
+        && RenderGraph->Execute(*Resource->GetRenderDevice());
+    RenderGraph->ReleaseAll();
+
+    if (!bExecuted)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Engine] Scene viewport render graph execution failed for '{}'.",
+            Definition.DebugName.CStr());
+        ClearSceneTarget();
+    }
 }
 
 bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
@@ -266,13 +301,8 @@ bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
     if (OwnedTarget->GetWidth() == Width && OwnedTarget->GetHeight() == Height)
         return true;
 
-    // Wait for the viewport's previous submission before replacing its attachments.
-    Pass.Reset();
+    // The target's primary pass survives attachment recreation and is used by RDG.
     if (!OwnedTarget->Resize(Width, Height))
-        return false;
-
-    Pass = OwnedTarget->CreatePass(Definition.DebugName.CStr());
-    if (!Pass.IsValid())
         return false;
 
     AdvanceStateGeneration();
@@ -310,8 +340,8 @@ void FSceneViewport::AdvanceStateGeneration()
 
 bool FSceneViewport::IsViewportValid() const
 {
-    return OwnedTarget.IsValid() && FViewport::IsValid()
-        && Pass.IsValid() && !GetRect().IsEmpty();
+    return OwnedTarget.IsValid() && OwnedTarget->IsValid()
+        && FViewport::IsValid() && !GetRect().IsEmpty();
 }
 
 FTexture* FSceneViewport::GetSceneTexture() const

@@ -10,7 +10,7 @@
 #include "Delegates/Delegate.h"
 
 class FRenderDevice;
-class FRenderPass;
+class FRDGBuilder;
 class FRenderTargetResource;
 class FSceneRenderer;
 class FRendererSceneManager;
@@ -82,7 +82,7 @@ private:
     FSceneViewportDefinition Definition;
     TUniquePtr<FRenderTargetResource> OwnedTarget;
     TUniquePtr<FSceneRenderer> SceneRenderer;
-    TUniquePtr<FRenderPass> Pass;
+    TUniquePtr<FRDGBuilder> RenderGraph;
     uint64_t WorldId = 0;
     uint64_t StateGeneration = 1;
     bool bFocused = false;

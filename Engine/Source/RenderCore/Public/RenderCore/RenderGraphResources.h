@@ -116,6 +116,8 @@ public:
     // Begins the graph-owned render target declared as a write in this pass.
     // The returned pass is target-owned and remains reusable across frames.
     FRenderPass* BeginRenderPass(FRDGTextureRef Output, bool bClear = true);
+    FRenderPass* BeginRenderPass(
+        FRDGTextureRef Output, const FIntRect& Viewport, bool bClear = true);
     bool EndRenderPass();
     bool AbortRenderPass();
 

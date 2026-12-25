@@ -479,14 +479,19 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
     return Cached.Program.Get();
 }
 
-void FSceneRenderer::RenderViewFamily(
+bool FSceneRenderer::RenderViewFamily(
     FSceneRenderContext& Context,
-    const FSceneViewFamily& ViewFamily)
+    const FSceneViewFamily& ViewFamily,
+    FRDGPassContext& PassContext,
+    FRDGTextureRef ColorOutput)
 {
     FThreadContext::CheckRenderThread("FSceneRenderer::RenderViewFamily");
 
-    if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene)
-        return;
+    if (!ViewFamily.IsValid() || ViewFamily.RenderTarget != &Context.Target || !ViewFamily.Scene
+        || !ColorOutput || PassContext.GetRenderTargetResource(ColorOutput) != &Context.Target)
+        return false;
+
+    bool bRenderedAnyView = false;
 
     // Scene shaders use the same absolute timestamp sampled for this frame.
     // Wrap at the float uniform boundary to retain precision after long sessions.
@@ -810,19 +815,25 @@ void FSceneRenderer::RenderViewFamily(
 
         const auto PassSetupStart = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        if (!DrawList.PrepareForPass(Context.Pass))
+        FRenderPass* TargetPass = Context.Target.GetPrimaryPass();
+        if (!TargetPass)
+        {
+            DrawList.Clear();
+            return false;
+        }
+        if (!DrawList.PrepareForPass(*TargetPass))
         {
             TELOS_LOG(LogCore, Warning,
                 "[Renderer] Failed to prepare one or more draw-list resources before the render pass.");
         }
-        Context.Pass.SetClearColor(View.BackgroundColor);
-        if (!Context.Pass.Begin(Context.Target, View.ViewRect))
+        TargetPass->SetClearColor(View.BackgroundColor);
+        FRenderPass* ActivePass = PassContext.BeginRenderPass(ColorOutput, View.ViewRect, true);
+        if (!ActivePass)
         {
-            TELOS_LOG(LogCore, Warning, "[Renderer] Failed to begin the scene render pass.");
+            TELOS_LOG(LogCore, Warning, "[Renderer] RDG failed to begin the scene render pass.");
             DrawList.Clear();
-            continue;
+            return false;
         }
-        Context.Pass.Clear();
         const auto PassSetupEnd = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
@@ -832,10 +843,10 @@ void FSceneRenderer::RenderViewFamily(
         // ordering here instead of sorting the completed packets a second time.
         const auto EmitStart = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        DrawList.Emit(Context.Pass, EmitState);
+        DrawList.Emit(*ActivePass, EmitState);
         const auto EmitEnd = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        Context.Pass.End();
+        const bool bRenderPassEnded = PassContext.EndRenderPass();
         const auto PassEnd = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
@@ -880,5 +891,10 @@ void FSceneRenderer::RenderViewFamily(
 
         // Clear borrowed views after synchronous emission and before scene mutation can occur.
         DrawList.Clear();
+        if (!bRenderPassEnded)
+            return false;
+        bRenderedAnyView = true;
     }
+
+    return bRenderedAnyView;
 }
