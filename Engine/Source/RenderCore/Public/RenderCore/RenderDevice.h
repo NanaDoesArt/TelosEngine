@@ -2,6 +2,7 @@
 
 #include "RenderCoreAPI.h"
 #include "Templates/SmartPointer.h"
+#include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
 #include "TypeRegistration.h"
 
@@ -13,6 +14,7 @@
 class FRHISubmissionThread;
 class IRHIDevice;
 class IRHIFence;
+class FGeometryBufferPool;
 
 RENUM()
 enum class ERenderGraphicsAPI : uint8_t
@@ -92,6 +94,7 @@ public:
 
 private:
     friend class FTexture;
+    friend class FGeometryBufferPool;
     friend class FVertexBuffer;
     friend class FIndexBuffer;
     friend class FStorageBuffer;
@@ -103,6 +106,7 @@ private:
     uint64_t GetNextGraphicsRetirementValue() const;
     void CommitGraphicsRetirementValue(uint64_t Value);
     IRHIDevice* GetRHI() const;
+    TSharedPtr<FGeometryBufferPool> GeometryBufferPool;
     TUniquePtr<IRHIDevice> Device;
     TUniquePtr<IRHIFence> GraphicsRetirementFence;
     uint64_t LastGraphicsRetirementValue = 0;
