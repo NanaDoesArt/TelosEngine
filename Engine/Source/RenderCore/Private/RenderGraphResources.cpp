@@ -1026,21 +1026,55 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         FRDGTexture& Texture = *Textures[Index];
         if (Texture.bExternal)
         {
-            if (!Texture.ExternalTexture || !Texture.ExternalTexture->IsValid()
-                || !AreTextureDescsEqual(Texture.Desc, Texture.ExternalTexture->GetDesc())
-                || (Texture.ExternalTarget
-                    && (!Texture.ExternalTarget->IsValid()
-                        || Texture.ExternalTarget->GetRenderDevice() != &Device
-                        || Texture.ExternalTarget->GetColorTexture(
-                            Texture.ExternalColorAttachmentIndex) != Texture.ExternalTexture)))
+            bool bExternalIsValid = false;
+            if (!Texture.ExternalTarget)
+            {
+                bExternalIsValid = Texture.ExternalTexture
+                    && Texture.ExternalTexture->IsValid()
+                    && AreTextureDescsEqual(Texture.Desc, Texture.ExternalTexture->GetDesc());
+            }
+            else if (Texture.ExternalTarget->IsValid()
+                && Texture.ExternalTarget->GetRenderDevice() == &Device)
+            {
+                if (Texture.bExternalDepthAttachment)
+                {
+                    bExternalIsValid = Texture.ExternalTexture
+                        && Texture.ExternalTexture->IsValid()
+                        && Texture.ExternalTarget->GetDepthTexture() == Texture.ExternalTexture
+                        && AreTextureDescsEqual(Texture.Desc, Texture.ExternalTexture->GetDesc());
+                }
+                else if (Texture.ExternalTexture)
+                {
+                    bExternalIsValid = Texture.ExternalTexture->IsValid()
+                        && Texture.ExternalTarget->GetColorTexture(
+                            Texture.ExternalColorAttachmentIndex) == Texture.ExternalTexture
+                        && AreTextureDescsEqual(Texture.Desc, Texture.ExternalTexture->GetDesc());
+                }
+                else
+                {
+                    // Window swapchain outputs are target-backed graph handles;
+                    // their current image is acquired by the target at BeginFrame.
+                    FTextureDesc CurrentDesc;
+                    bExternalIsValid = Texture.ExternalTarget->GetColorAttachmentDesc(
+                        Texture.ExternalColorAttachmentIndex, CurrentDesc)
+                        && AreTextureDescsEqual(Texture.Desc, CurrentDesc);
+                }
+            }
+
+            if (!bExternalIsValid)
             {
                 TELOS_LOG(LogCore, Warning,
-                    "[RenderCore/RDG] An external texture or its target became invalid or changed before graph execution.");
+                    "[RenderCore/RDG] An external texture or target-backed attachment became invalid or changed before graph execution.");
                 return false;
             }
+
             if (Texture.ExternalTarget)
-                Texture.CurrentState = Texture.ExternalTarget->GetColorResourceState(
-                    Texture.ExternalColorAttachmentIndex);
+            {
+                Texture.CurrentState = Texture.bExternalDepthAttachment
+                    ? Texture.ExternalTarget->GetDepthResourceState()
+                    : Texture.ExternalTarget->GetColorResourceState(
+                        Texture.ExternalColorAttachmentIndex);
+            }
             continue;
         }
 
