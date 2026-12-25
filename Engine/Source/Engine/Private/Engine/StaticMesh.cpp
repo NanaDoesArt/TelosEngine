@@ -881,7 +881,12 @@ namespace
                         std::memcpy(Destination + 3 * sizeof(uint16_t), &Padding, sizeof(Padding));
                     }
                 }
-                else if (DestinationAttribute.Format == ERenderVertexFormat::SNorm8x4)
+                // Only quantize floating-point source data. Packed integer
+                // attributes such as an existing SNorm8x4/UNorm8x4 must be
+                // copied verbatim; interpreting their four bytes as float4
+                // reads beyond the attribute and corrupts adjacent vertex data.
+                else if (IsFloatFormat(SourceAttribute.Format)
+                    && DestinationAttribute.Format == ERenderVertexFormat::SNorm8x4)
                 {
                     const uint32_t SourceComponents =
                         GetVertexFormatComponentCount(SourceAttribute.Format);
@@ -896,7 +901,8 @@ namespace
                         std::memcpy(Destination + Component, &Packed, sizeof(Packed));
                     }
                 }
-                else if (DestinationAttribute.Format == ERenderVertexFormat::UNorm8x4)
+                else if (IsFloatFormat(SourceAttribute.Format)
+                    && DestinationAttribute.Format == ERenderVertexFormat::UNorm8x4)
                 {
                     for (uint32_t Component = 0; Component < 4; ++Component)
                     {
