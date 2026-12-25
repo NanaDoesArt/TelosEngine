@@ -2,6 +2,7 @@
 
 #include "Async/ThreadContext.h"
 #include "Serialization.h"
+#include "Logging/Log.h"
 
 #include <algorithm>
 #include <cmath>
@@ -889,6 +890,17 @@ namespace
                 SourceLayout.Stride, Attribute.Offset, CompressedFormat);
             Attribute.Format = CompressedFormat;
             const uint32_t AttributeSize = GetVertexFormatSize(CompressedFormat);
+            const uint32_t Alignment = IsFloatFormat(CompressedFormat) ? 4u
+                : ((CompressedFormat == ERenderVertexFormat::Float16x2
+                    || CompressedFormat == ERenderVertexFormat::Float16x3
+                    || CompressedFormat == ERenderVertexFormat::Float16x4
+                    || CompressedFormat == ERenderVertexFormat::UNorm16x2
+                    || CompressedFormat == ERenderVertexFormat::UNorm16x4
+                    || CompressedFormat == ERenderVertexFormat::Int16x2
+                    || CompressedFormat == ERenderVertexFormat::Int16x4
+                    || CompressedFormat == ERenderVertexFormat::SNorm16x2
+                    || CompressedFormat == ERenderVertexFormat::SNorm16x4) ? 2u : 1u);
+            NewStride = (NewStride + Alignment - 1u) & ~(Alignment - 1u);
             if (AttributeSize == 0 || NewStride + AttributeSize > UINT16_MAX)
                 return false;
             Attribute.Offset = static_cast<uint16_t>(NewStride);
@@ -903,7 +915,6 @@ namespace
         OutLayout.Stride = static_cast<uint16_t>(NewStride);
         OutVertices.resize(static_cast<size_t>(NewStride) * VertexCount);
 
-        uint32_t DestinationOffset = 0;
         for (uint8_t Index = 0; Index < SourceLayout.AttributeCount; ++Index)
         {
             const FRenderVertexAttribute& SourceAttribute = SourceLayout.Attributes[Index];
@@ -920,9 +931,10 @@ namespace
                     + static_cast<uint64_t>(Vertex) * NewStride
                     + DestinationAttribute.Offset;
 
-                if (DestinationAttribute.Format == ERenderVertexFormat::Float16x2
-                    || DestinationAttribute.Format == ERenderVertexFormat::Float16x3
-                    || DestinationAttribute.Format == ERenderVertexFormat::Float16x4)
+                if (IsFloatFormat(SourceAttribute.Format)
+                    && (DestinationAttribute.Format == ERenderVertexFormat::Float16x2
+                        || DestinationAttribute.Format == ERenderVertexFormat::Float16x3
+                        || DestinationAttribute.Format == ERenderVertexFormat::Float16x4))
                 {
                     for (uint32_t Component = 0; Component < Components; ++Component)
                     {
@@ -949,7 +961,6 @@ namespace
                     std::memcpy(Destination, Source, std::min(SourceSize, DestinationSize));
                 }
             }
-            DestinationOffset += DestinationSize;
         }
         return true;
     }
@@ -1235,7 +1246,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     bool bRuntime32BitIndices = b32BitIndices;
     std::vector<uint8_t> RuntimeIndices;
     std::vector<FStaticMeshIndexedIndirectArguments> TileDrawArguments;
-    uint32_t RuntimeVertexCount = VertexCount;
+    uint32_t NewRuntimeVertexCount = VertexCount;
 
     if (IndexCount != 0)
     {
@@ -1286,7 +1297,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
 
                 if (TiledVertices.size() / RuntimeLayout.Stride > INT32_MAX)
                     return false;
-                RuntimeVertexCount = static_cast<uint32_t>(
+                NewRuntimeVertexCount = static_cast<uint32_t>(
                     TiledVertices.size() / RuntimeLayout.Stride);
                 RuntimeVertices.swap(TiledVertices);
 
@@ -1307,7 +1318,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     }
 
     if (RuntimeVertices.empty() || RuntimeVertices.size() > MaxMeshBufferBytes
-        || RuntimeVertexCount == 0)
+        || NewRuntimeVertexCount == 0)
     {
         return false;
     }
@@ -1358,7 +1369,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     IndexBuffer = eastl::move(NewIndexBuffer);
     IndirectArguments = eastl::move(NewIndirectArguments);
     IndirectDrawCount = static_cast<uint32_t>(TileDrawArguments.size());
-    RuntimeVertexCount = RuntimeVertexCount;
+    RuntimeVertexCount = NewRuntimeVertexCount;
     return true;
 }
 
