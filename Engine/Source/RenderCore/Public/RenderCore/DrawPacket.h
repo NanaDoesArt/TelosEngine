@@ -54,6 +54,11 @@ struct RenderCore_API FDrawPacket
     TSharedPtr<FIndexBuffer> IndexBuffer;
     FIndexBuffer* BorrowedIndexBuffer = nullptr;
     const TSharedPtr<FIndexBuffer>* BorrowedIndexBufferOwner = nullptr;
+    TSharedPtr<FStorageBuffer> IndirectArguments;
+    FStorageBuffer* BorrowedIndirectArguments = nullptr;
+    const TSharedPtr<FStorageBuffer>* BorrowedIndirectArgumentsOwner = nullptr;
+    uint32_t IndirectDrawCount = 0;
+    uint32_t IndirectDrawStride = 20;
     bool bIndexed = false;
     uint32_t IndexCount = 0;
     uint32_t FirstIndex = 0;
@@ -109,6 +114,14 @@ struct RenderCore_API FDrawPacket
     FShaderProgram* GetProgram() const { return Program.IsValid() ? Program.Get() : BorrowedProgram; }
     FVertexBuffer* GetVertexBuffer() const { return VertexBuffer.IsValid() ? VertexBuffer.Get() : BorrowedVertexBuffer; }
     FIndexBuffer* GetIndexBuffer() const { return IndexBuffer.IsValid() ? IndexBuffer.Get() : BorrowedIndexBuffer; }
+    FStorageBuffer* GetIndirectArguments() const
+    {
+        return IndirectArguments.IsValid() ? IndirectArguments.Get() : BorrowedIndirectArguments;
+    }
+    const TSharedPtr<FStorageBuffer>* GetIndirectArgumentsOwner() const
+    {
+        return IndirectArguments.IsValid() ? &IndirectArguments : BorrowedIndirectArgumentsOwner;
+    }
     const TSharedPtr<FVertexBuffer>* GetVertexBufferOwner() const
     {
         return VertexBuffer.IsValid() ? &VertexBuffer : BorrowedVertexBufferOwner;
@@ -142,6 +155,18 @@ struct RenderCore_API FDrawPacket
         IndexBuffer.Reset();
         BorrowedIndexBuffer = InBuffer.Get();
         BorrowedIndexBufferOwner = &InBuffer;
+    }
+    void BorrowIndirectArguments(const TSharedPtr<FStorageBuffer>& InArguments)
+    {
+        IndirectArguments.Reset();
+        BorrowedIndirectArguments = InArguments.Get();
+        BorrowedIndirectArgumentsOwner = &InArguments;
+    }
+    void BorrowIndirectArguments(FStorageBuffer& InArguments)
+    {
+        IndirectArguments.Reset();
+        BorrowedIndirectArguments = &InArguments;
+        BorrowedIndirectArgumentsOwner = nullptr;
     }
     void AddBorrowedTextureBinding(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
 
