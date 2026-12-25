@@ -1,8 +1,10 @@
 #include "Renderer/Scene.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 
 namespace
 {
@@ -37,6 +39,35 @@ namespace
         if (Value != 0.0f)
             std::memcpy(&Bits, &Value, sizeof(Bits));
         MixSortValue(Hash, Bits);
+    }
+
+    FSceneLight SanitizeSceneLight(const FSceneLight& InLight, uint64_t StableId)
+    {
+        FSceneLight Light = InLight;
+        Light.Id = StableId;
+
+        const auto FiniteOrZero = [](float Value)
+        {
+            return std::isfinite(Value) ? Value : 0.0f;
+        };
+        Light.Position = FVector3f(
+            FiniteOrZero(Light.Position.X),
+            FiniteOrZero(Light.Position.Y),
+            FiniteOrZero(Light.Position.Z));
+        Light.Direction = FVector3f(
+            FiniteOrZero(Light.Direction.X),
+            FiniteOrZero(Light.Direction.Y),
+            FiniteOrZero(Light.Direction.Z)).GetSafeNormal();
+        if (Light.Direction.LengthSquared() <= 1.0e-6f)
+            Light.Direction = FVector3f(-1.0f, 0.0f, -0.25f).GetSafeNormal();
+
+        Light.Color = FVector3f(
+            std::max(0.0f, FiniteOrZero(Light.Color.X)),
+            std::max(0.0f, FiniteOrZero(Light.Color.Y)),
+            std::max(0.0f, FiniteOrZero(Light.Color.Z)));
+        Light.Intensity = std::max(0.0f, FiniteOrZero(Light.Intensity));
+        Light.Radius = std::max(0.001f, FiniteOrZero(Light.Radius));
+        return Light;
     }
 
     void MixSortUniform(uint64_t& Hash, const FShaderUniform& Uniform)
@@ -222,6 +253,66 @@ const FScenePrimitive* FScene::GetPrimitiveAt(uint32_t Index) const
 {
     return Index < static_cast<uint32_t>(Primitives.Num())
         ? &Primitives[static_cast<int32_t>(Index)]
+        : nullptr;
+}
+
+uint64_t FScene::AddLight(const FSceneLight& InLight)
+{
+    const uint64_t LightId = NextLightId++;
+    if (NextLightId == 0)
+        NextLightId = 1;
+    FSceneLight Light = SanitizeSceneLight(InLight, LightId);
+    if (NextLightId == 0)
+        NextLightId = 1;
+
+    const int32_t Index = Lights.Num();
+    Lights.Add(Light);
+    LightIndices.Add(Light.Id, Index);
+    AdvanceRevision();
+    return Light.Id;
+}
+
+bool FScene::UpdateLight(uint64_t LightId, const FSceneLight& InLight)
+{
+    const int32_t* Index = LightIndices.Find(LightId);
+    if (!Index || !Lights.IsValidIndex(*Index))
+        return false;
+
+    FSceneLight& Light = Lights[*Index];
+    Light = SanitizeSceneLight(InLight, LightId);
+    AdvanceRevision();
+    return true;
+}
+
+bool FScene::RemoveLight(uint64_t LightId)
+{
+    const int32_t* FoundIndex = LightIndices.Find(LightId);
+    if (!FoundIndex || !Lights.IsValidIndex(*FoundIndex))
+        return false;
+
+    const int32_t Index = *FoundIndex;
+    const int32_t LastIndex = Lights.Num() - 1;
+    if (Index != LastIndex)
+    {
+        Lights[Index] = eastl::move(Lights[LastIndex]);
+        LightIndices.Add(Lights[Index].Id, Index);
+    }
+    Lights.RemoveAt(LastIndex);
+    LightIndices.Remove(LightId);
+    AdvanceRevision();
+    return true;
+}
+
+const FSceneLight* FScene::FindLight(uint64_t LightId) const
+{
+    const int32_t* Index = LightIndices.Find(LightId);
+    return Index && Lights.IsValidIndex(*Index) ? &Lights[*Index] : nullptr;
+}
+
+const FSceneLight* FScene::GetLightAt(uint32_t Index) const
+{
+    return Index < static_cast<uint32_t>(Lights.Num())
+        ? &Lights[static_cast<int32_t>(Index)]
         : nullptr;
 }
 

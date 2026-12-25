@@ -176,6 +176,7 @@ bool FSceneViewport::BuildRenderSnapshot(
     FSceneView View;
     View.ViewRect = Rect;
     View.BackgroundColor = Definition.ClearColor;
+    View.ViewPosition = Origin;
     View.ViewMatrix = FMatrix4x4f{{
         Right.X, Up.X, Forward.X, 0.0f,
         Right.Y, Up.Y, Forward.Y, 0.0f,

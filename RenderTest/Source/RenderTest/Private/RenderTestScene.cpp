@@ -2,6 +2,7 @@
 
 #include "Application/SurfaceApplication.h"
 #include "GameFramework/Components/CameraComponent.h"
+#include "GameFramework/Components/LightComponent.h"
 #include "GameFramework/Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerUnit.h"
@@ -40,6 +41,29 @@ bool CreateRenderTestScene(
 
     if (!bCreateReferenceTriangle)
         return true;
+
+    WObject* DirectionalLightObject = World.SpawnObject<WObject>();
+    WObject* PointLightObject = World.SpawnObject<WObject>();
+    if (!DirectionalLightObject || !PointLightObject)
+        return false;
+
+    WDirectionalLightComponent* DirectionalLight =
+        NewObject<WDirectionalLightComponent>(DirectionalLightObject);
+    WPointLightComponent* PointLight =
+        NewObject<WPointLightComponent>(PointLightObject);
+    if (!DirectionalLight || !PointLight)
+        return false;
+
+    // Light component direction represents the direction light rays travel.
+    // Point it back along -X so the +X-facing test surface receives the light.
+    DirectionalLight->SetRelativeRotation(FRotator3f(25.0f, 180.0f, 0.0f));
+    DirectionalLight->SetColor(FVector3f(1.0f, 0.88f, 0.72f));
+    DirectionalLight->SetIntensity(1.6f);
+
+    PointLight->SetRelativeLocation(FVector3f(7.0f, -1.6f, 2.5f));
+    PointLight->SetColor(FVector3f(0.35f, 0.62f, 1.0f));
+    PointLight->SetIntensity(3.0f);
+    PointLight->SetRadius(9.0f);
 
     WObject* TriangleObject = World.SpawnObject<WObject>();
     if (!TriangleObject)

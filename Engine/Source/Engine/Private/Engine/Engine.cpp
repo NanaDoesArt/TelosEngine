@@ -16,6 +16,7 @@
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Async/ThreadContext.h"
 #include "GameFramework/Components/PrimitiveComponent.h"
+#include "GameFramework/Components/LightComponent.h"
 #include "Engine/SceneViewportManager.h"
 #include "Renderer/Scene.h"
 #include "Renderer/RendererSceneManager.h"
@@ -162,6 +163,20 @@ namespace
         Primitive.bHasBounds = Data.bHasBounds;
         Primitive.bVisible = Data.bVisible;
         return Primitive;
+    }
+
+    FSceneLight MakeSceneLight(const FLightComponentRenderData& Data)
+    {
+        FSceneLight Light;
+        Light.Type = Data.Type == ELightComponentType::Point
+            ? ESceneLightType::Point : ESceneLightType::Directional;
+        Light.Position = Data.Position;
+        Light.Direction = Data.Direction.GetSafeNormal();
+        Light.Color = Data.Color;
+        Light.Intensity = Data.Intensity;
+        Light.Radius = Data.Radius;
+        Light.bEnabled = Data.bEnabled;
+        return Light;
     }
 
     template <typename Functor>
@@ -717,6 +732,61 @@ void REngine::Tick(const FFrameTime& FrameTime)
 
     if (Application.IsExitRequested())
         RequestExit();
+}
+
+void REngine::RegisterWorldLight(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FLightComponentRenderData& Data)
+{
+    FThreadContext::CheckGameThread("REngine::RegisterWorldLight");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    const FSceneLight Light = MakeSceneLight(Data);
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
+        [this, SceneId, ComponentId, Light]()
+        {
+            if (!RendererScenes
+                || !RendererScenes->RegisterLight(SceneId, ComponentId, Light))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Engine] Failed to register light component {} in Renderer scene {}.",
+                    ComponentId, SceneId);
+            }
+        }));
+}
+
+void REngine::UpdateWorldLight(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FLightComponentRenderData& Data)
+{
+    FThreadContext::CheckGameThread("REngine::UpdateWorldLight");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    const FSceneLight Light = MakeSceneLight(Data);
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
+        [this, SceneId, ComponentId, Light]()
+        {
+            if (RendererScenes)
+                RendererScenes->UpdateLight(SceneId, ComponentId, Light);
+        }));
+}
+
+void REngine::UnregisterWorldLight(uint64_t SceneId, uint64_t ComponentId)
+{
+    FThreadContext::CheckGameThread("REngine::UnregisterWorldLight");
+    if (!RenderThread.IsValid() || !RendererScenes.IsValid())
+        return;
+
+    RenderFrameState->PendingSceneUpdates.Add(MakeRenderThreadCommand(
+        [this, SceneId, ComponentId]()
+        {
+            if (RendererScenes)
+                RendererScenes->UnregisterLight(SceneId, ComponentId);
+        }));
 }
 
 bool REngine::WaitForRenderFrameSlot()

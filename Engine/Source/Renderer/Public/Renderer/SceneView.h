@@ -16,6 +16,7 @@ struct Renderer_API FSceneView
     uint32_t VisibilityMask = 0xffffffffu;
     FLinearColor BackgroundColor{ 0.07f, 0.09f, 0.12f, 1.0f };
 
+    FVector3f ViewPosition = FVector3f::ZeroVector;
     FMatrix4x4f ViewMatrix;
     FMatrix4x4f ProjectionMatrix;
     FMatrix4x4f ViewProjectionMatrix;

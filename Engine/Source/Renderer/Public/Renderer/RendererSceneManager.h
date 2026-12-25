@@ -44,6 +44,10 @@ public:
         bool bHasBounds);
     bool UnregisterPrimitive(uint64_t SceneId, uint64_t ComponentId);
 
+    bool RegisterLight(uint64_t SceneId, uint64_t ComponentId, const FSceneLight& Light);
+    bool UpdateLight(uint64_t SceneId, uint64_t ComponentId, const FSceneLight& Light);
+    bool UnregisterLight(uint64_t SceneId, uint64_t ComponentId);
+
     FScene* FindScene(uint64_t SceneId);
     const FScene* FindScene(uint64_t SceneId) const;
 
@@ -53,6 +57,7 @@ private:
         uint64_t SceneId = 0;
         TUniquePtr<FScene> Scene;
         TMap<uint64_t, uint64_t> PrimitiveIdsByComponent;
+        TMap<uint64_t, uint64_t> LightIdsByComponent;
     };
 
     struct FRetiredPrimitive

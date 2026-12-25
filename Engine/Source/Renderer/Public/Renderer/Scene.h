@@ -28,6 +28,26 @@ struct FScenePrimitive : FDrawItem
     uint64_t SortKey = 0;
 };
 
+// Compact scene-side light record. It contains no gameplay objects or GPU handles;
+// updates cross from the Game Thread as immutable values.
+enum class ESceneLightType : uint8_t
+{
+    Directional,
+    Point
+};
+
+struct FSceneLight
+{
+    uint64_t Id = 0;
+    ESceneLightType Type = ESceneLightType::Directional;
+    FVector3f Position = FVector3f::ZeroVector;
+    FVector3f Direction = FVector3f(-1.0f, 0.0f, -0.25f);
+    FVector3f Color = FVector3f(1.0f, 1.0f, 1.0f);
+    float Intensity = 1.0f;
+    float Radius = 10.0f;
+    bool bEnabled = true;
+};
+
 // Renderer-facing representation of a world's renderable state. It is owned by
 // Renderer scene storage and deliberately has no RObject/gameplay dependencies.
 class Renderer_API FScene
@@ -49,6 +69,13 @@ public:
         bool bHasBounds);
     bool RemovePrimitive(uint64_t PrimitiveId);
     const FScenePrimitive* FindPrimitive(uint64_t PrimitiveId) const;
+
+    uint64_t AddLight(const FSceneLight& Light);
+    bool UpdateLight(uint64_t LightId, const FSceneLight& Light);
+    bool RemoveLight(uint64_t LightId);
+    const FSceneLight* FindLight(uint64_t LightId) const;
+    const FSceneLight* GetLightAt(uint32_t Index) const;
+    uint32_t GetLightCount() const { return static_cast<uint32_t>(Lights.Num()); }
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
     const FScenePrimitive* GetPrimitiveAt(uint32_t Index) const;
     uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
@@ -60,7 +87,10 @@ private:
 
     TArray<FScenePrimitive> Primitives;
     TMap<uint64_t, int32_t> PrimitiveIndices;
+    TArray<FSceneLight> Lights;
+    TMap<uint64_t, int32_t> LightIndices;
     uint64_t NextPrimitiveId = 1;
+    uint64_t NextLightId = 1;
     uint64_t InstanceId = 0;
     uint64_t Revision = 1;
 };

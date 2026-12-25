@@ -8,7 +8,12 @@ cbuffer ViewParameters
 {
     float4x4 u_viewProjection;
     float u_time;
-    float3 u_animationPadding;
+    uint u_lightCount;
+    float2 u_animationPadding;
+    float4 u_viewPosition;
+    float4 u_lightPositionType[32];
+    float4 u_lightDirectionIntensity[32];
+    float4 u_lightColorRadius[32];
 };
 
 cbuffer ObjectParameters
@@ -141,16 +146,48 @@ float4 ShadeScene(PixelInput input)
 
     float4 Albedo = u_baseColorTexture.Sample(u_baseColorSampler, input.UV0);
     float3 Normal = normalize(input.WorldNormal);
-    float3 LightDirection = normalize(float3(-0.85, 0.35, 0.45));
-    float Diffuse = 0.22 + 0.78 * saturate(dot(Normal, LightDirection));
-    float3 ViewDirection = normalize(-input.WorldPosition);
-    float Fresnel = pow(1.0 - saturate(dot(Normal, ViewDirection)), 3.0);
+    float3 ViewDirection = normalize(u_viewPosition.xyz - input.WorldPosition);
 
     float3 Surface = Albedo.rgb * input.VertexLookup.rgb
         * input.Color.rgb * u_tint.rgb;
-    float3 Color = Surface * (0.30 + 0.48 * Diffuse)
-        + Palette * (0.24 + 0.58 * Field)
-        + Fresnel * float3(0.20, 0.70, 1.0);
+    float3 DirectLighting = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint LightIndex = 0; LightIndex < min(u_lightCount, 32u); ++LightIndex)
+    {
+        const float4 PositionType = u_lightPositionType[LightIndex];
+        const float4 DirectionIntensity = u_lightDirectionIntensity[LightIndex];
+        const float4 ColorRadius = u_lightColorRadius[LightIndex];
+
+        float3 ToLight;
+        float Attenuation = 1.0;
+        if (PositionType.w < 0.5)
+        {
+            // Directional component direction describes the direction light rays travel.
+            ToLight = normalize(-DirectionIntensity.xyz);
+        }
+        else
+        {
+            const float3 ToPoint = PositionType.xyz - input.WorldPosition;
+            const float DistanceSquared = max(dot(ToPoint, ToPoint), 1.0e-6);
+            const float Distance = sqrt(DistanceSquared);
+            const float Range = max(ColorRadius.w, 1.0e-3);
+            ToLight = ToPoint * rsqrt(DistanceSquared);
+            const float RangeFade = saturate(1.0 - Distance / Range);
+            Attenuation = RangeFade * RangeFade;
+        }
+
+        const float NDotL = saturate(dot(Normal, ToLight));
+        const float3 HalfVector = normalize(ToLight + ViewDirection);
+        const float Specular = pow(saturate(dot(Normal, HalfVector)), 24.0) * 0.12;
+        DirectLighting += ColorRadius.rgb * DirectionIntensity.w
+            * (NDotL + Specular) * Attenuation;
+    }
+
+    const float3 AmbientLighting = float3(0.08, 0.08, 0.08);
+    const float Fresnel = pow(1.0 - saturate(dot(Normal, ViewDirection)), 3.0);
+    float3 Color = Surface * (AmbientLighting + DirectLighting)
+        + Palette * (0.10 + 0.22 * Field)
+        + Fresnel * float3(0.08, 0.24, 0.36);
 
     float Alpha = Albedo.a * input.VertexLookup.a * input.Color.a * u_tint.a
         * (0.70 + 0.25 * (

@@ -232,6 +232,63 @@ bool FRendererSceneManager::UnregisterPrimitive(uint64_t SceneId, uint64_t Compo
     return true;
 }
 
+bool FRendererSceneManager::RegisterLight(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FSceneLight& Light)
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::RegisterLight");
+    FSceneEntry* Entry = FindEntry(SceneId);
+    if (!Entry || !Entry->Scene.IsValid() || ComponentId == 0)
+        return false;
+
+    if (Entry->LightIdsByComponent.Contains(ComponentId))
+        return UpdateLight(SceneId, ComponentId, Light);
+
+    const uint64_t LightId = Entry->Scene->AddLight(Light);
+    if (LightId == 0)
+        return false;
+
+    Entry->LightIdsByComponent.Add(ComponentId, LightId);
+    return true;
+}
+
+bool FRendererSceneManager::UpdateLight(
+    uint64_t SceneId,
+    uint64_t ComponentId,
+    const FSceneLight& Light)
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::UpdateLight");
+    FSceneEntry* Entry = FindEntry(SceneId);
+    if (!Entry || !Entry->Scene.IsValid())
+        return false;
+
+    const uint64_t* LightId = Entry->LightIdsByComponent.Find(ComponentId);
+    if (!LightId)
+        return RegisterLight(SceneId, ComponentId, Light);
+
+    return Entry->Scene->UpdateLight(*LightId, Light);
+}
+
+bool FRendererSceneManager::UnregisterLight(uint64_t SceneId, uint64_t ComponentId)
+{
+    FThreadContext::CheckRenderThread("FRendererSceneManager::UnregisterLight");
+    FSceneEntry* Entry = FindEntry(SceneId);
+    if (!Entry || !Entry->Scene.IsValid())
+        return false;
+
+    const uint64_t* LightId = Entry->LightIdsByComponent.Find(ComponentId);
+    if (!LightId)
+        return false;
+
+    const uint64_t StableLightId = *LightId;
+    if (!Entry->Scene->RemoveLight(StableLightId))
+        return false;
+
+    Entry->LightIdsByComponent.Remove(ComponentId);
+    return true;
+}
+
 FScene* FRendererSceneManager::FindScene(uint64_t SceneId)
 {
     FThreadContext::CheckRenderThread("FRendererSceneManager::FindScene");

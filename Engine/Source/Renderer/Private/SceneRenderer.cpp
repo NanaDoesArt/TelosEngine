@@ -22,6 +22,62 @@
 
 namespace
 {
+    constexpr uint32_t MaxSceneLightsPerView = 32;
+
+    struct FSceneLightingUniformData
+    {
+        uint32_t LightCount = 0;
+        float PositionType[MaxSceneLightsPerView][4]{};
+        float DirectionIntensity[MaxSceneLightsPerView][4]{};
+        float ColorRadius[MaxSceneLightsPerView][4]{};
+    };
+
+    FSceneLightingUniformData BuildSceneLightingUniformData(const FScene& Scene)
+    {
+        FSceneLightingUniformData Data;
+        // Keep at least the available directional contribution even in scenes
+        // with more than the per-view light budget of point lights.
+        for (uint32_t TypePass = 0; TypePass < 2
+            && Data.LightCount < MaxSceneLightsPerView; ++TypePass)
+        {
+            const ESceneLightType DesiredType = TypePass == 0
+                ? ESceneLightType::Directional : ESceneLightType::Point;
+            for (uint32_t Index = 0;
+                Index < Scene.GetLightCount() && Data.LightCount < MaxSceneLightsPerView;
+                ++Index)
+            {
+                const FSceneLight* Light = Scene.GetLightAt(Index);
+                if (!Light || !Light->bEnabled || Light->Intensity <= 0.0f
+                    || Light->Type != DesiredType)
+                {
+                    continue;
+                }
+
+                const uint32_t Slot = Data.LightCount++;
+                FVector3f Direction = Light->Direction.GetSafeNormal();
+                if (Direction.LengthSquared() <= 1.0e-6f)
+                    Direction = FVector3f(-1.0f, 0.0f, -0.25f).GetSafeNormal();
+
+                Data.PositionType[Slot][0] = Light->Position.X;
+                Data.PositionType[Slot][1] = Light->Position.Y;
+                Data.PositionType[Slot][2] = Light->Position.Z;
+                Data.PositionType[Slot][3] =
+                    Light->Type == ESceneLightType::Point ? 1.0f : 0.0f;
+
+                Data.DirectionIntensity[Slot][0] = Direction.X;
+                Data.DirectionIntensity[Slot][1] = Direction.Y;
+                Data.DirectionIntensity[Slot][2] = Direction.Z;
+                Data.DirectionIntensity[Slot][3] = Light->Intensity;
+
+                Data.ColorRadius[Slot][0] = Light->Color.X;
+                Data.ColorRadius[Slot][1] = Light->Color.Y;
+                Data.ColorRadius[Slot][2] = Light->Color.Z;
+                Data.ColorRadius[Slot][3] = Light->Radius;
+            }
+        }
+        return Data;
+    }
+
     bool AreStringArraysEqual(const TArray<FString>& A, const TArray<FString>& B)
     {
         if (A.Num() != B.Num())
@@ -321,6 +377,12 @@ namespace
         const FMatrix4x4f* InstanceTransforms,
         uint16_t InstanceCount,
         const FShaderUniform* ViewProjectionUniform,
+        const FShaderUniform* ViewPositionUniform,
+        const FShaderUniform* LightCountUniform,
+        const FShaderUniform* LightPositionTypeUniform,
+        const FShaderUniform* LightDirectionIntensityUniform,
+        const FShaderUniform* LightColorRadiusUniform,
+        const FSceneLightingUniformData& Lighting,
         FDrawPacket& Packet)
     {
         // RenderCore builds the shared geometry/material/resource portion. Scene
@@ -339,6 +401,38 @@ namespace
 
         if (TimeUniform)
             Packet.SetUniform(*TimeUniform, ElapsedTime, 1);
+
+        if (ViewPositionUniform)
+        {
+            const float ViewPosition[4] = {
+                View.ViewPosition.X, View.ViewPosition.Y, View.ViewPosition.Z, 1.0f
+            };
+            Packet.SetUniformData(
+                *ViewPositionUniform, ViewPosition, sizeof(ViewPosition), 1, true);
+        }
+        if (LightCountUniform)
+            Packet.SetUniform(*LightCountUniform, Lighting.LightCount, 1);
+        // Upload only the active prefix. The shader clamps its loop against
+        // u_lightCount, so inactive array elements never need per-draw packet copies.
+        if (Lighting.LightCount > 0)
+        {
+            const uint16_t ActiveLightCount =
+                static_cast<uint16_t>(Lighting.LightCount);
+            const uint32_t ActiveArraySize =
+                sizeof(float) * 4u * Lighting.LightCount;
+            if (LightPositionTypeUniform)
+                Packet.SetUniformData(
+                    *LightPositionTypeUniform, Lighting.PositionType,
+                    ActiveArraySize, ActiveLightCount, true);
+            if (LightDirectionIntensityUniform)
+                Packet.SetUniformData(
+                    *LightDirectionIntensityUniform, Lighting.DirectionIntensity,
+                    ActiveArraySize, ActiveLightCount, true);
+            if (LightColorRadiusUniform)
+                Packet.SetUniformData(
+                    *LightColorRadiusUniform, Lighting.ColorRadius,
+                    ActiveArraySize, ActiveLightCount, true);
+        }
 
         if (Primitive.ViewProjectionUniform.IsValid())
         {
@@ -520,6 +614,8 @@ bool FSceneRenderer::RenderViewFamily(
         }
 
         SceneProgramBindings.Empty();
+        const FSceneLightingUniformData Lighting =
+            BuildSceneLightingUniformData(*ViewFamily.Scene);
         bool bProgramsUnchanged = bHasPreparedView
             && PreparedProgramResourceGenerations.Num() == ResolvedProgramOwners.Num()
             && PreparedProgramParameterVersions.Num() == ResolvedProgramOwners.Num();
@@ -740,6 +836,12 @@ bool FSceneRenderer::RenderViewFamily(
                 Entry.TimeUniform = Program->FindUniformBinding("u_time");
                 Entry.InstanceTransformsUniform = Program->FindUniformBinding("u_worldTransforms");
                 Entry.ViewProjectionUniform = Program->FindUniformBinding("u_viewProjection");
+                Entry.ViewPositionUniform = Program->FindUniformBinding("u_viewPosition");
+                Entry.LightCountUniform = Program->FindUniformBinding("u_lightCount");
+                Entry.LightPositionTypeUniform = Program->FindUniformBinding("u_lightPositionType");
+                Entry.LightDirectionIntensityUniform =
+                    Program->FindUniformBinding("u_lightDirectionIntensity");
+                Entry.LightColorRadiusUniform = Program->FindUniformBinding("u_lightColorRadius");
                 return &Entry;
             };
         for (int32_t OrderIndex = 0; OrderIndex < ScenePrimitiveOrder.Num();)
@@ -808,6 +910,12 @@ bool FSceneRenderer::RenderViewFamily(
                 ProgramBindings ? ProgramBindings->TimeUniform : nullptr,
                 InstanceUniform, InstanceTransforms, InstanceCount,
                 ProgramBindings ? ProgramBindings->ViewProjectionUniform : nullptr,
+                ProgramBindings ? ProgramBindings->ViewPositionUniform : nullptr,
+                ProgramBindings ? ProgramBindings->LightCountUniform : nullptr,
+                ProgramBindings ? ProgramBindings->LightPositionTypeUniform : nullptr,
+                ProgramBindings ? ProgramBindings->LightDirectionIntensityUniform : nullptr,
+                ProgramBindings ? ProgramBindings->LightColorRadiusUniform : nullptr,
+                Lighting,
                 DrawList.AddPacket());
             OrderIndex += InstanceCount;
         }

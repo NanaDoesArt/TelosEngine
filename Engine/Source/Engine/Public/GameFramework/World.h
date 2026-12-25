@@ -15,6 +15,7 @@
 class WCamera;
 class WPrimitiveComponent;
 class WCameraComponent;
+class WLightComponent;
 class WGameRule;
 class FApplicationEvent;
 class FSceneViewport;
@@ -72,6 +73,7 @@ private:
     friend class WObject;
     friend class WPrimitiveComponent;
     friend class WCameraComponent;
+    friend class WLightComponent;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
 
     void RegisterWorldObject(WObject& WorldObject);
@@ -83,6 +85,10 @@ private:
     void UpdatePrimitiveComponent(WPrimitiveComponent& Component);
     void UpdatePrimitiveComponentTransform(WPrimitiveComponent& Component);
     void UnregisterPrimitiveComponent(uint64_t ComponentId);
+
+    void RegisterLightComponent(WLightComponent& Component);
+    void UpdateLightComponent(WLightComponent& Component);
+    void UnregisterLightComponent(uint64_t ComponentId);
     FSubsystemCollection<RWorldSubsystem> Subsystems;
 
     // Dense world-object storage with an ID-to-index map. Registration and swap-removal are

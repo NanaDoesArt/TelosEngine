@@ -3,6 +3,7 @@
 #include "Async/ThreadContext.h"
 #include <GameFramework/Components/CameraComponent.h>
 #include <GameFramework/Components/PrimitiveComponent.h>
+#include <GameFramework/Components/LightComponent.h>
 
 #include "GameFramework/GameRule.h"
 #include "GameFramework/GameInstance.h"
@@ -322,4 +323,27 @@ void RWorld::UnregisterPrimitiveComponent(uint64_t ComponentId)
     FThreadContext::CheckGameThread("RWorld::UnregisterPrimitiveComponent");
     if (REngine* Engine = GetTypedOuter<REngine>())
         Engine->UnregisterWorldPrimitive(GetUniqueID(), ComponentId);
+}
+
+void RWorld::RegisterLightComponent(WLightComponent& Component)
+{
+    FThreadContext::CheckGameThread("RWorld::RegisterLightComponent");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->RegisterWorldLight(
+            GetUniqueID(), Component.GetUniqueID(), Component.GetRenderData());
+}
+
+void RWorld::UpdateLightComponent(WLightComponent& Component)
+{
+    FThreadContext::CheckGameThread("RWorld::UpdateLightComponent");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->UpdateWorldLight(
+            GetUniqueID(), Component.GetUniqueID(), Component.GetRenderData());
+}
+
+void RWorld::UnregisterLightComponent(uint64_t ComponentId)
+{
+    FThreadContext::CheckGameThread("RWorld::UnregisterLightComponent");
+    if (REngine* Engine = GetTypedOuter<REngine>())
+        Engine->UnregisterWorldLight(GetUniqueID(), ComponentId);
 }

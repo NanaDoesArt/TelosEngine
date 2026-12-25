@@ -80,6 +80,11 @@ private:
         FShaderUniform* TimeUniform = nullptr;
         FShaderUniform* InstanceTransformsUniform = nullptr;
         FShaderUniform* ViewProjectionUniform = nullptr;
+        FShaderUniform* ViewPositionUniform = nullptr;
+        FShaderUniform* LightCountUniform = nullptr;
+        FShaderUniform* LightPositionTypeUniform = nullptr;
+        FShaderUniform* LightDirectionIntensityUniform = nullptr;
+        FShaderUniform* LightColorRadiusUniform = nullptr;
     };
     // Per-view lookup cache for named scene uniforms, cleared each view so raw
     // program pointers never outlive the resolved program array.

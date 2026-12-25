@@ -24,6 +24,7 @@ class FSceneViewportManager;
 class RTexture2D;
 class RStaticMesh;
 struct FPrimitiveComponentRenderData;
+struct FLightComponentRenderData;
 struct FRenderFrameState;
 struct FEngineFrameTimingSample;
 
@@ -140,6 +141,9 @@ private:
         uint64_t ComponentId,
         const FPrimitiveComponentRenderData& Data);
     void UnregisterWorldPrimitive(uint64_t SceneId, uint64_t ComponentId);
+    void RegisterWorldLight(uint64_t SceneId, uint64_t ComponentId, const FLightComponentRenderData& Data);
+    void UpdateWorldLight(uint64_t SceneId, uint64_t ComponentId, const FLightComponentRenderData& Data);
+    void UnregisterWorldLight(uint64_t SceneId, uint64_t ComponentId);
     bool WaitForRenderFrameSlot();
     bool FlushPendingSceneUpdates();
     void CompleteRenderFrame(const FEngineFrameTimingSample& Metrics);
