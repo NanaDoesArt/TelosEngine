@@ -214,7 +214,12 @@ enum class ERHIVertexFormat : uint8_t
     Int16x2,
     Int16x4,
     SNorm16x2,
-    SNorm16x4
+    SNorm16x4,
+    Float16x2,
+    Float16x4,
+    UNorm16x2,
+    UNorm16x4,
+    SNorm8x4
 };
 
 struct FRHIVertexAttribute
