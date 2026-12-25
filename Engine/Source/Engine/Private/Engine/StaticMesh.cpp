@@ -1369,7 +1369,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     IndexBuffer = eastl::move(NewIndexBuffer);
     IndirectArguments = eastl::move(NewIndirectArguments);
     IndirectDrawCount = static_cast<uint32_t>(TileDrawArguments.size());
-    RuntimeVertexCount = NewRuntimeVertexCount;
+    this->RuntimeVertexCount = NewRuntimeVertexCount;
     return true;
 }
 
