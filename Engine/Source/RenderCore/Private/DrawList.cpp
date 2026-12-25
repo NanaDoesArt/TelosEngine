@@ -759,8 +759,9 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 
     const bool bDrawn = Packet.bIndexed
         ? (Packet.InstanceCount == 1
-            ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex)
-            : Pass.DrawIndexedInstanced(Packet.IndexCount, Packet.InstanceCount, Packet.FirstIndex))
+            ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex, Packet.VertexOffset)
+            : Pass.DrawIndexedInstanced(
+                Packet.IndexCount, Packet.InstanceCount, Packet.FirstIndex, 0, Packet.VertexOffset))
         : (Packet.InstanceCount == 1
             ? Pass.Draw(Packet.VertexCount, Packet.FirstVertex)
             : Pass.DrawInstanced(Packet.VertexCount, Packet.InstanceCount, Packet.FirstVertex));
