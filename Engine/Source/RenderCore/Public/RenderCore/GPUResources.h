@@ -371,6 +371,9 @@ public:
     // Make this compute submission wait for a previously submitted graphics pass.
     // Useful when reusing an indirect-argument buffer that graphics just consumed.
     bool WaitForRenderPass(const FRenderPass& RenderPass);
+    // Wait on the device graphics-retirement timeline before rewriting resources
+    // that the previous graphics submission may still be reading.
+    bool WaitForGraphicsRetirement();
     bool End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 private:
