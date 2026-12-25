@@ -103,11 +103,19 @@ namespace
         const uint32_t ChunksBySize =
             (PrimitiveCount + ParallelPrimitiveThreshold - 1) / ParallelPrimitiveThreshold;
         const uint32_t TaskCount = std::min(WorkerCount, ChunksBySize);
+        if (TaskCount < 2)
+        {
+            GatherSerial();
+            return;
+        }
         const uint32_t ChunkSize = (PrimitiveCount + TaskCount - 1) / TaskCount;
 
-        TaskResults.SetNum(static_cast<int32_t>(TaskCount));
-        for (TArray<const FScenePrimitive*>& LocalResults : TaskResults)
-            LocalResults.Empty();
+        // Retain the maximum number of worker result arrays reached so shrinking
+        // scenes do not destroy their per-worker backing allocations.
+        if (TaskResults.Num() < static_cast<int32_t>(TaskCount))
+            TaskResults.SetNum(static_cast<int32_t>(TaskCount));
+        for (uint32_t TaskIndex = 0; TaskIndex < TaskCount; ++TaskIndex)
+            TaskResults[static_cast<int32_t>(TaskIndex)].Empty();
 
         std::latch Completion(static_cast<std::ptrdiff_t>(TaskCount));
         std::atomic<bool> bTaskFailed{false};
@@ -174,9 +182,13 @@ namespace
         }
 
         OutPrimitives.Empty();
-        for (const TArray<const FScenePrimitive*>& LocalResults : TaskResults)
+        for (uint32_t TaskIndex = 0; TaskIndex < TaskCount; ++TaskIndex)
+        {
+            const TArray<const FScenePrimitive*>& LocalResults =
+                TaskResults[static_cast<int32_t>(TaskIndex)];
             for (const FScenePrimitive* Primitive : LocalResults)
                 OutPrimitives.Add(Primitive);
+        }
     }
 
     bool IsScenePipelineStateReorderable(const FRenderPipelineState& State)
