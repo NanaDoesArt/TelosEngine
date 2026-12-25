@@ -1884,14 +1884,9 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         EndBarriers.Add(ColorEnd);
     }
 
-    if (Target && Target->DepthTexture.GetRHITextureView())
-    {
-        FRHIResourceBarrierDesc DepthEnd;
-        DepthEnd.Resource = Target->DepthTexture.GetRHITextureView();
-        DepthEnd.Before = ERHIResourceState::DepthWrite;
-        DepthEnd.After = ERHIResourceState::DepthRead;
-        EndBarriers.Add(DepthEnd);
-    }
+    // The target's depth attachment is private and is never exposed for sampling.
+    // Keep it in DepthWrite between passes instead of issuing a DepthWrite->DepthRead
+    // transition every frame; the next Begin can reuse the attachment layout.
 
     const bool bBarriersRecorded = bRenderPassEnded && (EndBarriers.IsEmpty()
         || Frame.CommandList->ResourceBarrier(
@@ -1948,7 +1943,7 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         }
 
         if (Target->DepthTexture.GetRHITextureView())
-            Target->DepthState = ERHIResourceState::DepthRead;
+            Target->DepthState = ERHIResourceState::DepthWrite;
     }
     else
     {
