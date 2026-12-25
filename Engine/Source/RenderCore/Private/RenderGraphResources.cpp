@@ -429,7 +429,8 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
             else if (RenderTargetWriteCount > 1)
                 return false;
         }
-        if (RenderTargetWriteCount > 1)
+        if (RenderTargetWriteCount > 1
+            && !DeclaredOutputTarget)
             return false;
 
         for (int32_t Previous = 0; Previous < Index; ++Previous)

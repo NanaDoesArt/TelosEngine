@@ -343,7 +343,7 @@ public:
         return ((bWindowTarget || ColorTexture.IsValid()) && ColorFormat != ERHIFormat::Unknown
             ? 1u : 0u) + static_cast<uint32_t>(AdditionalColorTextures.Num());
     }
-    ERHIFormat GetColorFormat(uint32_t Attachment = 0) const
+    ERHIFormat GetColorFormat(uint32_t Attachment) const
     {
         if (Attachment == 0)
             return ColorFormat;

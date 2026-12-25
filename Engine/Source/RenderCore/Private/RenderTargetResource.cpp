@@ -2362,8 +2362,10 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         Destroy();
         return false;
     }
-    if (1u + static_cast<uint32_t>(Desc.AdditionalColorFormats.Num())
-        > Device->GetCapabilities().MaxColorAttachments)
+    const FRHIDeviceCapabilities DeviceCapabilities = Device->GetCapabilities();
+    if (DeviceCapabilities.bIsKnown
+        && 1u + static_cast<uint32_t>(Desc.AdditionalColorFormats.Num())
+            > DeviceCapabilities.MaxColorAttachments)
     {
         TELOS_LOG(LogCore, Error, "[RenderCore] Requested color attachment count exceeds device limits.");
         Destroy();
