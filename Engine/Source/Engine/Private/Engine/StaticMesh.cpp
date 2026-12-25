@@ -1249,6 +1249,8 @@ void RStaticMesh::ClearIndexData()
     FThreadContext::CheckGameThread("RStaticMesh::ClearIndexData");
     IndexBuffer.Reset();
     IndirectArguments.Reset();
+    TileBounds.Reset();
+    TileCommandSource.Reset();
     IndirectDrawCount = 0;
     IndexData.Empty();
     IndexCount = 0;
@@ -1476,10 +1478,26 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
             return false;
     }
 
+    TSharedPtr<FStorageBuffer> NewTileCommandSource;
+    if (TileDrawArguments.size() > 1)
+    {
+        const uint64_t SourceBytes =
+            static_cast<uint64_t>(TileDrawArguments.size())
+            * sizeof(FStaticMeshIndexedIndirectArguments);
+        FRHIStorageBufferDesc SourceDesc;
+        SourceDesc.Size = SourceBytes;
+        SourceDesc.Access = ERHIAccess::Read;
+        SourceDesc.DebugName = "StaticMesh16BitTileSourceCommands";
+        NewTileCommandSource = MakeShared<FStorageBuffer>();
+        if (!NewTileCommandSource->Create(Device, SourceDesc, TileDrawArguments.data()))
+            return false;
+    }
+
     VertexBuffer = eastl::move(NewVertexBuffer);
     IndexBuffer = eastl::move(NewIndexBuffer);
     IndirectArguments = eastl::move(NewIndirectArguments);
     TileBounds = eastl::move(NewTileBounds);
+    TileCommandSource = eastl::move(NewTileCommandSource);
     IndirectDrawCount = static_cast<uint32_t>(TileDrawArguments.size());
     this->RuntimeVertexCount = NewRuntimeVertexCount;
     return true;
@@ -1492,6 +1510,7 @@ void RStaticMesh::ReleaseResources()
     IndexBuffer.Reset();
     IndirectArguments.Reset();
     TileBounds.Reset();
+    TileCommandSource.Reset();
     IndirectDrawCount = 0;
     RuntimeVertexCount = 0;
 }
