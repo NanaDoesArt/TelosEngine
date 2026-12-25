@@ -94,6 +94,9 @@ public:
     void SetTexture(const FString& Name, const TSharedPtr<FTexture>& Texture);
     void ClearParameters();
     bool HasSameParameters(const FMaterial& Other) const;
+    // Content fingerprint for scene ordering. Equal parameter snapshots produce equal hashes;
+    // callers must still use HasSameParameters() to confirm compatibility.
+    uint64_t GetBatchingHash() const;
     bool HasSameSnapshot(const FMaterial& Other) const;
     bool HasSameTextureResources(const FMaterial& Other) const;
 

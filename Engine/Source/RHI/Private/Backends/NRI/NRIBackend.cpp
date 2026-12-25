@@ -3129,7 +3129,7 @@ bool FNRIDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API,
 {
     uint32_t AdapterCount = 0;
     nri::Result Result = nri::nriEnumerateAdapters(nullptr, AdapterCount, API);
-    if (Result != nri::Result::SUCCESS || AdapterCount == 0 || Desc.AdapterIndex >= AdapterCount)
+    if (Result != nri::Result::SUCCESS || AdapterCount == 0)
         return false;
 
     std::vector<nri::AdapterDesc> Adapters(AdapterCount);
@@ -3137,8 +3137,59 @@ bool FNRIDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API,
     if (Result != nri::Result::SUCCESS)
         return false;
 
-    OutAdapter = Adapters[Desc.AdapterIndex];
-    return (static_cast<uint32_t>(OutAdapter.supportedGraphicsAPIs) & static_cast<uint32_t>(API)) != 0;
+    // A non-zero AdapterIndex is an explicit caller choice. Index zero remains
+    // the automatic/default choice when high-performance selection is enabled.
+    if (Desc.AdapterIndex != 0 || !Desc.bPreferHighPerformance)
+    {
+        if (Desc.AdapterIndex >= AdapterCount)
+            return false;
+        OutAdapter = Adapters[Desc.AdapterIndex];
+        return (static_cast<uint32_t>(OutAdapter.supportedGraphicsAPIs)
+            & static_cast<uint32_t>(API)) != 0;
+    }
+
+    const auto GetArchitectureRank = [](nri::Architecture Architecture) -> uint32_t
+    {
+        switch (Architecture)
+        {
+        case nri::Architecture::DISCRETE: return 4;
+        case nri::Architecture::INTEGRATED: return 3;
+        case nri::Architecture::UNKNOWN: return 2;
+        case nri::Architecture::VIRTUAL: return 1;
+        case nri::Architecture::SOFTWARE: return 0;
+        default: return 0;
+        }
+    };
+
+    const nri::AdapterDesc* BestAdapter = nullptr;
+    uint32_t BestArchitectureRank = 0;
+    for (const nri::AdapterDesc& Adapter : Adapters)
+    {
+        if ((static_cast<uint32_t>(Adapter.supportedGraphicsAPIs)
+                & static_cast<uint32_t>(API)) == 0)
+        {
+            continue;
+        }
+
+        const uint32_t ArchitectureRank = GetArchitectureRank(Adapter.architecture);
+        if (!BestAdapter
+            || ArchitectureRank > BestArchitectureRank
+            || (ArchitectureRank == BestArchitectureRank
+                && Adapter.videoMemorySize > BestAdapter->videoMemorySize)
+            || (ArchitectureRank == BestArchitectureRank
+                && Adapter.videoMemorySize == BestAdapter->videoMemorySize
+                && Adapter.sharedSystemMemorySize > BestAdapter->sharedSystemMemorySize))
+        {
+            BestAdapter = &Adapter;
+            BestArchitectureRank = ArchitectureRank;
+        }
+    }
+
+    if (!BestAdapter)
+        return false;
+
+    OutAdapter = *BestAdapter;
+    return true;
 }
 
 bool FNRIDevice::LoadInterfaces()

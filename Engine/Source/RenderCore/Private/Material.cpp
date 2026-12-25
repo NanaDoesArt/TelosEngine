@@ -55,6 +55,92 @@ namespace
         return Hash == 0 ? 1 : Hash;
     }
 
+    constexpr uint64_t MaterialBatchHashOffset = 1469598103934665603ull;
+    constexpr uint64_t MaterialBatchHashPrime = 1099511628211ull;
+
+    void MixMaterialHashByte(uint64_t& Hash, uint8_t Value)
+    {
+        Hash ^= Value;
+        Hash *= MaterialBatchHashPrime;
+    }
+
+    void MixMaterialHashInteger(uint64_t& Hash, uint64_t Value)
+    {
+        for (uint32_t Shift = 0; Shift < 64; Shift += 8)
+            MixMaterialHashByte(Hash, static_cast<uint8_t>(Value >> Shift));
+    }
+
+    void MixMaterialHashString(uint64_t& Hash, const FString& Value)
+    {
+        const char* Text = Value.CStr();
+        uint64_t Length = 0;
+        if (Text)
+            while (Text[Length] != '\\0')
+                ++Length;
+        MixMaterialHashInteger(Hash, Length);
+        for (uint64_t Index = 0; Index < Length; ++Index)
+            MixMaterialHashByte(Hash, static_cast<uint8_t>(Text[Index]));
+    }
+
+    void MixMaterialHashBytes(uint64_t& Hash, const TArray<uint8_t>& Bytes)
+    {
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(Bytes.Num()));
+        for (uint8_t Byte : Bytes)
+            MixMaterialHashByte(Hash, Byte);
+    }
+
+    void MixMaterialHashFloat(uint64_t& Hash, float Value)
+    {
+        // FRenderPipelineState equality treats +0 and -0 as equal.
+        uint32_t Bits = 0;
+        if (Value != 0.0f)
+            std::memcpy(&Bits, &Value, sizeof(Bits));
+        MixMaterialHashInteger(Hash, Bits);
+    }
+
+    void MixMaterialHashStencilFace(uint64_t& Hash, const FRenderStencilFaceState& Face)
+    {
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(Face.Compare));
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(Face.StencilFail));
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(Face.DepthFail));
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(Face.Pass));
+    }
+
+    void MixMaterialHashPipelineState(uint64_t& Hash, const FRenderPipelineState& State)
+    {
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(State.CullMode));
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(State.DepthCompare));
+        MixMaterialHashInteger(Hash, State.bDepthTest);
+        MixMaterialHashInteger(Hash, State.bDepthWrite);
+        MixMaterialHashInteger(Hash, State.bBlendEnabled);
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(State.FrontFace));
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(State.PolygonMode));
+        MixMaterialHashInteger(Hash, State.bDepthClampEnabled);
+        MixMaterialHashInteger(Hash, State.bDepthBiasEnabled);
+        MixMaterialHashFloat(Hash, State.DepthBiasConstant);
+        MixMaterialHashFloat(Hash, State.DepthBiasSlope);
+        MixMaterialHashFloat(Hash, State.DepthBiasClamp);
+        MixMaterialHashInteger(Hash, State.bStencilTest);
+        MixMaterialHashInteger(Hash, State.StencilReadMask);
+        MixMaterialHashInteger(Hash, State.StencilWriteMask);
+        MixMaterialHashStencilFace(Hash, State.FrontStencil);
+        MixMaterialHashStencilFace(Hash, State.BackStencil);
+        MixMaterialHashInteger(Hash, State.bAlphaToCoverage);
+        MixMaterialHashInteger(Hash, State.SampleCount);
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(State.ColorBlendStates.Num()));
+        for (const FRenderBlendAttachmentState& Blend : State.ColorBlendStates)
+        {
+            MixMaterialHashInteger(Hash, Blend.bEnabled);
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.SourceColor));
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.DestinationColor));
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.ColorOperation));
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.SourceAlpha));
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.DestinationAlpha));
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.AlphaOperation));
+            MixMaterialHashInteger(Hash, static_cast<uint64_t>(Blend.WriteMask));
+        }
+    }
+
     bool AreMaterialShaderSourcesEqual(
         const FShaderProgramSourceDesc& A,
         const FShaderProgramSourceDesc& B)
@@ -602,6 +688,56 @@ bool FMaterial::HasSameParameters(const FMaterial& Other) const
             return false;
     }
     return true;
+}
+
+uint64_t FMaterial::GetBatchingHash() const
+{
+    uint64_t Hash = MaterialBatchHashOffset;
+
+    // Shader identity is relevant to scene sorting even when the scene primitive
+    // resolves its program through this material rather than FDrawItem::Program.
+    MixMaterialHashInteger(Hash, reinterpret_cast<std::uintptr_t>(Program.Get()));
+    MixMaterialHashInteger(Hash, ShaderSourceHash);
+    MixMaterialHashPipelineState(Hash, PipelineState);
+
+    MixMaterialHashInteger(Hash, static_cast<uint64_t>(UniformValues.Num()));
+    for (const FMaterialUniformValue& Value : UniformValues)
+    {
+        MixMaterialHashString(Hash, Value.Uniform.GetDesc().Name);
+        MixMaterialHashInteger(Hash, Value.Count);
+        MixMaterialHashBytes(Hash, Value.Data);
+    }
+
+    MixMaterialHashInteger(Hash, static_cast<uint64_t>(NamedUniformValues.Num()));
+    for (const FMaterialNamedUniformValue& Value : NamedUniformValues)
+    {
+        MixMaterialHashString(Hash, Value.Name);
+        MixMaterialHashInteger(Hash, static_cast<uint64_t>(Value.Type));
+        MixMaterialHashInteger(Hash, Value.Count);
+        MixMaterialHashBytes(Hash, Value.Data);
+    }
+
+    MixMaterialHashInteger(Hash, static_cast<uint64_t>(TextureBindings.Num()));
+    for (const FDrawTextureBinding& Binding : TextureBindings)
+    {
+        MixMaterialHashInteger(Hash, Binding.Stage);
+        MixMaterialHashString(Hash, Binding.SamplerUniform.GetDesc().Name);
+        MixMaterialHashInteger(Hash, reinterpret_cast<std::uintptr_t>(Binding.Texture.Get()));
+        MixMaterialHashInteger(Hash, Binding.Texture.IsValid()
+            ? Binding.Texture->GetGeneration() : 0);
+    }
+
+    MixMaterialHashInteger(Hash, static_cast<uint64_t>(NamedTextureValues.Num()));
+    for (const FMaterialNamedTextureValue& Value : NamedTextureValues)
+    {
+        MixMaterialHashString(Hash, Value.Name);
+        MixMaterialHashInteger(Hash, reinterpret_cast<std::uintptr_t>(Value.Texture.Get()));
+        MixMaterialHashInteger(Hash, Value.Texture.IsValid()
+            ? Value.Texture->GetGeneration() : 0);
+    }
+
+    // Reserve zero as an obvious "no material fingerprint" sentinel.
+    return Hash == 0 ? 1 : Hash;
 }
 
 bool FMaterial::HasSameSnapshot(const FMaterial& Other) const

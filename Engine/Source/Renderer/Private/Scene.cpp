@@ -63,6 +63,8 @@ namespace
 
         uint64_t Hash = SceneSortHashOffset;
         MixSortValue(Hash, reinterpret_cast<std::uintptr_t>(Primitive.Program.Get()));
+        MixSortValue(Hash, Primitive.Material.IsValid()
+            ? Primitive.Material->GetBatchingHash() : 0);
 
         const FRenderPipelineState& State = Primitive.PipelineState;
         MixSortValue(Hash, static_cast<uint64_t>(State.CullMode));
