@@ -36,6 +36,8 @@ struct RenderCore_API FDrawItem
     uint32_t IndexCount = 0;
     uint32_t FirstVertex = 0;
     uint32_t FirstIndex = 0;
+    // Signed base-vertex adjustment applied to every index in the draw.
+    int32_t VertexOffset = 0;
 
     float BoundsCenter[3] = { 0.0f, 0.0f, 0.0f };
     float BoundsRadius = 0.0f;
