@@ -365,6 +365,19 @@ public:
         return Index < static_cast<uint32_t>(AdditionalColorStates.Num())
             ? AdditionalColorStates[static_cast<int32_t>(Index)] : ERHIResourceState::Undefined;
     }
+    bool HasInitializedAttachmentContents() const
+    {
+        if (ColorTexture.GetRHITextureView()
+            && ColorState == ERHIResourceState::Undefined)
+            return false;
+        for (ERHIResourceState State : AdditionalColorStates)
+            if (State == ERHIResourceState::Undefined)
+                return false;
+        if (DepthTexture.GetRHITextureView()
+            && DepthState == ERHIResourceState::Undefined)
+            return false;
+        return true;
+    }
 
 private:
     friend class FRenderPass;

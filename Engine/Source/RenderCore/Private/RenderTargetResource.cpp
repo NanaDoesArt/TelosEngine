@@ -2391,9 +2391,10 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
             return false;
         }
         const FRHIFormatCapabilities FormatCaps = Device->GetFormatCapabilities(NativeFormat);
-        if (!FormatCaps.bIsKnown || !FormatCaps.bRenderTarget)
+        if (!FormatCaps.bIsKnown || !FormatCaps.bRenderTarget || !FormatCaps.bSampled)
         {
-            TELOS_LOG(LogCore, Error, "[RenderCore] Additional color attachment format is not renderable.");
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore] Additional color attachment format must support render-target and sampled usage.");
             Destroy();
             return false;
         }

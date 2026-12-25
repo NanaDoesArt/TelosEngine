@@ -307,7 +307,8 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
         return nullptr;
 
     FRenderTargetResource* Target = Output->GetRenderTargetResource();
-    if (!Target || Target->GetRenderDevice() != &Device)
+    if (!Target || Target->GetRenderDevice() != &Device
+        || (!bClear && !Target->HasInitializedAttachmentContents()))
         return nullptr;
     for (const FRDGTextureAccess& Access : Textures)
     {
