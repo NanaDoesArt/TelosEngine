@@ -104,6 +104,15 @@ private:
 
     struct FImplementation;
     bool Initialize(FRenderDevice& Device);
+    bool Allocate(
+        bool bVertexBuffer,
+        uint64_t Size,
+        uint64_t Alignment,
+        const void* InitialData,
+        ERHIResourceState FinalState,
+        FAllocation& OutAllocation);
+    void Release(bool bVertexBuffer, const FAllocation& Allocation);
+    IRHIBuffer* GetBuffer(bool bVertexBuffer, const FAllocation& Allocation) const;
     void Shutdown();
     bool AllocateVertex(
         const FRenderVertexBufferDesc& Desc, const void* InitialData, FAllocation& OutAllocation);
