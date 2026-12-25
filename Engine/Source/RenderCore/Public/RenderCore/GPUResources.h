@@ -368,12 +368,18 @@ public:
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool Dispatch(uint32_t GroupCountX, uint32_t GroupCountY = 1, uint32_t GroupCountZ = 1);
+    bool PrepareResourceBarriers(const TArray<FRHIResourceBarrierDesc>& Barriers);
+    // Abandons a command list that has not been submitted.
+    bool Abort();
+    bool IsRecording() const { return bRecording; }
+    bool IsAsyncQueue() const;
     // Make this compute submission wait for a previously submitted graphics pass.
     // Useful when reusing an indirect-argument buffer that graphics just consumed.
     bool WaitForRenderPass(const FRenderPass& RenderPass);
     // Wait on the device graphics-retirement timeline before rewriting resources
     // that the previous graphics submission may still be reading.
     bool WaitForGraphicsRetirement();
+    bool WaitForGraphicsRetirement(uint64_t ThroughValue);
     bool End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 private:
@@ -401,6 +407,7 @@ private:
     TArray<uint32_t> BoundTextureSlots;
     // Encoded (RegisterSpace << 32) | Binding keys for storage resources.
     TArray<uint64_t> BoundStorageBindings;
+    bool bRecording = false;
 
     bool AreProgramResourcesBound() const;
     void MarkTextureBinding(uint32_t BindingSlot);

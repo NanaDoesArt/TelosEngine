@@ -1182,6 +1182,9 @@ bool FRenderPass::WaitForComputePass(const FComputePass& ComputePass)
         return false;
     }
 
+    if (Queue == ComputePass.Queue)
+        return true;
+
     for (FRHIQueueFencePoint& Existing : PendingComputeWaits)
     {
         if (Existing.Fence != ComputePass.Fence.Get())

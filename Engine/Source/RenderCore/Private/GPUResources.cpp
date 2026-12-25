@@ -2090,6 +2090,11 @@ bool FComputePass::Create(FRenderDevice& InDevice, const char*)
 
 void FComputePass::Destroy()
 {
+    if (bRecording && CommandList.IsValid())
+    {
+        CommandList->End();
+        bRecording = false;
+    }
     if (Fence.IsValid() && FenceValue)
     {
         if (!RHIIsSuccess(Fence->Wait(FenceValue, UINT64_MAX)) && Device)
@@ -2112,6 +2117,7 @@ void FComputePass::Destroy()
     Queue = nullptr;
     QueueType = ERHICommandQueueType::Compute;
     FenceValue = 0;
+    bRecording = false;
 }
 
 bool FComputePass::IsValid() const
@@ -2139,12 +2145,15 @@ bool FComputePass::Begin()
     PendingQueueWaits.Empty();
     BoundTextureSlots.Empty();
     BoundStorageBindings.Empty();
-    return CommandList->Begin();
+    if (!CommandList->Begin())
+        return false;
+    bRecording = true;
+    return true;
 }
 
 bool FComputePass::BindProgram(FShaderProgram& InProgram)
 {
-    if (!IsValid() || !InProgram.IsCompute() || !InProgram.IsValid())
+    if (!bRecording || !IsValid() || !InProgram.IsCompute() || !InProgram.IsValid())
         return false;
 
     // One compute pipeline may be used repeatedly within a pass. Switching to a
@@ -2180,7 +2189,7 @@ bool FComputePass::BindProgram(FShaderProgram& InProgram)
 
 bool FComputePass::BindProgram(const TSharedPtr<FShaderProgram>& InProgram)
 {
-    if (!InProgram.IsValid() || (Program && Program != InProgram.Get()))
+    if (!bRecording || !InProgram.IsValid() || (Program && Program != InProgram.Get()))
         return false;
 
     // Keep the program alive even if pipeline/binding setup reports failure
@@ -2301,7 +2310,7 @@ bool FComputePass::BindStorageBuffer(
     FStorageBuffer& Buffer,
     ERHIAccess Access)
 {
-    if (!Program || !Buffer.IsValid())
+    if (!bRecording || !Program || !Buffer.IsValid())
         return false;
 
     const ERHIResourceState RequiredState = Access == ERHIAccess::Read
@@ -2363,7 +2372,7 @@ bool FComputePass::BindStorageTexture(
     FTexture& Texture,
     ERHIAccess)
 {
-    if (!Program || !Texture.IsValid())
+    if (!bRecording || !Program || !Texture.IsValid())
         return false;
 
     for (const FShaderProgramParameter& Parameter : Program->Parameters)
@@ -2405,13 +2414,13 @@ bool FComputePass::BindStorageTexture(
 
 bool FComputePass::SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count)
 {
-    return Program && Uniform.IsValid()
+    return bRecording && Program && Uniform.IsValid()
         && Program->SetUniform(*this, Uniform.GetDesc().Name.CStr(), Data, Count);
 }
 
 bool FComputePass::BindTexture(uint8_t, const FShaderUniform& Sampler, FTexture& Texture)
 {
-    if (!Program || !Sampler.IsValid()
+    if (!bRecording || !Program || !Sampler.IsValid()
         || !Program->BindTexture(*this, Sampler.GetDesc().Name.CStr(), Texture))
         return false;
 
@@ -2445,7 +2454,7 @@ bool FComputePass::BindTexture(
 
 bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t GroupCountZ)
 {
-    return IsValid() && Program && Pipeline.IsValid()
+    return bRecording && IsValid() && Program && Pipeline.IsValid()
         && AreProgramResourcesBound()
         && RefreshProgramBindings(*Program)
         && CommandList->Dispatch(GroupCountX, GroupCountY, GroupCountZ);
@@ -2453,7 +2462,7 @@ bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t
 
 bool FComputePass::WaitForRenderPass(const FRenderPass& RenderPass)
 {
-    if (!IsValid() || RenderPass.bRecording || RenderPass.bHasActiveFrame
+    if (!bRecording || !IsValid() || RenderPass.bRecording || RenderPass.bHasActiveFrame
         || RenderPass.Device != Device
         || RenderPass.ActiveFrameIndex >= static_cast<uint32_t>(RenderPass.FrameResources.Num()))
     {
@@ -2487,14 +2496,20 @@ bool FComputePass::WaitForRenderPass(const FRenderPass& RenderPass)
 
 bool FComputePass::WaitForGraphicsRetirement()
 {
-    if (!IsValid() || !RenderDevice)
+    return RenderDevice
+        && WaitForGraphicsRetirement(RenderDevice->GetCommittedGraphicsRetirementValue());
+}
+
+bool FComputePass::WaitForGraphicsRetirement(uint64_t ThroughValue)
+{
+    if (!bRecording || !IsValid() || !RenderDevice)
         return false;
+    if (ThroughValue == 0)
+        return true;
 
     IRHIFence* RetirementFence = RenderDevice->GetGraphicsRetirementFence();
-    const uint64_t RetirementValue =
-        RenderDevice->GetCommittedGraphicsRetirementValue();
-    if (!RetirementFence || RetirementValue == 0)
-        return true;
+    if (!RetirementFence)
+        return false;
 
     if (Queue == Device->GetCommandQueue(ERHICommandQueueType::Graphics))
         return true;
@@ -2503,21 +2518,60 @@ bool FComputePass::WaitForGraphicsRetirement()
     {
         if (Existing.Fence != RetirementFence)
             continue;
-        Existing.Value = std::max(Existing.Value, RetirementValue);
+        Existing.Value = std::max(Existing.Value, ThroughValue);
         return true;
     }
 
     FRHIQueueFencePoint Wait;
     Wait.Fence = RetirementFence;
-    Wait.Value = RetirementValue;
+    Wait.Value = ThroughValue;
     PendingQueueWaits.Add(Wait);
     return true;
 }
 
+bool FComputePass::IsAsyncQueue() const
+{
+    return Queue && Device
+        && Queue != Device->GetCommandQueue(ERHICommandQueueType::Graphics);
+}
+
+bool FComputePass::PrepareResourceBarriers(
+    const TArray<FRHIResourceBarrierDesc>& Barriers)
+{
+    if (!bRecording || !CommandList.IsValid())
+        return false;
+
+    for (int32_t Index = 0; Index < Barriers.Num(); ++Index)
+    {
+        const FRHIResourceBarrierDesc& Barrier = Barriers[Index];
+        if (!Barrier.Resource || !Barrier.Resource->IsValid()
+            || Barrier.After == ERHIResourceState::Undefined)
+            return false;
+        for (int32_t Previous = 0; Previous < Index; ++Previous)
+            if (Barriers[Previous].Resource == Barrier.Resource)
+                return false;
+    }
+
+    return Barriers.IsEmpty()
+        || CommandList->ResourceBarrier(Barriers.GetData(),
+            static_cast<uint32_t>(Barriers.Num()));
+}
+
+bool FComputePass::Abort()
+{
+    if (!bRecording || !CommandList.IsValid())
+        return false;
+    const bool bEnded = CommandList->End();
+    bRecording = false;
+    PendingQueueWaits.Empty();
+    return bEnded;
+}
+
 bool FComputePass::End()
 {
-    if (!IsValid() || !CommandList->End())
+    if (!bRecording || !IsValid() || !CommandList->End())
         return false;
+    bRecording = false;
 
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(CommandList.Get());
