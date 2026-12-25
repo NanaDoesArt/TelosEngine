@@ -258,6 +258,8 @@ struct FRHIStorageBufferDesc : FRHIBufferCreateDesc
 {
     FRHIStorageBufferDesc() { Usage = ERHIBufferUsageFlags::Storage; }
     ERHIAccess Access = ERHIAccess::ReadWrite;
+    // Enables this storage buffer to be consumed by indirect draw/dispatch commands.
+    bool bIndirectArguments = false;
 
     bool IsValid() const
     {
