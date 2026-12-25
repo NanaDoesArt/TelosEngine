@@ -238,7 +238,7 @@ bool FMaterialResolver::Resolve(
             continue;
         }
 
-        TSharedPtr<FMaterial> Existing = Entry.Snapshot.Lock();
+        TSharedPtr<const FMaterial> Existing = Entry.Snapshot.Lock();
         if (Existing.IsValid() && Existing->HasSameSnapshot(Candidate))
         {
             OutMaterial = eastl::move(Existing);
