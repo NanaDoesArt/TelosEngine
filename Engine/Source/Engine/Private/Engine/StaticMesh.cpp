@@ -40,7 +40,9 @@ namespace
         case ERenderVertexFormat::SNorm8x4:
             return 4;
         case ERenderVertexFormat::Float16x3:
-            return 6;
+            // NRI exposes RGBA16_SFLOAT but not RGB16_SFLOAT. Float16x3 is
+            // represented as three logical components in an eight-byte fetch.
+            return 8;
         default:
             return 0;
         }
@@ -964,6 +966,11 @@ namespace
                         std::memcpy(&Value, Source + Component * sizeof(float), sizeof(Value));
                         const uint16_t Half = FloatToHalf(Value);
                         std::memcpy(Destination + Component * sizeof(uint16_t), &Half, sizeof(Half));
+                    }
+                    if (DestinationAttribute.Format == ERenderVertexFormat::Float16x3)
+                    {
+                        const uint16_t Padding = FloatToHalf(1.0f);
+                        std::memcpy(Destination + 3 * sizeof(uint16_t), &Padding, sizeof(Padding));
                     }
                 }
                 else if (DestinationAttribute.Format == ERenderVertexFormat::SNorm8x4)
