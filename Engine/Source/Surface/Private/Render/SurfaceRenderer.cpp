@@ -70,40 +70,15 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
 
     FRenderTargetResource& Resource = Target->GetResource();
     FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window.GetGameResolution() };
-    const bool bSkipBackgroundClear = Compositor->HasOpaqueFullscreenBase(Context);
-    const int32_t LayerCount = Compositor->GetNumLayers();
-    FRenderPass* BackgroundPass = Resource.GetPrimaryPass();
-    if (!bSkipBackgroundClear && !BackgroundPass)
-        return;
+    Context.BackgroundColor = Target->GetClearColor();
 
-    // A fullscreen opaque base needs no clear. With layers that do not cover
-    // the whole target, keep the full-target clear pass; a partial layer's
-    // render area cannot correctly clear pixels outside its own viewport.
-    // With no layers, combine clear and presentation in one full-target pass.
     const bool bBeganFrame = Resource.BeginFrame();
     if (!bBeganFrame)
         return;
 
-    if (!bSkipBackgroundClear && LayerCount == 0)
-    {
-        BackgroundPass->SetClearColor(Target->GetClearColor());
-        if (BackgroundPass->Begin(Resource, Resource.GetRect(), true))
-            BackgroundPass->End(true);
-    }
-    else
-    {
-        if (!bSkipBackgroundClear)
-        {
-            BackgroundPass->SetClearColor(Target->GetClearColor());
-            if (BackgroundPass->Begin(Resource, Resource.GetRect(), true))
-                BackgroundPass->End();
-        }
-
-        Compositor->Render(Context);
-    }
-
-    // The final render pass may have performed the present transition and
-    // signaled the window-frame fence as part of its own queue submission.
+    // Surface builds the ordered layer sequence in one RDG. Its final pass
+    // presents; EndFrame remains the failure fallback.
+    Compositor->Render(Context);
     const bool bFrameEnded = !Resource.IsFrameActive() || Resource.EndFrame();
     if (!bFrameEnded)
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");

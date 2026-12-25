@@ -275,14 +275,17 @@ bool FRDGPassContext::Prepare(FRenderPass& Pass) const
     for (const FRDGTextureAccess& Access : Textures)
     {
         FRDGTexture* Texture = Access.Texture;
+        if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access)
+            && !IsDepthFormat(Texture->Desc.Format))
+        {
+            if (!Texture->GetRenderTargetResource())
+                return false;
+            continue;
+        }
+
         FTexture* Resource = Texture ? Texture->GetTexture() : nullptr;
         if (!Resource || !Resource->IsValid())
             return false;
-
-        // Render-target writes use the target's attachment state tracker. This
-        // also permits depth ReadWrite attachment use without shader sampling.
-        if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
-            continue;
 
         if (IsDepthFormat(Texture->Desc.Format) && IsReadAccess(Access.Access)
             && !Texture->Desc.bSampleable)
@@ -355,13 +358,26 @@ FRenderPass* FRDGPassContext::BeginRenderPass(
     if (!Pass)
         return nullptr;
 
+    bool bGraphManagesOutputDepth = false;
+    for (const FRDGTextureAccess& Access : Textures)
+    {
+        // Suppress the target's implicit depth transitions whenever the graph
+        // declares its depth attachment, whether this pass reads or writes it.
+        if (Access.Texture && Access.Texture->bExternalDepthAttachment
+            && Access.Texture->GetRenderTargetResource() == Target)
+        {
+            bGraphManagesOutputDepth = true;
+            break;
+        }
+    }
+
     ActiveOutput = Output;
     if (!Prepare(*Pass))
     {
         ActiveOutput = nullptr;
         return nullptr;
     }
-    if (!Pass->Begin(*Target, Viewport, bClear))
+    if (!Pass->Begin(*Target, Viewport, bClear, bGraphManagesOutputDepth))
     {
         Pass->DiscardPreparedResourceBarriers();
         ActiveOutput = nullptr;
@@ -393,12 +409,12 @@ FRenderPass* FRDGPassContext::BeginRenderPass(
     return Pass;
 }
 
-bool FRDGPassContext::EndRenderPass()
+bool FRDGPassContext::EndRenderPass(bool bPresentWindowFrame)
 {
     if (!ActiveRenderPass || !bBeganRenderPass || bEndedRenderPass)
         return false;
 
-    bRenderPassSucceeded = ActiveRenderPass->End(false);
+    bRenderPassSucceeded = ActiveRenderPass->End(bPresentWindowFrame);
     ActiveRenderPass = nullptr;
     bEndedRenderPass = true;
     bPreviousComputeDependenciesQueued =
@@ -560,6 +576,70 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     return Textures[Textures.Num() - 1].Get();
 }
 
+FRDGTextureRef FRDGBuilder::RegisterExternalRenderTarget(
+    FRenderTargetResource& Target,
+    uint32_t ColorAttachmentIndex)
+{
+    if (bExecuting || !Target.IsValid() || !Target.GetRenderDevice())
+        return nullptr;
+
+    if (FTexture* Texture = Target.GetColorTexture(ColorAttachmentIndex))
+        return RegisterExternalTexture(
+            *Texture, Target.GetColorResourceState(ColorAttachmentIndex),
+            &Target, ColorAttachmentIndex);
+
+    FTextureDesc Desc;
+    if (!Target.GetColorAttachmentDesc(ColorAttachmentIndex, Desc)
+        || !Desc.bRenderTarget)
+        return nullptr;
+
+    for (const TUniquePtr<FRDGTexture>& Existing : Textures)
+    {
+        if (Existing->bExternal && Existing->ExternalTarget == &Target
+            && !Existing->bExternalDepthAttachment
+            && Existing->ExternalColorAttachmentIndex == ColorAttachmentIndex)
+            return Existing.Get();
+    }
+
+    TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(Desc));
+    GraphTexture->Owner = this;
+    GraphTexture->GraphIndex = Textures.Num();
+    GraphTexture->ExternalTarget = &Target;
+    GraphTexture->ExternalColorAttachmentIndex = ColorAttachmentIndex;
+    GraphTexture->bExternal = true;
+    GraphTexture->CurrentState = Target.GetColorResourceState(ColorAttachmentIndex);
+    Textures.Add(eastl::move(GraphTexture));
+    return Textures[Textures.Num() - 1].Get();
+}
+
+FRDGTextureRef FRDGBuilder::RegisterExternalDepthTexture(FRenderTargetResource& Target)
+{
+    if (bExecuting || !Target.IsValid() || !Target.GetRenderDevice())
+        return nullptr;
+
+    FTexture* DepthTexture = Target.GetDepthTexture();
+    if (!DepthTexture || !DepthTexture->IsValid())
+        return nullptr;
+
+    for (const TUniquePtr<FRDGTexture>& Existing : Textures)
+    {
+        if (Existing->bExternal && Existing->ExternalTarget == &Target
+            && Existing->bExternalDepthAttachment)
+            return Existing->ExternalTexture == DepthTexture ? Existing.Get() : nullptr;
+    }
+
+    TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(DepthTexture->GetDesc()));
+    GraphTexture->Owner = this;
+    GraphTexture->GraphIndex = Textures.Num();
+    GraphTexture->ExternalTexture = DepthTexture;
+    GraphTexture->ExternalTarget = &Target;
+    GraphTexture->bExternalDepthAttachment = true;
+    GraphTexture->bExternal = true;
+    GraphTexture->CurrentState = Target.GetDepthResourceState();
+    Textures.Add(eastl::move(GraphTexture));
+    return Textures[Textures.Num() - 1].Get();
+}
+
 
 bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
 {
@@ -637,6 +717,7 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
             for (const FRDGTextureAccess& Access : Desc.Textures)
             {
                 if (Access.Texture
+                    && !Access.Texture->bExternalDepthAttachment
                     && Access.Texture->GetRenderTargetResource() == DeclaredOutputTarget
                     && Access.Texture->ExternalColorAttachmentIndex == Attachment
                     && IsWriteAccess(Access.Access))
@@ -1022,7 +1103,11 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         for (const FRDGTextureAccess& Access : Desc.Textures)
         {
             FRDGTexture* Texture = Access.Texture;
-            if (!Texture->Desc.bRenderTarget)
+            if (Texture->bExternalDepthAttachment && Texture->ExternalTarget)
+            {
+                Texture->ExternalTarget->SetDepthResourceState(Access.State);
+            }
+            else if (!Texture->Desc.bRenderTarget)
                 Texture->CurrentState = Access.State;
             else if (IsWriteAccess(Access.Access))
                 Texture->CurrentState = GetRenderTargetFinalState(Texture->Desc);

@@ -42,6 +42,7 @@ bool FSceneViewport::Create(
     TargetDesc.Height = TargetHeight;
     TargetDesc.ColorFormat = EPixelFormat::BGRA8;
     TargetDesc.DepthFormat = EPixelFormat::D24S8;
+    TargetDesc.bSampleableDepth = true;
     TargetDesc.bWindow = false;
 
     OwnedTarget = MakeUnique<FRenderTargetResource>();
@@ -258,9 +259,11 @@ void FSceneViewport::RenderPreparedScene(
         ? RenderGraph->RegisterExternalTexture(
             *SceneColorTexture, ERHIResourceState::ShaderResource, Resource, 0)
         : nullptr;
-    if (!SceneColor)
+    FRDGTextureRef SceneDepth = RenderGraph->RegisterExternalDepthTexture(*Resource);
+    if (!SceneColor || !SceneDepth)
     {
-        TELOS_LOG(LogCore, Warning, "[Engine] Failed to import the scene viewport color attachment into RDG.");
+        TELOS_LOG(LogCore, Warning,
+            "[Engine] Failed to import scene color/depth attachments into RDG.");
         ClearSceneTarget();
         return;
     }
@@ -272,6 +275,10 @@ void FSceneViewport::RenderPreparedScene(
     SceneColorOutput.Texture = SceneColor;
     SceneColorOutput.Access = ERDGResourceAccess::Write;
     SceneColorOutput.State = ERHIResourceState::ShaderResource;
+    FRDGTextureAccess& SceneDepthOutput = ScenePass.Textures.Emplace();
+    SceneDepthOutput.Texture = SceneDepth;
+    SceneDepthOutput.Access = ERDGResourceAccess::Write;
+    SceneDepthOutput.State = ERHIResourceState::DepthWrite;
     ScenePass.Execute.BindLambda(
         [this, &Context, &ViewFamily, SceneColor](FRDGPassContext& PassContext)
         {

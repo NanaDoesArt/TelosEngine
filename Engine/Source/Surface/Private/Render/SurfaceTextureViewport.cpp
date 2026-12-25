@@ -47,10 +47,50 @@ struct FragmentInput
     float2 UV : TEXCOORD0;
 };
 
+float Luma(float3 Color)
+{
+    return dot(Color, float3(0.299, 0.587, 0.114));
+}
+
 [shader("fragment")]
 float4 PSMain(FragmentInput input) : SV_Target0
 {
-    return u_sceneTexture.Sample(u_sceneSampler, input.UV);
+    float4 Center = u_sceneTexture.Sample(u_sceneSampler, input.UV);
+#if defined(SURFACE_ENABLE_FXAA)
+    uint TextureWidth = 0;
+    uint TextureHeight = 0;
+    u_sceneTexture.GetDimensions(TextureWidth, TextureHeight);
+    float2 Texel = 1.0 / float2(TextureWidth, TextureHeight);
+    float3 RGBNW = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(-1.0, -1.0)).rgb;
+    float3 RGBNE = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(1.0, -1.0)).rgb;
+    float3 RGBSW = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(-1.0, 1.0)).rgb;
+    float3 RGBSE = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(1.0, 1.0)).rgb;
+    float LumaNW = Luma(RGBNW);
+    float LumaNE = Luma(RGBNE);
+    float LumaSW = Luma(RGBSW);
+    float LumaSE = Luma(RGBSE);
+    float LumaM = Luma(Center.rgb);
+    float LumaMin = min(LumaM, min(min(LumaNW, LumaNE), min(LumaSW, LumaSE)));
+    float LumaMax = max(LumaM, max(max(LumaNW, LumaNE), max(LumaSW, LumaSE)));
+    float2 Direction;
+    Direction.x = -((LumaNW + LumaNE) - (LumaSW + LumaSE));
+    Direction.y = ((LumaNW + LumaSW) - (LumaNE + LumaSE));
+    float DirectionReduce = max((LumaNW + LumaNE + LumaSW + LumaSE) * 0.0625, 1.0 / 128.0);
+    float ReciprocalDirectionMin = 1.0 / (min(abs(Direction.x), abs(Direction.y)) + DirectionReduce);
+    Direction = clamp(Direction * ReciprocalDirectionMin,
+        float2(-8.0, -8.0), float2(8.0, 8.0)) * Texel;
+    float3 RGBa = 0.5 * (
+        u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * (1.0 / 3.0 - 0.5)).rgb
+        + u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * (2.0 / 3.0 - 0.5)).rgb);
+    float3 RGBb = RGBa * 0.5 + 0.25 * (
+        u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * -0.5).rgb
+        + u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * 0.5).rgb);
+    float LumaB = Luma(RGBb);
+    float3 Result = (LumaB < LumaMin || LumaB > LumaMax) ? RGBa : RGBb;
+    return float4(Result, Center.a);
+#else
+    return Center;
+#endif
 }
 )";
 }
@@ -116,6 +156,8 @@ bool FSurfaceTextureViewport::Create(
     FShaderProgramSourceDesc ShaderDesc;
     ShaderDesc.VertexSource = SurfaceTextureVertexShader;
     ShaderDesc.FragmentSource = SurfaceTextureFragmentShader;
+    if (Definition.bApplyFXAA)
+        ShaderDesc.Definitions.Add("SURFACE_ENABLE_FXAA=1");
     ShaderDesc.VertexEntryPoint = "VSMain";
     ShaderDesc.FragmentEntryPoint = "PSMain";
     ShaderDesc.DebugName = "SurfaceTextureComposite";
@@ -220,6 +262,75 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     EmitState.Reset();
     if (!Pass->End(Context.bIsFinalLayer))
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to end the scene-texture composition pass.");
+}
+
+bool FSurfaceTextureViewport::AddToRenderGraph(
+    FRDGBuilder& Graph,
+    FSurfaceRenderContext& Context,
+    FRDGTextureRef Output,
+    bool bFinalLayer,
+    bool bClearBeforeDraw)
+{
+    if (!IsViewportValid() || &Context.Target != Target || !Output || !Texture)
+        return false;
+
+    FRDGTextureRef Source = Graph.RegisterExternalTexture(
+        *Texture, ERHIResourceState::ShaderResource);
+    if (!Source)
+        return false;
+
+    const FIntRect PresentationRect = GetPresentationRect();
+    FRDGPassDesc PassDesc;
+    PassDesc.Name = Definition.DebugName;
+    PassDesc.Type = ERDGPassType::Graphics;
+
+    FRDGTextureAccess& OutputAccess = PassDesc.Textures.Emplace();
+    OutputAccess.Texture = Output;
+    OutputAccess.Access = ERDGResourceAccess::Write;
+    OutputAccess.State = ERHIResourceState::ShaderResource;
+
+    FRDGTextureAccess& SourceAccess = PassDesc.Textures.Emplace();
+    SourceAccess.Texture = Source;
+    SourceAccess.Access = ERDGResourceAccess::Read;
+    SourceAccess.State = ERHIResourceState::ShaderResource;
+
+    PassDesc.Execute.BindLambda(
+        [this, Output, PresentationRect, bFinalLayer, bClearBeforeDraw, &Context]
+        (FRDGPassContext& PassContext)
+        {
+            FRenderTargetResource* RenderTarget = PassContext.GetRenderTargetResource(Output);
+            if (!RenderTarget || !RenderTarget->GetPrimaryPass())
+                return false;
+
+            DrawList.Clear();
+            FDrawPacket& Packet = DrawList.AddPacket();
+            if (!DrawItem.BuildDrawPacket(*DrawItem.Program, Packet, DrawItem.Program))
+            {
+                DrawList.Clear();
+                return false;
+            }
+            if (!DrawList.PrepareForPass(*RenderTarget->GetPrimaryPass()))
+            {
+                DrawList.Clear();
+                return false;
+            }
+
+            RenderTarget->GetPrimaryPass()->SetClearColor(Context.BackgroundColor);
+            FRenderPass* ActivePass = PassContext.BeginRenderPass(
+                Output, PresentationRect, bClearBeforeDraw);
+            if (!ActivePass)
+            {
+                DrawList.Clear();
+                return false;
+            }
+
+            DrawList.Emit(*ActivePass, EmitState);
+            DrawList.Clear();
+            EmitState.Reset();
+            return PassContext.EndRenderPass(bFinalLayer);
+        });
+
+    return Graph.AddPass(PassDesc);
 }
 
 bool FSurfaceTextureViewport::CoversSurfaceOpaque(const FSurfaceRenderContext& Context) const

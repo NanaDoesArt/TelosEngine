@@ -57,6 +57,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     // The scene texture is rendered at game resolution and composed across the
     // physical drawable. Surface coordinates and the swapchain stay physical.
     SurfaceDefinition.bFillSurface = Definition.bFillSurface;
+    SurfaceDefinition.bApplyFXAA = Definition.bApplyFXAA;
     SurfaceDefinition.SortOrder = 10;
 
     TUniquePtr<FSurfaceTextureViewport> SurfaceLayer = MakeUnique<FSurfaceTextureViewport>();

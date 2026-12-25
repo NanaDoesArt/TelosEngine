@@ -49,7 +49,11 @@ public:
 
     bool IsValid() const;
     FRenderDevice* GetRenderDevice() const;
-    bool Begin(FRenderTargetResource& Target, const FIntRect& Viewport, bool bClear = true);
+    bool Begin(
+        FRenderTargetResource& Target,
+        const FIntRect& Viewport,
+        bool bClear = true,
+        bool bGraphManagedDepthTransitions = false);
     void SetClearColor(const FLinearColor& Color);
     void Clear();
     bool PrepareResourceBarrier(IRHIResource& Resource,
@@ -280,6 +284,7 @@ private:
     FRHIPipelineState PipelineState;
     FRHIColor ClearColor{0.055f, 0.065f, 0.085f, 1.0f};
     bool bRecording = false;
+    bool bGraphManagedDepthTransitions = false;
     bool bWindowPass = false;
     const char* DebugName = nullptr;
 
@@ -367,6 +372,9 @@ public:
         return Index < static_cast<uint32_t>(AdditionalColorStates.Num())
             ? AdditionalColorStates[static_cast<int32_t>(Index)] : ERHIResourceState::Undefined;
     }
+    ERHIResourceState GetDepthResourceState() const { return DepthState; }
+    void SetDepthResourceState(ERHIResourceState State) { DepthState = State; }
+    bool GetColorAttachmentDesc(uint32_t Attachment, FTextureDesc& OutDesc) const;
     bool HasInitializedAttachmentContents() const
     {
         if (ColorTexture.GetRHITextureView()

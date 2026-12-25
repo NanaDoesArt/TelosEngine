@@ -3,6 +3,8 @@
 #include "SurfaceAPI.h"
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
+#include "Math/Color.h"
+#include "RenderCore/RenderGraphResources.h"
 
 class FRenderTargetResource;
 
@@ -12,6 +14,7 @@ struct FSurfaceRenderContext
     FRenderTargetResource& Target;
     float DeltaSeconds = 0.0f;
     FIntPoint LogicalSize;
+    FLinearColor BackgroundColor{ 0.055f, 0.065f, 0.085f, 1.0f };
     bool bIsFinalLayer = false;
 };
 
@@ -22,6 +25,12 @@ public:
     virtual const char* GetLayerName() const = 0;
     virtual int32_t GetSortOrder() const = 0;
     virtual void Render(FSurfaceRenderContext& Context) = 0;
+    virtual bool AddToRenderGraph(
+        FRDGBuilder& Graph,
+        FSurfaceRenderContext& Context,
+        FRDGTextureRef Output,
+        bool bFinalLayer,
+        bool bClearBeforeDraw) = 0;
 
     // True only when this layer overwrites every target pixel without blending.
     // The compositor uses only its first layer to decide whether a background
@@ -44,4 +53,5 @@ public:
 
 private:
     TArray<ISurfaceRenderLayer*> Layers;
+    FRDGBuilder RenderGraph;
 };

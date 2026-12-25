@@ -65,6 +65,50 @@ void FSurfaceViewport::Render(FSurfaceRenderContext& Context)
     EndSurfacePass();
 }
 
+bool FSurfaceViewport::AddToRenderGraph(
+    FRDGBuilder& Graph,
+    FSurfaceRenderContext& Context,
+    FRDGTextureRef Output,
+    bool bFinalLayer,
+    bool bClearBeforeDraw)
+{
+    (void)bClearBeforeDraw;
+    if (!IsViewportValid() || &Context.Target != Target || !Output)
+        return false;
+
+    FIntRect PhysicalRect = Definition.Rect;
+    if (Context.LogicalSize.X > 0 && Context.LogicalSize.Y > 0)
+    {
+        const float ScaleX = static_cast<float>(Target->GetWidth()) / Context.LogicalSize.X;
+        const float ScaleY = static_cast<float>(Target->GetHeight()) / Context.LogicalSize.Y;
+        PhysicalRect = FIntRect(
+            static_cast<int32_t>(Definition.Rect.Min.X * ScaleX),
+            static_cast<int32_t>(Definition.Rect.Min.Y * ScaleY),
+            static_cast<int32_t>(Definition.Rect.Max.X * ScaleX),
+            static_cast<int32_t>(Definition.Rect.Max.Y * ScaleY));
+    }
+
+    FRDGPassDesc PassDesc;
+    PassDesc.Name = Definition.DebugName;
+    PassDesc.Type = ERDGPassType::Graphics;
+    FRDGTextureAccess& OutputAccess = PassDesc.Textures.Emplace();
+    OutputAccess.Texture = Output;
+    OutputAccess.Access = ERDGResourceAccess::Write;
+    OutputAccess.State = ERHIResourceState::ShaderResource;
+    PassDesc.Execute.BindLambda(
+        [this, Output, PhysicalRect, bFinalLayer](FRDGPassContext& PassContext)
+        {
+            FRenderTargetResource* RenderTarget = PassContext.GetRenderTargetResource(Output);
+            if (!RenderTarget || !RenderTarget->GetPrimaryPass())
+                return false;
+            RenderTarget->GetPrimaryPass()->SetClearColor(Definition.ClearColor);
+            if (!PassContext.BeginRenderPass(Output, PhysicalRect, true))
+                return false;
+            return PassContext.EndRenderPass(bFinalLayer);
+        });
+    return Graph.AddPass(PassDesc);
+}
+
 bool FSurfaceViewport::IsViewportValid() const
 {
     return Target != nullptr

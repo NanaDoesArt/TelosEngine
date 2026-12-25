@@ -268,10 +268,12 @@ namespace
     // Depth targets are attachments first. Sampling is an optional capability
     // reported separately as bSampled and is only required when a depth texture
     // explicitly asks for shader-resource usage.
-    bool IsUsableDepthFormat(IRHIDevice& Device, ERHIFormat Format)
+    bool IsUsableDepthFormat(
+        IRHIDevice& Device, ERHIFormat Format, bool bRequireSampled = false)
     {
         const FRHIFormatCapabilities Caps = Device.GetFormatCapabilities(Format);
         return Caps.bIsKnown && Caps.bDepthStencil
+            && (!bRequireSampled || Caps.bSampled)
             && (Caps.SupportedSampleCounts & (1u << 1)) != 0;
     }
 
@@ -367,7 +369,11 @@ bool FRenderPass::CreateFramebufferForPass()
         AcquiredColorImage, Target->AcquiredImageIndex, DebugName);
     return Frame.ActiveFramebuffer && Frame.ActiveFramebuffer->IsValid();
 }
-bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport, bool bClear)
+bool FRenderPass::Begin(
+    FRenderTargetResource& InTarget,
+    const FIntRect& Viewport,
+    bool bClear,
+    bool bInGraphManagedDepthTransitions)
 {
     if (!IsValid())
         return false;
@@ -519,6 +525,7 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         return false;
 
     Target = &InTarget;
+    bGraphManagedDepthTransitions = bInGraphManagedDepthTransitions;
     bWindowPass = Target->IsWindowTarget();
     const double FramebufferCreateStartSeconds =
         bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
@@ -560,14 +567,17 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         }
     }
 
-    if (IRHITextureView* DepthView = Target->DepthTexture.GetRHITextureView())
+    if (!bGraphManagedDepthTransitions)
     {
-        FRHIResourceBarrierDesc DepthBegin;
-        DepthBegin.Resource = DepthView;
-        DepthBegin.Before = Target->DepthState;
-        DepthBegin.After = ERHIResourceState::DepthWrite;
-        if (DepthBegin.Before != DepthBegin.After)
-            BeginBarriers.Add(DepthBegin);
+        if (IRHITextureView* DepthView = Target->DepthTexture.GetRHITextureView())
+        {
+            FRHIResourceBarrierDesc DepthBegin;
+            DepthBegin.Resource = DepthView;
+            DepthBegin.Before = Target->DepthState;
+            DepthBegin.After = ERHIResourceState::DepthWrite;
+            if (DepthBegin.Before != DepthBegin.After)
+                BeginBarriers.Add(DepthBegin);
+        }
     }
 
     // Graph-declared resources transition before entering the native render pass.
@@ -2219,7 +2229,8 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         }
     }
 
-    if (Target && Target->bSampleableDepth && Target->DepthTexture.GetRHITextureView())
+    if (!bGraphManagedDepthTransitions && Target
+        && Target->bSampleableDepth && Target->DepthTexture.GetRHITextureView())
     {
         FRHIResourceBarrierDesc DepthEnd;
         DepthEnd.Resource = Target->DepthTexture.GetRHITextureView();
@@ -2284,7 +2295,7 @@ bool FRenderPass::End(bool bPresentWindowFrame)
                 State = ERHIResourceState::ShaderResource;
         }
 
-        if (Target->DepthTexture.GetRHITextureView())
+        if (Target->DepthTexture.GetRHITextureView() && !bGraphManagedDepthTransitions)
             Target->DepthState = Target->bSampleableDepth
                 ? ERHIResourceState::DepthRead : ERHIResourceState::DepthWrite;
     }
@@ -2315,6 +2326,7 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     }
 
     bRecording = false;
+    bGraphManagedDepthTransitions = false;
     CurrentProgram = nullptr;
     CurrentPipeline = nullptr;
     CurrentBoundTextureSlots.Empty();
@@ -2359,6 +2371,7 @@ bool FRenderPass::Abort()
     Frame.ActiveUniformSlices.Empty();
 
     bRecording = false;
+    bGraphManagedDepthTransitions = false;
     CurrentProgram = nullptr;
     CurrentPipeline = nullptr;
     CurrentBoundTextureSlots.Empty();
@@ -2448,12 +2461,13 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
     }
     bColorStorage = Desc.bColorStorage;
     bSampleableDepth = Desc.bSampleableDepth;
-    if (DepthFormat != ERHIFormat::Unknown && !IsUsableDepthFormat(*Device, DepthFormat))
+    if (DepthFormat != ERHIFormat::Unknown
+        && !IsUsableDepthFormat(*Device, DepthFormat, bSampleableDepth))
     {
         const ERHIFormat PreferredDepthFormat = DepthFormat;
-        DepthFormat = IsUsableDepthFormat(*Device, ERHIFormat::D32Float)
+        DepthFormat = IsUsableDepthFormat(*Device, ERHIFormat::D32Float, bSampleableDepth)
             ? ERHIFormat::D32Float
-            : (IsUsableDepthFormat(*Device, ERHIFormat::D24S8)
+            : (IsUsableDepthFormat(*Device, ERHIFormat::D24S8, bSampleableDepth)
                 ? ERHIFormat::D24S8 : ERHIFormat::Unknown);
         if (DepthFormat == ERHIFormat::Unknown)
         {
@@ -2856,6 +2870,34 @@ bool FRenderTargetResource::IsValid() const
         : (Framebuffer.IsValid() && (ColorTexture.IsValid()
             || !AdditionalColorTextures.IsEmpty() || DepthTexture.IsValid()));
 }
+bool FRenderTargetResource::GetColorAttachmentDesc(
+    uint32_t Attachment, FTextureDesc& OutDesc) const
+{
+    if (!IsValid() || Attachment >= GetNumColorAttachments())
+        return false;
+    if (const FTexture* ExistingTexture = GetColorTexture(Attachment))
+    {
+        OutDesc = ExistingTexture->GetDesc();
+        return OutDesc.IsValid();
+    }
+
+    // Window swapchain color attachments do not have FTexture wrappers.
+    OutDesc = FTextureDesc{};
+    OutDesc.Width = Width;
+    OutDesc.Height = Height;
+    OutDesc.bRenderTarget = true;
+    switch (GetColorFormat(Attachment))
+    {
+    case ERHIFormat::BGRA8Unorm: OutDesc.Format = EPixelFormat::BGRA8; break;
+    case ERHIFormat::RGBA8Unorm: OutDesc.Format = EPixelFormat::RGBA8; break;
+    case ERHIFormat::RGBA8Srgb: OutDesc.Format = EPixelFormat::RGBA8Srgb; break;
+    case ERHIFormat::RGBA16Float: OutDesc.Format = EPixelFormat::RGBA16Float; break;
+    case ERHIFormat::RGBA32Float: OutDesc.Format = EPixelFormat::RGBA32Float; break;
+    default: OutDesc.Format = EPixelFormat::Unknown; break;
+    }
+    return OutDesc.IsValid();
+}
+
 float FRenderTargetResource::GetAspectRatio() const
 {
     return Height ? static_cast<float>(Width) / static_cast<float>(Height) : 0.0f;

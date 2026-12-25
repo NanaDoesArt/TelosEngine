@@ -49,7 +49,11 @@ public:
     ERHIResourceState GetCurrentState() const
     {
         if (ExternalTarget)
-            return ExternalTarget->GetColorResourceState(ExternalColorAttachmentIndex);
+        {
+            return bExternalDepthAttachment
+                ? ExternalTarget->GetDepthResourceState()
+                : ExternalTarget->GetColorResourceState(ExternalColorAttachmentIndex);
+        }
         return PooledTarget.IsValid() ? PooledTarget->GetCurrentState() : CurrentState;
     }
 private:
@@ -62,6 +66,7 @@ private:
     FTexture* ExternalTexture = nullptr;
     FRenderTargetResource* ExternalTarget = nullptr;
     uint32_t ExternalColorAttachmentIndex = 0;
+    bool bExternalDepthAttachment = false;
     bool bExternal = false;
     ERHIResourceState CurrentState = ERHIResourceState::Undefined;
 };
@@ -118,7 +123,7 @@ public:
     FRenderPass* BeginRenderPass(FRDGTextureRef Output, bool bClear = true);
     FRenderPass* BeginRenderPass(
         FRDGTextureRef Output, const FIntRect& Viewport, bool bClear = true);
-    bool EndRenderPass();
+    bool EndRenderPass(bool bPresentWindowFrame = false);
     bool AbortRenderPass();
 
 private:
@@ -173,6 +178,9 @@ public:
         ERHIResourceState InitialState = ERHIResourceState::ShaderResource,
         FRenderTargetResource* Target = nullptr,
         uint32_t ColorAttachmentIndex = 0);
+    FRDGTextureRef RegisterExternalRenderTarget(
+        FRenderTargetResource& Target, uint32_t ColorAttachmentIndex = 0);
+    FRDGTextureRef RegisterExternalDepthTexture(FRenderTargetResource& Target);
     bool AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex = nullptr);
     bool Execute(FRenderDevice& Device);
 
