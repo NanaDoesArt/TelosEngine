@@ -1444,7 +1444,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     }
 
     TSharedPtr<FStorageBuffer> NewIndirectArguments;
-    if (TileDrawArguments.size() > 1)
+    if (!TileDrawArguments.empty())
     {
         const uint64_t ArgumentBytes =
             static_cast<uint64_t>(TileDrawArguments.size())
@@ -1479,7 +1479,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     }
 
     TSharedPtr<FStorageBuffer> NewTileCommandSource;
-    if (TileDrawArguments.size() > 1)
+    if (!TileDrawArguments.empty())
     {
         const uint64_t SourceBytes =
             static_cast<uint64_t>(TileDrawArguments.size())
