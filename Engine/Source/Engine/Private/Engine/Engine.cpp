@@ -110,6 +110,11 @@ namespace
         FScenePrimitive Primitive;
         Primitive.VertexBuffer = Data.VertexBuffer;
         Primitive.IndexBuffer = Data.IndexBuffer;
+        Primitive.IndirectArguments = Data.IndirectArguments;
+        Primitive.TileBounds = Data.TileBounds;
+        Primitive.TileCommandSource = Data.TileCommandSource;
+        Primitive.TileVisibilityProgram = Data.TileVisibilityProgram;
+        Primitive.IndirectDrawCount = Data.IndirectDrawCount;
 
         // Carry the complete resolved, backend-neutral material snapshot across
         // the Game-to-Render boundary. Reconstructing only its shader source here
