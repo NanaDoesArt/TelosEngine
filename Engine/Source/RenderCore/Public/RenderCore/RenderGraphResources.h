@@ -142,7 +142,7 @@ private:
     TArray<FComputePass*> PreviousFrameComputeDependencies;
     uint64_t PreviousGraphicsRetirementValue = 0;
     FRenderPass* ActiveRenderPass = nullptr;
-    FRenderPass* PreparedRenderPass = nullptr;
+    mutable FRenderPass* PreparedRenderPass = nullptr;
     FRDGTextureRef ActiveOutput = nullptr;
     bool bBeganRenderPass = false;
     bool bEndedRenderPass = false;
