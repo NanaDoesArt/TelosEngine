@@ -269,6 +269,17 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     if (Target && (!Target->IsValid() || Target->GetColorTexture() != &Texture))
         return nullptr;
 
+    // Repeated registrations of the same target must share one logical graph
+    // handle; otherwise dependency tracking could miss read/write hazards.
+    for (const TUniquePtr<FRDGTexture>& Existing : Textures)
+    {
+        if (Existing->bExternal && Existing->ExternalTexture == &Texture
+            && Existing->ExternalTarget == Target)
+        {
+            return Existing.Get();
+        }
+    }
+
     TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(Texture.GetDesc()));
     GraphTexture->Owner = this;
     GraphTexture->ExternalTexture = &Texture;
@@ -375,10 +386,13 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         if (Texture->bExternal)
         {
             if (!Texture->ExternalTexture || !Texture->ExternalTexture->IsValid()
-                || (Texture->ExternalTarget && !Texture->ExternalTarget->IsValid()))
+                || !AreTextureDescsEqual(Texture->Desc, Texture->ExternalTexture->GetDesc())
+                || (Texture->ExternalTarget
+                    && (!Texture->ExternalTarget->IsValid()
+                        || Texture->ExternalTarget->GetColorTexture() != Texture->ExternalTexture)))
             {
                 TELOS_LOG(LogCore, Warning,
-                    "[RenderCore/RDG] An external texture or its target became invalid before graph execution.");
+                    "[RenderCore/RDG] An external texture or its target became invalid or changed before graph execution.");
                 return false;
             }
             if (Texture->ExternalTarget)
