@@ -75,7 +75,7 @@ namespace
         const char* Text = Value.CStr();
         uint64_t Length = 0;
         if (Text)
-            while (Text[Length] != '\\0')
+            while (Text[Length] != '\0')
                 ++Length;
         MixMaterialHashInteger(Hash, Length);
         for (uint64_t Index = 0; Index < Length; ++Index)

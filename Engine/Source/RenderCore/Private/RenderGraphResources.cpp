@@ -125,7 +125,7 @@ struct FRDGPass
 FRDGResource::~FRDGResource() = default;
 IPoolRenderTarget::~IPoolRenderTarget() = default;
 
-FTexture* FRDGTexture::GetTexture() const
+FTexture* FRDGTexture::GetTexture()
 {
     if (bExternal)
         return ExternalTexture;

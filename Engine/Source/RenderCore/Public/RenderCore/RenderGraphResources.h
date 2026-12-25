@@ -43,7 +43,7 @@ class RenderCore_API FRDGTexture final : public FRDGResource
 public:
     explicit FRDGTexture(const FTextureDesc& InDesc) : Desc(InDesc) {}
     const FTextureDesc& GetDesc() const { return Desc; }
-    FTexture* GetTexture() const;
+    FTexture* GetTexture();
     const FTexture* GetTexture() const;
     FRenderTargetResource* GetRenderTargetResource() const;
     ERHIResourceState GetCurrentState() const
