@@ -78,7 +78,6 @@ private:
     TSharedObjectPtr<RTexture2D> NeutralTextureAsset;
     TSharedObjectPtr<RTexture2D> AccentTextureAsset;
     TSharedObjectPtr<RMaterial> LightingCubeMaterial;
-    TSharedObjectPtr<RMaterial> LightingShadowMaterial;
     TSharedObjectPtr<RMaterialInstance> SceneMaterial;
     TSharedObjectPtr<RMaterialInstance> TextureReplacementMaterial;
     TSharedObjectPtr<RMaterialInstance> ShaderReplacementMaterial;

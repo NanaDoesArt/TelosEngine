@@ -32,5 +32,4 @@ bool InitializeRenderTestAssets(
 // lighting-cube scene; the large stress-test assets are not created in this mode.
 bool InitializeRenderTestLightingAssets(
     TSharedObjectPtr<RMaterial>& OutMaterial,
-    TSharedObjectPtr<RMaterial>& OutShadowMaterial,
     FString* OutError = nullptr);

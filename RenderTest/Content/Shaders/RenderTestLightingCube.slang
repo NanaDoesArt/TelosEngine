@@ -12,7 +12,12 @@ cbuffer ViewParameters
     float4 u_lightPositionType[32];
     float4 u_lightDirectionIntensity[32];
     float4 u_lightColorRadius[32];
+    float4x4 u_directionalShadowViewProjection;
+    uint u_hasDirectionalShadow;
+    float3 u_shadowPadding;
 };
+
+Texture2D<float> u_directionalShadowMap;
 
 cbuffer ObjectParameters
 {
@@ -72,6 +77,54 @@ struct PixelInput
     float4 Color : COLOR0;
 };
 
+
+float DirectionalShadowVisibility(float3 WorldPosition, float NDotL)
+{
+    if (u_hasDirectionalShadow == 0)
+        return 1.0;
+
+    const float4 ShadowClip = mul(
+        float4(WorldPosition, 1.0),
+        u_directionalShadowViewProjection);
+    if (ShadowClip.w <= 0.0)
+        return 1.0;
+
+    const float3 ShadowPosition = ShadowClip.xyz / ShadowClip.w;
+    const float2 ShadowUV = ShadowPosition.xy * 0.5 + 0.5;
+    if (any(ShadowUV < 0.0) || any(ShadowUV > 1.0)
+        || ShadowPosition.z < 0.0 || ShadowPosition.z > 1.0)
+    {
+        return 1.0;
+    }
+
+    uint ShadowWidth;
+    uint ShadowHeight;
+    u_directionalShadowMap.GetDimensions(ShadowWidth, ShadowHeight);
+    const int2 TextureSize = int2(ShadowWidth, ShadowHeight);
+    const int2 CenterPixel = clamp(
+        int2(ShadowUV * float2(ShadowWidth, ShadowHeight)),
+        int2(0, 0), TextureSize - 1);
+    const float DepthBias = max(0.00045, 0.0018 * (1.0 - NDotL));
+    const float CompareDepth = ShadowPosition.z - DepthBias;
+
+    float Visibility = 0.0;
+    [unroll]
+    for (int Y = -1; Y <= 1; ++Y)
+    {
+        [unroll]
+        for (int X = -1; X <= 1; ++X)
+        {
+            const int2 SamplePixel = clamp(
+                CenterPixel + int2(X, Y),
+                int2(0, 0), TextureSize - 1);
+            const float StoredDepth =
+                u_directionalShadowMap.Load(int3(SamplePixel, 0));
+            Visibility += CompareDepth <= StoredDepth ? 1.0 : 0.0;
+        }
+    }
+    return lerp(0.42, 1.0, Visibility / 9.0);
+}
+
 [shader("fragment")]
 float4 PSMain(PixelInput input) : SV_Target0
 {
@@ -109,6 +162,8 @@ float4 PSMain(PixelInput input) : SV_Target0
         const float3 HalfVector = normalize(ToLight + ViewDirection);
         const float Specular = pow(
             saturate(dot(Normal, HalfVector)), 40.0) * 0.18;
+        if (LightIndex == 0 && PositionType.w < 0.5)
+            Attenuation *= DirectionalShadowVisibility(input.WorldPosition, NDotL);
         DirectLighting += ColorRadius.rgb * DirectionIntensity.w
             * (NDotL + Specular) * Attenuation;
     }

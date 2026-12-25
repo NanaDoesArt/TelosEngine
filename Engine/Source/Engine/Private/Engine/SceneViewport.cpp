@@ -255,6 +255,58 @@ void FSceneViewport::RenderPreparedScene(
     // Rebuild graph-local handles and callbacks every frame while retaining the
     // builder's compatible transient pool and command/fence resources.
     RenderGraph->ReleaseAll();
+
+    FRenderTargetResource* DirectionalShadowTarget = nullptr;
+    FRDGTextureRef DirectionalShadowDepth = nullptr;
+    if (!SceneRenderer->PrepareDirectionalShadowPass(
+            Context, ViewFamily, DirectionalShadowTarget))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Engine] Failed to prepare the directional shadow depth target; scene rendering was skipped.");
+        RenderGraph->ReleaseAll();
+        ClearSceneTarget();
+        return;
+    }
+
+    // A scene without a directional light has no shadow pass. Do not allocate
+    // or clear a depth map in unlit scenes and benchmark fixtures.
+    if (DirectionalShadowTarget)
+    {
+        DirectionalShadowDepth =
+            RenderGraph->RegisterExternalDepthTexture(*DirectionalShadowTarget);
+        if (!DirectionalShadowDepth)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Engine] Failed to import the directional shadow map into RDG; scene rendering was skipped.");
+            RenderGraph->ReleaseAll();
+            ClearSceneTarget();
+            return;
+        }
+
+        FRDGPassDesc ShadowPass;
+        ShadowPass.Name = FString("DirectionalShadowDepth");
+        ShadowPass.Type = ERDGPassType::Graphics;
+        FRDGTextureAccess& ShadowDepthOutput = ShadowPass.Textures.Emplace();
+        ShadowDepthOutput.Texture = DirectionalShadowDepth;
+        ShadowDepthOutput.Access = ERDGResourceAccess::Write;
+        ShadowDepthOutput.State = ERHIResourceState::DepthWrite;
+        ShadowPass.Execute.BindLambda(
+            [this, &Context, &ViewFamily, DirectionalShadowDepth](FRDGPassContext& PassContext)
+            {
+                return SceneRenderer
+                    && SceneRenderer->RenderDirectionalShadowPass(
+                        Context, ViewFamily, PassContext, DirectionalShadowDepth);
+            });
+        if (!RenderGraph->AddPass(ShadowPass))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Engine] Failed to add the directional shadow depth pass; scene rendering was skipped.");
+            RenderGraph->ReleaseAll();
+            ClearSceneTarget();
+            return;
+        }
+    }
+
     FTexture* SceneColorTexture = Resource->GetColorTexture();
     FRDGTextureRef SceneColor = SceneColorTexture
         ? RenderGraph->RegisterExternalTexture(
@@ -280,11 +332,19 @@ void FSceneViewport::RenderPreparedScene(
     SceneDepthOutput.Texture = SceneDepth;
     SceneDepthOutput.Access = ERDGResourceAccess::Write;
     SceneDepthOutput.State = ERHIResourceState::DepthWrite;
+    if (DirectionalShadowDepth)
+    {
+        FRDGTextureAccess& ShadowDepthInput = ScenePass.Textures.Emplace();
+        ShadowDepthInput.Texture = DirectionalShadowDepth;
+        ShadowDepthInput.Access = ERDGResourceAccess::Read;
+        ShadowDepthInput.State = ERHIResourceState::DepthRead;
+    }
     ScenePass.Execute.BindLambda(
-        [this, &Context, &ViewFamily, SceneColor](FRDGPassContext& PassContext)
+        [this, &Context, &ViewFamily, SceneColor, DirectionalShadowDepth](FRDGPassContext& PassContext)
         {
             return SceneRenderer
-                && SceneRenderer->RenderViewFamily(Context, ViewFamily, PassContext, SceneColor);
+                && SceneRenderer->RenderViewFamily(
+                    Context, ViewFamily, PassContext, SceneColor, DirectionalShadowDepth);
         });
 
     const bool bAdded = RenderGraph->AddPass(ScenePass);

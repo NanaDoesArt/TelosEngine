@@ -62,6 +62,21 @@ void FDrawPacket::SetUniformData(
     Binding.bUseUploadSizeForBufferRange = bUseUploadSizeForBufferRange;
 }
 
+void FDrawPacket::MaterializeBorrowedTextureBindings()
+{
+    if (!BorrowedTextureBindings)
+        return;
+
+    const TArray<FDrawTextureBinding>* Source = BorrowedTextureBindings;
+    BorrowedTextureBindings = nullptr;
+    if (Source == &TextureBindings)
+        return;
+
+    TextureBindings.Reserve(TextureBindings.Num() + Source->Num());
+    for (const FDrawTextureBinding& Existing : *Source)
+        TextureBindings.Add(Existing);
+}
+
 void FDrawPacket::AddTextureBinding(
     uint8_t Stage,
     const FShaderUniform& Sampler,

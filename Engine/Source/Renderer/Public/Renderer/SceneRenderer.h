@@ -34,11 +34,23 @@ public:
     FSceneRenderer(const FSceneRenderer&) = delete;
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
+    bool PrepareDirectionalShadowPass(
+        FSceneRenderContext& Context,
+        const FSceneViewFamily& ViewFamily,
+        FRenderTargetResource*& OutShadowTarget);
+
+    bool RenderDirectionalShadowPass(
+        FSceneRenderContext& Context,
+        const FSceneViewFamily& ViewFamily,
+        FRDGPassContext& PassContext,
+        FRDGTextureRef ShadowDepth);
+
     bool RenderViewFamily(
         FSceneRenderContext& Context,
         const FSceneViewFamily& ViewFamily,
         FRDGPassContext& PassContext,
-        FRDGTextureRef ColorOutput);
+        FRDGTextureRef ColorOutput,
+        FRDGTextureRef DirectionalShadowDepth = nullptr);
 
 private:
     struct FCachedProgram
@@ -85,6 +97,9 @@ private:
         FShaderUniform* LightPositionTypeUniform = nullptr;
         FShaderUniform* LightDirectionIntensityUniform = nullptr;
         FShaderUniform* LightColorRadiusUniform = nullptr;
+        FShaderUniform* DirectionalShadowViewProjectionUniform = nullptr;
+        FShaderUniform* HasDirectionalShadowUniform = nullptr;
+        FShaderUniform* DirectionalShadowMapUniform = nullptr;
     };
     // Per-view lookup cache for named scene uniforms, cleared each view so raw
     // program pointers never outlive the resolved program array.
@@ -92,6 +107,19 @@ private:
     TArray<FMatrix4x4f> InstanceTransformScratch;
     // Per-worker result arrays retain their backing capacity across view submissions.
     TArray<TArray<const FScenePrimitive*>> GatherTaskResults;
+
+    TUniquePtr<FRenderTargetResource> DirectionalShadowTarget;
+    TSharedPtr<FShaderProgram> DirectionalShadowProgram;
+    FShaderUniform DirectionalShadowViewProjectionUniform;
+    FShaderUniform DirectionalShadowWorldTransformUniform;
+    FSceneView PreparedDirectionalShadowView;
+    uint64_t PreparedDirectionalShadowSceneId = 0;
+    bool bPreparedDirectionalShadow = false;
+    bool bPreparedDirectionalShadowHasLight = false;
+    bool bDirectionalShadowProgramInitializationAttempted = false;
+    TArray<const FScenePrimitive*> ShadowVisiblePrimitives;
+    FDrawList ShadowDrawList;
+    FDrawEmitState ShadowEmitState;
 
     // Cache visibility, program resolution and ordering only for the common
     // single-view path. Draw packets and per-frame uniforms are always rebuilt.

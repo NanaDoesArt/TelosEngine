@@ -24,6 +24,161 @@ namespace
 {
     constexpr uint32_t MaxSceneLightsPerView = 32;
 
+    constexpr uint32_t DirectionalShadowMapResolution = 1024;
+
+    FVector3f CrossProduct(const FVector3f& A, const FVector3f& B)
+    {
+        return FVector3f(
+            A.Y * B.Z - A.Z * B.Y,
+            A.Z * B.X - A.X * B.Z,
+            A.X * B.Y - A.Y * B.X);
+    }
+
+    bool BuildDirectionalShadowView(
+        const FScene& Scene,
+        const FSceneLight& Light,
+        FSceneView& OutView)
+    {
+        OutView = FSceneView{};
+        const FVector3f Forward = Light.Direction.GetSafeNormal();
+        if (Forward.LengthSquared() <= 1.0e-6f)
+            return false;
+
+        const FVector3f WorldUp =
+            std::abs(Forward.Z) > 0.95f
+                ? FVector3f(0.0f, 1.0f, 0.0f)
+                : FVector3f(0.0f, 0.0f, 1.0f);
+        const FVector3f Right = CrossProduct(WorldUp, Forward).GetSafeNormal();
+        const FVector3f Up = CrossProduct(Forward, Right).GetSafeNormal();
+        if (Right.LengthSquared() <= 1.0e-6f
+            || Up.LengthSquared() <= 1.0e-6f)
+        {
+            return false;
+        }
+
+        float MinRight = std::numeric_limits<float>::max();
+        float MaxRight = std::numeric_limits<float>::lowest();
+        float MinUp = std::numeric_limits<float>::max();
+        float MaxUp = std::numeric_limits<float>::lowest();
+        float MinForward = std::numeric_limits<float>::max();
+        float MaxForward = std::numeric_limits<float>::lowest();
+        bool bHasBounds = false;
+
+        for (uint32_t Index = 0; Index < Scene.GetPrimitiveCount(); ++Index)
+        {
+            const FScenePrimitive* Primitive = Scene.GetPrimitiveAt(Index);
+            if (!Primitive || !Primitive->bHasBounds)
+                continue;
+
+            const FVector3f Center(
+                Primitive->BoundsCenter[0],
+                Primitive->BoundsCenter[1],
+                Primitive->BoundsCenter[2]);
+            const float Radius = std::isfinite(Primitive->BoundsRadius)
+                ? std::max(0.0f, Primitive->BoundsRadius) : 0.0f;
+            const float RightCenter = FVector3f::DotProduct(Center, Right);
+            const float UpCenter = FVector3f::DotProduct(Center, Up);
+            const float ForwardCenter = FVector3f::DotProduct(Center, Forward);
+
+            MinRight = std::min(MinRight, RightCenter - Radius);
+            MaxRight = std::max(MaxRight, RightCenter + Radius);
+            MinUp = std::min(MinUp, UpCenter - Radius);
+            MaxUp = std::max(MaxUp, UpCenter + Radius);
+            MinForward = std::min(MinForward, ForwardCenter - Radius);
+            MaxForward = std::max(MaxForward, ForwardCenter + Radius);
+            bHasBounds = true;
+        }
+
+        if (!bHasBounds)
+        {
+            MinRight = MinUp = MinForward = -10.0f;
+            MaxRight = MaxUp = MaxForward = 10.0f;
+        }
+
+        const float RightSpan = std::max(1.0f, MaxRight - MinRight);
+        const float UpSpan = std::max(1.0f, MaxUp - MinUp);
+        const float ForwardSpan = std::max(1.0f, MaxForward - MinForward);
+        const float Margin = std::max(0.75f,
+            std::max(RightSpan, UpSpan) * 0.035f);
+
+        const float CenterRight = (MinRight + MaxRight) * 0.5f;
+        const float CenterUp = (MinUp + MaxUp) * 0.5f;
+        const float HalfWidth = RightSpan * 0.5f + Margin;
+        const float HalfHeight = UpSpan * 0.5f + Margin;
+        const float NearPlane = 0.1f;
+        const float FarPlane = ForwardSpan + Margin * 2.0f + NearPlane;
+
+        const FVector3f Origin =
+            Right * CenterRight
+            + Up * CenterUp
+            + Forward * (MinForward - Margin);
+
+        OutView.ViewRect = FIntRect(
+            0, 0,
+            static_cast<int32_t>(DirectionalShadowMapResolution),
+            static_cast<int32_t>(DirectionalShadowMapResolution));
+        OutView.VisibilityMask = 0xffffffffu;
+        OutView.BackgroundColor = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        OutView.ViewPosition = Origin;
+        OutView.ViewMatrix = FMatrix4x4f{{
+            Right.X, Up.X, Forward.X, 0.0f,
+            Right.Y, Up.Y, Forward.Y, 0.0f,
+            Right.Z, Up.Z, Forward.Z, 0.0f,
+            -FVector3f::DotProduct(Origin, Right),
+            -FVector3f::DotProduct(Origin, Up),
+            -FVector3f::DotProduct(Origin, Forward),
+            1.0f
+        }};
+        OutView.ProjectionMatrix = FMatrix4x4f{{
+            1.0f / HalfWidth, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f / HalfHeight, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f / (FarPlane - NearPlane), 0.0f,
+            0.0f, 0.0f, -NearPlane / (FarPlane - NearPlane), 1.0f
+        }};
+        OutView.ViewProjectionMatrix =
+            OutView.ViewMatrix * OutView.ProjectionMatrix;
+        return true;
+    }
+
+    FShaderProgramSourceDesc MakeDirectionalShadowDepthSource()
+    {
+        FShaderProgramSourceDesc Source;
+        Source.VertexSource = FString(R"slang(
+cbuffer ShadowViewParameters
+{
+    float4x4 u_shadowViewProjection;
+};
+
+cbuffer ShadowObjectParameters
+{
+    float4x4 u_shadowWorldTransform;
+};
+
+struct VertexInput
+{
+    float3 Position : POSITION;
+};
+
+[shader("vertex")]
+float4 VSMain(VertexInput input) : SV_Position
+{
+    const float4 WorldPosition = mul(
+        float4(input.Position, 1.0), u_shadowWorldTransform);
+    return mul(WorldPosition, u_shadowViewProjection);
+}
+)slang");
+        Source.FragmentSource = FString(R"slang(
+[shader("fragment")]
+void PSMain()
+{
+}
+)slang");
+        Source.VertexEntryPoint = FString("VSMain");
+        Source.FragmentEntryPoint = FString("PSMain");
+        Source.DebugName = FString("RendererDirectionalShadowDepth");
+        return Source;
+    }
+
     struct FSceneLightingUniformData
     {
         uint32_t LightCount = 0;
@@ -382,7 +537,13 @@ namespace
         const FShaderUniform* LightPositionTypeUniform,
         const FShaderUniform* LightDirectionIntensityUniform,
         const FShaderUniform* LightColorRadiusUniform,
+        const FShaderUniform* DirectionalShadowViewProjectionUniform,
+        const FShaderUniform* HasDirectionalShadowUniform,
+        const FShaderUniform* DirectionalShadowMapUniform,
         const FSceneLightingUniformData& Lighting,
+        FTexture* DirectionalShadowMap,
+        const FMatrix4x4f& DirectionalShadowViewProjection,
+        bool bHasDirectionalShadow,
         FDrawPacket& Packet)
     {
         // RenderCore builds the shared geometry/material/resource portion. Scene
@@ -432,6 +593,26 @@ namespace
                 Packet.SetUniformData(
                     *LightColorRadiusUniform, Lighting.ColorRadius,
                     ActiveArraySize, ActiveLightCount, true);
+        }
+
+        // Only shaders that declare the shadow contract receive this texture.
+        if (DirectionalShadowMap
+            && DirectionalShadowMap->IsValid()
+            && DirectionalShadowMapUniform
+            && DirectionalShadowMapUniform->IsValid())
+        {
+            Packet.MaterializeBorrowedTextureBindings();
+            Packet.AddBorrowedTextureBinding(
+                0, *DirectionalShadowMapUniform, *DirectionalShadowMap);
+            if (DirectionalShadowViewProjectionUniform)
+                Packet.SetUniform(
+                    *DirectionalShadowViewProjectionUniform,
+                    DirectionalShadowViewProjection, 1);
+            if (HasDirectionalShadowUniform)
+            {
+                const uint32_t HasShadow = bHasDirectionalShadow ? 1u : 0u;
+                Packet.SetUniform(*HasDirectionalShadowUniform, HasShadow, 1);
+            }
         }
 
         if (Primitive.ViewProjectionUniform.IsValid())
@@ -574,11 +755,244 @@ FShaderProgram* FSceneRenderer::FindOrCreateProgram(
     return Cached.Program.Get();
 }
 
+
+bool FSceneRenderer::PrepareDirectionalShadowPass(
+    FSceneRenderContext& Context,
+    const FSceneViewFamily& ViewFamily,
+    FRenderTargetResource*& OutShadowTarget)
+{
+    FThreadContext::CheckRenderThread("FSceneRenderer::PrepareDirectionalShadowPass");
+    OutShadowTarget = nullptr;
+    bPreparedDirectionalShadow = false;
+    bPreparedDirectionalShadowHasLight = false;
+    PreparedDirectionalShadowSceneId = 0;
+
+    if (!ViewFamily.IsValid() || ViewFamily.Views.IsEmpty()
+        || !Context.Target.GetRenderDevice())
+    {
+        return false;
+    }
+
+    const FSceneLight* ShadowLight = nullptr;
+    for (uint32_t Index = 0;
+        Index < ViewFamily.Scene->GetLightCount(); ++Index)
+    {
+        const FSceneLight* Light = ViewFamily.Scene->GetLightAt(Index);
+        if (Light && Light->bEnabled && Light->Intensity > 0.0f
+            && Light->Type == ESceneLightType::Directional)
+        {
+            ShadowLight = Light;
+            break;
+        }
+    }
+
+    FRenderDevice* Device = Context.Target.GetRenderDevice();
+    if (DirectionalShadowTarget.IsValid()
+        && DirectionalShadowTarget->GetRenderDevice() != Device)
+    {
+        DirectionalShadowTarget.Reset();
+        DirectionalShadowProgram.Reset();
+        DirectionalShadowViewProjectionUniform.Destroy();
+        DirectionalShadowWorldTransformUniform.Destroy();
+        bDirectionalShadowProgramInitializationAttempted = false;
+    }
+
+    // Unlit scenes and benchmarks do not allocate a shadow target. If this
+    // renderer already owns one, keep clearing it so shadow-aware materials
+    // remain correctly bound while a directional light is temporarily disabled.
+    if (!ShadowLight && !DirectionalShadowTarget.IsValid())
+        return true;
+
+    if (!DirectionalShadowTarget.IsValid())
+    {
+        DirectionalShadowTarget = MakeUnique<FRenderTargetResource>();
+        FRenderTargetResourceDesc TargetDesc;
+        TargetDesc.Width = DirectionalShadowMapResolution;
+        TargetDesc.Height = DirectionalShadowMapResolution;
+        TargetDesc.ColorFormat = EPixelFormat::Unknown;
+        TargetDesc.DepthFormat = EPixelFormat::D32Float;
+        TargetDesc.bSampleableDepth = true;
+        TargetDesc.bWindow = false;
+        if (!DirectionalShadowTarget->Create(*Device, TargetDesc)
+            || !DirectionalShadowTarget->GetDepthTexture()
+            || !DirectionalShadowTarget->GetDepthTexture()->IsValid())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Renderer] Could not create the sampleable directional shadow depth target; this view will render without shadows.");
+            DirectionalShadowTarget.Reset();
+            return false;
+        }
+    }
+
+    PreparedDirectionalShadowView = FSceneView{};
+    PreparedDirectionalShadowView.ViewRect = DirectionalShadowTarget->GetRect();
+    PreparedDirectionalShadowView.VisibilityMask = 0xffffffffu;
+    PreparedDirectionalShadowView.ViewProjectionMatrix = FMatrix4x4f::Identity();
+
+    if (ShadowLight
+        && BuildDirectionalShadowView(
+            *ViewFamily.Scene, *ShadowLight, PreparedDirectionalShadowView))
+    {
+        if (!bDirectionalShadowProgramInitializationAttempted
+            && Context.ShaderPrograms)
+        {
+            bDirectionalShadowProgramInitializationAttempted = true;
+            TSharedPtr<FShaderProgram> Program = MakeShared<FShaderProgram>();
+            const FShaderProgramSourceDesc Source =
+                MakeDirectionalShadowDepthSource();
+            if (Program.IsValid()
+                && Context.ShaderPrograms->CreateProgram(*Device, Source, *Program))
+            {
+                FShaderUniform* ViewProjection =
+                    Program->FindUniformBinding("u_shadowViewProjection");
+                FShaderUniform* WorldTransform =
+                    Program->FindUniformBinding("u_shadowWorldTransform");
+                if (ViewProjection && WorldTransform)
+                {
+                    DirectionalShadowViewProjectionUniform = *ViewProjection;
+                    DirectionalShadowWorldTransformUniform = *WorldTransform;
+                    DirectionalShadowProgram = Program;
+                }
+            }
+
+            if (!DirectionalShadowProgram.IsValid())
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[Renderer] Directional shadow depth shader is unavailable; the depth target will be cleared and shadowing disabled.");
+            }
+        }
+
+        bPreparedDirectionalShadowHasLight =
+            DirectionalShadowProgram.IsValid()
+            && DirectionalShadowViewProjectionUniform.IsValid()
+            && DirectionalShadowWorldTransformUniform.IsValid();
+    }
+
+    PreparedDirectionalShadowSceneId = ViewFamily.Scene->GetInstanceId();
+    bPreparedDirectionalShadow = true;
+    OutShadowTarget = DirectionalShadowTarget.Get();
+    return true;
+}
+
+bool FSceneRenderer::RenderDirectionalShadowPass(
+    FSceneRenderContext& Context,
+    const FSceneViewFamily& ViewFamily,
+    FRDGPassContext& PassContext,
+    FRDGTextureRef ShadowDepth)
+{
+    FThreadContext::CheckRenderThread("FSceneRenderer::RenderDirectionalShadowPass");
+
+    if (!bPreparedDirectionalShadow || !DirectionalShadowTarget.IsValid()
+        || Context.Target.GetRenderDevice() != DirectionalShadowTarget->GetRenderDevice()
+        || !ViewFamily.Scene
+        || PreparedDirectionalShadowSceneId != ViewFamily.Scene->GetInstanceId()
+        || !ShadowDepth
+        || PassContext.GetRenderTargetResource(ShadowDepth) != DirectionalShadowTarget.Get()
+        || !PassContext.GetTexture(ShadowDepth))
+    {
+        return false;
+    }
+
+    ShadowDrawList.Clear();
+    ShadowVisiblePrimitives.Empty();
+
+    if (bPreparedDirectionalShadowHasLight
+        && DirectionalShadowProgram.IsValid())
+    {
+        ViewFamily.Scene->GatherVisiblePrimitives(
+            PreparedDirectionalShadowView.VisibilityMask, ShadowVisiblePrimitives);
+
+        FRenderPipelineState ShadowPipelineState;
+        ShadowPipelineState.CullMode = ERenderCullMode::None;
+        ShadowPipelineState.bDepthTest = true;
+        ShadowPipelineState.bDepthWrite = true;
+        ShadowPipelineState.DepthCompare = ERenderDepthCompare::LessEqual;
+        ShadowPipelineState.bDepthBiasEnabled = true;
+        ShadowPipelineState.DepthBiasConstant = 1.0f;
+        ShadowPipelineState.DepthBiasSlope = 1.5f;
+
+        for (const FScenePrimitive* Primitive : ShadowVisiblePrimitives)
+        {
+            if (!Primitive || !Primitive->IsRenderable()
+                || Primitive->IndirectDrawCount != 0
+                || (Primitive->bHasBounds
+                    && !PreparedDirectionalShadowView.IntersectsSphere(
+                        Primitive->BoundsCenter, Primitive->BoundsRadius)))
+            {
+                continue;
+            }
+
+            const FRenderPipelineState& MaterialState =
+                Primitive->Material.IsValid()
+                    ? Primitive->Material->GetPipelineState()
+                    : Primitive->PipelineState;
+            bool bBlended = MaterialState.bBlendEnabled
+                || MaterialState.bAlphaToCoverage;
+            for (const FRenderBlendAttachmentState& Blend : MaterialState.ColorBlendStates)
+                bBlended = bBlended || Blend.bEnabled;
+            if (bBlended)
+                continue;
+
+            if (!Primitive->VertexBuffer.IsValid()
+                || !Primitive->VertexBuffer->IsValid()
+                || (Primitive->IndexCount > 0
+                    && (!Primitive->IndexBuffer.IsValid()
+                        || !Primitive->IndexBuffer->IsValid()))
+                || (Primitive->IndexCount == 0 && Primitive->VertexCount == 0))
+            {
+                continue;
+            }
+
+            FDrawPacket& Packet = ShadowDrawList.AddPacket();
+            Packet.Program = DirectionalShadowProgram;
+            Packet.BorrowVertexBuffer(Primitive->VertexBuffer);
+            if (Primitive->IndexCount > 0)
+            {
+                Packet.bIndexed = true;
+                Packet.BorrowIndexBuffer(Primitive->IndexBuffer);
+                Packet.IndexCount = Primitive->IndexCount;
+                Packet.FirstIndex = Primitive->FirstIndex;
+                Packet.VertexOffset = Primitive->VertexOffset;
+            }
+            else
+            {
+                Packet.VertexCount = Primitive->VertexCount;
+                Packet.FirstVertex = Primitive->FirstVertex;
+            }
+
+            Packet.InstanceCount = 1;
+            Packet.PipelineState = ShadowPipelineState;
+            Packet.SetUniform(
+                DirectionalShadowViewProjectionUniform,
+                PreparedDirectionalShadowView.ViewProjectionMatrix, 1);
+            Packet.SetUniform(
+                DirectionalShadowWorldTransformUniform,
+                Primitive->CachedWorldMatrix, 1);
+        }
+    }
+
+    FRenderPass* ActivePass = PassContext.BeginRenderPass(
+        ShadowDepth, PreparedDirectionalShadowView.ViewRect, true);
+    if (!ActivePass)
+    {
+        ShadowDrawList.Clear();
+        return false;
+    }
+
+    ShadowEmitState.Reset();
+    if (!ShadowDrawList.IsEmpty())
+        ShadowDrawList.Emit(*ActivePass, ShadowEmitState);
+    const bool bEnded = PassContext.EndRenderPass();
+    ShadowDrawList.Clear();
+    return bEnded;
+}
+
 bool FSceneRenderer::RenderViewFamily(
     FSceneRenderContext& Context,
     const FSceneViewFamily& ViewFamily,
     FRDGPassContext& PassContext,
-    FRDGTextureRef ColorOutput)
+    FRDGTextureRef ColorOutput,
+    FRDGTextureRef DirectionalShadowDepth)
 {
     FThreadContext::CheckRenderThread("FSceneRenderer::RenderViewFamily");
 
@@ -616,6 +1030,8 @@ bool FSceneRenderer::RenderViewFamily(
         SceneProgramBindings.Empty();
         const FSceneLightingUniformData Lighting =
             BuildSceneLightingUniformData(*ViewFamily.Scene);
+        FTexture* DirectionalShadowMap = DirectionalShadowDepth
+            ? PassContext.GetTexture(DirectionalShadowDepth) : nullptr;
         bool bProgramsUnchanged = bHasPreparedView
             && PreparedProgramResourceGenerations.Num() == ResolvedProgramOwners.Num()
             && PreparedProgramParameterVersions.Num() == ResolvedProgramOwners.Num();
@@ -842,6 +1258,12 @@ bool FSceneRenderer::RenderViewFamily(
                 Entry.LightDirectionIntensityUniform =
                     Program->FindUniformBinding("u_lightDirectionIntensity");
                 Entry.LightColorRadiusUniform = Program->FindUniformBinding("u_lightColorRadius");
+                Entry.DirectionalShadowViewProjectionUniform =
+                    Program->FindUniformBinding("u_directionalShadowViewProjection");
+                Entry.HasDirectionalShadowUniform =
+                    Program->FindUniformBinding("u_hasDirectionalShadow");
+                Entry.DirectionalShadowMapUniform =
+                    Program->FindTextureBinding("u_directionalShadowMap");
                 return &Entry;
             };
         for (int32_t OrderIndex = 0; OrderIndex < ScenePrimitiveOrder.Num();)
@@ -915,7 +1337,13 @@ bool FSceneRenderer::RenderViewFamily(
                 ProgramBindings ? ProgramBindings->LightPositionTypeUniform : nullptr,
                 ProgramBindings ? ProgramBindings->LightDirectionIntensityUniform : nullptr,
                 ProgramBindings ? ProgramBindings->LightColorRadiusUniform : nullptr,
+                ProgramBindings ? ProgramBindings->DirectionalShadowViewProjectionUniform : nullptr,
+                ProgramBindings ? ProgramBindings->HasDirectionalShadowUniform : nullptr,
+                ProgramBindings ? ProgramBindings->DirectionalShadowMapUniform : nullptr,
                 Lighting,
+                DirectionalShadowMap,
+                PreparedDirectionalShadowView.ViewProjectionMatrix,
+                bPreparedDirectionalShadowHasLight,
                 DrawList.AddPacket());
             OrderIndex += InstanceCount;
         }

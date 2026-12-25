@@ -175,9 +175,13 @@ struct RenderCore_API FDrawPacket
         BorrowedIndirectArgumentsOwner = nullptr;
     }
     void AddBorrowedTextureBinding(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
+    // Converts the currently borrowed texture array into packet-owned entries
+    // without discarding them. Call before appending resources that must coexist.
+    void MaterializeBorrowedTextureBindings();
 
     void BorrowTextureBindings(const TArray<FDrawTextureBinding>& InTextureBindings)
     {
         BorrowedTextureBindings = &InTextureBindings;
     }
+
 };
