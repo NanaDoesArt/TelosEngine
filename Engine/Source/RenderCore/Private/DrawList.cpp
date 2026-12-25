@@ -336,6 +336,28 @@ namespace
                 return false;
             }
 
+            if (Packet.IndirectDrawCount != 0)
+            {
+                const FStorageBuffer* Arguments = Packet.GetIndirectArguments();
+                const uint32_t Stride = Packet.IndirectDrawStride;
+                if (!Arguments || !Arguments->IsValid()
+                    || !Arguments->GetDesc().bIndirectArguments
+                    || Stride < 20 || (Stride % 4) != 0
+                    || static_cast<uint64_t>(Packet.IndirectDrawCount - 1)
+                        > (std::numeric_limits<uint64_t>::max() - 20ull) / Stride)
+                {
+                    return false;
+                }
+                const uint64_t RequiredBytes =
+                    static_cast<uint64_t>(Packet.IndirectDrawCount - 1) * Stride + 20ull;
+                if (RequiredBytes > Arguments->GetDesc().Size)
+                    return false;
+            }
+            else if (Packet.GetIndirectArguments())
+            {
+                return false;
+            }
+
             if (Packet.VertexOffset >= 0 && Packet.VertexCount > 0
                 && static_cast<uint64_t>(Packet.VertexOffset) + Packet.VertexCount
                     > AvailableVertices)
@@ -767,14 +789,30 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         }
     }
 
-    const bool bDrawn = Packet.bIndexed
-        ? (Packet.InstanceCount == 1
-            ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex, Packet.VertexOffset)
-            : Pass.DrawIndexedInstanced(
-                Packet.IndexCount, Packet.InstanceCount, Packet.FirstIndex, 0, Packet.VertexOffset))
-        : (Packet.InstanceCount == 1
-            ? Pass.Draw(Packet.VertexCount, Packet.FirstVertex)
-            : Pass.DrawInstanced(Packet.VertexCount, Packet.InstanceCount, Packet.FirstVertex));
+    bool bDrawn = false;
+    if (Packet.bIndexed && Packet.IndirectDrawCount != 0)
+    {
+        const TSharedPtr<FStorageBuffer>* ArgumentsOwner =
+            Packet.GetIndirectArgumentsOwner();
+        FStorageBuffer* Arguments = Packet.GetIndirectArguments();
+        const bool bPrepared = ArgumentsOwner && ArgumentsOwner->IsValid()
+            ? Pass.PrepareIndirectBuffer(*ArgumentsOwner)
+            : (Arguments && Pass.PrepareIndirectBuffer(*Arguments));
+        bDrawn = bPrepared && Arguments
+            && Pass.DrawIndexedIndirect(
+                *Arguments, 0, Packet.IndirectDrawCount, Packet.IndirectDrawStride);
+    }
+    else
+    {
+        bDrawn = Packet.bIndexed
+            ? (Packet.InstanceCount == 1
+                ? Pass.DrawIndexed(Packet.IndexCount, Packet.FirstIndex, Packet.VertexOffset)
+                : Pass.DrawIndexedInstanced(
+                    Packet.IndexCount, Packet.InstanceCount, Packet.FirstIndex, 0, Packet.VertexOffset))
+            : (Packet.InstanceCount == 1
+                ? Pass.Draw(Packet.VertexCount, Packet.FirstVertex)
+                : Pass.DrawInstanced(Packet.VertexCount, Packet.InstanceCount, Packet.FirstVertex));
+    }
     if (!bDrawn)
     {
         TELOS_LOG(LogCore, Warning,
