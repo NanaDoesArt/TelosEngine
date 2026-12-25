@@ -995,6 +995,26 @@ void FDrawList::AddPacket(FDrawPacket&& Packet)
     Slot = std::move(Packet);
 }
 
+bool FDrawList::PrepareForPass(FRenderPass& Pass) const
+{
+    bool bPreparedAll = true;
+    for (int32_t Index = 0; Index < PacketCount; ++Index)
+    {
+        const FDrawPacket& Packet = Packets[Index];
+        if (!Packet.bIndexed || Packet.IndirectDrawCount == 0)
+            continue;
+
+        const TSharedPtr<FStorageBuffer>* ArgumentsOwner =
+            Packet.GetIndirectArgumentsOwner();
+        FStorageBuffer* Arguments = Packet.GetIndirectArguments();
+        const bool bPrepared = ArgumentsOwner
+            ? (ArgumentsOwner->IsValid() && Pass.PrepareIndirectBuffer(*ArgumentsOwner))
+            : (Arguments && Pass.PrepareIndirectBuffer(*Arguments));
+        bPreparedAll = bPrepared && bPreparedAll;
+    }
+    return bPreparedAll;
+}
+
 void FDrawList::Emit(FRenderPass& Pass)
 {
     FDrawEmitState State;

@@ -131,6 +131,10 @@ public:
     FDrawPacket& GetPacket(int32_t Index) { return Packets[Index]; }
     const FDrawPacket& GetPacket(int32_t Index) const { return Packets[Index]; }
 
+    // Registers resources that need barriers before BeginRenderPass (for example,
+    // indirect argument buffers). Call this after building packets and before Begin().
+    bool PrepareForPass(FRenderPass& Pass) const;
+
     // Records the list into an active pass using the safe default policy
     // (submission order is preserved).
     void Emit(FRenderPass& Pass);

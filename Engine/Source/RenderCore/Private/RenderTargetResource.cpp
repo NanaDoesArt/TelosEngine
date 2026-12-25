@@ -1006,17 +1006,11 @@ bool FRenderPass::PrepareIndirectBuffer(FStorageBuffer& Buffer)
         if (Pending.Buffer == &Buffer)
             return true;
 
-    // Draw-list emission happens after Begin(), so preparation must support
-    // both pre-recording setup and the normal active-pass path.
+    // Resource barriers must be emitted before BeginRenderPass. Register a new
+    // indirect buffer before Begin(); Begin() records its transition in the
+    // pre-render-pass barrier batch. A late request cannot be repaired in-place.
     if (bRecording && Buffer.CurrentState != ERHIResourceState::IndirectArgument)
-    {
-        FRHIResourceBarrierDesc Barrier;
-        Barrier.Resource = Buffer.Resource.Get();
-        Barrier.Before = Buffer.CurrentState;
-        Barrier.After = ERHIResourceState::IndirectArgument;
-        if (!GetActiveFrameResources().CommandList->ResourceBarrier(&Barrier, 1))
-            return false;
-    }
+        return false;
 
     FPendingIndirectBuffer& Pending = PendingIndirectBuffers.Emplace();
     Pending.Buffer = &Buffer;

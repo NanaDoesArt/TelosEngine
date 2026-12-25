@@ -713,17 +713,8 @@ void FSceneRenderer::RenderViewFamily(
             }
         }
 
-        const auto PassSetupStart = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
-        Context.Pass.SetClearColor(View.BackgroundColor);
-        if (!Context.Pass.Begin(Context.Target, View.ViewRect))
-        {
-            TELOS_LOG(LogCore, Warning, "[Renderer] Failed to begin the scene render pass.");
-            continue;
-        }
-        Context.Pass.Clear();
-        const auto PassSetupEnd = bCapturePerformance
-            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+        // Build the draw list before Begin(): indirect-buffer transitions must
+        // be recorded outside the active graphics render pass.
         // Build packets in the sorted opaque prefix followed by the untouched
         // submission order for non-reorderable primitives.
         const auto PacketBuildStart = bCapturePerformance
@@ -815,6 +806,24 @@ void FSceneRenderer::RenderViewFamily(
             OrderIndex += InstanceCount;
         }
         const auto PacketBuildEnd = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+
+        const auto PassSetupStart = bCapturePerformance
+            ? FPerformanceClock::now() : FPerformanceClock::time_point{};
+        if (!DrawList.PrepareForPass(Context.Pass))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Renderer] Failed to prepare one or more draw-list resources before the render pass.");
+        }
+        Context.Pass.SetClearColor(View.BackgroundColor);
+        if (!Context.Pass.Begin(Context.Target, View.ViewRect))
+        {
+            TELOS_LOG(LogCore, Warning, "[Renderer] Failed to begin the scene render pass.");
+            DrawList.Clear();
+            continue;
+        }
+        Context.Pass.Clear();
+        const auto PassSetupEnd = bCapturePerformance
             ? FPerformanceClock::now() : FPerformanceClock::time_point{};
 
         EmitState.Reset();
