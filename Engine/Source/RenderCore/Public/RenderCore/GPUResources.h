@@ -129,6 +129,11 @@ private:
 class RenderCore_API FVertexBuffer
 {
 public:
+    FVertexBuffer() = default;
+    ~FVertexBuffer();
+    FVertexBuffer(const FVertexBuffer&) = delete;
+    FVertexBuffer& operator=(const FVertexBuffer&) = delete;
+
     bool Create(FRenderDevice& Device, const FRenderVertexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
@@ -147,6 +152,11 @@ private:
 class RenderCore_API FIndexBuffer
 {
 public:
+    FIndexBuffer() = default;
+    ~FIndexBuffer();
+    FIndexBuffer(const FIndexBuffer&) = delete;
+    FIndexBuffer& operator=(const FIndexBuffer&) = delete;
+
     bool Create(FRenderDevice& Device, const FRenderIndexBufferDesc& Desc, const void* InitialData);
     void Destroy();
     bool IsValid() const;
