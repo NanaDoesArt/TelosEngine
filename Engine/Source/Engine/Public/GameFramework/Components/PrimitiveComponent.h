@@ -18,6 +18,9 @@ struct FPrimitiveComponentRenderData
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
     TSharedPtr<FStorageBuffer> IndirectArguments;
+    TSharedPtr<FStorageBuffer> TileBounds;
+    TSharedPtr<FStorageBuffer> TileCommandSource;
+    TSharedPtr<FShaderProgram> TileVisibilityProgram;
     uint32_t IndirectDrawCount = 0;
     TSharedPtr<FShaderProgram> Program;
     TSharedPtr<const FShaderProgramSourceDesc> ShaderSource;
@@ -104,7 +107,10 @@ protected:
         const FVector3f& BoundsCenter,
         float BoundsRadius,
         const TSharedPtr<FStorageBuffer>& InIndirectArguments = TSharedPtr<FStorageBuffer>(),
-        uint32_t InIndirectDrawCount = 0);
+        uint32_t InIndirectDrawCount = 0,
+        const TSharedPtr<FStorageBuffer>& InTileBounds = TSharedPtr<FStorageBuffer>(),
+        const TSharedPtr<FStorageBuffer>& InTileCommandSource = TSharedPtr<FStorageBuffer>(),
+        const TSharedPtr<FShaderProgram>& InTileVisibilityProgram = TSharedPtr<FShaderProgram>());
 
     void SetResolvedMaterial(TSharedPtr<const FMaterial>&& Material);
     void SetResolvedMaterial(FMaterial&& Material);
