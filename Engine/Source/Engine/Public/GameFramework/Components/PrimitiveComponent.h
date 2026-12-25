@@ -17,6 +17,8 @@ struct FPrimitiveComponentRenderData
 {
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
+    TSharedPtr<FStorageBuffer> IndirectArguments;
+    uint32_t IndirectDrawCount = 0;
     TSharedPtr<FShaderProgram> Program;
     TSharedPtr<const FShaderProgramSourceDesc> ShaderSource;
     // Resolved from an authored RMaterial/RMaterialInstance on the Game Thread.
@@ -100,7 +102,9 @@ protected:
         uint32_t InVertexCount,
         uint32_t InIndexCount,
         const FVector3f& BoundsCenter,
-        float BoundsRadius);
+        float BoundsRadius,
+        const TSharedPtr<FStorageBuffer>& InIndirectArguments = TSharedPtr<FStorageBuffer>(),
+        uint32_t InIndirectDrawCount = 0);
 
     void SetResolvedMaterial(TSharedPtr<const FMaterial>&& Material);
     void SetResolvedMaterial(FMaterial&& Material);
