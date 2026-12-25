@@ -546,11 +546,6 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
         if (Desc.Type == ERDGPassType::Graphics
             && Access.State == ERHIResourceState::UnorderedAccess)
             return false;
-        if (Desc.Type == ERDGPassType::Compute && IsReadAccess(Access.Access)
-            && Access.Access != ERDGResourceAccess::ReadWrite
-            && Access.State != ERHIResourceState::ShaderResource)
-            return false;
-
         if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
         {
             ++RenderTargetWriteCount;
@@ -1077,7 +1072,8 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         else
         {
             const bool bOutputWasWritten = !RenderTargetOutput
-                || (Context.bBeganRenderPass && Context.ActiveOutput == RenderTargetOutput
+                || (Context.bBeganRenderPass && Context.ActiveOutput
+                    && Context.ActiveOutput->GetRenderTargetResource() == DeclaredOutputTarget
                     && Context.bEndedRenderPass && Context.bRenderPassSucceeded);
             bPassCompleted = !Context.ActiveRenderPass && !Context.ActiveComputePass
                 && bOutputWasWritten

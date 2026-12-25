@@ -2569,16 +2569,26 @@ bool FComputePass::Abort()
 
 bool FComputePass::End()
 {
-    if (!bRecording || !IsValid() || !CommandList->End())
+    if (!bRecording || !IsValid())
         return false;
+
+    const bool bCommandListEnded = CommandList->End();
     bRecording = false;
+    if (!bCommandListEnded)
+    {
+        PendingQueueWaits.Empty();
+        return false;
+    }
 
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(CommandList.Get());
     for (const FRHIQueueFencePoint& Wait : PendingQueueWaits)
     {
         if (!Wait.Fence || Wait.Value == 0)
+        {
+            PendingQueueWaits.Empty();
             return false;
+        }
         Desc.Waits.Add(Wait);
     }
     FRHIQueueFencePoint Signal;
@@ -2591,6 +2601,7 @@ bool FComputePass::End()
             return RHIIsSuccess(SubmitQueue->Submit(SubmitDesc));
         }))
     {
+        PendingQueueWaits.Empty();
         return false;
     }
 

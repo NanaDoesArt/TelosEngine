@@ -546,7 +546,11 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         {
             FTexture* Attachment = Target->AdditionalColorTextures[Index].Get();
             if (!Attachment || !Attachment->GetRHITextureView())
+            {
+                Frame.CommandList->End();
+                bHasActiveFrame = false;
                 return false;
+            }
             FRHIResourceBarrierDesc AdditionalColorBegin;
             AdditionalColorBegin.Resource = Attachment->GetRHITextureView();
             AdditionalColorBegin.Before = Target->AdditionalColorStates[Index];
@@ -2366,9 +2370,11 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         return false;
     }
     const FRHIDeviceCapabilities DeviceCapabilities = Device->GetCapabilities();
+    const uint32_t RequestedColorAttachmentCount =
+        (Desc.ColorFormat != EPixelFormat::Unknown ? 1u : 0u)
+        + static_cast<uint32_t>(Desc.AdditionalColorFormats.Num());
     if (DeviceCapabilities.bIsKnown
-        && 1u + static_cast<uint32_t>(Desc.AdditionalColorFormats.Num())
-            > DeviceCapabilities.MaxColorAttachments)
+        && RequestedColorAttachmentCount > DeviceCapabilities.MaxColorAttachments)
     {
         TELOS_LOG(LogCore, Error, "[RenderCore] Requested color attachment count exceeds device limits.");
         Destroy();
