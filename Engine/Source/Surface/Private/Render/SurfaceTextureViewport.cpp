@@ -286,7 +286,10 @@ bool FSurfaceTextureViewport::AddToRenderGraph(
 
     FRDGTextureAccess& OutputAccess = PassDesc.Textures.Emplace();
     OutputAccess.Texture = Output;
-    OutputAccess.Access = ERDGResourceAccess::Write;
+    // A later layer loads the existing window contents, so declare the
+    // read-modify-write dependency explicitly. A clearing first layer is write-only.
+    OutputAccess.Access = bClearBeforeDraw
+        ? ERDGResourceAccess::Write : ERDGResourceAccess::ReadWrite;
     OutputAccess.State = ERHIResourceState::ShaderResource;
 
     FRDGTextureAccess& SourceAccess = PassDesc.Textures.Emplace();
