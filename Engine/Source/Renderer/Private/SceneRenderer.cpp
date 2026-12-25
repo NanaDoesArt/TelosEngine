@@ -279,6 +279,8 @@ namespace
             || !(A.PipelineState == B.PipelineState)
             || A.VertexBuffer.Get() != B.VertexBuffer.Get()
             || A.IndexBuffer.Get() != B.IndexBuffer.Get()
+            || A.IndirectArguments.Get() != B.IndirectArguments.Get()
+            || A.IndirectDrawCount != B.IndirectDrawCount
             || A.IndexCount != B.IndexCount
             || A.FirstIndex != B.FirstIndex
             || A.VertexOffset != B.VertexOffset
