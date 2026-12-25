@@ -281,6 +281,7 @@ namespace
             || A.IndexBuffer.Get() != B.IndexBuffer.Get()
             || A.IndirectArguments.Get() != B.IndirectArguments.Get()
             || A.IndirectDrawCount != B.IndirectDrawCount
+            || A.IndirectDrawCount != 0 || B.IndirectDrawCount != 0
             || A.IndexCount != B.IndexCount
             || A.FirstIndex != B.FirstIndex
             || A.VertexOffset != B.VertexOffset
