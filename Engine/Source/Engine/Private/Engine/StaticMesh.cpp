@@ -106,6 +106,556 @@ namespace
         }
         return true;
     }
+
+    uint16_t FloatToHalf(float Value)
+    {
+        uint32_t Bits = 0;
+        std::memcpy(&Bits, &Value, sizeof(Bits));
+        const uint32_t Sign = (Bits >> 16) & 0x8000u;
+        const uint32_t Exponent = (Bits >> 23) & 0xffu;
+        uint32_t Mantissa = Bits & 0x7fffffu;
+
+        if (Exponent == 0xffu)
+            return static_cast<uint16_t>(Sign | (Mantissa ? 0x7e00u : 0x7c00u));
+
+        int32_t HalfExponent = static_cast<int32_t>(Exponent) - 127 + 15;
+        if (HalfExponent >= 31)
+            return static_cast<uint16_t>(Sign | 0x7c00u);
+
+        if (HalfExponent <= 0)
+        {
+            if (HalfExponent < -10)
+                return static_cast<uint16_t>(Sign);
+
+            Mantissa |= 0x800000u;
+            const uint32_t Shift = static_cast<uint32_t>(14 - HalfExponent);
+            uint32_t Rounded = Mantissa >> Shift;
+            const uint32_t Remainder = Mantissa & ((1u << Shift) - 1u);
+            const uint32_t Halfway = 1u << (Shift - 1u);
+            if (Remainder > Halfway || (Remainder == Halfway && (Rounded & 1u)))
+                ++Rounded;
+            return static_cast<uint16_t>(Sign | Rounded);
+        }
+
+        uint32_t RoundedMantissa = Mantissa >> 13;
+        const uint32_t Remainder = Mantissa & 0x1fffu;
+        if (Remainder > 0x1000u || (Remainder == 0x1000u && (RoundedMantissa & 1u)))
+        {
+            ++RoundedMantissa;
+            if (RoundedMantissa == 0x400u)
+            {
+                RoundedMantissa = 0;
+                ++HalfExponent;
+                if (HalfExponent >= 31)
+                    return static_cast<uint16_t>(Sign | 0x7c00u);
+            }
+        }
+
+        return static_cast<uint16_t>(
+            Sign | (static_cast<uint32_t>(HalfExponent) << 10) | RoundedMantissa);
+    }
+
+    float HalfToFloat(uint16_t Value)
+    {
+        const uint32_t Sign = static_cast<uint32_t>(Value & 0x8000u) << 16;
+        uint32_t Exponent = (Value >> 10) & 0x1fu;
+        uint32_t Mantissa = Value & 0x03ffu;
+        uint32_t Bits = 0;
+
+        if (Exponent == 0)
+        {
+            if (Mantissa == 0)
+            {
+                Bits = Sign;
+            }
+            else
+            {
+                int32_t NormalizedExponent = -14;
+                while ((Mantissa & 0x0400u) == 0)
+                {
+                    Mantissa <<= 1;
+                    --NormalizedExponent;
+                }
+                Mantissa &= 0x03ffu;
+                Bits = Sign
+                    | (static_cast<uint32_t>(NormalizedExponent + 127) << 23)
+                    | (Mantissa << 13);
+            }
+        }
+        else if (Exponent == 31)
+        {
+            Bits = Sign | 0x7f800000u | (Mantissa << 13);
+        }
+        else
+        {
+            Exponent = Exponent - 15u + 127u;
+            Bits = Sign | (Exponent << 23) | (Mantissa << 13);
+        }
+
+        float Result = 0.0f;
+        std::memcpy(&Result, &Bits, sizeof(Result));
+        return Result;
+    }
+
+    struct FVertexAttributePacking
+    {
+        ERenderVertexFormat Format = ERenderVertexFormat::Float3;
+        uint16_t Offset = 0;
+        uint32_t SourceSize = 0;
+        uint32_t DestinationSize = 0;
+    };
+
+    bool OptimizeVertexStream(
+        const FRenderVertexLayout& SourceLayout,
+        const TArray<uint8_t>& SourceData,
+        uint32_t VertexCount,
+        FRenderVertexLayout& OutLayout,
+        TArray<uint8_t>& OutData,
+        bool& bOutChanged)
+    {
+        bOutChanged = false;
+        OutLayout = SourceLayout;
+        OutData.Empty();
+
+        FVertexAttributePacking Packing[FRenderVertexLayout::MaxAttributes]{};
+        uint32_t Cursor = 0;
+        constexpr float HalfFloatErrorTolerance = 0.0005f;
+
+        for (uint8_t AttributeIndex = 0;
+            AttributeIndex < SourceLayout.AttributeCount;
+            ++AttributeIndex)
+        {
+            const FRenderVertexAttribute& SourceAttribute =
+                SourceLayout.Attributes[AttributeIndex];
+            FVertexAttributePacking& Plan = Packing[AttributeIndex];
+            Plan.Format = SourceAttribute.Format;
+            Plan.SourceSize = GetVertexFormatSize(SourceAttribute.Format);
+            Plan.DestinationSize = Plan.SourceSize;
+
+            if (SourceAttribute.Format == ERenderVertexFormat::Float2
+                && (SourceAttribute.Element == ERenderVertexElement::TexCoord0
+                    || SourceAttribute.Element == ERenderVertexElement::TexCoord1))
+            {
+                bool bCanPack = true;
+                for (uint32_t VertexIndex = 0; VertexIndex < VertexCount && bCanPack; ++VertexIndex)
+                {
+                    const float* Components = reinterpret_cast<const float*>(
+                        SourceData.GetData()
+                        + static_cast<std::size_t>(VertexIndex) * SourceLayout.Stride
+                        + SourceAttribute.Offset);
+                    for (uint32_t Component = 0; Component < 2; ++Component)
+                    {
+                        if (!std::isfinite(Components[Component]))
+                        {
+                            bCanPack = false;
+                            break;
+                        }
+                        const float RoundTrip = HalfToFloat(FloatToHalf(Components[Component]));
+                        if (std::abs(RoundTrip - Components[Component]) > HalfFloatErrorTolerance)
+                        {
+                            bCanPack = false;
+                            break;
+                        }
+                    }
+                }
+                if (bCanPack)
+                {
+                    Plan.Format = ERenderVertexFormat::Float16x2;
+                    Plan.DestinationSize = 4;
+                }
+            }
+            else if (SourceAttribute.Format == ERenderVertexFormat::Float3
+                && (SourceAttribute.Element == ERenderVertexElement::Position
+                    || SourceAttribute.Element == ERenderVertexElement::Normal
+                    || SourceAttribute.Element == ERenderVertexElement::Tangent
+                    || SourceAttribute.Element == ERenderVertexElement::Bitangent))
+            {
+                if (SourceAttribute.Element == ERenderVertexElement::Position)
+                {
+                    bool bCanPack = true;
+                    for (uint32_t VertexIndex = 0; VertexIndex < VertexCount && bCanPack; ++VertexIndex)
+                    {
+                        const float* Components = reinterpret_cast<const float*>(
+                            SourceData.GetData()
+                            + static_cast<std::size_t>(VertexIndex) * SourceLayout.Stride
+                            + SourceAttribute.Offset);
+                        for (uint32_t Component = 0; Component < 3; ++Component)
+                        {
+                            if (!std::isfinite(Components[Component]))
+                            {
+                                bCanPack = false;
+                                break;
+                            }
+                            const float RoundTrip = HalfToFloat(FloatToHalf(Components[Component]));
+                            if (std::abs(RoundTrip - Components[Component]) > HalfFloatErrorTolerance)
+                            {
+                                bCanPack = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (bCanPack)
+                    {
+                        Plan.Format = ERenderVertexFormat::Float16x4;
+                        Plan.DestinationSize = 8;
+                    }
+                }
+                else
+                {
+                    bool bCanPack = true;
+                    for (uint32_t VertexIndex = 0; VertexIndex < VertexCount && bCanPack; ++VertexIndex)
+                    {
+                        const float* Components = reinterpret_cast<const float*>(
+                            SourceData.GetData()
+                            + static_cast<std::size_t>(VertexIndex) * SourceLayout.Stride
+                            + SourceAttribute.Offset);
+                        for (uint32_t Component = 0; Component < 3; ++Component)
+                        {
+                            if (!std::isfinite(Components[Component])
+                                || Components[Component] < -1.0f
+                                || Components[Component] > 1.0f)
+                            {
+                                bCanPack = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (bCanPack)
+                    {
+                        Plan.Format = ERenderVertexFormat::SNorm16x4;
+                        Plan.DestinationSize = 8;
+                    }
+                }
+            }
+            else if (SourceAttribute.Format == ERenderVertexFormat::Float4
+                && SourceAttribute.Element == ERenderVertexElement::Color0)
+            {
+                bool bCanPack = true;
+                for (uint32_t VertexIndex = 0; VertexIndex < VertexCount && bCanPack; ++VertexIndex)
+                {
+                    const float* Components = reinterpret_cast<const float*>(
+                        SourceData.GetData()
+                        + static_cast<std::size_t>(VertexIndex) * SourceLayout.Stride
+                        + SourceAttribute.Offset);
+                    for (uint32_t Component = 0; Component < 4; ++Component)
+                    {
+                        if (!std::isfinite(Components[Component])
+                            || Components[Component] < 0.0f
+                            || Components[Component] > 1.0f)
+                        {
+                            bCanPack = false;
+                            break;
+                        }
+                    }
+                }
+                if (bCanPack)
+                {
+                    Plan.Format = ERenderVertexFormat::UNorm8x4;
+                    Plan.DestinationSize = 4;
+                }
+            }
+
+            if (Plan.SourceSize == 0 || Cursor > UINT16_MAX - Plan.DestinationSize)
+                return false;
+
+            // Two-byte formats are naturally aligned to two bytes. The final
+            // stride is rounded to four bytes for conservative backend support.
+            if (Plan.DestinationSize >= 2 && (Cursor & 1u))
+                ++Cursor;
+            Plan.Offset = static_cast<uint16_t>(Cursor);
+            OutLayout.Attributes[AttributeIndex].Format = Plan.Format;
+            OutLayout.Attributes[AttributeIndex].Offset = Plan.Offset;
+            Cursor += Plan.DestinationSize;
+            bOutChanged = bOutChanged || Plan.Format != SourceAttribute.Format;
+        }
+
+        Cursor = (Cursor + 3u) & ~3u;
+        if (Cursor == 0 || Cursor > UINT16_MAX)
+            return false;
+        OutLayout.Stride = static_cast<uint16_t>(Cursor);
+        if (!bOutChanged)
+            return true;
+
+        const uint64_t OutputBytes =
+            static_cast<uint64_t>(OutLayout.Stride) * VertexCount;
+        if (OutputBytes == 0 || OutputBytes > MaxMeshBufferBytes
+            || OutputBytes > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
+        {
+            return false;
+        }
+
+        OutData.SetNum(static_cast<int32_t>(OutputBytes));
+        for (uint32_t VertexIndex = 0; VertexIndex < VertexCount; ++VertexIndex)
+        {
+            const uint8_t* SourceVertex =
+                SourceData.GetData() + static_cast<std::size_t>(VertexIndex) * SourceLayout.Stride;
+            uint8_t* DestinationVertex =
+                OutData.GetData() + static_cast<std::size_t>(VertexIndex) * OutLayout.Stride;
+
+            for (uint8_t AttributeIndex = 0;
+                AttributeIndex < SourceLayout.AttributeCount;
+                ++AttributeIndex)
+            {
+                const FRenderVertexAttribute& SourceAttribute =
+                    SourceLayout.Attributes[AttributeIndex];
+                const FVertexAttributePacking& Plan = Packing[AttributeIndex];
+                const uint8_t* Source =
+                    SourceVertex + SourceAttribute.Offset;
+                uint8_t* Destination =
+                    DestinationVertex + Plan.Offset;
+
+                if (Plan.Format == SourceAttribute.Format)
+                {
+                    std::memcpy(Destination, Source, Plan.SourceSize);
+                }
+                else if (Plan.Format == ERenderVertexFormat::Float16x2)
+                {
+                    const float* Components = reinterpret_cast<const float*>(Source);
+                    const uint16_t Packed[2] = {
+                        FloatToHalf(Components[0]), FloatToHalf(Components[1])
+                    };
+                    std::memcpy(Destination, Packed, sizeof(Packed));
+                }
+                else if (Plan.Format == ERenderVertexFormat::Float16x4)
+                {
+                    const float* Components = reinterpret_cast<const float*>(Source);
+                    const uint16_t Packed[4] = {
+                        FloatToHalf(Components[0]), FloatToHalf(Components[1]),
+                        FloatToHalf(Components[2]), FloatToHalf(1.0f)
+                    };
+                    std::memcpy(Destination, Packed, sizeof(Packed));
+                }
+                else if (Plan.Format == ERenderVertexFormat::SNorm16x4)
+                {
+                    const float* Components = reinterpret_cast<const float*>(Source);
+                    const int16_t Packed[4] = {
+                        static_cast<int16_t>(std::lround(Components[0] * 32767.0f)),
+                        static_cast<int16_t>(std::lround(Components[1] * 32767.0f)),
+                        static_cast<int16_t>(std::lround(Components[2] * 32767.0f)),
+                        32767
+                    };
+                    std::memcpy(Destination, Packed, sizeof(Packed));
+                }
+                else if (Plan.Format == ERenderVertexFormat::UNorm8x4)
+                {
+                    const float* Components = reinterpret_cast<const float*>(Source);
+                    for (uint32_t Component = 0; Component < 4; ++Component)
+                    {
+                        Destination[Component] = static_cast<uint8_t>(
+                            std::lround(Components[Component] * 255.0f));
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    struct FDrawIndexedIndirectArguments
+    {
+        uint32_t IndexCount = 0;
+        uint32_t InstanceCount = 1;
+        uint32_t FirstIndex = 0;
+        int32_t VertexOffset = 0;
+        uint32_t FirstInstance = 0;
+    };
+    static_assert(sizeof(FDrawIndexedIndirectArguments) == 20);
+
+    bool ReadSourceIndex(
+        const TArray<uint8_t>& SourceIndices,
+        uint32_t Index,
+        bool b32BitIndices,
+        uint32_t& OutValue)
+    {
+        const uint32_t Stride = b32BitIndices ? 4u : 2u;
+        const uint64_t Offset = static_cast<uint64_t>(Index) * Stride;
+        if (Offset + Stride > static_cast<uint64_t>(SourceIndices.Num()))
+            return false;
+
+        if (b32BitIndices)
+        {
+            std::memcpy(&OutValue, SourceIndices.GetData() + Offset, sizeof(uint32_t));
+        }
+        else
+        {
+            uint16_t SmallValue = 0;
+            std::memcpy(&SmallValue, SourceIndices.GetData() + Offset, sizeof(uint16_t));
+            OutValue = SmallValue;
+        }
+        return true;
+    }
+
+    bool Build16BitTiledGeometry(
+        const FRenderVertexLayout& Layout,
+        const TArray<uint8_t>& SourceVertices,
+        uint32_t SourceVertexCount,
+        const TArray<uint8_t>& SourceIndices,
+        uint32_t SourceIndexCount,
+        bool bSourceIndices32Bit,
+        TArray<uint8_t>& OutVertices,
+        TArray<uint8_t>& OutIndices,
+        TArray<FDrawIndexedIndirectArguments>& OutDrawArguments,
+        uint32_t& OutVertexCount)
+    {
+        OutVertices.Empty();
+        OutIndices.Empty();
+        OutDrawArguments.Empty();
+        OutVertexCount = 0;
+
+        if (SourceIndexCount == 0 || (SourceIndexCount % 3) != 0
+            || !Layout.IsValid() || Layout.Stride == 0)
+        {
+            return false;
+        }
+
+        const uint32_t Stride = Layout.Stride;
+        const uint64_t VertexBytes = static_cast<uint64_t>(Stride) * SourceVertexCount;
+        const uint64_t IndexBytes = static_cast<uint64_t>(SourceIndexCount)
+            * (bSourceIndices32Bit ? sizeof(uint32_t) : sizeof(uint16_t));
+        if (VertexBytes != static_cast<uint64_t>(SourceVertices.Num())
+            || IndexBytes != static_cast<uint64_t>(SourceIndices.Num()))
+        {
+            return false;
+        }
+
+        std::vector<uint8_t> TiledVertices;
+        std::vector<uint16_t> TiledIndices;
+        std::vector<FDrawIndexedIndirectArguments> DrawArguments;
+        TiledVertices.reserve(SourceVertices.Num());
+        TiledIndices.reserve(SourceIndexCount);
+        DrawArguments.reserve(256);
+
+        std::unordered_map<uint32_t, uint16_t> VertexRemap;
+        VertexRemap.reserve(65536);
+
+        uint32_t TileFirstIndex = 0;
+        uint32_t TileFirstVertex = 0;
+
+        const auto FinishTile = [&]()
+        {
+            const uint32_t TileIndexCount =
+                static_cast<uint32_t>(TiledIndices.size()) - TileFirstIndex;
+            if (TileIndexCount == 0)
+                return;
+
+            FDrawIndexedIndirectArguments& Args = DrawArguments.emplace_back();
+            Args.IndexCount = TileIndexCount;
+            Args.InstanceCount = 1;
+            Args.FirstIndex = TileFirstIndex;
+            Args.VertexOffset = static_cast<int32_t>(TileFirstVertex);
+            Args.FirstInstance = 0;
+
+            TileFirstIndex = static_cast<uint32_t>(TiledIndices.size());
+            TileFirstVertex = static_cast<uint32_t>(TiledVertices.size() / Stride);
+            VertexRemap.clear();
+        };
+
+        for (uint32_t FirstIndex = 0; FirstIndex < SourceIndexCount; FirstIndex += 3)
+        {
+            uint32_t Triangle[3]{};
+            for (uint32_t Corner = 0; Corner < 3; ++Corner)
+            {
+                if (!ReadSourceIndex(
+                        SourceIndices, FirstIndex + Corner,
+                        bSourceIndices32Bit, Triangle[Corner])
+                    || Triangle[Corner] >= SourceVertexCount)
+                {
+                    return false;
+                }
+            }
+
+            uint32_t NewUniqueVertices = 0;
+            for (uint32_t Corner = 0; Corner < 3; ++Corner)
+            {
+                if (VertexRemap.find(Triangle[Corner]) != VertexRemap.end())
+                    continue;
+                bool bDuplicateInTriangle = false;
+                for (uint32_t PreviousCorner = 0; PreviousCorner < Corner; ++PreviousCorner)
+                    bDuplicateInTriangle = bDuplicateInTriangle
+                        || Triangle[PreviousCorner] == Triangle[Corner];
+                if (!bDuplicateInTriangle)
+                    ++NewUniqueVertices;
+            }
+
+            if (!VertexRemap.empty()
+                && VertexRemap.size() + NewUniqueVertices > 65536u)
+            {
+                FinishTile();
+            }
+
+            for (uint32_t Corner = 0; Corner < 3; ++Corner)
+            {
+                const uint32_t SourceVertexIndex = Triangle[Corner];
+                auto It = VertexRemap.find(SourceVertexIndex);
+                if (It == VertexRemap.end())
+                {
+                    const uint16_t LocalIndex =
+                        static_cast<uint16_t>(VertexRemap.size());
+                    VertexRemap.emplace(SourceVertexIndex, LocalIndex);
+                    const uint8_t* SourceVertex = SourceVertices.GetData()
+                        + static_cast<std::size_t>(SourceVertexIndex) * Stride;
+                    TiledVertices.insert(TiledVertices.end(), SourceVertex, SourceVertex + Stride);
+                    TiledIndices.push_back(LocalIndex);
+                }
+                else
+                {
+                    TiledIndices.push_back(It->second);
+                }
+            }
+        }
+        FinishTile();
+
+        const uint64_t TiledVertexBytes = TiledVertices.size();
+        const uint64_t TiledIndexBytes = TiledIndices.size() * sizeof(uint16_t);
+        if (DrawArguments.empty() || TiledVertexBytes == 0
+            || TiledVertexBytes > MaxMeshBufferBytes
+            || TiledIndexBytes > MaxMeshBufferBytes
+            || TiledVertices.size() / Stride > std::numeric_limits<uint32_t>::max())
+        {
+            return false;
+        }
+
+        OutVertices.SetNum(static_cast<int32_t>(TiledVertexBytes));
+        std::memcpy(OutVertices.GetData(), TiledVertices.data(),
+            static_cast<std::size_t>(TiledVertexBytes));
+        OutIndices.SetNum(static_cast<int32_t>(TiledIndexBytes));
+        std::memcpy(OutIndices.GetData(), TiledIndices.data(),
+            static_cast<std::size_t>(TiledIndexBytes));
+        OutDrawArguments.SetNum(static_cast<int32_t>(DrawArguments.size()));
+        std::memcpy(OutDrawArguments.GetData(), DrawArguments.data(),
+            DrawArguments.size() * sizeof(FDrawIndexedIndirectArguments));
+        OutVertexCount = static_cast<uint32_t>(TiledVertices.size() / Stride);
+        return true;
+    }
+
+    bool ConvertIndexDataTo16Bit(
+        const TArray<uint8_t>& SourceIndices,
+        uint32_t IndexCount,
+        bool bSourceIndices32Bit,
+        TArray<uint8_t>& OutIndices)
+    {
+        OutIndices.Empty();
+        if (!bSourceIndices32Bit)
+            return false;
+
+        const uint64_t OutputSize = static_cast<uint64_t>(IndexCount) * sizeof(uint16_t);
+        if (OutputSize == 0 || OutputSize > MaxMeshBufferBytes
+            || OutputSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
+        {
+            return false;
+        }
+
+        OutIndices.SetNum(static_cast<int32_t>(OutputSize));
+        for (uint32_t Index = 0; Index < IndexCount; ++Index)
+        {
+            uint32_t Value = 0;
+            if (!ReadSourceIndex(SourceIndices, Index, true, Value) || Value > UINT16_MAX)
+                return false;
+            const uint16_t SmallValue = static_cast<uint16_t>(Value);
+            std::memcpy(OutIndices.GetData() + static_cast<std::size_t>(Index) * sizeof(uint16_t),
+                &SmallValue, sizeof(SmallValue));
+        }
+        return true;
+    }
 }
 
 RStaticMesh::~RStaticMesh()
