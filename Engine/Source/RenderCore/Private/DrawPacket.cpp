@@ -14,6 +14,11 @@ void FDrawPacket::ResetForReuse()
     IndexBuffer.Reset();
     BorrowedIndexBuffer = nullptr;
     BorrowedIndexBufferOwner = nullptr;
+    IndirectArguments.Reset();
+    BorrowedIndirectArguments = nullptr;
+    BorrowedIndirectArgumentsOwner = nullptr;
+    IndirectDrawCount = 0;
+    IndirectDrawStride = 20;
     bIndexed = false;
     IndexCount = 0;
     FirstIndex = 0;
