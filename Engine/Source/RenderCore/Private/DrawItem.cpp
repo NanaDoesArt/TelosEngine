@@ -59,6 +59,7 @@ bool FDrawItem::BuildDrawPacket(
         OutPacket.BorrowIndexBuffer(IndexBuffer);
         OutPacket.IndexCount = IndexCount;
         OutPacket.FirstIndex = FirstIndex;
+        OutPacket.VertexOffset = VertexOffset;
     }
     OutPacket.VertexCount = VertexCount;
     OutPacket.FirstVertex = FirstVertex;
