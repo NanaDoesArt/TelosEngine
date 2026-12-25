@@ -815,6 +815,8 @@ bool FStorageBuffer::Create(FRenderDevice& InDevice, const FRHIStorageBufferDesc
     Desc.Usage = ERHIBufferUsageFlags::Storage
         | ERHIBufferUsageFlags::TransferSource
         | ERHIBufferUsageFlags::TransferDestination;
+    if (Desc.bIndirectArguments)
+        Desc.Usage = Desc.Usage | ERHIBufferUsageFlags::Indirect;
     Resource = NativeDevice->CreateBuffer(Desc, nullptr);
     if (!Resource.IsValid() || !Resource->IsValid())
     {
