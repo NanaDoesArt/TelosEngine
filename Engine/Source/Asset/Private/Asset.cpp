@@ -21,13 +21,13 @@ class FAssetModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Asset] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Asset] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Asset] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Asset] Module shutting down!");
     }
 };
 

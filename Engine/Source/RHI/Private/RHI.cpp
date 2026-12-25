@@ -25,13 +25,13 @@ public:
             return false;
         }
 
-        TELOS_LOG(LogCore, Info, "[Engine_RHI] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_RHI] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_RHI] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_RHI] Module shutting down!");
     }
 };
 

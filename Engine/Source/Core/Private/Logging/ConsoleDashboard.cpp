@@ -278,6 +278,11 @@ namespace
         }
 
         Row.Plain(" ");
+        Row.Colored(AnsiWarn, std::format("W:{}", Stats.WarningCount));
+        Row.Plain(" ");
+        Row.Colored(AnsiError, std::format("E:{}", Stats.ErrorCount));
+
+        Row.Plain(" ");
 
         // Leave room for the closing '+'.
         const int32_t Dashes = Row.Remaining() - 1;
@@ -293,6 +298,69 @@ FConsoleDashboard& FConsoleDashboard::Get()
 {
     static FConsoleDashboard Instance;
     return Instance;
+}
+
+void FConsoleDashboard::PublishRendererTelemetry(const FDashboardRendererTelemetry& Metrics)
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    Telemetry.Renderer = Metrics;
+    Telemetry.bHasRenderer = true;
+}
+
+void FConsoleDashboard::PublishRenderPassTelemetry(const FDashboardRenderPassTelemetry& Metrics)
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    if (Metrics.bWindowPass)
+    {
+        Telemetry.WindowPass = Metrics;
+        Telemetry.bHasWindowPass = true;
+    }
+    else
+    {
+        Telemetry.OffscreenPass = Metrics;
+        Telemetry.bHasOffscreenPass = true;
+    }
+}
+
+void FConsoleDashboard::PublishWindowTelemetry(const FDashboardWindowTelemetry& Metrics)
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    Telemetry.Window = Metrics;
+    Telemetry.bHasWindow = true;
+}
+
+void FConsoleDashboard::PublishRHIFenceTelemetry(const FDashboardRHIFenceTelemetry& Metrics)
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    Telemetry.RHIFence = Metrics;
+    Telemetry.bHasRHIFence = true;
+}
+
+void FConsoleDashboard::PublishRHIAcquireTelemetry(const FDashboardRHIAcquireTelemetry& Metrics)
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    Telemetry.RHIAcquire = Metrics;
+    Telemetry.bHasRHIAcquire = true;
+}
+
+void FConsoleDashboard::PublishRHIPresentTelemetry(const FDashboardRHIPresentTelemetry& Metrics)
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    Telemetry.RHIPresent = Metrics;
+    Telemetry.bHasRHIPresent = true;
+}
+
+FDashboardTelemetry FConsoleDashboard::GetTelemetry() const
+{
+    std::lock_guard<std::mutex> Lock(TelemetryMutex);
+    return Telemetry;
+}
+
+void FConsoleDashboard::GetLogCounts(uint64_t& OutWarnings, uint64_t& OutErrors) const
+{
+    std::lock_guard<std::mutex> Lock(LineMutex);
+    OutWarnings = WarningCount;
+    OutErrors = ErrorCount;
 }
 
 FConsoleDashboard::FConsoleDashboard()
@@ -387,6 +455,11 @@ void FConsoleDashboard::Push(ELogVerbosity Verbosity, std::string_view Text)
     std::string Time = CurrentTimeString();
 
     std::lock_guard<std::mutex> Lock(LineMutex);
+    if (Verbosity == ELogVerbosity::Warning)
+        ++WarningCount;
+    else if (Verbosity == ELogVerbosity::Error || Verbosity == ELogVerbosity::Fatal)
+        ++ErrorCount;
+
     FLogLine& Slot = Lines[NextLine];
     Slot.Verbosity = Verbosity;
     Slot.Time = std::move(Time);
@@ -433,7 +506,16 @@ void FConsoleDashboard::Render(const FDashboardStats& Stats)
     const int32_t UsableWidth = Width - 1;
     const int32_t InnerWidth = UsableWidth - 4;   // "| " + content + " |"
 
-    const bool bArt = InnerWidth >= LogoWidth + 30 && Height >= LogoHeight + 10;
+    const int32_t TelemetryRows =
+        (Stats.Telemetry.bHasRenderer ? 2 : 0)
+        + (Stats.Telemetry.bHasOffscreenPass ? 1 : 0)
+        + (Stats.Telemetry.bHasWindowPass ? 1 : 0)
+        + (Stats.Telemetry.bHasWindow ? 1 : 0)
+        + ((Stats.Telemetry.bHasRHIFence || Stats.Telemetry.bHasRHIAcquire
+            || Stats.Telemetry.bHasRHIPresent) ? 1 : 0);
+    const int32_t RequiredArtHeight = LogoHeight + 10 + TelemetryRows
+        + (Stats.bHasEngineFrameMetrics ? 2 : 0);
+    const bool bArt = InnerWidth >= LogoWidth + 30 && Height >= RequiredArtHeight;
 
     std::vector<std::string> NewRows;
     NewRows.reserve(static_cast<size_t>(Height));
@@ -538,6 +620,110 @@ void FConsoleDashboard::Render(const FDashboardStats& Stats)
             RenderTimingRow.Colored(AnsiBorder, "|");
         }
 
+        if (Stats.Telemetry.bHasRenderer)
+        {
+            const auto& M = Stats.Telemetry.Renderer;
+            std::string& RendererText = NewRows.emplace_back();
+            FRow RendererRow(RendererText, UsableWidth);
+            RendererRow.Colored(AnsiBorder, "| ");
+            AddPair(RendererRow, "SCENE", std::format("{}", M.ScenePrimitives));
+            AddPair(RendererRow, "VISIBLE", std::format("{}", M.VisiblePrimitives));
+            AddPair(RendererRow, "PROG", std::format("{}", M.ResolvedPrograms));
+            AddPair(RendererRow, "REORDER", std::format("{}", M.ReorderablePrimitives));
+            AddPair(RendererRow, "ORDERED", std::format("{}", M.OrderedPrimitives));
+            AddPair(RendererRow, "PACKETS", std::format("{}", M.DrawPackets));
+            AddPair(RendererRow, "VALID", std::format("{}", M.ValidDrawPackets));
+            AddPair(RendererRow, "DRAW", std::format("{}", M.DrawInstances));
+            AddPair(RendererRow, "INST", std::format("{}", M.InstancedPackets));
+            AddPair(RendererRow, "CACHE", std::format("{}", M.ProgramCacheEntries));
+            AddPair(RendererRow, "CPU", std::format("{:.2f}ms", M.TotalMilliseconds));
+            RendererRow.PadTo(UsableWidth - 1);
+            RendererRow.Colored(AnsiBorder, "|");
+        }
+
+        if (Stats.Telemetry.bHasRenderer)
+        {
+            const auto& M = Stats.Telemetry.Renderer;
+            std::string& StageText = NewRows.emplace_back();
+            FRow StageRow(StageText, UsableWidth);
+            StageRow.Colored(AnsiBorder, "| ");
+            AddPair(StageRow, "GATHER", std::format("{:.2f}ms", M.GatherMilliseconds));
+            AddPair(StageRow, "RESOLVE", std::format("{:.2f}ms", M.ResolveMilliseconds));
+            AddPair(StageRow, "SORT", std::format("{:.2f}ms", M.SortMilliseconds));
+            AddPair(StageRow, "SETUP", std::format("{:.2f}ms", M.PassSetupMilliseconds));
+            AddPair(StageRow, "BUILD", std::format("{:.2f}ms", M.PacketBuildMilliseconds));
+            AddPair(StageRow, "EMIT", std::format("{:.2f}ms", M.EmitMilliseconds));
+            AddPair(StageRow, "END", std::format("{:.2f}ms", M.PassEndMilliseconds));
+            StageRow.PadTo(UsableWidth - 1);
+            StageRow.Colored(AnsiBorder, "|");
+        }
+
+        const auto AddPassTelemetryRow = [&](const FDashboardRenderPassTelemetry& M)
+        {
+            std::string& PassText = NewRows.emplace_back();
+            FRow PassRow(PassText, UsableWidth);
+            PassRow.Colored(AnsiBorder, "| ");
+            AddPair(PassRow, "PASS", std::string_view(M.Name));
+            AddPair(PassRow, "RESULT", M.bSucceeded ? "OK" : "FAIL");
+            AddPair(PassRow, "WAIT", std::format("{:.2f}ms", M.FenceWaitMilliseconds));
+            AddPair(PassRow, "BIND", std::format("{:.2f}ms", M.BindingCacheResetMilliseconds));
+            AddPair(PassRow, "FB", std::format("{:.2f}ms", M.FramebufferCreateMilliseconds));
+            AddPair(PassRow, "SET", std::format("{:.2f}ms", M.BindingSetCreateMilliseconds));
+            AddPair(PassRow, "SETS", std::format("{}", M.BindingSetCreates));
+            AddPair(PassRow, "SUBMIT", std::format("{:.2f}ms", M.QueueSubmitMilliseconds));
+            AddPair(PassRow, "PRES", std::format("{:.2f}ms", M.PresentMilliseconds));
+            AddPair(PassRow, "CPU", std::format("{:.2f}ms", M.TotalMilliseconds));
+            PassRow.PadTo(UsableWidth - 1);
+            PassRow.Colored(AnsiBorder, "|");
+        };
+        if (Stats.Telemetry.bHasOffscreenPass)
+            AddPassTelemetryRow(Stats.Telemetry.OffscreenPass);
+        if (Stats.Telemetry.bHasWindowPass)
+            AddPassTelemetryRow(Stats.Telemetry.WindowPass);
+
+        if (Stats.Telemetry.bHasWindow)
+        {
+            const auto& M = Stats.Telemetry.Window;
+            std::string& WindowText = NewRows.emplace_back();
+            FRow WindowRow(WindowText, UsableWidth);
+            WindowRow.Colored(AnsiBorder, "| ");
+            AddPair(WindowRow, "WINDOW", std::format("{}", M.Frame));
+            AddPair(WindowRow, "WAIT", std::format("{:.2f}ms", M.FenceWaitMilliseconds));
+            AddPair(WindowRow, "ACQUIRE", std::format("{:.2f}ms", M.AcquireMilliseconds));
+            AddPair(WindowRow, "CPU", std::format("{:.2f}ms", M.TotalMilliseconds));
+            WindowRow.PadTo(UsableWidth - 1);
+            WindowRow.Colored(AnsiBorder, "|");
+        }
+
+        if (Stats.Telemetry.bHasRHIFence || Stats.Telemetry.bHasRHIAcquire
+            || Stats.Telemetry.bHasRHIPresent)
+        {
+            std::string& RHIText = NewRows.emplace_back();
+            FRow RHIRow(RHIText, UsableWidth);
+            RHIRow.Colored(AnsiBorder, "| ");
+            if (Stats.Telemetry.bHasRHIFence)
+            {
+                const auto& M = Stats.Telemetry.RHIFence;
+                AddPair(RHIRow, "FENCE", std::format("{:.2f}ms {}", M.TotalMilliseconds, M.Result == 0 ? "OK" : "ERR"));
+                AddPair(RHIRow, "NATIVE", std::format("{:.2f}ms", M.NativeWaitMilliseconds));
+                AddPair(RHIRow, "COLLECT", std::format("{:.2f}ms", M.CollectionMilliseconds));
+                AddPair(RHIRow, "DEFER", std::format("{}/{}", M.DeferredExamined, M.DeferredDestroyed));
+            }
+            if (Stats.Telemetry.bHasRHIAcquire)
+            {
+                AddPair(RHIRow, "ACQ-WAIT", std::format("{:.2f}ms", Stats.Telemetry.RHIAcquire.SemaphoreRetirementWaitMilliseconds));
+                AddPair(RHIRow, "ACQ-NEXT", std::format("{:.2f}ms", Stats.Telemetry.RHIAcquire.AcquireTextureMilliseconds));
+            }
+            if (Stats.Telemetry.bHasRHIPresent)
+            {
+                AddPair(RHIRow, "PRES-SUB", std::format("{:.2f}ms", Stats.Telemetry.RHIPresent.ReleaseSubmitMilliseconds));
+                AddPair(RHIRow, "PRES-QUE", std::format("{:.2f}ms {}", Stats.Telemetry.RHIPresent.QueuePresentMilliseconds,
+                    Stats.Telemetry.RHIPresent.Result == 0 ? "OK" : "ERR"));
+            }
+            RHIRow.PadTo(UsableWidth - 1);
+            RHIRow.Colored(AnsiBorder, "|");
+        }
+
         AddPlainBorder(NewRows, UsableWidth);
     }
     else
@@ -571,6 +757,32 @@ void FConsoleDashboard::Render(const FDashboardStats& Stats)
             AddPair(MetricsRow, "R-FPS", std::format("{:.1f}", Stats.RenderCompletionFramesPerSecond));
             MetricsRow.PadTo(UsableWidth - 1);
             MetricsRow.Colored(AnsiBorder, "|");
+        }
+
+        if (Stats.Telemetry.bHasRenderer || Stats.Telemetry.bHasOffscreenPass
+            || Stats.Telemetry.bHasWindowPass || Stats.Telemetry.bHasRHIAcquire
+            || Stats.Telemetry.bHasRHIPresent)
+        {
+            std::string& RenderText = NewRows.emplace_back();
+            FRow RenderRow(RenderText, UsableWidth);
+            RenderRow.Colored(AnsiBorder, "| ");
+            if (Stats.Telemetry.bHasRenderer)
+            {
+                AddPair(RenderRow, "VIS", std::format("{}", Stats.Telemetry.Renderer.VisiblePrimitives));
+                AddPair(RenderRow, "PACK", std::format("{}", Stats.Telemetry.Renderer.DrawPackets));
+                AddPair(RenderRow, "DRAW", std::format("{}", Stats.Telemetry.Renderer.DrawInstances));
+                AddPair(RenderRow, "CPU", std::format("{:.2f}ms", Stats.Telemetry.Renderer.TotalMilliseconds));
+            }
+            if (Stats.Telemetry.bHasOffscreenPass)
+                AddPair(RenderRow, "OFF", Stats.Telemetry.OffscreenPass.bSucceeded ? "OK" : "FAIL");
+            if (Stats.Telemetry.bHasWindowPass)
+                AddPair(RenderRow, "WIN", Stats.Telemetry.WindowPass.bSucceeded ? "OK" : "FAIL");
+            if (Stats.Telemetry.bHasRHIAcquire)
+                AddPair(RenderRow, "ACQ", std::format("{:.2f}ms", Stats.Telemetry.RHIAcquire.TotalMilliseconds));
+            if (Stats.Telemetry.bHasRHIPresent)
+                AddPair(RenderRow, "PRES", std::format("{:.2f}ms", Stats.Telemetry.RHIPresent.QueuePresentMilliseconds));
+            RenderRow.PadTo(UsableWidth - 1);
+            RenderRow.Colored(AnsiBorder, "|");
         }
 
         AddPlainBorder(NewRows, UsableWidth);

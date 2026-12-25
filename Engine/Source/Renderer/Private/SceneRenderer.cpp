@@ -1,6 +1,7 @@
 #include "Renderer/SceneRenderer.h"
 
 #include "Logging/Log.h"
+#include "Logging/ConsoleDashboard.h"
 #include "Async/ThreadContext.h"
 #include "Async/ThreadPool.h"
 
@@ -871,22 +872,27 @@ bool FSceneRenderer::RenderViewFamily(
             {
                 return std::chrono::duration<double, std::milli>(End - Start).count();
             };
-            TELOS_LOG(LogCore, Info,
-                "[Renderer/Perf] scene={} visible={} programs={}/{} reorderable={} ordered={} packets={} validPackets={} instancedPackets={} instances={} gatherMs={} resolveMs={} sortMs={} passSetupMs={} packetBuildMs={} emitMs={} passEndMs={} totalMs={} programCache={}",
-                ViewFamily.Scene->GetPrimitiveCount(),
-                VisiblePrimitives.Num(),
-                ResolvedProgramCount, VisiblePrimitives.Num(),
-                ReorderablePrimitiveCount, OrderedPrimitiveIndices.Num(),
-                DrawList.Num(), ValidPacketCount, InstancedPacketCount, InstanceTotal,
-                ToMilliseconds(GatherStart, GatherEnd),
-                ToMilliseconds(ProgramResolveStart, ProgramResolveEnd),
-                ToMilliseconds(ProgramResolveEnd, SortEnd),
-                ToMilliseconds(PassSetupStart, PassSetupEnd),
-                ToMilliseconds(PacketBuildStart, PacketBuildEnd),
-                ToMilliseconds(EmitStart, EmitEnd),
-                ToMilliseconds(EmitEnd, PassEnd),
-                ToMilliseconds(FrameStart, PassEnd),
-                CachedPrograms.Num());
+            FDashboardRendererTelemetry Metrics;
+            Metrics.Sample = PerformanceDiagnosticFrame;
+            Metrics.ScenePrimitives = static_cast<uint32_t>(ViewFamily.Scene->GetPrimitiveCount());
+            Metrics.VisiblePrimitives = static_cast<uint32_t>(VisiblePrimitives.Num());
+            Metrics.ResolvedPrograms = ResolvedProgramCount;
+            Metrics.ReorderablePrimitives = static_cast<uint32_t>(ReorderablePrimitiveCount);
+            Metrics.OrderedPrimitives = static_cast<uint32_t>(OrderedPrimitiveIndices.Num());
+            Metrics.DrawPackets = static_cast<uint32_t>(DrawList.Num());
+            Metrics.ValidDrawPackets = ValidPacketCount;
+            Metrics.InstancedPackets = InstancedPacketCount;
+            Metrics.DrawInstances = InstanceTotal;
+            Metrics.ProgramCacheEntries = static_cast<uint32_t>(CachedPrograms.Num());
+            Metrics.GatherMilliseconds = ToMilliseconds(GatherStart, GatherEnd);
+            Metrics.ResolveMilliseconds = ToMilliseconds(ProgramResolveStart, ProgramResolveEnd);
+            Metrics.SortMilliseconds = ToMilliseconds(ProgramResolveEnd, SortEnd);
+            Metrics.PassSetupMilliseconds = ToMilliseconds(PassSetupStart, PassSetupEnd);
+            Metrics.PacketBuildMilliseconds = ToMilliseconds(PacketBuildStart, PacketBuildEnd);
+            Metrics.EmitMilliseconds = ToMilliseconds(EmitStart, EmitEnd);
+            Metrics.PassEndMilliseconds = ToMilliseconds(EmitEnd, PassEnd);
+            Metrics.TotalMilliseconds = ToMilliseconds(FrameStart, PassEnd);
+            FConsoleDashboard::Get().PublishRendererTelemetry(Metrics);
         }
 
         // Clear borrowed views after synchronous emission and before scene mutation can occur.

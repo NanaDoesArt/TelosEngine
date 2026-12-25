@@ -89,6 +89,8 @@ void FEngineDiagnostics::Tick(uint64_t FrameNumber, double DeltaSeconds, double 
         Ordered[Index] = FrameHistoryMilliseconds[
             (FrameHistoryNext + FrameHistorySize - FrameHistoryCount + Index) % FrameHistorySize];
     }
+    Stats.Telemetry = FConsoleDashboard::Get().GetTelemetry();
+    FConsoleDashboard::Get().GetLogCounts(Stats.WarningCount, Stats.ErrorCount);
     Stats.FrameHistory = Ordered.data();
     Stats.FrameHistoryCount = FrameHistoryCount;
 
@@ -106,13 +108,13 @@ class FDiagnosticsModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Diagnostics] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Diagnostics] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Diagnostics] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Diagnostics] Module shutting down!");
     }
 };
 

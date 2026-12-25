@@ -5,13 +5,13 @@ class FRenderTestModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[RenderTest_RenderTest] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[RenderTest_RenderTest] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[RenderTest_RenderTest] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[RenderTest_RenderTest] Module shutting down!");
     }
 };
 

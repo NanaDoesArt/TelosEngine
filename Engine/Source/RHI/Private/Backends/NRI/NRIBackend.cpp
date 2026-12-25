@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "HAL/PlatformTime.h"
+#include "Logging/ConsoleDashboard.h"
 #include "HAL/NativeWindowHandle.h"
 #include "Containers/Map.h"
 
@@ -1765,42 +1766,39 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
         return true;
     };
 
-    const auto LogWait = [this, Value, TimeoutNanoseconds, DiagnosticSample,
+    const auto PublishWait = [Value, TimeoutNanoseconds, DiagnosticSample, FenceType = Type,
         bCaptureDiagnostics, WaitStartSeconds, &CompletedBeforeWait, &bNativeWaitPerformed,
         &NativeWaitMilliseconds, &CollectionCallCount, &CollectionDiagnostics](ERHIResult Result)
     {
         if (!bCaptureDiagnostics)
             return;
 
-        const double TotalMilliseconds =
-            (FPlatformTime::Seconds() - WaitStartSeconds) * 1000.0;
-        TELOS_LOG(LogCore, Info,
-            "[RHI/NRI/FenceWait] sample={} fence={} type={} value={} timeoutNs={} completedBefore={} nativeWait={} nativeWaitMs={} collectionCalls={} collectionMutexWaitMs={} collectionWorkMs={} deferredExamined={} deferredDestroyed={} totalMs={} result={}",
-            DiagnosticSample,
-            reinterpret_cast<uintptr_t>(Native),
-            static_cast<uint32_t>(Type),
-            Value,
-            TimeoutNanoseconds,
-            CompletedBeforeWait,
-            bNativeWaitPerformed,
-            NativeWaitMilliseconds,
-            CollectionCallCount,
-            CollectionDiagnostics.MutexWaitMilliseconds,
-            CollectionDiagnostics.CollectionMilliseconds,
-            CollectionDiagnostics.ObjectsExamined,
-            CollectionDiagnostics.ObjectsDestroyed,
-            TotalMilliseconds,
-            static_cast<uint32_t>(Result));
+        FDashboardRHIFenceTelemetry Metrics;
+        Metrics.Sample = DiagnosticSample;
+        Metrics.Value = Value;
+        Metrics.CompletedBeforeWait = CompletedBeforeWait;
+        Metrics.TimeoutNanoseconds = TimeoutNanoseconds;
+        Metrics.DeferredExamined = CollectionDiagnostics.ObjectsExamined;
+        Metrics.DeferredDestroyed = CollectionDiagnostics.ObjectsDestroyed;
+        Metrics.FenceType = static_cast<uint32_t>(FenceType);
+        Metrics.CollectionCalls = CollectionCallCount;
+        Metrics.Result = static_cast<uint32_t>(Result);
+        Metrics.bNativeWait = bNativeWaitPerformed;
+        Metrics.NativeWaitMilliseconds = NativeWaitMilliseconds;
+        Metrics.CollectionMutexWaitMilliseconds = CollectionDiagnostics.MutexWaitMilliseconds;
+        Metrics.CollectionMilliseconds = CollectionDiagnostics.CollectionMilliseconds;
+        Metrics.TotalMilliseconds = (FPlatformTime::Seconds() - WaitStartSeconds) * 1000.0;
+        FConsoleDashboard::Get().PublishRHIFenceTelemetry(Metrics);
     };
 
     if (Complete())
     {
-        LogWait(ERHIResult::Success);
+        PublishWait(ERHIResult::Success);
         return ERHIResult::Success;
     }
     if (TimeoutNanoseconds == 0)
     {
-        LogWait(ERHIResult::Timeout);
+        PublishWait(ERHIResult::Timeout);
         return ERHIResult::Timeout;
     }
     if (TimeoutNanoseconds == std::numeric_limits<uint64_t>::max())
@@ -1815,7 +1813,7 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
 
         const ERHIResult Result = Complete()
             ? ERHIResult::Success : ERHIResult::Failure;
-        LogWait(Result);
+        PublishWait(Result);
         return Result;
     }
 
@@ -1827,7 +1825,7 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
     {
         if (Complete())
         {
-            LogWait(ERHIResult::Success);
+            PublishWait(ERHIResult::Success);
             return ERHIResult::Success;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1835,7 +1833,7 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
 
     const ERHIResult Result = Complete()
         ? ERHIResult::Success : ERHIResult::Timeout;
-    LogWait(Result);
+    PublishWait(Result);
     return Result;
 }
 
@@ -4171,17 +4169,7 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     NativeDesc.robustness = nri::Robustness::DEFAULT;
 
     nri::Pipeline* Pipeline = nullptr;
-    TELOS_LOG(LogCore, Info,
-        "[RHI/NRI] CreateGraphicsPipeline entering NRI: name='{}', VS='{}', PS='{}'.",
-        Desc.DebugName ? Desc.DebugName : "<unnamed>",
-        V.DebugName ? V.DebugName : "<unnamed>",
-        F.DebugName ? F.DebugName : "<unnamed>");
     const nri::Result PipelineResult = Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline);
-    TELOS_LOG(LogCore, Info,
-        "[RHI/NRI] CreateGraphicsPipeline returned from NRI: name='{}', result={}, nativePipeline={}.",
-        Desc.DebugName ? Desc.DebugName : "<unnamed>",
-        static_cast<uint32_t>(PipelineResult),
-        Pipeline != nullptr);
     if (PipelineResult != nri::Result::SUCCESS || !Pipeline)
     {
         // Keep pipeline-creation diagnostics in the backend-neutral RHI
@@ -4639,13 +4627,13 @@ ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
         const double TotalAcquireMs =
             std::chrono::duration<double, std::milli>(
                 AcquireTextureEnd - AcquireStart).count();
-        TELOS_LOG(LogCore, Info,
-            "[RHI/NRI/Acquire] frame={} semaphoreRetirementWaitMs={} acquireNextTextureMs={} totalMs={} imageIndex={}",
-            FrameIndex + 1,
-            RetirementWaitMs,
-            AcquireTextureMs,
-            TotalAcquireMs,
-            ImageIndex);
+        FDashboardRHIAcquireTelemetry Metrics;
+        Metrics.Frame = FrameIndex + 1;
+        Metrics.ImageIndex = ImageIndex;
+        Metrics.SemaphoreRetirementWaitMilliseconds = RetirementWaitMs;
+        Metrics.AcquireTextureMilliseconds = AcquireTextureMs;
+        Metrics.TotalMilliseconds = TotalAcquireMs;
+        FConsoleDashboard::Get().PublishRHIAcquireTelemetry(Metrics);
     }
     ++FrameIndex;
     return ERHIResult::Success;
@@ -4705,15 +4693,15 @@ ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
             ReleaseSubmitEnd - ReleaseSubmitStart).count();
         const double QueuePresentMs = std::chrono::duration<double, std::milli>(
             QueuePresentEnd - QueuePresentStart).count();
-        TELOS_LOG(LogCore, Info,
-            "[RHI/NRI/Present] id={} api={} vsync={} allowTearing={} releaseSubmitMs={} queuePresentMs={} result={}",
-            PresentId,
-            static_cast<uint32_t>(Device->GetGraphicsAPI()),
-            Desc.bVSync,
-            !Desc.bVSync,
-            ReleaseSubmitMs,
-            QueuePresentMs,
-            static_cast<uint32_t>(NativePresentResult));
+        FDashboardRHIPresentTelemetry Metrics;
+        Metrics.PresentId = PresentId;
+        Metrics.GraphicsAPI = static_cast<uint32_t>(Device->GetGraphicsAPI());
+        Metrics.Result = static_cast<uint32_t>(NativePresentResult);
+        Metrics.bVSync = Desc.bVSync;
+        Metrics.bAllowTearing = !Desc.bVSync;
+        Metrics.ReleaseSubmitMilliseconds = ReleaseSubmitMs;
+        Metrics.QueuePresentMilliseconds = QueuePresentMs;
+        FConsoleDashboard::Get().PublishRHIPresentTelemetry(Metrics);
     }
     return ToRHIResult(NativePresentResult);
 }

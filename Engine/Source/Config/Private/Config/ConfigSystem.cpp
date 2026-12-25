@@ -62,19 +62,32 @@ namespace
 
     bool EqualsIgnoreCase(std::string_view Left, std::string_view Right)
     {
-        if (Left.size() != Right.size())
-            return false;
-
-        for (std::size_t Index = 0; Index < Left.size(); ++Index)
+        // Config files often use friendly labels ("Direct3D 12") while reflected
+        // enumerators use identifier tokens ("Direct3D12"). Ignore harmless separators.
+        const auto IsSeparator = [](char Character)
         {
-            char A = Left[Index];
-            char B = Right[Index];
+            return Character == ' ' || Character == '\t'
+                || Character == '-' || Character == '_';
+        };
+
+        std::size_t LeftIndex = 0;
+        std::size_t RightIndex = 0;
+        for (;;)
+        {
+            while (LeftIndex < Left.size() && IsSeparator(Left[LeftIndex]))
+                ++LeftIndex;
+            while (RightIndex < Right.size() && IsSeparator(Right[RightIndex]))
+                ++RightIndex;
+            if (LeftIndex == Left.size() || RightIndex == Right.size())
+                return LeftIndex == Left.size() && RightIndex == Right.size();
+
+            char A = Left[LeftIndex++];
+            char B = Right[RightIndex++];
             if (A >= 'A' && A <= 'Z') A = static_cast<char>(A - 'A' + 'a');
             if (B >= 'A' && B <= 'Z') B = static_cast<char>(B - 'A' + 'a');
             if (A != B)
                 return false;
         }
-        return true;
     }
 
     template <typename TUnderlying>

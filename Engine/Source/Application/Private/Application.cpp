@@ -14,7 +14,7 @@ class FApplicationModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Application] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Application] Module started!");
         return true;
     }
 
@@ -27,7 +27,7 @@ public:
         // only then terminates the backend.
         FApplication::Get().Shutdown();
 
-        TELOS_LOG(LogCore, Info, "[Engine_Application] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Application] Module shutting down!");
     }
 };
 

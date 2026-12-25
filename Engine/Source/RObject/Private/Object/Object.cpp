@@ -703,7 +703,7 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
 
     TELOS_LOG(
         LogCore,
-        Info,
+        Verbose,
         "[ObjectRegistry] Registered class metadata: {} (Super: {}, Module: {})",
         TypeInfo.Name.CStr(),
         SuperName.IsEmpty() ? "None" : SuperName.CStr(),

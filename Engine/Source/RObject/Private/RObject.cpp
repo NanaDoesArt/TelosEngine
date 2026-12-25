@@ -19,13 +19,13 @@ public:
 
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_RObject] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_RObject] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_RObject] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_RObject] Module shutting down!");
     }
 };
 

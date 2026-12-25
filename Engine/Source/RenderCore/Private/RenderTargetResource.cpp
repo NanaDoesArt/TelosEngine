@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "HAL/PlatformTime.h"
+#include "Logging/ConsoleDashboard.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderStateConversions.h"
 
@@ -2311,18 +2312,21 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     {
         const double TotalMilliseconds =
             (FPlatformTime::Seconds() - PerformancePassStartSeconds) * 1000.0;
-        TELOS_LOG(LogCore, Info,
-            "[RenderCore/Perf] pass='{}' window={} fenceWaitMs={} bindingCacheResetMs={} framebufferCreateMs={} bindingSetCreateMs={} bindingSetsCreated={} queueSubmitMs={} presentCallMs={} totalMs={}",
-            DebugName ? DebugName : "<unnamed>",
-            bWindowPass,
-            PerformanceFenceWaitMilliseconds,
-            PerformanceBindingCacheResetMilliseconds,
-            PerformanceFramebufferCreateMilliseconds,
-            PerformanceBindingSetCreateMilliseconds,
-            PerformanceBindingSetCreateCount,
-            PerformanceQueueSubmitMilliseconds,
-            PerformancePresentMilliseconds,
-            TotalMilliseconds);
+        FDashboardRenderPassTelemetry Metrics;
+        const char* PassName = DebugName ? DebugName : "<unnamed>";
+        const size_t NameLength = std::min(std::strlen(PassName), sizeof(Metrics.Name) - 1);
+        std::memcpy(Metrics.Name, PassName, NameLength);
+        Metrics.bWindowPass = bWindowPass;
+        Metrics.bSucceeded = bSubmitted && bPresented;
+        Metrics.BindingSetCreates = PerformanceBindingSetCreateCount;
+        Metrics.FenceWaitMilliseconds = PerformanceFenceWaitMilliseconds;
+        Metrics.BindingCacheResetMilliseconds = PerformanceBindingCacheResetMilliseconds;
+        Metrics.FramebufferCreateMilliseconds = PerformanceFramebufferCreateMilliseconds;
+        Metrics.BindingSetCreateMilliseconds = PerformanceBindingSetCreateMilliseconds;
+        Metrics.QueueSubmitMilliseconds = PerformanceQueueSubmitMilliseconds;
+        Metrics.PresentMilliseconds = PerformancePresentMilliseconds;
+        Metrics.TotalMilliseconds = TotalMilliseconds;
+        FConsoleDashboard::Get().PublishRenderPassTelemetry(Metrics);
     }
 
     bRecording = false;
@@ -2741,12 +2745,12 @@ bool FRenderTargetResource::BeginFrame()
     bFrameActive = true;
     if (bCaptureFramePerformance)
     {
-        TELOS_LOG(LogCore, Info,
-            "[RenderCore/Perf] windowFrame={} frameFenceWaitMs={} acquireMs={} totalMs={}",
-            PerformanceDiagnosticFrame,
-            FrameFenceWaitMilliseconds,
-            AcquireMilliseconds,
-            (FPlatformTime::Seconds() - FrameStartSeconds) * 1000.0);
+        FDashboardWindowTelemetry Metrics;
+        Metrics.Frame = PerformanceDiagnosticFrame;
+        Metrics.FenceWaitMilliseconds = FrameFenceWaitMilliseconds;
+        Metrics.AcquireMilliseconds = AcquireMilliseconds;
+        Metrics.TotalMilliseconds = (FPlatformTime::Seconds() - FrameStartSeconds) * 1000.0;
+        FConsoleDashboard::Get().PublishWindowTelemetry(Metrics);
     }
     return true;
 }
