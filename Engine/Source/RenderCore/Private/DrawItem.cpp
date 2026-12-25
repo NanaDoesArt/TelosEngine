@@ -131,6 +131,8 @@ bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
 {
     if (VertexBuffer.Get() != Other.VertexBuffer.Get()
         || IndirectArguments.Get() != Other.IndirectArguments.Get()
+        || TileBounds.Get() != Other.TileBounds.Get()
+        || TileCommandSource.Get() != Other.TileCommandSource.Get()
         || IndirectDrawCount != Other.IndirectDrawCount
         || (VertexBuffer.IsValid() && Other.VertexBuffer.IsValid()
             && VertexBuffer->GetGeneration() != Other.VertexBuffer->GetGeneration())
