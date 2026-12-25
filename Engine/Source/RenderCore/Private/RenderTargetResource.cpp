@@ -481,7 +481,37 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.ActiveUniformUploadBlockIndex = 0;
     Frame.RetainedVertexBuffers.Empty();
     Frame.RetainedIndexBuffers.Empty();
+    Frame.RetainedStorageBuffers.Empty();
     Frame.RetainedTextures.Empty();
+    PendingComputeWaits.Empty();
+
+    // Validate and retain indirect argument buffers before recording any
+    // barriers. Reference overloads remain borrowed through this frame fence.
+    for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
+    {
+        if (!Pending.Buffer || !Pending.Buffer->IsValid()
+            || !Pending.Buffer->Desc.bIndirectArguments
+            || Pending.Buffer->OwnerDevice != InTarget.RenderDevice)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Invalid or cross-device indirect argument buffer prepared for pass '{}'.",
+                DebugName ? DebugName : "<unnamed>");
+            return false;
+        }
+
+        if (Pending.Owner.IsValid())
+        {
+            bool bAlreadyRetained = false;
+            for (const TSharedPtr<FStorageBuffer>& Retained : Frame.RetainedStorageBuffers)
+                if (Retained.Get() == Pending.Owner.Get())
+                {
+                    bAlreadyRetained = true;
+                    break;
+                }
+            if (!bAlreadyRetained)
+                Frame.RetainedStorageBuffers.Add(Pending.Owner);
+        }
+    }
     Frame.RetainedPrograms.Empty();
     Frame.ActiveFramebuffer = nullptr;
     if (!Frame.Allocator->Reset())
@@ -517,6 +547,21 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         DepthBegin.After = ERHIResourceState::DepthWrite;
         if (DepthBegin.Before != DepthBegin.After)
             BeginBarriers.Add(DepthBegin);
+    }
+
+    // Compute-produced indexed draw arguments become consumable only after
+    // the compute timeline wait (added at Submit) and this UAV->INDIRECT barrier.
+    for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
+    {
+        FStorageBuffer& Buffer = *Pending.Buffer;
+        if (Buffer.CurrentState == ERHIResourceState::IndirectArgument)
+            continue;
+
+        FRHIResourceBarrierDesc IndirectBegin;
+        IndirectBegin.Resource = Buffer.Resource.Get();
+        IndirectBegin.Before = Buffer.CurrentState;
+        IndirectBegin.After = ERHIResourceState::IndirectArgument;
+        BeginBarriers.Add(IndirectBegin);
     }
 
     if (!BeginBarriers.IsEmpty()
@@ -944,6 +989,63 @@ bool FRenderPass::BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer)
         if (Retained.Get() == Buffer.Get())
             return true;
     Frame.RetainedIndexBuffers.Add(Buffer);
+    return true;
+}
+
+bool FRenderPass::PrepareIndirectBuffer(FStorageBuffer& Buffer)
+{
+    if (bRecording || !Buffer.IsValid() || !Buffer.Desc.bIndirectArguments
+        || !Buffer.OwnerDevice)
+    {
+        return false;
+    }
+    if (Target && Target->RenderDevice != Buffer.OwnerDevice)
+        return false;
+
+    for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
+        if (Pending.Buffer == &Buffer)
+            return true;
+
+    FPendingIndirectBuffer& Pending = PendingIndirectBuffers.Emplace();
+    Pending.Buffer = &Buffer;
+    return true;
+}
+
+bool FRenderPass::PrepareIndirectBuffer(const TSharedPtr<FStorageBuffer>& Buffer)
+{
+    if (!Buffer.IsValid() || !PrepareIndirectBuffer(*Buffer))
+        return false;
+
+    for (FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
+        if (Pending.Buffer == Buffer.Get())
+        {
+            Pending.Owner = Buffer;
+            return true;
+        }
+    return false;
+}
+
+bool FRenderPass::WaitForComputePass(const FComputePass& ComputePass)
+{
+    if (!bRecording || !ComputePass.IsValid()
+        || !ComputePass.Fence.IsValid() || ComputePass.FenceValue == 0
+        || !Target || Target->RenderDevice != ComputePass.RenderDevice)
+    {
+        return false;
+    }
+
+    for (FRHIQueueFencePoint& Existing : PendingComputeWaits)
+    {
+        if (Existing.Fence != ComputePass.Fence.Get())
+            continue;
+        Existing.Value = std::max(Existing.Value, ComputePass.FenceValue);
+        return true;
+    }
+
+    FRHIQueueFencePoint Wait;
+    Wait.Fence = ComputePass.Fence.Get();
+    Wait.Value = ComputePass.FenceValue;
+    PendingComputeWaits.Add(Wait);
     return true;
 }
 
@@ -1759,6 +1861,43 @@ bool FRenderPass::DrawIndexedInstanced(
         && GetActiveFrameResources().CommandList->DrawIndexed(
             IndexCount, InstanceCount, FirstIndex, VertexOffset, FirstInstance);
 }
+
+bool FRenderPass::DrawIndexedIndirect(
+    FStorageBuffer& Arguments,
+    uint64_t Offset,
+    uint32_t DrawCount,
+    uint32_t Stride)
+{
+    if (!bRecording || !CurrentProgram || !CurrentPipeline
+        || !CurrentIndexBuffer || !CurrentIndexBuffer->IsValid()
+        || !Arguments.IsValid() || !Arguments.Desc.bIndirectArguments
+        || DrawCount == 0 || Stride < 20 || (Stride % 4) != 0 || (Offset % 4) != 0
+        || !RefreshProgramBindings(*CurrentProgram))
+    {
+        return false;
+    }
+
+    bool bPrepared = false;
+    for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
+        if (Pending.Buffer == &Arguments)
+        {
+            bPrepared = true;
+            break;
+        }
+    if (!bPrepared || Offset > Arguments.Desc.Size)
+        return false;
+
+    const uint64_t AdditionalDraws = static_cast<uint64_t>(DrawCount) - 1;
+    if (AdditionalDraws > (std::numeric_limits<uint64_t>::max() - 20ull) / Stride)
+        return false;
+    const uint64_t RequiredBytes = AdditionalDraws * Stride + 20ull;
+    if (RequiredBytes > static_cast<uint64_t>(Arguments.Desc.Size) - Offset)
+        return false;
+
+    return GetActiveFrameResources().CommandList->DrawIndexedIndirect(
+        *Arguments.Resource, Offset, DrawCount, Stride);
+}
+
 bool FRenderPass::Submit(bool bPresentWindowFrame)
 {
     if (!Queue || !bHasActiveFrame)
@@ -1793,6 +1932,12 @@ bool FRenderPass::Submit(bool bPresentWindowFrame)
         AcquireWait.Fence = Target->AcquiredImageFence;
         AcquireWait.Value = 0; // Binary acquire semaphores ignore timeline values.
         Desc.Waits.Add(AcquireWait);
+    }
+    for (const FRHIQueueFencePoint& ComputeWait : PendingComputeWaits)
+    {
+        if (!ComputeWait.Fence || ComputeWait.Value == 0)
+            return false;
+        Desc.Waits.Add(ComputeWait);
     }
     FRHIQueueFencePoint Signal;
     FFrameResources& Frame = GetActiveFrameResources();
@@ -1836,6 +1981,9 @@ bool FRenderPass::Submit(bool bPresentWindowFrame)
     Frame.FenceValue = Signal.Value;
     if (bPresentWindowFrame)
         WindowFrame->FenceValue = WindowFrameSignalValue;
+    for (const FPendingIndirectBuffer& Pending : PendingIndirectBuffers)
+        if (Pending.Buffer)
+            Pending.Buffer->CurrentState = ERHIResourceState::IndirectArgument;
     if (RetirementFence && RetirementValue != 0)
         RenderDevice->CommitGraphicsRetirementValue(RetirementValue);
     return true;
@@ -1989,6 +2137,8 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     ResetUniformShadow();
     AcquiredColorImage = nullptr;
     bHasActiveFrame = false;
+    PendingIndirectBuffers.Empty();
+    PendingComputeWaits.Empty();
     return bSubmitted && bPresented;
 }
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
