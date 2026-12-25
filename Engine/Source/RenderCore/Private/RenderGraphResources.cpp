@@ -269,15 +269,13 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     if (Target && (!Target->IsValid() || Target->GetColorTexture() != &Texture))
         return nullptr;
 
-    // Repeated registrations of the same target must share one logical graph
-    // handle; otherwise dependency tracking could miss read/write hazards.
+    // One native texture must never have multiple graph handles: that would
+    // split dependency/state tracking and hide aliases from the graph compiler.
     for (const TUniquePtr<FRDGTexture>& Existing : Textures)
     {
-        if (Existing->bExternal && Existing->ExternalTexture == &Texture
-            && Existing->ExternalTarget == Target)
-        {
-            return Existing.Get();
-        }
+        if (!Existing->bExternal || Existing->ExternalTexture != &Texture)
+            continue;
+        return Existing->ExternalTarget == Target ? Existing.Get() : nullptr;
     }
 
     TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(Texture.GetDesc()));

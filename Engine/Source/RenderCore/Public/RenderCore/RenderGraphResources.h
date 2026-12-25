@@ -48,6 +48,8 @@ public:
     FRenderTargetResource* GetRenderTargetResource() const;
     ERHIResourceState GetCurrentState() const
     {
+        if (ExternalTarget)
+            return ExternalTarget->GetColorResourceState();
         return PooledTarget.IsValid() ? PooledTarget->GetCurrentState() : CurrentState;
     }
 private:
