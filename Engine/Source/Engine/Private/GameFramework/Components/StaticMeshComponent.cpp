@@ -65,10 +65,15 @@ bool WStaticMeshComponent::RefreshStaticMeshResources()
     SetMeshGeometryAndBounds(
         Mesh->GetVertexBufferOwner(),
         Mesh->GetIndexBufferOwner(),
-        Mesh->GetVertexCount(),
+        Mesh->GetRenderVertexCount(),
         Mesh->GetIndexCount(),
         BoundsCenter,
-        BoundsRadius);
+        BoundsRadius,
+        Mesh->GetIndirectArgumentsOwner(),
+        Mesh->GetIndirectDrawCount(),
+        Mesh->GetTileBoundsOwner(),
+        Mesh->GetTileCommandSourceOwner(),
+        Mesh->GetTileVisibilityProgram());
     return true;
 }
 void WStaticMeshComponent::ClearStaticMesh()
