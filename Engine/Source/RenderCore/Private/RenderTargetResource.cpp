@@ -407,9 +407,22 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         CacheIndex >= 0;
         --CacheIndex)
     {
-        if (!Frame.ProgramBindingCaches[CacheIndex].ProgramOwner.IsValid())
+        const FFrameResources::FProgramBindingCache& Cache =
+            Frame.ProgramBindingCaches[CacheIndex];
+        if (!Cache.ProgramOwner.IsValid()
+            || Cache.ProgramOwner->GetResourceGeneration() != Cache.ResourceGeneration)
+        {
             Frame.ProgramBindingCaches.RemoveAtSwap(CacheIndex);
+        }
     }
+
+    // Capacity pruning is also deferred until this slot's fence has completed.
+    // A binding set referenced by commands recorded in the previous use of the
+    // slot must never be destroyed while that command list is still in flight.
+    constexpr int32_t MaxPersistentProgramBindingCaches = 128;
+    while (Frame.ProgramBindingCaches.Num() > MaxPersistentProgramBindingCaches)
+        Frame.ProgramBindingCaches.RemoveAtSwap(Frame.ProgramBindingCaches.Num() - 1);
+
     if (bCapturePerformance)
         PerformanceBindingCacheResetMilliseconds =
             (FPlatformTime::Seconds() - BindingCacheResetStartSeconds) * 1000.0;
@@ -1604,21 +1617,9 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     }
 
     const uint64_t ResourceGeneration = Program.GetResourceGeneration();
-    // A changed resource generation invalidates every old binding set for this
-    // program. The active frame slot fence has completed before cache pruning.
-    for (int32_t CacheIndex = Frame.ProgramBindingCaches.Num() - 1;
-        CacheIndex >= 0;
-        --CacheIndex)
-    {
-        const FFrameResources::FProgramBindingCache& Candidate =
-            Frame.ProgramBindingCaches[CacheIndex];
-        if (Candidate.Program == &Program
-            && Candidate.ResourceGeneration != ResourceGeneration)
-        {
-            Frame.ProgramBindingCaches.RemoveAtSwap(CacheIndex);
-        }
-    }
-
+    // Generation-mismatched entries are left untouched until this frame slot
+    // is reused after its fence completes. The cache key below naturally skips
+    // them for the current recording.
     FFrameResources::FProgramBindingCache* Cache = nullptr;
     for (FFrameResources::FProgramBindingCache& Candidate : Frame.ProgramBindingCaches)
     {
@@ -1649,12 +1650,9 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 
     if (!Cache)
     {
-        // Bound each frame slot's retained descriptor cache. The slot fence has
-        // completed at Begin(), so evicting its oldest entry is safe.
-        constexpr int32_t MaxPersistentProgramBindingCaches = 128;
-        if (Frame.ProgramBindingCaches.Num() >= MaxPersistentProgramBindingCaches)
-            Frame.ProgramBindingCaches.RemoveAtSwap(0);
-
+        // The per-slot cache is trimmed at Begin(), after its previous fence
+        // completed. Allow this recording to append entries without destroying
+        // binding sets already referenced by earlier commands in this frame.
         const int32_t CacheIndex = Frame.ProgramBindingCaches.Num();
         FFrameResources::FProgramBindingCache& NewCache = Frame.ProgramBindingCaches.Emplace();
         NewCache.Program = &Program;
