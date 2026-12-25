@@ -135,6 +135,13 @@ void WPrimitiveComponent::SetIndexedGeometryRange(
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstIndex = InFirstIndex;
     RenderData.VertexOffset = InVertexOffset;
+    if (RenderData.IndirectDrawCount != 0)
+    {
+        // A single range cannot address all tile-local index domains.
+        RenderData.IndexCount = 0;
+        RenderData.IndirectArguments.Reset();
+        RenderData.IndirectDrawCount = 0;
+    }
     MarkRenderStateDirty();
 }
 
