@@ -12,9 +12,6 @@ struct FSurfaceRenderContext
     FRenderTargetResource& Target;
     float DeltaSeconds = 0.0f;
     FIntPoint LogicalSize;
-    // The first layer can perform the background clear in its own pass,
-    // avoiding a separate clear-only queue submission.
-    bool bClearBeforeLayer = false;
     bool bIsFinalLayer = false;
 };
 

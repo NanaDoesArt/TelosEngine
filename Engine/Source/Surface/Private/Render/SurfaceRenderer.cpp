@@ -73,13 +73,13 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     const bool bSkipBackgroundClear = Compositor->HasOpaqueFullscreenBase(Context);
     const int32_t LayerCount = Compositor->GetNumLayers();
     FRenderPass* BackgroundPass = Resource.GetPrimaryPass();
-    if (!bSkipBackgroundClear && LayerCount == 0 && !BackgroundPass)
+    if (!bSkipBackgroundClear && !BackgroundPass)
         return;
 
-    // The first opaque fullscreen layer can replace the clear. Otherwise let
-    // the first layer clear as part of its own render pass, avoiding a separate
-    // clear-only queue submission. An empty compositor uses the primary pass
-    // and finalizes presentation in that same submission.
+    // A fullscreen opaque base needs no clear. With layers that do not cover
+    // the whole target, keep the full-target clear pass; a partial layer's
+    // render area cannot correctly clear pixels outside its own viewport.
+    // With no layers, combine clear and presentation in one full-target pass.
     const bool bBeganFrame = Resource.BeginFrame();
     if (!bBeganFrame)
         return;
@@ -92,7 +92,13 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     }
     else
     {
-        Context.bClearBeforeLayer = !bSkipBackgroundClear;
+        if (!bSkipBackgroundClear)
+        {
+            BackgroundPass->SetClearColor(Target->GetClearColor());
+            if (BackgroundPass->Begin(Resource, Resource.GetRect(), true))
+                BackgroundPass->End();
+        }
+
         Compositor->Render(Context);
     }
 
