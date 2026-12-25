@@ -2353,17 +2353,10 @@ bool FRenderPass::Abort()
     const bool bCommandListEnded = Frame.CommandList->End();
     bSucceeded = bRenderPassEnded && bCommandListEnded && bSucceeded;
 
-    // This command list was never submitted, so its frame-scoped resource
-    // references can be released immediately. The slot's prior fence value
-    // remains unchanged and will still be respected on its next reuse.
-    Frame.ActiveFramebuffer = nullptr;
+    // Keep the frame's resource owners alive until the command allocator is
+    // reset on the next Begin(). The list was not submitted, but its encoded
+    // backend references may remain until that reset.
     Frame.ActiveUniformSlices.Empty();
-    Frame.RetainedVertexBuffers.Empty();
-    Frame.RetainedIndexBuffers.Empty();
-    Frame.RetainedStorageBuffers.Empty();
-    Frame.RetainedComputePasses.Empty();
-    Frame.RetainedTextures.Empty();
-    Frame.RetainedPrograms.Empty();
 
     bRecording = false;
     CurrentProgram = nullptr;

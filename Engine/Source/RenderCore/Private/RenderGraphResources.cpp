@@ -823,6 +823,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         int32_t LastUse = -1;
         uint32_t FirstPass = 0;
         uint32_t LastPass = 0;
+        TArray<uint32_t> UsePasses;
     };
     TArray<FTextureLifetime> Lifetimes;
     Lifetimes.SetNum(Textures.Num());
@@ -842,6 +843,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             }
             Lifetime.LastUse = Position;
             Lifetime.LastPass = PassIndex;
+            Lifetime.UsePasses.Add(PassIndex);
         }
     }
 
@@ -877,6 +879,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         FTextureDesc Desc;
         int32_t LastUse = -1;
         uint32_t LastPass = 0;
+        TArray<uint32_t> UsePasses;
     };
     TArray<FAliasSlot> AliasSlots;
 
@@ -897,13 +900,15 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
 
         if (ChosenSlot)
         {
-            // The previous logical resource's final access must complete before
-            // the new logical resource begins using the shared image.
-            if (ChosenSlot->LastUse >= 0)
-                AddDependency(ChosenSlot->LastPass, Lifetime.FirstPass);
+            // Multiple read-only users may execute concurrently on different
+            // queues. Wait for every pass that used the previous logical image,
+            // not merely the final pass in the linearized topological schedule.
+            for (uint32_t PreviousUse : ChosenSlot->UsePasses)
+                AddDependency(PreviousUse, Lifetime.FirstPass);
             Texture.PooledTarget = ChosenSlot->Target;
             ChosenSlot->LastUse = Lifetime.LastUse;
             ChosenSlot->LastPass = Lifetime.LastPass;
+            ChosenSlot->UsePasses = Lifetime.UsePasses;
         }
         else
         {
@@ -920,6 +925,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             Slot.Desc = Texture.Desc;
             Slot.LastUse = Lifetime.LastUse;
             Slot.LastPass = Lifetime.LastPass;
+            Slot.UsePasses = Lifetime.UsePasses;
             Texture.PooledTarget = Allocation;
         }
     }
