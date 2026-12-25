@@ -1500,6 +1500,25 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     TileCommandSource = eastl::move(NewTileCommandSource);
     IndirectDrawCount = static_cast<uint32_t>(TileDrawArguments.size());
     this->RuntimeVertexCount = NewRuntimeVertexCount;
+
+    const uint64_t RuntimeGpuBytes =
+        static_cast<uint64_t>(VertexDesc.Size)
+        + (IndexBuffer.IsValid() ? IndexBuffer->GetDesc().Size : 0u)
+        + (IndirectArguments.IsValid() ? IndirectArguments->GetDesc().Size : 0u)
+        + (TileBounds.IsValid() ? TileBounds->GetDesc().Size : 0u)
+        + (TileCommandSource.IsValid() ? TileCommandSource->GetDesc().Size : 0u);
+    TELOS_LOG(LogCore, Info,
+        "[StaticMesh] Runtime geometry '{}': vertices {} -> {} (stride {} -> {}), "
+        "indices {} ({}-bit), tile draws {}, GPU bytes {}.",
+        GetAssetPath().CStr(),
+        VertexCount,
+        RuntimeVertexCount,
+        VertexLayout.Stride,
+        RuntimeLayout.Stride,
+        IndexCount,
+        bRuntime32BitIndices ? 32 : 16,
+        IndirectDrawCount,
+        RuntimeGpuBytes);
     return true;
 }
 
