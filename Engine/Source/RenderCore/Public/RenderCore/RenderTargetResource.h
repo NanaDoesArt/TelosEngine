@@ -175,6 +175,9 @@ private:
         struct FProgramBindingCache
         {
             const FShaderProgram* Program = nullptr;
+            // Keep shared programs alive while persistent binding sets refer to
+            // their reflected layouts. Borrowed programs are not cached across slots.
+            TSharedPtr<FShaderProgram> ProgramOwner;
             uint64_t ResourceGeneration = 0;
             TArray<IRHIBuffer*> DynamicUniformBuffers;
             TArray<uint32_t> DynamicUniformSizes;

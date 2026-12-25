@@ -403,7 +403,16 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
 
     const double BindingCacheResetStartSeconds =
         bCapturePerformance ? FPlatformTime::Seconds() : 0.0;
-    Frame.ProgramBindingCaches.Empty();
+    // Binding sets backed by persistent per-slot uniform upload buffers remain
+    // valid after this slot's fence completes. Keep entries whose shared program
+    // owner is retained; borrowed-reference program entries are frame-local.
+    for (int32_t CacheIndex = Frame.ProgramBindingCaches.Num() - 1;
+        CacheIndex >= 0;
+        --CacheIndex)
+    {
+        if (!Frame.ProgramBindingCaches[CacheIndex].ProgramOwner.IsValid())
+            Frame.ProgramBindingCaches.RemoveAtSwap(CacheIndex);
+    }
     if (bCapturePerformance)
         PerformanceBindingCacheResetMilliseconds =
             (FPlatformTime::Seconds() - BindingCacheResetStartSeconds) * 1000.0;
@@ -1598,6 +1607,21 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
     }
 
     const uint64_t ResourceGeneration = Program.GetResourceGeneration();
+    // A changed resource generation invalidates every old binding set for this
+    // program. The active frame slot fence has completed before cache pruning.
+    for (int32_t CacheIndex = Frame.ProgramBindingCaches.Num() - 1;
+        CacheIndex >= 0;
+        --CacheIndex)
+    {
+        const FFrameResources::FProgramBindingCache& Candidate =
+            Frame.ProgramBindingCaches[CacheIndex];
+        if (Candidate.Program == &Program
+            && Candidate.ResourceGeneration != ResourceGeneration)
+        {
+            Frame.ProgramBindingCaches.RemoveAtSwap(CacheIndex);
+        }
+    }
+
     FFrameResources::FProgramBindingCache* Cache = nullptr;
     for (FFrameResources::FProgramBindingCache& Candidate : Frame.ProgramBindingCaches)
     {
@@ -1628,10 +1652,24 @@ bool FRenderPass::RefreshProgramBindings(FShaderProgram& Program)
 
     if (!Cache)
     {
+        // Bound each frame slot's retained descriptor cache. The slot fence has
+        // completed at Begin(), so evicting its oldest entry is safe.
+        constexpr int32_t MaxPersistentProgramBindingCaches = 128;
+        if (Frame.ProgramBindingCaches.Num() >= MaxPersistentProgramBindingCaches)
+            Frame.ProgramBindingCaches.RemoveAtSwap(0);
+
         const int32_t CacheIndex = Frame.ProgramBindingCaches.Num();
         FFrameResources::FProgramBindingCache& NewCache = Frame.ProgramBindingCaches.Emplace();
         NewCache.Program = &Program;
         NewCache.ResourceGeneration = ResourceGeneration;
+        for (const TSharedPtr<FShaderProgram>& Retained : Frame.RetainedPrograms)
+        {
+            if (Retained.Get() == &Program)
+            {
+                NewCache.ProgramOwner = Retained;
+                break;
+            }
+        }
         NewCache.DynamicUniformBuffers = ScratchDynamicUniformBuffers;
         NewCache.DynamicUniformSizes = ScratchUniformBufferSizes;
         const double BindingSetCreateStartSeconds =
