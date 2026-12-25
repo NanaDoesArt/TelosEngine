@@ -119,9 +119,14 @@ bool FDrawItem::IsRenderable() const
         }
         if (IndirectDrawCount != 0)
         {
-            return IndirectArguments.IsValid()
+            const bool bValidIndirectArguments = IndirectArguments.IsValid()
                 && IndirectArguments->IsValid()
                 && IndirectArguments->GetDesc().bIndirectArguments;
+            const bool bValidVisibility = !TileVisibilityProgram.IsValid()
+                || (TileVisibilityProgram->IsValid() && TileVisibilityProgram->IsCompute()
+                    && TileBounds.IsValid() && TileBounds->IsValid()
+                    && TileCommandSource.IsValid() && TileCommandSource->IsValid());
+            return bValidIndirectArguments && bValidVisibility;
         }
         return !IndirectArguments.IsValid();
     }
