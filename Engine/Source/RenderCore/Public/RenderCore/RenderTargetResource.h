@@ -116,6 +116,8 @@ public:
         uint32_t DrawCount = 1,
         uint32_t Stride = 20);
     bool End(bool bPresentWindowFrame = false);
+    // Ends recording without submitting any commands.
+    bool Abort();
     bool RefreshProgramBindings(FShaderProgram& Program);
 
 private:

@@ -2333,6 +2333,58 @@ bool FRenderPass::End(bool bPresentWindowFrame)
     PendingComputeWaits.Empty();
     return bSubmitted && bPresented;
 }
+bool FRenderPass::Abort()
+{
+    if (!bRecording || !bHasActiveFrame)
+        return false;
+
+    FFrameResources& Frame = GetActiveFrameResources();
+    bool bSucceeded = true;
+    for (FFrameResources::FUniformUploadBlock& Block : Frame.UniformUploadBlocks)
+    {
+        if (!Block.bUpdateBatchActive)
+            continue;
+        const bool bEnded = Block.Buffer.IsValid() && Block.Buffer->EndUpdateBatch();
+        Block.bUpdateBatchActive = false;
+        bSucceeded = bEnded && bSucceeded;
+    }
+
+    const bool bRenderPassEnded = Frame.CommandList->EndRenderPass();
+    const bool bCommandListEnded = Frame.CommandList->End();
+    bSucceeded = bRenderPassEnded && bCommandListEnded && bSucceeded;
+
+    // This command list was never submitted, so its frame-scoped resource
+    // references can be released immediately. The slot's prior fence value
+    // remains unchanged and will still be respected on its next reuse.
+    Frame.ActiveFramebuffer = nullptr;
+    Frame.ActiveUniformSlices.Empty();
+    Frame.RetainedVertexBuffers.Empty();
+    Frame.RetainedIndexBuffers.Empty();
+    Frame.RetainedStorageBuffers.Empty();
+    Frame.RetainedComputePasses.Empty();
+    Frame.RetainedTextures.Empty();
+    Frame.RetainedPrograms.Empty();
+
+    bRecording = false;
+    CurrentProgram = nullptr;
+    CurrentPipeline = nullptr;
+    CurrentBoundTextureSlots.Empty();
+    CurrentVertexBuffer = nullptr;
+    CurrentVertexBufferGeneration = 0;
+    CurrentIndexBuffer = nullptr;
+    CurrentIndexBufferGeneration = 0;
+    BoundPipelineProgram = nullptr;
+    BoundPipelineProgramGeneration = 0;
+    bHasBoundPipeline = false;
+    ResetUniformShadow();
+    AcquiredColorImage = nullptr;
+    bHasActiveFrame = false;
+    PendingIndirectBuffers.Empty();
+    PendingGraphBarriers.Empty();
+    PendingComputeWaits.Empty();
+    return bSucceeded;
+}
+
 FRenderTargetResource::~FRenderTargetResource() { Destroy(); }
 
 bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetResourceDesc& Desc)

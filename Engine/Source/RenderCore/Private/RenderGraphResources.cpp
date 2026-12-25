@@ -363,7 +363,7 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
     {
         if (Dependency && !Pass->WaitForComputePass(*Dependency))
         {
-            Pass->End(false);
+            Pass->Abort();
             ActiveOutput = nullptr;
             return nullptr;
         }
@@ -372,7 +372,7 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
     {
         if (Dependency && !Pass->WaitForComputePass(*Dependency))
         {
-            Pass->End(false);
+            Pass->Abort();
             ActiveOutput = nullptr;
             return nullptr;
         }
@@ -395,6 +395,18 @@ bool FRDGPassContext::EndRenderPass()
     bPreviousComputeDependenciesQueued =
         bRenderPassSucceeded && !PreviousFrameComputeDependencies.IsEmpty();
     return bRenderPassSucceeded;
+}
+
+bool FRDGPassContext::AbortRenderPass()
+{
+    if (!ActiveRenderPass || !bBeganRenderPass || bEndedRenderPass)
+        return false;
+
+    const bool bAborted = ActiveRenderPass->Abort();
+    ActiveRenderPass = nullptr;
+    bEndedRenderPass = true;
+    bRenderPassSucceeded = false;
+    return bAborted;
 }
 
 bool FRDGPassContext::Prepare(FComputePass& Pass) const
@@ -1128,7 +1140,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
             if (!bPassSucceeded || !bPassCompleted || !bResourcesPrepared)
             {
                 if (Context.ActiveRenderPass)
-                    Context.EndRenderPass();
+                    Context.AbortRenderPass();
                 Context.DiscardPreparedResourceBarriers();
                 if (Context.bBeganRenderPass && Context.bEndedRenderPass
                     && Context.bRenderPassSucceeded)

@@ -117,6 +117,7 @@ public:
     // The returned pass is target-owned and remains reusable across frames.
     FRenderPass* BeginRenderPass(FRDGTextureRef Output, bool bClear = true);
     bool EndRenderPass();
+    bool AbortRenderPass();
 
 private:
     void DiscardPreparedResourceBarriers();
