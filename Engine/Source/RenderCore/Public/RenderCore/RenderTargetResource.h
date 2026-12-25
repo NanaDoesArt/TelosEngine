@@ -159,7 +159,7 @@ private:
         TUniquePtr<IRHICommandAllocator> Allocator;
         TUniquePtr<IRHICommandList> CommandList;
         TUniquePtr<IRHIFence> Fence;
-        TUniquePtr<IRHIFramebuffer> TransientFramebuffer;
+        IRHIFramebuffer* ActiveFramebuffer = nullptr;
         // Reused after this frame slot's fence completes to avoid per-pass
         // temporary heap allocations while assembling resource barriers.
         TArray<FRHIResourceBarrierDesc> BeginBarriers;
@@ -292,6 +292,10 @@ private:
     friend class FRenderPass;
     bool RecreateOffscreenAttachments();
     IRHITextureView* AcquireColorAttachment(FRenderPass& Pass);
+    IRHIFramebuffer* FindOrCreateWindowFramebuffer(
+        IRHITextureView* ColorImage,
+        uint32_t ImageIndex,
+        const char* DebugName);
 
     FRenderDevice* RenderDevice = nullptr;
     IRHIDevice* Device = nullptr;
@@ -324,6 +328,16 @@ private:
     TUniquePtr<IRHISurface> Surface;
     TUniquePtr<IRHISwapChain> SwapChain;
     TUniquePtr<IRHIFramebuffer> Framebuffer;
+    struct FWindowFramebufferCacheEntry
+    {
+        uint32_t ImageIndex = 0;
+        IRHITextureView* ColorImage = nullptr;
+        IRHITextureView* DepthView = nullptr;
+        TUniquePtr<IRHIFramebuffer> Framebuffer;
+    };
+    // Swapchain-image framebuffers are immutable and reusable across every
+    // pass targeting this Surface-owned window target.
+    TArray<FWindowFramebufferCacheEntry> WindowFramebuffers;
     FTexture ColorTexture;
     FTexture DepthTexture;
     TUniquePtr<FRenderPass> PrimaryPass;

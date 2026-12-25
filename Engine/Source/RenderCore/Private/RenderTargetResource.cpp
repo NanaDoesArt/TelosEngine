@@ -351,24 +351,21 @@ bool FRenderPass::CreateFramebufferForPass()
 {
     if (!Target || !Device)
         return false;
-    GetActiveFrameResources().TransientFramebuffer.Reset();
+    FFrameResources& Frame = GetActiveFrameResources();
+    Frame.ActiveFramebuffer = nullptr;
     if (!Target->IsWindowTarget())
+    {
+        Frame.ActiveFramebuffer = Target->Framebuffer.Get();
         return Target->Framebuffer.IsValid();
+    }
 
     AcquiredColorImage = Target->AcquireColorAttachment(*this);
     if (!AcquiredColorImage)
         return false;
 
-    FRHIFramebufferDesc Desc;
-    Desc.ColorAttachments.Add(AcquiredColorImage);
-    if (Target->DepthTexture.GetRHITextureView())
-        Desc.DepthStencilAttachment = Target->DepthTexture.GetRHITextureView();
-    Desc.Width = Target->GetWidth();
-    Desc.Height = Target->GetHeight();
-    Desc.DebugName = DebugName ? DebugName : "WindowFramebuffer";
-    GetActiveFrameResources().TransientFramebuffer = Device->CreateFramebuffer(Desc);
-    return GetActiveFrameResources().TransientFramebuffer.IsValid()
-        && GetActiveFrameResources().TransientFramebuffer->IsValid();
+    Frame.ActiveFramebuffer = Target->FindOrCreateWindowFramebuffer(
+        AcquiredColorImage, Target->AcquiredImageIndex, DebugName);
+    return Frame.ActiveFramebuffer && Frame.ActiveFramebuffer->IsValid();
 }
 bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewport, bool bClear)
 {
@@ -473,7 +470,7 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     Frame.RetainedIndexBuffers.Empty();
     Frame.RetainedTextures.Empty();
     Frame.RetainedPrograms.Empty();
-    Frame.TransientFramebuffer.Reset();
+    Frame.ActiveFramebuffer = nullptr;
     if (!Frame.Allocator->Reset())
         return false;
 
@@ -518,7 +515,7 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     }
 
     FRHIRenderPassDesc Desc;
-    Desc.Framebuffer = bWindowPass ? Frame.TransientFramebuffer.Get() : Target->Framebuffer.Get();
+    Desc.Framebuffer = Frame.ActiveFramebuffer;
     Desc.RenderArea = FRHIRect(Viewport.Min.X, Viewport.Min.Y,
         static_cast<uint32_t>(Viewport.Width()), static_cast<uint32_t>(Viewport.Height()));
     FRHIColorAttachmentOps ColorOps;
@@ -2166,6 +2163,45 @@ IRHITextureView* FRenderTargetResource::AcquireColorAttachment(FRenderPass&)
     return bFrameActive ? AcquiredColorImage : nullptr;
 }
 
+IRHIFramebuffer* FRenderTargetResource::FindOrCreateWindowFramebuffer(
+    IRHITextureView* ColorImage,
+    uint32_t ImageIndex,
+    const char* InDebugName)
+{
+    if (!bWindowTarget || !Device || !ColorImage)
+        return nullptr;
+
+    IRHITextureView* DepthView = DepthTexture.GetRHITextureView();
+    for (FWindowFramebufferCacheEntry& Entry : WindowFramebuffers)
+    {
+        if (Entry.ImageIndex == ImageIndex
+            && Entry.ColorImage == ColorImage
+            && Entry.DepthView == DepthView)
+        {
+            return Entry.Framebuffer.IsValid() && Entry.Framebuffer->IsValid()
+                ? Entry.Framebuffer.Get() : nullptr;
+        }
+    }
+
+    FRHIFramebufferDesc Desc;
+    Desc.ColorAttachments.Add(ColorImage);
+    Desc.DepthStencilAttachment = DepthView;
+    Desc.Width = Width;
+    Desc.Height = Height;
+    Desc.DebugName = InDebugName ? InDebugName : "WindowFramebuffer";
+
+    TUniquePtr<IRHIFramebuffer> NewFramebuffer = Device->CreateFramebuffer(Desc);
+    if (!NewFramebuffer.IsValid() || !NewFramebuffer->IsValid())
+        return nullptr;
+
+    FWindowFramebufferCacheEntry& Entry = WindowFramebuffers.Emplace();
+    Entry.ImageIndex = ImageIndex;
+    Entry.ColorImage = ColorImage;
+    Entry.DepthView = DepthView;
+    Entry.Framebuffer = eastl::move(NewFramebuffer);
+    return Entry.Framebuffer.Get();
+}
+
 bool FRenderTargetResource::BeginFrame()
 {
     if (!bWindowTarget)
@@ -2304,6 +2340,8 @@ void FRenderTargetResource::Destroy()
         EndFrame();
     if (Device && Device->IsInitialized())
         Device->WaitIdle();
+    // Destroy framebuffers before swapchain images or depth views they reference.
+    WindowFramebuffers.Empty();
     PrimaryPass.Reset();
     Framebuffer.Reset();
     SwapChain.Reset();
@@ -2351,6 +2389,8 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
         if (bFrameActive && !EndFrame())
             return false;
         Device->WaitIdle();
+        // Framebuffers reference the old swapchain images and depth view.
+        WindowFramebuffers.Empty();
         if (!SwapChain.IsValid() || !RHIIsSuccess(SwapChain->Resize(InWidth, InHeight)))
             return false;
         ColorFormat = SwapChain->GetDesc().ColorFormat;
