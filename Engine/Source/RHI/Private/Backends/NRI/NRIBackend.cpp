@@ -407,6 +407,10 @@ namespace
             Result.access = nri::AccessBits::COPY_DESTINATION;
             Result.stages = nri::StageBits::COPY;
             break;
+        case ERHIResourceState::IndirectArgument:
+            Result.access = nri::AccessBits::ARGUMENT_BUFFER;
+            Result.stages = nri::StageBits::INDIRECT;
+            break;
         case ERHIResourceState::Present:
             Result.access = nri::AccessBits::NONE;
             Result.stages = nri::StageBits::NONE;
