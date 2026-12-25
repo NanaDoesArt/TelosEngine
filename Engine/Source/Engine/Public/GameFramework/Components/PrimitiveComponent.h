@@ -34,6 +34,7 @@ struct FPrimitiveComponentRenderData
     uint32_t IndexCount = 0;
     uint32_t FirstVertex = 0;
     uint32_t FirstIndex = 0;
+    int32_t VertexOffset = 0;
     // Local-space mesh bounds; transformed into world-space in the scene snapshot.
     float BoundsCenter[3] = { 0.0f, 0.0f, 0.0f };
     float BoundsRadius = 0.0f;
@@ -70,7 +71,10 @@ public:
     void SetBaseColor(const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     void SetPipelineState(const FRenderPipelineState& State);
     void SetGeometryRange(uint32_t InVertexCount, uint32_t InFirstVertex = 0);
-    void SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex = 0);
+    void SetIndexedGeometryRange(
+        uint32_t InIndexCount,
+        uint32_t InFirstIndex = 0,
+        int32_t InVertexOffset = 0);
     void SetWorldTransform(const FTransform3f& Transform);
     // Bounds are expressed in mesh-local space and transformed for scene culling.
     void SetBounds(const FVector3f& Center, float Radius);
@@ -115,4 +119,5 @@ private:
     bool bGeometryRangeOverrideIsIndexed = false;
     uint32_t GeometryRangeOverrideCount = 0;
     uint32_t GeometryRangeOverrideFirst = 0;
+    int32_t GeometryRangeOverrideVertexOffset = 0;
 };
