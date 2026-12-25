@@ -71,10 +71,12 @@ bool FDrawItem::IsRenderable() const
         return false;
 
     const bool bHasPrimitiveProgram = Program.IsValid() && Program->IsValid();
-    const bool bHasMaterialProgram =
-        Material.GetProgram().IsValid() && Material.GetProgram()->IsValid();
+    const bool bHasMaterialProgram = Material.IsValid()
+        && Material->GetProgram().IsValid()
+        && Material->GetProgram()->IsValid();
     const bool bHasShaderSource =
-        Material.GetShaderSource().IsGraphics() || ShaderSource.IsGraphics();
+        (Material.IsValid() && Material->GetShaderSource().IsGraphics())
+        || (ShaderSource.IsValid() && ShaderSource->IsGraphics());
     if (!bHasPrimitiveProgram && !bHasMaterialProgram && !bHasShaderSource)
         return false;
 
