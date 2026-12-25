@@ -188,6 +188,7 @@ public:
     bool Readback(uint32_t Offset, void* Data, uint32_t Size);
 private:
     friend class FComputePass;
+    friend class FRenderPass;
     friend class FShaderProgram;
     FRHIStorageBufferDesc Desc;
     TUniquePtr<IRHIBuffer> Resource;
@@ -370,6 +371,7 @@ public:
     bool End();
     bool RefreshProgramBindings(FShaderProgram& Program);
 private:
+    friend class FRenderPass;
     FRenderDevice* RenderDevice = nullptr;
     IRHIDevice* Device = nullptr;
     IRHICommandQueue* Queue = nullptr;
