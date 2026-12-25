@@ -1065,6 +1065,11 @@ bool FRenderPass::PrepareIndirectBuffer(const TSharedPtr<FStorageBuffer>& Buffer
     return false;
 }
 
+FRenderDevice* FRenderPass::GetRenderDevice() const
+{
+    return Target ? Target->GetRenderDevice() : nullptr;
+}
+
 bool FRenderPass::WaitForComputePass(const FComputePass& ComputePass)
 {
     if (!bRecording || !ComputePass.IsValid()
