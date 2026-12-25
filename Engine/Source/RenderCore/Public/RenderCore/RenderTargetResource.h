@@ -107,6 +107,7 @@ public:
 private:
     friend class FRenderTargetResource;
     friend class FShaderProgram;
+    friend class FComputePass;
     FRenderPass(IRHIDevice& Device, FRenderTargetResource& Target, const char* DebugName);
     bool CreateFramebufferForPass();
     bool Submit(bool bPresentWindowFrame = false);
