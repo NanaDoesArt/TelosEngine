@@ -69,6 +69,9 @@ bool FDrawItem::BuildDrawPacket(
             }
             OutPacket.BorrowIndirectArguments(IndirectArguments);
             OutPacket.IndirectDrawCount = IndirectDrawCount;
+            OutPacket.TileBounds = TileBounds;
+            OutPacket.TileCommandSource = TileCommandSource;
+            OutPacket.TileVisibilityProgram = TileVisibilityProgram;
         }
     }
     OutPacket.VertexCount = VertexCount;
@@ -133,6 +136,7 @@ bool FDrawItem::HasSameResourceBindings(const FDrawItem& Other) const
         || IndirectArguments.Get() != Other.IndirectArguments.Get()
         || TileBounds.Get() != Other.TileBounds.Get()
         || TileCommandSource.Get() != Other.TileCommandSource.Get()
+        || TileVisibilityProgram.Get() != Other.TileVisibilityProgram.Get()
         || IndirectDrawCount != Other.IndirectDrawCount
         || (VertexBuffer.IsValid() && Other.VertexBuffer.IsValid()
             && VertexBuffer->GetGeneration() != Other.VertexBuffer->GetGeneration())
