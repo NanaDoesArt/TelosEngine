@@ -63,6 +63,14 @@ public:
     bool BindVertexBuffer(const TSharedPtr<FVertexBuffer>& Buffer);
     bool BindIndexBuffer(FIndexBuffer& Buffer);
     bool BindIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer);
+    // Queue an indirect-argument buffer for the UAV -> indirect transition.
+    // This must be called before Begin(); the shared overload retains its owner
+    // through this pass's frame fence.
+    bool PrepareIndirectBuffer(FStorageBuffer& Buffer);
+    bool PrepareIndirectBuffer(const TSharedPtr<FStorageBuffer>& Buffer);
+    // Add a timeline dependency on a submitted compute pass. Call after Begin()
+    // and before End(); the compute pass must remain alive through submission.
+    bool WaitForComputePass(const FComputePass& ComputePass);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, FTexture& Texture);
     bool BindTexture(uint8_t Stage, const FShaderUniform& Sampler, const TSharedPtr<FTexture>& Texture);
     bool SetUniform(const FShaderUniform& Uniform, const void* Data, uint16_t Count = 1);
@@ -88,6 +96,11 @@ public:
     bool DrawIndexedInstanced(uint32_t IndexCount, uint32_t InstanceCount,
         uint32_t FirstIndex = 0, uint32_t FirstInstance = 0,
         int32_t VertexOffset = 0);
+    bool DrawIndexedIndirect(
+        FStorageBuffer& Arguments,
+        uint64_t Offset = 0,
+        uint32_t DrawCount = 1,
+        uint32_t Stride = 20);
     bool End(bool bPresentWindowFrame = false);
     bool RefreshProgramBindings(FShaderProgram& Program);
 
@@ -172,6 +185,7 @@ private:
         TArray<FUniformBindingSlice> ActiveUniformSlices;
         TArray<TSharedPtr<FVertexBuffer>> RetainedVertexBuffers;
         TArray<TSharedPtr<FIndexBuffer>> RetainedIndexBuffers;
+        TArray<TSharedPtr<FStorageBuffer>> RetainedStorageBuffers;
         TArray<TSharedPtr<FTexture>> RetainedTextures;
         TArray<TSharedPtr<FShaderProgram>> RetainedPrograms;
         struct FProgramBindingCache
@@ -188,6 +202,14 @@ private:
         TArray<FProgramBindingCache> ProgramBindingCaches;
         uint64_t FenceValue = 0;
     };
+
+    struct FPendingIndirectBuffer
+    {
+        FStorageBuffer* Buffer = nullptr;
+        TSharedPtr<FStorageBuffer> Owner;
+    };
+    TArray<FPendingIndirectBuffer> PendingIndirectBuffers;
+    TArray<FRHIQueueFencePoint> PendingComputeWaits;
 
     static constexpr uint32_t FrameResourceCount = 3;
     FFrameResources& GetActiveFrameResources()
