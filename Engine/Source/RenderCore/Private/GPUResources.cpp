@@ -622,6 +622,16 @@ IRHIBuffer* FGeometryBufferPool::GetBuffer(
     return Page.Buffer.IsValid() ? Page.Buffer.Get() : nullptr;
 }
 
+FVertexBuffer::~FVertexBuffer()
+{
+    Destroy();
+}
+
+FIndexBuffer::~FIndexBuffer()
+{
+    Destroy();
+}
+
 bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
