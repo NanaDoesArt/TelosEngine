@@ -143,6 +143,7 @@ namespace
         Primitive.IndexCount = Data.IndexCount;
         Primitive.FirstVertex = Data.FirstVertex;
         Primitive.FirstIndex = Data.FirstIndex;
+        Primitive.VertexOffset = Data.VertexOffset;
         const FVector3f LocalBoundsCenter(
             Data.BoundsCenter[0], Data.BoundsCenter[1], Data.BoundsCenter[2]);
         const FVector3f WorldBoundsCenter =
