@@ -76,6 +76,47 @@ struct FShaderUniformDesc
     bool IsValid() const { return !Name.IsEmpty() && Count > 0; }
 };
 
+// Per-device GPU-local geometry heaps. Individual vertex/index buffers are
+// lightweight range owners; their ranges return to the pool when the final
+// shared owner (including any in-flight frame retention) is released.
+class RenderCore_API FGeometryBufferPool
+{
+public:
+    FGeometryBufferPool();
+    ~FGeometryBufferPool();
+
+private:
+    friend class FRenderDevice;
+    friend class FVertexBuffer;
+    friend class FIndexBuffer;
+
+    struct FAllocation
+    {
+        uint32_t PageIndex = 0xffffffffu;
+        uint64_t Offset = 0;
+        uint64_t Size = 0;
+
+        bool IsValid() const
+        {
+            return PageIndex != 0xffffffffu && Size != 0;
+        }
+    };
+
+    struct FImplementation;
+    bool Initialize(FRenderDevice& Device);
+    void Shutdown();
+    bool AllocateVertex(
+        const FRenderVertexBufferDesc& Desc, const void* InitialData, FAllocation& OutAllocation);
+    bool AllocateIndex(
+        const FRenderIndexBufferDesc& Desc, const void* InitialData, FAllocation& OutAllocation);
+    void ReleaseVertex(const FAllocation& Allocation);
+    void ReleaseIndex(const FAllocation& Allocation);
+    IRHIBuffer* GetVertexBuffer(const FAllocation& Allocation) const;
+    IRHIBuffer* GetIndexBuffer(const FAllocation& Allocation) const;
+
+    TUniquePtr<FImplementation> Implementation;
+};
+
 class RenderCore_API FVertexBuffer
 {
 public:
@@ -88,7 +129,8 @@ public:
 private:
     friend class FRenderPass;
     FRenderVertexBufferDesc Desc;
-    TUniquePtr<IRHIBuffer> Resource;
+    TSharedPtr<FGeometryBufferPool> Pool;
+    FGeometryBufferPool::FAllocation Allocation;
     uint64_t Generation = 1;
     bool bValid = false;
 };
@@ -105,7 +147,8 @@ public:
 private:
     friend class FRenderPass;
     FRenderIndexBufferDesc Desc;
-    TUniquePtr<IRHIBuffer> Resource;
+    TSharedPtr<FGeometryBufferPool> Pool;
+    FGeometryBufferPool::FAllocation Allocation;
     uint64_t Generation = 1;
     bool bValid = false;
 };
