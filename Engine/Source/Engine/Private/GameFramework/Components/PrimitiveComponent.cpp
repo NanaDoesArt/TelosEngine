@@ -140,6 +140,9 @@ void WPrimitiveComponent::SetIndexedGeometryRange(
         // A single range cannot address all tile-local index domains.
         RenderData.IndexCount = 0;
         RenderData.IndirectArguments.Reset();
+        RenderData.TileBounds.Reset();
+        RenderData.TileCommandSource.Reset();
+        RenderData.TileVisibilityProgram.Reset();
         RenderData.IndirectDrawCount = 0;
     }
     MarkRenderStateDirty();
@@ -187,6 +190,11 @@ void WPrimitiveComponent::SetMeshGeometry(
 
     RenderData.VertexBuffer = InVertexBuffer;
     RenderData.IndexBuffer = InIndexBuffer;
+    RenderData.IndirectArguments.Reset();
+    RenderData.TileBounds.Reset();
+    RenderData.TileCommandSource.Reset();
+    RenderData.TileVisibilityProgram.Reset();
+    RenderData.IndirectDrawCount = 0;
     RenderData.VertexCount = InVertexCount;
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstVertex = 0;
@@ -202,13 +210,23 @@ void WPrimitiveComponent::SetMeshGeometryAndBounds(
     uint32_t InVertexCount,
     uint32_t InIndexCount,
     const FVector3f& BoundsCenter,
-    float BoundsRadius)
+    float BoundsRadius,
+    const TSharedPtr<FStorageBuffer>& InIndirectArguments,
+    uint32_t InIndirectDrawCount,
+    const TSharedPtr<FStorageBuffer>& InTileBounds,
+    const TSharedPtr<FStorageBuffer>& InTileCommandSource,
+    const TSharedPtr<FShaderProgram>& InTileVisibilityProgram)
 {
     FThreadContext::CheckGameThread(
         "void WPrimitiveComponent::SetMeshGeometryAndBounds");
 
     RenderData.VertexBuffer = InVertexBuffer;
     RenderData.IndexBuffer = InIndexBuffer;
+    RenderData.IndirectArguments = InIndirectArguments;
+    RenderData.TileBounds = InTileBounds;
+    RenderData.TileCommandSource = InTileCommandSource;
+    RenderData.TileVisibilityProgram = InTileVisibilityProgram;
+    RenderData.IndirectDrawCount = InIndirectDrawCount;
     RenderData.VertexCount = InVertexCount;
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstVertex = 0;
