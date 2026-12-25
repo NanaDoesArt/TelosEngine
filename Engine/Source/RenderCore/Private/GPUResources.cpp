@@ -2485,6 +2485,35 @@ bool FComputePass::WaitForRenderPass(const FRenderPass& RenderPass)
     return true;
 }
 
+bool FComputePass::WaitForGraphicsRetirement()
+{
+    if (!IsValid() || !RenderDevice)
+        return false;
+
+    IRHIFence* RetirementFence = RenderDevice->GetGraphicsRetirementFence();
+    const uint64_t RetirementValue =
+        RenderDevice->GetCommittedGraphicsRetirementValue();
+    if (!RetirementFence || RetirementValue == 0)
+        return true;
+
+    if (Queue == Device->GetCommandQueue(ERHICommandQueueType::Graphics))
+        return true;
+
+    for (FRHIQueueFencePoint& Existing : PendingQueueWaits)
+    {
+        if (Existing.Fence != RetirementFence)
+            continue;
+        Existing.Value = std::max(Existing.Value, RetirementValue);
+        return true;
+    }
+
+    FRHIQueueFencePoint Wait;
+    Wait.Fence = RetirementFence;
+    Wait.Value = RetirementValue;
+    PendingQueueWaits.Add(Wait);
+    return true;
+}
+
 bool FComputePass::End()
 {
     if (!IsValid() || !CommandList->End())
