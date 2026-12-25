@@ -49,7 +49,7 @@ public:
     ERHIResourceState GetCurrentState() const
     {
         if (ExternalTarget)
-            return ExternalTarget->GetColorResourceState();
+            return ExternalTarget->GetColorResourceState(ExternalColorAttachmentIndex);
         return PooledTarget.IsValid() ? PooledTarget->GetCurrentState() : CurrentState;
     }
 private:
@@ -61,6 +61,7 @@ private:
     TSharedPtr<IPoolRenderTarget> PooledTarget;
     FTexture* ExternalTexture = nullptr;
     FRenderTargetResource* ExternalTarget = nullptr;
+    uint32_t ExternalColorAttachmentIndex = 0;
     bool bExternal = false;
     ERHIResourceState CurrentState = ERHIResourceState::Undefined;
 };
@@ -139,7 +140,8 @@ public:
     FRDGTextureRef RegisterExternalTexture(
         FTexture& Texture,
         ERHIResourceState InitialState = ERHIResourceState::ShaderResource,
-        FRenderTargetResource* Target = nullptr);
+        FRenderTargetResource* Target = nullptr,
+        uint32_t ColorAttachmentIndex = 0);
     bool AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex = nullptr);
     bool Execute(FRenderDevice& Device);
 

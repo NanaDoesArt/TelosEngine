@@ -540,6 +540,22 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
     if (ColorBegin.Resource && ColorBegin.Before != ColorBegin.After)
         BeginBarriers.Add(ColorBegin);
 
+    if (!bWindowPass)
+    {
+        for (int32_t Index = 0; Index < Target->AdditionalColorTextures.Num(); ++Index)
+        {
+            FTexture* Attachment = Target->AdditionalColorTextures[Index].Get();
+            if (!Attachment || !Attachment->GetRHITextureView())
+                return false;
+            FRHIResourceBarrierDesc AdditionalColorBegin;
+            AdditionalColorBegin.Resource = Attachment->GetRHITextureView();
+            AdditionalColorBegin.Before = Target->AdditionalColorStates[Index];
+            AdditionalColorBegin.After = ERHIResourceState::RenderTarget;
+            if (AdditionalColorBegin.Before != AdditionalColorBegin.After)
+                BeginBarriers.Add(AdditionalColorBegin);
+        }
+    }
+
     if (IRHITextureView* DepthView = Target->DepthTexture.GetRHITextureView())
     {
         FRHIResourceBarrierDesc DepthBegin;
@@ -589,6 +605,11 @@ bool FRenderPass::Begin(FRenderTargetResource& InTarget, const FIntRect& Viewpor
         ColorOps.StoreOp = ERHIAttachmentStoreOp::Store;
         ColorOps.ClearValue = ClearColor;
         Desc.ColorAttachments.Add(ColorOps);
+        if (!bWindowPass)
+        {
+            for (int32_t Index = 0; Index < Target->AdditionalColorTextures.Num(); ++Index)
+                Desc.ColorAttachments.Add(ColorOps);
+        }
     }
     Desc.DepthStencil.DepthLoadOp = bClear
         ? ERHIAttachmentLoadOp::Clear
@@ -820,8 +841,13 @@ bool FRenderPass::BindProgram(
                 Desc.ResourceLayouts.Add(ResourceLayout.Get());
             Desc.Topology = ERHIPrimitiveTopology::TriangleList;
             Desc.State = PipelineState;
-            if (Target->GetColorFormat() != ERHIFormat::Unknown)
-                Desc.ColorFormats.Add(Target->GetColorFormat());
+            for (uint32_t Attachment = 0;
+                Attachment < Target->GetNumColorAttachments(); ++Attachment)
+            {
+                const ERHIFormat Format = Target->GetColorFormat(Attachment);
+                if (Format != ERHIFormat::Unknown)
+                    Desc.ColorFormats.Add(Format);
+            }
             Desc.DepthStencilFormat = Target->GetDepthFormat();
             Desc.DebugName = DebugName ? DebugName : "RenderCoreGraphicsPipeline";
 
@@ -2164,13 +2190,26 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         PresentEnd.After = ERHIResourceState::Present;
         EndBarriers.Add(PresentEnd);
     }
-    else if (!bWindowPass && Target && Target->ColorTexture.GetRHITextureView())
+    else if (!bWindowPass && Target)
     {
-        FRHIResourceBarrierDesc ColorEnd;
-        ColorEnd.Resource = Target->ColorTexture.GetRHITextureView();
-        ColorEnd.Before = ERHIResourceState::RenderTarget;
-        ColorEnd.After = ERHIResourceState::ShaderResource;
-        EndBarriers.Add(ColorEnd);
+        if (Target->ColorTexture.GetRHITextureView())
+        {
+            FRHIResourceBarrierDesc ColorEnd;
+            ColorEnd.Resource = Target->ColorTexture.GetRHITextureView();
+            ColorEnd.Before = ERHIResourceState::RenderTarget;
+            ColorEnd.After = ERHIResourceState::ShaderResource;
+            EndBarriers.Add(ColorEnd);
+        }
+        for (const TUniquePtr<FTexture>& Attachment : Target->AdditionalColorTextures)
+        {
+            if (!Attachment.IsValid() || !Attachment->GetRHITextureView())
+                continue;
+            FRHIResourceBarrierDesc ColorEnd;
+            ColorEnd.Resource = Attachment->GetRHITextureView();
+            ColorEnd.Before = ERHIResourceState::RenderTarget;
+            ColorEnd.After = ERHIResourceState::ShaderResource;
+            EndBarriers.Add(ColorEnd);
+        }
     }
 
     if (Target && Target->bSampleableDepth && Target->DepthTexture.GetRHITextureView())
@@ -2234,6 +2273,8 @@ bool FRenderPass::End(bool bPresentWindowFrame)
         else if (Target->ColorTexture.GetRHITextureView())
         {
             Target->ColorState = ERHIResourceState::ShaderResource;
+            for (ERHIResourceState& State : Target->AdditionalColorStates)
+                State = ERHIResourceState::ShaderResource;
         }
 
         if (Target->DepthTexture.GetRHITextureView())
@@ -2305,6 +2346,49 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
     bWindowTarget = Desc.bWindow;
     ColorFormat = ToRHIFormat(Desc.ColorFormat);
     DepthFormat = ToRHIFormat(Desc.DepthFormat);
+    AdditionalColorFormats.Empty();
+    AdditionalColorStates.Empty();
+    if (Desc.bWindow && !Desc.AdditionalColorFormats.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Additional color attachments are currently supported on offscreen targets only.");
+        Destroy();
+        return false;
+    }
+    if (Desc.ColorFormat == EPixelFormat::Unknown && !Desc.AdditionalColorFormats.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Additional color attachments require attachment 0 to be defined.");
+        Destroy();
+        return false;
+    }
+    if (1u + static_cast<uint32_t>(Desc.AdditionalColorFormats.Num())
+        > Device->GetCapabilities().MaxColorAttachments)
+    {
+        TELOS_LOG(LogCore, Error, "[RenderCore] Requested color attachment count exceeds device limits.");
+        Destroy();
+        return false;
+    }
+    for (EPixelFormat Format : Desc.AdditionalColorFormats)
+    {
+        const ERHIFormat NativeFormat = ToRHIFormat(Format);
+        if (NativeFormat == ERHIFormat::Unknown || Format == EPixelFormat::D24S8
+            || Format == EPixelFormat::D32Float)
+        {
+            TELOS_LOG(LogCore, Error, "[RenderCore] Invalid additional color attachment format.");
+            Destroy();
+            return false;
+        }
+        const FRHIFormatCapabilities FormatCaps = Device->GetFormatCapabilities(NativeFormat);
+        if (!FormatCaps.bIsKnown || !FormatCaps.bRenderTarget)
+        {
+            TELOS_LOG(LogCore, Error, "[RenderCore] Additional color attachment format is not renderable.");
+            Destroy();
+            return false;
+        }
+        AdditionalColorFormats.Add(NativeFormat);
+        AdditionalColorStates.Add(ERHIResourceState::Undefined);
+    }
     bColorStorage = Desc.bColorStorage;
     bSampleableDepth = Desc.bSampleableDepth;
     if (DepthFormat != ERHIFormat::Unknown && !IsUsableDepthFormat(*Device, DepthFormat))
@@ -2425,6 +2509,11 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
     if (!Device)
         return false;
 
+    AdditionalColorTextures.Empty();
+    AdditionalColorStates.SetNum(AdditionalColorFormats.Num());
+    for (ERHIResourceState& State : AdditionalColorStates)
+        State = ERHIResourceState::Undefined;
+
     if (ColorFormat != ERHIFormat::Unknown)
     {
         FTextureDesc ColorDesc;
@@ -2438,6 +2527,23 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
         ColorDesc.bStorage = bColorStorage;
         if (!ColorTexture.Create(*RenderDevice, ColorDesc))
             return false;
+    }
+
+    for (ERHIFormat NativeFormat : AdditionalColorFormats)
+    {
+        FTextureDesc ColorDesc;
+        ColorDesc.Width = Width;
+        ColorDesc.Height = Height;
+        ColorDesc.Format = NativeFormat == ERHIFormat::BGRA8Unorm ? EPixelFormat::BGRA8
+            : (NativeFormat == ERHIFormat::RGBA8Srgb ? EPixelFormat::RGBA8Srgb
+            : (NativeFormat == ERHIFormat::RGBA16Float ? EPixelFormat::RGBA16Float
+            : (NativeFormat == ERHIFormat::RGBA32Float ? EPixelFormat::RGBA32Float : EPixelFormat::RGBA8)));
+        ColorDesc.bRenderTarget = true;
+        ColorDesc.bStorage = bColorStorage;
+        TUniquePtr<FTexture> Attachment = MakeUnique<FTexture>();
+        if (!Attachment->Create(*RenderDevice, ColorDesc))
+            return false;
+        AdditionalColorTextures.Add(eastl::move(Attachment));
     }
 
     if (DepthFormat != ERHIFormat::Unknown)
@@ -2455,6 +2561,12 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
     FRHIFramebufferDesc Desc;
     if (IRHITextureView* ColorView = ColorTexture.GetRHITextureView())
         Desc.ColorAttachments.Add(ColorView);
+    for (const TUniquePtr<FTexture>& Attachment : AdditionalColorTextures)
+    {
+        if (!Attachment.IsValid() || !Attachment->GetRHITextureView())
+            return false;
+        Desc.ColorAttachments.Add(Attachment->GetRHITextureView());
+    }
     Desc.DepthStencilAttachment = DepthTexture.GetRHITextureView();
     Desc.Width = Width;
     Desc.Height = Height;
@@ -2652,6 +2764,9 @@ void FRenderTargetResource::Destroy()
     SwapChain.Reset();
     Surface.Reset();
     ColorTexture.Destroy();
+    AdditionalColorTextures.Empty();
+    AdditionalColorFormats.Empty();
+    AdditionalColorStates.Empty();
     DepthTexture.Destroy();
     WindowFrameResources.Empty();
     NextWindowFrameIndex = 0;
@@ -2681,7 +2796,8 @@ bool FRenderTargetResource::IsValid() const
     if (!Device || !PrimaryPass.IsValid() || !Width || !Height)
         return false;
     return bWindowTarget ? (Surface.IsValid() && SwapChain.IsValid() && SwapChain->IsValid())
-        : (Framebuffer.IsValid() && (ColorTexture.IsValid() || DepthTexture.IsValid()));
+        : (Framebuffer.IsValid() && (ColorTexture.IsValid()
+            || !AdditionalColorTextures.IsEmpty() || DepthTexture.IsValid()));
 }
 float FRenderTargetResource::GetAspectRatio() const
 {
@@ -2724,8 +2840,14 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
     // Wait for the graphics queue before replacing the backing images.
     Device->WaitIdle();
     Width = InWidth; Height = InHeight;
-    ColorTexture.Destroy(); DepthTexture.Destroy(); Framebuffer.Reset();
+    ColorTexture.Destroy();
+    AdditionalColorTextures.Empty();
+    DepthTexture.Destroy();
+    Framebuffer.Reset();
     ColorState = ERHIResourceState::Undefined;
+    AdditionalColorStates.SetNum(AdditionalColorFormats.Num());
+    for (ERHIResourceState& State : AdditionalColorStates)
+        State = ERHIResourceState::Undefined;
     DepthState = ERHIResourceState::Undefined;
     return RecreateOffscreenAttachments();
 }

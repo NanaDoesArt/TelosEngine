@@ -293,6 +293,13 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
     FRenderTargetResource* Target = Output->GetRenderTargetResource();
     if (!Target || Target->GetRenderDevice() != &Device)
         return nullptr;
+    for (const FRDGTextureAccess& Access : Textures)
+    {
+        if (!IsWriteAccess(Access.Access) || !Access.Texture->Desc.bRenderTarget)
+            continue;
+        if (Access.Texture->GetRenderTargetResource() != Target)
+            return nullptr;
+    }
 
     FRenderPass* Pass = Target->GetPrimaryPass();
     if (!Pass)
@@ -352,12 +359,15 @@ FRDGTextureRef FRDGBuilder::CreateTexture(const FTextureDesc& Desc)
 FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     FTexture& Texture,
     ERHIResourceState InitialState,
-    FRenderTargetResource* Target)
+    FRenderTargetResource* Target,
+    uint32_t ColorAttachmentIndex)
 {
     if (bExecuting || !Texture.IsValid()
-        || (!Target && !IsKnownResourceState(InitialState)))
+        || (!Target && (!IsKnownResourceState(InitialState) || ColorAttachmentIndex != 0)))
         return nullptr;
-    if (Target && (!Target->IsValid() || Target->GetColorTexture() != &Texture))
+    if (Target && (!Target->IsValid()
+        || Target->GetColorTexture(ColorAttachmentIndex) != &Texture
+        || Target->GetRenderDevice() == nullptr))
         return nullptr;
 
     // One native texture must never have multiple graph handles: that would
@@ -366,7 +376,9 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     {
         if (!Existing->bExternal || Existing->ExternalTexture != &Texture)
             continue;
-        return Existing->ExternalTarget == Target ? Existing.Get() : nullptr;
+        return Existing->ExternalTarget == Target
+            && Existing->ExternalColorAttachmentIndex == ColorAttachmentIndex
+            ? Existing.Get() : nullptr;
     }
 
     TUniquePtr<FRDGTexture> GraphTexture(new FRDGTexture(Texture.GetDesc()));
@@ -374,9 +386,10 @@ FRDGTextureRef FRDGBuilder::RegisterExternalTexture(
     GraphTexture->GraphIndex = Textures.Num();
     GraphTexture->ExternalTexture = &Texture;
     GraphTexture->ExternalTarget = Target;
+    GraphTexture->ExternalColorAttachmentIndex = ColorAttachmentIndex;
     GraphTexture->bExternal = true;
     GraphTexture->CurrentState = Target
-        ? Target->GetColorResourceState() : InitialState;
+        ? Target->GetColorResourceState(ColorAttachmentIndex) : InitialState;
 
     Textures.Add(eastl::move(GraphTexture));
     return Textures[Textures.Num() - 1].Get();
@@ -389,6 +402,7 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
         return false;
 
     uint32_t RenderTargetWriteCount = 0;
+    FRenderTargetResource* DeclaredOutputTarget = nullptr;
     for (int32_t Index = 0; Index < Desc.Textures.Num(); ++Index)
     {
         const FRDGTextureAccess& Access = Desc.Textures[Index];
@@ -403,9 +417,16 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
         if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
         {
             ++RenderTargetWriteCount;
-            // An imported texture can only be attached when its owning target
-            // was registered with the graph as well.
-            if (Texture->bExternal && !Texture->ExternalTarget)
+            FRenderTargetResource* Target = Texture->GetRenderTargetResource();
+            if (Texture->bExternal && !Target)
+                return false;
+            if (Target)
+            {
+                if (DeclaredOutputTarget && DeclaredOutputTarget != Target)
+                    return false;
+                DeclaredOutputTarget = Target;
+            }
+            else if (RenderTargetWriteCount > 1)
                 return false;
         }
         if (RenderTargetWriteCount > 1)
@@ -414,6 +435,30 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
         for (int32_t Previous = 0; Previous < Index; ++Previous)
             if (Desc.Textures[Previous].Texture == Texture)
                 return false;
+    }
+
+    if (DeclaredOutputTarget)
+    {
+        // Every color attachment of a multi-target framebuffer must be
+        // represented in this pass's declarations.
+        for (uint32_t Attachment = 0;
+            Attachment < DeclaredOutputTarget->GetNumColorAttachments(); ++Attachment)
+        {
+            bool bDeclared = false;
+            for (const FRDGTextureAccess& Access : Desc.Textures)
+            {
+                if (Access.Texture
+                    && Access.Texture->GetRenderTargetResource() == DeclaredOutputTarget
+                    && Access.Texture->ExternalColorAttachmentIndex == Attachment
+                    && IsWriteAccess(Access.Access))
+                {
+                    bDeclared = true;
+                    break;
+                }
+            }
+            if (!bDeclared)
+                return false;
+        }
     }
 
     const uint32_t PassIndex = static_cast<uint32_t>(Passes.Num());
@@ -589,14 +634,16 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
                 || (Texture->ExternalTarget
                     && (!Texture->ExternalTarget->IsValid()
                         || Texture->ExternalTarget->GetRenderDevice() != &Device
-                        || Texture->ExternalTarget->GetColorTexture() != Texture->ExternalTexture)))
+                        || Texture->ExternalTarget->GetColorTexture(
+                            Texture->ExternalColorAttachmentIndex) != Texture->ExternalTexture)))
             {
                 TELOS_LOG(LogCore, Warning,
                     "[RenderCore/RDG] An external texture or its target became invalid or changed before graph execution.");
                 return false;
             }
             if (Texture->ExternalTarget)
-                Texture->CurrentState = Texture->ExternalTarget->GetColorResourceState();
+                Texture->CurrentState = Texture->ExternalTarget->GetColorResourceState(
+                    Texture->ExternalColorAttachmentIndex);
             continue;
         }
 
@@ -621,22 +668,19 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
     for (uint32_t PassIndex : Schedule)
     {
         FRDGPassDesc& Desc = Passes[static_cast<int32_t>(PassIndex)]->Desc;
-        uint32_t RenderTargetWriteCount = 0;
+        FRenderTargetResource* DeclaredOutputTarget = nullptr;
         FRDGTextureRef RenderTargetOutput = nullptr;
         for (const FRDGTextureAccess& Access : Desc.Textures)
         {
             if (IsWriteAccess(Access.Access) && Access.Texture->Desc.bRenderTarget)
             {
-                ++RenderTargetWriteCount;
-                RenderTargetOutput = Access.Texture;
+                FRenderTargetResource* Target = Access.Texture->GetRenderTargetResource();
+                if (!Target || (DeclaredOutputTarget && DeclaredOutputTarget != Target))
+                    return false;
+                DeclaredOutputTarget = Target;
+                if (!RenderTargetOutput)
+                    RenderTargetOutput = Access.Texture;
             }
-        }
-        if (RenderTargetWriteCount > 1)
-        {
-            TELOS_LOG(LogCore, Warning,
-                "[RenderCore/RDG] Pass '{}' declares multiple render-target outputs; this executor supports one.",
-                Desc.Name.CStr());
-            return false;
         }
 
         FRDGPassContext Context(Device, Desc.Name, Desc.Textures);

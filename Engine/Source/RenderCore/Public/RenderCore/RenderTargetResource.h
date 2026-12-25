@@ -28,6 +28,8 @@ struct FRenderTargetResourceDesc
     uint32_t Width = 0;
     uint32_t Height = 0;
     EPixelFormat ColorFormat = EPixelFormat::BGRA8;
+    // Additional offscreen color attachments. ColorFormat remains attachment 0.
+    TArray<EPixelFormat> AdditionalColorFormats;
     EPixelFormat DepthFormat = EPixelFormat::D24S8;
     bool bWindow = false;
     bool bVSync = false;
@@ -320,15 +322,49 @@ public:
     FRenderPass* GetPrimaryPass() const { return PrimaryPass.Get(); }
     void SetClearColor(const FLinearColor& Color) { ClearColor = Color; }
     const FLinearColor& GetClearColor() const { return ClearColor; }
-    FTexture* GetColorTexture() { return ColorTexture.IsValid() ? &ColorTexture : nullptr; }
-    const FTexture* GetColorTexture() const { return ColorTexture.IsValid() ? &ColorTexture : nullptr; }
+    FTexture* GetColorTexture(uint32_t Attachment = 0)
+    {
+        if (Attachment == 0)
+            return ColorTexture.IsValid() ? &ColorTexture : nullptr;
+        const uint32_t Index = Attachment - 1;
+        return Index < static_cast<uint32_t>(AdditionalColorTextures.Num())
+            ? AdditionalColorTextures[static_cast<int32_t>(Index)].Get() : nullptr;
+    }
+    const FTexture* GetColorTexture(uint32_t Attachment = 0) const
+    {
+        if (Attachment == 0)
+            return ColorTexture.IsValid() ? &ColorTexture : nullptr;
+        const uint32_t Index = Attachment - 1;
+        return Index < static_cast<uint32_t>(AdditionalColorTextures.Num())
+            ? AdditionalColorTextures[static_cast<int32_t>(Index)].Get() : nullptr;
+    }
+    uint32_t GetNumColorAttachments() const
+    {
+        return ((bWindowTarget || ColorTexture.IsValid()) && ColorFormat != ERHIFormat::Unknown
+            ? 1u : 0u) + static_cast<uint32_t>(AdditionalColorTextures.Num());
+    }
+    ERHIFormat GetColorFormat(uint32_t Attachment = 0) const
+    {
+        if (Attachment == 0)
+            return ColorFormat;
+        const uint32_t Index = Attachment - 1;
+        return Index < static_cast<uint32_t>(AdditionalColorFormats.Num())
+            ? AdditionalColorFormats[static_cast<int32_t>(Index)] : ERHIFormat::Unknown;
+    }
     FTexture* GetDepthTexture() { return DepthTexture.IsValid() ? &DepthTexture : nullptr; }
     const FTexture* GetDepthTexture() const { return DepthTexture.IsValid() ? &DepthTexture : nullptr; }
     void Clear();
     FRenderDevice* GetRenderDevice() const { return RenderDevice; }
     ERHIFormat GetColorFormat() const { return ColorFormat; }
     ERHIFormat GetDepthFormat() const { return DepthFormat; }
-    ERHIResourceState GetColorResourceState() const { return ColorState; }
+    ERHIResourceState GetColorResourceState(uint32_t Attachment = 0) const
+    {
+        if (Attachment == 0)
+            return ColorState;
+        const uint32_t Index = Attachment - 1;
+        return Index < static_cast<uint32_t>(AdditionalColorStates.Num())
+            ? AdditionalColorStates[static_cast<int32_t>(Index)] : ERHIResourceState::Undefined;
+    }
 
 private:
     friend class FRenderPass;
@@ -381,6 +417,9 @@ private:
     // pass targeting this Surface-owned window target.
     TArray<FWindowFramebufferCacheEntry> WindowFramebuffers;
     FTexture ColorTexture;
+    TArray<TUniquePtr<FTexture>> AdditionalColorTextures;
+    TArray<ERHIFormat> AdditionalColorFormats;
+    TArray<ERHIResourceState> AdditionalColorStates;
     FTexture DepthTexture;
     TUniquePtr<FRenderPass> PrimaryPass;
     FLinearColor ClearColor{0.055f, 0.065f, 0.085f, 1.0f};
