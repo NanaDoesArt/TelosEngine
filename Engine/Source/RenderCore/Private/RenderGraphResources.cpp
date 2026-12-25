@@ -352,8 +352,6 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
             return nullptr;
         }
     }
-    bPreviousComputeDependenciesQueued = !PreviousFrameComputeDependencies.IsEmpty();
-
     ActiveRenderPass = Pass;
     bBeganRenderPass = true;
     bEndedRenderPass = false;
@@ -369,6 +367,8 @@ bool FRDGPassContext::EndRenderPass()
     bRenderPassSucceeded = ActiveRenderPass->End(false);
     ActiveRenderPass = nullptr;
     bEndedRenderPass = true;
+    bPreviousComputeDependenciesQueued =
+        bRenderPassSucceeded && !PreviousFrameComputeDependencies.IsEmpty();
     return bRenderPassSucceeded;
 }
 
@@ -435,8 +435,6 @@ FComputePass* FRDGPassContext::BeginComputePass()
         ActiveComputePass = nullptr;
         return nullptr;
     }
-    bPreviousGraphicsDependencyQueued = PreviousGraphicsRetirementValue != 0;
-
     if (!Prepare(*ActiveComputePass))
     {
         ActiveComputePass->Abort();
@@ -454,6 +452,8 @@ bool FRDGPassContext::EndComputePass()
     bComputePassSucceeded = ActiveComputePass->End();
     ActiveComputePass = nullptr;
     bEndedComputePass = true;
+    bPreviousGraphicsDependencyQueued =
+        bComputePassSucceeded && PreviousGraphicsRetirementValue != 0;
     return bComputePassSucceeded;
 }
 
