@@ -71,26 +71,30 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     FRenderTargetResource& Resource = Target->GetResource();
     FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window.GetGameResolution() };
     const bool bSkipBackgroundClear = Compositor->HasOpaqueFullscreenBase(Context);
+    const int32_t LayerCount = Compositor->GetNumLayers();
     FRenderPass* BackgroundPass = Resource.GetPrimaryPass();
-    if (!bSkipBackgroundClear && !BackgroundPass)
+    if (!bSkipBackgroundClear && LayerCount == 0 && !BackgroundPass)
         return;
 
-    // The first opaque fullscreen layer can replace the separate background
-    // pass. Otherwise retain the clear so partial/transparent layers have a
-    // well-defined destination.
+    // The first opaque fullscreen layer can replace the clear. Otherwise let
+    // the first layer clear as part of its own render pass, avoiding a separate
+    // clear-only queue submission. An empty compositor uses the primary pass
+    // and finalizes presentation in that same submission.
     const bool bBeganFrame = Resource.BeginFrame();
     if (!bBeganFrame)
         return;
 
-    if (!bSkipBackgroundClear)
+    if (!bSkipBackgroundClear && LayerCount == 0)
     {
         BackgroundPass->SetClearColor(Target->GetClearColor());
-        BackgroundPass->Begin(Resource, Resource.GetRect());
-        BackgroundPass->Clear();
-        BackgroundPass->End();
+        if (BackgroundPass->Begin(Resource, Resource.GetRect(), true))
+            BackgroundPass->End(true);
     }
-
-    Compositor->Render(Context);
+    else
+    {
+        Context.bClearBeforeLayer = !bSkipBackgroundClear;
+        Compositor->Render(Context);
+    }
 
     // The final render pass may have performed the present transition and
     // signaled the window-frame fence as part of its own queue submission.

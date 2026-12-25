@@ -199,7 +199,10 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     if (!IsViewportValid() || &Context.Target != Target)
         return;
 
-    if (!Pass->Begin(*Target, GetPresentationRect(), false))
+    if (Context.bClearBeforeLayer)
+        Pass->SetClearColor(Context.Target.GetClearColor());
+
+    if (!Pass->Begin(*Target, GetPresentationRect(), Context.bClearBeforeLayer))
     {
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to begin the scene-texture composition pass.");
         return;

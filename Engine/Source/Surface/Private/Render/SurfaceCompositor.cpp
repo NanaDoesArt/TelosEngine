@@ -62,6 +62,8 @@ void FSurfaceCompositor::Render(FSurfaceRenderContext& Context)
             continue;
 
         FSurfaceRenderContext LayerContext = Context;
+        LayerContext.bClearBeforeLayer =
+            Context.bClearBeforeLayer && Index == 0;
         LayerContext.bIsFinalLayer = Index == Layers.Num() - 1;
         Layer->Render(LayerContext);
     }
