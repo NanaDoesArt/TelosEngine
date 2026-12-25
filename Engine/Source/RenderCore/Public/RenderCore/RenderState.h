@@ -77,7 +77,8 @@ struct FRenderIndexBufferDesc
 
     bool IsValid() const
     {
-        return Size > 0;
+        const uint32_t IndexStride = b32BitIndices ? 4u : 2u;
+        return Size > 0 && (Size % IndexStride) == 0;
     }
 };
 
