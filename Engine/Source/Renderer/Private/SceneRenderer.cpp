@@ -281,6 +281,7 @@ namespace
             || A.IndexBuffer.Get() != B.IndexBuffer.Get()
             || A.IndexCount != B.IndexCount
             || A.FirstIndex != B.FirstIndex
+            || A.VertexOffset != B.VertexOffset
             || A.VertexCount != B.VertexCount
             || A.FirstVertex != B.FirstVertex
             || !AreUniformBindingsEqual(A.ViewProjectionUniform, B.ViewProjectionUniform)
