@@ -54,9 +54,9 @@ bool CreateRenderTestScene(
     if (!DirectionalLight || !PointLight)
         return false;
 
-    // Light component direction represents the direction light rays travel.
-    // Point it back along -X so the +X-facing test surface receives the light.
-    DirectionalLight->SetRelativeRotation(FRotator3f(25.0f, 180.0f, 0.0f));
+    // Rays travel forward and down, so the light vector points upward
+    // toward the grid's +Z-facing surfaces.
+    DirectionalLight->SetRelativeRotation(FRotator3f(-35.0f, 0.0f, 0.0f));
     DirectionalLight->SetColor(FVector3f(1.0f, 0.88f, 0.72f));
     DirectionalLight->SetIntensity(1.6f);
 
