@@ -2100,6 +2100,7 @@ void FComputePass::Destroy()
     RetainedProgram.Reset();
     RetainedStorageBuffers.Empty();
     RetainedTextures.Empty();
+    PendingQueueWaits.Empty();
     BoundTextureSlots.Empty();
     BoundStorageBindings.Empty();
     CommandList.Reset();
@@ -2134,6 +2135,7 @@ bool FComputePass::Begin()
     RetainedProgram.Reset();
     RetainedStorageBuffers.Empty();
     RetainedTextures.Empty();
+    PendingQueueWaits.Empty();
     BoundTextureSlots.Empty();
     BoundStorageBindings.Empty();
     return CommandList->Begin();
@@ -2448,6 +2450,40 @@ bool FComputePass::Dispatch(uint32_t GroupCountX, uint32_t GroupCountY, uint32_t
         && CommandList->Dispatch(GroupCountX, GroupCountY, GroupCountZ);
 }
 
+bool FComputePass::WaitForRenderPass(const FRenderPass& RenderPass)
+{
+    if (!IsValid() || RenderPass.bRecording || RenderPass.bHasActiveFrame
+        || RenderPass.Device != Device
+        || RenderPass.ActiveFrameIndex >= static_cast<uint32_t>(RenderPass.FrameResources.Num()))
+    {
+        return false;
+    }
+
+    const FRenderPass::FFrameResources& Frame =
+        RenderPass.FrameResources[static_cast<int32_t>(RenderPass.ActiveFrameIndex)];
+    if (!Frame.Fence.IsValid() || Frame.FenceValue == 0)
+        return false;
+
+    // Same-queue submissions are already ordered by the queue; avoid a
+    // redundant timeline wait that could be unsupported by older backends.
+    if (RenderPass.Queue == Queue)
+        return true;
+
+    for (FRHIQueueFencePoint& Existing : PendingQueueWaits)
+    {
+        if (Existing.Fence != Frame.Fence.Get())
+            continue;
+        Existing.Value = std::max(Existing.Value, Frame.FenceValue);
+        return true;
+    }
+
+    FRHIQueueFencePoint Wait;
+    Wait.Fence = Frame.Fence.Get();
+    Wait.Value = Frame.FenceValue;
+    PendingQueueWaits.Add(Wait);
+    return true;
+}
+
 bool FComputePass::End()
 {
     if (!IsValid() || !CommandList->End())
@@ -2455,6 +2491,12 @@ bool FComputePass::End()
 
     FRHIQueueSubmitDesc Desc;
     Desc.CommandLists.Add(CommandList.Get());
+    for (const FRHIQueueFencePoint& Wait : PendingQueueWaits)
+    {
+        if (!Wait.Fence || Wait.Value == 0)
+            return false;
+        Desc.Waits.Add(Wait);
+    }
     FRHIQueueFencePoint Signal;
     Signal.Fence = Fence.Get();
     Signal.Value = FenceValue + 1;
@@ -2469,5 +2511,6 @@ bool FComputePass::End()
     }
 
     FenceValue = Signal.Value;
+    PendingQueueWaits.Empty();
     return true;
 }
