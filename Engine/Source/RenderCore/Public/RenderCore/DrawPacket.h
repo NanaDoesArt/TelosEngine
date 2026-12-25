@@ -6,6 +6,7 @@
 #include "RenderCore/Texture.h"
 #include "Containers/Array.h"
 #include "Templates/SmartPointer.h"
+#include "Math/Math.h"
 
 #include <cstdint>
 
@@ -55,6 +56,11 @@ struct RenderCore_API FDrawPacket
     FIndexBuffer* BorrowedIndexBuffer = nullptr;
     const TSharedPtr<FIndexBuffer>* BorrowedIndexBufferOwner = nullptr;
     TSharedPtr<FStorageBuffer> IndirectArguments;
+    TSharedPtr<FStorageBuffer> TileBounds;
+    TSharedPtr<FStorageBuffer> TileCommandSource;
+    TSharedPtr<FShaderProgram> TileVisibilityProgram;
+    FMatrix4x4f TileCullViewProjection = FMatrix4x4f::Identity();
+    FMatrix4x4f TileCullWorld = FMatrix4x4f::Identity();
     FStorageBuffer* BorrowedIndirectArguments = nullptr;
     const TSharedPtr<FStorageBuffer>* BorrowedIndirectArgumentsOwner = nullptr;
     uint32_t IndirectDrawCount = 0;
