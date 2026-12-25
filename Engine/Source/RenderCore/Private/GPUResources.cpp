@@ -94,56 +94,6 @@ namespace
             && RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
     }
 
-    // Immutable vertex and index data is read repeatedly by the GPU. Keep the
-    // final resource in device memory and use a temporary host-visible staging
-    // buffer for the one-time upload instead of leaving the geometry in HOST_UPLOAD.
-    bool CreateDeviceLocalBufferFromData(
-        IRHIDevice& Device,
-        const FRHIBufferCreateDesc& SourceDesc,
-        const void* InitialData,
-        ERHIResourceState FinalState,
-        TUniquePtr<IRHIBuffer>& OutResource)
-    {
-        OutResource.Reset();
-        if (!SourceDesc.IsValid() || !InitialData)
-            return false;
-
-        FRHIBufferCreateDesc DeviceDesc = SourceDesc;
-        DeviceDesc.Usage =
-            DeviceDesc.Usage | ERHIBufferUsageFlags::TransferDestination;
-
-        TUniquePtr<IRHIBuffer> DeviceBuffer = Device.CreateBuffer(DeviceDesc);
-        if (!DeviceBuffer.IsValid() || !DeviceBuffer->IsValid())
-            return false;
-
-        FRHIBufferCreateDesc UploadDesc;
-        UploadDesc.Size = SourceDesc.Size;
-        UploadDesc.Usage = ERHIBufferUsageFlags::TransferSource;
-        UploadDesc.bHostVisible = true;
-        UploadDesc.DebugName = SourceDesc.DebugName;
-
-        TUniquePtr<IRHIBuffer> UploadBuffer = Device.CreateBuffer(UploadDesc);
-        if (!UploadBuffer.IsValid() || !UploadBuffer->IsValid()
-            || !UploadBuffer->Update(0, InitialData, SourceDesc.Size)
-            || !CopyBufferAndWait(
-                Device,
-                *DeviceBuffer, 0,
-                *UploadBuffer, 0,
-                SourceDesc.Size,
-                ERHIResourceState::Common,
-                ERHIResourceState::Common,
-                ERHIResourceState::Common,
-                ERHIResourceState::Common,
-                ERHIResourceState::CopyDestination,
-                FinalState))
-        {
-            return false;
-        }
-
-        OutResource = eastl::move(DeviceBuffer);
-        return true;
-    }
-
     bool TransitionBufferAndWait(
         IRHIDevice& Device,
         IRHIBuffer& Buffer,
@@ -519,12 +469,6 @@ bool FGeometryBufferPool::Allocate(
             return false;
         const uint64_t PageCapacity = std::max(
             FImplementation::DefaultPageSize, AlignedSize);
-        if (PageCapacity > NativeDevice->GetCapabilities().MaxBufferSize
-            && NativeDevice->GetCapabilities().MaxBufferSize != 0)
-        {
-            return false;
-        }
-
         FRHIBufferCreateDesc PageDesc;
         PageDesc.Size = PageCapacity;
         PageDesc.Usage = (bVertexBuffer
@@ -675,7 +619,7 @@ IRHIBuffer* FGeometryBufferPool::GetBuffer(
         return nullptr;
 
     const FImplementation::FPage& Page = Pages[Allocation.PageIndex];
-    return Page.bUsable && Page.Buffer.IsValid() ? Page.Buffer.Get() : nullptr;
+    return Page.Buffer.IsValid() ? Page.Buffer.Get() : nullptr;
 }
 
 bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc& InDesc, const void* InitialData)
@@ -684,17 +628,22 @@ bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc&
     if (!Device.IsInitialized() || !InDesc.IsValid() || !InitialData)
         return false;
 
-    IRHIDevice* NativeDevice = Device.GetRHI();
-    if (!NativeDevice) return false;
-    Desc = InDesc;
-    const FRHIVertexBufferDesc NativeDesc = RenderCoreStateConversion::ToRHI(Desc);
-    if (!CreateDeviceLocalBufferFromData(
-            *NativeDevice, NativeDesc, InitialData,
-            ERHIResourceState::VertexBuffer, Resource))
+    TSharedPtr<FGeometryBufferPool> GeometryPool = Device.GeometryBufferPool;
+    if (!GeometryPool.IsValid())
     {
-        Destroy();
-        return false;
+        GeometryPool = MakeShared<FGeometryBufferPool>();
+        if (!GeometryPool->Initialize(Device))
+            return false;
+        Device.GeometryBufferPool = GeometryPool;
     }
+
+    FGeometryBufferPool::FAllocation NewAllocation;
+    if (!GeometryPool->AllocateVertex(InDesc, InitialData, NewAllocation))
+        return false;
+
+    Desc = InDesc;
+    Pool = eastl::move(GeometryPool);
+    Allocation = NewAllocation;
     bValid = true;
     return true;
 }
@@ -702,7 +651,10 @@ bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc&
 void FVertexBuffer::Destroy()
 {
     bValid = false;
-    Resource.Reset();
+    if (Pool.IsValid() && Allocation.IsValid())
+        Pool->ReleaseVertex(Allocation);
+    Allocation = FGeometryBufferPool::FAllocation{};
+    Pool.Reset();
     Desc = FRenderVertexBufferDesc();
     ++Generation;
     if (Generation == 0)
@@ -711,14 +663,16 @@ void FVertexBuffer::Destroy()
 
 bool FVertexBuffer::IsValid() const
 {
-    return bValid && Resource.IsValid() && Resource->IsValid();
+    return bValid && Pool.IsValid()
+        && Pool->GetVertexBuffer(Allocation) != nullptr;
 }
 
 FRHIBufferView FVertexBuffer::GetView() const
 {
     FRHIBufferView View;
-    View.Buffer = Resource.Get();
-    View.Size = Desc.Size;
+    View.Buffer = Pool.IsValid() ? Pool->GetVertexBuffer(Allocation) : nullptr;
+    View.Offset = Allocation.Offset;
+    View.Size = Allocation.Size;
     View.Stride = Desc.Layout.Stride;
     return View;
 }
@@ -729,17 +683,22 @@ bool FIndexBuffer::Create(FRenderDevice& Device, const FRenderIndexBufferDesc& I
     if (!Device.IsInitialized() || !InDesc.IsValid() || !InitialData)
         return false;
 
-    IRHIDevice* NativeDevice = Device.GetRHI();
-    if (!NativeDevice) return false;
-    Desc = InDesc;
-    const FRHIIndexBufferDesc NativeDesc = RenderCoreStateConversion::ToRHI(Desc);
-    if (!CreateDeviceLocalBufferFromData(
-            *NativeDevice, NativeDesc, InitialData,
-            ERHIResourceState::IndexBuffer, Resource))
+    TSharedPtr<FGeometryBufferPool> GeometryPool = Device.GeometryBufferPool;
+    if (!GeometryPool.IsValid())
     {
-        Destroy();
-        return false;
+        GeometryPool = MakeShared<FGeometryBufferPool>();
+        if (!GeometryPool->Initialize(Device))
+            return false;
+        Device.GeometryBufferPool = GeometryPool;
     }
+
+    FGeometryBufferPool::FAllocation NewAllocation;
+    if (!GeometryPool->AllocateIndex(InDesc, InitialData, NewAllocation))
+        return false;
+
+    Desc = InDesc;
+    Pool = eastl::move(GeometryPool);
+    Allocation = NewAllocation;
     bValid = true;
     return true;
 }
@@ -747,7 +706,10 @@ bool FIndexBuffer::Create(FRenderDevice& Device, const FRenderIndexBufferDesc& I
 void FIndexBuffer::Destroy()
 {
     bValid = false;
-    Resource.Reset();
+    if (Pool.IsValid() && Allocation.IsValid())
+        Pool->ReleaseIndex(Allocation);
+    Allocation = FGeometryBufferPool::FAllocation{};
+    Pool.Reset();
     Desc = FRenderIndexBufferDesc();
     ++Generation;
     if (Generation == 0)
@@ -756,14 +718,16 @@ void FIndexBuffer::Destroy()
 
 bool FIndexBuffer::IsValid() const
 {
-    return bValid && Resource.IsValid() && Resource->IsValid();
+    return bValid && Pool.IsValid()
+        && Pool->GetIndexBuffer(Allocation) != nullptr;
 }
 
 FRHIBufferView FIndexBuffer::GetView() const
 {
     FRHIBufferView View;
-    View.Buffer = Resource.Get();
-    View.Size = Desc.Size;
+    View.Buffer = Pool.IsValid() ? Pool->GetIndexBuffer(Allocation) : nullptr;
+    View.Offset = Allocation.Offset;
+    View.Size = Allocation.Size;
     return View;
 }
 
