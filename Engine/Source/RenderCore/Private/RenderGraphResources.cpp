@@ -957,6 +957,7 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
     TArray<FComputePass*> CurrentExecutionComputePasses;
 
     bool bPreviousComputeWaitConsumed = false;
+    bool bPreviousGraphicsWaitSubmitted = false;
     uint32_t ComputePassOrdinal = 0;
 
     const auto UpdatePassResourceStates = [&](const FRDGPassDesc& Desc)
@@ -1022,7 +1023,8 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         TArray<FComputePass*> PreviousFrameComputeDependencies;
         if (!bComputePass && !bPreviousComputeWaitConsumed)
             PreviousFrameComputeDependencies = PreviousComputePasses;
-        const uint64_t PreviousGraphicsWait = bComputePass && !bPreviousGraphicsWaitConsumed
+        const uint64_t PreviousGraphicsWait =
+            bComputePass && !bPreviousGraphicsWaitSubmitted
             ? PreviousGraphicsRetirementValue : 0;
 
         FRDGPassContext Context(
@@ -1046,6 +1048,8 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
                 && Context.bComputePassSucceeded && !Context.ActiveComputePass;
             if (Context.bEndedComputePass && Context.bComputePassSucceeded)
             {
+                if (PreviousGraphicsWait != 0)
+                    bPreviousGraphicsWaitSubmitted = true;
                 ExecutedComputePasses[static_cast<int32_t>(PassIndex)] = AvailableComputePass;
                 bool bAlreadyTracked = false;
                 for (FComputePass* Existing : CurrentExecutionComputePasses)
