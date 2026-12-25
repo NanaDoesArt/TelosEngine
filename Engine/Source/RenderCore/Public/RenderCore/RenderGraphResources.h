@@ -149,7 +149,6 @@ private:
     bool bEndedComputePass = false;
     bool bComputePassSucceeded = true;
     bool bPreviousComputeDependenciesQueued = false;
-    bool bPreviousGraphicsDependencyQueued = false;
     mutable bool bPrepared = false;
 };
 

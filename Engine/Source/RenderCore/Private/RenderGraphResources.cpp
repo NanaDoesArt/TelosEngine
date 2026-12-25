@@ -315,6 +315,8 @@ FRenderPass* FRDGPassContext::BeginRenderPass(FRDGTextureRef Output, bool bClear
             continue;
         if (Access.Texture->GetRenderTargetResource() != Target)
             return nullptr;
+        if (!bClear && Access.Access != ERDGResourceAccess::ReadWrite)
+            return nullptr;
     }
 
     FRenderPass* Pass = Target->GetPrimaryPass();
@@ -452,8 +454,6 @@ bool FRDGPassContext::EndComputePass()
     bComputePassSucceeded = ActiveComputePass->End();
     ActiveComputePass = nullptr;
     bEndedComputePass = true;
-    bPreviousGraphicsDependencyQueued =
-        bComputePassSucceeded && PreviousGraphicsRetirementValue != 0;
     return bComputePassSucceeded;
 }
 
@@ -545,6 +545,11 @@ bool FRDGBuilder::AddPass(const FRDGPassDesc& Desc, uint32_t* OutPassIndex)
             return false;
         if (Desc.Type == ERDGPassType::Graphics
             && Access.State == ERHIResourceState::UnorderedAccess)
+            return false;
+        if (Desc.Type == ERDGPassType::Compute
+            && Access.Access == ERDGResourceAccess::Read
+            && Access.State != (IsDepthFormat(Texture->Desc.Format)
+                ? ERHIResourceState::DepthRead : ERHIResourceState::ShaderResource))
             return false;
         if (Texture->Desc.bRenderTarget && IsWriteAccess(Access.Access))
         {
@@ -951,7 +956,6 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
     TArray<FComputePass*> CurrentExecutionComputePasses;
 
     bool bPreviousComputeWaitConsumed = false;
-    bool bPreviousGraphicsWaitConsumed = false;
     uint32_t ComputePassOrdinal = 0;
 
     const auto UpdatePassResourceStates = [&](const FRDGPassDesc& Desc)
@@ -1039,9 +1043,6 @@ bool FRDGBuilder::Execute(FRenderDevice& Device)
         {
             bPassCompleted = Context.bBeganComputePass && Context.bEndedComputePass
                 && Context.bComputePassSucceeded && !Context.ActiveComputePass;
-            if (Context.bPreviousGraphicsDependencyQueued)
-                bPreviousGraphicsWaitConsumed = true;
-
             if (Context.bEndedComputePass && Context.bComputePassSucceeded)
             {
                 ExecutedComputePasses[static_cast<int32_t>(PassIndex)] = AvailableComputePass;
