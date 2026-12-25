@@ -5,6 +5,7 @@
 #include "Delegates/Delegate.h"
 #include "TypeRegistration.h"
 
+#include <atomic>
 #include <cstdint>
 #include <type_traits>
 
@@ -89,7 +90,14 @@ public:
     ERenderGraphicsAPI GetGraphicsAPI() const;
     FRHIDeviceCapabilities GetCapabilities() const;
     IRHIFence* GetGraphicsRetirementFence() const { return GraphicsRetirementFence.Get(); }
-    uint64_t GetLastGraphicsRetirementValue() const { return LastGraphicsRetirementValue; }
+    uint64_t GetLastGraphicsRetirementValue() const
+    {
+        return LastGraphicsRetirementValue.load(std::memory_order_acquire);
+    }
+    uint64_t GetCommittedGraphicsRetirementValue() const
+    {
+        return LastGraphicsRetirementValue.load(std::memory_order_acquire);
+    }
 
 private:
     friend class FTexture;
@@ -108,6 +116,6 @@ private:
     TSharedPtr<FGeometryBufferPool> GeometryBufferPool;
     TUniquePtr<IRHIDevice> Device;
     TUniquePtr<IRHIFence> GraphicsRetirementFence;
-    uint64_t LastGraphicsRetirementValue = 0;
+    std::atomic<uint64_t> LastGraphicsRetirementValue{0};
     TUniquePtr<FRHISubmissionThread> SubmissionThread;
 };
