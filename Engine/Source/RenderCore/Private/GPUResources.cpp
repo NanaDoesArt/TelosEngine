@@ -632,6 +632,62 @@ FIndexBuffer::~FIndexBuffer()
     Destroy();
 }
 
+FVertexBuffer::FVertexBuffer(FVertexBuffer&& Other) noexcept
+    : Desc(eastl::move(Other.Desc))
+    , Pool(eastl::move(Other.Pool))
+    , Allocation(Other.Allocation)
+    , Generation(Other.Generation)
+    , bValid(Other.bValid)
+{
+    Other.Allocation = FGeometryBufferPool::FAllocation{};
+    Other.bValid = false;
+    ++Other.Generation;
+}
+
+FVertexBuffer& FVertexBuffer::operator=(FVertexBuffer&& Other) noexcept
+{
+    if (this == &Other)
+        return *this;
+
+    Destroy();
+    Desc = eastl::move(Other.Desc);
+    Pool = eastl::move(Other.Pool);
+    Allocation = Other.Allocation;
+    bValid = Other.bValid;
+    Other.Allocation = FGeometryBufferPool::FAllocation{};
+    Other.bValid = false;
+    ++Other.Generation;
+    return *this;
+}
+
+FIndexBuffer::FIndexBuffer(FIndexBuffer&& Other) noexcept
+    : Desc(eastl::move(Other.Desc))
+    , Pool(eastl::move(Other.Pool))
+    , Allocation(Other.Allocation)
+    , Generation(Other.Generation)
+    , bValid(Other.bValid)
+{
+    Other.Allocation = FGeometryBufferPool::FAllocation{};
+    Other.bValid = false;
+    ++Other.Generation;
+}
+
+FIndexBuffer& FIndexBuffer::operator=(FIndexBuffer&& Other) noexcept
+{
+    if (this == &Other)
+        return *this;
+
+    Destroy();
+    Desc = eastl::move(Other.Desc);
+    Pool = eastl::move(Other.Pool);
+    Allocation = Other.Allocation;
+    bValid = Other.bValid;
+    Other.Allocation = FGeometryBufferPool::FAllocation{};
+    Other.bValid = false;
+    ++Other.Generation;
+    return *this;
+}
+
 bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc& InDesc, const void* InitialData)
 {
     Destroy();
