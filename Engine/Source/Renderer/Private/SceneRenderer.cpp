@@ -328,6 +328,13 @@ namespace
 
         Packet.InstanceCount = InstanceCount;
 
+        if (Primitive.IndirectDrawCount != 0
+            && Primitive.TileVisibilityProgram.IsValid())
+        {
+            Packet.TileCullViewProjection = View.ViewProjectionMatrix;
+            Packet.TileCullWorld = Primitive.CachedWorldMatrix;
+        }
+
         if (TimeUniform)
             Packet.SetUniform(*TimeUniform, ElapsedTime, 1);
 
