@@ -73,8 +73,12 @@ public:
     TSharedPtr<FIndexBuffer> GetIndexBufferOwner() const { return IndexBuffer; }
     FIndexBuffer* GetIndexBuffer() const { return IndexBuffer.Get(); }
     TSharedPtr<FStorageBuffer> GetIndirectArgumentsOwner() const { return IndirectArguments; }
+    TSharedPtr<FStorageBuffer> GetTileBoundsOwner() const { return TileBounds; }
+    TSharedPtr<FStorageBuffer> GetTileCommandSourceOwner() const { return TileCommandSource; }
+    TSharedPtr<FShaderProgram> GetTileVisibilityProgram() const { return TileVisibilityProgram; }
     bool UsesIndirectDraws() const { return IndirectDrawCount != 0 && IndirectArguments.IsValid(); }
     uint32_t GetIndirectDrawCount() const { return IndirectDrawCount; }
+    void SetTileVisibilityProgram(const TSharedPtr<FShaderProgram>& Program);
 
     uint32_t GetVertexCount() const { return VertexCount; }
     uint32_t GetRenderVertexCount() const
@@ -111,7 +115,11 @@ private:
     TSharedPtr<FVertexBuffer> VertexBuffer;
     TSharedPtr<FIndexBuffer> IndexBuffer;
     TSharedPtr<FStorageBuffer> IndirectArguments;
+    TSharedPtr<FStorageBuffer> TileBounds;
+    TSharedPtr<FStorageBuffer> TileCommandSource;
+    TSharedPtr<FShaderProgram> TileVisibilityProgram;
     uint32_t IndirectDrawCount = 0;
+    uint32_t RuntimeVertexCount = 0;
 
     FVector3f BoundsCenter = FVector3f::ZeroVector;
     float BoundsRadius = 0.0f;
