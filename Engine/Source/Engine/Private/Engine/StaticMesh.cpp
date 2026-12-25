@@ -806,7 +806,29 @@ namespace
             || Element == ERenderVertexElement::Tangent
             || Element == ERenderVertexElement::Binormal;
 
-        if (SourceFormat == ERenderVertexFormat::Float4 && bDirectionAttribute)
+        if ((SourceFormat == ERenderVertexFormat::Float3
+                || SourceFormat == ERenderVertexFormat::Float4)
+            && bDirectionAttribute)
+        {
+            for (uint32_t Vertex = 0; Vertex < VertexCount; ++Vertex)
+            {
+                const uint8_t* Attribute = SourceVertices
+                    + static_cast<uint64_t>(Vertex) * SourceStride + SourceOffset;
+                for (uint32_t Component = 0; Component < Components; ++Component)
+                {
+                    float Value = 0.0f;
+                    std::memcpy(&Value, Attribute + Component * ComponentBytes, sizeof(Value));
+                    if (!std::isfinite(Value) || Value < -1.001f || Value > 1.001f)
+                        return false;
+                }
+            }
+            OutFormat = ERenderVertexFormat::SNorm8x4;
+            return true;
+        }
+
+        if (SourceFormat == ERenderVertexFormat::Float4
+            && (Element == ERenderVertexElement::Color
+                || Element == ERenderVertexElement::BlendWeights))
         {
             for (uint32_t Vertex = 0; Vertex < VertexCount; ++Vertex)
             {
@@ -816,11 +838,11 @@ namespace
                 {
                     float Value = 0.0f;
                     std::memcpy(&Value, Attribute + Component * ComponentBytes, sizeof(Value));
-                    if (!std::isfinite(Value) || Value < -1.001f || Value > 1.001f)
+                    if (!std::isfinite(Value) || Value < 0.0f || Value > 1.0f)
                         return false;
                 }
             }
-            OutFormat = ERenderVertexFormat::SNorm8x4;
+            OutFormat = ERenderVertexFormat::UNorm8x4;
             return true;
         }
 
@@ -946,13 +968,28 @@ namespace
                 }
                 else if (DestinationAttribute.Format == ERenderVertexFormat::SNorm8x4)
                 {
+                    const uint32_t SourceComponents =
+                        GetVertexFormatComponentCount(SourceAttribute.Format);
+                    for (uint32_t Component = 0; Component < 4; ++Component)
+                    {
+                        float Value = 1.0f;
+                        if (Component < SourceComponents)
+                            std::memcpy(&Value, Source + Component * sizeof(float), sizeof(Value));
+                        const int32_t Quantized = static_cast<int32_t>(
+                            std::lrint(std::max(-1.0f, std::min(1.0f, Value)) * 127.0f));
+                        const int8_t Packed = static_cast<int8_t>(Quantized);
+                        std::memcpy(Destination + Component, &Packed, sizeof(Packed));
+                    }
+                }
+                else if (DestinationAttribute.Format == ERenderVertexFormat::UNorm8x4)
+                {
                     for (uint32_t Component = 0; Component < 4; ++Component)
                     {
                         float Value = 0.0f;
                         std::memcpy(&Value, Source + Component * sizeof(float), sizeof(Value));
-                        const int32_t Quantized = static_cast<int32_t>(
-                            std::lrint(std::max(-1.0f, std::min(1.0f, Value)) * 127.0f));
-                        const int8_t Packed = static_cast<int8_t>(Quantized);
+                        const uint32_t Quantized = static_cast<uint32_t>(
+                            std::lrint(std::max(0.0f, std::min(1.0f, Value)) * 255.0f));
+                        const uint8_t Packed = static_cast<uint8_t>(Quantized);
                         std::memcpy(Destination + Component, &Packed, sizeof(Packed));
                     }
                 }
