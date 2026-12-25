@@ -2,7 +2,6 @@
 
 #include "RenderCoreAPI.h"
 #include "Templates/SmartPointer.h"
-#include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
 #include "TypeRegistration.h"
 
