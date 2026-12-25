@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <mutex>
+#include <vector>
 
 namespace
 {
@@ -319,6 +321,361 @@ namespace
         }
         return true;
     }
+}
+
+struct FGeometryBufferPool::FImplementation
+{
+    struct FFreeRange
+    {
+        uint64_t Offset = 0;
+        uint64_t Size = 0;
+    };
+
+    struct FPage
+    {
+        TUniquePtr<IRHIBuffer> Buffer;
+        uint64_t Capacity = 0;
+        ERHIResourceState State = ERHIResourceState::Common;
+        bool bUsable = true;
+        std::vector<FFreeRange> FreeRanges;
+    };
+
+    static constexpr uint64_t DefaultPageSize = 4ull * 1024ull * 1024ull;
+    static constexpr uint64_t PageSizeAlignment = 64ull * 1024ull;
+
+    IRHIDevice* Device = nullptr;
+    mutable std::mutex Mutex;
+    std::vector<FPage> VertexPages;
+    std::vector<FPage> IndexPages;
+    bool bShutdown = false;
+};
+
+FGeometryBufferPool::FGeometryBufferPool()
+    : Implementation(MakeUnique<FImplementation>())
+{
+}
+
+FGeometryBufferPool::~FGeometryBufferPool()
+{
+    Shutdown();
+}
+
+bool FGeometryBufferPool::Initialize(FRenderDevice& Device)
+{
+    if (!Implementation.IsValid())
+        Implementation = MakeUnique<FImplementation>();
+    if (!Implementation.IsValid())
+        return false;
+
+    std::lock_guard<std::mutex> Lock(Implementation->Mutex);
+    if (Implementation->bShutdown)
+        return false;
+    if (Implementation->Device)
+        return Implementation->Device == Device.GetRHI();
+
+    Implementation->Device = Device.GetRHI();
+    return Device.IsInitialized() && Implementation->Device != nullptr;
+}
+
+void FGeometryBufferPool::Shutdown()
+{
+    if (!Implementation.IsValid())
+        return;
+
+    std::lock_guard<std::mutex> Lock(Implementation->Mutex);
+    if (Implementation->bShutdown)
+        return;
+
+    // FRenderDevice calls this only after its queues have become idle and
+    // before destroying the native device. Outstanding mesh handles retain
+    // the pool object but see invalid buffers after this point.
+    Implementation->VertexPages.clear();
+    Implementation->IndexPages.clear();
+    Implementation->Device = nullptr;
+    Implementation->bShutdown = true;
+}
+
+bool FGeometryBufferPool::AllocateVertex(
+    const FRenderVertexBufferDesc& Desc,
+    const void* InitialData,
+    FAllocation& OutAllocation)
+{
+    OutAllocation = FAllocation{};
+    if (!Desc.IsValid() || !InitialData)
+        return false;
+
+    return Allocate(
+        true, Desc.Size, 16, InitialData,
+        ERHIResourceState::VertexBuffer, OutAllocation);
+}
+
+bool FGeometryBufferPool::AllocateIndex(
+    const FRenderIndexBufferDesc& Desc,
+    const void* InitialData,
+    FAllocation& OutAllocation)
+{
+    OutAllocation = FAllocation{};
+    if (!Desc.IsValid() || !InitialData)
+        return false;
+
+    const uint64_t IndexAlignment = Desc.b32BitIndices ? 4ull : 2ull;
+    return Allocate(
+        false, Desc.Size, IndexAlignment, InitialData,
+        ERHIResourceState::IndexBuffer, OutAllocation);
+}
+
+bool FGeometryBufferPool::Allocate(
+    bool bVertexBuffer,
+    uint64_t Size,
+    uint64_t Alignment,
+    const void* InitialData,
+    ERHIResourceState FinalState,
+    FAllocation& OutAllocation)
+{
+    OutAllocation = FAllocation{};
+    if (Size == 0 || !InitialData || Alignment == 0 || !Implementation.IsValid())
+        return false;
+
+    std::lock_guard<std::mutex> Lock(Implementation->Mutex);
+    IRHIDevice* NativeDevice = Implementation->Device;
+    if (Implementation->bShutdown || !NativeDevice)
+        return false;
+
+    std::vector<FImplementation::FPage>& Pages = bVertexBuffer
+        ? Implementation->VertexPages : Implementation->IndexPages;
+
+    const auto TryAlignUp = [](uint64_t Value, uint64_t Align, uint64_t& OutValue)
+    {
+        if (Align == 0 || Value > std::numeric_limits<uint64_t>::max() - (Align - 1))
+            return false;
+        OutValue = ((Value + Align - 1) / Align) * Align;
+        return true;
+    };
+
+    uint32_t SelectedPageIndex = 0xffffffffu;
+    uint64_t SelectedOffset = 0;
+
+    const auto TryReserve = [&](FImplementation::FPage& Page, uint64_t& OutOffset)
+    {
+        for (size_t RangeIndex = 0; RangeIndex < Page.FreeRanges.size(); ++RangeIndex)
+        {
+            FImplementation::FFreeRange& Range = Page.FreeRanges[RangeIndex];
+            uint64_t AlignedOffset = 0;
+            if (!TryAlignUp(Range.Offset, Alignment, AlignedOffset))
+                continue;
+
+            const uint64_t PrefixSize = AlignedOffset - Range.Offset;
+            if (PrefixSize > Range.Size || Size > Range.Size - PrefixSize)
+                continue;
+
+            const uint64_t AllocationEnd = AlignedOffset + Size;
+            const uint64_t RangeEnd = Range.Offset + Range.Size;
+            const uint64_t SuffixSize = RangeEnd - AllocationEnd;
+
+            if (PrefixSize != 0 && SuffixSize != 0)
+            {
+                Range.Size = PrefixSize;
+                Page.FreeRanges.insert(
+                    Page.FreeRanges.begin() + static_cast<std::ptrdiff_t>(RangeIndex + 1),
+                    FImplementation::FFreeRange{AllocationEnd, SuffixSize});
+            }
+            else if (PrefixSize != 0)
+            {
+                Range.Size = PrefixSize;
+            }
+            else if (SuffixSize != 0)
+            {
+                Range.Offset = AllocationEnd;
+                Range.Size = SuffixSize;
+            }
+            else
+            {
+                Page.FreeRanges.erase(
+                    Page.FreeRanges.begin() + static_cast<std::ptrdiff_t>(RangeIndex));
+            }
+
+            OutOffset = AlignedOffset;
+            return true;
+        }
+        return false;
+    };
+
+    for (uint32_t PageIndex = 0;
+        PageIndex < static_cast<uint32_t>(Pages.size());
+        ++PageIndex)
+    {
+        FImplementation::FPage& Page = Pages[PageIndex];
+        if (Page.bUsable && Page.Buffer.IsValid() && TryReserve(Page, SelectedOffset))
+        {
+            SelectedPageIndex = PageIndex;
+            break;
+        }
+    }
+
+    if (SelectedPageIndex == 0xffffffffu)
+    {
+        uint64_t AlignedSize = 0;
+        if (!TryAlignUp(Size, FImplementation::PageSizeAlignment, AlignedSize))
+            return false;
+        const uint64_t PageCapacity = std::max(
+            FImplementation::DefaultPageSize, AlignedSize);
+        if (PageCapacity > NativeDevice->GetCapabilities().MaxBufferSize
+            && NativeDevice->GetCapabilities().MaxBufferSize != 0)
+        {
+            return false;
+        }
+
+        FRHIBufferCreateDesc PageDesc;
+        PageDesc.Size = PageCapacity;
+        PageDesc.Usage = (bVertexBuffer
+            ? ERHIBufferUsageFlags::Vertex
+            : ERHIBufferUsageFlags::Index)
+            | ERHIBufferUsageFlags::TransferDestination;
+        PageDesc.DebugName = bVertexBuffer
+            ? "RenderCoreGeometryVertexPage"
+            : "RenderCoreGeometryIndexPage";
+
+        FImplementation::FPage NewPage;
+        NewPage.Capacity = PageCapacity;
+        NewPage.Buffer = NativeDevice->CreateBuffer(PageDesc);
+        if (!NewPage.Buffer.IsValid() || !NewPage.Buffer->IsValid())
+            return false;
+        NewPage.FreeRanges.push_back({0, PageCapacity});
+        Pages.emplace_back(eastl::move(NewPage));
+
+        SelectedPageIndex = static_cast<uint32_t>(Pages.size() - 1);
+        if (!TryReserve(Pages.back(), SelectedOffset))
+            return false;
+    }
+
+    FImplementation::FPage& Page = Pages[SelectedPageIndex];
+
+    FRHIBufferCreateDesc UploadDesc;
+    UploadDesc.Size = Size;
+    UploadDesc.Usage = ERHIBufferUsageFlags::TransferSource;
+    UploadDesc.bHostVisible = true;
+    UploadDesc.DebugName = bVertexBuffer
+        ? "RenderCoreGeometryVertexUpload"
+        : "RenderCoreGeometryIndexUpload";
+
+    TUniquePtr<IRHIBuffer> UploadBuffer = NativeDevice->CreateBuffer(UploadDesc);
+    if (!UploadBuffer.IsValid() || !UploadBuffer->IsValid()
+        || !UploadBuffer->Update(0, InitialData, Size)
+        || !CopyBufferAndWait(
+            *NativeDevice,
+            *Page.Buffer, SelectedOffset,
+            *UploadBuffer, 0, Size,
+            ERHIResourceState::Common,
+            ERHIResourceState::Common,
+            ERHIResourceState::Common,
+            Page.State,
+            ERHIResourceState::CopyDestination,
+            FinalState))
+    {
+        // A failed submit/wait can leave the resource state uncertain. Do not
+        // risk reusing this page; other allocations already in it remain valid.
+        Page.bUsable = false;
+        return false;
+    }
+
+    Page.State = FinalState;
+    OutAllocation.PageIndex = SelectedPageIndex;
+    OutAllocation.Offset = SelectedOffset;
+    OutAllocation.Size = Size;
+    return true;
+}
+
+void FGeometryBufferPool::ReleaseVertex(const FAllocation& Allocation)
+{
+    Release(true, Allocation);
+}
+
+void FGeometryBufferPool::ReleaseIndex(const FAllocation& Allocation)
+{
+    Release(false, Allocation);
+}
+
+void FGeometryBufferPool::Release(
+    bool bVertexBuffer,
+    const FAllocation& Allocation)
+{
+    if (!Allocation.IsValid() || !Implementation.IsValid())
+        return;
+
+    std::lock_guard<std::mutex> Lock(Implementation->Mutex);
+    if (Implementation->bShutdown)
+        return;
+
+    std::vector<FImplementation::FPage>& Pages = bVertexBuffer
+        ? Implementation->VertexPages : Implementation->IndexPages;
+    if (Allocation.PageIndex >= Pages.size())
+        return;
+
+    FImplementation::FPage& Page = Pages[Allocation.PageIndex];
+    if (!Page.bUsable || !Page.Buffer.IsValid()
+        || Allocation.Offset > Page.Capacity
+        || Allocation.Size > Page.Capacity - Allocation.Offset)
+    {
+        return;
+    }
+
+    auto It = std::lower_bound(
+        Page.FreeRanges.begin(), Page.FreeRanges.end(), Allocation.Offset,
+        [](const FImplementation::FFreeRange& Range, uint64_t Offset)
+        {
+            return Range.Offset < Offset;
+        });
+    It = Page.FreeRanges.insert(
+        It, FImplementation::FFreeRange{Allocation.Offset, Allocation.Size});
+
+    if (It != Page.FreeRanges.begin())
+    {
+        auto Previous = It - 1;
+        if (Previous->Offset + Previous->Size == It->Offset)
+        {
+            Previous->Size += It->Size;
+            It = Page.FreeRanges.erase(It);
+            It = Previous;
+        }
+    }
+
+    auto Next = It + 1;
+    if (Next != Page.FreeRanges.end()
+        && It->Offset + It->Size == Next->Offset)
+    {
+        It->Size += Next->Size;
+        Page.FreeRanges.erase(Next);
+    }
+}
+
+IRHIBuffer* FGeometryBufferPool::GetVertexBuffer(const FAllocation& Allocation) const
+{
+    return GetBuffer(true, Allocation);
+}
+
+IRHIBuffer* FGeometryBufferPool::GetIndexBuffer(const FAllocation& Allocation) const
+{
+    return GetBuffer(false, Allocation);
+}
+
+IRHIBuffer* FGeometryBufferPool::GetBuffer(
+    bool bVertexBuffer,
+    const FAllocation& Allocation) const
+{
+    if (!Allocation.IsValid() || !Implementation.IsValid())
+        return nullptr;
+
+    std::lock_guard<std::mutex> Lock(Implementation->Mutex);
+    if (Implementation->bShutdown)
+        return nullptr;
+
+    const std::vector<FImplementation::FPage>& Pages = bVertexBuffer
+        ? Implementation->VertexPages : Implementation->IndexPages;
+    if (Allocation.PageIndex >= Pages.size())
+        return nullptr;
+
+    const FImplementation::FPage& Page = Pages[Allocation.PageIndex];
+    return Page.bUsable && Page.Buffer.IsValid() ? Page.Buffer.Get() : nullptr;
 }
 
 bool FVertexBuffer::Create(FRenderDevice& Device, const FRenderVertexBufferDesc& InDesc, const void* InitialData)
