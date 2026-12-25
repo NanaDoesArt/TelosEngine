@@ -110,24 +110,31 @@ void WPrimitiveComponent::SetGeometryRange(uint32_t InVertexCount, uint32_t InFi
     bGeometryRangeOverrideIsIndexed = false;
     GeometryRangeOverrideCount = InVertexCount;
     GeometryRangeOverrideFirst = InFirstVertex;
+    GeometryRangeOverrideVertexOffset = 0;
 
     RenderData.VertexCount = InVertexCount;
     RenderData.FirstVertex = InFirstVertex;
     RenderData.IndexCount = 0;
     RenderData.FirstIndex = 0;
+    RenderData.VertexOffset = 0;
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetIndexedGeometryRange(uint32_t InIndexCount, uint32_t InFirstIndex)
+void WPrimitiveComponent::SetIndexedGeometryRange(
+    uint32_t InIndexCount,
+    uint32_t InFirstIndex,
+    int32_t InVertexOffset)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetIndexedGeometryRange");
     bHasGeometryRangeOverride = true;
     bGeometryRangeOverrideIsIndexed = true;
     GeometryRangeOverrideCount = InIndexCount;
     GeometryRangeOverrideFirst = InFirstIndex;
+    GeometryRangeOverrideVertexOffset = InVertexOffset;
 
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstIndex = InFirstIndex;
+    RenderData.VertexOffset = InVertexOffset;
     MarkRenderStateDirty();
 }
 
@@ -177,6 +184,7 @@ void WPrimitiveComponent::SetMeshGeometry(
     RenderData.IndexCount = InIndexCount;
     RenderData.FirstVertex = 0;
     RenderData.FirstIndex = 0;
+    RenderData.VertexOffset = 0;
     ApplyGeometryRangeOverride(InVertexCount, InIndexCount);
     MarkRenderStateDirty();
 }
@@ -228,6 +236,7 @@ void WPrimitiveComponent::ApplyGeometryRangeOverride(
         // compatible mesh is assigned again.
         RenderData.IndexCount = bRangeFits ? GeometryRangeOverrideCount : 0;
         RenderData.FirstIndex = GeometryRangeOverrideFirst;
+        RenderData.VertexOffset = GeometryRangeOverrideVertexOffset;
     }
     else
     {
@@ -235,6 +244,7 @@ void WPrimitiveComponent::ApplyGeometryRangeOverride(
         RenderData.FirstVertex = GeometryRangeOverrideFirst;
         RenderData.IndexCount = 0;
         RenderData.FirstIndex = 0;
+        RenderData.VertexOffset = 0;
     }
 }
 
