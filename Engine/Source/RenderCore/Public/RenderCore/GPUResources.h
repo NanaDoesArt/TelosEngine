@@ -133,6 +133,8 @@ public:
     ~FVertexBuffer();
     FVertexBuffer(const FVertexBuffer&) = delete;
     FVertexBuffer& operator=(const FVertexBuffer&) = delete;
+    FVertexBuffer(FVertexBuffer&& Other) noexcept;
+    FVertexBuffer& operator=(FVertexBuffer&& Other) noexcept;
 
     bool Create(FRenderDevice& Device, const FRenderVertexBufferDesc& Desc, const void* InitialData);
     void Destroy();
@@ -156,6 +158,8 @@ public:
     ~FIndexBuffer();
     FIndexBuffer(const FIndexBuffer&) = delete;
     FIndexBuffer& operator=(const FIndexBuffer&) = delete;
+    FIndexBuffer(FIndexBuffer&& Other) noexcept;
+    FIndexBuffer& operator=(FIndexBuffer&& Other) noexcept;
 
     bool Create(FRenderDevice& Device, const FRenderIndexBufferDesc& Desc, const void* InitialData);
     void Destroy();
