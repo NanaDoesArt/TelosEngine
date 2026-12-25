@@ -12,3 +12,10 @@ bool CreateRenderTestScene(
     RStaticMesh& ReferenceMesh,
     RMaterialInterface& Material,
     bool bCreateReferenceTriangle = true);
+
+
+// Builds a dedicated World fixture for inspecting directional and point lighting.
+// The caller assigns this World to the main scene viewport.
+bool CreateRenderTestLightingCubeScene(
+    RWorld& World,
+    RMaterialInterface& LightingMaterial);

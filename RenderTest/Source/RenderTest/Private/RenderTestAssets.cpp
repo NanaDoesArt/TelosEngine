@@ -118,20 +118,21 @@ namespace
         const FString& Path,
         const FString& VertexEntryPoint,
         const FString& FragmentEntryPoint,
-        FString* OutError)
+        FString* OutError,
+        const char* SourcePath = "RenderTestScene.slang")
     {
         RShader* Shader = LoadOrCreateAsset<RShader>(
             Path,
             [&](RShader& NewShader)
             {
-                NewShader.SetSourcePath("RenderTestScene.slang");
+                NewShader.SetSourcePath(SourcePath);
                 NewShader.SetVertexEntryPoint(VertexEntryPoint);
                 NewShader.SetFragmentEntryPoint(FragmentEntryPoint);
                 return true;
             },
             OutError);
         return Shader && Shader->IsGraphics()
-            && Shader->GetSourcePath() == "RenderTestScene.slang"
+            && Shader->GetSourcePath() == SourcePath
             && Shader->GetVertexEntryPoint() == VertexEntryPoint
             && Shader->GetFragmentEntryPoint() == FragmentEntryPoint;
     }
@@ -391,4 +392,57 @@ bool InitializeRenderTestAssets(
         && OutAssets.SceneMaterial.IsValid()
         && OutAssets.TextureReplacementMaterial.IsValid()
         && OutAssets.ShaderReplacementMaterial.IsValid();
+}
+
+
+bool InitializeRenderTestLightingAssets(
+    TSharedObjectPtr<RMaterial>& OutMaterial,
+    FString* OutError)
+{
+    OutMaterial.Reset();
+    if (OutError)
+        OutError->Empty();
+
+    FAssetManager& Manager = FAssetManager::Get();
+    if (!Manager.IsPackageMounted(FAssetManager::ProjectContentPackagePath))
+    {
+        if (OutError)
+            *OutError = FString("The /Project content package must be mounted before lighting assets are loaded.");
+        return false;
+    }
+
+    if (!LoadShader(
+            "/Project/RenderTest/Shaders/LightingCube",
+            "VSMain", "PSMain", OutError,
+            "RenderTestLightingCube.slang"))
+    {
+        return false;
+    }
+
+    RTexture2D* NeutralTexture = nullptr;
+    if (!LoadTexture(
+            "/Project/RenderTest/Textures/NeutralGray",
+            {{192, 192, 192, 255}},
+            OutError,
+            NeutralTexture))
+    {
+        return false;
+    }
+
+    if (!LoadMaterial(
+            "/Project/RenderTest/Materials/LightingCube",
+            "/Project/RenderTest/Shaders/LightingCube",
+            "/Project/RenderTest/Textures/NeutralGray",
+            OutError))
+    {
+        return false;
+    }
+
+    RMaterial* Material = Manager.LoadAsset<RMaterial>(
+        "/Project/RenderTest/Materials/LightingCube", OutError);
+    if (!Material)
+        return false;
+
+    OutMaterial = Material;
+    return OutMaterial.IsValid();
 }

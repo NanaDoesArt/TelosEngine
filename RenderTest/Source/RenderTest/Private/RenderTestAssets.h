@@ -26,3 +26,10 @@ bool InitializeRenderTestAssets(
     bool bUniformAllocatorStress,
     FRenderTestAssets& OutAssets,
     FString* OutError = nullptr);
+
+
+// Loads only the shader, neutral texture and material required by the isolated
+// lighting-cube scene; the large stress-test assets are not created in this mode.
+bool InitializeRenderTestLightingAssets(
+    TSharedObjectPtr<RMaterial>& OutMaterial,
+    FString* OutError = nullptr);

@@ -38,11 +38,17 @@ private:
     RPROPERTY(Config)
     bool UniformAllocatorStress = false;
 
+    // Select an isolated World containing a single cube and two lights. This
+    // takes precedence over the benchmark and stress-test fixtures.
+    RPROPERTY(Config)
+    bool ShowLightingCubeScene = true;
+
     // When enabled, run only the single-draw 20-million-triangle mesh benchmark.
     // Disable to run the normal scene/material/resource stress and visual suites.
     RPROPERTY(Config)
     bool SingleMeshTriangleBenchmark = true;
 
+    bool InitializeLightingCubeScene();
     bool InitializeTestAssets();
     bool InitializeRenderTests();
     bool RunShaderValidationTests();
@@ -71,6 +77,7 @@ private:
     TSharedObjectPtr<RStaticMesh> IndexReplacementMesh;
     TSharedObjectPtr<RTexture2D> NeutralTextureAsset;
     TSharedObjectPtr<RTexture2D> AccentTextureAsset;
+    TSharedObjectPtr<RMaterial> LightingCubeMaterial;
     TSharedObjectPtr<RMaterialInstance> SceneMaterial;
     TSharedObjectPtr<RMaterialInstance> TextureReplacementMaterial;
     TSharedObjectPtr<RMaterialInstance> ShaderReplacementMaterial;

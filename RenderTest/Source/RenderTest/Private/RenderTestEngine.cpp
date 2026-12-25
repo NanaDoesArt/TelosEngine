@@ -2158,6 +2158,17 @@ void RRenderTestEngine::Init()
     RDefaultEngine::Init();
     TELOS_LOG(LogCore, Verbose, "[TRACE] init: RDefaultEngine::Init done");
 
+    if (ShowLightingCubeScene)
+    {
+        if (!InitializeLightingCubeScene())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest] Failed to initialize the isolated lighting-cube scene.");
+            RequestExit(1);
+        }
+        return;
+    }
+
     RWorld* World = GetWorld();
     FRenderDevice* Device = GetRenderDevice();
     if (!World || !Device || !InitializeTestAssets()
@@ -2194,6 +2205,55 @@ void RRenderTestEngine::Init()
             "[RenderTest] Single-mesh benchmark active; visual/resource stress suites are disabled.");
     }
     bRenderTestsInitialized = true;
+}
+
+bool RRenderTestEngine::InitializeLightingCubeScene()
+{
+    RWorld* PreviousWorld = GetWorld();
+    FSceneViewportManager* ViewportManager = GetSceneViewportManager();
+    if (!PreviousWorld || !ViewportManager || !GetGameInstance())
+        return false;
+
+    FString AssetError;
+    if (!InitializeRenderTestLightingAssets(LightingCubeMaterial, &AssetError)
+        || !LightingCubeMaterial.IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/LightingCube] Failed to load the lighting material: {}",
+            AssetError.CStr());
+        return false;
+    }
+
+    // Use a separate World and Renderer Scene so this fixture never shares actors,
+    // lights, primitives or scene revisions with the benchmark/stress-test World.
+    RWorld* LightingWorld = CreateWorld(EWorldContextType::Game, GetGameInstance());
+    if (!LightingWorld)
+        return false;
+
+    if (!SetActiveWorld(LightingWorld))
+    {
+        DestroyWorld(LightingWorld);
+        return false;
+    }
+
+    // The default engine created the main viewport before the project-specific
+    // fixture was selected. Rebind it to the new World before retiring the old one.
+    for (const TSharedRef<FSceneViewport>& Viewport : ViewportManager->GetViewports())
+        Viewport->SetWorld(LightingWorld);
+
+    if (!DestroyWorld(PreviousWorld))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/LightingCube] Could not retire the default empty World.");
+        return false;
+    }
+
+    if (!CreateRenderTestLightingCubeScene(*LightingWorld, *LightingCubeMaterial.Get()))
+        return false;
+
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/LightingCube] Active isolated lighting scene; benchmark and stress fixtures are disabled.");
+    return true;
 }
 
 bool RRenderTestEngine::InitializeTestAssets()
@@ -3407,6 +3467,7 @@ void RRenderTestEngine::Shutdown()
     TestVertexBuffer.Reset();
 
     SingleMeshBenchmarkMesh.Reset();
+    LightingCubeMaterial.Reset();
     ReferenceMesh.Reset();
     ReferenceVertexColorMaterial.Reset();
     StressMesh.Reset();
