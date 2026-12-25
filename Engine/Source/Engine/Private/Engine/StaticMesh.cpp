@@ -35,6 +35,8 @@ namespace
         case ERenderVertexFormat::UNorm16x2:
         case ERenderVertexFormat::SNorm8x4:
             return 4;
+        case ERenderVertexFormat::Float16x3:
+            return 6;
         default:
             return 0;
         }
