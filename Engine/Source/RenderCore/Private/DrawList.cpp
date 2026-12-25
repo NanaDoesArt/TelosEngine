@@ -515,6 +515,71 @@ namespace
     }
 }
 
+namespace
+{
+    bool DispatchTileVisibility(FRenderPass& Pass, const FDrawPacket& Packet)
+    {
+        if (Packet.IndirectDrawCount == 0 || !Packet.TileVisibilityProgram.IsValid())
+            return true;
+
+        FRenderDevice* Device = Pass.GetRenderDevice();
+        FShaderProgram& Program = *Packet.TileVisibilityProgram;
+        if (!Device || !Program.IsValid() || !Program.IsCompute()
+            || !Packet.TileBounds.IsValid() || !Packet.TileCommandSource.IsValid()
+            || !Packet.IndirectArguments.IsValid())
+        {
+            return false;
+        }
+
+        const FShaderUniform* ViewProjectionUniform =
+            Program.FindUniformBinding("u_viewProjection");
+        const FShaderUniform* WorldUniform =
+            Program.FindUniformBinding("u_worldTransform");
+        const FShaderUniform* TileCountUniform =
+            Program.FindUniformBinding("u_tileCount");
+        if (!ViewProjectionUniform || !ViewProjectionUniform->IsValid()
+            || !WorldUniform || !WorldUniform->IsValid()
+            || !TileCountUniform || !TileCountUniform->IsValid())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Tile visibility program is missing one of "
+                "u_viewProjection, u_worldTransform or u_tileCount.");
+            return false;
+        }
+
+        TSharedPtr<FComputePass> ComputePass = MakeShared<FComputePass>();
+        if (!ComputePass.IsValid()
+            || !ComputePass->Create(*Device, "StaticMeshTileVisibility")
+            || !ComputePass->Begin()
+            || !ComputePass->WaitForGraphicsRetirement()
+            || !ComputePass->BindProgram(Packet.TileVisibilityProgram)
+            || !ComputePass->BindStorageBuffer(
+                0, 0, Packet.TileBounds, ERHIAccess::Read)
+            || !ComputePass->BindStorageBuffer(
+                0, 1, Packet.TileCommandSource, ERHIAccess::Read)
+            || !ComputePass->BindStorageBuffer(
+                0, 2, Packet.IndirectArguments, ERHIAccess::ReadWrite)
+            || !ComputePass->SetUniform(
+                *ViewProjectionUniform, &Packet.TileCullViewProjection, 1)
+            || !ComputePass->SetUniform(
+                *WorldUniform, &Packet.TileCullWorld, 1)
+            || !ComputePass->SetUniform(
+                *TileCountUniform, &Packet.IndirectDrawCount, 1)
+            || !ComputePass->Dispatch((Packet.IndirectDrawCount + 63u) / 64u, 1, 1)
+            || !ComputePass->End())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RenderCore] Failed to dispatch compute visibility for {} mesh tiles.",
+                Packet.IndirectDrawCount);
+            return false;
+        }
+
+        // The render pass retains the compute pass through its own fence because
+        // Submit() still needs the compute timeline fence pointer as a wait.
+        return Pass.WaitForComputePass(ComputePass);
+    }
+}
+
 bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
 {
     if (!IsPacketRenderable(Packet, &EffectiveUniforms, &EffectiveParameters))
@@ -795,9 +860,11 @@ bool FDrawEmitState::EmitPacket(FRenderPass& Pass, const FDrawPacket& Packet)
         const TSharedPtr<FStorageBuffer>* ArgumentsOwner =
             Packet.GetIndirectArgumentsOwner();
         FStorageBuffer* Arguments = Packet.GetIndirectArguments();
-        const bool bPrepared = ArgumentsOwner && ArgumentsOwner->IsValid()
-            ? Pass.PrepareIndirectBuffer(*ArgumentsOwner)
-            : (Arguments && Pass.PrepareIndirectBuffer(*Arguments));
+        const bool bVisibilityReady = DispatchTileVisibility(Pass, Packet);
+        const bool bPrepared = bVisibilityReady
+            && (ArgumentsOwner && ArgumentsOwner->IsValid()
+                ? Pass.PrepareIndirectBuffer(*ArgumentsOwner)
+                : (Arguments && Pass.PrepareIndirectBuffer(*Arguments)));
         bDrawn = bPrepared && Arguments
             && Pass.DrawIndexedIndirect(
                 *Arguments, 0, Packet.IndirectDrawCount, Packet.IndirectDrawStride);
