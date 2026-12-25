@@ -975,16 +975,64 @@ namespace
     };
     static_assert(sizeof(FStaticMeshIndexedIndirectArguments) == 20);
 
+    struct FStaticMeshTileBounds
+    {
+        float CenterRadius[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
+    };
+    static_assert(sizeof(FStaticMeshTileBounds) == 16);
+
+    bool ReadRuntimeVertexPosition(
+        const uint8_t* Vertex,
+        const FRenderVertexLayout& Layout,
+        float OutPosition[3])
+    {
+        const FRenderVertexAttribute* PositionAttribute = nullptr;
+        for (uint8_t Index = 0; Index < Layout.AttributeCount; ++Index)
+            if (Layout.Attributes[Index].Element == ERenderVertexElement::Position)
+            {
+                PositionAttribute = &Layout.Attributes[Index];
+                break;
+            }
+        if (!PositionAttribute)
+            return false;
+
+        const uint8_t* Source = Vertex + PositionAttribute->Offset;
+        switch (PositionAttribute->Format)
+        {
+        case ERenderVertexFormat::Float3:
+        case ERenderVertexFormat::Float4:
+            std::memcpy(OutPosition, Source, sizeof(float) * 3);
+            break;
+        case ERenderVertexFormat::Float16x3:
+        case ERenderVertexFormat::Float16x4:
+            for (uint32_t Component = 0; Component < 3; ++Component)
+            {
+                uint16_t Half = 0;
+                std::memcpy(&Half, Source + Component * sizeof(uint16_t), sizeof(Half));
+                OutPosition[Component] = HalfToFloat(Half);
+            }
+            break;
+        default:
+            return false;
+        }
+
+        return std::isfinite(OutPosition[0])
+            && std::isfinite(OutPosition[1])
+            && std::isfinite(OutPosition[2]);
+    }
+
     bool BuildTiled16BitGeometry(
         const std::vector<uint8_t>& SourceVertices,
         uint32_t SourceVertexCount,
-        uint32_t VertexStride,
+        const FRenderVertexLayout& VertexLayout,
         const uint8_t* SourceIndices,
         uint32_t IndexCount,
         std::vector<uint8_t>& OutVertices,
         std::vector<uint16_t>& OutIndices,
-        std::vector<FStaticMeshIndexedIndirectArguments>& OutArguments)
+        std::vector<FStaticMeshIndexedIndirectArguments>& OutArguments,
+        std::vector<FStaticMeshTileBounds>& OutBounds)
     {
+        const uint32_t VertexStride = VertexLayout.Stride;
         if (!SourceIndices || IndexCount == 0 || (IndexCount % 3) != 0
             || VertexStride == 0 || SourceVertices.size()
                 != static_cast<uint64_t>(SourceVertexCount) * VertexStride)
@@ -996,6 +1044,15 @@ namespace
         Remap.reserve(65536);
         uint32_t TileFirstIndex = 0;
         uint32_t TileBaseVertex = 0;
+        float TileMinimum[3] = {
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max()};
+        float TileMaximum[3] = {
+            -std::numeric_limits<float>::max(),
+            -std::numeric_limits<float>::max(),
+            -std::numeric_limits<float>::max()};
+        bool bHasTileBounds = false;
 
         const auto FlushTile = [&]()
         {
@@ -1009,9 +1066,31 @@ namespace
             Arguments.StartIndexLocation = TileFirstIndex;
             Arguments.BaseVertexLocation = static_cast<int32_t>(TileBaseVertex);
             OutArguments.push_back(Arguments);
+
+            FStaticMeshTileBounds Bounds;
+            if (bHasTileBounds)
+            {
+                float RadiusSquared = 0.0f;
+                for (uint32_t Axis = 0; Axis < 3; ++Axis)
+                {
+                    const float Center = (TileMinimum[Axis] + TileMaximum[Axis]) * 0.5f;
+                    const float Extent = (TileMaximum[Axis] - TileMinimum[Axis]) * 0.5f;
+                    Bounds.CenterRadius[Axis] = Center;
+                    RadiusSquared += Extent * Extent;
+                }
+                Bounds.CenterRadius[3] = std::sqrt(RadiusSquared);
+            }
+            OutBounds.push_back(Bounds);
+
             TileFirstIndex = static_cast<uint32_t>(OutIndices.size());
             TileBaseVertex = static_cast<uint32_t>(OutVertices.size() / VertexStride);
             Remap.clear();
+            for (uint32_t Axis = 0; Axis < 3; ++Axis)
+            {
+                TileMinimum[Axis] = std::numeric_limits<float>::max();
+                TileMaximum[Axis] = -std::numeric_limits<float>::max();
+            }
+            bHasTileBounds = false;
         };
 
         for (uint32_t FirstIndex = 0; FirstIndex < IndexCount; FirstIndex += 3)
@@ -1053,6 +1132,16 @@ namespace
                     const uint8_t* Vertex = SourceVertices.data()
                         + static_cast<uint64_t>(GlobalIndex) * VertexStride;
                     OutVertices.insert(OutVertices.end(), Vertex, Vertex + VertexStride);
+                    float Position[3]{};
+                    if (ReadRuntimeVertexPosition(Vertex, VertexLayout, Position))
+                    {
+                        bHasTileBounds = true;
+                        for (uint32_t Axis = 0; Axis < 3; ++Axis)
+                        {
+                            TileMinimum[Axis] = std::min(TileMinimum[Axis], Position[Axis]);
+                            TileMaximum[Axis] = std::max(TileMaximum[Axis], Position[Axis]);
+                        }
+                    }
                 }
                 OutIndices.push_back(It->second);
             }
@@ -1060,6 +1149,7 @@ namespace
 
         FlushTile();
         return !OutArguments.empty()
+            && OutBounds.size() == OutArguments.size()
             && OutVertices.size() <= MaxMeshBufferBytes
             && OutIndices.size() * sizeof(uint16_t) <= MaxMeshBufferBytes;
     }
@@ -1248,6 +1338,7 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
     bool bRuntime32BitIndices = b32BitIndices;
     std::vector<uint8_t> RuntimeIndices;
     std::vector<FStaticMeshIndexedIndirectArguments> TileDrawArguments;
+    std::vector<FStaticMeshTileBounds> TileBoundsData;
     uint32_t NewRuntimeVertexCount = VertexCount;
 
     if (IndexCount != 0)
@@ -1284,12 +1375,13 @@ bool RStaticMesh::InitializeResources(FRenderDevice& Device)
                 if (!BuildTiled16BitGeometry(
                         RuntimeVertices,
                         VertexCount,
-                        RuntimeLayout.Stride,
+                        RuntimeLayout,
                         IndexData.GetData(),
                         IndexCount,
                         TiledVertices,
                         TiledIndices,
-                        TileDrawArguments))
+                        TileDrawArguments,
+                        TileBoundsData))
                 {
                     TELOS_LOG(LogCore, Warning,
                         "[StaticMesh] Could not tile indexed mesh '{}' into 16-bit ranges.",
