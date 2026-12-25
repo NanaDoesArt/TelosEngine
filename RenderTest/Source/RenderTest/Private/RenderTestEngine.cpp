@@ -2215,8 +2215,9 @@ bool RRenderTestEngine::InitializeLightingCubeScene()
         return false;
 
     FString AssetError;
-    if (!InitializeRenderTestLightingAssets(LightingCubeMaterial, &AssetError)
-        || !LightingCubeMaterial.IsValid())
+    if (!InitializeRenderTestLightingAssets(
+            LightingCubeMaterial, LightingShadowMaterial, &AssetError)
+        || !LightingCubeMaterial.IsValid() || !LightingShadowMaterial.IsValid())
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest/LightingCube] Failed to load the lighting material: {}",
@@ -2248,7 +2249,8 @@ bool RRenderTestEngine::InitializeLightingCubeScene()
         return false;
     }
 
-    if (!CreateRenderTestLightingCubeScene(*LightingWorld, *LightingCubeMaterial.Get()))
+    if (!CreateRenderTestLightingCubeScene(
+            *LightingWorld, *LightingCubeMaterial.Get(), *LightingShadowMaterial.Get()))
         return false;
 
     TELOS_LOG(LogCore, Info,
@@ -3468,6 +3470,7 @@ void RRenderTestEngine::Shutdown()
 
     SingleMeshBenchmarkMesh.Reset();
     LightingCubeMaterial.Reset();
+    LightingShadowMaterial.Reset();
     ReferenceMesh.Reset();
     ReferenceVertexColorMaterial.Reset();
     StressMesh.Reset();

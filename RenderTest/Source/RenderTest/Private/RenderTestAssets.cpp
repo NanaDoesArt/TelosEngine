@@ -3,6 +3,7 @@
 #include "AssetManager.h"
 #include "Materials/Material.h"
 #include "Materials/Shader.h"
+#include "RenderCore/RenderState.h"
 
 #include <array>
 #include <cstddef>
@@ -203,6 +204,40 @@ namespace
         return Material != nullptr;
     }
 
+
+    bool LoadShadowMaterial(
+        const FString& Path,
+        const FString& ShaderPath,
+        FString* OutError)
+    {
+        RMaterial* Material = LoadOrCreateAsset<RMaterial>(
+            Path,
+            [&](RMaterial& NewMaterial)
+            {
+                FRenderPipelineState PipelineState;
+                PipelineState.CullMode = ERenderCullMode::None;
+                PipelineState.bDepthTest = true;
+                PipelineState.bDepthWrite = false;
+                PipelineState.bBlendEnabled = true;
+
+                FRenderBlendAttachmentState BlendState;
+                BlendState.bEnabled = true;
+                BlendState.SourceColor = ERenderBlendFactor::SourceAlpha;
+                BlendState.DestinationColor = ERenderBlendFactor::OneMinusSourceAlpha;
+                BlendState.ColorOperation = ERenderBlendOperation::Add;
+                BlendState.SourceAlpha = ERenderBlendFactor::One;
+                BlendState.DestinationAlpha = ERenderBlendFactor::OneMinusSourceAlpha;
+                BlendState.AlphaOperation = ERenderBlendOperation::Add;
+                PipelineState.ColorBlendStates.Add(BlendState);
+
+                NewMaterial.SetShaderPath(ShaderPath);
+                NewMaterial.SetPipelineState(PipelineState);
+                return true;
+            },
+            OutError);
+        return Material != nullptr;
+    }
+
     bool LoadVertexColorMaterial(
         const FString& Path,
         const FString& ShaderPath,
@@ -397,9 +432,11 @@ bool InitializeRenderTestAssets(
 
 bool InitializeRenderTestLightingAssets(
     TSharedObjectPtr<RMaterial>& OutMaterial,
+    TSharedObjectPtr<RMaterial>& OutShadowMaterial,
     FString* OutError)
 {
     OutMaterial.Reset();
+    OutShadowMaterial.Reset();
     if (OutError)
         OutError->Empty();
 
@@ -414,7 +451,11 @@ bool InitializeRenderTestLightingAssets(
     if (!LoadShader(
             "/Project/RenderTest/Shaders/LightingCube",
             "VSMain", "PSMain", OutError,
-            "RenderTestLightingCube.slang"))
+            "RenderTestLightingCube.slang")
+        || !LoadShader(
+            "/Project/RenderTest/Shaders/LightingShadow",
+            "VSMain", "PSMain", OutError,
+            "RenderTestShadow.slang"))
     {
         return false;
     }
@@ -433,6 +474,10 @@ bool InitializeRenderTestLightingAssets(
             "/Project/RenderTest/Materials/LightingCube",
             "/Project/RenderTest/Shaders/LightingCube",
             "/Project/RenderTest/Textures/NeutralGray",
+            OutError)
+        || !LoadShadowMaterial(
+            "/Project/RenderTest/Materials/LightingShadow",
+            "/Project/RenderTest/Shaders/LightingShadow",
             OutError))
     {
         return false;
@@ -440,9 +485,12 @@ bool InitializeRenderTestLightingAssets(
 
     RMaterial* Material = Manager.LoadAsset<RMaterial>(
         "/Project/RenderTest/Materials/LightingCube", OutError);
-    if (!Material)
+    RMaterial* ShadowMaterial = Manager.LoadAsset<RMaterial>(
+        "/Project/RenderTest/Materials/LightingShadow", OutError);
+    if (!Material || !ShadowMaterial)
         return false;
 
     OutMaterial = Material;
-    return OutMaterial.IsValid();
+    OutShadowMaterial = ShadowMaterial;
+    return OutMaterial.IsValid() && OutShadowMaterial.IsValid();
 }

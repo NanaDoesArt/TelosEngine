@@ -18,4 +18,5 @@ bool CreateRenderTestScene(
 // The caller assigns this World to the main scene viewport.
 bool CreateRenderTestLightingCubeScene(
     RWorld& World,
-    RMaterialInterface& LightingMaterial);
+    RMaterialInterface& LightingMaterial,
+    RMaterialInterface& ShadowMaterial);
