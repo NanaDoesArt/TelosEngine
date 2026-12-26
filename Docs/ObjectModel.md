@@ -145,10 +145,26 @@ not receive runtime `PostConstruct` callbacks.
 
 ## Serialization
 
+Reflected object properties are serialized by default in persistent object
+graphs. `RPROPERTY(Transient)` excludes a property from persistent serialization;
+`RPROPERTY(DuplicateTransient)` excludes it from in-memory duplication. A
+property marked only `Transient` is still copied during duplication, while a
+property marked only `DuplicateTransient` is still persisted. `Config` is a
+separate configuration-file mechanism and does not affect object-graph
+serialization.
+
+`RObject::Serialize` walks the dynamic reflected class and every reflected base
+class, serializing the properties declared at each level. Custom
+`Serialize(FArchive&)` overrides can extend the payload for non-reflected data
+or special encodings, but must call the parent implementation exactly once and
+must not write reflected properties a second time.
+
 Object record version 3 stores the default-subobject name. During graph loading,
 a named record reuses the matching subobject already created from its owner's
-CDO; it is not constructed a second time. Graph discovery includes named default subobjects automatically because they are part of
-the owning object's declared structure; ordinary Outer-owned dynamic children still
-need to be reached through reflected references. The graph envelope remains version 2.
-Ordinary objects and live default subobjects retain their own `PersistentID`
-for graph reference resolution.
+CDO; it is not constructed a second time. Graph discovery includes named default
+subobjects automatically because they are part of the owning object's declared
+structure; ordinary Outer-owned dynamic children still need to be reached through
+non-transient reflected references. The object-graph envelope is version 3.
+Incompatible development graphs are rejected rather than migrated. Ordinary
+objects and live default subobjects retain their own `PersistentID` for graph
+reference resolution.
