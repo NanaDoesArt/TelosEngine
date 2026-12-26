@@ -159,6 +159,68 @@ namespace
         return true;
     }
 
+    bool TestUnknownAndMissingFieldCompatibility(const FTypeInfoHandle& Type)
+    {
+        // Construct the version-1 property stream from an older producer: Counter is
+        // present, Label and the other current fields are absent, and RemovedField no
+        // longer exists in the current reflected type.
+        TArray<uint8_t> CounterPayload;
+        FMemoryWriter CounterWriter(CounterPayload);
+        int32_t StoredCounter = 8675309;
+        CounterWriter << StoredCounter;
+        if (CounterWriter.IsError())
+            return Check(false, "could not construct legacy counter payload");
+
+        TArray<uint8_t> RemovedPayload;
+        RemovedPayload.Add(static_cast<uint8_t>(0xA5u));
+
+        TArray<uint8_t> Bytes;
+        FMemoryWriter Writer(Bytes);
+        uint32_t Tag = 0x50524654u; // TFRP
+        uint32_t StreamVersion = 1u;
+        FString TypePath = Type->Path.IsEmpty() ? Type->Name : Type->Path;
+        uint32_t SchemaVersion = 1u;
+        uint32_t FieldCount = 2u;
+        Writer << Tag;
+        Writer << StreamVersion;
+        Writer << TypePath;
+        Writer << SchemaVersion;
+        Writer << FieldCount;
+
+        FString CounterName("Counter");
+        FString CounterSignature("P:i32");
+        uint64_t CounterSize = static_cast<uint64_t>(CounterPayload.Num());
+        Writer << CounterName;
+        Writer << CounterSignature;
+        Writer << CounterSize;
+        Writer.SerializeBytes(CounterPayload.GetData(), CounterSize);
+
+        FString RemovedName("RemovedField");
+        FString RemovedSignature("P:u8");
+        uint64_t RemovedSize = static_cast<uint64_t>(RemovedPayload.Num());
+        Writer << RemovedName;
+        Writer << RemovedSignature;
+        Writer << RemovedSize;
+        Writer.SerializeBytes(RemovedPayload.GetData(), RemovedSize);
+        if (Writer.IsError())
+            return Check(false, "could not construct compatibility field stream");
+
+        FTestPayload Loaded;
+        Loaded.Label = FString("keep-constructor-default");
+        Loaded.Custom.Payload = 0xAABBCCDDEEFF0011ull;
+        FMemoryReader Reader(Bytes);
+        if (!SerializeReflected(Reader, &Loaded, Type) ||
+            Reader.IsError() || !Reader.IsAtEnd())
+            return Check(false, "unknown field or absent current field broke compatibility");
+
+        return Check(Loaded.Counter == StoredCounter,
+                     "known field was not loaded from the older stream") &&
+               Check(std::strcmp(Loaded.Label.CStr(), "keep-constructor-default") == 0,
+                     "missing field did not preserve its constructor/default value") &&
+               Check(Loaded.Custom.Payload == 0xAABBCCDDEEFF0011ull,
+                     "missing custom field was overwritten");
+    }
+
     bool TestCanonicalIntegerWidths()
     {
         TArray<uint8_t> Bytes;
@@ -200,7 +262,9 @@ int main()
     if (!Check(static_cast<bool>(PayloadType), "payload type handle is unavailable"))
         return 1;
 
-    if (!TestCanonicalIntegerWidths() || !TestReflectedRoundTrip(PayloadType))
+    if (!TestCanonicalIntegerWidths() ||
+        !TestReflectedRoundTrip(PayloadType) ||
+        !TestUnknownAndMissingFieldCompatibility(PayloadType))
         return 1;
 
     std::cout << "[SerializationTests] All serialization regressions passed.\n";
