@@ -16,7 +16,7 @@ public:
     void SetActive(bool b) { bActive = b; }
     bool IsActive() const { return bActive; }
 
-""    void SetFieldOfView(float v) { FieldOfView = v; }
+    void SetFieldOfView(float v) { FieldOfView = v; }
     float GetFieldOfView() const { return FieldOfView; }
     void SetClipPlanes(float n, float f) { NearClipPlane = n; FarClipPlane = f; }
     float GetNearClipPlane() const { return NearClipPlane; }

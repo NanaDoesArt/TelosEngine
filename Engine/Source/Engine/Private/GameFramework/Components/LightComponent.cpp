@@ -1,7 +1,7 @@
 #include "GameFramework/Components/LightComponent.h"
 
 #include "Async/ThreadContext.h"
-""#include "GameFramework/World.h"
+#include "GameFramework/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +32,7 @@ void WLightComponent::SetIntensity(float InIntensity)
     MarkLightStateDirty();
 }
 
-""FLightComponentRenderData WLightComponent::GetRenderData() const
+FLightComponentRenderData WLightComponent::GetRenderData() const
 {
     FLightComponentRenderData Data;
     Data.Type = GetLightType();

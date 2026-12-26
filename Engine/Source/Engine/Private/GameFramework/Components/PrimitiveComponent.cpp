@@ -148,7 +148,7 @@ void WPrimitiveComponent::SetIndexedGeometryRange(
     MarkRenderStateDirty();
 }
 
-""void WPrimitiveComponent::SetBounds(const FVector3f& Center, float Radius)
+void WPrimitiveComponent::SetBounds(const FVector3f& Center, float Radius)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetBounds");
     RenderData.BoundsCenter[0] = Center.X;

@@ -14,6 +14,10 @@ class Engine_API WSceneComponent : public WComponent
     GENERATED()
 
 public:
+    WSceneComponent() = default;
+    explicit WSceneComponent(const FTransform3f& InitialTransform)
+        : RelativeTransform(InitialTransform), ComponentTransform(InitialTransform) {}
+
     bool AttachToComponent(WSceneComponent* Parent, bool bKeepWorldTransform = true);
     void DetachFromComponent(bool bKeepWorldTransform = true);
     WSceneComponent* GetAttachParent() const;

@@ -1,10 +1,14 @@
 #include "GameFramework/Camera.h"
 #include "GameFramework/Components/CameraComponent.h"
-""#include "GameFramework/World.h"
+#include "GameFramework/World.h"
 
 WCameraComponent::WCameraComponent()
+    : WSceneComponent(FTransform3f{
+        FVector3f(0.0f, 0.0f, 1.6f),
+        FRotator3f::ZeroRotator(),
+        FVector3f(1.0f, 1.0f, 1.0f)
+    })
 {
-    SetRelativeLocation(FVector3f(0.0f, 0.0f, 1.6f));
 }
 
 void WCameraComponent::OnRegister()
@@ -18,4 +22,3 @@ void WCameraComponent::OnUnregister()
     if (RWorld* World = GetRegisteredWorld())
         World->UnregisterCameraComponent(GetUniqueID());
 }
-""
