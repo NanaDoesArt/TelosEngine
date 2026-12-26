@@ -21,7 +21,9 @@ namespace ReflectionVisitation
             void* Value,
             FReferenceVisitor Visitor,
             void* Context,
-            FVisitContext& VisitState);
+            FVisitContext& VisitState,
+            FReferencePropertyFilter Filter,
+            void* FilterContext);
 
         bool IsComposite(const FTypeInfo* Type)
         {
@@ -66,7 +68,9 @@ namespace ReflectionVisitation
             const void* Value,
             FReferenceVisitor Visitor,
             void* Context,
-            FVisitContext& VisitState)
+            FVisitContext& VisitState,
+            FReferencePropertyFilter Filter,
+            void* FilterContext)
         {
             if (!Property.GetConst || !Property.Array.IsArray())
                 return 0;
@@ -105,7 +109,9 @@ namespace ReflectionVisitation
                         const_cast<void*>(Element),
                         Visitor,
                         Context,
-                        VisitState);
+                        VisitState,
+                        Filter,
+                        FilterContext);
                 }
             }
             return Visited;
@@ -124,6 +130,8 @@ namespace ReflectionVisitation
             void* Context;
             int32_t Count;
             FVisitContext* VisitState;
+            FReferencePropertyFilter Filter;
+            void* FilterContext;
         };
 
         int32_t VisitMap(
@@ -131,7 +139,9 @@ namespace ReflectionVisitation
             const void* Value,
             FReferenceVisitor Visitor,
             void* Context,
-            FVisitContext& VisitState)
+            FVisitContext& VisitState,
+            FReferencePropertyFilter Filter,
+            void* FilterContext)
         {
             // ForEach is enough to enumerate; the write-side operations are not needed to
             // traverse. CanSave() checks the read capability without implying load support.
@@ -173,7 +183,9 @@ namespace ReflectionVisitation
                 Visitor,
                 Context,
                 0,
-                &VisitState
+                &VisitState,
+                Filter,
+                FilterContext
             };
 
             Property.Map.ForEach(
@@ -188,7 +200,9 @@ namespace ReflectionVisitation
                     }
                     else if (Key && IsComposite(Visit.KeyType))
                     {
-                        Visit.Count += VisitValue(*Visit.KeyType, const_cast<void*>(Key), Visit.Visitor, Visit.Context, *Visit.VisitState);
+                        Visit.Count += VisitValue(
+                            *Visit.KeyType, const_cast<void*>(Key), Visit.Visitor, Visit.Context,
+                            *Visit.VisitState, Visit.Filter, Visit.FilterContext);
                     }
                     if (MapValue && Visit.bValuesAreReferences && Visit.ResolveValueReference)
                     {
@@ -197,7 +211,9 @@ namespace ReflectionVisitation
                     }
                     else if (MapValue && IsComposite(Visit.ValueType))
                     {
-                        Visit.Count += VisitValue(*Visit.ValueType, const_cast<void*>(MapValue), Visit.Visitor, Visit.Context, *Visit.VisitState);
+                        Visit.Count += VisitValue(
+                            *Visit.ValueType, const_cast<void*>(MapValue), Visit.Visitor, Visit.Context,
+                            *Visit.VisitState, Visit.Filter, Visit.FilterContext);
                     }
                 },
                 &MapContext);
@@ -210,7 +226,9 @@ namespace ReflectionVisitation
             void* Value,
             FReferenceVisitor Visitor,
             void* Context,
-            FVisitContext& VisitState)
+            FVisitContext& VisitState,
+            FReferencePropertyFilter Filter,
+            void* FilterContext)
         {
             if (!Value)
             {
@@ -238,6 +256,9 @@ namespace ReflectionVisitation
             int32_t Visited = 0;
             for (const FPropertyInfo& Property : Type.Properties)
             {
+                if (Filter && !Filter(Property, FilterContext))
+                    continue;
+
                 if (Property.Reference == EPropertyReference::EngineObject)
                 {
                     // The property carries the accessor that reads the member through its real
@@ -261,13 +282,15 @@ namespace ReflectionVisitation
 
                 if (Property.Array.IsArray())
                 {
-                    Visited += VisitArray(Property, Value, Visitor, Context, VisitState);
+                    Visited += VisitArray(
+                        Property, Value, Visitor, Context, VisitState, Filter, FilterContext);
                     continue;
                 }
 
                 if (Property.Map.IsMap())
                 {
-                    Visited += VisitMap(Property, Value, Visitor, Context, VisitState);
+                    Visited += VisitMap(
+                        Property, Value, Visitor, Context, VisitState, Filter, FilterContext);
                     continue;
                 }
 
@@ -297,7 +320,8 @@ namespace ReflectionVisitation
                     // Value members compose: descend into the member value with its own metadata,
                     // so nested structures are walked depth-first without the caller having to
                     // know the shape by hand.
-                    Visited += VisitValue(MemberType, Address, Visitor, Context, VisitState);
+                    Visited += VisitValue(
+                        MemberType, Address, Visitor, Context, VisitState, Filter, FilterContext);
                 }
             }
 
@@ -312,9 +336,22 @@ namespace ReflectionVisitation
         FReferenceVisitor Visitor,
         void* Context)
     {
+        return VisitReferencePropertiesWithFilter(
+            OwnerType, Value, Visitor, Context, nullptr, nullptr);
+    }
+
+    Reflection_API int32_t VisitReferencePropertiesWithFilter(
+        const FTypeInfoHandle& OwnerType,
+        void* Value,
+        FReferenceVisitor Visitor,
+        void* Context,
+        FReferencePropertyFilter Filter,
+        void* FilterContext)
+    {
         if (!OwnerType)
             return 0;
         FVisitContext VisitState;
-        return VisitValue(*OwnerType, Value, Visitor, Context, VisitState);
+        return VisitValue(
+            *OwnerType, Value, Visitor, Context, VisitState, Filter, FilterContext);
     }
 }
