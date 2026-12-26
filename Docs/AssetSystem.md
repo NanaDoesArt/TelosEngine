@@ -201,6 +201,13 @@ The automatic serializer currently supports:
 
 Container elements and map keys/values must be constructible during loading. Direct engine-object pointers and container types are not valid map keys. The serializer does not currently adapt arbitrary C++ types: TSet, STL containers such as std::vector, std::optional, std::variant, generic smart pointers, and raw pointers to non-engine objects are unsupported. Use FString rather than std::string.
 
+The optional `SerializationTests` developer target exercises the current-build
+serializer contract, including nested arrays/maps, custom value serializers,
+Persistent versus Duplicate property filtering, archive read/write limits, and
+round trips for Core vector, rotator, transform, color, rectangle and matrix values.
+Configure with `TELOS_ENGINE_DEVELOPER=ON`, build `run-serialization-tests`, and
+run it. The target has been added but is not yet compile-verified.
+
 
 Object-graph discovery uses the same property filtering policy as serialization,
 including nested struct and container members, and traverses references declared
