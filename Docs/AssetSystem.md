@@ -159,12 +159,19 @@ public:
 };
 ```
 
-A custom `Serialize(FArchive&)` override remains the escape hatch for
-non-reflected data, custom encodings or validation. It must call
-`Super::Serialize(Ar)` exactly once. Do not manually write a reflected property
-again after the base call; that would duplicate data already written by the
-automatic property serializer. A non-reflected field can still be handled with
-the archive operators:
+A custom value struct can provide `bool Serialize(FArchive&)`. Its reflected
+registration detects that method and invokes it for the value payload instead of
+walking the struct's properties. The custom method owns the complete value layout;
+set type metadata `Version=2` (or the next version) when changing that layout.
+Custom value serializers must not hide engine-object references: references that
+belong to an object graph must remain reflected engine-object reference properties
+so graph discovery can include and remap their targets.
+
+An `RObject::Serialize(FArchive&)` override remains the escape hatch for non-reflected
+object data. It must call `Super::Serialize(Ar)` exactly once. Do not manually write
+a reflected property again after the base call; that would duplicate data already
+written by the automatic property serializer. A non-reflected field can still be
+handled with the archive operators:
 
 ```cpp
 void RExampleAsset::Serialize(FArchive& Ar)
@@ -173,6 +180,16 @@ void RExampleAsset::Serialize(FArchive& Ar)
     Ar << CustomPayload;
 }
 ```
+
+Reflected struct and class fields are stored by reflected property name, a resolved
+type signature, and a bounded payload length. Reordering is harmless; unknown stored
+fields are skipped, and newly added fields retain their constructor/default value.
+A property rename can be bridged with `RPROPERTY(FormerName=OldName)`. Same-name
+type changes are rejected. Ordinary reflected structs accept older field sets by
+name; higher stored schema versions are rejected. An opaque custom value serializer
+requires an exact schema-version match and owns its payload migration. Integer fields
+use canonical little-endian widths: short=16-bit, int=32-bit, long/long long=64-bit,
+and wchar_t=32-bit with range checks on load.
 
 Object-graph discovery uses the same property filtering policy as serialization,
 including nested struct and container members, and traverses references declared

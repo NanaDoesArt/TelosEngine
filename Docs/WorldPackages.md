@@ -59,14 +59,25 @@ Duplicated worlds have no package path by default, so a PIE/Preview copy cannot 
 The map graph contains:
 
 - The world's persistent `WObject` instances and the configured `WGameRule` instance.
-- Each object's root scene component and explicitly tracked components, including nested components.
+- Each object's root scene component and tracked components throughout its nested WObject ownership tree, including components owned by GameRule.
 - Component-relative transforms and scene attachment parent references.
 - Reflected authored properties declared on each object's dynamic class and reflected base classes.
 - Camera and light settings handled by their custom serializers.
 - Static-mesh and material asset paths.
 - Other non-reflected authored fields written by a class's custom serializer.
 
-Reflected properties are serialized by default. `RPROPERTY(Transient)` excludes a property from persistent map and asset data. In-memory world duplication retains transient properties unless they also carry `DuplicateTransient`, which is useful for state that belongs in a PIE clone but not in an authored map.
+Reflected properties are serialized by default in a name-keyed, typed, length-delimited
+field stream. Reordering is safe; unknown fields are skipped and newly added fields keep
+their constructor defaults. Renames can use `RPROPERTY(FormerName=OldName)`. Same-name
+type changes are rejected. Common Core math values, including vectors, rotations,
+transforms, matrices, colors, points and rectangles, are registered value types.
+Platform-sized integer types use explicit little-endian wire widths rather than the
+host's `sizeof(T)`.
+
+`RPROPERTY(Transient)` excludes a property from persistent map and asset data. In-memory
+world duplication retains transient properties unless they also carry
+`DuplicateTransient`, which is useful for state that belongs in a PIE clone but not
+in an authored map.
 
 Runtime IDs, tick queues, camera/light lookup arrays, renderer scene registrations, GPU buffers, shader programs, textures and resolved material snapshots are not serialized. They are rebuilt after object-graph loading. Non-reflected fields still require an explicit custom `Serialize(FArchive&)` implementation; custom serializers must call their parent implementation once and must not serialize reflected properties a second time.
 

@@ -831,6 +831,7 @@ namespace
             Archive << Count;
             if (Archive.IsError()) return false;
 
+            uint64_t TotalPayloadBytes = 0;
             for (const FPropertyInfo* Property : Properties)
             {
                 std::string Signature;
@@ -842,16 +843,18 @@ namespace
                 TArray<uint8_t> Payload;
                 FMemoryWriter Writer(Payload);
                 Archive.CopySettingsTo(Writer);
+                const uint64_t PayloadSize = static_cast<uint64_t>(Payload.Num());
                 if (!SerializeReflectedProperty(Writer, Value, *Property, Depth + 1) ||
                     Writer.IsError() ||
-                    static_cast<uint64_t>(Payload.Num()) > MaxReflectedPropertyPayloadBytes)
+                    PayloadSize > MaxReflectedPropertyPayloadBytes - TotalPayloadBytes)
                 {
                     Archive.SetError();
                     return false;
                 }
+                TotalPayloadBytes += PayloadSize;
                 FString Name = Property->Name;
                 FString TypeName(Signature.c_str());
-                uint64_t Size = static_cast<uint64_t>(Payload.Num());
+                uint64_t Size = PayloadSize;
                 Archive << Name;
                 Archive << TypeName;
                 Archive << Size;

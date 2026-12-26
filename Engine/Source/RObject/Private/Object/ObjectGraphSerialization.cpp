@@ -13,7 +13,7 @@
 namespace
 {
     constexpr uint32_t ObjectGraphTag = 0x46524754u; // "TGRF"
-    constexpr uint32_t ObjectGraphVersion = 4u
+    constexpr uint32_t ObjectGraphVersion = 4u;
 
     struct FGraphDiscovery
     {

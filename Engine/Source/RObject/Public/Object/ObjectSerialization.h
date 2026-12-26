@@ -41,7 +41,7 @@
 
 // "TOBJ" in little-endian byte order.
 inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
-inline constexpr uint32_t ObjectRecordVersion = 5u
+inline constexpr uint32_t ObjectRecordVersion = 5u;
 
 // Writes one record for Object. Returns false and marks the archive on a defect. The caller
 // is responsible for choosing the archive's outer file header/version, if any.

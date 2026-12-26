@@ -13,6 +13,9 @@
 // Integral values use little-endian byte order. Signed values preserve their bit pattern.
 namespace SerializationDetail
 {
+    template <typename T>
+    bool SerializeIntegral(FArchive& Archive, T& Value);
+
     template <typename TWire, typename TValue>
     FArchive& SerializeFixedWidthIntegral(FArchive& Archive, TValue& Value)
     {
