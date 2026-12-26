@@ -15,7 +15,6 @@
 #include "GameFramework/Components/Component.h"
 #include "GameFramework/Components/SceneComponent.h"
 #include "Serialization.h"
-#include "Object/ObjectSerialization.h"
 #include "Engine/Engine.h"
 
 #include <chrono>
@@ -47,12 +46,6 @@ RWorld::~RWorld() = default;
 void RWorld::Serialize(FArchive& Ar)
 {
     RObject::Serialize(Ar);
-
-    // The GameRule is a world-owned policy object rather than a placed actor.
-    // Persist its instance so authored configuration survives; its runtime player
-    // and controller associations are rebuilt from the target GameInstance.
-    SerializeObjectReference(Ar, GameRule);
-    SerializeObjectReferenceArray(Ar, WorldObjects);
 }
 
 bool RWorld::RebuildRuntimeStateAfterLoad()
