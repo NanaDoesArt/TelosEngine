@@ -14,6 +14,22 @@ TELOS_MODULE_ALLOCATORS
 
 namespace
 {
+    bool SerializeTestMatrix4x4f(FArchive& Archive, void* Value)
+    {
+        if (!Value)
+        {
+            Archive.SetError();
+            return false;
+        }
+        FMatrix4x4f& Matrix = *static_cast<FMatrix4x4f*>(Value);
+        for (float& Element : Matrix.Values)
+            Archive << Element;
+        return !Archive.IsError();
+    }
+}
+
+namespace
+{
     constexpr const char* TestModuleName = TELOS_CURRENT_MODULE_NAME;
 
     enum class ETestWideEnum : long
@@ -44,6 +60,11 @@ namespace
         int32_t Counter = 0;
         FString Label;
         FTestNestedValue Nested;
+        FVector3f Vector;
+        FTransform3f Transform;
+        FLinearColor Color;
+        FIntRect Rect;
+        FMatrix4x4f Matrix;
         TArray<FTestNestedValue> Items;
         TMap<int32_t, FTestCustomValue> Values;
         TArray<TArray<int32_t>> NestedArrays;
@@ -77,6 +98,59 @@ namespace
                 ModuleName, ETypeKind::Enum) == ETypeRegistrationResult::Failed)
             return false;
 
+        if (RegisterReflectedType<FRotator3f>(
+                ModuleName, ETypeKind::Struct, "FRotator3f",
+                RREFLECT_PROPERTY(FRotator3f, Pitch, "Pitch"),
+                RREFLECT_PROPERTY(FRotator3f, Yaw, "Yaw"),
+                RREFLECT_PROPERTY(FRotator3f, Roll, "Roll"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FVector3f>(
+                ModuleName, ETypeKind::Struct, "FVector3f",
+                RREFLECT_PROPERTY(FVector3f, X, "X"),
+                RREFLECT_PROPERTY(FVector3f, Y, "Y"),
+                RREFLECT_PROPERTY(FVector3f, Z, "Z"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FTransform3f>(
+                ModuleName, ETypeKind::Struct, "FTransform3f",
+                RREFLECT_PROPERTY(FTransform3f, Translation, "Translation"),
+                RREFLECT_PROPERTY(FTransform3f, Rotation, "Rotation"),
+                RREFLECT_PROPERTY(FTransform3f, Scale, "Scale"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FLinearColor>(
+                ModuleName, ETypeKind::Struct, "FLinearColor",
+                RREFLECT_PROPERTY(FLinearColor, R, "R"),
+                RREFLECT_PROPERTY(FLinearColor, G, "G"),
+                RREFLECT_PROPERTY(FLinearColor, B, "B"),
+                RREFLECT_PROPERTY(FLinearColor, A, "A"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FIntPoint>(
+                ModuleName, ETypeKind::Struct, "FIntPoint",
+                RREFLECT_PROPERTY(FIntPoint, X, "X"),
+                RREFLECT_PROPERTY(FIntPoint, Y, "Y"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FIntRect>(
+                ModuleName, ETypeKind::Struct, "FIntRect",
+                RREFLECT_PROPERTY(FIntRect, Min, "Min"),
+                RREFLECT_PROPERTY(FIntRect, Max, "Max"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedTypeWithSerializer<FMatrix4x4f>(
+                ModuleName, ETypeKind::Struct, "FMatrix4x4f",
+                &SerializeTestMatrix4x4f)
+                == ETypeRegistrationResult::Failed)
+            return false;
+
         if (RegisterReflectedType<FTestNestedValue>(
                 ModuleName, ETypeKind::Struct, "FTestNestedValue",
                 RREFLECT_PROPERTY(FTestNestedValue, Id, "Id"),
@@ -94,6 +168,11 @@ namespace
                 RREFLECT_PROPERTY(FTestPayload, Counter, "Counter"),
                 RREFLECT_PROPERTY(FTestPayload, Label, "Label"),
                 RREFLECT_PROPERTY(FTestPayload, Nested, "Nested"),
+                RREFLECT_PROPERTY(FTestPayload, Vector, "Vector"),
+                RREFLECT_PROPERTY(FTestPayload, Transform, "Transform"),
+                RREFLECT_PROPERTY(FTestPayload, Color, "Color"),
+                RREFLECT_PROPERTY(FTestPayload, Rect, "Rect"),
+                RREFLECT_PROPERTY(FTestPayload, Matrix, "Matrix"),
                 RREFLECT_PROPERTY(FTestPayload, Items, "Items"),
                 RREFLECT_PROPERTY(FTestPayload, Values, "Values"),
                 RREFLECT_PROPERTY(FTestPayload, NestedArrays, "NestedArrays"),
@@ -130,6 +209,22 @@ namespace
         Source.Label = FString("field-stream-round-trip");
         Source.Nested.Id = 17;
         Source.Nested.Weight = 1.25f;
+        Source.Vector = FVector3f{1.25f, -2.5f, 3.75f};
+        Source.Transform.Translation = FVector3f{4.0f, 5.0f, 6.0f};
+        Source.Transform.Rotation = FRotator3f{12.0f, 34.0f, 56.0f};
+        Source.Transform.Scale = FVector3f{2.0f, 3.0f, 4.0f};
+        Source.Color.R = 0.125f;
+        Source.Color.G = 0.25f;
+        Source.Color.B = 0.5f;
+        Source.Color.A = 1.0f;
+        Source.Rect.Min.X = 2;
+        Source.Rect.Min.Y = 3;
+        Source.Rect.Max.X = 101;
+        Source.Rect.Max.Y = 202;
+        Source.Matrix.Values[0] = 7.0f;
+        Source.Matrix.Values[5] = 8.0f;
+        Source.Matrix.Values[10] = 9.0f;
+        Source.Matrix.Values[15] = 1.0f;
         Source.Custom.Payload = 0x0123456789ABCDEFull;
         Source.Mode = ETestWideEnum::Second;
 
@@ -174,6 +269,27 @@ namespace
             !Check(std::strcmp(Loaded.Label.CStr(), Source.Label.CStr()) == 0, "string field did not round-trip") ||
             !Check(Loaded.Nested.Id == Source.Nested.Id &&
                    Loaded.Nested.Weight == Source.Nested.Weight, "nested struct did not round-trip") ||
+            !Check(Loaded.Vector.X == Source.Vector.X &&
+                   Loaded.Vector.Y == Source.Vector.Y &&
+                   Loaded.Vector.Z == Source.Vector.Z,
+                   "FVector3f did not round-trip") ||
+            !Check(Loaded.Transform.Translation.X == Source.Transform.Translation.X &&
+                   Loaded.Transform.Rotation.Yaw == Source.Transform.Rotation.Yaw &&
+                   Loaded.Transform.Scale.Z == Source.Transform.Scale.Z,
+                   "FTransform3f did not round-trip") ||
+            !Check(Loaded.Color.R == Source.Color.R &&
+                   Loaded.Color.G == Source.Color.G &&
+                   Loaded.Color.B == Source.Color.B &&
+                   Loaded.Color.A == Source.Color.A,
+                   "FLinearColor did not round-trip") ||
+            !Check(Loaded.Rect.Min.X == 2 && Loaded.Rect.Min.Y == 3 &&
+                   Loaded.Rect.Max.X == 101 && Loaded.Rect.Max.Y == 202,
+                   "FIntRect did not round-trip") ||
+            !Check(Loaded.Matrix.Values[0] == 7.0f &&
+                   Loaded.Matrix.Values[5] == 8.0f &&
+                   Loaded.Matrix.Values[10] == 9.0f &&
+                   Loaded.Matrix.Values[15] == 1.0f,
+                   "custom FMatrix4x4f serializer did not round-trip") ||
             !Check(Loaded.Items.Num() == 2 &&
                    Loaded.Items[0].Id == 101 &&
                    Loaded.Items[1].Id == 202, "array of reflected structs did not round-trip") ||
