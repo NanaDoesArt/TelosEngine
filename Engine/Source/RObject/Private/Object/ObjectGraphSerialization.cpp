@@ -155,7 +155,7 @@ namespace
     struct FGraphReferenceContext
     {
         const std::unordered_map<std::string, RObject*>* ObjectsByPersistentID = nullptr;
-        const std::unordered_set<const RObject*>* ObjectsBeingSaved = nullptr;
+        const std::unordered_map<const RObject*, uint64_t>* ObjectsBeingSaved = nullptr;
     };
 
     bool SerializeGraphReference(FArchive& Ar, void*& Reference, void* Context)
@@ -171,7 +171,12 @@ namespace
                 const auto* GraphObjects = ReferenceContext
                     ? ReferenceContext->ObjectsBeingSaved
                     : nullptr;
-                if (!GraphObjects || GraphObjects->find(Object) == GraphObjects->end())
+                const auto SavedObject = GraphObjects
+                    ? GraphObjects->find(Object)
+                    : std::unordered_map<const RObject*, uint64_t>::const_iterator{};
+                if (!FObjectRegistry::Get().IsRegisteredInstance(Object) ||
+                    !GraphObjects || SavedObject == GraphObjects->end() ||
+                    SavedObject->second != Object->GetUniqueID())
                 {
                     // Do not write a reference that the graph discovery pass did not
                     // include. Such a file would be guaranteed to fail when loaded.
@@ -329,12 +334,19 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
         if (!WriteRecordHeader(Ar, Objects[Index], Index == 0))
             return false;
 
-    std::unordered_set<const RObject*> GraphObjects;
+    std::unordered_map<const RObject*, uint64_t> GraphObjects;
     try
     {
         GraphObjects.reserve(Objects.size());
         for (RObject* Object : Objects)
-            GraphObjects.insert(Object);
+        {
+            if (!Object || !FObjectRegistry::Get().IsRegisteredInstance(Object))
+            {
+                Ar.SetError();
+                return false;
+            }
+            GraphObjects.emplace(Object, Object->GetUniqueID());
+        }
     }
     catch (...)
     {
@@ -348,6 +360,14 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
         Ar, &SerializeGraphReference, &ReferenceContext);
     for (RObject* Object : Objects)
     {
+        const auto SavedObject = GraphObjects.find(Object);
+        if (!FObjectRegistry::Get().IsRegisteredInstance(Object) ||
+            SavedObject == GraphObjects.end() ||
+            SavedObject->second != Object->GetUniqueID())
+        {
+            Ar.SetError();
+            return false;
+        }
         try
         {
             Object->Serialize(Ar);
