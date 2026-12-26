@@ -60,9 +60,13 @@ namespace
         int32_t Counter = 0;
         FString Label;
         FTestNestedValue Nested;
+        FVector2f Vector2;
+        FVector2d Vector2d;
         FVector3f Vector;
+        FVector3d Vector3d;
         FTransform3f Transform;
         FLinearColor Color;
+        FColor PackedColor;
         FIntRect Rect;
         FMatrix4x4f Matrix;
         TArray<FTestNestedValue> Items;
@@ -98,6 +102,28 @@ namespace
                 ModuleName, ETypeKind::Enum) == ETypeRegistrationResult::Failed)
             return false;
 
+        if (RegisterReflectedType<FVector2f>(
+                ModuleName, ETypeKind::Struct, "FVector2f",
+                RREFLECT_PROPERTY(FVector2f, X, "X"),
+                RREFLECT_PROPERTY(FVector2f, Y, "Y"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FVector2d>(
+                ModuleName, ETypeKind::Struct, "FVector2d",
+                RREFLECT_PROPERTY(FVector2d, X, "X"),
+                RREFLECT_PROPERTY(FVector2d, Y, "Y"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FVector3d>(
+                ModuleName, ETypeKind::Struct, "FVector3d",
+                RREFLECT_PROPERTY(FVector3d, X, "X"),
+                RREFLECT_PROPERTY(FVector3d, Y, "Y"),
+                RREFLECT_PROPERTY(FVector3d, Z, "Z"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
         if (RegisterReflectedType<FRotator3f>(
                 ModuleName, ETypeKind::Struct, "FRotator3f",
                 RREFLECT_PROPERTY(FRotator3f, Pitch, "Pitch"),
@@ -128,6 +154,15 @@ namespace
                 RREFLECT_PROPERTY(FLinearColor, G, "G"),
                 RREFLECT_PROPERTY(FLinearColor, B, "B"),
                 RREFLECT_PROPERTY(FLinearColor, A, "A"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        if (RegisterReflectedType<FColor>(
+                ModuleName, ETypeKind::Struct, "FColor",
+                RREFLECT_PROPERTY(FColor, R, "R"),
+                RREFLECT_PROPERTY(FColor, G, "G"),
+                RREFLECT_PROPERTY(FColor, B, "B"),
+                RREFLECT_PROPERTY(FColor, A, "A"))
                 == ETypeRegistrationResult::Failed)
             return false;
 
@@ -168,9 +203,13 @@ namespace
                 RREFLECT_PROPERTY(FTestPayload, Counter, "Counter"),
                 RREFLECT_PROPERTY(FTestPayload, Label, "Label"),
                 RREFLECT_PROPERTY(FTestPayload, Nested, "Nested"),
+                RREFLECT_PROPERTY(FTestPayload, Vector2, "Vector2"),
+                RREFLECT_PROPERTY(FTestPayload, Vector2d, "Vector2d"),
                 RREFLECT_PROPERTY(FTestPayload, Vector, "Vector"),
+                RREFLECT_PROPERTY(FTestPayload, Vector3d, "Vector3d"),
                 RREFLECT_PROPERTY(FTestPayload, Transform, "Transform"),
                 RREFLECT_PROPERTY(FTestPayload, Color, "Color"),
+                RREFLECT_PROPERTY(FTestPayload, PackedColor, "PackedColor"),
                 RREFLECT_PROPERTY(FTestPayload, Rect, "Rect"),
                 RREFLECT_PROPERTY(FTestPayload, Matrix, "Matrix"),
                 RREFLECT_PROPERTY(FTestPayload, Items, "Items"),
@@ -209,7 +248,10 @@ namespace
         Source.Label = FString("field-stream-round-trip");
         Source.Nested.Id = 17;
         Source.Nested.Weight = 1.25f;
+        Source.Vector2 = FVector2f{0.5f, -1.5f};
+        Source.Vector2d = FVector2d{2.25, -3.5};
         Source.Vector = FVector3f{1.25f, -2.5f, 3.75f};
+        Source.Vector3d = FVector3d{4.5, 5.5, -6.5};
         Source.Transform.Translation = FVector3f{4.0f, 5.0f, 6.0f};
         Source.Transform.Rotation = FRotator3f{12.0f, 34.0f, 56.0f};
         Source.Transform.Scale = FVector3f{2.0f, 3.0f, 4.0f};
@@ -217,6 +259,7 @@ namespace
         Source.Color.G = 0.25f;
         Source.Color.B = 0.5f;
         Source.Color.A = 1.0f;
+        Source.PackedColor = FColor{17, 34, 51, 68};
         Source.Rect.Min.X = 2;
         Source.Rect.Min.Y = 3;
         Source.Rect.Max.X = 101;
@@ -269,10 +312,17 @@ namespace
             !Check(std::strcmp(Loaded.Label.CStr(), Source.Label.CStr()) == 0, "string field did not round-trip") ||
             !Check(Loaded.Nested.Id == Source.Nested.Id &&
                    Loaded.Nested.Weight == Source.Nested.Weight, "nested struct did not round-trip") ||
-            !Check(Loaded.Vector.X == Source.Vector.X &&
+            !Check(Loaded.Vector2.X == Source.Vector2.X &&
+                   Loaded.Vector2.Y == Source.Vector2.Y &&
+                   Loaded.Vector2d.X == Source.Vector2d.X &&
+                   Loaded.Vector2d.Y == Source.Vector2d.Y &&
+                   Loaded.Vector.X == Source.Vector.X &&
                    Loaded.Vector.Y == Source.Vector.Y &&
-                   Loaded.Vector.Z == Source.Vector.Z,
-                   "FVector3f did not round-trip") ||
+                   Loaded.Vector.Z == Source.Vector.Z &&
+                   Loaded.Vector3d.X == Source.Vector3d.X &&
+                   Loaded.Vector3d.Y == Source.Vector3d.Y &&
+                   Loaded.Vector3d.Z == Source.Vector3d.Z,
+                   "2D/3D float and double vector values did not round-trip") ||
             !Check(Loaded.Transform.Translation.X == Source.Transform.Translation.X &&
                    Loaded.Transform.Rotation.Yaw == Source.Transform.Rotation.Yaw &&
                    Loaded.Transform.Scale.Z == Source.Transform.Scale.Z,
@@ -282,6 +332,11 @@ namespace
                    Loaded.Color.B == Source.Color.B &&
                    Loaded.Color.A == Source.Color.A,
                    "FLinearColor did not round-trip") ||
+            !Check(Loaded.PackedColor.R == 17 &&
+                   Loaded.PackedColor.G == 34 &&
+                   Loaded.PackedColor.B == 51 &&
+                   Loaded.PackedColor.A == 68,
+                   "FColor did not round-trip") ||
             !Check(Loaded.Rect.Min.X == 2 && Loaded.Rect.Min.Y == 3 &&
                    Loaded.Rect.Max.X == 101 && Loaded.Rect.Max.Y == 202,
                    "FIntRect did not round-trip") ||
