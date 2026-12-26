@@ -11,6 +11,8 @@ class Engine_API WCamera final : public WObject
 {
     GENERATED()
 public:
+    void Serialize(FArchive& Ar) override;
+
     void SetActive(bool b) { bActive = b; }
     bool IsActive() const { return bActive; }
 
