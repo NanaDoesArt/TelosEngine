@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -3056,11 +3057,16 @@ void RObject::SetOuter(RObject* InOuter)
         // mutate the ownership tree. Notify descendants after the moved object has
         // handled its own immediate Outer transition.
         TArray<uint64_t> DescendantIDs;
+        std::unordered_set<uint64_t> SeenDescendants;
         for (int32_t Index = 0; Index < OwnedChildren.Num(); ++Index)
         {
             RObject* Child = OwnedChildren[Index];
             if (Child && Registry.IsRegisteredInstance(Child))
-                DescendantIDs.Add(Child->GetUniqueID());
+            {
+                const uint64_t ChildID = Child->GetUniqueID();
+                if (SeenDescendants.insert(ChildID).second)
+                    DescendantIDs.Add(ChildID);
+            }
         }
 
         for (int32_t Index = 0; Index < DescendantIDs.Num(); ++Index)
@@ -3070,9 +3076,13 @@ void RObject::SetOuter(RObject* InOuter)
                 continue;
 
             for (RObject* Child : Descendant->GetChildren())
-                if (Child && Registry.IsRegisteredInstance(Child) &&
-                    !DescendantIDs.Contains(Child->GetUniqueID()))
-                    DescendantIDs.Add(Child->GetUniqueID());
+            {
+                if (!Child || !Registry.IsRegisteredInstance(Child))
+                    continue;
+                const uint64_t ChildID = Child->GetUniqueID();
+                if (SeenDescendants.insert(ChildID).second)
+                    DescendantIDs.Add(ChildID);
+            }
         }
 
         OnOuterChanged(PreviousOuter, InOuter);

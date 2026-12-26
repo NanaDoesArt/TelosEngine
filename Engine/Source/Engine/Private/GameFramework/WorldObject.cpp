@@ -115,7 +115,7 @@ void WObject::RefreshWorldObjectRegistration()
     }
 
     RegisteredWorldId = WorldId;
-    if (World)
+    if (bIsWorldRoot)
         World->RegisterWorldObject(*this);
 }
 

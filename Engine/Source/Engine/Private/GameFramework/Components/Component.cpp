@@ -96,7 +96,7 @@ void WComponent::OnOuterHierarchyChanged(
     RObject* PreviousOuter,
     RObject* NewOuter)
 {
-    FThreadContext::CheckGameThread("WComponent::OnOuterAncestryChanged");
+    FThreadContext::CheckGameThread("WComponent::OnOuterHierarchyChanged");
 
     // Find a WObject owner between this component and the moved ancestor. If none
     // exists, the old owner came from the moved ancestor's previous Outer chain.

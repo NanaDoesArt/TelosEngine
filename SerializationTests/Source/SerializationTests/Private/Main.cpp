@@ -300,7 +300,27 @@ namespace
                    "writer accepted a string larger than its byte limit"))
             return false;
 
-        return true;
+        // Reader-side limits must reject otherwise valid payloads as well.
+        TArray<uint8_t> ValidBytes;
+        FMemoryWriter ValidWriter(ValidBytes);
+        if (!SerializeReflected(ValidWriter, &Source, Type) || ValidWriter.IsError())
+            return Check(false, "could not create a valid resource-limit fixture");
+
+        FMemoryReader ContainerReader(ValidBytes);
+        ContainerReader.SetMaxContainerElements(1);
+        FTestPayload ContainerLoaded;
+        if (!Check(!SerializeReflected(ContainerReader, &ContainerLoaded, Type) &&
+                   ContainerReader.IsError(),
+                   "reader accepted a container larger than its element limit"))
+            return false;
+
+        FMemoryReader BoundedStringReader(ValidBytes);
+        BoundedStringReader.SetMaxStringBytes(4);
+        FTestPayload BoundedStringLoaded;
+        return Check(!SerializeReflected(BoundedStringReader, &BoundedStringLoaded, Type) &&
+                     BoundedStringReader.IsError(),
+                     "reader accepted a string larger than its byte limit");
+
     }
 
     bool TestCanonicalIntegerWidths()
