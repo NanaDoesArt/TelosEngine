@@ -127,8 +127,6 @@ private:
     RPROPERTY(Transient, DuplicateTransient)
     bool bHasBegunPlay = false;
     RPROPERTY(Transient, DuplicateTransient)
-    bool bIsBeginningPlay = false;
-    RPROPERTY(Transient, DuplicateTransient)
     bool bIsDispatchingPendingBeginPlay = false;
     RPROPERTY(Transient, DuplicateTransient)
     bool bRuntimeContextReady = false;

@@ -184,6 +184,12 @@ void RWorld::BeginDestroy()
 {
     FThreadContext::CheckGameThread("RWorld::BeginDestroy");
 
+    // End gameplay while World subsystems and renderer registrations are still valid.
+    // Each root recursively ends its nested WObject/component hierarchy exactly once.
+    for (WObject* WorldObject : WorldObjects)
+        if (WorldObject && WorldObject->HasBegunPlayInCurrentWorld())
+            WorldObject->EndPlayHierarchy(this);
+
     ClearGameRule();
     DeinitializeSubsystems();
 
@@ -199,7 +205,6 @@ void RWorld::BeginDestroy()
     BegunPlayObjectIds.Empty();
     CameraObjectIds.Empty();
     CameraComponentIds.Empty();
-    bIsBeginningPlay = false;
 
     RObject::BeginDestroy();
 }
@@ -280,7 +285,6 @@ void RWorld::BeginPlay()
     const FClock::time_point BeginPlayStart = FClock::now();
 
     bHasBegunPlay = true;
-    bIsBeginningPlay = true;
     PendingBeginPlayObjectIds.Empty(WorldObjectIds.Num());
     BegunPlayObjectIds.Empty();
     BegunPlayObjectIds.Reserve(WorldObjectIds.Num());
@@ -294,7 +298,6 @@ void RWorld::BeginPlay()
         PendingBeginPlayObjectIds.Add(ObjectId);
 
     DispatchPendingBeginPlayObjects();
-    bIsBeginningPlay = false;
 
     const int32_t BegunObjectCount = BegunPlayObjectIds.Num();
     const double BeginPlayMs = std::chrono::duration<double, std::milli>(
