@@ -575,7 +575,7 @@ bool DuplicateObjectGraph(
     const FClassInfo* RequiredBaseClass,
     const FClassInfo* RequiredExactClass)
 {
-    Ar.SetPurpose(EArchivePurpose::Duplicate);
+    FScopedArchivePurpose Purpose(Ar, EArchivePurpose::Duplicate);
     return LoadObjectGraphInternal(
         Ar, OutRoot, Outer, RequiredBaseClass, RequiredExactClass, true);
 }
