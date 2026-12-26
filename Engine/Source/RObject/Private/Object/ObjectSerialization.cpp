@@ -14,6 +14,11 @@ namespace
             RObject* Object = static_cast<RObject*>(Reference);
             if (Object)
             {
+                if (!FObjectRegistry::Get().IsRegisteredInstance(Object))
+                {
+                    Ar.SetError();
+                    return false;
+                }
                 PersistentID = Object->GetPersistentID();
                 if (PersistentID.IsEmpty())
                 {
@@ -57,6 +62,13 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     if (!Object)
     {
         TELOS_LOG(LogCore, Error, "[ObjectSerialization] Refusing to save a null object.");
+        Ar.SetError();
+        return false;
+    }
+    if (!FObjectRegistry::Get().IsRegisteredInstance(Object))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectSerialization] Refusing to save an unregistered object pointer.");
         Ar.SetError();
         return false;
     }

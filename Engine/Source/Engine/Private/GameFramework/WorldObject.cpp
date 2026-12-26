@@ -169,6 +169,11 @@ void WObject::OnOuterHierarchyChanged(
     RObject::OnOuterHierarchyChanged(ChangedAncestor, PreviousOuter, NewOuter);
     RefreshWorldObjectRegistration();
 
-    if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+    RWorld* World = GetWorld();
+    WObject* Owner = GetTypedOuter<WObject>();
+    const bool bOwnerAlreadyPlaying =
+        Owner && Owner->bHasBegunPlay &&
+        Owner->BegunPlayWorldId == (World ? World->GetUniqueID() : 0);
+    if (World && World->HasBegunPlay() && (!Owner || bOwnerAlreadyPlaying))
         BeginPlay();
 }

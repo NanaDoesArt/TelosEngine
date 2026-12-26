@@ -131,7 +131,10 @@ void WComponent::OnOuterHierarchyChanged(
     if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
         SceneComponent->RefreshAttachmentAfterWorldChange();
 
-    if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+    WObject* Owner = GetOwner();
+    RWorld* World = GetWorld();
+    if (Owner && World && World->HasBegunPlay() &&
+        Owner->bHasBegunPlay && Owner->BegunPlayWorldId == World->GetUniqueID())
         BeginPlay();
 
     (void)NewOuter;
