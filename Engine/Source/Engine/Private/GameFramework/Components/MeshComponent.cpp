@@ -19,7 +19,8 @@ void WMeshComponent::SetMaterial(RMaterialInterface* InMaterial)
 
 void WMeshComponent::Serialize(FArchive& Ar)
 {
-    SerializePrimitiveState(Ar, true);
+    // Update the reflected path before WSceneComponent reaches RObject::Serialize,
+    // which writes this component's reflected properties for the complete class chain.
     if (Ar.IsSaving())
     {
         if (RMaterialInterface* CurrentMaterial = Material.Get())
@@ -33,7 +34,7 @@ void WMeshComponent::Serialize(FArchive& Ar)
         }
     }
 
-    Ar << MaterialAsset;
+    SerializePrimitiveState(Ar, true);
     if (Ar.IsLoading())
         Material.Reset();
 }
