@@ -107,6 +107,21 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
     return Archive;
 }
 
+// Returns whether a reflected property participates in the current archive purpose.
+// Persistent archives omit Transient properties. Duplicate archives omit
+// DuplicateTransient properties while retaining ordinary Transient properties.
+Serialization_API bool ShouldSerializeReflectedProperty(
+    const FArchive& Archive,
+    const FPropertyInfo& Property);
+
+// Serializes the declared properties of a reflected struct or class. Class values here
+// are metadata views over an existing instance; object construction and object-reference
+// identity remain the responsibility of the object runtime.
+Serialization_API bool SerializeReflectedProperties(
+    FArchive& Archive,
+    void* Value,
+    const FTypeInfoHandle& Type);
+
 // Serializes an ordinary reflected struct by visiting its registered properties, or
 // an enum using its registered C++ underlying integer type. TArray<T> and TMap<K, V>
 // properties are encoded with a uint32 element count followed by their contents.
