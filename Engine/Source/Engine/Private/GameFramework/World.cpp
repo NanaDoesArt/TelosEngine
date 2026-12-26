@@ -246,6 +246,10 @@ bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
     if (GameInstance)
         for (RPlayer* Player : GameInstance->GetPlayers())
             GameRule->AddPlayer(Player);
+
+    // Drain actors spawned by the replacement rule only after its PostConstruct and
+    // BeginPlay callbacks have returned.
+    DispatchPendingBeginPlayObjects();
     return true;
 }
 
@@ -306,6 +310,10 @@ void RWorld::Tick(float DeltaSeconds)
 
     if (!bHasBegunPlay)
         return;
+
+    // Newly registered roots are initialized at this safe lifecycle boundary,
+    // after their complete construction/PostConstruct chain has returned.
+    DispatchPendingBeginPlayObjects();
 
     // Keep a stable iteration snapshot while callbacks are allowed to add/remove
     // objects. Reuse its capacity instead of allocating a fresh array every frame.
@@ -390,15 +398,11 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
     if (Cast<WCamera>(&WorldObject))
         CameraObjectIds.Add(ObjectId);
 
-    // Objects registered during startup join the startup work queue. Objects
-    // added/reparented after startup are initialized through the same non-recursive
-    // queue drain, including any objects they spawn from BeginPlay.
+    // Objects registered during startup or later runtime callbacks join the same
+    // non-recursive work queue. BeginPlay is drained at a safe World lifecycle boundary,
+    // never from inside PostConstruct.
     if (bHasBegunPlay)
-    {
         PendingBeginPlayObjectIds.Add(ObjectId);
-        if (!bIsBeginningPlay && !bIsDispatchingPendingBeginPlay)
-            DispatchPendingBeginPlayObjects();
-    }
 }
 
 void RWorld::DispatchPendingBeginPlayObjects()
@@ -407,6 +411,12 @@ void RWorld::DispatchPendingBeginPlayObjects()
         return;
 
     bIsDispatchingPendingBeginPlay = true;
+    struct FScopedDispatchFlag
+    {
+        bool& Value;
+        ~FScopedDispatchFlag() { Value = false; }
+    } ResetDispatchFlag{bIsDispatchingPendingBeginPlay};
+
     for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
     {
         const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
@@ -426,7 +436,6 @@ void RWorld::DispatchPendingBeginPlayObjects()
     }
 
     PendingBeginPlayObjectIds.Empty();
-    bIsDispatchingPendingBeginPlay = false;
 }
 
 void RWorld::UnregisterWorldObject(uint64_t ObjectId)
