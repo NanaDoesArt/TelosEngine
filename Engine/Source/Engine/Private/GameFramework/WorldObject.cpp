@@ -14,6 +14,14 @@ namespace
                 OutIDs.Add(Child->GetUniqueID());
     }
 
+    bool IsOwnedWithin(const RObject& Object, const RObject& PotentialOuter)
+    {
+        for (RObject* Current = Object.GetOuter(); Current; Current = Current->GetOuter())
+            if (Current == &PotentialOuter)
+                return true;
+        return false;
+    }
+
     // Collect WObject descendants owned through plain RObject intermediaries.
     // Stop at each WObject boundary; its own BeginPlay/Tick handles its subtree.
     void CollectOwnedWorldObjectIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
@@ -142,7 +150,8 @@ void WObject::Tick(float DeltaTime)
     // Preserve nested WObject ticking when the Outer chain contains plain RObjects.
     CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
     for (uint64_t ChildId : ChildObjectSnapshot)
-        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
+        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId));
+            Child && IsOwnedWithin(*Child, *this))
             Child->Tick(DeltaTime);
 }
 

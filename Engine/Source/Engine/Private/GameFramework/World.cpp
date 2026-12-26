@@ -315,10 +315,12 @@ void RWorld::Tick(float DeltaSeconds)
 
     for (uint64_t ObjectId : WorldTickObjectSnapshot)
     {
-        if (WObject* WorldObject =
-                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId)))
+        if (WorldObjectIndices.Contains(ObjectId))
         {
-            WorldObject->Tick(DeltaSeconds);
+            if (WObject* WorldObject =
+                    Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+                WorldObject && WorldObject->GetWorld() == this)
+                WorldObject->Tick(DeltaSeconds);
         }
     }
 
@@ -334,9 +336,11 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
         ObjectIds.Add(ObjectId);
 
     for (uint64_t ObjectId : ObjectIds)
-        if (WPlayerController* Controller =
-                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId)))
-            Controller->ProcessInputEvent(Event);
+        if (WorldObjectIndices.Contains(ObjectId))
+            if (WPlayerController* Controller =
+                    Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId));
+                Controller && Controller->GetWorld() == this)
+                Controller->ProcessInputEvent(Event);
 }
 
 WCamera* RWorld::GetActiveCamera() const
