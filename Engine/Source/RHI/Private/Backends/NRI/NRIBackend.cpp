@@ -3724,19 +3724,6 @@ FRHIFormatCapabilities FNRIDevice::GetFormatCapabilities(ERHIFormat Format) cons
     Result.bIsKnown = true;
     Result.bSampled = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::TEXTURE)) != 0;
 
-    // D3D12 uses a typeless backing resource for sampleable depth textures.
-    // NRI v192 creates a D32_FLOAT DSV, but patches its shader-resource view
-    // to R32_FLOAT. Querying GetFormatSupport(D32_SFLOAT) only inspects the
-    // typed DSV format and can therefore hide the valid sampled SRV path.
-    // Check the actual compatible SRV format used by NRI on D3D12.
-    if (GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D12
-        && Format == ERHIFormat::D32Float)
-    {
-        const uint32_t DepthShaderViewBits = static_cast<uint32_t>(
-            Core.GetFormatSupport(*Native, nri::Format::R32_SFLOAT));
-        Result.bSampled =
-            (DepthShaderViewBits & static_cast<uint32_t>(nri::FormatSupportBits::TEXTURE)) != 0;
-    }
     Result.bStorage = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::STORAGE_TEXTURE)) != 0;
     Result.bRenderTarget = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::COLOR_ATTACHMENT)) != 0;
     Result.bDepthStencil = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)) != 0;
