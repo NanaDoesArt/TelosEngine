@@ -263,7 +263,7 @@ handle; a raw object pointer does not pin lifetime.
 
 ## Persistence and filesystem invariants
 
-Version-3 object graphs are self-contained ownership trees. Saving a referenced
+Version-4 object graphs are self-contained ownership trees. Saving a referenced
 subobject also includes its Outer ancestors up to the graph root. Loading validates
 that every non-root record's Outer chain reaches the root before constructing any
 objects, then constructs records parent-first with their recorded Outer already
