@@ -5,11 +5,7 @@
 #include "GameFramework/Components/SceneComponent.h"
 #include "Object/Object.h"
 
-WComponent::WComponent()
-{
-    // Components inherit WObject's implementation but do not own an actor root.
-    DoNotCreateDefaultSubobject("RootComponent");
-}
+WComponent::WComponent() = default;
 
 void WComponent::PostConstruct()
 {
