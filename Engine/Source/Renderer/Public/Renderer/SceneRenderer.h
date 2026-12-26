@@ -109,6 +109,8 @@ private:
     TArray<TArray<const FScenePrimitive*>> GatherTaskResults;
 
     TUniquePtr<FRenderTargetResource> DirectionalShadowTarget;
+    TUniquePtr<FTexture> DirectionalShadowFallbackTexture;
+    const FRenderDevice* DirectionalShadowFallbackDevice = nullptr;
     TSharedPtr<FShaderProgram> DirectionalShadowProgram;
     FShaderUniform DirectionalShadowViewProjectionUniform;
     FShaderUniform DirectionalShadowWorldTransformUniform;
@@ -117,6 +119,8 @@ private:
     bool bPreparedDirectionalShadow = false;
     bool bPreparedDirectionalShadowHasLight = false;
     bool bDirectionalShadowProgramInitializationAttempted = false;
+    bool bDirectionalShadowTargetCreationFailed = false;
+    bool bDirectionalShadowFallbackInitializationAttempted = false;
     TArray<const FScenePrimitive*> ShadowVisiblePrimitives;
     FDrawList ShadowDrawList;
     FDrawEmitState ShadowEmitState;
