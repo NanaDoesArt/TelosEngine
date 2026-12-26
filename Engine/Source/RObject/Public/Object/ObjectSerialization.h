@@ -7,13 +7,13 @@
 #include <type_traits>
 
 // ==============================================================================
- // RObject record envelope
- //
- // An RObject is reconstructed from its concrete class, not from the static type of the
- // pointer that happens to be serialized. The current-build record stores the class path,
- // persistent identity, optional default-subobject name and virtual Serialize() payload.
- // The Outer is supplied by the graph loader before construction.
- // ==============================================================================
+// RObject record envelope
+//
+// An RObject is reconstructed from its concrete class, not from the static type of the
+// pointer that happens to be serialized. The current-build record stores the class path,
+// persistent identity, optional default-subobject name and virtual Serialize() payload.
+// The Outer is supplied by the graph loader before construction.
+// ==============================================================================
 
 // "TOBJ" in little-endian byte order.
 inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
