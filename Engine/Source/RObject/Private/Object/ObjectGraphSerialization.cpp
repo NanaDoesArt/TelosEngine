@@ -424,6 +424,7 @@ bool LoadObjectGraphInternal(
 
         std::vector<FGraphRecord> Records(Count);
         std::unordered_set<std::string> PersistentIDs;
+        std::unordered_set<std::string> DefaultSubobjectKeys;
         FObjectRegistry& Registry = FObjectRegistry::Get();
         if (!Registry.IsRegisteredInstance(Outer) ||
             Outer->IsTemplateObject())
@@ -441,6 +442,19 @@ bool LoadObjectGraphInternal(
             {
                 Ar.SetError();
                 return false;
+            }
+            if (!Record.DefaultSubobjectName.IsEmpty())
+            {
+                std::string Key(Record.OuterPersistentID.CStr(),
+                    static_cast<size_t>(Record.OuterPersistentID.Len()));
+                Key.push_back('\0');
+                Key.append(Record.DefaultSubobjectName.CStr(),
+                    static_cast<size_t>(Record.DefaultSubobjectName.Len()));
+                if (!DefaultSubobjectKeys.insert(std::move(Key)).second)
+                {
+                    Ar.SetError();
+                    return false;
+                }
             }
             Record.Class = Registry.ResolveClass(Record.ClassPath);
             if (!Record.Class)
