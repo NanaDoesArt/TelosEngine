@@ -54,76 +54,86 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
 
     TArray<WComponent*> Components;
     TArray<WSceneComponent*> SceneComponents;
-    TArray<WObject*> SeenObjects;
-    TArray<WObject*> PendingOwners;
+    TArray<RObject*> SeenOwnedObjects;
+    TArray<RObject*> PendingOwnedObjects;
 
     // These are the authored roots of the runtime hierarchy. GameRule is deliberately
     // not in WorldObjects, but its owned object/component tree is just as real as an
     // actor's tree and must be reconstructed after both load and duplication.
     for (WObject* WorldObject : WorldObjects)
     {
-        if (!WorldObject || SeenObjects.Contains(WorldObject) ||
-            WorldObject->GetOuter() != this || WorldObject->GetWorld() != this ||
-            !WorldObject->IsWorldPersistent())
+        if (!WorldObject || WorldObject->GetOuter() != this ||
+            WorldObject->GetWorld() != this || !WorldObject->IsWorldPersistent())
             return false;
-        PendingOwners.Add(WorldObject);
+        PendingOwnedObjects.Add(WorldObject);
     }
 
     if (GameRule)
     {
         if (GameRule->GetOuter() != this || GameRule->GetWorld() != this ||
-            GameRule->IsWorldPersistent() || PendingOwners.Contains(GameRule))
+            GameRule->IsWorldPersistent())
             return false;
-        PendingOwners.Add(GameRule);
+        PendingOwnedObjects.Add(GameRule);
     }
 
-    // Traverse every owned WObject, not only WComponent entries. A nested gameplay
-    // object may own components even though it is not a placed WorldObject itself.
-    for (int32_t OwnerIndex = 0; OwnerIndex < PendingOwners.Num(); ++OwnerIndex)
+    // Walk the complete Outer tree. Plain RObject intermediaries do not own runtime
+    // components themselves, but a nested WObject beneath one still belongs to this
+    // world and must have its component state reconstructed.
+    for (int32_t ObjectIndex = 0; ObjectIndex < PendingOwnedObjects.Num(); ++ObjectIndex)
     {
-        WObject* Owner = PendingOwners[OwnerIndex];
-        if (!Owner || SeenObjects.Contains(Owner) || Owner->GetWorld() != this)
+        RObject* OwnedObject = PendingOwnedObjects[ObjectIndex];
+        if (!OwnedObject || SeenOwnedObjects.Contains(OwnedObject))
             return false;
-        SeenObjects.Add(Owner);
+        SeenOwnedObjects.Add(OwnedObject);
 
-        for (WComponent* Component : Owner->GetComponents())
+        WObject* Owner = Cast<WObject>(OwnedObject);
+        if (Owner)
         {
-            if (!Component || Components.Contains(Component) ||
-                Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
-                Component->GetWorld() != this)
+            if (Owner->GetWorld() != this)
                 return false;
 
-            Components.Add(Component);
-            if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
-                SceneComponents.Add(SceneComponent);
-        }
-
-        // GetComponents is the component-registration view; GetChildren is the
-        // authoritative ownership view. Require both to agree for component children,
-        // while still following ordinary nested WObjects.
-        for (RObject* Child : Owner->GetChildren())
-        {
-            WObject* ChildObject = Cast<WObject>(Child);
-            if (!ChildObject)
-                continue;
-            if (ChildObject->GetOuter() != Owner || ChildObject->GetWorld() != this)
-                return false;
-
-            if (WComponent* ChildComponent = Cast<WComponent>(ChildObject))
-                if (!Owner->GetComponents().Contains(ChildComponent))
+            for (WComponent* Component : Owner->GetComponents())
+            {
+                if (!Component || Components.Contains(Component) ||
+                    Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
+                    Component->GetWorld() != this)
                     return false;
 
-            PendingOwners.Add(ChildObject);
+                Components.Add(Component);
+                if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
+                    SceneComponents.Add(SceneComponent);
+            }
+
+            // Every non-component WObject owns a root scene component. Components
+            // intentionally have no actor root of their own.
+            if (!Cast<WComponent>(Owner))
+            {
+                WSceneComponent* RootComponent = Owner->GetRootComponent();
+                if (!RootComponent || RootComponent->GetOwner() != Owner ||
+                    !Components.Contains(RootComponent))
+                    return false;
+            }
         }
 
-        // Every non-component WObject owns a root scene component. Components
-        // intentionally have no actor root of their own.
-        if (!Cast<WComponent>(Owner))
+        for (RObject* Child : OwnedObject->GetChildren())
         {
-            WSceneComponent* RootComponent = Owner->GetRootComponent();
-            if (!RootComponent || RootComponent->GetOwner() != Owner ||
-                !Components.Contains(RootComponent))
+            if (!Child || Child->GetOuter() != OwnedObject)
                 return false;
+
+            if (WObject* ChildObject = Cast<WObject>(Child))
+            {
+                if (ChildObject->GetWorld() != this)
+                    return false;
+
+                if (WComponent* ChildComponent = Cast<WComponent>(ChildObject))
+                {
+                    if (!Owner || ChildComponent->GetOwner() != Owner ||
+                        !Owner->GetComponents().Contains(ChildComponent))
+                        return false;
+                }
+            }
+
+            PendingOwnedObjects.Add(Child);
         }
     }
 
