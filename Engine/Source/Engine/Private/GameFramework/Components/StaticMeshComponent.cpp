@@ -10,7 +10,18 @@ bool WStaticMeshComponent::SetStaticMesh(RStaticMesh* InMesh)
 
     if (StaticMesh.Get() != InMesh)
         StaticMesh = InMesh;
-    StaticMeshAsset.SetPath(InMesh ? InMesh->GetAssetPath() : FString());
+
+    bUsesPrimitiveMeshLibrary = false;
+    StaticMeshAsset.SetPath(FString());
+    if (InMesh)
+    {
+        if (REngine* Engine = GetTypedOuter<REngine>())
+            bUsesPrimitiveMeshLibrary =
+                Engine->GetPrimitiveMeshes().FindType(InMesh, PrimitiveMeshType);
+
+        if (!bUsesPrimitiveMeshLibrary)
+            StaticMeshAsset.SetPath(InMesh->GetAssetPath());
+    }
 
     return RefreshStaticMeshResources();
 }
@@ -22,23 +33,56 @@ void WStaticMeshComponent::Serialize(FArchive& Ar)
     {
         if (RStaticMesh* CurrentMesh = StaticMesh.Get())
         {
-            if (!CurrentMesh->HasAssetPath())
+            EPrimitiveMeshType BuiltInType = EPrimitiveMeshType::Cube;
+            REngine* Engine = GetTypedOuter<REngine>();
+            bUsesPrimitiveMeshLibrary = Engine &&
+                Engine->GetPrimitiveMeshes().FindType(CurrentMesh, BuiltInType);
+
+            if (bUsesPrimitiveMeshLibrary)
+            {
+                PrimitiveMeshType = BuiltInType;
+                StaticMeshAsset.SetPath(FString());
+            }
+            else if (CurrentMesh->HasAssetPath())
+            {
+                StaticMeshAsset.SetPath(CurrentMesh->GetAssetPath());
+            }
+            else
             {
                 Ar.SetError();
                 return;
             }
-            StaticMeshAsset.SetPath(CurrentMesh->GetAssetPath());
+        }
+        else
+        {
+            // Unresolved asset references remain valid authored state.
+            bUsesPrimitiveMeshLibrary = false;
         }
     }
 
+    Ar << bUsesPrimitiveMeshLibrary;
+    Ar << PrimitiveMeshType;
     Ar << StaticMeshAsset;
+
     if (Ar.IsLoading())
+    {
+        const uint8_t TypeValue = static_cast<uint8_t>(PrimitiveMeshType);
+        if (TypeValue > static_cast<uint8_t>(EPrimitiveMeshType::Capsule) ||
+            (bUsesPrimitiveMeshLibrary && !StaticMeshAsset.IsNull()))
+            Ar.SetError();
         StaticMesh.Reset();
+    }
 }
 
 bool WStaticMeshComponent::RefreshStaticMeshResources()
 {
     FThreadContext::CheckGameThread("bool WStaticMeshComponent::RefreshStaticMeshResources");
+
+    if (!StaticMesh.Get() && bUsesPrimitiveMeshLibrary)
+    {
+        if (REngine* Engine = GetTypedOuter<REngine>())
+            StaticMesh = Engine->GetPrimitiveMeshes().Get(PrimitiveMeshType);
+    }
 
     if (!StaticMesh.Get() && !StaticMeshAsset.IsNull())
     {

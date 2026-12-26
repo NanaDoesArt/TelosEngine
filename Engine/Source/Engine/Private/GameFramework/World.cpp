@@ -249,6 +249,12 @@ void RWorld::BeginPlay()
     BegunPlayObjectIds.Empty();
     BegunPlayObjectIds.Reserve(WorldObjectIds.Num());
 
+    // The game rule is a runtime policy object, not a persistent WorldObject.
+    // Start it explicitly before draining the queue so any actors it spawns are
+    // included in this same BeginPlay work cycle.
+    if (GameRule && BegunPlayObjectIds.Add(GameRule->GetUniqueID()))
+        GameRule->BeginPlay();
+
     // This is a work queue, not a repeated search through the complete object list.
     // RegisterWorldObject appends objects spawned by BeginPlay callbacks to this queue.
     for (uint64_t ObjectId : WorldObjectIds)

@@ -9,12 +9,12 @@ class RStaticMesh;
 
 enum class EPrimitiveMeshType : uint8_t
 {
-    Cube,
-    Plane,
-    Sphere,
-    Cylinder,
-    Cone,
-    Capsule
+    Cube = 0,
+    Plane = 1,
+    Sphere = 2,
+    Cylinder = 3,
+    Cone = 4,
+    Capsule = 5
 };
 
 // Lazily creates and caches engine-owned unit primitive meshes. The returned
@@ -26,6 +26,7 @@ public:
     explicit FPrimitiveMeshLibrary(REngine& InEngine);
 
     RStaticMesh* Get(EPrimitiveMeshType Type);
+    bool FindType(const RStaticMesh* Mesh, EPrimitiveMeshType& OutType) const;
 
     RStaticMesh* Cube() { return Get(EPrimitiveMeshType::Cube); }
     RStaticMesh* Plane() { return Get(EPrimitiveMeshType::Plane); }

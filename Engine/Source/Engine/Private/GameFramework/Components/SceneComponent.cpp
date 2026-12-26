@@ -3,6 +3,7 @@
 #include "Async/ThreadContext.h"
 #include "Object/Object.h"
 #include "Serialization.h"
+#include "Object/ObjectSerialization.h"
 
 #include <cmath>
 
@@ -55,7 +56,7 @@ void WSceneComponent::Serialize(FArchive& Ar)
     Ar << RelativeTransform.Scale.X;
     Ar << RelativeTransform.Scale.Y;
     Ar << RelativeTransform.Scale.Z;
-    Ar << AttachParent;
+    SerializeObjectReference(Ar, AttachParent);
 
     if (Ar.IsLoading())
         ComponentTransform = RelativeTransform;

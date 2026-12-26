@@ -43,7 +43,7 @@ void WComponent::RefreshRegistration(bool bForce)
         return;
 
     UnregisterComponent();
-    if (!CurrentWorld)
+    if (!CurrentWorld || !CurrentWorld->IsRuntimeContextReady())
         return;
 
     RegisteredWorld = CurrentWorld;

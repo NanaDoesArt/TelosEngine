@@ -3,6 +3,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/PrimitiveMeshLibrary.h"
 #include "Engine/WorldPackage.h"
+#include "Object/ObjectSerialization.h"
+#include "Serialization.h"
 #include "GameFramework/GameInstance.h"
 #include "GameFramework/World.h"
 
@@ -256,6 +258,7 @@ bool REngine::RegisterWorldContext(
     }
 
     World->SetGameInstance(InGameInstance);
+    World->SetRuntimeContextReady(true);
     World->InitializeSubsystems();
     if (bRebuildRuntimeState && !World->RebuildRuntimeStateAfterLoad())
     {
@@ -264,6 +267,7 @@ bool REngine::RegisterWorldContext(
         // Component OnUnregister callbacks must run while the renderer scene still
         // exists. Destroy children first, then retire the now-empty scene.
         World->DestroyChildren();
+        World->SetRuntimeContextReady(false);
         DestroyRendererScene(World->GetUniqueID());
         return false;
     }
@@ -279,6 +283,10 @@ bool REngine::RegisterWorldContext(
         SetActiveWorld(World);
 
     OnWorldLoaded.Broadcast(World, Type);
+    if (bHasStarted &&
+        (Type == EWorldContextType::Game ||
+         Type == EWorldContextType::PlayInEditor))
+        World->BeginPlay();
     return true;
 }
 
@@ -290,6 +298,78 @@ RWorld* REngine::LoadWorldPackage(
 {
     return FWorldPackageManager::LoadWorld(
         *this, PackagePath, Type, InGameInstance, OutError);
+}
+
+RWorld* REngine::DuplicateWorld(
+    RWorld* SourceWorld,
+    EWorldContextType Type,
+    RGameInstance* InGameInstance,
+    FString* OutError)
+{
+    FThreadContext::CheckGameThread("REngine::DuplicateWorld");
+    if (OutError)
+        OutError->Empty();
+
+    bool bSourceIsRegistered = false;
+    for (const FWorldContext& Context : WorldContexts)
+        bSourceIsRegistered = bSourceIsRegistered || Context.World == SourceWorld;
+    if (!SourceWorld || !bSourceIsRegistered)
+    {
+        if (OutError)
+            *OutError = FString("The source World must be registered with this Engine.");
+        return nullptr;
+    }
+
+    TArray<uint8_t> GraphBytes;
+    FMemoryWriter Writer(GraphBytes);
+    if (!SaveObjectGraph(Writer, SourceWorld) || Writer.IsError())
+    {
+        if (OutError)
+            *OutError = FString(
+                "The source World object graph could not be serialized for duplication.");
+        return nullptr;
+    }
+
+    const FClassInfo* WorldClass =
+        FObjectRegistry::Get().FindClass(RWorld::StaticClassName());
+    if (!WorldClass)
+    {
+        if (OutError)
+            *OutError = FString("The World class is not registered.");
+        return nullptr;
+    }
+
+    FMemoryReader Reader(GraphBytes);
+    RObject* DuplicateRoot = nullptr;
+    const bool bDuplicated = DuplicateObjectGraph(
+        Reader, DuplicateRoot, this, WorldClass, WorldClass);
+    if (!bDuplicated || Reader.IsError() || !Reader.IsAtEnd())
+    {
+        if (DuplicateRoot &&
+            FObjectRegistry::Get().IsRegisteredInstance(DuplicateRoot))
+            Destroy(DuplicateRoot);
+        if (OutError)
+            *OutError = FString(
+                "The World graph could not be duplicated with fresh object identities.");
+        return nullptr;
+    }
+
+    RWorld* DuplicatedWorld = Cast<RWorld>(DuplicateRoot);
+    if (!DuplicatedWorld ||
+        !RegisterWorldContext(DuplicatedWorld, Type, InGameInstance, FString(), true))
+    {
+        if (DuplicatedWorld)
+            Destroy(DuplicatedWorld);
+        else if (DuplicateRoot)
+            Destroy(DuplicateRoot);
+
+        if (OutError)
+            *OutError = FString(
+                "The duplicated World could not initialize its runtime context.");
+        return nullptr;
+    }
+
+    return DuplicatedWorld;
 }
 
 bool REngine::SaveWorldPackage(RWorld* World, FString* OutError)
@@ -508,6 +588,7 @@ bool REngine::ExecuteRenderThreadCommand(FRenderThread::FCommand Command)
 
 void REngine::Start()
 {
+    bHasStarted = true;
     for (const FWorldContext& Context : WorldContexts)
         if (Context.World &&
             (Context.Type == EWorldContextType::Game ||

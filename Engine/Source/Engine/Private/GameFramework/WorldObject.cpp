@@ -4,6 +4,7 @@
 #include "GameFramework/Components/Component.h"
 #include "GameFramework/Components/SceneComponent.h"
 #include "Serialization.h"
+#include "Object/ObjectSerialization.h"
 
 WObject::WObject()
 {
@@ -18,8 +19,8 @@ RWorld* WObject::GetWorld() const
 void WObject::Serialize(FArchive& Ar)
 {
     RObject::Serialize(Ar);
-    Ar << RootComponent;
-    Ar << Components;
+    SerializeObjectReference(Ar, RootComponent);
+    SerializeObjectReferenceArray(Ar, Components);
 }
 
 void WObject::RegisterComponent(WComponent* Component)

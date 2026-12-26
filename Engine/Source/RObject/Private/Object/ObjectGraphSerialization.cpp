@@ -291,12 +291,15 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
     return !Ar.IsError();
 }
 
-bool LoadObjectGraph(
+namespace
+{
+bool LoadObjectGraphInternal(
     FArchive& Ar,
     RObject*& OutRoot,
     RObject* Outer,
     const FClassInfo* RequiredBaseClass,
-    const FClassInfo* RequiredExactClass)
+    const FClassInfo* RequiredExactClass,
+    bool bGenerateNewIdentities)
 {
     OutRoot = nullptr;
     if (Ar.IsSaving() || !Outer)
@@ -309,7 +312,8 @@ bool LoadObjectGraph(
     Ar << Tag;
     Ar << Version;
     if (Ar.IsError() || Tag != ObjectGraphTag ||
-        Version == 0 || Version > ObjectGraphVersion)
+        Version == 0 || Version > ObjectGraphVersion ||
+        (bGenerateNewIdentities && Version < 2u))
     {
         Ar.SetError();
         return false;
@@ -510,7 +514,7 @@ bool LoadObjectGraph(
         }
         if (Index == 0)
             Root = Record.Object;
-        if (Record.Version >= 2 &&
+        if (!bGenerateNewIdentities && Record.Version >= 2 &&
             !Registry.RestorePersistentID(Record.Object, Record.PersistentID))
         {
             Ar.SetError();
@@ -524,7 +528,11 @@ bool LoadObjectGraph(
     {
         ObjectsByPersistentID.reserve(Records.size());
         for (const FGraphRecord& Record : Records)
-            ObjectsByPersistentID.emplace(Record.Object->GetPersistentID().CStr(), Record.Object);
+            ObjectsByPersistentID.emplace(
+                (bGenerateNewIdentities
+                    ? Record.PersistentID
+                    : Record.Object->GetPersistentID()).CStr(),
+                Record.Object);
     }
     catch (...)
     {
@@ -557,4 +565,28 @@ bool LoadObjectGraph(
     Registry.CommitObjectGraphLoad(CreatedInstanceIDs);
     OutRoot = Root;
     return true;
+}
+
+}
+
+bool LoadObjectGraph(
+    FArchive& Ar,
+    RObject*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredBaseClass,
+    const FClassInfo* RequiredExactClass)
+{
+    return LoadObjectGraphInternal(
+        Ar, OutRoot, Outer, RequiredBaseClass, RequiredExactClass, false);
+}
+
+bool DuplicateObjectGraph(
+    FArchive& Ar,
+    RObject*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredBaseClass,
+    const FClassInfo* RequiredExactClass)
+{
+    return LoadObjectGraphInternal(
+        Ar, OutRoot, Outer, RequiredBaseClass, RequiredExactClass, true);
 }

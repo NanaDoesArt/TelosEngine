@@ -44,6 +44,7 @@ public:
     void DispatchInputEvent(const FApplicationEvent& Event);
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
+    bool IsRuntimeContextReady() const { return bRuntimeContextReady; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     // World objects (actors) are the direct WObject children of the World. Components
@@ -78,6 +79,7 @@ private:
     friend class WCameraComponent;
     friend class WLightComponent;
     void SetGameInstance(RGameInstance* InGameInstance) { GameInstance = InGameInstance; }
+    void SetRuntimeContextReady(bool bReady) { bRuntimeContextReady = bReady; }
 
     void RegisterWorldObject(WObject& WorldObject);
     void UnregisterWorldObject(uint64_t ObjectId);
@@ -117,6 +119,7 @@ private:
     RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;
     bool bIsBeginningPlay = false;
+    bool bRuntimeContextReady = false;
     FString PendingGameRuleClassPath;
 };
 

@@ -17,7 +17,7 @@
 namespace
 {
     constexpr uint32_t WorldPackageTag = 0x50414D54u; // "TMAP"
-    constexpr uint32_t WorldPackageVersion = 1u;
+    constexpr uint32_t WorldPackageVersion = 2u;
     constexpr uint64_t MaximumWorldPackageBytes = 1024ull * 1024ull * 1024ull;
     constexpr std::string_view ProjectPackageRoot = FAssetManager::ProjectContentPackagePath;
 
@@ -189,7 +189,7 @@ bool FWorldPackageManager::SaveWorld(
 
     if (Archive.IsError())
         return SetError(OutError,
-            "The World object graph could not be serialized. Every placed object and component must provide serializable authored state, and mesh/material assignments must reference saved assets.");
+            "The World object graph could not be serialized. Every placed object and component must provide serializable authored state, and mesh/material assignments must reference saved assets or the engine primitive library.");
 
     if (Bytes.Num() <= 0 ||
         static_cast<uint64_t>(Bytes.Num()) > MaximumWorldPackageBytes)

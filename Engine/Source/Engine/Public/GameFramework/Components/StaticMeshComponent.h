@@ -3,6 +3,7 @@
 #include "EngineAPI.h"
 #include "GameFramework/Components/MeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/PrimitiveMeshLibrary.h"
 #include "Templates/SharedObjectPtr.h"
 
 #include "StaticMeshComponent.generated.h"
@@ -30,5 +31,7 @@ private:
 
     RPROPERTY()
     FAssetReference StaticMeshAsset;
+    bool bUsesPrimitiveMeshLibrary = false;
+    EPrimitiveMeshType PrimitiveMeshType = EPrimitiveMeshType::Cube;
     TSharedObjectPtr<RStaticMesh> StaticMesh;
 };

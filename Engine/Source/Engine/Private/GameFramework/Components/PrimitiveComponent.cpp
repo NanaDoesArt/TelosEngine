@@ -23,27 +23,33 @@ void WPrimitiveComponent::SerializePrimitiveState(
     Ar << GeometryRangeOverrideFirst;
     Ar << GeometryRangeOverrideVertexOffset;
 
-    // RenderCore buffers, shader programs, textures and resolved material
-    // snapshots are device/runtime state. A raw primitive without an asset-backed
-    // reconstruction path must not silently save as an empty component.
-    if (Ar.IsSaving() && !bGeometryIsAssetBacked)
+    // Shader bindings and other transient render overrides have no saved source.
+    // A static-mesh component restores geometry and material state from asset references.
+    if (Ar.IsSaving())
     {
-        if (RenderData.VertexBuffer.IsValid() ||
-            RenderData.IndexBuffer.IsValid() ||
-            RenderData.IndirectArguments.IsValid() ||
+        if (RenderData.IndirectArguments.IsValid() ||
             RenderData.TileBounds.IsValid() ||
             RenderData.TileCommandSource.IsValid() ||
             RenderData.TileVisibilityProgram.IsValid() ||
             RenderData.Program.IsValid() ||
             RenderData.ShaderSource.IsValid() ||
-            RenderData.ResolvedMaterial.IsValid() ||
             RenderData.ViewProjectionUniformOverride.IsValid() ||
             RenderData.WorldTransformUniform.IsValid() ||
             RenderData.BaseColorSampler.IsValid() ||
-            RenderData.BaseColorTexture.IsValid() ||
-            RenderData.VertexCount != 0 ||
-            RenderData.IndexCount != 0 ||
-            RenderData.bHasBounds)
+            RenderData.BaseColorTexture.IsValid())
+        {
+            Ar.SetError();
+            return;
+        }
+
+        // Raw primitives have no asset from which geometry can be rebuilt.
+        if (!bGeometryIsAssetBacked &&
+            (RenderData.VertexBuffer.IsValid() ||
+             RenderData.IndexBuffer.IsValid() ||
+             RenderData.ResolvedMaterial.IsValid() ||
+             RenderData.VertexCount != 0 ||
+             RenderData.IndexCount != 0 ||
+             RenderData.bHasBounds))
         {
             Ar.SetError();
         }

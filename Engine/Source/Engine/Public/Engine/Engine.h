@@ -85,6 +85,11 @@ public:
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
+    RWorld* DuplicateWorld(
+        RWorld* SourceWorld,
+        EWorldContextType Type,
+        RGameInstance* InGameInstance = nullptr,
+        FString* OutError = nullptr);
     RWorld* LoadWorldPackage(
         const FString& PackagePath,
         EWorldContextType Type,
@@ -185,5 +190,6 @@ private:
     TArray<TSharedObjectPtr<RAsset>> InitializedStaticMeshAssets;
     TUniquePtr<FPrimitiveMeshLibrary> PrimitiveMeshes;
     bool bOwnsProjectContentPackageMount = false;
+    bool bHasStarted = false;
 };
 extern Engine_API class REngine* GEngine;

@@ -377,6 +377,25 @@ RStaticMesh* FPrimitiveMeshLibrary::Get(EPrimitiveMeshType Type)
     return CachedMeshes[Index];
 }
 
+bool FPrimitiveMeshLibrary::FindType(
+    const RStaticMesh* Mesh,
+    EPrimitiveMeshType& OutType) const
+{
+    FThreadContext::CheckGameThread("FPrimitiveMeshLibrary::FindType");
+    if (!Mesh)
+        return false;
+
+    for (uint8_t Index = 0; Index < 6; ++Index)
+    {
+        if (CachedMeshes[Index] == Mesh)
+        {
+            OutType = static_cast<EPrimitiveMeshType>(Index);
+            return true;
+        }
+    }
+    return false;
+}
+
 RStaticMesh* FPrimitiveMeshLibrary::Create(EPrimitiveMeshType Type)
 {
     if (!Engine)

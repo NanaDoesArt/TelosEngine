@@ -93,11 +93,98 @@ bool LoadObject(
 }
 
 
+// Serializes one typed RObject reference through the archive's active reference
+// policy. Object graph save/load installs the persistent-ID resolver on that archive;
+// this helper deliberately does not define a separate identity format.
+template <typename TObject>
+bool SerializeObjectReference(FArchive& Ar, TObject*& Object)
+{
+    static_assert(std::is_base_of_v<RObject, TObject>,
+        "SerializeObjectReference requires an RObject-derived type.");
+
+    void* Reference = nullptr;
+    if (Ar.IsSaving() && Object)
+        Reference = static_cast<void*>(static_cast<RObject*>(Object));
+    if (!Ar.SerializeReference(Reference))
+        return false;
+
+    if (Ar.IsLoading())
+    {
+        RObject* LoadedObject = static_cast<RObject*>(Reference);
+        TObject* TypedObject = Cast<TObject>(LoadedObject);
+        if (LoadedObject && !TypedObject)
+        {
+            Ar.SetError();
+            return false;
+        }
+        Object = TypedObject;
+    }
+    return !Ar.IsError();
+}
+
+template <typename TObject>
+bool SerializeObjectReferenceArray(FArchive& Ar, TArray<TObject*>& Objects)
+{
+    static_assert(std::is_base_of_v<RObject, TObject>,
+        "SerializeObjectReferenceArray requires an RObject-derived element type.");
+
+    uint32_t Count = 0;
+    if (Ar.IsSaving())
+    {
+        if (static_cast<uint64_t>(Objects.Num()) > Ar.GetMaxContainerElements())
+        {
+            Ar.SetError();
+            return false;
+        }
+        Count = static_cast<uint32_t>(Objects.Num());
+    }
+
+    Ar << Count;
+    if (Ar.IsError())
+        return false;
+
+    if (Ar.IsLoading())
+    {
+        if (static_cast<uint64_t>(Count) > Ar.GetMaxContainerElements() ||
+            Count > static_cast<uint32_t>(TArray<TObject*>::MaxSize))
+        {
+            Ar.SetError();
+            return false;
+        }
+        Objects.Empty();
+        Objects.Reserve(static_cast<int32_t>(Count));
+    }
+
+    for (uint32_t Index = 0; Index < Count; ++Index)
+    {
+        TObject* Object = Ar.IsSaving()
+            ? Objects[static_cast<int32_t>(Index)]
+            : nullptr;
+        if (!SerializeObjectReference(Ar, Object) || !Object)
+        {
+            Ar.SetError();
+            return false;
+        }
+        if (Ar.IsLoading())
+            Objects.Add(Object);
+    }
+    return !Ar.IsError();
+}
+
 // Object graph operations discover references through RObject reflection. Loading
 // registers every member before deserializing any payload, enabling forward and
 // cyclic references without retaining pointers into growable containers.
 RObject_API bool SaveObjectGraph(FArchive& Ar, RObject* Root);
 RObject_API bool LoadObjectGraph(
+    FArchive& Ar,
+    RObject*& OutRoot,
+    RObject* Outer,
+    const FClassInfo* RequiredBaseClass = nullptr,
+    const FClassInfo* RequiredExactClass = nullptr);
+
+// Creates a second instance of an existing graph. Source persistent IDs are used
+// only to remap internal references; cloned objects retain their new identities.
+RObject_API bool DuplicateObjectGraph(
     FArchive& Ar,
     RObject*& OutRoot,
     RObject* Outer,
