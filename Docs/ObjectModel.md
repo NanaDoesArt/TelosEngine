@@ -159,7 +159,8 @@ class, serializing the properties declared at each level. Custom
 or special encodings, but must call the parent implementation exactly once and
 must not write reflected properties a second time.
 
-Object record version 3 stores the default-subobject name. During graph loading,
+Object record version 4 stores the current reflected-property payload contract; its
+header also includes the persistent identity and default-subobject name. During graph loading,
 a named record reuses the matching subobject already created from its owner's
 CDO; it is not constructed a second time. Graph discovery includes named default
 subobjects automatically because they are part of the owning object's declared
