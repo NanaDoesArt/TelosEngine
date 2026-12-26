@@ -843,10 +843,14 @@ namespace
                 TArray<uint8_t> Payload;
                 FMemoryWriter Writer(Payload);
                 Archive.CopySettingsTo(Writer);
-                const uint64_t PayloadSize = static_cast<uint64_t>(Payload.Num());
                 if (!SerializeReflectedProperty(Writer, Value, *Property, Depth + 1) ||
-                    Writer.IsError() ||
-                    PayloadSize > MaxReflectedPropertyPayloadBytes - TotalPayloadBytes)
+                    Writer.IsError())
+                {
+                    Archive.SetError();
+                    return false;
+                }
+                const uint64_t PayloadSize = static_cast<uint64_t>(Payload.Num());
+                if (PayloadSize > MaxReflectedPropertyPayloadBytes - TotalPayloadBytes)
                 {
                     Archive.SetError();
                     return false;
