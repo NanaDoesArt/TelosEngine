@@ -14,11 +14,11 @@
  // persistent identity, optional default-subobject name and virtual Serialize() payload.
  // The Outer is supplied by the graph loader before construction.
  // ==============================================================================
- 
- // "TOBJ" in little-endian byte order.
- inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
- 
- // Writes one record for Object. Returns false and marks the archive on a defect.
+
+// "TOBJ" in little-endian byte order.
+inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
+
+// Writes one record for Object. Returns false and marks the archive on a defect.
 RObject_API bool SaveObject(FArchive& Ar, RObject* Object);
 
 // Reads one record, resolves and constructs its class, and calls the virtual Serialize().
