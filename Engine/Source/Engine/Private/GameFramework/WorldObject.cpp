@@ -166,8 +166,9 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     // Reparenting changes the World inherited by every descendant. Walk the
     // complete RObject ownership tree, including non-world-object intermediaries.
-    CollectAllOwnedObjectIDs(*this, ChildObjectSnapshot);
-    for (uint64_t ChildId : ChildObjectSnapshot)
+    TArray<uint64_t> PendingIDs;
+    CollectAllOwnedObjectIDs(*this, PendingIDs);
+    for (uint64_t ChildId : PendingIDs)
     {
         RObject* Child = FObjectRegistry::Get().FindInstance(ChildId);
         if (WComponent* Component = Cast<WComponent>(Child))
