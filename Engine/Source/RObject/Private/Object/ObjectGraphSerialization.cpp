@@ -255,6 +255,8 @@ namespace
 
 bool SaveObjectGraph(FArchive& Ar, RObject* Root)
 {
+    try
+    {
     if (Ar.IsLoading() || !Root)
     {
         Ar.SetError();
@@ -313,6 +315,12 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
             return false;
     }
     return !Ar.IsError();
+    }
+    catch (...)
+    {
+        Ar.SetError();
+        return false;
+    }
 }
 
 namespace
