@@ -222,16 +222,14 @@ bool FAssetManager::MountPackage(
 
         FMemoryReader Archive(Bytes);
         uint32_t Tag = 0;
-        uint32_t Version = 0;
         FString StoredPackagePath;
         FString PersistentID;
         Archive << Tag;
-        Archive << Version;
         Archive << StoredPackagePath;
         Archive << PersistentID;
 
         if (Archive.IsError() || !Archive.IsAtEnd() ||
-            Tag != AssetFileFormat::PackageTag || Version != AssetFileFormat::PackageVersion ||
+            Tag != AssetFileFormat::PackageTag ||
             StoredPackagePath != PackagePath || PersistentID.IsEmpty() ||
             !Registry.RestorePersistentID(Package, PersistentID))
         {
@@ -244,11 +242,9 @@ bool FAssetManager::MountPackage(
         TArray<uint8_t> Bytes;
         FMemoryWriter Archive(Bytes);
         uint32_t Tag = AssetFileFormat::PackageTag;
-        uint32_t Version = AssetFileFormat::PackageVersion;
         FString StoredPackagePath = PackagePath;
         FString PersistentID = Package->GetPersistentID();
         Archive << Tag;
-        Archive << Version;
         Archive << StoredPackagePath;
         Archive << PersistentID;
         if (Archive.IsError() || !WriteAssetFile(PackageFile, Bytes, OutError))
@@ -540,11 +536,9 @@ bool FAssetManager::SaveAsset(
     TArray<uint8_t> Bytes;
     FMemoryWriter Archive(Bytes);
     uint32_t Tag = AssetFileFormat::AssetTag;
-    uint32_t Version = AssetFileFormat::AssetVersion;
     FString StoredPath = AssetPath;
     FString StoredClassPath = Asset->GetClass()->GetPath();
     Archive << Tag;
-    Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
     if (!Archive.IsError() && !SaveObjectGraph(Archive, Asset))
@@ -667,26 +661,26 @@ RAsset* FAssetManager::LoadAsset(
 
     FMemoryReader Archive(Bytes);
     uint32_t Tag = 0;
-    uint32_t Version = 0;
     FString StoredPath;
     FString StoredClassPath;
     Archive << Tag;
-    Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
 
+    const FClassInfo* StoredAssetClass = StoredClassPath.IsEmpty()
+        ? nullptr : Registry.ResolveClass(StoredClassPath);
     if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
-        Version != AssetFileFormat::AssetVersion ||
-        StoredPath != AssetPath || StoredClassPath.IsEmpty() ||
-        StoredClassPath != AssetData->ClassPath)
+        StoredPath != AssetPath || !StoredAssetClass ||
+        StoredClassPath != AssetData->ClassPath ||
+        !StoredAssetClass->IsChildOf(RequiredBaseClass))
     {
-        SetError(OutError, "The asset file header is invalid or does not match its registry metadata.");
+        SetError(OutError, "The asset file header is invalid or does not match its registered asset class.");
         return nullptr;
     }
 
     RObject* RootObject = nullptr;
     const bool bGraphLoaded =
-        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass);
+        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass, StoredAssetClass);
     if (!bGraphLoaded || Archive.IsError() || !Archive.IsAtEnd())
     {
         // LoadObjectGraph rolls back failed reconstructions. A successful graph

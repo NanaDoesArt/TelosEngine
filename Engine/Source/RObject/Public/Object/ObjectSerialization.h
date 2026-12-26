@@ -1,7 +1,7 @@
 #pragma once
 
 #include "RObjectAPI.h"
-#include "Archive.h"
+#include "Serialization.h"
 #include "Object/Object.h"
 #include <cstdint>
 #include <type_traits>
@@ -10,40 +10,15 @@
 // RObject record envelope
 //
 // An RObject is reconstructed from its concrete class, not from the static type of the
-// pointer that happens to be serialized. The record therefore stores the class's canonical
-// reflected path in front of the payload produced by the virtual Serialize():
-//
-//     uint32_t Tag       ('TOBJ')
-//     uint32_t Version
-//     FString  ClassPath (/Script/<Module>.<Namespace>.<Type>)
-//     FString  PersistentID (version 2+, stable identity of this object instance)
-//     FString  DefaultSubobjectName (version 3+, empty for ordinary objects)
-//     payload            (the class's Serialize)
-//
-// Version 2 adds PersistentID; version 3 identifies named default subobjects so a loader can
-// reuse the object already instantiated from its owner's CDO. Version 4 uses the automatic
-// reflected-property payload contract.
-//
-// The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
-// where a child belongs before it can create it, so LoadObject() takes the outer from the
-// caller.
-//
-// Class-identity policy:
-//   - RequiredBaseClass is a hard compatibility contract. A stored class that does not derive
-//     from it is rejected before the constructor runs.
-//   - RequiredExactClass is the configuration-wins rule. When a config file is the authority
-//     for which class boots, pass the configured class here: a save made with a different
-//     class then fails instead of silently running another subclass.
-//   - Passing only RequiredBaseClass lets the save's recorded class win among that base's
-//     descendants. Do not mix the two policies in one load path.
+// pointer that happens to be serialized. The current-build record stores the class path,
+// persistent identity, optional default-subobject name and virtual Serialize() payload.
+// The Outer is supplied by the graph loader before construction.
 // ==============================================================================
 
 // "TOBJ" in little-endian byte order.
 inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
-inline constexpr uint32_t ObjectRecordVersion = 4u;
 
-// Writes one record for Object. Returns false and marks the archive on a defect. The caller
-// is responsible for choosing the archive's outer file header/version, if any.
+// Writes one record for Object. Returns false and marks the archive on a defect.
 RObject_API bool SaveObject(FArchive& Ar, RObject* Object);
 
 // Reads one record, resolves and constructs its class, and calls the virtual Serialize().
@@ -185,6 +160,11 @@ RObject_API bool LoadObjectGraph(
 
 // Creates a second instance of an existing graph. Source persistent IDs are used
 // only to remap internal references; cloned objects retain their new identities.
+//
+// The input archive must contain bytes produced by SaveObjectGraph() while its
+// purpose was EArchivePurpose::Duplicate. Set that purpose on the saving archive
+// before SaveObjectGraph(); this loader scopes Duplicate purpose for the read and
+// restores the archive's previous purpose when it returns.
 RObject_API bool DuplicateObjectGraph(
     FArchive& Ar,
     RObject*& OutRoot,

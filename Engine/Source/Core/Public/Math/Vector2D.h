@@ -115,3 +115,7 @@ namespace Math
     template <typename T> inline const TVector2<T> TVector2<T>::ZeroVector(T(0), T(0));
     template <typename T> inline const TVector2<T> TVector2<T>::UnitVector(T(1), T(1));
 }
+
+// Common public aliases used by engine and game properties.
+using FVector2f = Math::TVector2<float>;
+using FVector2d = Math::TVector2<double>;

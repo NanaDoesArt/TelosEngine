@@ -150,6 +150,19 @@ protected:
         (void)NewOuter;
     }
 
+    // Called on the moved object and its descendants after a live Outer-chain change.
+    // Descendants keep their immediate Outer, but typed Outer lookups (World, owner, etc.)
+    // may differ.
+    virtual void OnOuterHierarchyChanged(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter)
+    {
+        (void)ChangedAncestor;
+        (void)PreviousOuter;
+        (void)NewOuter;
+    }
+
     // Protected so that game code cannot construct an RObject anywhere but through the registry.
     // A class that needs a hand-written factory (or a test) exposes its own static MakeInstance(),
     // because a member of a derived class is allowed to call these.

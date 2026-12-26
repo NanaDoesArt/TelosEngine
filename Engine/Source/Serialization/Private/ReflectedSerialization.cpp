@@ -3,12 +3,18 @@
 
 #include <cstring>
 #include <limits>
+#include <type_traits>
 
 namespace
 {
-    bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
+    constexpr uint32_t MaxReflectedValueDepth = 256;
+    bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth = 0);
     bool SerializeReflectedValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
-
+    bool SerializePropertyValue(FArchive& Archive, void* Value, const FPropertyValueInfo& Info, uint32_t Depth = 0);
+    bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array, uint32_t Depth = 0);
+    bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map, uint32_t Depth = 0);
+    bool SerializeProperties(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth = 0);
+    bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth = 0);
     bool SerializePrimitive(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
         if (!Value)
@@ -63,7 +69,6 @@ namespace
         static_assert(std::is_integral_v<TUnderlying> && !std::is_same_v<TUnderlying, bool>);
 
         if (!Value ||
-            Type.EnumUnderlyingSize != sizeof(TUnderlying) ||
             Type.bEnumUnderlyingSigned != std::is_signed_v<TUnderlying>)
         {
             Archive.SetError();
@@ -153,21 +158,78 @@ namespace
         return Archive.SerializeReference(Reference);
     }
 
-    bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array)
+
+    bool IsSupportedReflectedValueType(const FTypeInfo& Type)
     {
-        if (!Value || !Array.IsArray() ||
-            (!Array.bElementsAreReferences && (!Array.ElementType ||
-             Array.ElementType->Kind == ETypeKind::Class ||
-             (Array.ElementType->Kind == ETypeKind::Primitive && !IsSupportedPrimitiveType(*Array.ElementType)))))
+        if (Type.Kind == ETypeKind::Class)
+            return false;
+        if (Type.Kind == ETypeKind::Primitive)
+            return IsSupportedPrimitiveType(Type);
+        if (Type.Kind == ETypeKind::Enum)
+            return Type.EnumUnderlyingTypeName != nullptr;
+        return Type.Kind == ETypeKind::Struct;
+    }
+
+    bool SerializePropertyValue(FArchive& Archive, void* Value, const FPropertyValueInfo& Info, uint32_t Depth)
+    {
+        if (!Value || Archive.IsError() || Depth >= MaxReflectedValueDepth)
         {
             Archive.SetError();
             return false;
         }
 
-        // Registration records save and load capabilities separately. A save-only array
-        // (for example, an element type that cannot be default-constructed) must not be
-        // asked to decode into an empty destination.
-        if ((Archive.IsSaving() && (!Array.Num || !Array.GetConst)) ||
+        switch (Info.Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference:
+        {
+            if (Archive.IsSaving())
+            {
+                if (!Info.ResolveReference)
+                {
+                    Archive.SetError();
+                    return false;
+                }
+                void* Object = Info.ResolveReference(Value);
+                return SerializeReference(Archive, Object);
+            }
+
+            void* Object = nullptr;
+            if (!Info.AssignReference || !SerializeReference(Archive, Object) ||
+                !Info.AssignReference(Value, Object))
+            {
+                Archive.SetError();
+                return false;
+            }
+            return !Archive.IsError();
+        }
+        case EPropertyValueKind::Array:
+            return SerializeArray(Archive, Value, Info.Array, Depth + 1);
+        case EPropertyValueKind::Map:
+            return SerializeMap(Archive, Value, Info.Map, Depth + 1);
+        case EPropertyValueKind::Value:
+            if (!Info.Type || !IsSupportedReflectedValueType(*Info.Type))
+            {
+                Archive.SetError();
+                return false;
+            }
+            return SerializeValue(Archive, Value, *Info.Type, Depth + 1);
+        default:
+            Archive.SetError();
+            return false;
+        }
+    }
+
+    bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array, uint32_t Depth)
+    {
+        if (!Value || Archive.IsError() || Depth >= MaxReflectedValueDepth ||
+            !Array.IsArray() || !Array.Num || !Array.GetConst ||
+            (Array.ElementValueInfo == nullptr && !Array.bElementsAreReferences && !Array.ElementType))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        if ((Archive.IsSaving() && !Array.CanSave()) ||
             (Archive.IsLoading() && !Array.CanLoad()))
         {
             Archive.SetError();
@@ -194,14 +256,14 @@ namespace
         {
             if (static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements() ||
                 Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
-                !Array.AddDefault)
+                !Array.Clear || !Array.AddDefault)
             {
                 Archive.SetError();
                 return false;
             }
 
-            // A load replaces the destination array. If a later element fails, the archive
-            // reports failure and the array may contain the successfully decoded prefix.
+            // The destination is replaced after the count passes its safety bound. A later
+            // decode failure leaves the successfully decoded prefix, matching flat arrays.
             Array.Clear(Value);
             for (uint32_t Index = 0; Index < Count; ++Index)
             {
@@ -211,7 +273,13 @@ namespace
                     Archive.SetError();
                     return false;
                 }
-                if (Array.bElementsAreReferences)
+
+                if (Array.ElementValueInfo)
+                {
+                    if (!SerializePropertyValue(Archive, Element, *Array.ElementValueInfo, Depth + 1))
+                        return false;
+                }
+                else if (Array.bElementsAreReferences)
                 {
                     void* Object = nullptr;
                     if (!SerializeReference(Archive, Object) ||
@@ -221,24 +289,30 @@ namespace
                         return false;
                     }
                 }
-                else if (!SerializeValue(Archive, Element, *Array.ElementType))
+                else if (!SerializeValue(Archive, Element, *Array.ElementType, Depth + 1))
                 {
-                    Archive.SetError();
                     return false;
                 }
             }
             return !Archive.IsError();
         }
 
-        for (uint32_t Index = 0; Index < Count; ++Index)
+        const int32_t Num = Array.Num(Value);
+        for (int32_t Index = 0; Index < Num; ++Index)
         {
-            const void* Element = Array.GetConst(Value, static_cast<int32_t>(Index));
+            const void* Element = Array.GetConst(Value, Index);
             if (!Element)
             {
                 Archive.SetError();
                 return false;
             }
-            if (Array.bElementsAreReferences)
+
+            if (Array.ElementValueInfo)
+            {
+                if (!SerializePropertyValue(Archive, const_cast<void*>(Element), *Array.ElementValueInfo, Depth + 1))
+                    return false;
+            }
+            else if (Array.bElementsAreReferences)
             {
                 if (!Array.ResolveReference)
                 {
@@ -249,34 +323,25 @@ namespace
                 if (!SerializeReference(Archive, Object))
                     return false;
             }
-            else if (!SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType))
+            else if (!SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType, Depth + 1))
             {
-                Archive.SetError();
                 return false;
             }
         }
         return !Archive.IsError();
     }
 
-    bool IsSupportedMapValueType(const FTypeInfo& Type)
-    {
-        if (Type.Kind == ETypeKind::Class)
-            return false;
-        if (Type.Kind == ETypeKind::Primitive)
-            return IsSupportedPrimitiveType(Type);
-        if (Type.Kind == ETypeKind::Enum)
-            return Type.EnumUnderlyingTypeName != nullptr;
-        return Type.Kind == ETypeKind::Struct;
-    }
-
     struct FMapSaveContext
     {
-        FArchive* Archive;
-        const FTypeInfo* KeyType;
-        const FTypeInfo* ValueType;
+        FArchive* Archive = nullptr;
+        const FPropertyValueInfo* KeyValueInfo = nullptr;
+        const FPropertyValueInfo* MappedValueInfo = nullptr;
+        const FTypeInfo* KeyType = nullptr;
+        const FTypeInfo* ValueType = nullptr;
         bool bValuesAreReferences = false;
         void* (*MapResolveValueReference)(const void*) = nullptr;
         uint32_t SerializedCount = 0;
+        uint32_t Depth = 0;
     };
 
     void SerializeMapEntry(const void* Key, const void* Value, void* RawContext)
@@ -284,13 +349,28 @@ namespace
         auto& Context = *static_cast<FMapSaveContext*>(RawContext);
         if (Context.Archive->IsError())
             return;
-        if (!Key || !Value ||
-            !SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType))
+        if (!Key || !Value)
         {
             Context.Archive->SetError();
             return;
         }
-        if (Context.bValuesAreReferences)
+
+        const bool bKeySerialized = Context.KeyValueInfo
+            ? SerializePropertyValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyValueInfo, Context.Depth + 1)
+            : SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType, Context.Depth + 1);
+        if (!bKeySerialized)
+        {
+            Context.Archive->SetError();
+            return;
+        }
+
+        bool bValueSerialized = false;
+        if (Context.MappedValueInfo)
+        {
+            bValueSerialized = SerializePropertyValue(
+                *Context.Archive, const_cast<void*>(Value), *Context.MappedValueInfo, Context.Depth + 1);
+        }
+        else if (Context.bValuesAreReferences)
         {
             if (!Context.MapResolveValueReference)
             {
@@ -298,10 +378,15 @@ namespace
                 return;
             }
             void* Object = Context.MapResolveValueReference(Value);
-            if (!SerializeReference(*Context.Archive, Object))
-                return;
+            bValueSerialized = SerializeReference(*Context.Archive, Object);
         }
-        else if (!SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType))
+        else
+        {
+            bValueSerialized = Context.ValueType &&
+                SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType, Context.Depth + 1);
+        }
+
+        if (!bValueSerialized)
         {
             Context.Archive->SetError();
             return;
@@ -309,20 +394,32 @@ namespace
         ++Context.SerializedCount;
     }
 
-    bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map)
+    bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map, uint32_t Depth)
     {
-        if (!Value || !Map.IsMap() || !Map.KeyType ||
-            (!Map.bValuesAreReferences && (!Map.ValueType || !IsSupportedMapValueType(*Map.ValueType))) ||
-            !IsSupportedMapValueType(*Map.KeyType) || Map.bKeysAreReferences)
+        if (Archive.IsError() || Depth >= MaxReflectedValueDepth)
         {
             Archive.SetError();
             return false;
         }
 
-        // As with arrays, the metadata declares enumeration and mutation capabilities
-        // separately; a map that can be written cannot necessarily be reconstructed.
-        if ((Archive.IsSaving() && (!Map.Num || !Map.ForEach || !Map.KeyType ||
-                (!Map.bValuesAreReferences && !Map.ValueType))) ||
+        const FPropertyValueInfo* KeyInfo = Map.KeyValueInfo;
+        const FPropertyValueInfo* MappedInfo = Map.MappedValueInfo;
+        const FTypeInfo* KeyType = KeyInfo && KeyInfo->Kind == EPropertyValueKind::Value
+            ? KeyInfo->Type : Map.KeyType;
+        const FTypeInfo* ValueType = MappedInfo && MappedInfo->Kind == EPropertyValueKind::Value
+            ? MappedInfo->Type : Map.ValueType;
+
+        if (!Value || !Map.IsMap() || !Map.Num || !Map.ForEach || !KeyType ||
+            (KeyInfo && KeyInfo->Kind != EPropertyValueKind::Value) ||
+            !IsSupportedReflectedValueType(*KeyType) || Map.bKeysAreReferences ||
+            (!MappedInfo && !Map.bValuesAreReferences && !ValueType) ||
+            (MappedInfo && !MappedInfo->CanSave() && Archive.IsSaving()))
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        if ((Archive.IsSaving() && !Map.CanSave()) ||
             (Archive.IsLoading() && !Map.CanLoad()))
         {
             Archive.SetError();
@@ -347,7 +444,10 @@ namespace
 
         if (Archive.IsSaving())
         {
-            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, Map.bValuesAreReferences, Map.ResolveValueReference, 0 };
+            FMapSaveContext Context{
+                &Archive, KeyInfo, MappedInfo, KeyType, ValueType,
+                Map.bValuesAreReferences, Map.ResolveValueReference, 0, Depth
+            };
             Map.ForEach(Value, &SerializeMapEntry, &Context);
             if (!Archive.IsError() && Context.SerializedCount != Count)
                 Archive.SetError();
@@ -355,13 +455,13 @@ namespace
         }
 
         if (static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements() ||
-            Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+            Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+            !Map.Clear || !Map.CreateKey || !Map.DestroyKey || !Map.FindOrAdd || !Map.Contains)
         {
             Archive.SetError();
             return false;
         }
 
-        // The destination is replaced only after the count has passed its safety bound.
         Map.Clear(Value);
         for (uint32_t Index = 0; Index < Count; ++Index)
         {
@@ -372,7 +472,9 @@ namespace
                 return false;
             }
 
-            const bool bKeyDecoded = SerializeValue(Archive, Key, *Map.KeyType);
+            const bool bKeyDecoded = KeyInfo
+                ? SerializePropertyValue(Archive, Key, *KeyInfo, Depth + 1)
+                : SerializeValue(Archive, Key, *KeyType, Depth + 1);
             if (!bKeyDecoded)
             {
                 Map.DestroyKey(Key);
@@ -381,8 +483,6 @@ namespace
 
             if (Map.Contains(Value, Key))
             {
-                // Duplicate serialized keys are malformed; silently overwriting would
-                // make the decoded result depend on the order of the archive entries.
                 Map.DestroyKey(Key);
                 Archive.SetError();
                 return false;
@@ -395,7 +495,13 @@ namespace
                 Archive.SetError();
                 return false;
             }
-            if (Map.bValuesAreReferences)
+
+            if (MappedInfo)
+            {
+                if (!SerializePropertyValue(Archive, MappedValue, *MappedInfo, Depth + 1))
+                    return false;
+            }
+            else if (Map.bValuesAreReferences)
             {
                 void* Object = nullptr;
                 if (!SerializeReference(Archive, Object) ||
@@ -405,7 +511,7 @@ namespace
                     return false;
                 }
             }
-            else if (!SerializeValue(Archive, MappedValue, *Map.ValueType))
+            else if (!ValueType || !SerializeValue(Archive, MappedValue, *ValueType, Depth + 1))
             {
                 Archive.SetError();
                 return false;
@@ -415,9 +521,9 @@ namespace
         return !Archive.IsError();
     }
 
-    bool SerializeProperties(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    bool SerializeProperties(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth)
     {
-        if (!Value ||
+        if (!Value || Archive.IsError() || Depth >= MaxReflectedValueDepth ||
             (Type.Kind != ETypeKind::Struct && Type.Kind != ETypeKind::Class))
         {
             Archive.SetError();
@@ -432,6 +538,9 @@ namespace
             return !Archive.IsError();
         }
 
+        // Serialized bytes follow the reflected descriptor's property order. This is
+        // a current-build format: changing the reflected layout means regenerating test
+        // data, not maintaining a migration or unknown-field compatibility layer.
         for (const FPropertyInfo& Property : Type.Properties)
         {
             if (Archive.IsError())
@@ -497,37 +606,44 @@ namespace
 
             if (Property.Array.IsArray())
             {
-                if (!SerializeArray(Archive, MemberValue, Property.Array))
+                if (!SerializeArray(Archive, MemberValue, Property.Array, Depth + 1))
                     return false;
                 continue;
             }
             if (Property.Map.IsMap())
             {
-                if (!SerializeMap(Archive, MemberValue, Property.Map))
+                if (!SerializeMap(Archive, MemberValue, Property.Map, Depth + 1))
                     return false;
                 continue;
             }
 
-            if (!Property.Type || !SerializeValue(Archive, MemberValue, *Property.Type))
+            if (!Property.Type ||
+                !SerializeValue(Archive, MemberValue, *Property.Type, Depth + 1))
                 return false;
         }
 
         return !Archive.IsError();
     }
 
-    bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth)
     {
         if (Type.Kind != ETypeKind::Struct)
         {
             Archive.SetError();
             return false;
         }
-        return SerializeProperties(Archive, Value, Type);
+        if (Type.SerializeCustom)
+        {
+            if (!Type.SerializeCustom(Archive, Value))
+                Archive.SetError();
+            return !Archive.IsError();
+        }
+        return SerializeProperties(Archive, Value, Type, Depth + 1);
     }
 
-    bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth)
     {
-        if (!Value || Archive.IsError())
+        if (!Value || Archive.IsError() || Depth >= MaxReflectedValueDepth)
         {
             Archive.SetError();
             return false;
@@ -540,7 +656,7 @@ namespace
             case ETypeKind::Enum:
                 return SerializeEnum(Archive, Value, Type);
             case ETypeKind::Struct:
-                return SerializeStruct(Archive, Value, Type);
+                return SerializeStruct(Archive, Value, Type, Depth + 1);
             case ETypeKind::Class:
             default:
                 Archive.SetError();

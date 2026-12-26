@@ -252,11 +252,14 @@ RWorld* FWorldPackageManager::LoadWorld(
     Archive << StoredPath;
     Archive << StoredClassPath;
 
-    const FClassInfo* WorldClass =
+    const FClassInfo* WorldBaseClass =
         Registry.FindClass(RWorld::StaticClassName());
-    if (!WorldClass || Archive.IsError() ||
-        Tag != WorldPackageTag ||
-        StoredPath != PackagePath || StoredClassPath != WorldClass->GetPath())
+    const FClassInfo* StoredWorldClass = StoredClassPath.IsEmpty()
+        ? nullptr : Registry.ResolveClass(StoredClassPath);
+    if (!WorldBaseClass || !StoredWorldClass ||
+        !StoredWorldClass->IsChildOf(WorldBaseClass) ||
+        Archive.IsError() || Tag != WorldPackageTag ||
+        StoredPath != PackagePath)
     {
         SetError(OutError,
             "The world package header is invalid, unsupported, or does not match its registered World class.");
@@ -265,7 +268,7 @@ RWorld* FWorldPackageManager::LoadWorld(
 
     RObject* RootObject = nullptr;
     const bool bLoaded = LoadObjectGraph(
-        Archive, RootObject, &Engine, WorldClass, WorldClass);
+        Archive, RootObject, &Engine, WorldBaseClass, StoredWorldClass);
     if (!bLoaded || Archive.IsError() || !Archive.IsAtEnd())
     {
         if (RootObject && Registry.IsRegisteredInstance(RootObject))

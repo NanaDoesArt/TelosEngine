@@ -54,40 +54,88 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
 
     TArray<WComponent*> Components;
     TArray<WSceneComponent*> SceneComponents;
-    TArray<WObject*> SeenWorldObjects;
+    TArray<RObject*> SeenOwnedObjects;
+    TArray<RObject*> PendingOwnedObjects;
+
+    // These are the authored roots of the runtime hierarchy. GameRule is deliberately
+    // not in WorldObjects, but its owned object/component tree is just as real as an
+    // actor's tree and must be reconstructed after both load and duplication.
     for (WObject* WorldObject : WorldObjects)
     {
-        if (!WorldObject || SeenWorldObjects.Contains(WorldObject) ||
-            WorldObject->GetOuter() != this || WorldObject->GetWorld() != this ||
+        if (!WorldObject || WorldObject->GetWorld() != this ||
+            WorldObject->GetTypedOuter<WObject>() != nullptr ||
             !WorldObject->IsWorldPersistent())
             return false;
-        SeenWorldObjects.Add(WorldObject);
+        PendingOwnedObjects.Add(WorldObject);
+    }
 
-        // Components may own nested components too. Walk the Outer hierarchy rather
-        // than assuming every component is attached directly to the actor.
-        TArray<WObject*> PendingOwners;
-        PendingOwners.Add(WorldObject);
-        for (int32_t OwnerIndex = 0; OwnerIndex < PendingOwners.Num(); ++OwnerIndex)
+    if (GameRule)
+    {
+        if (GameRule->GetOuter() != this || GameRule->GetWorld() != this ||
+            GameRule->IsWorldPersistent())
+            return false;
+        PendingOwnedObjects.Add(GameRule);
+    }
+
+    // Walk the complete Outer tree. Plain RObject intermediaries do not own runtime
+    // components themselves, but a nested WObject beneath one still belongs to this
+    // world and must have its component state reconstructed.
+    for (int32_t ObjectIndex = 0; ObjectIndex < PendingOwnedObjects.Num(); ++ObjectIndex)
+    {
+        RObject* OwnedObject = PendingOwnedObjects[ObjectIndex];
+        if (!OwnedObject || SeenOwnedObjects.Contains(OwnedObject))
+            return false;
+        SeenOwnedObjects.Add(OwnedObject);
+
+        WObject* Owner = Cast<WObject>(OwnedObject);
+        if (Owner)
         {
-            WObject* Owner = PendingOwners[OwnerIndex];
+            if (Owner->GetWorld() != this)
+                return false;
+
             for (WComponent* Component : Owner->GetComponents())
             {
                 if (!Component || Components.Contains(Component) ||
-                    Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
-                    Component->GetWorld() != this)
+                    Component->GetOwner() != Owner || Component->GetWorld() != this)
                     return false;
 
                 Components.Add(Component);
-                PendingOwners.Add(Component);
                 if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
                     SceneComponents.Add(SceneComponent);
             }
+
+            // Every non-component WObject owns a root scene component. Components
+            // intentionally have no actor root of their own.
+            if (!Cast<WComponent>(Owner))
+            {
+                WSceneComponent* RootComponent = Owner->GetRootComponent();
+                if (!RootComponent || RootComponent->GetOwner() != Owner ||
+                    !Components.Contains(RootComponent))
+                    return false;
+            }
         }
 
-        WSceneComponent* RootComponent = WorldObject->GetRootComponent();
-        if (!RootComponent || RootComponent->GetOwner() != WorldObject ||
-            !Components.Contains(RootComponent))
-            return false;
+        for (RObject* Child : OwnedObject->GetChildren())
+        {
+            if (!Child || Child->GetOuter() != OwnedObject)
+                return false;
+
+            if (WObject* ChildObject = Cast<WObject>(Child))
+            {
+                if (ChildObject->GetWorld() != this)
+                    return false;
+
+                if (WComponent* ChildComponent = Cast<WComponent>(ChildObject))
+                {
+                    WObject* ComponentOwner = ChildComponent->GetOwner();
+                    if (!ComponentOwner || ComponentOwner->GetWorld() != this ||
+                        !ComponentOwner->GetComponents().Contains(ChildComponent))
+                        return false;
+                }
+            }
+
+            PendingOwnedObjects.Add(Child);
+        }
     }
 
     // Rebuild attachment traversal caches from serialized parent references.
@@ -122,18 +170,12 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
     for (WComponent* Component : Components)
         Component->RefreshRegistration(true);
 
-    // A GameRule is a graph-owned world policy object, not a placed actor.
-    // Validate its ownership and rebuild runtime player associations for this context.
-    if (GameRule)
-    {
-        if (GameRule->GetOuter() != this || GameRule->GetWorld() != this)
-            return false;
-
-        if (GameInstance)
-            for (RPlayer* Player : GameInstance->GetPlayers())
-                if (Player && !GameRule->AddPlayer(Player))
-                    return false;
-    }
+    // Player links are session state, not saved authored state. Rebuild them against
+    // the target GameInstance only after the GameRule's component tree is ready.
+    if (GameRule && GameInstance)
+        for (RPlayer* Player : GameInstance->GetPlayers())
+            if (Player && !GameRule->AddPlayer(Player))
+                return false;
 
     return true;
 }
@@ -142,7 +184,23 @@ void RWorld::BeginDestroy()
 {
     FThreadContext::CheckGameThread("RWorld::BeginDestroy");
 
+    // Let the gameplay rule perform its final player/controller cleanup while
+    // World objects and subsystems are still alive.
     ClearGameRule();
+
+    // End gameplay while World subsystems and renderer registrations are still valid.
+    // Snapshot identities because EndPlay callbacks may destroy or reparent World roots.
+    TArray<uint64_t> WorldObjectSnapshot;
+    WorldObjectSnapshot.Reserve(WorldObjectIds.Num());
+    for (uint64_t ObjectId : WorldObjectIds)
+        WorldObjectSnapshot.Add(ObjectId);
+    for (uint64_t ObjectId : WorldObjectSnapshot)
+        if (WObject* WorldObject =
+                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+            WorldObject && WorldObject->GetWorld() == this &&
+            WorldObject->HasBegunPlayInCurrentWorld())
+            WorldObject->EndPlayHierarchy(this);
+
     DeinitializeSubsystems();
 
     // RObject destroys children in its base destructor, which runs only after
@@ -157,7 +215,6 @@ void RWorld::BeginDestroy()
     BegunPlayObjectIds.Empty();
     CameraObjectIds.Empty();
     CameraComponentIds.Empty();
-    bIsBeginningPlay = false;
 
     RObject::BeginDestroy();
 }
@@ -204,6 +261,10 @@ bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
     if (GameInstance)
         for (RPlayer* Player : GameInstance->GetPlayers())
             GameRule->AddPlayer(Player);
+
+    // Drain actors spawned by the replacement rule only after its PostConstruct and
+    // BeginPlay callbacks have returned.
+    DispatchPendingBeginPlayObjects();
     return true;
 }
 
@@ -215,8 +276,8 @@ void RWorld::ClearGameRule()
     while (!GameRule->GetPlayers().IsEmpty())
         GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
 
-    if (bHasBegunPlay)
-        GameRule->EndPlay();
+    if (GameRule->HasBegunPlayInCurrentWorld())
+        GameRule->EndPlayHierarchy(this);
 
     Destroy(GameRule);
     GameRule = nullptr;
@@ -234,47 +295,21 @@ void RWorld::BeginPlay()
     const FClock::time_point BeginPlayStart = FClock::now();
 
     bHasBegunPlay = true;
-    bIsBeginningPlay = true;
     PendingBeginPlayObjectIds.Empty(WorldObjectIds.Num());
     BegunPlayObjectIds.Empty();
     BegunPlayObjectIds.Reserve(WorldObjectIds.Num());
 
     // The game rule is a runtime policy object, not a persistent WorldObject.
-    // Start it explicitly before draining the queue so any actors it spawns are
-    // included in this same BeginPlay work cycle.
+    // Start it before draining the world-object queue so spawned actors are included.
     if (GameRule && BegunPlayObjectIds.Add(GameRule->GetUniqueID()))
         GameRule->BeginPlay();
 
-    // This is a work queue, not a repeated search through the complete object list.
-    // RegisterWorldObject appends objects spawned by BeginPlay callbacks to this queue.
     for (uint64_t ObjectId : WorldObjectIds)
         PendingBeginPlayObjectIds.Add(ObjectId);
 
-    for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
-    {
-        const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
+    DispatchPendingBeginPlayObjects();
 
-        // A queued object may have been destroyed before its turn.
-        if (!WorldObjectIndices.Contains(ObjectId))
-            continue;
-        if (!BegunPlayObjectIds.Add(ObjectId))
-            continue;
-
-        WObject* WorldObject =
-            Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
-        if (!WorldObject)
-        {
-            BegunPlayObjectIds.Remove(ObjectId);
-            continue;
-        }
-
-        WorldObject->BeginPlay();
-    }
-
-    bIsBeginningPlay = false;
     const int32_t BegunObjectCount = BegunPlayObjectIds.Num();
-    PendingBeginPlayObjectIds.Empty();
-
     const double BeginPlayMs = std::chrono::duration<double, std::milli>(
         FClock::now() - BeginPlayStart).count();
     TELOS_LOG(LogCore, Info,
@@ -289,6 +324,10 @@ void RWorld::Tick(float DeltaSeconds)
     if (!bHasBegunPlay)
         return;
 
+    // Newly registered roots are initialized at this safe lifecycle boundary,
+    // after their complete construction/PostConstruct chain has returned.
+    DispatchPendingBeginPlayObjects();
+
     // Keep a stable iteration snapshot while callbacks are allowed to add/remove
     // objects. Reuse its capacity instead of allocating a fresh array every frame.
     WorldTickObjectSnapshot.Empty(WorldObjectIds.Num());
@@ -297,10 +336,12 @@ void RWorld::Tick(float DeltaSeconds)
 
     for (uint64_t ObjectId : WorldTickObjectSnapshot)
     {
-        if (WObject* WorldObject =
-                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId)))
+        if (WorldObjectIndices.Contains(ObjectId))
         {
-            WorldObject->Tick(DeltaSeconds);
+            if (WObject* WorldObject =
+                    Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+                WorldObject && WorldObject->GetWorld() == this)
+                WorldObject->Tick(DeltaSeconds);
         }
     }
 
@@ -316,9 +357,11 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
         ObjectIds.Add(ObjectId);
 
     for (uint64_t ObjectId : ObjectIds)
-        if (WPlayerController* Controller =
-                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId)))
-            Controller->ProcessInputEvent(Event);
+        if (WorldObjectIndices.Contains(ObjectId))
+            if (WPlayerController* Controller =
+                    Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId));
+                Controller && Controller->GetWorld() == this)
+                Controller->ProcessInputEvent(Event);
 }
 
 WCamera* RWorld::GetActiveCamera() const
@@ -350,6 +393,11 @@ WObject* RWorld::GetWorldObject(int32_t Index) const
 void RWorld::RegisterWorldObject(WObject& WorldObject)
 {
     FThreadContext::CheckGameThread("RWorld::RegisterWorldObject");
+    if (!WorldObject.IsWorldPersistent() ||
+        WorldObject.GetWorld() != this ||
+        WorldObject.GetTypedOuter<WObject>() != nullptr)
+        return;
+
     const uint64_t ObjectId = WorldObject.GetUniqueID();
     if (ObjectId == 0 || WorldObjectIndices.Contains(ObjectId))
         return;
@@ -357,14 +405,71 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
     const int32_t Index = WorldObjectIds.Num();
     WorldObjectIds.Add(ObjectId);
     WorldObjectIndices.Add(ObjectId, Index);
-    if (WorldObject.IsWorldPersistent() && !WorldObjects.Contains(&WorldObject))
+    if (!WorldObjects.Contains(&WorldObject))
         WorldObjects.Add(&WorldObject);
 
     if (Cast<WCamera>(&WorldObject))
         CameraObjectIds.Add(ObjectId);
 
-    if (bIsBeginningPlay)
+    // Objects registered during startup or later runtime callbacks join the same
+    // non-recursive work queue. BeginPlay is drained at a safe World lifecycle boundary,
+    // never from inside PostConstruct.
+    if (bHasBegunPlay)
         PendingBeginPlayObjectIds.Add(ObjectId);
+}
+
+void RWorld::QueueBeginPlayObject(WObject& WorldObject)
+{
+    FThreadContext::CheckGameThread("RWorld::QueueBeginPlayObject");
+    if (!bHasBegunPlay || WorldObject.GetWorld() != this)
+        return;
+
+    WObject* Owner = WorldObject.GetTypedOuter<WObject>();
+    if (!Owner || !Owner->HasBegunPlayInCurrentWorld())
+        return;
+
+    const uint64_t ObjectId = WorldObject.GetUniqueID();
+    if (ObjectId != 0 && !BegunPlayObjectIds.Contains(ObjectId) &&
+        !PendingBeginPlayObjectIds.Contains(ObjectId))
+        PendingBeginPlayObjectIds.Add(ObjectId);
+}
+
+void RWorld::DispatchPendingBeginPlayObjects()
+{
+    if (!bHasBegunPlay || bIsDispatchingPendingBeginPlay)
+        return;
+
+    bIsDispatchingPendingBeginPlay = true;
+    struct FScopedDispatchFlag
+    {
+        bool& Value;
+        ~FScopedDispatchFlag() { Value = false; }
+    } ResetDispatchFlag{bIsDispatchingPendingBeginPlay};
+
+    for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
+    {
+        const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
+        WObject* WorldObject =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+        if (!WorldObject || WorldObject->GetWorld() != this)
+            continue;
+
+        // Root objects are queued by RegisterWorldObject; nested objects are queued
+        // from PostConstruct when their nearest WObject owner is already playing.
+        if (!WorldObjectIndices.Contains(ObjectId))
+        {
+            WObject* Owner = WorldObject->GetTypedOuter<WObject>();
+            if (!Owner || !Owner->HasBegunPlayInCurrentWorld())
+                continue;
+        }
+
+        if (!BegunPlayObjectIds.Add(ObjectId))
+            continue;
+
+        WorldObject->BeginPlay();
+    }
+
+    PendingBeginPlayObjectIds.Empty();
 }
 
 void RWorld::UnregisterWorldObject(uint64_t ObjectId)

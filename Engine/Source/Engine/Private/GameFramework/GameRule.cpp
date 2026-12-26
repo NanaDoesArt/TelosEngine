@@ -46,10 +46,11 @@ bool WGameRule::RemovePlayer(RPlayer* Player)
     return true;
 }
 
-void WGameRule::EndPlay()
+void WGameRule::EndPlay(RWorld* EndingWorld)
 {
     while (!Players.IsEmpty())
         RemovePlayer(Players[Players.Num() - 1]);
+    WObject::EndPlay(EndingWorld);
 }
 
 const FClassInfo* WGameRule::GetPlayerControllerClass(RPlayer* Player) const

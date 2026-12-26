@@ -5,9 +5,66 @@
 #include "GameFramework/Components/SceneComponent.h"
 #include "Serialization.h"
 
+#include <unordered_set>
+
+namespace
+{
+    void AppendOwnedChildIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        for (RObject* Child : Owner.GetChildren())
+            if (Child && Registry.IsRegisteredInstance(Child) &&
+                Child->GetOuter() == &Owner)
+                OutIDs.Add(Child->GetUniqueID());
+    }
+
+    bool IsOwnedWithin(const RObject& Object, const RObject& PotentialOuter)
+    {
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        std::unordered_set<const RObject*> Seen;
+        for (RObject* Current = Object.GetOuter(); Current;)
+        {
+            if (!Registry.IsRegisteredInstance(Current) ||
+                !Seen.insert(Current).second)
+                return false;
+            if (Current == &PotentialOuter)
+                return true;
+            Current = Current->GetOuter();
+        }
+        return false;
+    }
+
+    // Collect WObject descendants owned through plain RObject intermediaries.
+    // Stop at each WObject boundary; its own BeginPlay/Tick handles its subtree.
+    void CollectOwnedWorldObjectIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
+    {
+        OutIDs.Empty();
+        AppendOwnedChildIDs(Owner, OutIDs);
+
+        for (int32_t Index = 0; Index < OutIDs.Num(); ++Index)
+        {
+            RObject* Child = FObjectRegistry::Get().FindInstance(OutIDs[Index]);
+            if (!Child || Cast<WObject>(Child))
+                continue;
+            AppendOwnedChildIDs(*Child, OutIDs);
+        }
+    }
+
+}
+
 WObject::WObject()
 {
-    RootComponent = CreateDefaultSubobject<WSceneComponent>("RootComponent");
+    // WComponent derives from WObject. The concrete reflected class is already assigned
+    // by RObject's constructor, so inspect that metadata and avoid declaring an actor root
+    // for any component class. Virtual dispatch cannot reach a derived override here.
+    const FClassInfo* ComponentClass =
+        FObjectRegistry::Get().FindClass(WComponent::StaticClassName());
+    const FClassInfo* ConstructingClass = GetClass();
+    const bool bIsComponent =
+        ComponentClass && ConstructingClass && ConstructingClass->IsChildOf(ComponentClass);
+
+    if (!bIsComponent)
+        RootComponent = CreateDefaultSubobject<WSceneComponent>("RootComponent");
 }
 
 RWorld* WObject::GetWorld() const
@@ -40,11 +97,85 @@ void WObject::PostConstruct()
     FThreadContext::CheckGameThread("WObject::PostConstruct");
     RObject::PostConstruct();
     RefreshWorldObjectRegistration();
+
+    // Nested objects do not appear in the World's root-object list. Queue them when
+    // their nearest WObject owner is already playing so a runtime-created child still
+    // receives BeginPlay after its full derived PostConstruct chain returns.
+    if (RWorld* World = GetWorld())
+        if (WObject* Owner = GetTypedOuter<WObject>();
+            Owner && Owner->HasBegunPlayInCurrentWorld())
+            World->QueueBeginPlayObject(*this);
+}
+
+bool WObject::HasBegunPlayInCurrentWorld() const
+{
+    RWorld* World = GetWorld();
+    return World && bHasBegunPlay &&
+        BegunPlayWorldId == World->GetUniqueID();
+}
+
+void WObject::EndPlayHierarchy(RWorld* EndingWorld)
+{
+    FThreadContext::CheckGameThread("WObject::EndPlayHierarchy");
+    if (!bHasBegunPlay)
+        return;
+
+    struct FChildPlayState
+    {
+        uint64_t ObjectId = 0;
+        uint64_t LifecycleSerial = 0;
+    };
+
+    const uint64_t EndedWorldId = BegunPlayWorldId;
+    const uint64_t EndedLifecycleSerial = PlayLifecycleSerial;
+    TArray<uint64_t> ChildIDs;
+    TArray<FChildPlayState> ChildStates;
+    CollectOwnedWorldObjectIDs(*this, ChildIDs);
+    ChildStates.Reserve(ChildIDs.Num());
+    for (uint64_t ChildId : ChildIDs)
+        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId));
+            Child && Child->bHasBegunPlay &&
+            Child->BegunPlayWorldId == EndedWorldId)
+            ChildStates.Add({ChildId, Child->PlayLifecycleSerial});
+
+    // Clear the state before invoking user code. If an EndPlay callback reparents
+    // this object into another active World, the hierarchy notification can begin
+    // the new lifecycle without the old teardown clearing that new state afterward.
+    bHasBegunPlay = false;
+    BegunPlayWorldId = 0;
+    EndPlay(EndingWorld);
+
+    // User callbacks can destroy, reparent, or restart this hierarchy. Do not tear
+    // down a new play session that began while the old session was ending.
+    if (PlayLifecycleSerial != EndedLifecycleSerial)
+        return;
+
+    for (int32_t Index = ChildStates.Num() - 1; Index >= 0; --Index)
+    {
+        if (PlayLifecycleSerial != EndedLifecycleSerial)
+            return;
+
+        const FChildPlayState& ChildState = ChildStates[Index];
+        WObject* Child =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildState.ObjectId));
+        if (!Child || !IsOwnedWithin(*Child, *this) ||
+            !Child->bHasBegunPlay ||
+            Child->BegunPlayWorldId != EndedWorldId ||
+            Child->PlayLifecycleSerial != ChildState.LifecycleSerial)
+            continue;
+        Child->EndPlayHierarchy(EndingWorld);
+    }
 }
 
 void WObject::BeginDestroy()
 {
     FThreadContext::CheckGameThread("WObject::BeginDestroy");
+    if (bHasBegunPlay)
+    {
+        RWorld* EndingWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(EndingWorld);
+    }
     if (RegisteredWorldId != 0)
     {
         if (RWorld* World = Cast<RWorld>(FObjectRegistry::Get().FindInstance(RegisteredWorldId)))
@@ -56,8 +187,10 @@ void WObject::BeginDestroy()
 
 void WObject::RefreshWorldObjectRegistration()
 {
-    RWorld* World = Cast<RWorld>(GetOuter());
-    const uint64_t WorldId = World ? World->GetUniqueID() : 0;
+    RWorld* World = GetWorld();
+    const bool bIsWorldRoot =
+        IsWorldPersistent() && World && GetTypedOuter<WObject>() == nullptr;
+    const uint64_t WorldId = bIsWorldRoot ? World->GetUniqueID() : 0;
     if (RegisteredWorldId == WorldId)
         return;
 
@@ -68,80 +201,119 @@ void WObject::RefreshWorldObjectRegistration()
     }
 
     RegisteredWorldId = WorldId;
-    if (World)
+    if (bIsWorldRoot)
         World->RegisterWorldObject(*this);
 }
 
 void WObject::BeginPlay()
 {
     RWorld* World = GetWorld();
-    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+    if (!World || !World->HasBegunPlay())
+        return;
+
+    const uint64_t CurrentWorldId = World->GetUniqueID();
     if (bHasBegunPlay && BegunPlayWorldId == CurrentWorldId)
         return;
 
     bHasBegunPlay = true;
     BegunPlayWorldId = CurrentWorldId;
+    ++PlayLifecycleSerial;
+    if (PlayLifecycleSerial == 0)
+        ++PlayLifecycleSerial;
 
-    // Ensure immediate child components have completed OnRegister before any child
-    // receives BeginPlay. This is relevant when the object enters an active World later.
-    for (RObject* Child : GetChildren())
-        if (WComponent* Component = Cast<WComponent>(Child))
+    // Snapshot the complete set of components owned through plain RObject
+    // intermediaries, then let their OnRegister callbacks finish before BeginPlay.
+    CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
+    for (uint64_t ChildId : ChildObjectSnapshot)
+    {
+        WComponent* Component =
+            Cast<WComponent>(FObjectRegistry::Get().FindInstance(ChildId));
+        if (Component && IsOwnedWithin(*Component, *this) &&
+            Component->GetTypedOuter<WObject>() == this &&
+            Component->GetWorld() == World)
             Component->RefreshRegistration();
 
-    // Snapshot IDs before invoking children: callbacks may mutate the ownership tree.
-    // Reuse this object's storage instead of allocating a temporary array per actor.
-    ChildObjectSnapshot.Empty(GetChildren().Num());
-    for (RObject* Child : GetChildren())
-        ChildObjectSnapshot.Add(Child->GetUniqueID());
+        if (!bHasBegunPlay || BegunPlayWorldId != CurrentWorldId)
+            return;
+    }
 
+    // Registration callbacks may mutate the ownership tree. Take the WObject
+    // dispatch snapshot afterward so newly-created nested objects are included.
+    CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
     for (uint64_t ChildId : ChildObjectSnapshot)
-        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
+    {
+        WObject* Child =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId));
+        if (Child && IsOwnedWithin(*Child, *this) &&
+            Child->GetTypedOuter<WObject>() == this &&
+            Child->GetWorld() == World)
             Child->BeginPlay();
+
+        if (!bHasBegunPlay || BegunPlayWorldId != CurrentWorldId)
+            return;
+    }
 }
 
 void WObject::Tick(float DeltaTime)
 {
-    // The same snapshot contract applies during Tick, but the storage persists across
-    // frames so objects with children do not allocate a fresh ID array every frame.
-    ChildObjectSnapshot.Empty(GetChildren().Num());
-    for (RObject* Child : GetChildren())
-        ChildObjectSnapshot.Add(Child->GetUniqueID());
-
+    // Preserve nested WObject ticking when the Outer chain contains plain RObjects.
+    const uint64_t CurrentWorldId = BegunPlayWorldId;
+    CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
     for (uint64_t ChildId : ChildObjectSnapshot)
-        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
+    {
+        WObject* Child =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId));
+        if (Child && bHasBegunPlay && BegunPlayWorldId == CurrentWorldId &&
+            IsOwnedWithin(*Child, *this) &&
+            Child->GetTypedOuter<WObject>() == this &&
+            Child->GetWorld() == GetWorld())
             Child->Tick(DeltaTime);
+    }
 }
 
 void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     RObject::OnOuterChanged(PreviousOuter, NewOuter);
 
-    RefreshWorldObjectRegistration();
-
-    // Reparenting a scene object changes the World inherited by every descendant.
-    // Refresh only this subtree on that lifecycle event, never during normal World Tick.
-    TArray<WObject*> PendingObjects;
-    for (RObject* Child : GetChildren())
-        if (WObject* ChildObject = Cast<WObject>(Child))
-            PendingObjects.Add(ChildObject);
-
-    while (!PendingObjects.IsEmpty())
+    RWorld* CurrentWorld = GetWorld();
+    WObject* CurrentOwner = GetTypedOuter<WObject>();
+    const bool bShouldRemainInPlay =
+        CurrentWorld && CurrentWorld->HasBegunPlay() &&
+        (!CurrentOwner || CurrentOwner->HasBegunPlayInCurrentWorld());
+    const uint64_t CurrentWorldId = CurrentWorld ? CurrentWorld->GetUniqueID() : 0;
+    if (bHasBegunPlay &&
+        (!bShouldRemainInPlay || BegunPlayWorldId != CurrentWorldId))
     {
-        WObject* Object = PendingObjects[PendingObjects.Num() - 1];
-        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
-        if (!Object)
-            continue;
-
-        if (WComponent* Component = Cast<WComponent>(Object))
-        {
-            Component->RefreshRegistration();
-            if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
-                SceneComponent->RefreshAttachmentAfterWorldChange();
-        }
-
-        for (RObject* Child : Object->GetChildren())
-            if (WObject* ChildObject = Cast<WObject>(Child))
-                PendingObjects.Add(ChildObject);
+        RWorld* PreviousWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(PreviousWorld ? PreviousWorld : CurrentWorld);
     }
 
+    RefreshWorldObjectRegistration();
+}
+
+void WObject::OnOuterHierarchyChanged(
+    RObject* ChangedAncestor,
+    RObject* PreviousOuter,
+    RObject* NewOuter)
+{
+    RObject::OnOuterHierarchyChanged(ChangedAncestor, PreviousOuter, NewOuter);
+    RefreshWorldObjectRegistration();
+
+    RWorld* World = GetWorld();
+    WObject* Owner = GetTypedOuter<WObject>();
+    const bool bShouldBeInPlay =
+        World && World->HasBegunPlay() &&
+        (!Owner || Owner->HasBegunPlayInCurrentWorld());
+    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+
+    if (bHasBegunPlay &&
+        (!bShouldBeInPlay || BegunPlayWorldId != CurrentWorldId))
+    {
+        RWorld* PreviousWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(PreviousWorld ? PreviousWorld : World);
+    }
+    if (!bHasBegunPlay && bShouldBeInPlay)
+        BeginPlay();
 }

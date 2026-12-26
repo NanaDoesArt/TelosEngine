@@ -8,10 +8,38 @@
 #include <concepts>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 // Integral values use little-endian byte order. Signed values preserve their bit pattern.
 namespace SerializationDetail
 {
+    template <typename T>
+    bool SerializeIntegral(FArchive& Archive, T& Value);
+
+    template <typename TWire, typename TValue>
+    FArchive& SerializeFixedWidthIntegral(FArchive& Archive, TValue& Value)
+    {
+        TWire Encoded{};
+        if (Archive.IsSaving())
+        {
+            if (!std::in_range<TWire>(Value))
+            {
+                Archive.SetError();
+                return Archive;
+            }
+            Encoded = static_cast<TWire>(Value);
+        }
+        SerializeIntegral(Archive, Encoded);
+        if (Archive.IsLoading() && !Archive.IsError())
+        {
+            if (!std::in_range<TValue>(Encoded))
+                Archive.SetError();
+            else
+                Value = static_cast<TValue>(Encoded);
+        }
+        return Archive;
+    }
+
     template <typename T>
     bool SerializeIntegral(FArchive& Archive, T& Value)
     {
@@ -49,6 +77,30 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
 {
     SerializationDetail::SerializeIntegral(Archive, Value);
     return Archive;
+}
+
+// Platform-sized integers have canonical wire widths: short=16, int=32,
+// long/long long=64, wchar_t=32 bits (range-checked on load).
+inline FArchive& operator<<(FArchive& A, short& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int16_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned short& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint16_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, int& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int32_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned int& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint32_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, long long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned long long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, wchar_t& V)
+{
+    using TWire = std::conditional_t<std::is_signed_v<wchar_t>, int32_t, uint32_t>;
+    return SerializationDetail::SerializeFixedWidthIntegral<TWire>(A, V);
 }
 
 inline FArchive& operator<<(FArchive& Archive, bool& Value)

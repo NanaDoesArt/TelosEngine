@@ -5,11 +5,7 @@
 #include "GameFramework/Components/SceneComponent.h"
 #include "Object/Object.h"
 
-WComponent::WComponent()
-{
-    // Components inherit WObject's implementation but do not own an actor root.
-    DoNotCreateDefaultSubobject("RootComponent");
-}
+WComponent::WComponent() = default;
 
 void WComponent::PostConstruct()
 {
@@ -65,6 +61,12 @@ void WComponent::UnregisterComponent()
 void WComponent::BeginDestroy()
 {
     FThreadContext::CheckGameThread("WComponent::BeginDestroy");
+    if (bHasBegunPlay)
+    {
+        RWorld* EndingWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(EndingWorld);
+    }
     UnregisterComponent();
     if (WObject* Owner = GetOwner())
         Owner->UnregisterComponent(this);
@@ -75,15 +77,83 @@ void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     FThreadContext::CheckGameThread("WComponent::OnOuterChanged");
 
+    // The immediate Outer may be a plain RObject intermediary. Resolve the previous
+    // owner from its outer chain, while GetOwner() resolves the new nearest WObject.
     WObject* PreviousOwner = Cast<WObject>(PreviousOuter);
-    WObject* NewOwner = Cast<WObject>(NewOuter);
-    if (PreviousOwner != NewOwner && PreviousOwner)
-        PreviousOwner->UnregisterComponent(this);
+    if (!PreviousOwner && PreviousOuter)
+        PreviousOwner = PreviousOuter->GetTypedOuter<WObject>();
 
     WObject::OnOuterChanged(PreviousOuter, NewOuter);
 
-    if (PreviousOwner != NewOwner && NewOwner)
-        NewOwner->RegisterComponent(this);
+    WObject* NewOwner = GetOwner();
+    if (PreviousOwner != NewOwner)
+    {
+        if (PreviousOwner)
+            PreviousOwner->UnregisterComponent(this);
+        if (NewOwner)
+            NewOwner->RegisterComponent(this);
+    }
 
     RefreshRegistration();
+}
+
+void WComponent::OnOuterHierarchyChanged(
+    RObject* ChangedAncestor,
+    RObject* PreviousOuter,
+    RObject* NewOuter)
+{
+    FThreadContext::CheckGameThread("WComponent::OnOuterHierarchyChanged");
+
+    // Find a WObject owner between this component and the moved ancestor. If none
+    // exists, the old owner came from the moved ancestor's previous Outer chain.
+    WObject* PreviousOwner = nullptr;
+    for (RObject* Current = GetOuter();
+         Current && Current != ChangedAncestor;
+         Current = Current->GetOuter())
+    {
+        if (WObject* Owner = Cast<WObject>(Current))
+        {
+            PreviousOwner = Owner;
+            break;
+        }
+    }
+    if (!PreviousOwner && PreviousOuter &&
+        FObjectRegistry::Get().IsRegisteredInstance(PreviousOuter))
+    {
+        PreviousOwner = Cast<WObject>(PreviousOuter);
+        if (!PreviousOwner)
+            PreviousOwner = PreviousOuter->GetTypedOuter<WObject>();
+    }
+
+    WObject* NewOwner = GetOwner();
+    if (PreviousOwner != NewOwner)
+    {
+        if (PreviousOwner)
+            PreviousOwner->UnregisterComponent(this);
+        if (NewOwner)
+            NewOwner->RegisterComponent(this);
+    }
+
+    RefreshRegistration();
+    if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
+        SceneComponent->RefreshAttachmentAfterWorldChange();
+
+    WObject* Owner = GetOwner();
+    RWorld* World = GetWorld();
+    const bool bOwnerPlaying =
+        Owner && World && World->HasBegunPlay() &&
+        Owner->HasBegunPlayInCurrentWorld();
+    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+
+    if (bHasBegunPlay &&
+        (!bOwnerPlaying || BegunPlayWorldId != CurrentWorldId))
+    {
+        RWorld* PreviousWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(PreviousWorld ? PreviousWorld : World);
+    }
+    if (!bHasBegunPlay && bOwnerPlaying)
+        BeginPlay();
+
+    (void)NewOuter;
 }

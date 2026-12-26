@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 
+class FArchive;
+
 #include "FunctionInfo.h"
 
 // ==============================================================================
@@ -119,6 +121,10 @@ struct FTypeInfo
     std::size_t Alignment = 0;
 
     FTypeOperations Operations;
+
+    // Optional value serializer for opaque reflected structs. ETypeKind::Class uses
+    // the virtual RObject::Serialize path instead.
+    bool (*SerializeCustom)(FArchive&, void*) = nullptr;
 
     // Declaration metadata supplied by the author. Reflection stores and exposes it;
     // consumers such as Config and Serialization define what individual keys mean.

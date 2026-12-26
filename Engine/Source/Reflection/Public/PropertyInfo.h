@@ -7,9 +7,11 @@
 #include <type_traits>
 
 struct FTypeInfo;
+struct FPropertyValueInfo;
 
-// Type-erased operations for a reflected TArray<T> property. The callbacks are instantiated
-// in the module that owns the containing reflected type and are removed with that metadata.
+// Type-erased operations for a reflected TArray<T> value. ElementValueInfo describes
+// the slot recursively (ordinary value, engine-object reference, array, or map). The
+// callbacks and child descriptor are instantiated in the module that owns the property.
 struct FArrayPropertyInfo
 {
     const char* ElementTypeName = nullptr;
@@ -22,19 +24,17 @@ struct FArrayPropertyInfo
     bool bElementsAreReferences = false;
     void* (*ResolveReference)(const void*) = nullptr;
     bool (*AssignReference)(void*, void*) = nullptr;
+    FPropertyValueInfo* ElementValueInfo = nullptr;
 
-    bool IsArray() const { return ElementTypeName != nullptr; }
-
-    // Saving only needs to read the existing elements. Loading additionally replaces the
-    // destination, which requires an element type that can be default-constructed in place.
-    // Keeping the two capabilities separate lets the serializer reject a save-only array
-    // during a load instead of discovering the missing operation at run time.
-    bool CanSave() const { return IsArray() && Num && GetConst; }
-    bool CanLoad() const { return IsArray() && (ElementType || bElementsAreReferences) && Clear && AddDefault; }
+    bool IsArray() const { return ElementTypeName != nullptr || ElementValueInfo != nullptr; }
+    bool CanSave() const;
+    bool CanLoad() const;
 };
 
 
-// Type-erased operations for a reflected TMap<TKey, TValue> property.
+// Type-erased operations for a reflected TMap<TKey, TValue> value. KeyValueInfo and
+// MappedValueInfo describe their values recursively; keys are constrained to ordinary
+// hashable values by the registration helpers.
 struct FMapPropertyInfo
 {
     const char* KeyTypeName = nullptr;
@@ -57,24 +57,103 @@ struct FMapPropertyInfo
     bool bValuesAreReferences = false;
     void* (*ResolveValueReference)(const void*) = nullptr;
     bool (*AssignValueReference)(void*, void*) = nullptr;
+    FPropertyValueInfo* KeyValueInfo = nullptr;
+    FPropertyValueInfo* MappedValueInfo = nullptr;
 
     bool IsMap() const { return KeyTypeName != nullptr || ValueTypeName != nullptr; }
+    bool CanSave() const;
+    bool CanVisit() const;
+    bool CanLoad() const;
+};
 
-    // Same split as arrays: a map can always be enumerated for saving, but loading also
-    // needs to clear, create keys, and insert them.
-    bool CanSave() const { return IsMap() && KeyType && (ValueType || bValuesAreReferences) && !bKeysAreReferences && Num && ForEach; }
-    bool CanVisit() const
+enum class EPropertyValueKind : uint8_t
+{
+    Value,
+    EngineObjectReference,
+    Array,
+    Map
+};
+
+// This descriptor graph is module-owned template-static metadata. Its callbacks and
+// resolved type pointers are consumed only while the owning reflected type's module lease
+// is alive; the registry's module dependency graph includes every resolved leaf type.
+struct FPropertyValueInfo
+{
+    EPropertyValueKind Kind = EPropertyValueKind::Value;
+    const char* TypeName = nullptr;
+    const FTypeInfo* Type = nullptr;
+    void* (*ResolveReference)(const void*) = nullptr;
+    bool (*AssignReference)(void*, void*) = nullptr;
+    FArrayPropertyInfo Array;
+    FMapPropertyInfo Map;
+
+    bool CanSave() const
     {
-        return IsMap() && (KeyType || bKeysAreReferences) &&
-               (ValueType || bValuesAreReferences) && Num && ForEach;
+        switch (Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference: return ResolveReference != nullptr;
+        case EPropertyValueKind::Array: return Array.CanSave();
+        case EPropertyValueKind::Map: return Map.CanSave();
+        case EPropertyValueKind::Value: return Type != nullptr;
+        default: return false;
+        }
     }
     bool CanLoad() const
     {
-        return IsMap() && KeyType && Clear && Contains &&
-               FindOrAdd && CreateKey && DestroyKey &&
-               bCanCreateKey && bCanDefaultConstructValue && (ValueType || bValuesAreReferences) && !bKeysAreReferences;
+        switch (Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference: return AssignReference != nullptr;
+        case EPropertyValueKind::Array: return Array.CanLoad();
+        case EPropertyValueKind::Map: return Map.CanLoad();
+        case EPropertyValueKind::Value: return Type != nullptr;
+        default: return false;
+        }
+    }
+    bool CanVisit() const
+    {
+        switch (Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference: return ResolveReference != nullptr;
+        case EPropertyValueKind::Array: return Array.IsArray() && Array.ElementValueInfo && Array.ElementValueInfo->CanVisit();
+        case EPropertyValueKind::Map: return Map.CanVisit();
+        case EPropertyValueKind::Value: return Type != nullptr;
+        default: return false;
+        }
     }
 };
+
+inline bool FArrayPropertyInfo::CanSave() const
+{
+    return IsArray() && Num && GetConst &&
+           (!ElementValueInfo || ElementValueInfo->CanSave());
+}
+
+inline bool FArrayPropertyInfo::CanLoad() const
+{
+    return IsArray() && Clear && AddDefault &&
+           (ElementValueInfo ? ElementValueInfo->CanLoad() : (ElementType || bElementsAreReferences));
+}
+
+inline bool FMapPropertyInfo::CanSave() const
+{
+    return IsMap() && KeyType && !bKeysAreReferences && Num && ForEach &&
+           (!KeyValueInfo || KeyValueInfo->CanSave()) &&
+           (MappedValueInfo ? MappedValueInfo->CanSave() : (ValueType || bValuesAreReferences));
+}
+
+inline bool FMapPropertyInfo::CanVisit() const
+{
+    return IsMap() && Num && ForEach &&
+           (KeyValueInfo ? KeyValueInfo->CanVisit() : (KeyType || bKeysAreReferences)) &&
+           (MappedValueInfo ? MappedValueInfo->CanVisit() : (ValueType || bValuesAreReferences));
+}
+
+inline bool FMapPropertyInfo::CanLoad() const
+{
+    return IsMap() && KeyType && !bKeysAreReferences && Clear && Contains &&
+           FindOrAdd && CreateKey && DestroyKey && bCanCreateKey && bCanDefaultConstructValue &&
+           (MappedValueInfo ? MappedValueInfo->CanLoad() : (ValueType || bValuesAreReferences));
+}
 
 namespace PropertyAccessorDetail
 {
@@ -82,6 +161,7 @@ namespace PropertyAccessorDetail
     struct TIsEngineObjectReference : std::false_type {};
     template <typename TPointer, typename = void>
     struct TEngineReferencePointer;
+    template <typename T> struct TPropertyValueOperations;
 
     template <typename T> struct TMapTraits { static constexpr bool bIsMap = false; };
     template <typename K, typename V> struct TMapTraits<TMap<K, V>>
@@ -89,6 +169,13 @@ namespace PropertyAccessorDetail
         static constexpr bool bIsMap = true;
         using KeyType = K;
         using ValueType = V;
+    };
+
+    template <typename T> struct TArrayTraits { static constexpr bool bIsArray = false; };
+    template <typename T> struct TArrayTraits<TArray<T>>
+    {
+        static constexpr bool bIsArray = true;
+        using ElementType = T;
     };
 
     template <typename K, typename V>
@@ -133,6 +220,14 @@ namespace PropertyAccessorDetail
         }
         static FMapPropertyInfo Make()
         {
+            static_assert(!std::is_pointer_v<K> && !std::is_reference_v<K> &&
+                          !std::is_const_v<K> && !std::is_volatile_v<K> &&
+                          !TMapTraits<K>::bIsMap && !TArrayTraits<K>::bIsArray,
+                "TMap keys must be ordinary value types.");
+            static_assert(!std::is_reference_v<V> && !std::is_const_v<V> &&
+                          !std::is_volatile_v<V> &&
+                          (!std::is_pointer_v<V> || TIsEngineObjectReference<V>::value),
+                "TMap values must be ordinary values, nested containers, or engine-object references.");
             FMapPropertyInfo Info;
             Info.KeyTypeName = QualifiedTypeName<K>();
             Info.ValueTypeName = QualifiedTypeName<V>();
@@ -145,6 +240,8 @@ namespace PropertyAccessorDetail
             Info.DestroyKey = &DestroyKey;
             Info.bCanCreateKey = std::is_default_constructible_v<K>;
             Info.bCanDefaultConstructValue = std::is_default_constructible_v<V>;
+            Info.KeyValueInfo = &TPropertyValueOperations<K>::Get();
+            Info.MappedValueInfo = &TPropertyValueOperations<V>::Get();
             if constexpr (TIsEngineObjectReference<K>::value)
             {
                 Info.bKeysAreReferences = true;
@@ -169,13 +266,6 @@ namespace PropertyAccessorDetail
             }
             return Info;
         }
-    };
-
-    template <typename T> struct TArrayTraits { static constexpr bool bIsArray = false; };
-    template <typename T> struct TArrayTraits<TArray<T>>
-    {
-        static constexpr bool bIsArray = true;
-        using ElementType = T;
     };
 
     template <typename T>
@@ -208,12 +298,17 @@ namespace PropertyAccessorDetail
         }
         static FArrayPropertyInfo Make()
         {
+            static_assert(!std::is_array_v<T> && !std::is_reference_v<T> &&
+                          !std::is_const_v<T> && !std::is_volatile_v<T> &&
+                          (!std::is_pointer_v<T> || TIsEngineObjectReference<T>::value),
+                "TArray elements must be reflected value types, nested containers, or engine-object references.");
             FArrayPropertyInfo Info;
             Info.ElementTypeName = QualifiedTypeName<T>();
             Info.Num = &Num;
             Info.GetConst = &GetConst;
             Info.GetMutable = &GetMutable;
             Info.Clear = &Clear;
+            Info.ElementValueInfo = &TPropertyValueOperations<T>::Get();
             if constexpr (TIsEngineObjectReference<T>::value)
             {
                 Info.bElementsAreReferences = true;
@@ -230,6 +325,55 @@ namespace PropertyAccessorDetail
             }
             if constexpr (std::is_default_constructible_v<T>)
                 Info.AddDefault = &AddDefault;
+            return Info;
+        }
+    };
+
+    template <typename T>
+    struct TPropertyValueOperations
+    {
+        static FPropertyValueInfo& Get()
+        {
+            static FPropertyValueInfo Info = Make();
+            return Info;
+        }
+
+        static FPropertyValueInfo Make()
+        {
+            FPropertyValueInfo Info;
+            if constexpr (TIsEngineObjectReference<T>::value)
+            {
+                Info.Kind = EPropertyValueKind::EngineObjectReference;
+                Info.TypeName = QualifiedTypeName<T>();
+                Info.ResolveReference = [](const void* Value) -> void*
+                {
+                    return Value ? TEngineReferencePointer<T>::ToObject(*static_cast<const T*>(Value)) : nullptr;
+                };
+                Info.AssignReference = [](void* Value, void* Object) -> bool
+                {
+                    if (!Value) return false;
+                    TEngineReferencePointer<T>::FromObject(*static_cast<T*>(Value), Object);
+                    return true;
+                };
+            }
+            else if constexpr (TArrayTraits<T>::bIsArray)
+            {
+                using TElement = typename TArrayTraits<T>::ElementType;
+                Info.Kind = EPropertyValueKind::Array;
+                Info.Array = TArrayOperations<TElement>::Make();
+            }
+            else if constexpr (TMapTraits<T>::bIsMap)
+            {
+                using TKey = typename TMapTraits<T>::KeyType;
+                using TValue = typename TMapTraits<T>::ValueType;
+                Info.Kind = EPropertyValueKind::Map;
+                Info.Map = TMapOperations<TKey, TValue>::Make();
+            }
+            else
+            {
+                Info.Kind = EPropertyValueKind::Value;
+                Info.TypeName = QualifiedTypeName<T>();
+            }
             return Info;
         }
     };

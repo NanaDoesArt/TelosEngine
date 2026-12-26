@@ -83,6 +83,8 @@ private:
 
     void RegisterWorldObject(WObject& WorldObject);
     void UnregisterWorldObject(uint64_t ObjectId);
+    void QueueBeginPlayObject(WObject& WorldObject);
+    void DispatchPendingBeginPlayObjects();
     void RegisterCameraComponent(WCameraComponent& Component);
     void UnregisterCameraComponent(uint64_t ComponentId);
 
@@ -125,7 +127,7 @@ private:
     RPROPERTY(Transient, DuplicateTransient)
     bool bHasBegunPlay = false;
     RPROPERTY(Transient, DuplicateTransient)
-    bool bIsBeginningPlay = false;
+    bool bIsDispatchingPendingBeginPlay = false;
     RPROPERTY(Transient, DuplicateTransient)
     bool bRuntimeContextReady = false;
 };

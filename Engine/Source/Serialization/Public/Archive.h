@@ -90,6 +90,30 @@ private:
     void* GetReferenceSerializerContext() const { return ReferenceSerializerContext; }
 };
 
+// Temporarily changes an archive's property-filtering purpose and restores the
+// previous purpose on every exit path.
+class Serialization_API FScopedArchivePurpose
+{
+public:
+    FScopedArchivePurpose(FArchive& InArchive, EArchivePurpose InPurpose)
+        : Archive(InArchive), PreviousPurpose(InArchive.GetPurpose())
+    {
+        Archive.SetPurpose(InPurpose);
+    }
+
+    ~FScopedArchivePurpose()
+    {
+        Archive.SetPurpose(PreviousPurpose);
+    }
+
+    FScopedArchivePurpose(const FScopedArchivePurpose&) = delete;
+    FScopedArchivePurpose& operator=(const FScopedArchivePurpose&) = delete;
+
+private:
+    FArchive& Archive;
+    EArchivePurpose PreviousPurpose;
+};
+
 // Temporarily installs a reference policy on an archive and restores the previous
 // callback and context even when serialization exits early or throws.
 class Serialization_API FScopedReferenceSerializer

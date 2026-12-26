@@ -26,15 +26,26 @@ public:
     TComponent* CreateComponent();
 
     virtual void BeginPlay();
+    virtual void EndPlay(RWorld* EndingWorld) { (void)EndingWorld; }
     virtual void Tick(float DeltaTime);
+    bool HasBegunPlayInCurrentWorld() const;
 
     void PostConstruct() override;
 
 protected:
+    // Engine-managed lifecycle entry point. It calls the virtual EndPlay callback
+    // and recursively ends the currently begun WObject subtree exactly once.
+    void EndPlayHierarchy(RWorld* EndingWorld);
+
     void BeginDestroy() override;
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
+    void OnOuterHierarchyChanged(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter) override;
 
 private:
+    friend class RWorld;
     friend class WSceneComponent;
     friend class WComponent;
     void RegisterComponent(WComponent* Component);
@@ -56,11 +67,12 @@ private:
     RPROPERTY()
     TArray<WComponent*> Components;
 
-    // Reused by BeginPlay/Tick to snapshot child IDs without allocating a temporary
-    // array for every actor on every frame. Each object owns its own scratch storage.
+    // Reused by BeginPlay/Tick to snapshot nested WObject IDs through plain RObject
+    // ownership intermediaries without allocating a temporary array every frame.
     TArray<uint64_t> ChildObjectSnapshot;
     uint64_t RegisteredWorldId = 0;
     uint64_t BegunPlayWorldId = 0;
+    uint64_t PlayLifecycleSerial = 0;
     bool bHasBegunPlay = false;
 };
 

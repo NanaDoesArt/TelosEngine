@@ -68,22 +68,22 @@ Content/
 ```
 
 The corresponding virtual paths are `/Game/Characters/Hero` and
-`/Game/Materials/HeroMaterial`. Asset files use one current envelope schema. Each file stores its tag,
-format version, virtual asset path and reflected class path, followed by the
-RObject object-graph record. The current payload includes authored material
-parameters and render state, plus CPU-side texture and static-mesh source data.
-The registry and loader require an exact match with the current asset format
-version; unsupported versions are rejected rather than migrated.
+`/Game/Materials/HeroMaterial`. Asset and package envelopes use identifying tags
+followed by their current path and class/identity fields. Asset payloads use the
+object-graph serializer.
 
-The registry reads the envelope only; loading then uses the object runtime's
-graph serializer. Use `RefreshPackage()` after external tools add, remove or
-replace asset files. Refresh currently requires the package's asset objects to
-be unloaded.
+Object-graph saving validates every non-null engine-object reference against
+the discovered graph before writing it. A reference hidden in a custom serializer
+or otherwise omitted from reflected graph discovery fails at save time instead of
+producing a file whose references cannot be resolved on load. Asset loading also
+requires the graph root's concrete class to match the class stored in its asset header.
 
-Current package and asset envelopes are versioned independently. The object
-graph payload has its own internal format version; incompatible development
-payloads are rejected rather than migrated. GPU handles and other device-owned
-resources must not be serialized as asset payload.
+The asset system is still an engine-development feature. Its on-disk data is
+current-build-only: changing reflected layouts or envelope fields means regenerating
+local development data. No old asset/package compatibility or migration layer is
+provided. GPU handles and other device-owned resources must not be serialized as
+asset payload.
+
 
 ## Basic usage
 
@@ -159,12 +159,19 @@ public:
 };
 ```
 
-A custom `Serialize(FArchive&)` override remains the escape hatch for
-non-reflected data, custom encodings or validation. It must call
-`Super::Serialize(Ar)` exactly once. Do not manually write a reflected property
-again after the base call; that would duplicate data already written by the
-automatic property serializer. A non-reflected field can still be handled with
-the archive operators:
+A custom value struct can provide `bool Serialize(FArchive&)`. Its reflected
+registration detects that method and invokes it for the value payload instead of
+walking the struct's properties. The custom method owns the complete value layout;
+changing the layout means regenerating development data and tests. Custom value
+serializers must not hide engine-object references: references that
+belong to an object graph must remain reflected engine-object reference properties
+so graph discovery can include and remap their targets.
+
+An `RObject::Serialize(FArchive&)` override remains the escape hatch for non-reflected
+object data. It must call `Super::Serialize(Ar)` exactly once. Do not manually write
+a reflected property again after the base call; that would duplicate data already
+written by the automatic property serializer. A non-reflected field can still be
+handled with the archive operators:
 
 ```cpp
 void RExampleAsset::Serialize(FArchive& Ar)
@@ -173,6 +180,34 @@ void RExampleAsset::Serialize(FArchive& Ar)
     Ar << CustomPayload;
 }
 ```
+
+Reflected properties are serialized directly in reflected descriptor order. This
+format is intentionally for the current engine build, not a compatibility contract:
+changing a reflected layout or custom value payload means regenerating development
+data and updating the tests. No old-field aliases, migration callbacks or unknown-field
+skipping are provided. Integer fields use canonical little-endian widths: short=16-bit,
+int=32-bit, long/long long=64-bit, and wchar_t=32-bit with range checks on load.
+
+### Supported reflected value shapes
+
+The automatic serializer currently supports:
+
+- Scalar integers and character types, bool, float, and double; enums with integral underlying types.
+- FString, and registered reflected structs whose members are themselves supported.
+- Reflected structs with a custom bool Serialize(FArchive&) value serializer.
+- TArray<T>, including nested arrays and arrays of reflected values or engine-object references.
+- TMap<K, V> with default-constructible, hashable value keys and supported mapped values. Mapped values can be nested arrays/maps or engine-object references.
+- Reflected engine-object reference properties. Non-null references in a graph must resolve to objects discovered in that same graph.
+
+Container elements and map keys/values must be constructible during loading. Direct engine-object pointers and container types are not valid map keys. The serializer does not currently adapt arbitrary C++ types: TSet, STL containers such as std::vector, std::optional, std::variant, generic smart pointers, and raw pointers to non-engine objects are unsupported. Use FString rather than std::string.
+
+The optional `SerializationTests` developer target exercises the current-build
+serializer contract, including nested arrays/maps, custom value serializers,
+Persistent versus Duplicate property filtering, archive read/write limits, and
+round trips for Core vector, rotator, transform, color, rectangle and matrix values.
+Configure with `TELOS_ENGINE_DEVELOPER=ON`, build `run-serialization-tests`, and
+run it. The target has been added but is not yet compile-verified.
+
 
 Object-graph discovery uses the same property filtering policy as serialization,
 including nested struct and container members, and traverses references declared
@@ -240,7 +275,7 @@ handle; a raw object pointer does not pin lifetime.
 
 ## Persistence and filesystem invariants
 
-Version-3 object graphs are self-contained ownership trees. Saving a referenced
+Object graphs are self-contained ownership trees. Saving a referenced
 subobject also includes its Outer ancestors up to the graph root. Loading validates
 that every non-root record's Outer chain reaches the root before constructing any
 objects, then constructs records parent-first with their recorded Outer already

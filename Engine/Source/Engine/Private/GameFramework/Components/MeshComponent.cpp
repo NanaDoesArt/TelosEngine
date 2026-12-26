@@ -34,7 +34,7 @@ void WMeshComponent::Serialize(FArchive& Ar)
         }
     }
 
-    SerializePrimitiveState(Ar, true);
+    SerializePrimitiveState(Ar);
     if (Ar.IsLoading())
         Material.Reset();
 }

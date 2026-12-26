@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -209,24 +210,236 @@ namespace
         const FTypeInfo& Type,
         void* Value,
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
-        bool bCanWrite);
+        bool bCanWrite,
+        uint32_t Depth = 0);
+
+    bool RemapPropertyValue(
+        const FPropertyValueInfo& Info,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth = 0);
 
     struct FMapRemapContext
     {
         const FMapPropertyInfo* Map = nullptr;
+        const FPropertyValueInfo* KeyInfo = nullptr;
+        const FPropertyValueInfo* MappedValueInfo = nullptr;
         const std::unordered_map<const RObject*, RObject*>* InstancesByTemplate = nullptr;
         bool bCanWrite = false;
         bool bSuccess = true;
+        uint32_t Depth = 0;
     };
+
+    bool RemapArrayContents(
+        const FArrayPropertyInfo& Array,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth);
+
+    bool RemapMapContents(
+        const FMapPropertyInfo& Map,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth);
+
+    void RemapNestedMapEntry(const void* Key, const void* MapValue, void* RawContext)
+    {
+        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
+        if (!Context.bSuccess || !Context.InstancesByTemplate || !Context.Map)
+            return;
+
+        // TMap keys cannot be reassigned without rehashing the map. Traverse them read-only:
+        // if a key contains a reference into the duplicated graph, RemapReference rejects
+        // the operation rather than mutating a key in place and corrupting the hash table.
+        if (Key)
+        {
+            if (Context.KeyInfo)
+            {
+                Context.bSuccess = RemapPropertyValue(
+                    *Context.KeyInfo, const_cast<void*>(Key), *Context.InstancesByTemplate,
+                    false, Context.Depth + 1);
+            }
+            else if (Context.Map->bKeysAreReferences && Context.Map->ResolveKeyReference)
+            {
+                RObject* Target = static_cast<RObject*>(Context.Map->ResolveKeyReference(Key));
+                if (Target && (Context.InstancesByTemplate->find(Target) !=
+                    Context.InstancesByTemplate->end() || Target->IsTemplateObject()))
+                    Context.bSuccess = false;
+            }
+            else if (IsCompositeReflectedType(Context.Map->KeyType))
+            {
+                Context.bSuccess = RemapReflectedValue(
+                    *Context.Map->KeyType, const_cast<void*>(Key),
+                    *Context.InstancesByTemplate, false, Context.Depth + 1);
+            }
+        }
+
+        if (!Context.bSuccess || !MapValue)
+            return;
+
+        if (Context.MappedValueInfo)
+        {
+            Context.bSuccess = RemapPropertyValue(
+                *Context.MappedValueInfo, const_cast<void*>(MapValue), *Context.InstancesByTemplate,
+                Context.bCanWrite, Context.Depth + 1);
+        }
+        else if (Context.Map->bValuesAreReferences && Context.Map->ResolveValueReference)
+        {
+            void* Reference = Context.Map->ResolveValueReference(MapValue);
+            Context.bSuccess = RemapReference(
+                Reference,
+                Context.bCanWrite && Context.Map->AssignValueReference,
+                *Context.InstancesByTemplate,
+                [&](void* Replacement)
+                {
+                    return Context.Map->AssignValueReference &&
+                        Context.Map->AssignValueReference(const_cast<void*>(MapValue), Replacement);
+                });
+        }
+        else if (IsCompositeReflectedType(Context.Map->ValueType))
+        {
+            Context.bSuccess = RemapReflectedValue(
+                *Context.Map->ValueType, const_cast<void*>(MapValue),
+                *Context.InstancesByTemplate, Context.bCanWrite, Context.Depth + 1);
+        }
+    }
+
+    bool RemapPropertyValue(
+        const FPropertyValueInfo& Info,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value)
+            return true;
+        if (Depth >= MaxRemapDepth)
+            return false;
+
+        switch (Info.Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference:
+        {
+            if (!Info.ResolveReference)
+                return false;
+            void* Reference = Info.ResolveReference(Value);
+            return RemapReference(
+                Reference,
+                bCanWrite && Info.AssignReference,
+                InstancesByTemplate,
+                [&](void* Replacement)
+                {
+                    return Info.AssignReference && Info.AssignReference(Value, Replacement);
+                });
+        }
+
+        case EPropertyValueKind::Array:
+            return RemapArrayContents(Info.Array, Value, InstancesByTemplate, bCanWrite, Depth + 1);
+
+        case EPropertyValueKind::Map:
+            return RemapMapContents(Info.Map, Value, InstancesByTemplate, bCanWrite, Depth + 1);
+
+        case EPropertyValueKind::Value:
+            return !IsCompositeReflectedType(Info.Type) ||
+                RemapReflectedValue(*Info.Type, Value, InstancesByTemplate, bCanWrite, Depth + 1);
+
+        default:
+            return false;
+        }
+    }
+
+    bool RemapArrayContents(
+        const FArrayPropertyInfo& Array,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value)
+            return true;
+        if (Depth >= MaxRemapDepth || !Array.Num || !Array.GetConst)
+            return false;
+
+        const int32_t Count = Array.Num(Value);
+        const bool bArrayWritable = bCanWrite && Array.GetMutable != nullptr;
+        for (int32_t Index = 0; Index < Count; ++Index)
+        {
+            const void* ConstElement = Array.GetConst(Value, Index);
+            if (!ConstElement)
+                continue;
+            void* Element = bArrayWritable
+                ? Array.GetMutable(Value, Index)
+                : const_cast<void*>(ConstElement);
+            if (!Element)
+                return false;
+
+            if (Array.ElementValueInfo)
+            {
+                if (!RemapPropertyValue(
+                    *Array.ElementValueInfo, Element, InstancesByTemplate,
+                    bArrayWritable, Depth + 1))
+                    return false;
+            }
+            else if (Array.bElementsAreReferences && Array.ResolveReference)
+            {
+                void* Reference = Array.ResolveReference(Element);
+                if (!RemapReference(
+                    Reference, bArrayWritable && Array.AssignReference, InstancesByTemplate,
+                    [&](void* Replacement)
+                    {
+                        return Array.AssignReference && Array.AssignReference(Element, Replacement);
+                    }))
+                    return false;
+            }
+            else if (IsCompositeReflectedType(Array.ElementType) &&
+                !RemapReflectedValue(*Array.ElementType, Element, InstancesByTemplate,
+                    bArrayWritable, Depth + 1))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool RemapMapContents(
+        const FMapPropertyInfo& Map,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value || Depth >= MaxRemapDepth || !Map.ForEach)
+            return false;
+
+        FMapRemapContext Context;
+        Context.Map = &Map;
+        Context.KeyInfo = Map.KeyValueInfo;
+        Context.MappedValueInfo = Map.MappedValueInfo;
+        Context.InstancesByTemplate = &InstancesByTemplate;
+        Context.bCanWrite = bCanWrite;
+        Context.Depth = Depth;
+        Map.ForEach(Value, &RemapNestedMapEntry, &Context);
+        return Context.bSuccess;
+    }
 
     bool RemapReflectedValue(
         const FTypeInfo& Type,
         void* Value,
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
-        bool bCanWrite)
+        bool bCanWrite,
+        uint32_t Depth)
     {
+        constexpr uint32_t MaxRemapDepth = 256;
         if (!Value)
             return true;
+        if (Depth >= MaxRemapDepth)
+            return false;
 
         for (const FPropertyInfo& Property : Type.Properties)
         {
@@ -256,39 +469,10 @@ namespace
                 void* Address = bCanWrite && Property.GetMutable
                     ? Property.GetMutable(Value)
                     : const_cast<void*>(ConstAddress);
-                const bool bArrayWritable = bCanWrite && Property.GetMutable &&
-                    Property.Array.GetMutable;
-                const int32_t Count = Property.Array.Num ? Property.Array.Num(Address) : 0;
-                for (int32_t Index = 0; Index < Count; ++Index)
-                {
-                    const void* ConstElement = Property.Array.GetConst
-                        ? Property.Array.GetConst(Address, Index) : nullptr;
-                    if (!ConstElement)
-                        continue;
-                    void* Element = bArrayWritable
-                        ? Property.Array.GetMutable(Address, Index)
-                        : const_cast<void*>(ConstElement);
-                    if (Property.Array.bElementsAreReferences)
-                    {
-                        if (!Property.Array.ResolveReference)
-                            return false;
-                        void* Reference = Property.Array.ResolveReference(Element);
-                        if (!RemapReference(
-                            Reference,
-                            bArrayWritable && Property.Array.AssignReference,
-                            InstancesByTemplate,
-                            [&](void* Replacement)
-                            {
-                                return Property.Array.AssignReference &&
-                                    Property.Array.AssignReference(Element, Replacement);
-                            }))
-                            return false;
-                    }
-                    else if (IsCompositeReflectedType(Property.Array.ElementType) &&
-                        !RemapReflectedValue(
-                            *Property.Array.ElementType, Element, InstancesByTemplate, bArrayWritable))
-                        return false;
-                }
+                if (!Address || !RemapArrayContents(
+                    Property.Array, Address, InstancesByTemplate,
+                    bCanWrite && Property.GetMutable, Depth + 1))
+                    return false;
                 continue;
             }
 
@@ -301,70 +485,9 @@ namespace
                     ? Property.GetMutable(Value)
                     : const_cast<void*>(ConstAddress);
 
-                FMapRemapContext Context;
-                Context.Map = &Property.Map;
-                Context.InstancesByTemplate = &InstancesByTemplate;
-                Context.bCanWrite = bCanWrite && Property.GetMutable;
-                Property.Map.ForEach(
-                    Address,
-                    [](const void* Key, const void* MapValue, void* RawContext)
-                    {
-                        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
-                        if (!Context.bSuccess || !Context.Map || !Context.InstancesByTemplate)
-                            return;
-
-                        if (Key && Context.Map->bKeysAreReferences &&
-                            Context.Map->ResolveKeyReference)
-                        {
-                            RObject* Target = static_cast<RObject*>(
-                                Context.Map->ResolveKeyReference(Key));
-                            if (Target && (Context.InstancesByTemplate->find(Target) !=
-                                Context.InstancesByTemplate->end() || Target->IsTemplateObject()))
-                                Context.bSuccess = false;
-                        }
-                        else if (Key && IsCompositeReflectedType(Context.Map->KeyType))
-                        {
-                            Context.bSuccess = RemapReflectedValue(
-                                *Context.Map->KeyType,
-                                const_cast<void*>(Key),
-                                *Context.InstancesByTemplate,
-                                false);
-                        }
-
-                        if (!Context.bSuccess || !MapValue)
-                            return;
-
-                        if (Context.Map->bValuesAreReferences)
-                        {
-                            if (!Context.Map->ResolveValueReference)
-                            {
-                                Context.bSuccess = false;
-                                return;
-                            }
-                            void* Reference = Context.Map->ResolveValueReference(MapValue);
-                            Context.bSuccess = RemapReference(
-                                Reference,
-                                Context.bCanWrite && Context.Map->AssignValueReference,
-                                *Context.InstancesByTemplate,
-                                [&](void* Replacement)
-                                {
-                                    return Context.Map->AssignValueReference &&
-                                        Context.Map->AssignValueReference(
-                                            const_cast<void*>(MapValue), Replacement);
-                                });
-                        }
-                        else if (IsCompositeReflectedType(Context.Map->ValueType))
-                        {
-                            Context.bSuccess = RemapReflectedValue(
-                                *Context.Map->ValueType,
-                                const_cast<void*>(MapValue),
-                                *Context.InstancesByTemplate,
-                                Context.bCanWrite);
-                        }
-                    },
-                    &Context);
-
-                if (!Context.bSuccess)
+                if (!Address || !RemapMapContents(
+                    Property.Map, Address, InstancesByTemplate,
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
                 continue;
             }
@@ -379,7 +502,7 @@ namespace
                     : const_cast<void*>(ConstMember);
                 if (!RemapReflectedValue(
                     *Property.Type, Member, InstancesByTemplate,
-                    bCanWrite && Property.GetMutable))
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
             }
         }
@@ -2901,13 +3024,25 @@ void RObject::SetOuter(RObject* InOuter)
         return;
     }
 
-    for (const RObject* Ancestor = InOuter; Ancestor != nullptr; Ancestor = Ancestor->GetOuter())
+    std::unordered_set<const RObject*> SeenAncestors;
+    for (const RObject* Ancestor = InOuter; Ancestor != nullptr;)
     {
-        if (Ancestor == this)
+        if (!Registry.IsRegisteredInstance(Ancestor) ||
+            !SeenAncestors.insert(Ancestor).second)
         {
-            TELOS_LOG(LogCore, Warning, "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {})", GetClassName(), UniqueID);
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() on '{}' (ID: {}): the requested Outer chain contains an unregistered object or cycle.",
+                GetClassName(), UniqueID);
             return;
         }
+        if (Ancestor == this)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {}).",
+                GetClassName(), UniqueID);
+            return;
+        }
+        Ancestor = Ancestor->GetOuter();
     }
 
     RObject* PreviousOuter = Outer;
@@ -2929,7 +3064,68 @@ void RObject::SetOuter(RObject* InOuter)
         Registry.ActiveInstancingContext != nullptr ||
         Registry.ActiveConstructorDepth > 0;
     if (!bDeferOuterChanged)
+    {
+        // Snapshot descendant identities before callbacks: a lifecycle callback may
+        // mutate the ownership tree. Notify descendants after the moved object has
+        // handled its own immediate Outer transition.
+        TArray<uint64_t> DescendantIDs;
+        std::unordered_set<uint64_t> SeenDescendants;
+        for (int32_t Index = 0; Index < OwnedChildren.Num(); ++Index)
+        {
+            RObject* Child = OwnedChildren[Index];
+            if (Child && Registry.IsRegisteredInstance(Child))
+            {
+                const uint64_t ChildID = Child->GetUniqueID();
+                if (SeenDescendants.insert(ChildID).second)
+                    DescendantIDs.Add(ChildID);
+            }
+        }
+
+        for (int32_t Index = 0; Index < DescendantIDs.Num(); ++Index)
+        {
+            RObject* Descendant = Registry.FindInstance(DescendantIDs[Index]);
+            if (!Descendant)
+                continue;
+
+            for (RObject* Child : Descendant->GetChildren())
+            {
+                if (!Child || !Registry.IsRegisteredInstance(Child) ||
+                    Child->GetOuter() != Descendant)
+                    continue;
+                const uint64_t ChildID = Child->GetUniqueID();
+                if (SeenDescendants.insert(ChildID).second)
+                    DescendantIDs.Add(ChildID);
+            }
+        }
+
         OnOuterChanged(PreviousOuter, InOuter);
+        OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
+
+        for (uint64_t DescendantID : DescendantIDs)
+        {
+            RObject* Descendant = Registry.FindInstance(DescendantID);
+            if (!Descendant)
+                continue;
+
+            bool bStillDescendant = false;
+            for (RObject* Ancestor = Descendant->GetOuter();
+                 Ancestor;
+                 Ancestor = Ancestor->GetOuter())
+            {
+                if (Ancestor == this)
+                {
+                    bStillDescendant = true;
+                    break;
+                }
+            }
+
+            // Earlier lifecycle callbacks may have reparented or destroyed this
+            // object. Only propagate the hierarchy change through the subtree that
+            // still belongs to the moved ancestor.
+            if (bStillDescendant)
+                Descendant->OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
+        }
+    }
 }
 
 RObject* RObject::FindDefaultSubobject(const FString& Name) const
