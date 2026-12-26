@@ -57,8 +57,10 @@ namespace
         FArchive& Archive,
         std::vector<RObject*>& OutObjects)
     {
-        if (!Root)
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        if (!Root || !Registry.IsRegisteredInstance(Root) || Root->IsTemplateObject())
             return false;
+
         FGraphDiscovery Discovery;
         Discovery.Seen.insert(Root);
         Discovery.Pending.push_back(Root);
@@ -67,7 +69,9 @@ namespace
             for (size_t Index = 0; Index < Discovery.Pending.size(); ++Index)
             {
                 RObject* Object = Discovery.Pending[Index];
-                const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
+                if (!Object || !Registry.IsRegisteredInstance(Object))
+                    return false;
+                const FClassInfo* Class = Object->GetClass();
                 if (!Class || !Class->GetTypeInfo())
                 {
                     return false;
@@ -78,8 +82,13 @@ namespace
                 if (Object != Root)
                 {
                     RObject* Ancestor = Object->GetOuter();
+                    std::unordered_set<RObject*> OuterChain;
                     while (Ancestor && Ancestor != Root)
                     {
+                        if (!Registry.IsRegisteredInstance(Ancestor) ||
+                            !OuterChain.insert(Ancestor).second)
+                            return false; // A stale owner or cycle makes the graph invalid.
+
                         if (Discovery.Seen.insert(Ancestor).second)
                             Discovery.Pending.push_back(Ancestor);
                         Ancestor = Ancestor->GetOuter();
