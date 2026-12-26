@@ -322,6 +322,7 @@ RWorld* REngine::DuplicateWorld(
 
     TArray<uint8_t> GraphBytes;
     FMemoryWriter Writer(GraphBytes);
+    Writer.SetPurpose(EArchivePurpose::Duplicate);
     if (!SaveObjectGraph(Writer, SourceWorld) || Writer.IsError())
     {
         if (OutError)
