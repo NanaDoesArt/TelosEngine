@@ -111,7 +111,8 @@ void WComponent::OnOuterHierarchyChanged(
             break;
         }
     }
-    if (!PreviousOwner && PreviousOuter)
+    if (!PreviousOwner && PreviousOuter &&
+        FObjectRegistry::Get().IsRegisteredInstance(PreviousOuter))
     {
         PreviousOwner = Cast<WObject>(PreviousOuter);
         if (!PreviousOwner)

@@ -3024,13 +3024,25 @@ void RObject::SetOuter(RObject* InOuter)
         return;
     }
 
-    for (const RObject* Ancestor = InOuter; Ancestor != nullptr; Ancestor = Ancestor->GetOuter())
+    std::unordered_set<const RObject*> SeenAncestors;
+    for (const RObject* Ancestor = InOuter; Ancestor != nullptr;)
     {
-        if (Ancestor == this)
+        if (!Registry.IsRegisteredInstance(Ancestor) ||
+            !SeenAncestors.insert(Ancestor).second)
         {
-            TELOS_LOG(LogCore, Warning, "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {})", GetClassName(), UniqueID);
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() on '{}' (ID: {}): the requested Outer chain contains an unregistered object or cycle.",
+                GetClassName(), UniqueID);
             return;
         }
+        if (Ancestor == this)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {}).",
+                GetClassName(), UniqueID);
+            return;
+        }
+        Ancestor = Ancestor->GetOuter();
     }
 
     RObject* PreviousOuter = Outer;
@@ -3077,7 +3089,8 @@ void RObject::SetOuter(RObject* InOuter)
 
             for (RObject* Child : Descendant->GetChildren())
             {
-                if (!Child || !Registry.IsRegisteredInstance(Child))
+                if (!Child || !Registry.IsRegisteredInstance(Child) ||
+                    Child->GetOuter() != Descendant)
                     continue;
                 const uint64_t ChildID = Child->GetUniqueID();
                 if (SeenDescendants.insert(ChildID).second)
