@@ -90,7 +90,11 @@ float DirectionalShadowVisibility(float3 WorldPosition, float NDotL)
         return 1.0;
 
     const float3 ShadowPosition = ShadowClip.xyz / ShadowClip.w;
-    const float2 ShadowUV = ShadowPosition.xy * 0.5 + 0.5;
+    // NRI uses a top-left viewport origin on every backend. Clip-space +Y
+    // maps to the first texture rows, so sampled texture Y runs opposite to NDC Y.
+    const float2 ShadowUV = float2(
+        ShadowPosition.x * 0.5 + 0.5,
+        0.5 - ShadowPosition.y * 0.5);
     if (any(ShadowUV < 0.0) || any(ShadowUV > 1.0)
         || ShadowPosition.z < 0.0 || ShadowPosition.z > 1.0)
     {

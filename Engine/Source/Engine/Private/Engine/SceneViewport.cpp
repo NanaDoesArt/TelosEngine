@@ -42,7 +42,7 @@ bool FSceneViewport::Create(
     TargetDesc.Height = TargetHeight;
     TargetDesc.ColorFormat = EPixelFormat::BGRA8;
     TargetDesc.DepthFormat = EPixelFormat::D24S8;
-    TargetDesc.bSampleableDepth = true;
+    // The scene pass only writes depth; shader sampling is reserved for shadow maps.
     TargetDesc.bWindow = false;
 
     OwnedTarget = MakeUnique<FRenderTargetResource>();
@@ -312,11 +312,14 @@ void FSceneViewport::RenderPreparedScene(
         ? RenderGraph->RegisterExternalTexture(
             *SceneColorTexture, ERHIResourceState::ShaderResource, Resource, 0)
         : nullptr;
-    FRDGTextureRef SceneDepth = RenderGraph->RegisterExternalDepthTexture(*Resource);
-    if (!SceneColor || !SceneDepth)
+    FTexture* SceneDepthTexture = Resource->GetDepthTexture();
+    FRDGTextureRef SceneDepth = SceneDepthTexture
+        ? RenderGraph->RegisterExternalDepthTexture(*Resource) : nullptr;
+    if (!SceneColor || (SceneDepthTexture && !SceneDepth))
     {
         TELOS_LOG(LogCore, Warning,
-            "[Engine] Failed to import scene color/depth attachments into RDG.");
+            "[Engine] Failed to import scene color or available depth attachment into RDG.");
+        RenderGraph->ReleaseAll();
         ClearSceneTarget();
         return;
     }
@@ -328,10 +331,13 @@ void FSceneViewport::RenderPreparedScene(
     SceneColorOutput.Texture = SceneColor;
     SceneColorOutput.Access = ERDGResourceAccess::Write;
     SceneColorOutput.State = ERHIResourceState::ShaderResource;
-    FRDGTextureAccess& SceneDepthOutput = ScenePass.Textures.Emplace();
-    SceneDepthOutput.Texture = SceneDepth;
-    SceneDepthOutput.Access = ERDGResourceAccess::Write;
-    SceneDepthOutput.State = ERHIResourceState::DepthWrite;
+    if (SceneDepth)
+    {
+        FRDGTextureAccess& SceneDepthOutput = ScenePass.Textures.Emplace();
+        SceneDepthOutput.Texture = SceneDepth;
+        SceneDepthOutput.Access = ERDGResourceAccess::Write;
+        SceneDepthOutput.State = ERHIResourceState::DepthWrite;
+    }
     if (DirectionalShadowDepth)
     {
         FRDGTextureAccess& ShadowDepthInput = ScenePass.Textures.Emplace();

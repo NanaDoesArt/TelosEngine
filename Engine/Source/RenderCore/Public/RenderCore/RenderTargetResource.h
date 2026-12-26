@@ -391,6 +391,7 @@ public:
 
 private:
     friend class FRenderPass;
+    bool CreateDepthAttachment();
     bool RecreateOffscreenAttachments();
     IRHITextureView* AcquireColorAttachment(FRenderPass& Pass);
     IRHIFramebuffer* FindOrCreateWindowFramebuffer(

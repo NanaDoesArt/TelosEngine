@@ -2556,19 +2556,13 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         for (uint32_t Index = 0; Index < SwapChain->GetDesc().BufferCount; ++Index)
             SwapChainImageStates.Add(ERHIResourceState::Undefined);
 
-        if (DepthFormat != ERHIFormat::Unknown)
+        if (!CreateDepthAttachment())
         {
-            FTextureDesc DepthDesc;
-            DepthDesc.Width = Width; DepthDesc.Height = Height; DepthDesc.Format = ToPixelFormat(DepthFormat);
-            DepthDesc.bRenderTarget = true;
-            DepthDesc.bSampleable = bSampleableDepth;
-            if (!DepthTexture.Create(*RenderDevice, DepthDesc))
-            {
-                TELOS_LOG(LogCore, Error, "[RenderCore] Failed to create window depth texture (format={}, extent={}x{}).",
-                    static_cast<uint32_t>(DepthDesc.Format), Width, Height);
-                Destroy();
-                return false;
-            }
+            TELOS_LOG(LogCore, Error,
+                "[RenderCore] Failed to create the window depth attachment (format={}, extent={}x{}, sampleable={}).",
+                static_cast<uint32_t>(DepthFormat), Width, Height, bSampleableDepth);
+            Destroy();
+            return false;
         }
     }
     else if (!RecreateOffscreenAttachments())
@@ -2585,6 +2579,27 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         Destroy();
         return false;
     }
+    return true;
+}
+
+bool FRenderTargetResource::CreateDepthAttachment()
+{
+    if (!RenderDevice || !Device)
+        return false;
+
+    DepthTexture.Destroy();
+    if (DepthFormat == ERHIFormat::Unknown)
+        return true;
+
+    FTextureDesc DepthDesc;
+    DepthDesc.Width = Width;
+    DepthDesc.Height = Height;
+    DepthDesc.Format = ToPixelFormat(DepthFormat);
+    DepthDesc.bRenderTarget = true;
+    DepthDesc.bSampleable = bSampleableDepth;
+    if (!DepthDesc.IsValid() || !DepthTexture.Create(*RenderDevice, DepthDesc))
+        return false;
+
     return true;
 }
 
@@ -2630,17 +2645,8 @@ bool FRenderTargetResource::RecreateOffscreenAttachments()
         AdditionalColorTextures.Add(eastl::move(Attachment));
     }
 
-    if (DepthFormat != ERHIFormat::Unknown)
-    {
-        FTextureDesc DepthDesc;
-        DepthDesc.Width = Width;
-        DepthDesc.Height = Height;
-        DepthDesc.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
-        DepthDesc.bRenderTarget = true;
-        DepthDesc.bSampleable = bSampleableDepth;
-        if (!DepthTexture.Create(*RenderDevice, DepthDesc))
-            return false;
-    }
+    if (!CreateDepthAttachment())
+        return false;
 
     FRHIFramebufferDesc Desc;
     if (IRHITextureView* ColorView = ColorTexture.GetRHITextureView())
@@ -2935,16 +2941,8 @@ bool FRenderTargetResource::Resize(uint32_t InWidth, uint32_t InHeight)
             SwapChainImageStates.Add(ERHIResourceState::Undefined);
         AcquiredColorState = ERHIResourceState::Undefined;
         DepthState = ERHIResourceState::Undefined;
-        if (DepthFormat != ERHIFormat::Unknown)
-        {
-            DepthTexture.Destroy();
-            FTextureDesc D;
-            D.Width = Width; D.Height = Height;
-            D.Format = DepthFormat == ERHIFormat::D32Float ? EPixelFormat::D32Float : EPixelFormat::D24S8;
-            D.bRenderTarget = true;
-            D.bSampleable = bSampleableDepth;
-            if (!DepthTexture.Create(*RenderDevice, D)) return false;
-        }
+        if (!CreateDepthAttachment())
+            return false;
         return true;
     }
 

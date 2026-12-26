@@ -103,8 +103,12 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     ViewDesc.ArrayLayerCount = RHIDesc.ArrayLayers;
     ViewDesc.DebugName = "RenderCoreTextureView";
     TUniquePtr<IRHITextureView> NewView = NativeDevice->CreateTextureView(ViewDesc);
-    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
-    if (!NewView.IsValid() || !NewView->IsValid() || !NewSampler.IsValid() || !NewSampler->IsValid())
+    const bool bNeedsSampler = !bDepthFormat || InDesc.bSampleable;
+    TUniquePtr<IRHISampler> NewSampler;
+    if (bNeedsSampler)
+        NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
+    if (!NewView.IsValid() || !NewView->IsValid()
+        || (bNeedsSampler && (!NewSampler.IsValid() || !NewSampler->IsValid())))
         return false;
 
     Destroy();
@@ -155,8 +159,14 @@ bool FTexture::CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc,
     ViewDesc.ArrayLayerCount = InTexture->GetDesc().ArrayLayers;
     ViewDesc.DebugName = "RenderCoreExternalTextureView";
     TUniquePtr<IRHITextureView> NewView = NativeDevice->CreateTextureView(ViewDesc);
-    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
-    if (!NewView.IsValid() || !NewView->IsValid() || !NewSampler.IsValid() || !NewSampler->IsValid())
+    const bool bDepthFormat = InDesc.Format == EPixelFormat::D24S8
+        || InDesc.Format == EPixelFormat::D32Float;
+    const bool bNeedsSampler = !bDepthFormat || InDesc.bSampleable;
+    TUniquePtr<IRHISampler> NewSampler;
+    if (bNeedsSampler)
+        NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
+    if (!NewView.IsValid() || !NewView->IsValid()
+        || (bNeedsSampler && (!NewSampler.IsValid() || !NewSampler->IsValid())))
         return false;
     Destroy();
     Desc = InDesc;
