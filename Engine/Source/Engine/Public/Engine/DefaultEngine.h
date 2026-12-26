@@ -31,6 +31,9 @@ public:
 
 private:
     RPROPERTY(Config)
+    FString StartupWorldPackage;
+
+    RPROPERTY(Config)
     FString WindowTitle = FString("Telos Engine");
 
     RPROPERTY(Config)

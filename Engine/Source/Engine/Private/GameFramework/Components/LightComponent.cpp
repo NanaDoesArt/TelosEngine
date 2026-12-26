@@ -2,9 +2,20 @@
 
 #include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
+#include "Serialization.h"
 
 #include <algorithm>
 #include <cmath>
+
+void WLightComponent::Serialize(FArchive& Ar)
+{
+    WSceneComponent::Serialize(Ar);
+    Ar << Color.X;
+    Ar << Color.Y;
+    Ar << Color.Z;
+    Ar << Intensity;
+    Ar << bEnabled;
+}
 
 void WLightComponent::SetEnabled(bool bInEnabled)
 {
@@ -70,6 +81,12 @@ void WLightComponent::MarkLightStateDirty()
     FThreadContext::CheckGameThread("WLightComponent::MarkLightStateDirty");
     if (RWorld* World = GetRegisteredWorld())
         World->UpdateLightComponent(*this);
+}
+
+void WPointLightComponent::Serialize(FArchive& Ar)
+{
+    WLightComponent::Serialize(Ar);
+    Ar << Radius;
 }
 
 void WPointLightComponent::SetRadius(float InRadius)

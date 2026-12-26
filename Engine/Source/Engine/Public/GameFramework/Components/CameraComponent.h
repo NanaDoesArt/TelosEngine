@@ -12,6 +12,7 @@ class Engine_API WCameraComponent final : public WSceneComponent
     GENERATED()
 public:
     WCameraComponent();
+    void Serialize(FArchive& Ar) override;
 
     void SetActive(bool b) { bActive = b; }
     bool IsActive() const { return bActive; }

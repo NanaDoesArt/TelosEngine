@@ -14,6 +14,7 @@ class Engine_API WGameRule : public WObject
 {
     GENERATED()
 public:
+    bool IsWorldPersistent() const override { return false; }
     bool AddPlayer(RPlayer* Player);
     bool RemovePlayer(RPlayer* Player);
     const TArray<RPlayer*>& GetPlayers() const { return Players; }

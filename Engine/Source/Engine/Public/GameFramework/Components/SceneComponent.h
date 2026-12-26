@@ -15,6 +15,7 @@ class Engine_API WSceneComponent : public WComponent
 
 public:
     WSceneComponent() = default;
+    void Serialize(FArchive& Ar) override;
     explicit WSceneComponent(const FTransform3f& InitialTransform)
         : RelativeTransform(InitialTransform), ComponentTransform(InitialTransform) {}
 
@@ -49,6 +50,7 @@ protected:
 
 private:
     friend class WObject;
+    friend class RWorld;
 
     void UpdateComponentToWorld();
     void RemoveAttachedChild(uint64_t ChildId);
@@ -56,6 +58,9 @@ private:
 
     FTransform3f RelativeTransform;
     FTransform3f ComponentTransform;
-    uint64_t AttachParentId = 0;
+
+    // Parent identity is persistent; child IDs are a derived traversal cache.
+    RPROPERTY()
+    WSceneComponent* AttachParent = nullptr;
     TArray<uint64_t> AttachedChildIds;
 };

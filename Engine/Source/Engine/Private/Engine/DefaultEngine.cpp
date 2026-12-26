@@ -2,6 +2,7 @@
 
 #include "Application/SurfaceApplication.h"
 #include "Engine/SceneViewportManager.h"
+#include "GameFramework/World.h"
 #include "Engine/SceneViewport.h"
 #include "Math/IntRect.h"
 #include "RenderCore/ShaderProgramFactory.h"
@@ -13,6 +14,26 @@ RDefaultEngine::~RDefaultEngine() = default;
 void RDefaultEngine::Init()
 {
     Super::Init();
+
+    if (!StartupWorldPackage.IsEmpty())
+    {
+        RWorld* BootstrapWorld = GetWorld();
+        if (BootstrapWorld)
+            DestroyWorld(BootstrapWorld);
+
+        FString WorldError;
+        if (!LoadWorldPackage(
+                StartupWorldPackage,
+                EWorldContextType::Game,
+                GetGameInstance(),
+                &WorldError))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[DefaultEngine] Could not load StartupWorldPackage '{}': {}. Creating an empty World.",
+                StartupWorldPackage.CStr(), WorldError.CStr());
+            CreateWorld(EWorldContextType::Game, GetGameInstance());
+        }
+    }
 
     CreateMainEngineWindow();
 

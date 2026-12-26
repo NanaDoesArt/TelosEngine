@@ -31,6 +31,9 @@ public:
     RWorld();
     ~RWorld() override;
 
+    void Serialize(FArchive& Ar) override;
+    bool RebuildRuntimeStateAfterLoad();
+
     void InitializeSubsystems();
     void DeinitializeSubsystems();
     bool SetGameRuleClass(const FClassInfo* GameRuleClass);
@@ -91,6 +94,10 @@ private:
     void UnregisterLightComponent(uint64_t ComponentId);
     FSubsystemCollection<RWorldSubsystem> Subsystems;
 
+    // Persistent authored membership; WorldObjectIds and its index are runtime caches.
+    RPROPERTY()
+    TArray<WObject*> WorldObjects;
+
     // Dense world-object storage with an ID-to-index map. Registration and swap-removal are
     // O(1); the array remains useful for cache-friendly ticking and indexed public queries.
     TArray<uint64_t> WorldObjectIds;
@@ -110,6 +117,7 @@ private:
     RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;
     bool bIsBeginningPlay = false;
+    FString PendingGameRuleClassPath;
 };
 
 extern Engine_API RWorld* GWorld;

@@ -1,6 +1,7 @@
 #include "GameFramework/Camera.h"
 #include "GameFramework/Components/CameraComponent.h"
 #include "GameFramework/World.h"
+#include "Serialization.h"
 
 WCameraComponent::WCameraComponent()
     : WSceneComponent(FTransform3f{
@@ -9,6 +10,15 @@ WCameraComponent::WCameraComponent()
         FVector3f(1.0f, 1.0f, 1.0f)
     })
 {
+}
+
+void WCameraComponent::Serialize(FArchive& Ar)
+{
+    WSceneComponent::Serialize(Ar);
+    Ar << FieldOfView;
+    Ar << NearClipPlane;
+    Ar << FarClipPlane;
+    Ar << bActive;
 }
 
 void WCameraComponent::OnRegister()

@@ -2,6 +2,7 @@
 
 #include "Async/ThreadContext.h"
 #include "Engine/Engine.h"
+#include "Serialization.h"
 
 bool WStaticMeshComponent::SetStaticMesh(RStaticMesh* InMesh)
 {
@@ -9,13 +10,47 @@ bool WStaticMeshComponent::SetStaticMesh(RStaticMesh* InMesh)
 
     if (StaticMesh.Get() != InMesh)
         StaticMesh = InMesh;
+    StaticMeshAsset.SetPath(InMesh ? InMesh->GetAssetPath() : FString());
 
     return RefreshStaticMeshResources();
+}
+
+void WStaticMeshComponent::Serialize(FArchive& Ar)
+{
+    WMeshComponent::Serialize(Ar);
+    if (Ar.IsSaving())
+    {
+        if (RStaticMesh* CurrentMesh = StaticMesh.Get())
+        {
+            if (!CurrentMesh->HasAssetPath())
+            {
+                Ar.SetError();
+                return;
+            }
+            StaticMeshAsset.SetPath(CurrentMesh->GetAssetPath());
+        }
+    }
+
+    Ar << StaticMeshAsset;
+    if (Ar.IsLoading())
+        StaticMesh.Reset();
 }
 
 bool WStaticMeshComponent::RefreshStaticMeshResources()
 {
     FThreadContext::CheckGameThread("bool WStaticMeshComponent::RefreshStaticMeshResources");
+
+    if (!StaticMesh.Get() && !StaticMeshAsset.IsNull())
+    {
+        FString LoadError;
+        StaticMesh = StaticMeshAsset.Load<RStaticMesh>(&LoadError);
+        if (!StaticMesh.Get())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[StaticMesh] Could not load assigned mesh '{}': {}",
+                StaticMeshAsset.GetPath().CStr(), LoadError.CStr());
+        }
+    }
 
     RStaticMesh* Mesh = StaticMesh.Get();
     const auto SetEmptyMesh = [this]()

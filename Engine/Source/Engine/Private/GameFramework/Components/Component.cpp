@@ -3,11 +3,21 @@
 #include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
 #include "GameFramework/Components/SceneComponent.h"
+#include "Object/Object.h"
+
+WComponent::WComponent()
+{
+    // Components inherit WObject's implementation but do not own an actor root.
+    DoNotCreateDefaultSubobject("RootComponent");
+}
 
 void WComponent::PostConstruct()
 {
     FThreadContext::CheckGameThread("WComponent::PostConstruct");
     WObject::PostConstruct();
+
+    if (WObject* Owner = GetOwner())
+        Owner->RegisterComponent(this);
 
     // Outer owns the component; the attachment tree composes its spatial transform.
     if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
@@ -22,14 +32,14 @@ void WComponent::PostConstruct()
     RefreshRegistration();
 }
 
-void WComponent::RefreshRegistration()
+void WComponent::RefreshRegistration(bool bForce)
 {
     FThreadContext::CheckGameThread("WComponent::RefreshRegistration");
     if (!bPostConstructed)
         return;
 
     RWorld* CurrentWorld = GetWorld();
-    if (RegisteredWorld == CurrentWorld)
+    if (RegisteredWorld == CurrentWorld && !bForce)
         return;
 
     UnregisterComponent();
@@ -56,12 +66,24 @@ void WComponent::BeginDestroy()
 {
     FThreadContext::CheckGameThread("WComponent::BeginDestroy");
     UnregisterComponent();
+    if (WObject* Owner = GetOwner())
+        Owner->UnregisterComponent(this);
     WObject::BeginDestroy();
 }
 
 void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     FThreadContext::CheckGameThread("WComponent::OnOuterChanged");
+
+    WObject* PreviousOwner = Cast<WObject>(PreviousOuter);
+    WObject* NewOwner = Cast<WObject>(NewOuter);
+    if (PreviousOwner != NewOwner && PreviousOwner)
+        PreviousOwner->UnregisterComponent(this);
+
     WObject::OnOuterChanged(PreviousOuter, NewOuter);
+
+    if (PreviousOwner != NewOwner && NewOwner)
+        NewOwner->RegisterComponent(this);
+
     RefreshRegistration();
 }

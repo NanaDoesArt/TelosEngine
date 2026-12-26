@@ -1,6 +1,7 @@
 #pragma once
 #include "EngineAPI.h"
 #include "Object/Object.h"
+#include "Containers/Array.h"
 #include "WorldObject.generated.h"
 
 class RWorld;
@@ -13,8 +14,13 @@ class Engine_API WObject : public RObject
     GENERATED()
 
 public:
+    WObject();
+
     virtual RWorld* GetWorld() const;
+    void Serialize(FArchive& Ar) override;
+    virtual bool IsWorldPersistent() const { return true; }
     WSceneComponent* GetRootComponent() const { return RootComponent; }
+    const TArray<WComponent*>& GetComponents() const { return Components; }
 
     template <typename TComponent>
     TComponent* CreateComponent();
@@ -30,6 +36,9 @@ protected:
 
 private:
     friend class WSceneComponent;
+    friend class WComponent;
+    void RegisterComponent(WComponent* Component);
+    void UnregisterComponent(WComponent* Component);
     void ClearRootComponent(WSceneComponent* Component)
     {
         if (RootComponent == Component)
@@ -38,8 +47,14 @@ private:
 
     void RefreshWorldObjectRegistration();
 
-    // Component ownership remains in the Outer tree; this is the spatial root.
+    // The root is a named default subobject. Dynamic components are tracked separately
+    // so object-graph serialization discovers every component without serializing
+    // arbitrary transient Outer children.
+    RPROPERTY()
     WSceneComponent* RootComponent = nullptr;
+
+    RPROPERTY()
+    TArray<WComponent*> Components;
 
     // Reused by BeginPlay/Tick to snapshot child IDs without allocating a temporary
     // array for every actor on every frame. Each object owns its own scratch storage.

@@ -12,6 +12,9 @@
 #include "Application/ApplicationEvent.h"
 #include "GameFramework/Camera.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/Components/Component.h"
+#include "GameFramework/Components/SceneComponent.h"
+#include "Serialization.h"
 #include "Engine/Engine.h"
 
 #include <chrono>
@@ -40,6 +43,111 @@ RWorld::RWorld()
 
 RWorld::~RWorld() = default;
 
+void RWorld::Serialize(FArchive& Ar)
+{
+    RObject::Serialize(Ar);
+
+    FString GameRuleClassPath;
+    if (Ar.IsSaving() && GameRule)
+        GameRuleClassPath = GameRule->GetClass()->GetPath();
+    else if (Ar.IsSaving())
+        GameRuleClassPath = PendingGameRuleClassPath;
+
+    Ar << GameRuleClassPath;
+    Ar << WorldObjects;
+
+    if (Ar.IsLoading())
+        PendingGameRuleClassPath = GameRuleClassPath;
+}
+
+bool RWorld::RebuildRuntimeStateAfterLoad()
+{
+    FThreadContext::CheckGameThread("RWorld::RebuildRuntimeStateAfterLoad");
+
+    TArray<WComponent*> Components;
+    TArray<WSceneComponent*> SceneComponents;
+    TArray<WObject*> SeenWorldObjects;
+    for (WObject* WorldObject : WorldObjects)
+    {
+        if (!WorldObject || SeenWorldObjects.Contains(WorldObject) ||
+            WorldObject->GetOuter() != this || WorldObject->GetWorld() != this ||
+            !WorldObject->IsWorldPersistent())
+            return false;
+        SeenWorldObjects.Add(WorldObject);
+
+        // Components may own nested components too. Walk the Outer hierarchy rather
+        // than assuming every component is attached directly to the actor.
+        TArray<WObject*> PendingOwners;
+        PendingOwners.Add(WorldObject);
+        for (int32_t OwnerIndex = 0; OwnerIndex < PendingOwners.Num(); ++OwnerIndex)
+        {
+            WObject* Owner = PendingOwners[OwnerIndex];
+            for (WComponent* Component : Owner->GetComponents())
+            {
+                if (!Component || Components.Contains(Component) ||
+                    Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
+                    Component->GetWorld() != this)
+                    return false;
+
+                Components.Add(Component);
+                PendingOwners.Add(Component);
+                if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
+                    SceneComponents.Add(SceneComponent);
+            }
+        }
+
+        WSceneComponent* RootComponent = WorldObject->GetRootComponent();
+        if (!RootComponent || RootComponent->GetOwner() != WorldObject ||
+            !Components.Contains(RootComponent))
+            return false;
+    }
+
+    // Rebuild attachment traversal caches from serialized parent references.
+    for (WSceneComponent* Component : SceneComponents)
+        Component->AttachedChildIds.Empty();
+
+    for (WSceneComponent* Component : SceneComponents)
+    {
+        WSceneComponent* Parent = Component->GetAttachParent();
+        if (!Parent)
+            continue;
+        if (Parent->GetWorld() != this || !SceneComponents.Contains(Parent))
+            return false;
+
+        int32_t Depth = 0;
+        for (WSceneComponent* Ancestor = Parent; Ancestor;
+             Ancestor = Ancestor->GetAttachParent())
+        {
+            if (Ancestor == Component || ++Depth > SceneComponents.Num())
+                return false;
+        }
+
+        if (!Parent->AttachedChildIds.Contains(Component->GetUniqueID()))
+            Parent->AttachedChildIds.Add(Component->GetUniqueID());
+    }
+
+    // Compute transforms before callbacks republish their state to the renderer.
+    for (WSceneComponent* Component : SceneComponents)
+        if (!Component->GetAttachParent())
+            Component->UpdateComponentToWorld();
+
+    for (WComponent* Component : Components)
+        Component->RefreshRegistration(true);
+
+    // Game rules are runtime policy objects rather than placed world objects.
+    // Persist their class identity and reconstruct them against the loaded GameInstance.
+    if (!PendingGameRuleClassPath.IsEmpty())
+    {
+        const FClassInfo* GameRuleClass =
+            FObjectRegistry::Get().ResolveClass(PendingGameRuleClassPath);
+        if (!GameRuleClass || !SetGameRuleClass(GameRuleClass))
+            return false;
+        PendingGameRuleClassPath.Empty();
+    }
+
+    return true;
+}
+
 void RWorld::BeginDestroy()
 {
     FThreadContext::CheckGameThread("RWorld::BeginDestroy");
@@ -51,6 +159,7 @@ void RWorld::BeginDestroy()
     // RWorld members have been destroyed. Destroy them here while the World's lifetime
     // and Engine association are still intact, so components can unregister safely.
     DestroyChildren();
+    WorldObjects.Empty();
     WorldObjectIds.Empty();
     WorldObjectIndices.Empty();
     WorldTickObjectSnapshot.Empty();
@@ -252,6 +361,8 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
     const int32_t Index = WorldObjectIds.Num();
     WorldObjectIds.Add(ObjectId);
     WorldObjectIndices.Add(ObjectId, Index);
+    if (WorldObject.IsWorldPersistent() && !WorldObjects.Contains(&WorldObject))
+        WorldObjects.Add(&WorldObject);
 
     if (Cast<WCamera>(&WorldObject))
         CameraObjectIds.Add(ObjectId);
@@ -278,6 +389,13 @@ void RWorld::UnregisterWorldObject(uint64_t ObjectId)
     }
     WorldObjectIds.RemoveAtSwap(Index);
     WorldObjectIndices.Remove(ObjectId);
+    for (int32_t PersistentIndex = WorldObjects.Num() - 1;
+         PersistentIndex >= 0; --PersistentIndex)
+    {
+        if (WorldObjects[PersistentIndex] &&
+            WorldObjects[PersistentIndex]->GetUniqueID() == ObjectId)
+            WorldObjects.RemoveAtSwap(PersistentIndex);
+    }
     BegunPlayObjectIds.Remove(ObjectId);
     RemoveWorldObjectId(CameraObjectIds, ObjectId);
 }

@@ -3,6 +3,7 @@
 #include "Async/ThreadContext.h"
 #include "Engine/Engine.h"
 #include "Materials/MaterialResolver.h"
+#include "Serialization.h"
 
 void WMeshComponent::SetMaterial(RMaterialInterface* InMaterial)
 {
@@ -12,12 +13,46 @@ void WMeshComponent::SetMaterial(RMaterialInterface* InMaterial)
         return;
 
     Material = InMaterial;
+    MaterialAsset.SetPath(InMaterial ? InMaterial->GetAssetPath() : FString());
     RefreshMaterialShaderSource();
+}
+
+void WMeshComponent::Serialize(FArchive& Ar)
+{
+    SerializePrimitiveState(Ar, true);
+    if (Ar.IsSaving())
+    {
+        if (RMaterialInterface* CurrentMaterial = Material.Get())
+        {
+            if (!CurrentMaterial->HasAssetPath())
+            {
+                Ar.SetError();
+                return;
+            }
+            MaterialAsset.SetPath(CurrentMaterial->GetAssetPath());
+        }
+    }
+
+    Ar << MaterialAsset;
+    if (Ar.IsLoading())
+        Material.Reset();
 }
 
 void WMeshComponent::RefreshMaterialShaderSource()
 {
     FThreadContext::CheckGameThread("void WMeshComponent::RefreshMaterialShaderSource");
+
+    if (!Material.Get() && !MaterialAsset.IsNull())
+    {
+        FString LoadError;
+        Material = MaterialAsset.Load<RMaterialInterface>(&LoadError);
+        if (!Material.Get())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Materials] Could not load assigned material '{}': {}",
+                MaterialAsset.GetPath().CStr(), LoadError.CStr());
+        }
+    }
 
     TSharedPtr<const FMaterial> ResolvedMaterial;
     REngine* Engine = GetTypedOuter<REngine>();

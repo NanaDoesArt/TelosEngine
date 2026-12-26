@@ -33,6 +33,7 @@ class Engine_API WLightComponent : public WSceneComponent
     GENERATED()
 
 public:
+    void Serialize(FArchive& Ar) override;
     void SetEnabled(bool bInEnabled);
     bool IsEnabled() const { return bEnabled; }
 
@@ -79,6 +80,7 @@ class Engine_API WPointLightComponent final : public WLightComponent
     GENERATED()
 
 public:
+    void Serialize(FArchive& Ar) override;
     void SetRadius(float InRadius);
     float GetRadius() const { return Radius; }
 

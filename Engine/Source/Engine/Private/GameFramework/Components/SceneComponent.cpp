@@ -2,6 +2,7 @@
 
 #include "Async/ThreadContext.h"
 #include "Object/Object.h"
+#include "Serialization.h"
 
 #include <cmath>
 
@@ -41,11 +42,28 @@ namespace
     }
 }
 
+void WSceneComponent::Serialize(FArchive& Ar)
+{
+    WComponent::Serialize(Ar);
+
+    Ar << RelativeTransform.Translation.X;
+    Ar << RelativeTransform.Translation.Y;
+    Ar << RelativeTransform.Translation.Z;
+    Ar << RelativeTransform.Rotation.Pitch;
+    Ar << RelativeTransform.Rotation.Yaw;
+    Ar << RelativeTransform.Rotation.Roll;
+    Ar << RelativeTransform.Scale.X;
+    Ar << RelativeTransform.Scale.Y;
+    Ar << RelativeTransform.Scale.Z;
+    Ar << AttachParent;
+
+    if (Ar.IsLoading())
+        ComponentTransform = RelativeTransform;
+}
+
 WSceneComponent* WSceneComponent::GetAttachParent() const
 {
-    return AttachParentId != 0
-        ? Cast<WSceneComponent>(FObjectRegistry::Get().FindInstance(AttachParentId))
-        : nullptr;
+    return AttachParent;
 }
 
 bool WSceneComponent::AttachToComponent(
@@ -66,14 +84,14 @@ bool WSceneComponent::AttachToComponent(
         if (Ancestor == this)
             return false;
 
-    if (AttachParentId == Parent->GetUniqueID())
+    if (AttachParent == Parent)
         return true;
 
     const FTransform3f PreviousWorldTransform = GetComponentTransform();
     if (WSceneComponent* PreviousParent = GetAttachParent())
         PreviousParent->RemoveAttachedChild(GetUniqueID());
 
-    AttachParentId = Parent->GetUniqueID();
+    AttachParent = Parent;
     if (!Parent->AttachedChildIds.Contains(GetUniqueID()))
         Parent->AttachedChildIds.Add(GetUniqueID());
 
@@ -88,14 +106,14 @@ bool WSceneComponent::AttachToComponent(
 void WSceneComponent::DetachFromComponent(bool bKeepWorldTransform)
 {
     FThreadContext::CheckGameThread("WSceneComponent::DetachFromComponent");
-    if (AttachParentId == 0)
+    if (!AttachParent)
         return;
 
     const FTransform3f PreviousWorldTransform = GetComponentTransform();
     if (WSceneComponent* Parent = GetAttachParent())
         Parent->RemoveAttachedChild(GetUniqueID());
 
-    AttachParentId = 0;
+    AttachParent = nullptr;
     if (bKeepWorldTransform)
         RelativeTransform = PreviousWorldTransform;
     UpdateComponentToWorld();
@@ -182,8 +200,7 @@ void WSceneComponent::UpdateComponentToWorld()
     }
     else
     {
-        // A stale parent ID means the former parent has already left the registry.
-        AttachParentId = 0;
+        AttachParent = nullptr;
         ComponentTransform = RelativeTransform;
     }
 
@@ -194,7 +211,7 @@ void WSceneComponent::UpdateComponentToWorld()
         const uint64_t ChildId = AttachedChildIds[Index];
         WSceneComponent* Child = Cast<WSceneComponent>(
             FObjectRegistry::Get().FindInstance(ChildId));
-        if (!Child || Child->AttachParentId != GetUniqueID())
+        if (!Child || Child->AttachParent != this)
         {
             AttachedChildIds.RemoveAtSwap(Index);
             continue;
@@ -249,7 +266,7 @@ void WSceneComponent::BeginDestroy()
         if (WSceneComponent* Child = Cast<WSceneComponent>(
                 FObjectRegistry::Get().FindInstance(ChildId)))
         {
-            if (Child->AttachParentId == GetUniqueID())
+            if (Child->AttachParent == this)
                 Child->DetachFromComponent(true);
         }
     }

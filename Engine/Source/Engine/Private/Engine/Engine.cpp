@@ -2,6 +2,7 @@
 #include "Engine/Texture2D.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/PrimitiveMeshLibrary.h"
+#include "Engine/WorldPackage.h"
 #include "GameFramework/GameInstance.h"
 #include "GameFramework/World.h"
 
@@ -228,26 +229,119 @@ RWorld* REngine::CreateWorld(EWorldContextType Type, RGameInstance* InGameInstan
         return nullptr;
     }
 
-    if (RendererScenes.IsValid() && !CreateRendererScene(NewWorld->GetUniqueID()))
+    if (!RegisterWorldContext(NewWorld, Type, InGameInstance, FString(), false))
     {
-        TELOS_LOG(LogCore, Error, "[Engine] Failed to create a Renderer scene for the new World.");
         Destroy(NewWorld);
         return nullptr;
     }
+    return NewWorld;
+}
 
-    NewWorld->SetGameInstance(InGameInstance);
-    NewWorld->InitializeSubsystems();
+bool REngine::RegisterWorldContext(
+    RWorld* World,
+    EWorldContextType Type,
+    RGameInstance* InGameInstance,
+    const FString& PackagePath,
+    bool bRebuildRuntimeState)
+{
+    if (!World || World->GetOuter() != this)
+        return false;
+
+    if (RendererScenes.IsValid() && !CreateRendererScene(World->GetUniqueID()))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Failed to create a Renderer scene for World '{}'.",
+            PackagePath.CStr());
+        return false;
+    }
+
+    World->SetGameInstance(InGameInstance);
+    World->InitializeSubsystems();
+    if (bRebuildRuntimeState && !World->RebuildRuntimeStateAfterLoad())
+    {
+        World->DeinitializeSubsystems();
+
+        // Component OnUnregister callbacks must run while the renderer scene still
+        // exists. Destroy children first, then retire the now-empty scene.
+        World->DestroyChildren();
+        DestroyRendererScene(World->GetUniqueID());
+        return false;
+    }
+
     FWorldContext Context;
-    Context.World = NewWorld;
+    Context.World = World;
     Context.GameInstance = InGameInstance;
     Context.Type = Type;
+    Context.PackagePath = PackagePath;
     WorldContexts.Add(Context);
 
     if (ActiveWorldContextIndex < 0)
-        SetActiveWorld(NewWorld);
+        SetActiveWorld(World);
 
-    OnWorldLoaded.Broadcast(NewWorld, Type);
-    return NewWorld;
+    OnWorldLoaded.Broadcast(World, Type);
+    return true;
+}
+
+RWorld* REngine::LoadWorldPackage(
+    const FString& PackagePath,
+    EWorldContextType Type,
+    RGameInstance* InGameInstance,
+    FString* OutError)
+{
+    return FWorldPackageManager::LoadWorld(
+        *this, PackagePath, Type, InGameInstance, OutError);
+}
+
+bool REngine::SaveWorldPackage(RWorld* World, FString* OutError)
+{
+    if (!World)
+    {
+        if (OutError)
+            *OutError = FString("A World must be supplied for saving.");
+        return false;
+    }
+
+    for (const FWorldContext& Context : WorldContexts)
+    {
+        if (Context.World == World)
+        {
+            if (Context.PackagePath.IsEmpty())
+            {
+                if (OutError)
+                    *OutError = FString("The World has no package path. Supply one on its first save.");
+                return false;
+            }
+            return SaveWorldPackage(World, Context.PackagePath, OutError);
+        }
+    }
+
+    if (OutError)
+        *OutError = FString("The World is not registered with this Engine.");
+    return false;
+}
+
+bool REngine::SaveWorldPackage(
+    RWorld* World,
+    const FString& PackagePath,
+    FString* OutError)
+{
+    if (!World)
+    {
+        if (OutError)
+            *OutError = FString("A World must be supplied for saving.");
+        return false;
+    }
+
+    if (!FWorldPackageManager::SaveWorld(*this, *World, PackagePath, OutError))
+        return false;
+
+    for (FWorldContext& Context : WorldContexts)
+        if (Context.World == World)
+        {
+            Context.PackagePath = PackagePath;
+            return true;
+        }
+    return false;
 }
 
 bool REngine::DestroyWorld(RWorld* InWorld)

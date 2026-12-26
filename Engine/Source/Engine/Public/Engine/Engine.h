@@ -19,6 +19,7 @@
 
 struct FApplicationEvent;
 class RWorld;
+class RGameInstance;
 class IShaderProgramFactory;
 class FRendererSceneManager;
 class FSceneViewportManager;
@@ -42,6 +43,7 @@ struct FWorldContext
     RWorld* World = nullptr;
     RGameInstance* GameInstance = nullptr;
     EWorldContextType Type = EWorldContextType::Game;
+    FString PackagePath;
 };
 
 RCLASS()
@@ -83,6 +85,16 @@ public:
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     RWorld* CreateWorld(EWorldContextType Type, RGameInstance* InGameInstance = nullptr);
+    RWorld* LoadWorldPackage(
+        const FString& PackagePath,
+        EWorldContextType Type,
+        RGameInstance* InGameInstance = nullptr,
+        FString* OutError = nullptr);
+    bool SaveWorldPackage(RWorld* World, FString* OutError = nullptr);
+    bool SaveWorldPackage(
+        RWorld* World,
+        const FString& PackagePath,
+        FString* OutError = nullptr);
     bool DestroyWorld(RWorld* InWorld);
     bool SetActiveWorld(RWorld* InWorld);
     const TArray<FWorldContext>& GetWorldContexts() const { return WorldContexts; }
@@ -127,6 +139,13 @@ public:
 
 private:
     friend class RWorld;
+    friend class FWorldPackageManager;
+    bool RegisterWorldContext(
+        RWorld* World,
+        EWorldContextType Type,
+        RGameInstance* InGameInstance,
+        const FString& PackagePath,
+        bool bRebuildRuntimeState);
 
     bool CreateRendererScene(uint64_t SceneId);
     void DestroyRendererScene(uint64_t SceneId);

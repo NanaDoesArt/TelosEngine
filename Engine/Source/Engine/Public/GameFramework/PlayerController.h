@@ -14,6 +14,7 @@ class Engine_API WPlayerController : public WObject
     GENERATED()
 public:
     ~WPlayerController() override;
+    bool IsWorldPersistent() const override { return false; }
     void Possess(WPlayerUnit* InUnit);
     void UnPossess();
     WPlayerUnit* GetControlledUnit() const { return ControlledUnit; }

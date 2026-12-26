@@ -59,6 +59,8 @@ class Engine_API WPrimitiveComponent : public WSceneComponent
     GENERATED()
 
 public:
+    void Serialize(FArchive& Ar) override;
+
     bool CreateVertexBuffer(
         FRenderDevice& Device,
         const FRenderVertexBufferDesc& Desc,
@@ -91,6 +93,7 @@ public:
     const FPrimitiveComponentRenderData& GetRenderData() const { return RenderData; }
 
 protected:
+    void SerializePrimitiveState(FArchive& Ar, bool bGeometryIsAssetBacked);
     void OnRegister() override;
     void OnUnregister() override;
     void OnTransformUpdated() override;

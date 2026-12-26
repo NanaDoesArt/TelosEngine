@@ -2,7 +2,53 @@
 
 #include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
+#include "Serialization.h"
 
+void WPrimitiveComponent::Serialize(FArchive& Ar)
+{
+    SerializePrimitiveState(Ar, false);
+}
+
+void WPrimitiveComponent::SerializePrimitiveState(
+    FArchive& Ar,
+    bool bGeometryIsAssetBacked)
+{
+    WSceneComponent::Serialize(Ar);
+
+    Ar << RenderData.VisibilityMask;
+    Ar << RenderData.bVisible;
+    Ar << bHasGeometryRangeOverride;
+    Ar << bGeometryRangeOverrideIsIndexed;
+    Ar << GeometryRangeOverrideCount;
+    Ar << GeometryRangeOverrideFirst;
+    Ar << GeometryRangeOverrideVertexOffset;
+
+    // RenderCore buffers, shader programs, textures and resolved material
+    // snapshots are device/runtime state. A raw primitive without an asset-backed
+    // reconstruction path must not silently save as an empty component.
+    if (Ar.IsSaving() && !bGeometryIsAssetBacked)
+    {
+        if (RenderData.VertexBuffer.IsValid() ||
+            RenderData.IndexBuffer.IsValid() ||
+            RenderData.IndirectArguments.IsValid() ||
+            RenderData.TileBounds.IsValid() ||
+            RenderData.TileCommandSource.IsValid() ||
+            RenderData.TileVisibilityProgram.IsValid() ||
+            RenderData.Program.IsValid() ||
+            RenderData.ShaderSource.IsValid() ||
+            RenderData.ResolvedMaterial.IsValid() ||
+            RenderData.ViewProjectionUniformOverride.IsValid() ||
+            RenderData.WorldTransformUniform.IsValid() ||
+            RenderData.BaseColorSampler.IsValid() ||
+            RenderData.BaseColorTexture.IsValid() ||
+            RenderData.VertexCount != 0 ||
+            RenderData.IndexCount != 0 ||
+            RenderData.bHasBounds)
+        {
+            Ar.SetError();
+        }
+    }
+}
 bool WPrimitiveComponent::CreateVertexBuffer(
     FRenderDevice& Device,
     const FRenderVertexBufferDesc& Desc,

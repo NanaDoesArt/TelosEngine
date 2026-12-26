@@ -17,6 +17,7 @@ class Engine_API WStaticMeshComponent : public WMeshComponent
 
 public:
     bool SetStaticMesh(RStaticMesh* InMesh);
+    void Serialize(FArchive& Ar) override;
     void ClearStaticMesh();
 
     RStaticMesh* GetStaticMesh() const { return StaticMesh.Get(); }
@@ -28,5 +29,6 @@ private:
     bool RefreshStaticMeshResources();
 
     RPROPERTY()
+    FAssetReference StaticMeshAsset;
     TSharedObjectPtr<RStaticMesh> StaticMesh;
 };

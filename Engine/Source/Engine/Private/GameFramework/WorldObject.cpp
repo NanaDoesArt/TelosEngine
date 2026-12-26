@@ -3,22 +3,44 @@
 #include "GameFramework/World.h"
 #include "GameFramework/Components/Component.h"
 #include "GameFramework/Components/SceneComponent.h"
+#include "Serialization.h"
+
+WObject::WObject()
+{
+    RootComponent = CreateDefaultSubobject<WSceneComponent>("RootComponent");
+}
 
 RWorld* WObject::GetWorld() const
 {
     return GetTypedOuter<RWorld>();
 }
 
+void WObject::Serialize(FArchive& Ar)
+{
+    RObject::Serialize(Ar);
+    Ar << RootComponent;
+    Ar << Components;
+}
+
+void WObject::RegisterComponent(WComponent* Component)
+{
+    FThreadContext::CheckGameThread("WObject::RegisterComponent");
+    if (Component && !Components.Contains(Component))
+        Components.Add(Component);
+}
+
+void WObject::UnregisterComponent(WComponent* Component)
+{
+    FThreadContext::CheckGameThread("WObject::UnregisterComponent");
+    for (int32_t Index = Components.Num() - 1; Index >= 0; --Index)
+        if (Components[Index] == Component)
+            Components.RemoveAtSwap(Index);
+}
+
 void WObject::PostConstruct()
 {
     FThreadContext::CheckGameThread("WObject::PostConstruct");
     RObject::PostConstruct();
-
-    // WComponent also derives from WObject, but components are not actors and must
-    // not recursively manufacture their own default root component.
-    if (!Cast<WComponent>(this) && !RootComponent)
-        RootComponent = NewObject<WSceneComponent>(this);
-
     RefreshWorldObjectRegistration();
 }
 

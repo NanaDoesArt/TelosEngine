@@ -15,11 +15,14 @@ class Engine_API WComponent : public WObject
     GENERATED()
 
 public:
+    WComponent();
+
     WObject* GetOwner() const { return GetTypedOuter<WObject>(); }
+    bool IsWorldPersistent() const override { return false; }
 
     // Invoked by the object registry after the most-derived component is fully constructed.
     void PostConstruct() override;
-    void RefreshRegistration();
+    void RefreshRegistration(bool bForce = false);
     RWorld* GetRegisteredWorld() const { return RegisteredWorld; }
 
 protected:

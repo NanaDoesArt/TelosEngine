@@ -17,6 +17,7 @@ class Engine_API WMeshComponent : public WPrimitiveComponent
 
 public:
     WMeshComponent() = default;
+    void Serialize(FArchive& Ar) override;
 
     // Assigns the material used by this mesh component. The shared object handle
     // pins the asset for as long as the component references it, including while
@@ -30,5 +31,6 @@ protected:
 private:
     void RefreshMaterialShaderSource();
     RPROPERTY()
+    FAssetReference MaterialAsset;
     TSharedObjectPtr<RMaterialInterface> Material;
 };
