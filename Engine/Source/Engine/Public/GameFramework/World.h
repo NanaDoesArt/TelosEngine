@@ -118,9 +118,15 @@ private:
     // Serialized world policy instance; intentionally excluded from the placed-actor list.
     RPROPERTY()
     WGameRule* GameRule = nullptr;
+
+    // Context ownership and lifecycle flags are reconstructed by REngine after load/clone.
+    RPROPERTY(Transient, DuplicateTransient)
     RGameInstance* GameInstance = nullptr;
+    RPROPERTY(Transient, DuplicateTransient)
     bool bHasBegunPlay = false;
+    RPROPERTY(Transient, DuplicateTransient)
     bool bIsBeginningPlay = false;
+    RPROPERTY(Transient, DuplicateTransient)
     bool bRuntimeContextReady = false;
 };
 
