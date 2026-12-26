@@ -1,14 +1,9 @@
 #include "Serialization.h"
-#include "MemoryArchive.h"
 #include "Templates/TypeName.h"
 
-#include <algorithm>
 #include <cstring>
 #include <limits>
-#include <string>
 #include <type_traits>
-#include <unordered_set>
-#include <vector>
 
 namespace
 {
@@ -526,339 +521,6 @@ namespace
         return !Archive.IsError();
     }
 
-    constexpr uint32_t ReflectedPropertyStreamTag = 0x50524654u; // TFRP
-    constexpr uint32_t CustomValueStreamTag = 0x4C415654u; // TVAL
-    constexpr uint32_t ReflectedValueStreamVersion = 1u;
-    constexpr uint64_t MaxReflectedPropertyPayloadBytes = 256ull * 1024ull * 1024ull;
-
-    bool GetTypeSchemaVersion(const FTypeInfo& Type, uint32_t& OutVersion)
-    {
-        OutVersion = 1;
-        const FString* Text = Type.Metadata.Find("Version");
-        if (!Text)
-            return true;
-        if (Text->IsEmpty())
-            return false;
-        uint64_t Parsed = 0;
-        for (const char* Ch = Text->CStr(); *Ch; ++Ch)
-        {
-            if (*Ch < '0' || *Ch > '9')
-                return false;
-            Parsed = Parsed * 10u + static_cast<uint64_t>(*Ch - '0');
-            if (Parsed > std::numeric_limits<uint32_t>::max())
-                return false;
-        }
-        if (Parsed == 0)
-            return false;
-        OutVersion = static_cast<uint32_t>(Parsed);
-        return true;
-    }
-
-    std::string GetTypeIdentity(const FTypeInfo& Type)
-    {
-        return Type.Path.IsEmpty() ? std::string(Type.Name.CStr()) : std::string(Type.Path.CStr());
-    }
-
-    bool MakePrimitiveWireSignature(const FTypeInfo& Type, std::string& Out)
-    {
-#define PRIMITIVE_WIRE_SIGNATURE(CppType, WireName) \
-        if (Type.Name == QualifiedTypeName<CppType>()) { Out = "P:" WireName; return true; }
-
-        PRIMITIVE_WIRE_SIGNATURE(bool, "bool8")
-        if (Type.Name == QualifiedTypeName<char>())
-        {
-            Out = std::is_signed_v<char> ? "P:i8" : "P:u8";
-            return true;
-        }
-        PRIMITIVE_WIRE_SIGNATURE(signed char, "i8")
-        PRIMITIVE_WIRE_SIGNATURE(unsigned char, "u8")
-        if (Type.Name == QualifiedTypeName<wchar_t>())
-        {
-            Out = std::is_signed_v<wchar_t> ? "P:wchar32s" : "P:wchar32u";
-            return true;
-        }
-        PRIMITIVE_WIRE_SIGNATURE(char8_t, "char8")
-        PRIMITIVE_WIRE_SIGNATURE(char16_t, "char16")
-        PRIMITIVE_WIRE_SIGNATURE(char32_t, "char32")
-        PRIMITIVE_WIRE_SIGNATURE(short, "i16")
-        PRIMITIVE_WIRE_SIGNATURE(unsigned short, "u16")
-        PRIMITIVE_WIRE_SIGNATURE(int, "i32")
-        PRIMITIVE_WIRE_SIGNATURE(unsigned int, "u32")
-        PRIMITIVE_WIRE_SIGNATURE(long, "i64")
-        PRIMITIVE_WIRE_SIGNATURE(unsigned long, "u64")
-        PRIMITIVE_WIRE_SIGNATURE(long long, "i64")
-        PRIMITIVE_WIRE_SIGNATURE(unsigned long long, "u64")
-        PRIMITIVE_WIRE_SIGNATURE(float, "f32")
-        PRIMITIVE_WIRE_SIGNATURE(double, "f64")
-
-#undef PRIMITIVE_WIRE_SIGNATURE
-        return false;
-    }
-
-    bool GetEnumWireSignature(const FTypeInfo& Type, std::string& Out)
-    {
-        if (Type.EnumUnderlyingTypeName == QualifiedTypeName<char>() ||
-            Type.EnumUnderlyingTypeName == QualifiedTypeName<signed char>())
-            Out = Type.bEnumUnderlyingSigned ? "i8" : "u8";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned char>() ||
-                 Type.EnumUnderlyingTypeName == QualifiedTypeName<char8_t>())
-            Out = "u8";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<char16_t>() ||
-                 Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned short>())
-            Out = "u16";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<short>())
-            Out = "i16";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<char32_t>())
-            Out = "u32";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<wchar_t>())
-            Out = Type.bEnumUnderlyingSigned ? "i32" : "u32";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<int>())
-            Out = "i32";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned int>())
-            Out = "u32";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<long>() ||
-                 Type.EnumUnderlyingTypeName == QualifiedTypeName<long long>())
-            Out = "i64";
-        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned long>() ||
-                 Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned long long>())
-            Out = "u64";
-        else
-            return false;
-        return true;
-    }
-
-    bool MakeTypeWireSignature(const FTypeInfo& Type, std::string& Out)
-    {
-        const std::string Identity = GetTypeIdentity(Type);
-        if (Identity.empty())
-            return false;
-        switch (Type.Kind)
-        {
-        case ETypeKind::Primitive:
-            return MakePrimitiveWireSignature(Type, Out);
-        case ETypeKind::Enum:
-        {
-            std::string Underlying;
-            if (!GetEnumWireSignature(Type, Underlying))
-                return false;
-            Out = "E:" + Identity + "#" + Underlying;
-            return true;
-        }
-        case ETypeKind::Struct:
-            Out = "S:" + Identity;
-            if (Type.SerializeCustom)
-            {
-                uint32_t Version = 0;
-                if (!GetTypeSchemaVersion(Type, Version))
-                    return false;
-                Out += "#opaque:" + std::to_string(Version);
-            }
-            break;
-        case ETypeKind::Class: Out = "C:" + Identity; break;
-        default: return false;
-        }
-        return true;
-    }
-
-    bool MakeValueWireSignature(const FPropertyValueInfo& Info, std::string& Out)
-    {
-        switch (Info.Kind)
-        {
-        case EPropertyValueKind::EngineObjectReference:
-            Out = "ObjectReference";
-            return true;
-        case EPropertyValueKind::Value:
-            return Info.Type && MakeTypeWireSignature(*Info.Type, Out);
-        case EPropertyValueKind::Array:
-        {
-            if (!Info.Array.ElementValueInfo) return false;
-            std::string Element;
-            if (!MakeValueWireSignature(*Info.Array.ElementValueInfo, Element)) return false;
-            Out = "Array<" + Element + ">";
-            return true;
-        }
-        case EPropertyValueKind::Map:
-        {
-            if (!Info.Map.KeyValueInfo || !Info.Map.MappedValueInfo) return false;
-            std::string Key, Mapped;
-            if (!MakeValueWireSignature(*Info.Map.KeyValueInfo, Key) ||
-                !MakeValueWireSignature(*Info.Map.MappedValueInfo, Mapped)) return false;
-            Out = "Map<" + Key + "," + Mapped + ">";
-            return true;
-        }
-        default: return false;
-        }
-    }
-
-    bool MakePropertyWireSignature(const FPropertyInfo& Property, std::string& Out)
-    {
-        if (Property.Reference != EPropertyReference::None)
-        {
-            Out = "ObjectReference";
-            return true;
-        }
-        if (Property.Array.IsArray())
-        {
-            if (!Property.Array.ElementValueInfo) return false;
-            std::string Element;
-            if (!MakeValueWireSignature(*Property.Array.ElementValueInfo, Element)) return false;
-            Out = "Array<" + Element + ">";
-            return true;
-        }
-        if (Property.Map.IsMap())
-        {
-            if (!Property.Map.KeyValueInfo || !Property.Map.MappedValueInfo) return false;
-            std::string Key, Mapped;
-            if (!MakeValueWireSignature(*Property.Map.KeyValueInfo, Key) ||
-                !MakeValueWireSignature(*Property.Map.MappedValueInfo, Mapped)) return false;
-            Out = "Map<" + Key + "," + Mapped + ">";
-            return true;
-        }
-        return Property.Type && MakeTypeWireSignature(*Property.Type, Out);
-    }
-
-    bool SerializeReflectedProperty(FArchive& Archive, void* Owner,
-        const FPropertyInfo& Property, uint32_t Depth)
-    {
-        if (!Owner || !Property.GetConst || Archive.IsError())
-        {
-            Archive.SetError();
-            return false;
-        }
-
-        if (Property.Reference != EPropertyReference::None)
-        {
-            if (Archive.IsSaving())
-            {
-                if (!Property.ResolveReference) { Archive.SetError(); return false; }
-                void* Object = Property.ResolveReference(Owner);
-                return SerializeReference(Archive, Object);
-            }
-            if (!Property.GetMutable || !Property.AssignReference)
-            {
-                Archive.SetError();
-                return false;
-            }
-            void* Object = nullptr;
-            if (!SerializeReference(Archive, Object) || !Property.AssignReference(Owner, Object))
-            {
-                Archive.SetError();
-                return false;
-            }
-            return !Archive.IsError();
-        }
-
-        void* Member = Archive.IsSaving()
-            ? const_cast<void*>(Property.GetConst(Owner))
-            : (Property.GetMutable ? Property.GetMutable(Owner) : nullptr);
-        if (!Member)
-        {
-            Archive.SetError();
-            return false;
-        }
-        if (Property.Array.IsArray())
-            return SerializeArray(Archive, Member, Property.Array, Depth + 1);
-        if (Property.Map.IsMap())
-            return SerializeMap(Archive, Member, Property.Map, Depth + 1);
-        if (!Property.Type)
-        {
-            Archive.SetError();
-            return false;
-        }
-        return SerializeValue(Archive, Member, *Property.Type, Depth + 1);
-    }
-
-    const FPropertyInfo* FindSerializedProperty(
-        const FTypeInfo& Type, const FString& Name, bool& bAmbiguous)
-    {
-        bAmbiguous = false;
-        if (const FPropertyInfo* Exact = Type.FindProperty(Name.CStr()))
-            return Exact;
-        const FPropertyInfo* Match = nullptr;
-        for (const FPropertyInfo& Property : Type.Properties)
-        {
-            const FString* FormerName = Property.Metadata.Find("FormerName");
-            if (!FormerName || FormerName->IsEmpty() || *FormerName != Name.CStr())
-                continue;
-            if (Match)
-            {
-                bAmbiguous = true;
-                return nullptr;
-            }
-            Match = &Property;
-        }
-        return Match;
-    }
-
-    bool SerializeCustomStruct(FArchive& Archive, void* Value, const FTypeInfo& Type)
-    {
-        if (!Value || !Type.SerializeCustom)
-        {
-            Archive.SetError();
-            return false;
-        }
-        uint32_t SchemaVersion = 0;
-        if (!GetTypeSchemaVersion(Type, SchemaVersion))
-        {
-            Archive.SetError();
-            return false;
-        }
-        FString TypePath(GetTypeIdentity(Type).c_str());
-
-        if (Archive.IsSaving())
-        {
-            TArray<uint8_t> Payload;
-            FMemoryWriter Writer(Payload);
-            Archive.CopySettingsTo(Writer);
-            if (!Type.SerializeCustom(Writer, Value) || Writer.IsError() ||
-                static_cast<uint64_t>(Payload.Num()) > MaxReflectedPropertyPayloadBytes)
-            {
-                Archive.SetError();
-                return false;
-            }
-            uint32_t Tag = CustomValueStreamTag;
-            uint32_t Version = ReflectedValueStreamVersion;
-            uint64_t Size = static_cast<uint64_t>(Payload.Num());
-            Archive << Tag;
-            Archive << Version;
-            Archive << TypePath;
-            Archive << SchemaVersion;
-            Archive << Size;
-            if (Archive.IsError()) return false;
-            Archive.SerializeBytes(Payload.GetData(), Size);
-            return !Archive.IsError();
-        }
-
-        uint32_t Tag = 0, Version = 0, StoredSchema = 0;
-        uint64_t Size = 0;
-        FString StoredPath;
-        Archive << Tag;
-        Archive << Version;
-        Archive << StoredPath;
-        Archive << StoredSchema;
-        Archive << Size;
-        if (Archive.IsError() || Tag != CustomValueStreamTag ||
-            Version != ReflectedValueStreamVersion || StoredPath != TypePath ||
-            StoredSchema != SchemaVersion || Size > MaxReflectedPropertyPayloadBytes ||
-            Size > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-        {
-            Archive.SetError();
-            return false;
-        }
-        TArray<uint8_t> Payload;
-        Payload.SetNum(static_cast<int32_t>(Size));
-        Archive.SerializeBytes(Payload.GetData(), Size);
-        if (Archive.IsError()) return false;
-        FMemoryReader Reader(Payload);
-        Archive.CopySettingsTo(Reader);
-        if (!Type.SerializeCustom(Reader, Value) || Reader.IsError() || !Reader.IsAtEnd())
-        {
-            Archive.SetError();
-            return false;
-        }
-        return !Archive.IsError();
-    }
-
     bool SerializeProperties(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth)
     {
         if (!Value || Archive.IsError() || Depth >= MaxReflectedValueDepth ||
@@ -867,162 +529,99 @@ namespace
             Archive.SetError();
             return false;
         }
-        if (Type.Kind == ETypeKind::Struct && Type.Name == QualifiedTypeName<FString>())
+
+        // FString is a reflected struct with a deliberately opaque implementation.
+        if (Type.Kind == ETypeKind::Struct &&
+            Type.Name == QualifiedTypeName<FString>())
         {
             Archive << *static_cast<FString*>(Value);
             return !Archive.IsError();
         }
 
-        uint32_t CurrentSchema = 0;
-        if (!GetTypeSchemaVersion(Type, CurrentSchema))
+        // Serialized bytes follow the reflected descriptor's property order. This is
+        // a current-build format: changing the reflected layout means regenerating test
+        // data, not maintaining a migration or unknown-field compatibility layer.
+        for (const FPropertyInfo& Property : Type.Properties)
         {
-            Archive.SetError();
-            return false;
-        }
-        FString TypePath(GetTypeIdentity(Type).c_str());
-
-        if (Archive.IsSaving())
-        {
-            std::vector<const FPropertyInfo*> Properties;
-            Properties.reserve(static_cast<size_t>(Type.Properties.Num()));
-            for (const FPropertyInfo& Property : Type.Properties)
-                if (ShouldSerializeReflectedProperty(Archive, Property))
-                    Properties.push_back(&Property);
-            std::sort(Properties.begin(), Properties.end(),
-                [](const FPropertyInfo* A, const FPropertyInfo* B)
-                { return std::string(A->Name.CStr()) < std::string(B->Name.CStr()); });
-
-            if (Properties.size() > Archive.GetMaxContainerElements() ||
-                Properties.size() > std::numeric_limits<uint32_t>::max())
-            {
-                Archive.SetError();
+            if (Archive.IsError())
                 return false;
-            }
-            uint32_t Tag = ReflectedPropertyStreamTag;
-            uint32_t Version = ReflectedValueStreamVersion;
-            uint32_t Count = static_cast<uint32_t>(Properties.size());
-            Archive << Tag;
-            Archive << Version;
-            Archive << TypePath;
-            Archive << CurrentSchema;
-            Archive << Count;
-            if (Archive.IsError()) return false;
 
-            uint64_t TotalPayloadBytes = 0;
-            for (const FPropertyInfo* Property : Properties)
-            {
-                std::string Signature;
-                if (!Property || !MakePropertyWireSignature(*Property, Signature))
-                {
-                    Archive.SetError();
-                    return false;
-                }
-                TArray<uint8_t> Payload;
-                FMemoryWriter Writer(Payload);
-                Archive.CopySettingsTo(Writer);
-                if (!SerializeReflectedProperty(Writer, Value, *Property, Depth + 1) ||
-                    Writer.IsError())
-                {
-                    Archive.SetError();
-                    return false;
-                }
-                const uint64_t PayloadSize = static_cast<uint64_t>(Payload.Num());
-                if (PayloadSize > MaxReflectedPropertyPayloadBytes - TotalPayloadBytes)
-                {
-                    Archive.SetError();
-                    return false;
-                }
-                TotalPayloadBytes += PayloadSize;
-                FString Name = Property->Name;
-                FString TypeName(Signature.c_str());
-                uint64_t Size = PayloadSize;
-                Archive << Name;
-                Archive << TypeName;
-                Archive << Size;
-                if (Archive.IsError()) return false;
-                Archive.SerializeBytes(Payload.GetData(), Size);
-                if (Archive.IsError()) return false;
-            }
-            return !Archive.IsError();
-        }
-
-        uint32_t Tag = 0, Version = 0, StoredSchema = 0, Count = 0;
-        FString StoredPath;
-        Archive << Tag;
-        Archive << Version;
-        Archive << StoredPath;
-        Archive << StoredSchema;
-        Archive << Count;
-        if (Archive.IsError() || Tag != ReflectedPropertyStreamTag ||
-            Version != ReflectedValueStreamVersion || StoredPath != TypePath ||
-            StoredSchema == 0 || StoredSchema > CurrentSchema ||
-            static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements())
-        {
-            Archive.SetError();
-            return false;
-        }
-
-        std::unordered_set<std::string> SeenNames;
-        std::unordered_set<const FPropertyInfo*> SeenProperties;
-        uint64_t TotalPayloadBytes = 0;
-        for (uint32_t Index = 0; Index < Count; ++Index)
-        {
-            FString Name, StoredSignature;
-            uint64_t Size = 0;
-            Archive << Name;
-            Archive << StoredSignature;
-            Archive << Size;
-            if (Archive.IsError() || Name.IsEmpty() ||
-                Size > MaxReflectedPropertyPayloadBytes - TotalPayloadBytes ||
-                Size > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-            {
-                Archive.SetError();
-                return false;
-            }
-            TotalPayloadBytes += Size;
-            if (!SeenNames.insert(Name.CStr()).second)
-            {
-                Archive.SetError();
-                return false;
-            }
-
-            TArray<uint8_t> Payload;
-            Payload.SetNum(static_cast<int32_t>(Size));
-            Archive.SerializeBytes(Payload.GetData(), Size);
-            if (Archive.IsError()) return false;
-
-            bool bAmbiguous = false;
-            const FPropertyInfo* Property = FindSerializedProperty(Type, Name, bAmbiguous);
-            if (bAmbiguous)
-            {
-                Archive.SetError();
-                return false;
-            }
-            if (!Property || !ShouldSerializeReflectedProperty(Archive, *Property))
+            if (!ShouldSerializeReflectedProperty(Archive, Property))
                 continue;
-            if (!SeenProperties.insert(Property).second)
+
+            if (!Property.GetConst)
+            {
+                Archive.SetError();
+                return false;
+            }
+            if (Property.Reference != EPropertyReference::None)
+            {
+                if (Archive.IsSaving())
+                {
+                    if (!Property.ResolveReference)
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                    void* Object = Property.ResolveReference(Value);
+                    if (!SerializeReference(Archive, Object))
+                        return false;
+                }
+                else
+                {
+                    if (!Property.GetMutable || !Property.AssignReference)
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                    void* Object = nullptr;
+                    if (!SerializeReference(Archive, Object) ||
+                        !Property.AssignReference(Value, Object))
+                    {
+                        Archive.SetError();
+                        return false;
+                    }
+                }
+                continue;
+            }
+
+            void* MemberValue = nullptr;
+            if (Archive.IsSaving())
+                MemberValue = const_cast<void*>(Property.GetConst(Value));
+            else
+            {
+                if (!Property.GetMutable)
+                {
+                    Archive.SetError();
+                    return false;
+                }
+                MemberValue = Property.GetMutable(Value);
+            }
+
+            if (!MemberValue)
             {
                 Archive.SetError();
                 return false;
             }
 
-            std::string CurrentSignature;
-            if (!MakePropertyWireSignature(*Property, CurrentSignature) ||
-                StoredSignature != CurrentSignature)
+            if (Property.Array.IsArray())
             {
-                Archive.SetError();
-                return false;
+                if (!SerializeArray(Archive, MemberValue, Property.Array, Depth + 1))
+                    return false;
+                continue;
             }
-            FMemoryReader Reader(Payload);
-            Archive.CopySettingsTo(Reader);
-            if (!SerializeReflectedProperty(Reader, Value, *Property, Depth + 1) ||
-                Reader.IsError() || !Reader.IsAtEnd())
+            if (Property.Map.IsMap())
             {
-                Archive.SetError();
-                return false;
+                if (!SerializeMap(Archive, MemberValue, Property.Map, Depth + 1))
+                    return false;
+                continue;
             }
+
+            if (!Property.Type ||
+                !SerializeValue(Archive, MemberValue, *Property.Type, Depth + 1))
+                return false;
         }
-        // Missing current properties retain the values established by construction.
+
         return !Archive.IsError();
     }
 
@@ -1034,7 +633,11 @@ namespace
             return false;
         }
         if (Type.SerializeCustom)
-            return SerializeCustomStruct(Archive, Value, Type);
+        {
+            if (!Type.SerializeCustom(Archive, Value))
+                Archive.SetError();
+            return !Archive.IsError();
+        }
         return SerializeProperties(Archive, Value, Type, Depth + 1);
     }
 

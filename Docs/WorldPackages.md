@@ -4,7 +4,7 @@
 
 `RWorld` is a live runtime object owned by `REngine`. It is not an `RAsset`: a world owns runtime execution state, subsystems and renderer registrations whose lifetime is different from addressable content assets.
 
-The `.tmap` wrapper carries an explicit format version, independently from the object-record and object-graph versions. Incompatible wrapper or graph versions are rejected; development maps may need regeneration when a format version changes.
+World packages are current-build development data. Their wrapper and object graph use identifying tags, but no backward-compatibility or migration contract is provided. Regenerate local test maps when the reflected layout changes.
 
 A package path such as `/Project/Maps/Main` maps to:
 
@@ -66,13 +66,11 @@ The map graph contains:
 - Static-mesh and material asset paths.
 - Other non-reflected authored fields written by a class's custom serializer.
 
-Reflected properties are serialized by default in a name-keyed, typed, length-delimited
-field stream. Reordering is safe; unknown fields are skipped and newly added fields keep
-their constructor defaults. Renames can use `RPROPERTY(FormerName=OldName)`. Same-name
-type changes are rejected. Common Core math values, including vectors, rotations,
-transforms, matrices, colors, points and rectangles, are registered value types.
-Platform-sized integer types use explicit little-endian wire widths rather than the
-host's `sizeof(T)`.
+Reflected properties are serialized directly in reflected descriptor order. The
+package format is current-build-only: changing a reflected layout means regenerating
+development maps and updating tests. Unknown fields, renamed fields and older schemas
+are not supported. Common Core math values, including vectors, rotations, transforms,
+matrices, colors, points and rectangles, are registered value types.
 
 `RPROPERTY(Transient)` excludes a property from persistent map and asset data. In-memory
 world duplication retains transient properties unless they also carry
@@ -104,4 +102,4 @@ These are manual integration checks, not tests executed by the SerializationTest
 - `PlayInEditor` and `Preview` worlds cannot be saved as authored map packages. They can be created by duplicating an authored or running world with fresh identities.
 - `WStaticMeshComponent` can persist either an addressable `RStaticMesh` asset path or a built-in `FPrimitiveMeshLibrary` primitive type. Raw `WPrimitiveComponent` instances that construct GPU geometry directly still require an asset-backed reconstruction path.
 - Custom primitive components that create GPU geometry or shader state directly must provide an asset-backed reconstruction and serialization path. The base `WPrimitiveComponent` rejects saving transient render resources rather than silently producing an incomplete map.
-- The `.tmap` wrapper, object records, and object graph each carry independent format versions. Incompatible versions are rejected rather than migrated; development maps may need regeneration after a format change. No editor dirty-state/document workflow is included yet.
+- Development map files are not a compatibility surface. Regenerate them when current reflected layouts change; no migration framework or editor dirty-state/document workflow is included.

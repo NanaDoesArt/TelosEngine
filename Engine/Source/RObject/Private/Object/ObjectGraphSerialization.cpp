@@ -13,7 +13,6 @@
 namespace
 {
     constexpr uint32_t ObjectGraphTag = 0x46524754u; // "TGRF"
-    constexpr uint32_t ObjectGraphVersion = 4u;
 
     struct FGraphDiscovery
     {
@@ -162,7 +161,6 @@ namespace
 
     struct FGraphRecord
     {
-        uint32_t Version = 0;
         FString ClassPath;
         FString PersistentID;
         FString DefaultSubobjectName;
@@ -175,9 +173,7 @@ namespace
     {
         uint32_t Tag = 0;
         Ar << Tag;
-        Ar << Record.Version;
-        if (Ar.IsError() || Tag != ObjectRecordTag ||
-            Record.Version != ObjectRecordVersion)
+        if (Ar.IsError() || Tag != ObjectRecordTag)
         {
             Ar.SetError();
             return false;
@@ -204,7 +200,6 @@ namespace
             return false;
         }
         uint32_t Tag = ObjectRecordTag;
-        uint32_t Version = ObjectRecordVersion;
         FString ClassPath = Class->GetPath();
         FString PersistentID = Object->GetPersistentID();
         FString DefaultSubobjectName = Object->GetDefaultSubobjectName();
@@ -219,7 +214,6 @@ namespace
             }
         }
         Ar << Tag;
-        Ar << Version;
         if (bRoot && !DefaultSubobjectName.IsEmpty())
         {
             Ar.SetError();
@@ -263,10 +257,8 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
     }
 
     uint32_t Tag = ObjectGraphTag;
-    uint32_t Version = ObjectGraphVersion;
     uint32_t Count = static_cast<uint32_t>(Objects.size());
     Ar << Tag;
-    Ar << Version;
     Ar << Count;
     if (Ar.IsError())
         return false;
@@ -311,11 +303,10 @@ bool LoadObjectGraphInternal(
         return false;
     }
 
-    uint32_t Tag = 0, Version = 0, Count = 0;
+    uint32_t Tag = 0;
+    uint32_t Count = 0;
     Ar << Tag;
-    Ar << Version;
-    if (Ar.IsError() || Tag != ObjectGraphTag ||
-        Version != ObjectGraphVersion)
+    if (Ar.IsError() || Tag != ObjectGraphTag)
     {
         Ar.SetError();
         return false;

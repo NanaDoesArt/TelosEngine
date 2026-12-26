@@ -162,8 +162,8 @@ public:
 A custom value struct can provide `bool Serialize(FArchive&)`. Its reflected
 registration detects that method and invokes it for the value payload instead of
 walking the struct's properties. The custom method owns the complete value layout;
-set type metadata `Version=2` (or the next version) when changing that layout.
-Custom value serializers must not hide engine-object references: references that
+changing the layout means regenerating development data and tests. Custom value
+serializers must not hide engine-object references: references that
 belong to an object graph must remain reflected engine-object reference properties
 so graph discovery can include and remap their targets.
 
@@ -181,21 +181,12 @@ void RExampleAsset::Serialize(FArchive& Ar)
 }
 ```
 
-Reflected struct and class fields are stored by reflected property name, a resolved
-type signature, and a bounded payload length. Reordering is harmless; unknown stored
-fields are skipped, and newly added fields retain their constructor/default value.
-A property rename can be bridged with `RPROPERTY(FormerName=OldName)`. Same-name
-type changes are rejected. Ordinary reflected structs accept older field sets by
-name; higher stored schema versions are rejected. An opaque custom value serializer
-requires an exact schema-version match. A custom payload schema mismatch is rejected; this format currently has no custom-payload migration callback. Integer fields
-use canonical little-endian widths: short=16-bit, int=32-bit, long/long long=64-bit,
-and wchar_t=32-bit with range checks on load.
-
-A standalone developer regression runner is available through the optional
-`SerializationTests` build tool. Configure with `TELOS_ENGINE_DEVELOPER=ON`,
-then build `run-serialization-tests` to exercise reflected nested values, arrays, maps, custom struct serializers, enums with
-platform-sized underlying types, unknown/removed and missing fields, malformed
-field headers, and fixed-width `long`/`wchar_t` encoding.
+Reflected properties are serialized directly in reflected descriptor order. This
+format is intentionally for the current engine build, not a compatibility contract:
+changing a reflected layout or custom value payload means regenerating development
+data and updating the tests. No old-field aliases, migration callbacks or unknown-field
+skipping are provided. Integer fields use canonical little-endian widths: short=16-bit,
+int=32-bit, long/long long=64-bit, and wchar_t=32-bit with range checks on load.
 
 Object-graph discovery uses the same property filtering policy as serialization,
 including nested struct and container members, and traverses references declared
@@ -263,7 +254,7 @@ handle; a raw object pointer does not pin lifetime.
 
 ## Persistence and filesystem invariants
 
-Version-4 object graphs are self-contained ownership trees. Saving a referenced
+Object graphs are self-contained ownership trees. Saving a referenced
 subobject also includes its Outer ancestors up to the graph root. Loading validates
 that every non-root record's Outer chain reaches the root before constructing any
 objects, then constructs records parent-first with their recorded Outer already
