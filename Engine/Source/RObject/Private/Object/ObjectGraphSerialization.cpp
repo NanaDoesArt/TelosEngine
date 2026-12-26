@@ -129,11 +129,14 @@ namespace
                 // graph roots only when reached through reflected references.
                 for (RObject* Child : Object->GetChildren())
                 {
-                    if (Child && Child->IsDefaultSubobject() &&
+                    if (!Child || !Registry.IsRegisteredInstance(Child) ||
+                        Child->GetOuter() != Object)
+                        return false;
+
+                    if (Child->IsDefaultSubobject() &&
                         Discovery.Seen.find(Child) == Discovery.Seen.end())
                     {
-                        if (!Registry.IsRegisteredInstance(Child) ||
-                            Discovery.Pending.size() >= Discovery.MaxObjects)
+                        if (Discovery.Pending.size() >= Discovery.MaxObjects)
                             return false;
                         Discovery.Seen.insert(Child);
                         Discovery.Pending.push_back(Child);
