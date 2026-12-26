@@ -333,7 +333,8 @@ public:
         {
             try
             {
-                }
+                Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
+            }
             catch (...)
             {
                 // Preserve the original load failure. The registry reports rollback
@@ -529,7 +530,7 @@ bool LoadObjectGraphInternal(
             if (Parent == RecordIndices.end() || !Records[Parent->second].Object)
             {
                 Ar.SetError();
-                    return false;
+                return false;
             }
             RecordOuter = Records[Parent->second].Object;
         }
@@ -600,14 +601,7 @@ bool LoadObjectGraphInternal(
                 break;
     }
     if (Ar.IsError())
-    {
         return false;
-    }
-
-    if (Ar.IsError())
-    {
-        return false;
-    }
 
     LoadRollback.Commit();
     OutRoot = Root;
