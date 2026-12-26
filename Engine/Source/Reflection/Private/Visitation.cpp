@@ -16,6 +16,8 @@ namespace ReflectionVisitation
             std::vector<std::pair<const FTypeInfo*, const void*>> ActiveValues;
         };
 
+        void WarnUnresolvedTypeOnce(const char* TypeName, const char* Role);
+
         int32_t VisitValue(
             const FTypeInfo& Type,
             void* Value,
@@ -126,6 +128,8 @@ namespace ReflectionVisitation
             }
 
             case EPropertyValueKind::Value:
+                if (!Info.Type && Info.TypeName)
+                    WarnUnresolvedTypeOnce(Info.TypeName, "nested container value type");
                 if (IsComposite(Info.Type))
                     return VisitValue(
                         *Info.Type, const_cast<void*>(Value), Visitor, Context,
