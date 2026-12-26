@@ -4,7 +4,7 @@
 
 `RWorld` is a live runtime object owned by `REngine`. It is not an `RAsset`: a world owns runtime execution state, subsystems and renderer registrations whose lifetime is different from addressable content assets.
 
-A saved map is a dedicated `.tmap` package (current format version 2). The package stores a versioned file header and one `RWorld` object graph. The Engine's world-package manager loads that graph into a new live `RWorld` context and rebuilds its runtime state. The map package does not use the `.tasset` registry or make a world an asset.
+A saved map is a dedicated `.tmap` package with a small identifying header followed by the serialized world object graph. The package format is still under active development and has no compatibility or migration guarantees; development maps should be regenerated when the layout changes. The package stores a versioned file header and one `RWorld` object graph. The Engine's world-package manager loads that graph into a new live `RWorld` context and rebuilds its runtime state. The map package does not use the `.tasset` registry or make a world an asset.
 
 A package path such as `/Project/Maps/Main` maps to:
 
