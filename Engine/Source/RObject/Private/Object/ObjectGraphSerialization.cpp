@@ -111,7 +111,6 @@ namespace
     struct FGraphReferenceContext
     {
         const std::unordered_map<std::string, RObject*>* ObjectsByPersistentID = nullptr;
-        bool bRequireGraphReferences = false;
     };
 
     bool SerializeGraphReference(FArchive& Ar, void*& Reference, void* Context)
@@ -147,12 +146,8 @@ namespace
                 if (Found != Objects->end())
                     Resolved = Found->second;
             }
-            // Current graphs are self-contained. Falling back to the live registry
-            // would bind corrupt references to unrelated process state and bypass the
-            // graph's ownership boundary.
-            if (!Resolved &&
-                !(ReferenceContext && ReferenceContext->bRequireGraphReferences))
-                Resolved = FObjectRegistry::Get().FindObjectByPersistentID(PersistentID);
+            // Every non-null graph reference must resolve inside this graph. Never
+            // bind a missing or corrupt identity to an unrelated live object.
             if (!Resolved)
             {
                 Ar.SetError();
@@ -538,7 +533,6 @@ bool LoadObjectGraphInternal(
     {
         FGraphReferenceContext ReferenceContext;
         ReferenceContext.ObjectsByPersistentID = &ObjectsByPersistentID;
-        ReferenceContext.bRequireGraphReferences = true;
         FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializeGraphReference, &ReferenceContext);
         for (FGraphRecord& Record : Records)
             if (!SerializeGraphPayload(Ar, Record))
