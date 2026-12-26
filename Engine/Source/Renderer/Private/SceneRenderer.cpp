@@ -653,6 +653,42 @@ void PSMain()
 
 }
 
+bool FSceneRenderer::EnsureDirectionalShadowFallbackTexture(FRenderDevice& Device)
+{
+    if (DirectionalShadowFallbackTexture.IsValid())
+        return DirectionalShadowFallbackDevice == &Device;
+
+    if (bDirectionalShadowFallbackInitializationAttempted)
+        return false;
+    bDirectionalShadowFallbackInitializationAttempted = true;
+
+    TUniquePtr<FTexture> Fallback = MakeUnique<FTexture>();
+    FTextureDesc Desc;
+    Desc.Width = 1;
+    Desc.Height = 1;
+    Desc.Depth = 1;
+    Desc.NumMips = 1;
+    Desc.Format = EPixelFormat::RGBA8;
+    if (!Fallback.IsValid() || !Fallback->Create(Device, Desc))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Renderer] Could not create the fallback directional shadow texture; shadow-aware materials may not render.");
+        return false;
+    }
+
+    constexpr uint8_t WhitePixel[4] = {255, 255, 255, 255};
+    if (!Fallback->Update(0, 0, 0, 1, 1, WhitePixel, sizeof(WhitePixel)))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Renderer] Could not initialize the fallback directional shadow texture.");
+        return false;
+    }
+
+    DirectionalShadowFallbackTexture = eastl::move(Fallback);
+    DirectionalShadowFallbackDevice = &Device;
+    return true;
+}
+
 FSceneRenderer::~FSceneRenderer() = default;
 
 FShaderProgram* FSceneRenderer::FindOrCreateProgram(
@@ -796,11 +832,24 @@ bool FSceneRenderer::PrepareDirectionalShadowPass(
         DirectionalShadowWorldTransformUniform.Destroy();
         bDirectionalShadowProgramInitializationAttempted = false;
     }
+    if (DirectionalShadowFallbackDevice != Device)
+    {
+        DirectionalShadowFallbackTexture.Reset();
+        DirectionalShadowFallbackDevice = nullptr;
+        bDirectionalShadowFallbackInitializationAttempted = false;
+        bDirectionalShadowTargetCreationFailed = false;
+    }
 
     // Unlit scenes and benchmarks do not allocate a shadow target. If this
     // renderer already owns one, keep clearing it so shadow-aware materials
     // remain correctly bound while a directional light is temporarily disabled.
     if (!ShadowLight && !DirectionalShadowTarget.IsValid())
+        return true;
+
+    // A failed sampleable-depth allocation is a permanent capability failure
+    // for this device. Keep rendering the scene without shadows instead of
+    // retrying the same allocation and logging every frame.
+    if (bDirectionalShadowTargetCreationFailed)
         return true;
 
     if (!DirectionalShadowTarget.IsValid())
@@ -818,9 +867,12 @@ bool FSceneRenderer::PrepareDirectionalShadowPass(
             || !DirectionalShadowTarget->GetDepthTexture()->IsValid())
         {
             TELOS_LOG(LogCore, Warning,
-                "[Renderer] Could not create the sampleable directional shadow depth target; this view will render without shadows.");
+                "[Renderer] Could not create the sampleable directional shadow depth target; continuing without directional shadows.");
             DirectionalShadowTarget.Reset();
-            return false;
+            bDirectionalShadowTargetCreationFailed = true;
+            // Shadow maps are optional. The scene pass remains valid and will
+            // bind a white fallback texture with u_hasDirectionalShadow = 0.
+            return true;
         }
     }
 
@@ -1295,6 +1347,17 @@ bool FSceneRenderer::RenderViewFamily(
                 ResolvedProgramOwners[ProgramOwnerIndex];
 
             FSceneProgramBindings* ProgramBindings = ResolveSceneProgramBindings(Program);
+            if (!DirectionalShadowMap && ProgramBindings
+                && ProgramBindings->DirectionalShadowMapUniform
+                && ProgramBindings->DirectionalShadowMapUniform->IsValid())
+            {
+                FRenderDevice* RenderDevice = Context.Target.GetRenderDevice();
+                if (RenderDevice
+                    && EnsureDirectionalShadowFallbackTexture(*RenderDevice))
+                {
+                    DirectionalShadowMap = DirectionalShadowFallbackTexture.Get();
+                }
+            }
             FShaderUniform* InstanceUniform = ProgramBindings
                 ? ProgramBindings->InstanceTransformsUniform : nullptr;
             const uint16_t InstanceUniformCount = InstanceUniform
