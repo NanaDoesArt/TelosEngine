@@ -19,6 +19,7 @@ namespace
         std::vector<RObject*> Pending;
         std::vector<RObject*> Objects;
         std::unordered_set<RObject*> Seen;
+        bool bValid = true;
     };
 
     void CollectGraphReference(
@@ -27,8 +28,19 @@ namespace
         void* RawContext)
     {
         auto* Discovery = static_cast<FGraphDiscovery*>(RawContext);
-        if (Referenced && Discovery &&
-            Discovery->Seen.insert(Referenced).second)
+        if (!Referenced || !Discovery || !Discovery->bValid)
+            return;
+
+        // A stale raw object pointer must not be dereferenced while discovering
+        // Outer ownership. The registry check is address-based and does not inspect
+        // the pointed-to object's memory.
+        if (!FObjectRegistry::Get().IsRegisteredInstance(Referenced))
+        {
+            Discovery->bValid = false;
+            return;
+        }
+
+        if (Discovery->Seen.insert(Referenced).second)
             Discovery->Pending.push_back(Referenced);
     }
 
@@ -82,7 +94,7 @@ namespace
                     &CollectGraphReference,
                     &Discovery,
                     &ShouldSerializeGraphProperty,
-                    &Archive))
+                    &Archive) || !Discovery.bValid)
                     return false;
 
                 // Named default subobjects are part of the owner's declared structure, not
