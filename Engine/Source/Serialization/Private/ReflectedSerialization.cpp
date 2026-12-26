@@ -13,6 +13,151 @@ namespace
     bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map, uint32_t Depth = 0);
     bool SerializeProperties(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth = 0);
     bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth = 0);
+    bool SerializePrimitive(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    {
+        if (!Value)
+        {
+            Archive.SetError();
+            return false;
+        }
+
+#define SERIALIZE_REFLECTED_PRIMITIVE(ValueType) \
+        if (Type.Name == QualifiedTypeName<ValueType>()) \
+        { \
+            Archive << *static_cast<ValueType*>(Value); \
+            return !Archive.IsError(); \
+        }
+
+        SERIALIZE_REFLECTED_PRIMITIVE(bool)
+        SERIALIZE_REFLECTED_PRIMITIVE(char)
+        SERIALIZE_REFLECTED_PRIMITIVE(signed char)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned char)
+        SERIALIZE_REFLECTED_PRIMITIVE(wchar_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char8_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char16_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(char32_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(short)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned short)
+        SERIALIZE_REFLECTED_PRIMITIVE(int)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned int)
+        SERIALIZE_REFLECTED_PRIMITIVE(long)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned long)
+        SERIALIZE_REFLECTED_PRIMITIVE(long long)
+        SERIALIZE_REFLECTED_PRIMITIVE(unsigned long long)
+        SERIALIZE_REFLECTED_PRIMITIVE(int8_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(uint8_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(int16_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(uint16_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(int32_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(uint32_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(int64_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(uint64_t)
+        SERIALIZE_REFLECTED_PRIMITIVE(float)
+        SERIALIZE_REFLECTED_PRIMITIVE(double)
+
+#undef SERIALIZE_REFLECTED_PRIMITIVE
+
+        Archive.SetError();
+        return false;
+    }
+
+    template <typename TUnderlying>
+    bool SerializeEnumAs(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    {
+        static_assert(std::is_integral_v<TUnderlying> && !std::is_same_v<TUnderlying, bool>);
+
+        if (!Value ||
+            Type.EnumUnderlyingSize != sizeof(TUnderlying) ||
+            Type.bEnumUnderlyingSigned != std::is_signed_v<TUnderlying>)
+        {
+            Archive.SetError();
+            return false;
+        }
+
+        TUnderlying Encoded{};
+        if (Archive.IsSaving())
+            std::memcpy(&Encoded, Value, sizeof(TUnderlying));
+
+        Archive << Encoded;
+
+        if (Archive.IsLoading() && !Archive.IsError())
+            std::memcpy(Value, &Encoded, sizeof(TUnderlying));
+
+        return !Archive.IsError();
+    }
+
+    bool SerializeEnum(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    {
+        if (!Value || Type.Kind != ETypeKind::Enum || !Type.EnumUnderlyingTypeName)
+        {
+            Archive.SetError();
+            return false;
+        }
+
+#define SERIALIZE_ENUM_UNDERLYING(UnderlyingType) \
+        if (Type.EnumUnderlyingTypeName == QualifiedTypeName<UnderlyingType>()) \
+            return SerializeEnumAs<UnderlyingType>(Archive, Value, Type);
+
+        SERIALIZE_ENUM_UNDERLYING(char)
+        SERIALIZE_ENUM_UNDERLYING(signed char)
+        SERIALIZE_ENUM_UNDERLYING(unsigned char)
+        SERIALIZE_ENUM_UNDERLYING(wchar_t)
+        SERIALIZE_ENUM_UNDERLYING(char8_t)
+        SERIALIZE_ENUM_UNDERLYING(char16_t)
+        SERIALIZE_ENUM_UNDERLYING(char32_t)
+        SERIALIZE_ENUM_UNDERLYING(short)
+        SERIALIZE_ENUM_UNDERLYING(unsigned short)
+        SERIALIZE_ENUM_UNDERLYING(int)
+        SERIALIZE_ENUM_UNDERLYING(unsigned int)
+        SERIALIZE_ENUM_UNDERLYING(long)
+        SERIALIZE_ENUM_UNDERLYING(unsigned long)
+        SERIALIZE_ENUM_UNDERLYING(long long)
+        SERIALIZE_ENUM_UNDERLYING(unsigned long long)
+
+#undef SERIALIZE_ENUM_UNDERLYING
+
+        Archive.SetError();
+        return false;
+    }
+
+    bool IsSupportedPrimitiveType(const FTypeInfo& Type)
+    {
+        return Type.Name == QualifiedTypeName<bool>() ||
+            Type.Name == QualifiedTypeName<char>() ||
+            Type.Name == QualifiedTypeName<signed char>() ||
+            Type.Name == QualifiedTypeName<unsigned char>() ||
+            Type.Name == QualifiedTypeName<wchar_t>() ||
+            Type.Name == QualifiedTypeName<char8_t>() ||
+            Type.Name == QualifiedTypeName<char16_t>() ||
+            Type.Name == QualifiedTypeName<char32_t>() ||
+            Type.Name == QualifiedTypeName<short>() ||
+            Type.Name == QualifiedTypeName<unsigned short>() ||
+            Type.Name == QualifiedTypeName<int>() ||
+            Type.Name == QualifiedTypeName<unsigned int>() ||
+            Type.Name == QualifiedTypeName<long>() ||
+            Type.Name == QualifiedTypeName<unsigned long>() ||
+            Type.Name == QualifiedTypeName<long long>() ||
+            Type.Name == QualifiedTypeName<unsigned long long>() ||
+            Type.Name == QualifiedTypeName<int8_t>() ||
+            Type.Name == QualifiedTypeName<uint8_t>() ||
+            Type.Name == QualifiedTypeName<int16_t>() ||
+            Type.Name == QualifiedTypeName<uint16_t>() ||
+            Type.Name == QualifiedTypeName<int32_t>() ||
+            Type.Name == QualifiedTypeName<uint32_t>() ||
+            Type.Name == QualifiedTypeName<int64_t>() ||
+            Type.Name == QualifiedTypeName<uint64_t>() ||
+            Type.Name == QualifiedTypeName<float>() ||
+            Type.Name == QualifiedTypeName<double>();
+    }
+
+    bool SerializeReference(FArchive& Archive, void*& Reference)
+    {
+        // Reflection only identifies a reference slot and exposes its type-erased
+        // accessors. The archive consumer owns its identity and wire-format policy.
+        return Archive.SerializeReference(Reference);
+    }
+
+
     bool IsSupportedMapValueType(const FTypeInfo& Type)
     {
         if (Type.Kind == ETypeKind::Class)
