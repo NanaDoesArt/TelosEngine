@@ -17,6 +17,7 @@
 namespace
 {
     constexpr uint32_t WorldPackageTag = 0x50414D54u; // "TMAP"
+    constexpr uint32_t WorldPackageVersion = 1u;
     constexpr uint64_t MaximumWorldPackageBytes = 1024ull * 1024ull * 1024ull;
     constexpr std::string_view ProjectPackageRoot = FAssetManager::ProjectContentPackagePath;
 
@@ -176,9 +177,11 @@ bool FWorldPackageManager::SaveWorld(
     TArray<uint8_t> Bytes;
     FMemoryWriter Archive(Bytes);
     uint32_t Tag = WorldPackageTag;
+    uint32_t Version = WorldPackageVersion;
     FString StoredPath = PackagePath;
     FString StoredClassPath = World.GetClass()->GetPath();
     Archive << Tag;
+    Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
     if (!Archive.IsError() && !SaveObjectGraph(Archive, &World))
@@ -246,16 +249,18 @@ RWorld* FWorldPackageManager::LoadWorld(
 
     FMemoryReader Archive(Bytes);
     uint32_t Tag = 0;
+    uint32_t Version = 0;
     FString StoredPath;
     FString StoredClassPath;
     Archive << Tag;
+    Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
 
     const FClassInfo* WorldClass =
         Registry.FindClass(RWorld::StaticClassName());
     if (!WorldClass || Archive.IsError() ||
-        Tag != WorldPackageTag ||
+        Tag != WorldPackageTag || Version != WorldPackageVersion ||
         StoredPath != PackagePath || StoredClassPath != WorldClass->GetPath())
     {
         SetError(OutError,

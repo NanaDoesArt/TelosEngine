@@ -558,6 +558,66 @@ namespace
         return Type.Path.IsEmpty() ? std::string(Type.Name.CStr()) : std::string(Type.Path.CStr());
     }
 
+    bool MakePrimitiveWireSignature(const FTypeInfo& Type, std::string& Out)
+    {
+#define PRIMITIVE_WIRE_SIGNATURE(CppType, WireName) \
+        if (Type.Name == QualifiedTypeName<CppType>()) { Out = "P:" WireName; return true; }
+
+        PRIMITIVE_WIRE_SIGNATURE(bool, "bool8")
+        PRIMITIVE_WIRE_SIGNATURE(char, "char8")
+        PRIMITIVE_WIRE_SIGNATURE(signed char, "i8")
+        PRIMITIVE_WIRE_SIGNATURE(unsigned char, "u8")
+        PRIMITIVE_WIRE_SIGNATURE(wchar_t, "wchar32")
+        PRIMITIVE_WIRE_SIGNATURE(char8_t, "char8")
+        PRIMITIVE_WIRE_SIGNATURE(char16_t, "char16")
+        PRIMITIVE_WIRE_SIGNATURE(char32_t, "char32")
+        PRIMITIVE_WIRE_SIGNATURE(short, "i16")
+        PRIMITIVE_WIRE_SIGNATURE(unsigned short, "u16")
+        PRIMITIVE_WIRE_SIGNATURE(int, "i32")
+        PRIMITIVE_WIRE_SIGNATURE(unsigned int, "u32")
+        PRIMITIVE_WIRE_SIGNATURE(long, "i64")
+        PRIMITIVE_WIRE_SIGNATURE(unsigned long, "u64")
+        PRIMITIVE_WIRE_SIGNATURE(long long, "i64")
+        PRIMITIVE_WIRE_SIGNATURE(unsigned long long, "u64")
+        PRIMITIVE_WIRE_SIGNATURE(float, "f32")
+        PRIMITIVE_WIRE_SIGNATURE(double, "f64")
+
+#undef PRIMITIVE_WIRE_SIGNATURE
+        return false;
+    }
+
+    bool GetEnumWireSignature(const FTypeInfo& Type, std::string& Out)
+    {
+        if (Type.EnumUnderlyingTypeName == QualifiedTypeName<char>() ||
+            Type.EnumUnderlyingTypeName == QualifiedTypeName<signed char>())
+            Out = Type.bEnumUnderlyingSigned ? "i8" : "u8";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned char>() ||
+                 Type.EnumUnderlyingTypeName == QualifiedTypeName<char8_t>())
+            Out = "u8";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<char16_t>() ||
+                 Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned short>())
+            Out = "u16";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<short>())
+            Out = "i16";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<char32_t>())
+            Out = "u32";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<wchar_t>())
+            Out = Type.bEnumUnderlyingSigned ? "i32" : "u32";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<int>())
+            Out = "i32";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned int>())
+            Out = "u32";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<long>() ||
+                 Type.EnumUnderlyingTypeName == QualifiedTypeName<long long>())
+            Out = "i64";
+        else if (Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned long>() ||
+                 Type.EnumUnderlyingTypeName == QualifiedTypeName<unsigned long long>())
+            Out = "u64";
+        else
+            return false;
+        return true;
+    }
+
     bool MakeTypeWireSignature(const FTypeInfo& Type, std::string& Out)
     {
         const std::string Identity = GetTypeIdentity(Type);
@@ -565,8 +625,16 @@ namespace
             return false;
         switch (Type.Kind)
         {
-        case ETypeKind::Primitive: Out = "P:" + Identity; break;
-        case ETypeKind::Enum: Out = "E:" + Identity; break;
+        case ETypeKind::Primitive:
+            return MakePrimitiveWireSignature(Type, Out);
+        case ETypeKind::Enum:
+        {
+            std::string Underlying;
+            if (!GetEnumWireSignature(Type, Underlying))
+                return false;
+            Out = "E:" + Identity + "#" + Underlying;
+            return true;
+        }
         case ETypeKind::Struct:
             Out = "S:" + Identity;
             if (Type.SerializeCustom)
