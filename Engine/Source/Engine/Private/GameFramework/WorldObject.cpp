@@ -7,7 +7,18 @@
 
 WObject::WObject()
 {
-    RootComponent = CreateDefaultSubobject<WSceneComponent>("RootComponent");
+    // WComponent derives from WObject, so its base constructors run this body before
+    // WComponent::WComponent() can suppress the actor root. The concrete reflected class
+    // is already assigned by RObject's constructor; inspect that metadata rather than
+    // relying on virtual dispatch, which cannot reach a derived override during construction.
+    const FClassInfo* ComponentClass =
+        FObjectRegistry::Get().FindClass(WComponent::StaticClassName());
+    const FClassInfo* ConstructingClass = GetClass();
+    const bool bIsComponent =
+        ComponentClass && ConstructingClass && ConstructingClass->IsChildOf(ComponentClass);
+
+    if (!bIsComponent)
+        RootComponent = CreateDefaultSubobject<WSceneComponent>("RootComponent");
 }
 
 RWorld* WObject::GetWorld() const
