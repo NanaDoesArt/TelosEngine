@@ -277,6 +277,32 @@ namespace
                      "duplicate archive serialized DuplicateTransient");
     }
 
+    bool TestArchiveResourceLimits(const FTypeInfoHandle& Type)
+    {
+        FTestPayload Source;
+        Source.Label = FString("resource-limit");
+        Source.Items.Emplace();
+        Source.Items.Emplace();
+
+        TArray<uint8_t> ContainerBytes;
+        FMemoryWriter ContainerWriter(ContainerBytes);
+        ContainerWriter.SetMaxContainerElements(1);
+        if (!Check(!SerializeReflected(ContainerWriter, &Source, Type) &&
+                   ContainerWriter.IsError(),
+                   "writer accepted a container larger than its element limit"))
+            return false;
+
+        TArray<uint8_t> StringBytes;
+        FMemoryWriter StringWriter(StringBytes);
+        StringWriter.SetMaxStringBytes(4);
+        if (!Check(!SerializeReflected(StringWriter, &Source, Type) &&
+                   StringWriter.IsError(),
+                   "writer accepted a string larger than its byte limit"))
+            return false;
+
+        return true;
+    }
+
     bool TestCanonicalIntegerWidths()
     {
         TArray<uint8_t> Bytes;
@@ -325,7 +351,8 @@ int main()
 
     if (!TestCanonicalIntegerWidths() ||
         !TestReflectedRoundTrip(PayloadType) ||
-        !TestArchivePurposeFiltering(ArchivePurposeType))
+        !TestArchivePurposeFiltering(ArchivePurposeType) ||
+        !TestArchiveResourceLimits(PayloadType))
         return 1;
 
     std::cout << "[SerializationTests] All serialization regressions passed.\n";
