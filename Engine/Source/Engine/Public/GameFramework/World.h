@@ -83,6 +83,7 @@ private:
 
     void RegisterWorldObject(WObject& WorldObject);
     void UnregisterWorldObject(uint64_t ObjectId);
+    void QueueBeginPlayObject(WObject& WorldObject);
     void DispatchPendingBeginPlayObjects();
     void RegisterCameraComponent(WCameraComponent& Component);
     void UnregisterCameraComponent(uint64_t ComponentId);

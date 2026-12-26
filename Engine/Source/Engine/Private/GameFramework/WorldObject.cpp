@@ -85,6 +85,21 @@ void WObject::PostConstruct()
     FThreadContext::CheckGameThread("WObject::PostConstruct");
     RObject::PostConstruct();
     RefreshWorldObjectRegistration();
+
+    // Nested objects do not appear in the World's root-object list. Queue them when
+    // their nearest WObject owner is already playing so a runtime-created child still
+    // receives BeginPlay after its full derived PostConstruct chain returns.
+    if (RWorld* World = GetWorld())
+        if (WObject* Owner = GetTypedOuter<WObject>();
+            Owner && Owner->HasBegunPlayInCurrentWorld())
+            World->QueueBeginPlayObject(*this);
+}
+
+bool WObject::HasBegunPlayInCurrentWorld() const
+{
+    RWorld* World = GetWorld();
+    return World && bHasBegunPlay &&
+        BegunPlayWorldId == World->GetUniqueID();
 }
 
 void WObject::BeginDestroy()

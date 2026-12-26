@@ -27,6 +27,7 @@ public:
 
     virtual void BeginPlay();
     virtual void Tick(float DeltaTime);
+    bool HasBegunPlayInCurrentWorld() const;
 
     void PostConstruct() override;
 

@@ -405,6 +405,22 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
         PendingBeginPlayObjectIds.Add(ObjectId);
 }
 
+void RWorld::QueueBeginPlayObject(WObject& WorldObject)
+{
+    FThreadContext::CheckGameThread("RWorld::QueueBeginPlayObject");
+    if (!bHasBegunPlay || WorldObject.GetWorld() != this)
+        return;
+
+    WObject* Owner = WorldObject.GetTypedOuter<WObject>();
+    if (!Owner || !Owner->HasBegunPlayInCurrentWorld())
+        return;
+
+    const uint64_t ObjectId = WorldObject.GetUniqueID();
+    if (ObjectId != 0 && !BegunPlayObjectIds.Contains(ObjectId) &&
+        !PendingBeginPlayObjectIds.Contains(ObjectId))
+        PendingBeginPlayObjectIds.Add(ObjectId);
+}
+
 void RWorld::DispatchPendingBeginPlayObjects()
 {
     if (!bHasBegunPlay || bIsDispatchingPendingBeginPlay)
@@ -420,17 +436,22 @@ void RWorld::DispatchPendingBeginPlayObjects()
     for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
     {
         const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
-        if (!WorldObjectIndices.Contains(ObjectId) ||
-            !BegunPlayObjectIds.Add(ObjectId))
-            continue;
-
         WObject* WorldObject =
             Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
-        if (!WorldObject)
-        {
-            BegunPlayObjectIds.Remove(ObjectId);
+        if (!WorldObject || WorldObject->GetWorld() != this)
             continue;
+
+        // Root objects are queued by RegisterWorldObject; nested objects are queued
+        // from PostConstruct when their nearest WObject owner is already playing.
+        if (!WorldObjectIndices.Contains(ObjectId))
+        {
+            WObject* Owner = WorldObject->GetTypedOuter<WObject>();
+            if (!Owner || !Owner->HasBegunPlayInCurrentWorld())
+                continue;
         }
+
+        if (!BegunPlayObjectIds.Add(ObjectId))
+            continue;
 
         WorldObject->BeginPlay();
     }

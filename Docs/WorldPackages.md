@@ -97,8 +97,9 @@ The standalone serialization test runner does not instantiate an Engine or exerc
 1. Create an authored world with a persistent WObject that owns a hierarchy of scene and non-scene components. Put a component and a nested WObject beneath ordinary RObject intermediaries, and ensure the nested object is reachable through reflected object references.
 2. Use a custom WGameRule that owns at least one component and a scene attachment chain. Include the same intermediary pattern in its ownership tree.
 3. Save the world package, unload it, and load it again. Verify owner/component lists, root components, attachment parents and child IDs, component-to-world transforms, renderer registrations, and GameRule player associations. Also verify nested WObjects receive BeginPlay and Tick, and nested components register with their nearest WObject owner.
-4. Duplicate the loaded world. Verify internal references point to duplicate objects, nested WObjects receive BeginPlay in the duplicate, component registrations are rebuilt, and no attachment or object reference points back into the source world.
-5. Reparent a plain RObject intermediary that contains nested WObjects/components between two worlds. Verify descendant notifications refresh component registrations and owner arrays, invalid cross-world attachments detach, and reparenting the WObject root itself has the same result.
+4. During runtime, spawn a new WObject beneath an already-playing WObject, including through a plain RObject intermediary. Verify it receives BeginPlay after PostConstruct and then receives Tick through the owning hierarchy.
+5. Duplicate the loaded world. Verify internal references point to duplicate objects, nested WObjects receive BeginPlay in the duplicate, component registrations are rebuilt, and no attachment or object reference points back into the source world.
+6. Reparent a plain RObject intermediary that contains nested WObjects/components between two worlds. Verify descendant notifications refresh component registrations and owner arrays, invalid cross-world attachments detach, and reparenting the WObject root itself has the same result.
 
 These are manual integration checks, not tests executed by the SerializationTests runner.
 
