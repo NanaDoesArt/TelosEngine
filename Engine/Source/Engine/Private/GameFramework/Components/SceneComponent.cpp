@@ -230,6 +230,9 @@ void WSceneComponent::BeginDestroy()
 {
     FThreadContext::CheckGameThread("WSceneComponent::BeginDestroy");
 
+    if (WObject* Owner = GetOwner())
+        Owner->ClearRootComponent(this);
+
     DetachFromComponent(true);
 
     const TArray<uint64_t> ChildSnapshot = AttachedChildIds;

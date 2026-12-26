@@ -5,7 +5,7 @@
 
 #include "CameraComponent.generated.h"
 
-// Camera component attached through the RObject outer/ownership hierarchy.
+// Camera view parameters; spatial transforms come from WSceneComponent.
 RCLASS()
 class Engine_API WCameraComponent final : public WSceneComponent
 {

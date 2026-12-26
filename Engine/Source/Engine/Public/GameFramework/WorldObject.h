@@ -29,6 +29,13 @@ protected:
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
 
 private:
+    friend class WSceneComponent;
+    void ClearRootComponent(WSceneComponent* Component)
+    {
+        if (RootComponent == Component)
+            RootComponent = nullptr;
+    }
+
     void RefreshWorldObjectRegistration();
 
     // Component ownership remains in the Outer tree; this is the spatial root.
