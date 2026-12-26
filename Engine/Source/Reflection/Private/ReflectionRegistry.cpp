@@ -1125,6 +1125,39 @@ namespace
             if (Pointer) AddEdge(Referrer, Pointer->Name);
         };
 
+        auto AddValueEdges = [&](auto&& Self, const FString& Referrer, const FPropertyValueInfo* Value) -> void
+        {
+            if (!Value)
+                return;
+            switch (Value->Kind)
+            {
+            case EPropertyValueKind::Value:
+                AddTypeEdge(Referrer, Value->Type, Value->TypeName);
+                break;
+            case EPropertyValueKind::Array:
+                if (Value->Array.ElementValueInfo)
+                    Self(Self, Referrer, Value->Array.ElementValueInfo);
+                else if (!Value->Array.bElementsAreReferences)
+                    AddTypeEdge(Referrer, Value->Array.ElementType, Value->Array.ElementTypeName);
+                break;
+            case EPropertyValueKind::Map:
+                if (Value->Map.KeyValueInfo)
+                    Self(Self, Referrer, Value->Map.KeyValueInfo);
+                else if (!Value->Map.bKeysAreReferences)
+                    AddTypeEdge(Referrer, Value->Map.KeyType, Value->Map.KeyTypeName);
+                if (Value->Map.MappedValueInfo)
+                    Self(Self, Referrer, Value->Map.MappedValueInfo);
+                else if (!Value->Map.bValuesAreReferences)
+                    AddTypeEdge(Referrer, Value->Map.ValueType, Value->Map.ValueTypeName);
+                break;
+            case EPropertyValueKind::EngineObjectReference:
+            default:
+                // An engine-object reference names a runtime object, not a reflected
+                // value type. Its pointer spelling is intentionally not a dependency.
+                break;
+            }
+        };
+
         for (const auto& Pair : Storage().Types)
         {
             if (Pair.second.OwningModule == ModuleName)
@@ -1136,10 +1169,28 @@ namespace
             const FTypeInfo& Referrer = Pair.second;
             for (const FPropertyInfo& Property : Referrer.Properties)
             {
-                AddTypeEdge(Pair.first, Property.Type, Property.TypeName);
-                AddTypeEdge(Pair.first, Property.Array.ElementType, Property.Array.ElementTypeName);
-                AddTypeEdge(Pair.first, Property.Map.KeyType, Property.Map.KeyTypeName);
-                AddTypeEdge(Pair.first, Property.Map.ValueType, Property.Map.ValueTypeName);
+                if (Property.Array.IsArray() && Property.Array.ElementValueInfo)
+                {
+                    AddValueEdges(AddValueEdges, Pair.first, Property.Array.ElementValueInfo);
+                }
+                else if (Property.Map.IsMap() && Property.Map.KeyValueInfo && Property.Map.MappedValueInfo)
+                {
+                    AddValueEdges(AddValueEdges, Pair.first, Property.Map.KeyValueInfo);
+                    AddValueEdges(AddValueEdges, Pair.first, Property.Map.MappedValueInfo);
+                }
+                else
+                {
+                    AddTypeEdge(Pair.first, Property.Type, Property.TypeName);
+                    if (Property.Array.IsArray())
+                        AddTypeEdge(Pair.first, Property.Array.ElementType, Property.Array.ElementTypeName);
+                    if (Property.Map.IsMap())
+                    {
+                        if (!Property.Map.bKeysAreReferences)
+                            AddTypeEdge(Pair.first, Property.Map.KeyType, Property.Map.KeyTypeName);
+                        if (!Property.Map.bValuesAreReferences)
+                            AddTypeEdge(Pair.first, Property.Map.ValueType, Property.Map.ValueTypeName);
+                    }
+                }
             }
             for (const FFunctionInfo& Function : Referrer.Functions)
             {
