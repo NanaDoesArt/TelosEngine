@@ -95,8 +95,7 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
             for (WComponent* Component : Owner->GetComponents())
             {
                 if (!Component || Components.Contains(Component) ||
-                    Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
-                    Component->GetWorld() != this)
+                    Component->GetOwner() != Owner || Component->GetWorld() != this)
                     return false;
 
                 Components.Add(Component);
@@ -127,8 +126,9 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
 
                 if (WComponent* ChildComponent = Cast<WComponent>(ChildObject))
                 {
-                    if (!Owner || ChildComponent->GetOwner() != Owner ||
-                        !Owner->GetComponents().Contains(ChildComponent))
+                    WObject* ComponentOwner = ChildComponent->GetOwner();
+                    if (!ComponentOwner || ComponentOwner->GetWorld() != this ||
+                        !ComponentOwner->GetComponents().Contains(ChildComponent))
                         return false;
                 }
             }
