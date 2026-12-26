@@ -67,6 +67,16 @@ public:
     uint64_t GetMaxContainerElements() const { return MaxContainerElements; }
     void SetMaxContainerElements(uint64_t MaxElements) { MaxContainerElements = MaxElements; }
 
+    // Propagate archive policy and reference resolution into a bounded field substream.
+    void CopySettingsTo(FArchive& Other) const
+    {
+        Other.Purpose = Purpose;
+        Other.MaxStringBytes = MaxStringBytes;
+        Other.MaxContainerElements = MaxContainerElements;
+        Other.ReferenceSerializer = ReferenceSerializer;
+        Other.ReferenceSerializerContext = ReferenceSerializerContext;
+    }
+
     // FString is encoded as a uint32 byte count followed by UTF-8 bytes without a
     // terminator. The archive does not validate or normalize UTF-8.
     void SerializeString(FString& Value);
