@@ -286,6 +286,54 @@ namespace
         return Mesh;
     }
 
+    RStaticMesh* CreateLightingFloorMesh(RWorld& World)
+    {
+        RStaticMesh* Mesh = NewObject<RStaticMesh>(&World);
+        if (!Mesh)
+            return nullptr;
+
+        constexpr float MinX = -3.0f;
+        constexpr float MaxX = 17.0f;
+        constexpr float HalfWidth = 9.0f;
+        constexpr float ReceiverHeight = 0.0f;
+        const FLightingCubeVertex Vertices[] = {
+            {{MinX, -HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {255, 255, 255, 255}},
+            {{MaxX, -HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {255, 255, 255, 255}},
+            {{MaxX,  HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 1.0f}, {255, 255, 255, 255}},
+            {{MinX,  HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}, {0.0f, 1.0f}, {255, 255, 255, 255}}
+        };
+        const uint16_t Indices[] = {0, 1, 2, 0, 2, 3};
+
+        FRenderVertexLayout Layout;
+        Layout.Stride = static_cast<uint16_t>(sizeof(FLightingCubeVertex));
+        Layout.AttributeCount = 5;
+        Layout.Attributes[0] = {
+            ERenderVertexElement::Position, ERenderVertexFormat::Float3,
+            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Position))};
+        Layout.Attributes[1] = {
+            ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
+            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Normal))};
+        Layout.Attributes[2] = {
+            ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
+            static_cast<uint16_t>(offsetof(FLightingCubeVertex, UV0))};
+        Layout.Attributes[3] = {
+            ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
+            static_cast<uint16_t>(offsetof(FLightingCubeVertex, UV1))};
+        Layout.Attributes[4] = {
+            ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
+            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Color))};
+
+        if (!Mesh->SetVertexData(Layout, Vertices, 4, "RenderTestLightingFloorVertices")
+            || !Mesh->SetIndexData(Indices, 6, false, "RenderTestLightingFloorIndices"))
+        {
+            Destroy(Mesh);
+            return nullptr;
+        }
+
+        Mesh->SetBounds(FVector3f(7.0f, 0.0f, 0.0f), 15.2f);
+        return Mesh;
+    }
+
 
 }
 
