@@ -15,6 +15,7 @@
 #include "GameFramework/Components/Component.h"
 #include "GameFramework/Components/SceneComponent.h"
 #include "Serialization.h"
+#include "Object/ObjectSerialization.h"
 #include "Engine/Engine.h"
 
 #include <chrono>
@@ -47,17 +48,11 @@ void RWorld::Serialize(FArchive& Ar)
 {
     RObject::Serialize(Ar);
 
-    FString GameRuleClassPath;
-    if (Ar.IsSaving() && GameRule)
-        GameRuleClassPath = GameRule->GetClass()->GetPath();
-    else if (Ar.IsSaving())
-        GameRuleClassPath = PendingGameRuleClassPath;
-
-    Ar << GameRuleClassPath;
-    Ar << WorldObjects;
-
-    if (Ar.IsLoading())
-        PendingGameRuleClassPath = GameRuleClassPath;
+    // The GameRule is a world-owned policy object rather than a placed actor.
+    // Persist its instance so authored configuration survives; its runtime player
+    // and controller associations are rebuilt from the target GameInstance.
+    SerializeObjectReference(Ar, GameRule);
+    SerializeObjectReferenceArray(Ar, WorldObjects);
 }
 
 bool RWorld::RebuildRuntimeStateAfterLoad()
@@ -134,15 +129,17 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
     for (WComponent* Component : Components)
         Component->RefreshRegistration(true);
 
-    // Game rules are runtime policy objects rather than placed world objects.
-    // Persist their class identity and reconstruct them against the loaded GameInstance.
-    if (!PendingGameRuleClassPath.IsEmpty())
+    // A GameRule is a graph-owned world policy object, not a placed actor.
+    // Validate its ownership and rebuild runtime player associations for this context.
+    if (GameRule)
     {
-        const FClassInfo* GameRuleClass =
-            FObjectRegistry::Get().ResolveClass(PendingGameRuleClassPath);
-        if (!GameRuleClass || !SetGameRuleClass(GameRuleClass))
+        if (GameRule->GetOuter() != this || GameRule->GetWorld() != this)
             return false;
-        PendingGameRuleClassPath.Empty();
+
+        if (GameInstance)
+            for (RPlayer* Player : GameInstance->GetPlayers())
+                if (Player && !GameRule->AddPlayer(Player))
+                    return false;
     }
 
     return true;

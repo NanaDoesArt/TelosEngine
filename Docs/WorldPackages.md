@@ -81,4 +81,4 @@ Addressable static meshes and materials are external project assets. A map store
 - `PlayInEditor` and `Preview` worlds cannot be saved as authored map packages. They can be created by duplicating an authored or running world with fresh identities.
 - `WStaticMeshComponent` can persist either an addressable `RStaticMesh` asset path or a built-in `FPrimitiveMeshLibrary` primitive type. Raw `WPrimitiveComponent` instances that construct GPU geometry directly still require an asset-backed reconstruction path.
 - Custom primitive components that create GPU geometry or shader state directly must provide an asset-backed reconstruction and serialization path. The base `WPrimitiveComponent` rejects saving transient render resources rather than silently producing an incomplete map.
-- Map format versioning currently rejects unsupported versions. No migration framework or editor dirty-state/document workflow is included yet.
+- The `.tmap` wrapper is intentionally unversioned during active development; old development maps must be regenerated after incompatible layout changes. No migration framework or editor dirty-state/document workflow is included yet.

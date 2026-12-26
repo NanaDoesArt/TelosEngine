@@ -115,12 +115,13 @@ private:
     TArray<uint64_t> CameraObjectIds;
     TArray<uint64_t> CameraComponentIds;
 
+    // Serialized world policy instance; intentionally excluded from the placed-actor list.
+    RPROPERTY()
     WGameRule* GameRule = nullptr;
     RGameInstance* GameInstance = nullptr;
     bool bHasBegunPlay = false;
     bool bIsBeginningPlay = false;
     bool bRuntimeContextReady = false;
-    FString PendingGameRuleClassPath;
 };
 
 extern Engine_API RWorld* GWorld;
