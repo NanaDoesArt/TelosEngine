@@ -326,6 +326,7 @@ namespace PropertyAccessorDetail
             if constexpr (TIsEngineObjectReference<T>::value)
             {
                 Info.Kind = EPropertyValueKind::EngineObjectReference;
+                Info.TypeName = QualifiedTypeName<T>();
                 Info.ResolveReference = [](const void* Value) -> void*
                 {
                     return Value ? TEngineReferencePointer<T>::ToObject(*static_cast<const T*>(Value)) : nullptr;
