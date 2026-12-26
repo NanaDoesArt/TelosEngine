@@ -211,13 +211,124 @@ namespace
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
         bool bCanWrite);
 
+    bool RemapPropertyValue(
+        const FPropertyValueInfo& Info,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth = 0);
+
     struct FMapRemapContext
     {
-        const FMapPropertyInfo* Map = nullptr;
+        const FPropertyValueInfo* KeyInfo = nullptr;
+        const FPropertyValueInfo* MappedValueInfo = nullptr;
         const std::unordered_map<const RObject*, RObject*>* InstancesByTemplate = nullptr;
         bool bCanWrite = false;
         bool bSuccess = true;
+        uint32_t Depth = 0;
     };
+
+    void RemapNestedMapEntry(const void* Key, const void* MapValue, void* RawContext)
+    {
+        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
+        if (!Context.bSuccess || !Context.InstancesByTemplate)
+            return;
+
+        // TMap keys cannot be reassigned without rehashing the map. Traverse them read-only:
+        // if a key contains a reference into the duplicated graph, RemapReference rejects
+        // the operation rather than mutating a key in place and corrupting the hash table.
+        if (Key && Context.KeyInfo)
+        {
+            Context.bSuccess = RemapPropertyValue(
+                *Context.KeyInfo, const_cast<void*>(Key), *Context.InstancesByTemplate,
+                false, Context.Depth + 1);
+        }
+
+        if (!Context.bSuccess || !MapValue || !Context.MappedValueInfo)
+            return;
+
+        Context.bSuccess = RemapPropertyValue(
+            *Context.MappedValueInfo, const_cast<void*>(MapValue), *Context.InstancesByTemplate,
+            Context.bCanWrite, Context.Depth + 1);
+    }
+
+    bool RemapPropertyValue(
+        const FPropertyValueInfo& Info,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value)
+            return true;
+        if (Depth >= MaxRemapDepth)
+            return false;
+
+        switch (Info.Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference:
+        {
+            if (!Info.ResolveReference)
+                return false;
+            void* Reference = Info.ResolveReference(Value);
+            return RemapReference(
+                Reference,
+                bCanWrite && Info.AssignReference,
+                InstancesByTemplate,
+                [&](void* Replacement)
+                {
+                    return Info.AssignReference && Info.AssignReference(Value, Replacement);
+                });
+        }
+
+        case EPropertyValueKind::Array:
+        {
+            const FArrayPropertyInfo& Array = Info.Array;
+            if (!Array.Num || !Array.GetConst || !Array.ElementValueInfo)
+                return false;
+            const int32_t Count = Array.Num(Value);
+            const bool bArrayWritable = bCanWrite && Array.GetMutable != nullptr;
+            for (int32_t Index = 0; Index < Count; ++Index)
+            {
+                const void* ConstElement = Array.GetConst(Value, Index);
+                if (!ConstElement)
+                    continue;
+                void* Element = bArrayWritable
+                    ? Array.GetMutable(Value, Index)
+                    : const_cast<void*>(ConstElement);
+                if (!Element || !RemapPropertyValue(
+                    *Array.ElementValueInfo, Element, InstancesByTemplate,
+                    bArrayWritable, Depth + 1))
+                    return false;
+            }
+            return true;
+        }
+
+        case EPropertyValueKind::Map:
+        {
+            const FMapPropertyInfo& Map = Info.Map;
+            if (!Map.ForEach || !Map.KeyValueInfo || !Map.MappedValueInfo)
+                return false;
+
+            FMapRemapContext Context;
+            Context.KeyInfo = Map.KeyValueInfo;
+            Context.MappedValueInfo = Map.MappedValueInfo;
+            Context.InstancesByTemplate = &InstancesByTemplate;
+            Context.bCanWrite = bCanWrite;
+            Context.Depth = Depth;
+            Map.ForEach(Value, &RemapNestedMapEntry, &Context);
+            return Context.bSuccess;
+        }
+
+        case EPropertyValueKind::Value:
+            return !IsCompositeReflectedType(Info.Type) ||
+                RemapReflectedValue(*Info.Type, Value, InstancesByTemplate, bCanWrite);
+
+        default:
+            return false;
+        }
+    }
 
     bool RemapReflectedValue(
         const FTypeInfo& Type,
@@ -256,39 +367,11 @@ namespace
                 void* Address = bCanWrite && Property.GetMutable
                     ? Property.GetMutable(Value)
                     : const_cast<void*>(ConstAddress);
-                const bool bArrayWritable = bCanWrite && Property.GetMutable &&
-                    Property.Array.GetMutable;
-                const int32_t Count = Property.Array.Num ? Property.Array.Num(Address) : 0;
-                for (int32_t Index = 0; Index < Count; ++Index)
-                {
-                    const void* ConstElement = Property.Array.GetConst
-                        ? Property.Array.GetConst(Address, Index) : nullptr;
-                    if (!ConstElement)
-                        continue;
-                    void* Element = bArrayWritable
-                        ? Property.Array.GetMutable(Address, Index)
-                        : const_cast<void*>(ConstElement);
-                    if (Property.Array.bElementsAreReferences)
-                    {
-                        if (!Property.Array.ResolveReference)
-                            return false;
-                        void* Reference = Property.Array.ResolveReference(Element);
-                        if (!RemapReference(
-                            Reference,
-                            bArrayWritable && Property.Array.AssignReference,
-                            InstancesByTemplate,
-                            [&](void* Replacement)
-                            {
-                                return Property.Array.AssignReference &&
-                                    Property.Array.AssignReference(Element, Replacement);
-                            }))
-                            return false;
-                    }
-                    else if (IsCompositeReflectedType(Property.Array.ElementType) &&
-                        !RemapReflectedValue(
-                            *Property.Array.ElementType, Element, InstancesByTemplate, bArrayWritable))
-                        return false;
-                }
+                if (!Address || !Property.Array.ElementValueInfo ||
+                    !RemapPropertyValue(
+                        *Property.Array.ElementValueInfo, Address, InstancesByTemplate,
+                        bCanWrite && Property.GetMutable, 0))
+                    return false;
                 continue;
             }
 
@@ -302,68 +385,15 @@ namespace
                     : const_cast<void*>(ConstAddress);
 
                 FMapRemapContext Context;
-                Context.Map = &Property.Map;
+                Context.KeyInfo = Property.Map.KeyValueInfo;
+                Context.MappedValueInfo = Property.Map.MappedValueInfo;
                 Context.InstancesByTemplate = &InstancesByTemplate;
                 Context.bCanWrite = bCanWrite && Property.GetMutable;
-                Property.Map.ForEach(
-                    Address,
-                    [](const void* Key, const void* MapValue, void* RawContext)
-                    {
-                        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
-                        if (!Context.bSuccess || !Context.Map || !Context.InstancesByTemplate)
-                            return;
+                if (!Address || !Property.Map.ForEach ||
+                    !Context.KeyInfo || !Context.MappedValueInfo)
+                    return false;
 
-                        if (Key && Context.Map->bKeysAreReferences &&
-                            Context.Map->ResolveKeyReference)
-                        {
-                            RObject* Target = static_cast<RObject*>(
-                                Context.Map->ResolveKeyReference(Key));
-                            if (Target && (Context.InstancesByTemplate->find(Target) !=
-                                Context.InstancesByTemplate->end() || Target->IsTemplateObject()))
-                                Context.bSuccess = false;
-                        }
-                        else if (Key && IsCompositeReflectedType(Context.Map->KeyType))
-                        {
-                            Context.bSuccess = RemapReflectedValue(
-                                *Context.Map->KeyType,
-                                const_cast<void*>(Key),
-                                *Context.InstancesByTemplate,
-                                false);
-                        }
-
-                        if (!Context.bSuccess || !MapValue)
-                            return;
-
-                        if (Context.Map->bValuesAreReferences)
-                        {
-                            if (!Context.Map->ResolveValueReference)
-                            {
-                                Context.bSuccess = false;
-                                return;
-                            }
-                            void* Reference = Context.Map->ResolveValueReference(MapValue);
-                            Context.bSuccess = RemapReference(
-                                Reference,
-                                Context.bCanWrite && Context.Map->AssignValueReference,
-                                *Context.InstancesByTemplate,
-                                [&](void* Replacement)
-                                {
-                                    return Context.Map->AssignValueReference &&
-                                        Context.Map->AssignValueReference(
-                                            const_cast<void*>(MapValue), Replacement);
-                                });
-                        }
-                        else if (IsCompositeReflectedType(Context.Map->ValueType))
-                        {
-                            Context.bSuccess = RemapReflectedValue(
-                                *Context.Map->ValueType,
-                                const_cast<void*>(MapValue),
-                                *Context.InstancesByTemplate,
-                                Context.bCanWrite);
-                        }
-                    },
-                    &Context);
-
+                Property.Map.ForEach(Address, &RemapNestedMapEntry, &Context);
                 if (!Context.bSuccess)
                     return false;
                 continue;
