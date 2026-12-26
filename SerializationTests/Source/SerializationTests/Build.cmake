@@ -5,10 +5,6 @@ add_executable(${PARENT_PROJECT_NAME} EXCLUDE_FROM_ALL
     "${PRIVATE_DIR}/Main.cpp")
 target_compile_features(${PARENT_PROJECT_NAME} PRIVATE cxx_std_20)
 
-# The dependency list also stages runtime binaries beside the tool, but staging does
-# not create link dependencies. The runner calls these module APIs directly.
-target_link_libraries(${PARENT_PROJECT_NAME} PRIVATE ${BUILD_TOOL_DEPENDENCY_MODULES})
-
 # TypeRegistration's module-sensitive templates need the same identity contract
 # as an ordinary reflected module. The test host owns a permanent lease domain.
 set(TEST_MODULE_NAME "${PARENT_PROJECT_NAME}_SerializationTests")
