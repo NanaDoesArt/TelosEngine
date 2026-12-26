@@ -54,40 +54,77 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
 
     TArray<WComponent*> Components;
     TArray<WSceneComponent*> SceneComponents;
-    TArray<WObject*> SeenWorldObjects;
+    TArray<WObject*> SeenObjects;
+    TArray<WObject*> PendingOwners;
+
+    // These are the authored roots of the runtime hierarchy. GameRule is deliberately
+    // not in WorldObjects, but its owned object/component tree is just as real as an
+    // actor's tree and must be reconstructed after both load and duplication.
     for (WObject* WorldObject : WorldObjects)
     {
-        if (!WorldObject || SeenWorldObjects.Contains(WorldObject) ||
+        if (!WorldObject || SeenObjects.Contains(WorldObject) ||
             WorldObject->GetOuter() != this || WorldObject->GetWorld() != this ||
             !WorldObject->IsWorldPersistent())
             return false;
-        SeenWorldObjects.Add(WorldObject);
-
-        // Components may own nested components too. Walk the Outer hierarchy rather
-        // than assuming every component is attached directly to the actor.
-        TArray<WObject*> PendingOwners;
         PendingOwners.Add(WorldObject);
-        for (int32_t OwnerIndex = 0; OwnerIndex < PendingOwners.Num(); ++OwnerIndex)
-        {
-            WObject* Owner = PendingOwners[OwnerIndex];
-            for (WComponent* Component : Owner->GetComponents())
-            {
-                if (!Component || Components.Contains(Component) ||
-                    Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
-                    Component->GetWorld() != this)
-                    return false;
+    }
 
-                Components.Add(Component);
-                PendingOwners.Add(Component);
-                if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
-                    SceneComponents.Add(SceneComponent);
-            }
+    if (GameRule)
+    {
+        if (GameRule->GetOuter() != this || GameRule->GetWorld() != this ||
+            GameRule->IsWorldPersistent() || PendingOwners.Contains(GameRule))
+            return false;
+        PendingOwners.Add(GameRule);
+    }
+
+    // Traverse every owned WObject, not only WComponent entries. A nested gameplay
+    // object may own components even though it is not a placed WorldObject itself.
+    for (int32_t OwnerIndex = 0; OwnerIndex < PendingOwners.Num(); ++OwnerIndex)
+    {
+        WObject* Owner = PendingOwners[OwnerIndex];
+        if (!Owner || SeenObjects.Contains(Owner) || Owner->GetWorld() != this)
+            return false;
+        SeenObjects.Add(Owner);
+
+        for (WComponent* Component : Owner->GetComponents())
+        {
+            if (!Component || Components.Contains(Component) ||
+                Component->GetOuter() != Owner || Component->GetOwner() != Owner ||
+                Component->GetWorld() != this)
+                return false;
+
+            Components.Add(Component);
+            if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
+                SceneComponents.Add(SceneComponent);
         }
 
-        WSceneComponent* RootComponent = WorldObject->GetRootComponent();
-        if (!RootComponent || RootComponent->GetOwner() != WorldObject ||
-            !Components.Contains(RootComponent))
-            return false;
+        // GetComponents is the component-registration view; GetChildren is the
+        // authoritative ownership view. Require both to agree for component children,
+        // while still following ordinary nested WObjects.
+        for (RObject* Child : Owner->GetChildren())
+        {
+            WObject* ChildObject = Cast<WObject>(Child);
+            if (!ChildObject)
+                continue;
+            if (ChildObject->GetOuter() != Owner || ChildObject->GetWorld() != this)
+                return false;
+
+            if (WComponent* ChildComponent = Cast<WComponent>(ChildObject))
+                if (!Owner->GetComponents().Contains(ChildComponent))
+                    return false;
+
+            PendingOwners.Add(ChildObject);
+        }
+
+        // Every non-component WObject owns a root scene component. Components
+        // intentionally have no actor root of their own.
+        if (!Cast<WComponent>(Owner))
+        {
+            WSceneComponent* RootComponent = Owner->GetRootComponent();
+            if (!RootComponent || RootComponent->GetOwner() != Owner ||
+                !Components.Contains(RootComponent))
+                return false;
+        }
     }
 
     // Rebuild attachment traversal caches from serialized parent references.
@@ -122,18 +159,12 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
     for (WComponent* Component : Components)
         Component->RefreshRegistration(true);
 
-    // A GameRule is a graph-owned world policy object, not a placed actor.
-    // Validate its ownership and rebuild runtime player associations for this context.
-    if (GameRule)
-    {
-        if (GameRule->GetOuter() != this || GameRule->GetWorld() != this)
-            return false;
-
-        if (GameInstance)
-            for (RPlayer* Player : GameInstance->GetPlayers())
-                if (Player && !GameRule->AddPlayer(Player))
-                    return false;
-    }
+    // Player links are session state, not saved authored state. Rebuild them against
+    // the target GameInstance only after the GameRule's component tree is ready.
+    if (GameRule && GameInstance)
+        for (RPlayer* Player : GameInstance->GetPlayers())
+            if (Player && !GameRule->AddPlayer(Player))
+                return false;
 
     return true;
 }

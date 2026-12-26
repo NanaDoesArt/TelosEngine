@@ -11,6 +11,9 @@
 #include <utility>
 #include <type_traits>
 #include <cstdint>
+#include <concepts>
+
+class FArchive;
 
 // Clang-only member annotations consumed by TelosReflectionHeaderTool.
 // Type-prefix macros (RCLASS/RSTRUCT) are read from active preprocessor expansions.
@@ -26,6 +29,34 @@
 // These declaration-prefix markers must not inject attributes before class/struct.
 #define RSTRUCT(...)
 #define RENUM(...)
+
+namespace TypeRegistrationDetail
+{
+    template <typename T>
+    bool SerializeCustomValue(FArchive& Archive, void* Value)
+    {
+        return Value && static_cast<bool>(static_cast<T*>(Value)->Serialize(Archive));
+    }
+
+    template <typename T>
+    constexpr bool HasCustomValueSerializer()
+    {
+        return requires(T& Value, FArchive& Archive)
+        {
+            { Value.Serialize(Archive) } -> std::convertible_to<bool>;
+        };
+    }
+
+    template <typename T>
+    void SetCustomValueSerializer(FTypeInfo& Info, ETypeKind Kind)
+    {
+        if (Kind == ETypeKind::Struct)
+        {
+            if constexpr (HasCustomValueSerializer<T>())
+                Info.SerializeCustom = &SerializeCustomValue<T>;
+        }
+    }
+}
 
 // The HeaderTool specializes this access shim in the owning module's generated source.
 // Reflected classes (and RSTRUCT types that opt into GENERATED()) friend the template so
@@ -541,11 +572,45 @@ ETypeRegistrationResult RegisterReflectedTypeWithMetadata(
     Info.Size = sizeof(T);
     Info.Alignment = alignof(T);
     if (Kind != ETypeKind::Class)
+    {
         Info.Operations = TTypeOperationsFor<T>::Make();
+        TypeRegistrationDetail::SetCustomValueSerializer<T>(Info, Kind);
+    }
     Info.Properties = std::move(Reflected.Properties);
     Info.Functions = std::move(Reflected.Functions);
     Info.EnumValues = std::move(Reflected.EnumValues);
 
+    return FReflectionRegistry::Get().RegisterType(std::move(Info));
+}
+
+template <typename T, typename... TMembers>
+ETypeRegistrationResult RegisterReflectedTypeWithSerializer(
+    const FString& ModuleName,
+    ETypeKind Kind,
+    const char* SourceTypeName,
+    bool (*Serializer)(FArchive&, void*),
+    TMembers... Members)
+{
+    FReflectedTypeMembers Reflected;
+    (AccumulateReflectedMember(Reflected, std::move(Members)), ...);
+
+    FTypeInfo Info;
+    Info.Name = QualifiedTypeName<T>();
+    Info.SourceTypeName = SourceTypeName;
+    Info.OwningModule = ModuleName;
+    Info.PathModuleName = ReflectionRegistryDetail::GetCanonicalModulePathName(ModuleName);
+    Info.Kind = Kind;
+    ReflectionRegistryDetail::PopulateEnumMetadata<T>(Info);
+    Info.Size = sizeof(T);
+    Info.Alignment = alignof(T);
+    if (Kind != ETypeKind::Class)
+    {
+        Info.Operations = TTypeOperationsFor<T>::Make();
+        Info.SerializeCustom = Serializer;
+    }
+    Info.Properties = std::move(Reflected.Properties);
+    Info.Functions = std::move(Reflected.Functions);
+    Info.EnumValues = std::move(Reflected.EnumValues);
     return FReflectionRegistry::Get().RegisterType(std::move(Info));
 }
 

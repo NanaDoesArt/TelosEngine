@@ -628,6 +628,12 @@ namespace
             Archive.SetError();
             return false;
         }
+        if (Type.SerializeCustom)
+        {
+            if (!Type.SerializeCustom(Archive, Value))
+                Archive.SetError();
+            return !Archive.IsError();
+        }
         return SerializeProperties(Archive, Value, Type, Depth + 1);
     }
 
