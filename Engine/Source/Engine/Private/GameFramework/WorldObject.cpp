@@ -14,49 +14,34 @@ namespace
                 OutIDs.Add(Child->GetUniqueID());
     }
 
-    // Components and nested WObjects can sit below plain RObject subobjects.
-    // Traverse those intermediaries, but stop at a WObject boundary: that object's
-    // own lifecycle method is responsible for its component/object subtree.
-    void RefreshComponentsOwnedBy(WObject& Owner)
+    // Collect WObject descendants owned through plain RObject intermediaries.
+    // Stop at each WObject boundary; its own BeginPlay/Tick handles its subtree.
+    void CollectOwnedWorldObjectIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
     {
-        TArray<uint64_t> PendingIDs;
-        AppendOwnedChildIDs(Owner, PendingIDs);
+        OutIDs.Empty();
+        AppendOwnedChildIDs(Owner, OutIDs);
 
-        for (int32_t Index = 0; Index < PendingIDs.Num(); ++Index)
+        for (int32_t Index = 0; Index < OutIDs.Num(); ++Index)
         {
-            RObject* Child = FObjectRegistry::Get().FindInstance(PendingIDs[Index]);
-            if (!Child)
+            RObject* Child = FObjectRegistry::Get().FindInstance(OutIDs[Index]);
+            if (!Child || Cast<WObject>(Child))
                 continue;
-
-            if (WObject* WorldObject = Cast<WObject>(Child))
-            {
-                if (WComponent* Component = Cast<WComponent>(WorldObject))
-                    Component->RefreshRegistration();
-                continue;
-            }
-
-            AppendOwnedChildIDs(*Child, PendingIDs);
+            AppendOwnedChildIDs(*Child, OutIDs);
         }
     }
 
-    void CollectOwnedWorldObjectIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
+    // Reparenting changes the World inherited by every descendant, so this walk
+    // deliberately traverses through WObjects as well as plain RObject intermediaries.
+    void CollectAllOwnedObjectIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
     {
-        TArray<uint64_t> PendingIDs;
-        AppendOwnedChildIDs(Owner, PendingIDs);
+        OutIDs.Empty();
+        AppendOwnedChildIDs(Owner, OutIDs);
 
-        for (int32_t Index = 0; Index < PendingIDs.Num(); ++Index)
+        for (int32_t Index = 0; Index < OutIDs.Num(); ++Index)
         {
-            RObject* Child = FObjectRegistry::Get().FindInstance(PendingIDs[Index]);
-            if (!Child)
-                continue;
-
-            if (Cast<WObject>(Child))
-            {
-                OutIDs.Add(Child->GetUniqueID());
-                continue;
-            }
-
-            AppendOwnedChildIDs(*Child, PendingIDs);
+            RObject* Child = FObjectRegistry::Get().FindInstance(OutIDs[Index]);
+            if (Child)
+                AppendOwnedChildIDs(*Child, OutIDs);
         }
     }
 }
@@ -148,28 +133,30 @@ void WObject::BeginPlay()
     bHasBegunPlay = true;
     BegunPlayWorldId = CurrentWorldId;
 
-    // Register components owned through plain RObject intermediaries before
-    // invoking BeginPlay on nested WObjects.
-    RefreshComponentsOwnedBy(*this);
+    // Snapshot the complete set of components owned through plain RObject
+    // intermediaries, then let their OnRegister callbacks finish before BeginPlay.
+    CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
+    for (uint64_t ChildId : ChildObjectSnapshot)
+        if (WComponent* Component = Cast<WComponent>(
+                FObjectRegistry::Get().FindInstance(ChildId)))
+            Component->RefreshRegistration();
 
-    ChildObjectSnapshot.Empty();
+    // Registration callbacks may mutate the ownership tree. Take the WObject
+    // dispatch snapshot afterward so newly-created nested objects are included.
     CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
     for (uint64_t ChildId : ChildObjectSnapshot)
         if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
             Child->BeginPlay();
 }
 
-
 void WObject::Tick(float DeltaTime)
 {
     // Preserve nested WObject ticking when the Outer chain contains plain RObjects.
-    ChildObjectSnapshot.Empty();
     CollectOwnedWorldObjectIDs(*this, ChildObjectSnapshot);
     for (uint64_t ChildId : ChildObjectSnapshot)
         if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId)))
             Child->Tick(DeltaTime);
 }
-
 
 void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
@@ -179,53 +166,15 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     // Reparenting changes the World inherited by every descendant. Walk the
     // complete RObject ownership tree, including non-world-object intermediaries.
-    TArray<uint64_t> PendingIDs;
-    AppendOwnedChildIDs(*this, PendingIDs);
-    for (int32_t Index = 0; Index < PendingIDs.Num(); ++Index)
+    CollectAllOwnedObjectIDs(*this, ChildObjectSnapshot);
+    for (uint64_t ChildId : ChildObjectSnapshot)
     {
-        RObject* Child = FObjectRegistry::Get().FindInstance(PendingIDs[Index]);
-        if (!Child)
-            continue;
-
+        RObject* Child = FObjectRegistry::Get().FindInstance(ChildId);
         if (WComponent* Component = Cast<WComponent>(Child))
         {
             Component->RefreshRegistration();
             if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
                 SceneComponent->RefreshAttachmentAfterWorldChange();
         }
-
-        AppendOwnedChildIDs(*Child, PendingIDs);
     }
-}
-{
-    RObject::OnOuterChanged(PreviousOuter, NewOuter);
-
-    RefreshWorldObjectRegistration();
-
-    // Reparenting a scene object changes the World inherited by every descendant.
-    // Refresh only this subtree on that lifecycle event, never during normal World Tick.
-    TArray<WObject*> PendingObjects;
-    for (RObject* Child : GetChildren())
-        if (WObject* ChildObject = Cast<WObject>(Child))
-            PendingObjects.Add(ChildObject);
-
-    while (!PendingObjects.IsEmpty())
-    {
-        WObject* Object = PendingObjects[PendingObjects.Num() - 1];
-        PendingObjects.RemoveAt(PendingObjects.Num() - 1);
-        if (!Object)
-            continue;
-
-        if (WComponent* Component = Cast<WComponent>(Object))
-        {
-            Component->RefreshRegistration();
-            if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
-                SceneComponent->RefreshAttachmentAfterWorldChange();
-        }
-
-        for (RObject* Child : Object->GetChildren())
-            if (WObject* ChildObject = Cast<WObject>(Child))
-                PendingObjects.Add(ChildObject);
-    }
-
 }
