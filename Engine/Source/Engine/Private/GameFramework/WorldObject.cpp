@@ -208,7 +208,10 @@ void WObject::RefreshWorldObjectRegistration()
 void WObject::BeginPlay()
 {
     RWorld* World = GetWorld();
-    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+    if (!World || !World->HasBegunPlay())
+        return;
+
+    const uint64_t CurrentWorldId = World->GetUniqueID();
     if (bHasBegunPlay && BegunPlayWorldId == CurrentWorldId)
         return;
 
