@@ -28,7 +28,7 @@ public:
 protected:
     void BeginDestroy() override;
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
-    void OnOuterAncestryChanged(
+    void OnOuterHierarchyChanged(
         RObject* ChangedAncestor,
         RObject* PreviousOuter,
         RObject* NewOuter) override;

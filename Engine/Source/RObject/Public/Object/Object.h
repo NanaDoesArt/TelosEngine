@@ -150,9 +150,10 @@ protected:
         (void)NewOuter;
     }
 
-    // Called on descendants when an ancestor's Outer changes. Their immediate Outer
-    // is unchanged, but typed Outer lookups (World, component owner, etc.) may differ.
-    virtual void OnOuterAncestryChanged(
+    // Called on the moved object and its descendants after a live Outer-chain change.
+    // Descendants keep their immediate Outer, but typed Outer lookups (World, owner, etc.)
+    // may differ.
+    virtual void OnOuterHierarchyChanged(
         RObject* ChangedAncestor,
         RObject* PreviousOuter,
         RObject* NewOuter)

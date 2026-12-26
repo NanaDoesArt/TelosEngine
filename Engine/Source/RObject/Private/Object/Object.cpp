@@ -3076,10 +3076,11 @@ void RObject::SetOuter(RObject* InOuter)
         }
 
         OnOuterChanged(PreviousOuter, InOuter);
+        OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
 
         for (uint64_t DescendantID : DescendantIDs)
             if (RObject* Descendant = Registry.FindInstance(DescendantID))
-                Descendant->OnOuterAncestryChanged(this, PreviousOuter, InOuter);
+                Descendant->OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
     }
 }
 

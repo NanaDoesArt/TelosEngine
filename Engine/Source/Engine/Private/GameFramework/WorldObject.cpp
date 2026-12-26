@@ -161,11 +161,14 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
     RefreshWorldObjectRegistration();
 }
 
-void WObject::OnOuterAncestryChanged(
+void WObject::OnOuterHierarchyChanged(
     RObject* ChangedAncestor,
     RObject* PreviousOuter,
     RObject* NewOuter)
 {
-    RObject::OnOuterAncestryChanged(ChangedAncestor, PreviousOuter, NewOuter);
+    RObject::OnOuterHierarchyChanged(ChangedAncestor, PreviousOuter, NewOuter);
     RefreshWorldObjectRegistration();
+
+    if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+        BeginPlay();
 }

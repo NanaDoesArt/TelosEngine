@@ -91,7 +91,7 @@ void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
     RefreshRegistration();
 }
 
-void WComponent::OnOuterAncestryChanged(
+void WComponent::OnOuterHierarchyChanged(
     RObject* ChangedAncestor,
     RObject* PreviousOuter,
     RObject* NewOuter)
@@ -130,6 +130,9 @@ void WComponent::OnOuterAncestryChanged(
     RefreshRegistration();
     if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
         SceneComponent->RefreshAttachmentAfterWorldChange();
+
+    if (RWorld* World = GetWorld(); World && World->HasBegunPlay())
+        BeginPlay();
 
     (void)NewOuter;
 }
