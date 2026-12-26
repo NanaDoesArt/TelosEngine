@@ -7,10 +7,9 @@
 
 WObject::WObject()
 {
-    // WComponent derives from WObject, so its base constructors run this body before
-    // WComponent::WComponent() can suppress the actor root. The concrete reflected class
-    // is already assigned by RObject's constructor; inspect that metadata rather than
-    // relying on virtual dispatch, which cannot reach a derived override during construction.
+    // WComponent derives from WObject. The concrete reflected class is already assigned
+    // by RObject's constructor, so inspect that metadata and avoid declaring an actor root
+    // for any component class. Virtual dispatch cannot reach a derived override here.
     const FClassInfo* ComponentClass =
         FObjectRegistry::Get().FindClass(WComponent::StaticClassName());
     const FClassInfo* ConstructingClass = GetClass();
