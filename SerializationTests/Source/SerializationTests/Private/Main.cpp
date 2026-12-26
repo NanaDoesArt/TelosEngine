@@ -50,6 +50,13 @@ namespace
         ETestWideEnum Mode = ETestWideEnum::First;
     };
 
+    struct FTestArchivePurposePayload
+    {
+        int32_t CommonValue = 0;
+        int32_t TransientValue = 0;
+        int32_t DuplicateTransientValue = 0;
+    };
+
     bool Check(bool bCondition, const char* Message)
     {
         if (bCondition)
@@ -89,6 +96,23 @@ namespace
                 RREFLECT_PROPERTY(FTestPayload, Values, "Values"),
                 RREFLECT_PROPERTY(FTestPayload, Custom, "Custom"),
                 RREFLECT_PROPERTY(FTestPayload, Mode, "Mode"))
+                == ETypeRegistrationResult::Failed)
+            return false;
+
+        FPropertyInfo CommonValue =
+            RREFLECT_PROPERTY(FTestArchivePurposePayload, CommonValue, "CommonValue");
+        FPropertyInfo TransientValue =
+            RREFLECT_PROPERTY(FTestArchivePurposePayload, TransientValue, "TransientValue");
+        FPropertyInfo DuplicateTransientValue =
+            RREFLECT_PROPERTY(FTestArchivePurposePayload, DuplicateTransientValue, "DuplicateTransientValue");
+        if (!TransientValue.Metadata.Add("Transient") ||
+            !DuplicateTransientValue.Metadata.Add("DuplicateTransient"))
+            return false;
+        if (RegisterReflectedType<FTestArchivePurposePayload>(
+                ModuleName, ETypeKind::Struct, "FTestArchivePurposePayload",
+                std::move(CommonValue),
+                std::move(TransientValue),
+                std::move(DuplicateTransientValue))
                 == ETypeRegistrationResult::Failed)
             return false;
 
@@ -156,6 +180,72 @@ namespace
     }
 
 
+    bool TestArchivePurposeFiltering(const FTypeInfoHandle& Type)
+    {
+        FTestArchivePurposePayload Source;
+        Source.CommonValue = 11;
+        Source.TransientValue = 22;
+        Source.DuplicateTransientValue = 33;
+
+        // Persistent data omits Transient, but keeps DuplicateTransient.
+        TArray<uint8_t> PersistentBytes;
+        FMemoryWriter PersistentWriter(PersistentBytes);
+        {
+            FScopedArchivePurpose Purpose(PersistentWriter, EArchivePurpose::Persistent);
+            if (!SerializeReflected(PersistentWriter, &Source, Type) ||
+                PersistentWriter.IsError())
+                return Check(false, "persistent archive write failed");
+        }
+
+        FTestArchivePurposePayload PersistentLoaded;
+        PersistentLoaded.CommonValue = -1;
+        PersistentLoaded.TransientValue = -2;
+        PersistentLoaded.DuplicateTransientValue = -3;
+        FMemoryReader PersistentReader(PersistentBytes);
+        {
+            FScopedArchivePurpose Purpose(PersistentReader, EArchivePurpose::Persistent);
+            if (!SerializeReflected(PersistentReader, &PersistentLoaded, Type) ||
+                PersistentReader.IsError() || !PersistentReader.IsAtEnd())
+                return Check(false, "persistent archive read failed");
+        }
+        if (!Check(PersistentLoaded.CommonValue == Source.CommonValue,
+                   "persistent archive omitted an ordinary property") ||
+            !Check(PersistentLoaded.TransientValue == -2,
+                   "persistent archive serialized a Transient property") ||
+            !Check(PersistentLoaded.DuplicateTransientValue == Source.DuplicateTransientValue,
+                   "persistent archive incorrectly omitted DuplicateTransient"))
+            return false;
+
+        // Duplication retains Transient but omits DuplicateTransient.
+        TArray<uint8_t> DuplicateBytes;
+        FMemoryWriter DuplicateWriter(DuplicateBytes);
+        {
+            FScopedArchivePurpose Purpose(DuplicateWriter, EArchivePurpose::Duplicate);
+            if (!SerializeReflected(DuplicateWriter, &Source, Type) ||
+                DuplicateWriter.IsError())
+                return Check(false, "duplicate archive write failed");
+        }
+
+        FTestArchivePurposePayload DuplicateLoaded;
+        DuplicateLoaded.CommonValue = -1;
+        DuplicateLoaded.TransientValue = -2;
+        DuplicateLoaded.DuplicateTransientValue = -3;
+        FMemoryReader DuplicateReader(DuplicateBytes);
+        {
+            FScopedArchivePurpose Purpose(DuplicateReader, EArchivePurpose::Duplicate);
+            if (!SerializeReflected(DuplicateReader, &DuplicateLoaded, Type) ||
+                DuplicateReader.IsError() || !DuplicateReader.IsAtEnd())
+                return Check(false, "duplicate archive read failed");
+        }
+
+        return Check(DuplicateLoaded.CommonValue == Source.CommonValue,
+                     "duplicate archive omitted an ordinary property") &&
+               Check(DuplicateLoaded.TransientValue == Source.TransientValue,
+                     "duplicate archive incorrectly omitted Transient") &&
+               Check(DuplicateLoaded.DuplicateTransientValue == -3,
+                     "duplicate archive serialized DuplicateTransient");
+    }
+
     bool TestCanonicalIntegerWidths()
     {
         TArray<uint8_t> Bytes;
@@ -196,9 +286,15 @@ int main()
     const FTypeInfoHandle PayloadType = Registry.FindTypeHandle<FTestPayload>();
     if (!Check(static_cast<bool>(PayloadType), "payload type handle is unavailable"))
         return 1;
+    const FTypeInfoHandle ArchivePurposeType =
+        Registry.FindTypeHandle<FTestArchivePurposePayload>();
+    if (!Check(static_cast<bool>(ArchivePurposeType),
+               "archive-purpose fixture type handle is unavailable"))
+        return 1;
 
     if (!TestCanonicalIntegerWidths() ||
-        !TestReflectedRoundTrip(PayloadType))
+        !TestReflectedRoundTrip(PayloadType) ||
+        !TestArchivePurposeFiltering(ArchivePurposeType))
         return 1;
 
     std::cout << "[SerializationTests] All serialization regressions passed.\n";
