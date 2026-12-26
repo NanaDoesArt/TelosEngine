@@ -379,9 +379,11 @@ FPropertyInfo MakeProperty(const char* PropertyName)
             "Nested reflected containers are not supported yet.");
         static_assert(!std::is_pointer_v<TKey> && !std::is_reference_v<TKey> &&
                       !std::is_const_v<TKey> && !std::is_volatile_v<TKey> &&
-                      !std::is_pointer_v<TValue> && !std::is_reference_v<TValue> &&
+                      (!std::is_pointer_v<TValue> ||
+                       PropertyAccessorDetail::TIsEngineObjectReference<TValue>::value) &&
+                      !std::is_reference_v<TValue> &&
                       !std::is_const_v<TValue> && !std::is_volatile_v<TValue>,
-            "TMap keys and values must be ordinary value types.");
+            "TMap keys must be ordinary value types; values must be ordinary values or engine-object references.");
         Property.Map = PropertyAccessorDetail::TMapOperations<TKey, TValue>::Make();
     }
 
