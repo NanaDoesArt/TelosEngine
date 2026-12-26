@@ -46,6 +46,8 @@ namespace
         FTestNestedValue Nested;
         TArray<FTestNestedValue> Items;
         TMap<int32_t, FTestCustomValue> Values;
+        TArray<TArray<int32_t>> NestedArrays;
+        TMap<int32_t, TArray<FTestNestedValue>> NestedMapArrays;
         FTestCustomValue Custom;
         ETestWideEnum Mode = ETestWideEnum::First;
     };
@@ -94,6 +96,8 @@ namespace
                 RREFLECT_PROPERTY(FTestPayload, Nested, "Nested"),
                 RREFLECT_PROPERTY(FTestPayload, Items, "Items"),
                 RREFLECT_PROPERTY(FTestPayload, Values, "Values"),
+                RREFLECT_PROPERTY(FTestPayload, NestedArrays, "NestedArrays"),
+                RREFLECT_PROPERTY(FTestPayload, NestedMapArrays, "NestedMapArrays"),
                 RREFLECT_PROPERTY(FTestPayload, Custom, "Custom"),
                 RREFLECT_PROPERTY(FTestPayload, Mode, "Mode"))
                 == ETypeRegistrationResult::Failed)
@@ -140,6 +144,21 @@ namespace
         MapValue.Payload = 0xFEDCBA9876543210ull;
         Source.Values.Add(42, MapValue);
 
+        TArray<int32_t>& InnerArray = Source.NestedArrays.Emplace();
+        InnerArray.Add(4);
+        InnerArray.Add(8);
+        TArray<int32_t>& SecondInnerArray = Source.NestedArrays.Emplace();
+        SecondInnerArray.Add(15);
+
+        TArray<FTestNestedValue> NestedMappedValues;
+        FTestNestedValue& NestedMappedFirst = NestedMappedValues.Emplace();
+        NestedMappedFirst.Id = 303;
+        NestedMappedFirst.Weight = 3.0f;
+        FTestNestedValue& NestedMappedSecond = NestedMappedValues.Emplace();
+        NestedMappedSecond.Id = 404;
+        NestedMappedSecond.Weight = 4.0f;
+        Source.NestedMapArrays.Add(7, NestedMappedValues);
+
         TArray<uint8_t> Bytes;
         FMemoryWriter Writer(Bytes);
         if (!SerializeReflected(Writer, &Source, Type) || Writer.IsError())
@@ -162,6 +181,18 @@ namespace
                    Loaded.Values.Find(42) &&
                    Loaded.Values.Find(42)->Payload == MapValue.Payload,
                    "map with custom-serialized values did not round-trip") ||
+            !Check(Loaded.NestedArrays.Num() == 2 &&
+                   Loaded.NestedArrays[0].Num() == 2 &&
+                   Loaded.NestedArrays[0][0] == 4 &&
+                   Loaded.NestedArrays[0][1] == 8 &&
+                   Loaded.NestedArrays[1].Num() == 1 &&
+                   Loaded.NestedArrays[1][0] == 15,
+                   "nested arrays did not round-trip") ||
+            !Check(Loaded.NestedMapArrays.Num() == 1 &&
+                   Loaded.NestedMapArrays.Find(7) &&
+                   Loaded.NestedMapArrays.Find(7)->Num() == 2 &&
+                   (*Loaded.NestedMapArrays.Find(7))[1].Id == 404,
+                   "map values containing arrays did not round-trip") ||
             !Check(Loaded.Custom.Payload == Source.Custom.Payload,
                    "automatic custom value serializer was not invoked") ||
             !Check(static_cast<long>(Loaded.Mode) == static_cast<long>(Source.Mode),
