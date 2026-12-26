@@ -406,6 +406,54 @@ namespace
         return B && std::strcmp(A, B) == 0;
     }
 
+    bool SameValueShape(const FPropertyValueInfo* A, const FPropertyValueInfo* B)
+    {
+        if (!A || !B)
+            return A == B;
+        if (A->Kind != B->Kind || !OptionalTextEquals(A->TypeName, B->TypeName) ||
+            ((A->ResolveReference != nullptr) != (B->ResolveReference != nullptr)) ||
+            ((A->AssignReference != nullptr) != (B->AssignReference != nullptr)))
+            return false;
+
+        if (A->Kind == EPropertyValueKind::Array)
+        {
+            const FArrayPropertyInfo& Left = A->Array;
+            const FArrayPropertyInfo& Right = B->Array;
+            return OptionalTextEquals(Left.ElementTypeName, Right.ElementTypeName) &&
+                ((Left.Num != nullptr) == (Right.Num != nullptr)) &&
+                ((Left.GetConst != nullptr) == (Right.GetConst != nullptr)) &&
+                ((Left.GetMutable != nullptr) == (Right.GetMutable != nullptr)) &&
+                ((Left.Clear != nullptr) == (Right.Clear != nullptr)) &&
+                ((Left.AddDefault != nullptr) == (Right.AddDefault != nullptr)) &&
+                Left.bElementsAreReferences == Right.bElementsAreReferences &&
+                ((Left.ResolveReference != nullptr) == (Right.ResolveReference != nullptr)) &&
+                ((Left.AssignReference != nullptr) == (Right.AssignReference != nullptr)) &&
+                SameValueShape(Left.ElementValueInfo, Right.ElementValueInfo);
+        }
+        if (A->Kind == EPropertyValueKind::Map)
+        {
+            const FMapPropertyInfo& Left = A->Map;
+            const FMapPropertyInfo& Right = B->Map;
+            return OptionalTextEquals(Left.KeyTypeName, Right.KeyTypeName) &&
+                OptionalTextEquals(Left.ValueTypeName, Right.ValueTypeName) &&
+                ((Left.Num != nullptr) == (Right.Num != nullptr)) &&
+                ((Left.ForEach != nullptr) == (Right.ForEach != nullptr)) &&
+                ((Left.Clear != nullptr) == (Right.Clear != nullptr)) &&
+                ((Left.Contains != nullptr) == (Right.Contains != nullptr)) &&
+                ((Left.FindOrAdd != nullptr) == (Right.FindOrAdd != nullptr)) &&
+                ((Left.CreateKey != nullptr) == (Right.CreateKey != nullptr)) &&
+                ((Left.DestroyKey != nullptr) == (Right.DestroyKey != nullptr)) &&
+                Left.bKeysAreReferences == Right.bKeysAreReferences &&
+                Left.bValuesAreReferences == Right.bValuesAreReferences &&
+                ((Left.ResolveKeyReference != nullptr) == (Right.ResolveKeyReference != nullptr)) &&
+                ((Left.ResolveValueReference != nullptr) == (Right.ResolveValueReference != nullptr)) &&
+                ((Left.AssignValueReference != nullptr) == (Right.AssignValueReference != nullptr)) &&
+                SameValueShape(Left.KeyValueInfo, Right.KeyValueInfo) &&
+                SameValueShape(Left.MappedValueInfo, Right.MappedValueInfo);
+        }
+        return true;
+    }
+
     const char* OperationState(bool bPresent)
     {
         return bPresent ? "present" : "absent";
@@ -465,6 +513,31 @@ namespace
         return Property.Type ? Property.Type->Name.CStr() : "";
     }
 
+    bool ValueRefersTo(const FPropertyValueInfo* Value, const FTypeInfo& Type)
+    {
+        if (!Value)
+            return false;
+        if (Value->Type == &Type ||
+            (Value->Kind == EPropertyValueKind::Value && Value->TypeName &&
+             std::strcmp(Value->TypeName, Type.Name.CStr()) == 0))
+            return true;
+        if (Value->Kind == EPropertyValueKind::Array)
+        {
+            const FArrayPropertyInfo& Array = Value->Array;
+            return Array.ElementType == &Type ||
+                (Array.ElementTypeName && std::strcmp(Array.ElementTypeName, Type.Name.CStr()) == 0) ||
+                ValueRefersTo(Array.ElementValueInfo, Type);
+        }
+        if (Value->Kind == EPropertyValueKind::Map)
+        {
+            const FMapPropertyInfo& Map = Value->Map;
+            return Map.KeyType == &Type || Map.ValueType == &Type ||
+                ValueRefersTo(Map.KeyValueInfo, Type) ||
+                ValueRefersTo(Map.MappedValueInfo, Type);
+        }
+        return false;
+    }
+
     bool PropertyRefersTo(const FPropertyInfo& Property, const FTypeInfo& Type)
     {
         if (Property.Type == &Type || Property.Array.ElementType == &Type ||
@@ -475,8 +548,12 @@ namespace
         if (Property.Array.ElementTypeName &&
             std::strcmp(Property.Array.ElementTypeName, Type.Name.CStr()) == 0)
             return true;
-        return (Property.Map.KeyTypeName && std::strcmp(Property.Map.KeyTypeName, Type.Name.CStr()) == 0) ||
-               (Property.Map.ValueTypeName && std::strcmp(Property.Map.ValueTypeName, Type.Name.CStr()) == 0);
+        if ((Property.Map.KeyTypeName && std::strcmp(Property.Map.KeyTypeName, Type.Name.CStr()) == 0) ||
+            (Property.Map.ValueTypeName && std::strcmp(Property.Map.ValueTypeName, Type.Name.CStr()) == 0))
+            return true;
+        return ValueRefersTo(Property.Array.ElementValueInfo, Type) ||
+               ValueRefersTo(Property.Map.KeyValueInfo, Type) ||
+               ValueRefersTo(Property.Map.MappedValueInfo, Type);
     }
     
      const char* ParameterIdentity(const FParameterInfo& Parameter)
@@ -921,7 +998,8 @@ namespace
                 ((Registered.Array.AddDefault != nullptr) == (Candidate.Array.AddDefault != nullptr)) &&
                 Registered.Array.bElementsAreReferences == Candidate.Array.bElementsAreReferences &&
                 ((Registered.Array.ResolveReference != nullptr) == (Candidate.Array.ResolveReference != nullptr)) &&
-                 ((Registered.Array.AssignReference != nullptr) == (Candidate.Array.AssignReference != nullptr));
+                 ((Registered.Array.AssignReference != nullptr) == (Candidate.Array.AssignReference != nullptr)) &&
+                SameValueShape(Registered.Array.ElementValueInfo, Candidate.Array.ElementValueInfo);
             const bool bSameMapTypes =
                 OptionalTextEquals(Registered.Map.KeyTypeName, Candidate.Map.KeyTypeName) &&
                 OptionalTextEquals(Registered.Map.ValueTypeName, Candidate.Map.ValueTypeName);
@@ -938,7 +1016,9 @@ namespace
                 ((Registered.Map.ResolveKeyReference != nullptr) == (Candidate.Map.ResolveKeyReference != nullptr)) &&
                 Registered.Map.bValuesAreReferences == Candidate.Map.bValuesAreReferences &&
                 ((Registered.Map.ResolveValueReference != nullptr) == (Candidate.Map.ResolveValueReference != nullptr)) &&
-                 ((Registered.Map.AssignValueReference != nullptr) == (Candidate.Map.AssignValueReference != nullptr));
+                 ((Registered.Map.AssignValueReference != nullptr) == (Candidate.Map.AssignValueReference != nullptr)) &&
+                SameValueShape(Registered.Map.KeyValueInfo, Candidate.Map.KeyValueInfo) &&
+                SameValueShape(Registered.Map.MappedValueInfo, Candidate.Map.MappedValueInfo);
             if (!bSameArrayShape || !bSameMapShape || std::strcmp(TypeIdentity(Registered), TypeIdentity(Candidate)) != 0)
             {
                 TELOS_LOG(
@@ -1873,6 +1953,84 @@ bool FReflectionRegistry::CanUnregisterModuleTypes(const FString& ModuleName) co
 void FReflectionRegistry::ResolveTypeReferences()
 {
     CheckReflectionRegistryThread("ResolveTypeReferences");
+
+    auto ResolveValue = [&](auto&& Self, FPropertyValueInfo* Value) -> void
+    {
+        if (!Value)
+            return;
+        switch (Value->Kind)
+        {
+        case EPropertyValueKind::Value:
+            if (!Value->Type && Value->TypeName)
+                Value->Type = Storage().Types.Find(FString(Value->TypeName));
+            break;
+        case EPropertyValueKind::Array:
+        {
+            FArrayPropertyInfo& Array = Value->Array;
+            Self(Self, Array.ElementValueInfo);
+            if (Array.ElementValueInfo)
+                Array.ElementType = Array.ElementValueInfo->Kind == EPropertyValueKind::Value
+                    ? Array.ElementValueInfo->Type : nullptr;
+            else if (!Array.bElementsAreReferences && !Array.ElementType && Array.ElementTypeName)
+                Array.ElementType = Storage().Types.Find(FString(Array.ElementTypeName));
+            break;
+        }
+        case EPropertyValueKind::Map:
+        {
+            FMapPropertyInfo& Map = Value->Map;
+            Self(Self, Map.KeyValueInfo);
+            Self(Self, Map.MappedValueInfo);
+            if (Map.KeyValueInfo)
+                Map.KeyType = Map.KeyValueInfo->Kind == EPropertyValueKind::Value
+                    ? Map.KeyValueInfo->Type : nullptr;
+            else if (!Map.bKeysAreReferences && !Map.KeyType && Map.KeyTypeName)
+                Map.KeyType = Storage().Types.Find(FString(Map.KeyTypeName));
+            if (Map.MappedValueInfo)
+                Map.ValueType = Map.MappedValueInfo->Kind == EPropertyValueKind::Value
+                    ? Map.MappedValueInfo->Type : nullptr;
+            else if (!Map.bValuesAreReferences && !Map.ValueType && Map.ValueTypeName)
+                Map.ValueType = Storage().Types.Find(FString(Map.ValueTypeName));
+            break;
+        }
+        case EPropertyValueKind::EngineObjectReference:
+        default:
+            break;
+        }
+    };
+
+    auto ResolveArray = [&](FArrayPropertyInfo& Array)
+    {
+        if (Array.ElementValueInfo)
+        {
+            ResolveValue(ResolveValue, Array.ElementValueInfo);
+            Array.ElementType = Array.ElementValueInfo->Kind == EPropertyValueKind::Value
+                ? Array.ElementValueInfo->Type : nullptr;
+        }
+        else if (!Array.bElementsAreReferences && !Array.ElementType && Array.ElementTypeName)
+            Array.ElementType = Storage().Types.Find(FString(Array.ElementTypeName));
+    };
+
+    auto ResolveMap = [&](FMapPropertyInfo& Map)
+    {
+        if (Map.KeyValueInfo)
+        {
+            ResolveValue(ResolveValue, Map.KeyValueInfo);
+            Map.KeyType = Map.KeyValueInfo->Kind == EPropertyValueKind::Value
+                ? Map.KeyValueInfo->Type : nullptr;
+        }
+        else if (!Map.bKeysAreReferences && !Map.KeyType && Map.KeyTypeName)
+            Map.KeyType = Storage().Types.Find(FString(Map.KeyTypeName));
+
+        if (Map.MappedValueInfo)
+        {
+            ResolveValue(ResolveValue, Map.MappedValueInfo);
+            Map.ValueType = Map.MappedValueInfo->Kind == EPropertyValueKind::Value
+                ? Map.MappedValueInfo->Type : nullptr;
+        }
+        else if (!Map.bValuesAreReferences && !Map.ValueType && Map.ValueTypeName)
+            Map.ValueType = Storage().Types.Find(FString(Map.ValueTypeName));
+    };
+
     for (auto& Pair : Storage().Types)
     {
         FTypeInfo& Type = Pair.second;
@@ -1880,23 +2038,17 @@ void FReflectionRegistry::ResolveTypeReferences()
         {
             if (Property.Array.IsArray())
             {
-                if (!Property.Array.bElementsAreReferences && !Property.Array.ElementType && Property.Array.ElementTypeName)
-                    Property.Array.ElementType = Storage().Types.Find(FString(Property.Array.ElementTypeName));
+                ResolveArray(Property.Array);
                 continue;
             }
             if (Property.Map.IsMap())
             {
-                if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType && Property.Map.KeyTypeName)
-                    Property.Map.KeyType = Storage().Types.Find(FString(Property.Map.KeyTypeName));
-                if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType && Property.Map.ValueTypeName)
-                    Property.Map.ValueType = Storage().Types.Find(FString(Property.Map.ValueTypeName));
+                ResolveMap(Property.Map);
                 continue;
             }
 
-            if (Property.Type || !Property.TypeName)
-                continue;
-
-            Property.Type = Storage().Types.Find(FString(Property.TypeName));
+            if (!Property.Type && Property.TypeName)
+                Property.Type = Storage().Types.Find(FString(Property.TypeName));
         }
         for (FFunctionInfo& Function : Type.Functions)
         {
@@ -1919,21 +2071,51 @@ void FReflectionRegistry::ResolveTypeReferences()
 int32_t FReflectionRegistry::CountUnresolvedProperties() const
 {
     CheckReflectionRegistryThread("CountUnresolvedProperties");
+
+    auto CountValue = [&](auto&& Self, const FPropertyValueInfo* Value) -> int32_t
+    {
+        if (!Value)
+            return 0;
+        switch (Value->Kind)
+        {
+        case EPropertyValueKind::Value:
+            return !Value->Type && Value->TypeName ? 1 : 0;
+        case EPropertyValueKind::Array:
+            return Value->Array.ElementValueInfo
+                ? Self(Self, Value->Array.ElementValueInfo)
+                : ((!Value->Array.bElementsAreReferences && !Value->Array.ElementType) ? 1 : 0);
+        case EPropertyValueKind::Map:
+            return (Value->Map.KeyValueInfo
+                ? Self(Self, Value->Map.KeyValueInfo)
+                : ((!Value->Map.bKeysAreReferences && !Value->Map.KeyType) ? 1 : 0)) +
+                (Value->Map.MappedValueInfo
+                ? Self(Self, Value->Map.MappedValueInfo)
+                : ((!Value->Map.bValuesAreReferences && !Value->Map.ValueType) ? 1 : 0));
+        case EPropertyValueKind::EngineObjectReference:
+        default:
+            return 0;
+        }
+    };
+
     int32_t Count = 0;
     for (const auto& Pair : Storage().Types)
     {
         for (const FPropertyInfo& Property : Pair.second.Properties)
         {
-            // An engine reference never resolves a member type: its referent is a runtime
-            // value, not a declared type. It is not unresolved, it is untyped by design.
             if (Property.Array.IsArray())
             {
-                if (!Property.Array.bElementsAreReferences && !Property.Array.ElementType) ++Count;
+                Count += Property.Array.ElementValueInfo
+                    ? CountValue(CountValue, Property.Array.ElementValueInfo)
+                    : ((!Property.Array.bElementsAreReferences && !Property.Array.ElementType) ? 1 : 0);
             }
             else if (Property.Map.IsMap())
             {
-                if (!Property.Map.bKeysAreReferences && !Property.Map.KeyType) ++Count;
-                if (!Property.Map.bValuesAreReferences && !Property.Map.ValueType) ++Count;
+                Count += Property.Map.KeyValueInfo
+                    ? CountValue(CountValue, Property.Map.KeyValueInfo)
+                    : ((!Property.Map.bKeysAreReferences && !Property.Map.KeyType) ? 1 : 0);
+                Count += Property.Map.MappedValueInfo
+                    ? CountValue(CountValue, Property.Map.MappedValueInfo)
+                    : ((!Property.Map.bValuesAreReferences && !Property.Map.ValueType) ? 1 : 0);
             }
             else if (!Property.Type && Property.Reference == EPropertyReference::None)
             {
