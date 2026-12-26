@@ -3810,10 +3810,18 @@ TUniquePtr<IRHITexture> FNRIDevice::CreateTexture(const FRHITextureDesc& Desc)
         return {};
 
     const FRHIFormatCapabilities FormatCaps = GetFormatCapabilities(Desc.Format);
+    const bool bRequestsSampledDepth =
+        RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource)
+        && RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::DepthStencil);
     if (!FormatCaps.bIsKnown
         || (!FormatCaps.bSampled && !FormatCaps.bRenderTarget && !FormatCaps.bDepthStencil && !FormatCaps.bStorage)
         || !(FormatCaps.SupportedSampleCounts & (1u << Desc.SampleCount))
-        || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource) && !FormatCaps.bSampled)
+        // A depth texture requests both usages as one native resource. Let NRI
+        // validate/create that combination because some APIs expose sampled
+        // depth through a compatible view format not represented by the depth
+        // format's standalone TEXTURE capability bit.
+        || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource)
+            && !FormatCaps.bSampled && !bRequestsSampledDepth)
         || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::RenderTarget) && !FormatCaps.bRenderTarget)
         || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::DepthStencil) && !FormatCaps.bDepthStencil)
         || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::Storage) && !FormatCaps.bStorage))

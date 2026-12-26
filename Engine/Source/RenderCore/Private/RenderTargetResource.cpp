@@ -266,15 +266,14 @@ namespace
         }
     }
 
-    // Depth targets are attachments first. Sampling is an optional capability
-    // reported separately as bSampled and is only required when a depth texture
-    // explicitly asks for shader-resource usage.
-    bool IsUsableDepthFormat(
-        IRHIDevice& Device, ERHIFormat Format, bool bRequireSampled = false)
+    // Format queries establish whether a format can be used as a single-sample
+    // depth attachment. They are not authoritative for combined depth + sampled
+    // usage on every API; that combination is validated by actually creating
+    // the requested texture and view through the RHI.
+    bool IsUsableDepthFormat(IRHIDevice& Device, ERHIFormat Format)
     {
         const FRHIFormatCapabilities Caps = Device.GetFormatCapabilities(Format);
         return Caps.bIsKnown && Caps.bDepthStencil
-            && (!bRequireSampled || Caps.bSampled)
             && (Caps.SupportedSampleCounts & (1u << 1)) != 0;
     }
 
@@ -2466,12 +2465,12 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
     bColorStorage = Desc.bColorStorage;
     bSampleableDepth = Desc.bSampleableDepth;
     if (DepthFormat != ERHIFormat::Unknown
-        && !IsUsableDepthFormat(*Device, DepthFormat, bSampleableDepth))
+        && !IsUsableDepthFormat(*Device, DepthFormat))
     {
         const ERHIFormat PreferredDepthFormat = DepthFormat;
-        DepthFormat = IsUsableDepthFormat(*Device, ERHIFormat::D32Float, bSampleableDepth)
+        DepthFormat = IsUsableDepthFormat(*Device, ERHIFormat::D32Float)
             ? ERHIFormat::D32Float
-            : (IsUsableDepthFormat(*Device, ERHIFormat::D24S8, bSampleableDepth)
+            : (IsUsableDepthFormat(*Device, ERHIFormat::D24S8)
                 ? ERHIFormat::D24S8 : ERHIFormat::Unknown);
         if (DepthFormat == ERHIFormat::Unknown)
         {
@@ -2480,8 +2479,7 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
             const FRHIFormatCapabilities D24Caps =
                 Device->GetFormatCapabilities(ERHIFormat::D24S8);
             TELOS_LOG(LogCore, Warning,
-                "[RenderCore] Device has no {} depth-stencil format (D32: known={}, depth={}, sampled={}, samples=0x{:X}; D24S8: known={}, depth={}, sampled={}, samples=0x{:X}); creating target without depth.",
-                bSampleableDepth ? "sampleable" : "usable",
+                "[RenderCore] Device has no usable single-sample depth-stencil attachment format (D32: known={}, depth={}, sampled={}, samples=0x{:X}; D24S8: known={}, depth={}, sampled={}, samples=0x{:X}); creating target without depth.",
                 D32Caps.bIsKnown, D32Caps.bDepthStencil, D32Caps.bSampled,
                 D32Caps.SupportedSampleCounts,
                 D24Caps.bIsKnown, D24Caps.bDepthStencil, D24Caps.bSampled,
@@ -2490,7 +2488,7 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
         else
         {
             TELOS_LOG(LogCore, Warning,
-                "[RenderCore] Requested depth format {} is unsupported; using {}.",
+                "[RenderCore] Requested depth attachment format {} is unsupported; using {}.",
                 static_cast<uint32_t>(PreferredDepthFormat), static_cast<uint32_t>(DepthFormat));
         }
     }
@@ -2591,15 +2589,56 @@ bool FRenderTargetResource::CreateDepthAttachment()
     if (DepthFormat == ERHIFormat::Unknown)
         return true;
 
-    FTextureDesc DepthDesc;
-    DepthDesc.Width = Width;
-    DepthDesc.Height = Height;
-    DepthDesc.Format = ToPixelFormat(DepthFormat);
-    DepthDesc.bRenderTarget = true;
-    DepthDesc.bSampleable = bSampleableDepth;
-    if (!DepthDesc.IsValid() || !DepthTexture.Create(*RenderDevice, DepthDesc))
-        return false;
+    // Try the requested format first, followed by the other supported depth
+    // formats. For sampleable depth, the texture + view creation is the final
+    // capability test; a format-query bit alone must not reject it.
+    const ERHIFormat Candidates[] = {
+        DepthFormat,
+        ERHIFormat::D32Float,
+        ERHIFormat::D24S8
+    };
+    const ERHIFormat RequestedFormat = DepthFormat;
+    for (uint32_t Index = 0; Index < 3; ++Index)
+    {
+        const ERHIFormat CandidateFormat = Candidates[Index];
+        if (CandidateFormat == ERHIFormat::Unknown
+            || (Index > 0 && CandidateFormat == Candidates[0])
+            || (Index > 1 && CandidateFormat == Candidates[1])
+            || !IsUsableDepthFormat(*Device, CandidateFormat))
+        {
+            continue;
+        }
 
+        FTextureDesc DepthDesc;
+        DepthDesc.Width = Width;
+        DepthDesc.Height = Height;
+        DepthDesc.Format = ToPixelFormat(CandidateFormat);
+        DepthDesc.bRenderTarget = true;
+        DepthDesc.bSampleable = bSampleableDepth;
+        if (DepthDesc.IsValid() && DepthTexture.Create(*RenderDevice, DepthDesc))
+        {
+            DepthFormat = CandidateFormat;
+            if (CandidateFormat != RequestedFormat)
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[RenderCore] Could not create depth texture with requested format {}; using {} instead.",
+                    static_cast<uint32_t>(RequestedFormat),
+                    static_cast<uint32_t>(CandidateFormat));
+            }
+            return true;
+        }
+
+        DepthTexture.Destroy();
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Could not create {} depth texture with format {}; trying another attachment format.",
+            bSampleableDepth ? "sampleable" : "non-sampleable",
+            static_cast<uint32_t>(CandidateFormat));
+    }
+
+    DepthFormat = ERHIFormat::Unknown;
+    TELOS_LOG(LogCore, Warning,
+        "[RenderCore] No depth texture could be created (sampleable={}); continuing without a depth attachment.",
+        bSampleableDepth);
     return true;
 }
 
