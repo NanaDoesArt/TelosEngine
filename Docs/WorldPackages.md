@@ -56,6 +56,10 @@ Duplicated worlds have no package path by default, so a PIE/Preview copy cannot 
 
 ## Authored data and runtime state
 
+World package loading accepts the stored concrete World class as long as it
+derives from `RWorld`; the class path written during save is validated against the
+registered World base type rather than requiring an exact base-class match.
+
 The map graph contains:
 
 - The world's persistent `WObject` instances and the configured `WGameRule` instance.
@@ -101,5 +105,5 @@ These are manual integration checks, not tests executed by the SerializationTest
 - Loading the same map file twice in one process is rejected because package loading restores its persistent IDs. Use `REngine::DuplicateWorld` for an in-memory copy with fresh identities and remapped graph references.
 - `PlayInEditor` and `Preview` worlds cannot be saved as authored map packages. They can be created by duplicating an authored or running world with fresh identities.
 - `WStaticMeshComponent` can persist either an addressable `RStaticMesh` asset path or a built-in `FPrimitiveMeshLibrary` primitive type. Raw `WPrimitiveComponent` instances that construct GPU geometry directly still require an asset-backed reconstruction path.
-- Custom primitive components that create GPU geometry or shader state directly must provide an asset-backed reconstruction and serialization path. The base `WPrimitiveComponent` rejects saving transient render resources rather than silently producing an incomplete map.
+- Custom primitive components that create GPU geometry or shader state directly must provide an asset-backed reconstruction path. The base component rejects raw render resources unless the derived component explicitly declares a serialized geometry source. The base `WPrimitiveComponent` rejects saving transient render resources rather than silently producing an incomplete map.
 - Development map files are not a compatibility surface. Regenerate them when current reflected layouts change; no migration framework or editor dirty-state/document workflow is included.

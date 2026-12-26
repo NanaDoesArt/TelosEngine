@@ -25,6 +25,10 @@ public:
 
 protected:
     void OnRegister() override;
+    bool HasAssetBackedGeometrySource() const override
+    {
+        return bUsesPrimitiveMeshLibrary || !StaticMeshAsset.IsNull();
+    }
 
 private:
     bool RefreshStaticMeshResources();

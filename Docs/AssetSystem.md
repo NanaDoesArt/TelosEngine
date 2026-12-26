@@ -72,6 +72,11 @@ The corresponding virtual paths are `/Game/Characters/Hero` and
 followed by their current path and class/identity fields. Asset payloads use the
 object-graph serializer.
 
+Object-graph saving validates every non-null engine-object reference against
+the discovered graph before writing it. A reference hidden in a custom serializer
+or otherwise omitted from reflected graph discovery now fails at save time instead
+of producing a file whose references cannot be resolved on load.
+
 The asset system is still an engine-development feature. Its on-disk data is
 current-build-only: changing reflected layouts or envelope fields means regenerating
 local development data. No old asset/package compatibility or migration layer is

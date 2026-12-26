@@ -93,7 +93,12 @@ public:
     const FPrimitiveComponentRenderData& GetRenderData() const { return RenderData; }
 
 protected:
-    void SerializePrimitiveState(FArchive& Ar, bool bGeometryIsAssetBacked);
+    void SerializePrimitiveState(FArchive& Ar);
+
+    // Override only when the derived component serializes enough source data to
+    // rebuild every active geometry resource after loading.
+    virtual bool HasAssetBackedGeometrySource() const { return false; }
+
     void OnRegister() override;
     void OnUnregister() override;
     void OnTransformUpdated() override;

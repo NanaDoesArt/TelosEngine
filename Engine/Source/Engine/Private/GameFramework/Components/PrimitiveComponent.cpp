@@ -6,12 +6,10 @@
 
 void WPrimitiveComponent::Serialize(FArchive& Ar)
 {
-    SerializePrimitiveState(Ar, false);
+    SerializePrimitiveState(Ar);
 }
 
-void WPrimitiveComponent::SerializePrimitiveState(
-    FArchive& Ar,
-    bool bGeometryIsAssetBacked)
+void WPrimitiveComponent::SerializePrimitiveState(FArchive& Ar)
 {
     WSceneComponent::Serialize(Ar);
 
@@ -43,7 +41,7 @@ void WPrimitiveComponent::SerializePrimitiveState(
         }
 
         // Raw primitives have no asset from which geometry can be rebuilt.
-        if (!bGeometryIsAssetBacked &&
+        if (!HasAssetBackedGeometrySource() &&
             (RenderData.VertexBuffer.IsValid() ||
              RenderData.IndexBuffer.IsValid() ||
              RenderData.ResolvedMaterial.IsValid() ||

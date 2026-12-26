@@ -110,6 +110,7 @@ namespace
     struct FGraphReferenceContext
     {
         const std::unordered_map<std::string, RObject*>* ObjectsByPersistentID = nullptr;
+        const std::unordered_set<const RObject*>* ObjectsBeingSaved = nullptr;
     };
 
     bool SerializeGraphReference(FArchive& Ar, void*& Reference, void* Context)
@@ -120,6 +121,18 @@ namespace
             RObject* Object = static_cast<RObject*>(Reference);
             if (Object)
             {
+                const auto* ReferenceContext =
+                    static_cast<const FGraphReferenceContext*>(Context);
+                const auto* GraphObjects = ReferenceContext
+                    ? ReferenceContext->ObjectsBeingSaved
+                    : nullptr;
+                if (!GraphObjects || GraphObjects->find(Object) == GraphObjects->end())
+                {
+                    // Do not write a reference that the graph discovery pass did not
+                    // include. Such a file would be guaranteed to fail when loaded.
+                    Ar.SetError();
+                    return false;
+                }
                 PersistentID = Object->GetPersistentID();
                 if (PersistentID.IsEmpty())
                 {
@@ -269,7 +282,23 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
         if (!WriteRecordHeader(Ar, Objects[Index], Index == 0))
             return false;
 
-    FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializeGraphReference, nullptr);
+    std::unordered_set<const RObject*> GraphObjects;
+    try
+    {
+        GraphObjects.reserve(Objects.size());
+        for (RObject* Object : Objects)
+            GraphObjects.insert(Object);
+    }
+    catch (...)
+    {
+        Ar.SetError();
+        return false;
+    }
+
+    FGraphReferenceContext ReferenceContext;
+    ReferenceContext.ObjectsBeingSaved = &GraphObjects;
+    FScopedReferenceSerializer ReferenceSerializer(
+        Ar, &SerializeGraphReference, &ReferenceContext);
     for (RObject* Object : Objects)
     {
         try
