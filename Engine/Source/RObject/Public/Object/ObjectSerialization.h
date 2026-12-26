@@ -1,7 +1,7 @@
 #pragma once
 
 #include "RObjectAPI.h"
-#include "Archive.h"
+#include "Serialization.h"
 #include "Object/Object.h"
 #include <cstdint>
 #include <type_traits>
