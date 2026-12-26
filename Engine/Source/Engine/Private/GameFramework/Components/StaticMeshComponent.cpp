@@ -28,7 +28,8 @@ bool WStaticMeshComponent::SetStaticMesh(RStaticMesh* InMesh)
 
 void WStaticMeshComponent::Serialize(FArchive& Ar)
 {
-    WMeshComponent::Serialize(Ar);
+    // Prepare the reflected asset reference before the base component serializer
+    // reaches RObject, which writes properties for the complete dynamic class chain.
     if (Ar.IsSaving())
     {
         if (RStaticMesh* CurrentMesh = StaticMesh.Get())
@@ -60,9 +61,9 @@ void WStaticMeshComponent::Serialize(FArchive& Ar)
         }
     }
 
+    WMeshComponent::Serialize(Ar);
     Ar << bUsesPrimitiveMeshLibrary;
     Ar << PrimitiveMeshType;
-    Ar << StaticMeshAsset;
 
     if (Ar.IsLoading())
     {
