@@ -564,10 +564,18 @@ namespace
         if (Type.Name == QualifiedTypeName<CppType>()) { Out = "P:" WireName; return true; }
 
         PRIMITIVE_WIRE_SIGNATURE(bool, "bool8")
-        PRIMITIVE_WIRE_SIGNATURE(char, "char8")
+        if (Type.Name == QualifiedTypeName<char>())
+        {
+            Out = std::is_signed_v<char> ? "P:i8" : "P:u8";
+            return true;
+        }
         PRIMITIVE_WIRE_SIGNATURE(signed char, "i8")
         PRIMITIVE_WIRE_SIGNATURE(unsigned char, "u8")
-        PRIMITIVE_WIRE_SIGNATURE(wchar_t, "wchar32")
+        if (Type.Name == QualifiedTypeName<wchar_t>())
+        {
+            Out = std::is_signed_v<wchar_t> ? "P:wchar32s" : "P:wchar32u";
+            return true;
+        }
         PRIMITIVE_WIRE_SIGNATURE(char8_t, "char8")
         PRIMITIVE_WIRE_SIGNATURE(char16_t, "char16")
         PRIMITIVE_WIRE_SIGNATURE(char32_t, "char32")
