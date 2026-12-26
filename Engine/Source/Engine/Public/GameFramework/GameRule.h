@@ -28,5 +28,7 @@ protected:
     virtual void OnPlayerLeaving(RPlayer* Player);
 
 private:
+    // The target GameInstance re-associates players after a world is loaded or duplicated.
+    RPROPERTY(Transient, DuplicateTransient)
     TArray<RPlayer*> Players;
 };
