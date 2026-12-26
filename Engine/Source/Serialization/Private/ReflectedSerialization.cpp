@@ -7,167 +7,77 @@
 namespace
 {
     bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
-    bool SerializeReflectedValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
-
-    bool SerializePrimitive(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    bool SerializePropertyValue(FArchive& Archive, void* Value, const FPropertyValueInfo& Info);
+    bool IsSupportedMapValueType(const FTypeInfo& Type)
     {
-        if (!Value)
+        if (Type.Kind == ETypeKind::Class)
+            return false;
+        if (Type.Kind == ETypeKind::Primitive)
+            return IsSupportedPrimitiveType(Type);
+        if (Type.Kind == ETypeKind::Enum)
+            return Type.EnumUnderlyingTypeName != nullptr;
+        return Type.Kind == ETypeKind::Struct;
+    }
+
+    bool SerializePropertyValue(FArchive& Archive, void* Value, const FPropertyValueInfo& Info)
+    {
+        if (!Value || Archive.IsError())
         {
             Archive.SetError();
             return false;
         }
 
-#define SERIALIZE_REFLECTED_PRIMITIVE(ValueType) \
-        if (Type.Name == QualifiedTypeName<ValueType>()) \
-        { \
-            Archive << *static_cast<ValueType*>(Value); \
-            return !Archive.IsError(); \
-        }
-
-        SERIALIZE_REFLECTED_PRIMITIVE(bool)
-        SERIALIZE_REFLECTED_PRIMITIVE(char)
-        SERIALIZE_REFLECTED_PRIMITIVE(signed char)
-        SERIALIZE_REFLECTED_PRIMITIVE(unsigned char)
-        SERIALIZE_REFLECTED_PRIMITIVE(wchar_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(char8_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(char16_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(char32_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(short)
-        SERIALIZE_REFLECTED_PRIMITIVE(unsigned short)
-        SERIALIZE_REFLECTED_PRIMITIVE(int)
-        SERIALIZE_REFLECTED_PRIMITIVE(unsigned int)
-        SERIALIZE_REFLECTED_PRIMITIVE(long)
-        SERIALIZE_REFLECTED_PRIMITIVE(unsigned long)
-        SERIALIZE_REFLECTED_PRIMITIVE(long long)
-        SERIALIZE_REFLECTED_PRIMITIVE(unsigned long long)
-        SERIALIZE_REFLECTED_PRIMITIVE(int8_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(uint8_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(int16_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(uint16_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(int32_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(uint32_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(int64_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(uint64_t)
-        SERIALIZE_REFLECTED_PRIMITIVE(float)
-        SERIALIZE_REFLECTED_PRIMITIVE(double)
-
-#undef SERIALIZE_REFLECTED_PRIMITIVE
-
-        Archive.SetError();
-        return false;
-    }
-
-    template <typename TUnderlying>
-    bool SerializeEnumAs(FArchive& Archive, void* Value, const FTypeInfo& Type)
-    {
-        static_assert(std::is_integral_v<TUnderlying> && !std::is_same_v<TUnderlying, bool>);
-
-        if (!Value ||
-            Type.EnumUnderlyingSize != sizeof(TUnderlying) ||
-            Type.bEnumUnderlyingSigned != std::is_signed_v<TUnderlying>)
+        switch (Info.Kind)
         {
+        case EPropertyValueKind::EngineObjectReference:
+        {
+            if (Archive.IsSaving())
+            {
+                if (!Info.ResolveReference)
+                {
+                    Archive.SetError();
+                    return false;
+                }
+                void* Object = Info.ResolveReference(Value);
+                return SerializeReference(Archive, Object);
+            }
+
+            void* Object = nullptr;
+            if (!Info.AssignReference || !SerializeReference(Archive, Object) ||
+                !Info.AssignReference(Value, Object))
+            {
+                Archive.SetError();
+                return false;
+            }
+            return !Archive.IsError();
+        }
+        case EPropertyValueKind::Array:
+            return SerializeArray(Archive, Value, Info.Array);
+        case EPropertyValueKind::Map:
+            return SerializeMap(Archive, Value, Info.Map);
+        case EPropertyValueKind::Value:
+            if (!Info.Type || !IsSupportedMapValueType(*Info.Type))
+            {
+                Archive.SetError();
+                return false;
+            }
+            return SerializeValue(Archive, Value, *Info.Type);
+        default:
             Archive.SetError();
             return false;
         }
-
-        TUnderlying Encoded{};
-        if (Archive.IsSaving())
-            std::memcpy(&Encoded, Value, sizeof(TUnderlying));
-
-        Archive << Encoded;
-
-        if (Archive.IsLoading() && !Archive.IsError())
-            std::memcpy(Value, &Encoded, sizeof(TUnderlying));
-
-        return !Archive.IsError();
-    }
-
-    bool SerializeEnum(FArchive& Archive, void* Value, const FTypeInfo& Type)
-    {
-        if (!Value || Type.Kind != ETypeKind::Enum || !Type.EnumUnderlyingTypeName)
-        {
-            Archive.SetError();
-            return false;
-        }
-
-#define SERIALIZE_ENUM_UNDERLYING(UnderlyingType) \
-        if (Type.EnumUnderlyingTypeName == QualifiedTypeName<UnderlyingType>()) \
-            return SerializeEnumAs<UnderlyingType>(Archive, Value, Type);
-
-        SERIALIZE_ENUM_UNDERLYING(char)
-        SERIALIZE_ENUM_UNDERLYING(signed char)
-        SERIALIZE_ENUM_UNDERLYING(unsigned char)
-        SERIALIZE_ENUM_UNDERLYING(wchar_t)
-        SERIALIZE_ENUM_UNDERLYING(char8_t)
-        SERIALIZE_ENUM_UNDERLYING(char16_t)
-        SERIALIZE_ENUM_UNDERLYING(char32_t)
-        SERIALIZE_ENUM_UNDERLYING(short)
-        SERIALIZE_ENUM_UNDERLYING(unsigned short)
-        SERIALIZE_ENUM_UNDERLYING(int)
-        SERIALIZE_ENUM_UNDERLYING(unsigned int)
-        SERIALIZE_ENUM_UNDERLYING(long)
-        SERIALIZE_ENUM_UNDERLYING(unsigned long)
-        SERIALIZE_ENUM_UNDERLYING(long long)
-        SERIALIZE_ENUM_UNDERLYING(unsigned long long)
-
-#undef SERIALIZE_ENUM_UNDERLYING
-
-        Archive.SetError();
-        return false;
-    }
-
-    bool IsSupportedPrimitiveType(const FTypeInfo& Type)
-    {
-        return Type.Name == QualifiedTypeName<bool>() ||
-            Type.Name == QualifiedTypeName<char>() ||
-            Type.Name == QualifiedTypeName<signed char>() ||
-            Type.Name == QualifiedTypeName<unsigned char>() ||
-            Type.Name == QualifiedTypeName<wchar_t>() ||
-            Type.Name == QualifiedTypeName<char8_t>() ||
-            Type.Name == QualifiedTypeName<char16_t>() ||
-            Type.Name == QualifiedTypeName<char32_t>() ||
-            Type.Name == QualifiedTypeName<short>() ||
-            Type.Name == QualifiedTypeName<unsigned short>() ||
-            Type.Name == QualifiedTypeName<int>() ||
-            Type.Name == QualifiedTypeName<unsigned int>() ||
-            Type.Name == QualifiedTypeName<long>() ||
-            Type.Name == QualifiedTypeName<unsigned long>() ||
-            Type.Name == QualifiedTypeName<long long>() ||
-            Type.Name == QualifiedTypeName<unsigned long long>() ||
-            Type.Name == QualifiedTypeName<int8_t>() ||
-            Type.Name == QualifiedTypeName<uint8_t>() ||
-            Type.Name == QualifiedTypeName<int16_t>() ||
-            Type.Name == QualifiedTypeName<uint16_t>() ||
-            Type.Name == QualifiedTypeName<int32_t>() ||
-            Type.Name == QualifiedTypeName<uint32_t>() ||
-            Type.Name == QualifiedTypeName<int64_t>() ||
-            Type.Name == QualifiedTypeName<uint64_t>() ||
-            Type.Name == QualifiedTypeName<float>() ||
-            Type.Name == QualifiedTypeName<double>();
-    }
-
-    bool SerializeReference(FArchive& Archive, void*& Reference)
-    {
-        // Reflection only identifies a reference slot and exposes its type-erased
-        // accessors. The archive consumer owns its identity and wire-format policy.
-        return Archive.SerializeReference(Reference);
     }
 
     bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array)
     {
-        if (!Value || !Array.IsArray() ||
-            (!Array.bElementsAreReferences && (!Array.ElementType ||
-             Array.ElementType->Kind == ETypeKind::Class ||
-             (Array.ElementType->Kind == ETypeKind::Primitive && !IsSupportedPrimitiveType(*Array.ElementType)))))
+        if (!Value || !Array.IsArray() || !Array.Num || !Array.GetConst ||
+            (Array.ElementValueInfo == nullptr && !Array.bElementsAreReferences && !Array.ElementType))
         {
             Archive.SetError();
             return false;
         }
 
-        // Registration records save and load capabilities separately. A save-only array
-        // (for example, an element type that cannot be default-constructed) must not be
-        // asked to decode into an empty destination.
-        if ((Archive.IsSaving() && (!Array.Num || !Array.GetConst)) ||
+        if ((Archive.IsSaving() && !Array.CanSave()) ||
             (Archive.IsLoading() && !Array.CanLoad()))
         {
             Archive.SetError();
@@ -194,14 +104,14 @@ namespace
         {
             if (static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements() ||
                 Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
-                !Array.AddDefault)
+                !Array.Clear || !Array.AddDefault)
             {
                 Archive.SetError();
                 return false;
             }
 
-            // A load replaces the destination array. If a later element fails, the archive
-            // reports failure and the array may contain the successfully decoded prefix.
+            // The destination is replaced after the count passes its safety bound. A later
+            // decode failure leaves the successfully decoded prefix, matching flat arrays.
             Array.Clear(Value);
             for (uint32_t Index = 0; Index < Count; ++Index)
             {
@@ -211,7 +121,13 @@ namespace
                     Archive.SetError();
                     return false;
                 }
-                if (Array.bElementsAreReferences)
+
+                if (Array.ElementValueInfo)
+                {
+                    if (!SerializePropertyValue(Archive, Element, *Array.ElementValueInfo))
+                        return false;
+                }
+                else if (Array.bElementsAreReferences)
                 {
                     void* Object = nullptr;
                     if (!SerializeReference(Archive, Object) ||
@@ -223,22 +139,28 @@ namespace
                 }
                 else if (!SerializeValue(Archive, Element, *Array.ElementType))
                 {
-                    Archive.SetError();
                     return false;
                 }
             }
             return !Archive.IsError();
         }
 
-        for (uint32_t Index = 0; Index < Count; ++Index)
+        const int32_t Num = Array.Num(Value);
+        for (int32_t Index = 0; Index < Num; ++Index)
         {
-            const void* Element = Array.GetConst(Value, static_cast<int32_t>(Index));
+            const void* Element = Array.GetConst(Value, Index);
             if (!Element)
             {
                 Archive.SetError();
                 return false;
             }
-            if (Array.bElementsAreReferences)
+
+            if (Array.ElementValueInfo)
+            {
+                if (!SerializePropertyValue(Archive, const_cast<void*>(Element), *Array.ElementValueInfo))
+                    return false;
+            }
+            else if (Array.bElementsAreReferences)
             {
                 if (!Array.ResolveReference)
                 {
@@ -251,29 +173,19 @@ namespace
             }
             else if (!SerializeValue(Archive, const_cast<void*>(Element), *Array.ElementType))
             {
-                Archive.SetError();
                 return false;
             }
         }
         return !Archive.IsError();
     }
 
-    bool IsSupportedMapValueType(const FTypeInfo& Type)
-    {
-        if (Type.Kind == ETypeKind::Class)
-            return false;
-        if (Type.Kind == ETypeKind::Primitive)
-            return IsSupportedPrimitiveType(Type);
-        if (Type.Kind == ETypeKind::Enum)
-            return Type.EnumUnderlyingTypeName != nullptr;
-        return Type.Kind == ETypeKind::Struct;
-    }
-
     struct FMapSaveContext
     {
-        FArchive* Archive;
-        const FTypeInfo* KeyType;
-        const FTypeInfo* ValueType;
+        FArchive* Archive = nullptr;
+        const FPropertyValueInfo* KeyValueInfo = nullptr;
+        const FPropertyValueInfo* MappedValueInfo = nullptr;
+        const FTypeInfo* KeyType = nullptr;
+        const FTypeInfo* ValueType = nullptr;
         bool bValuesAreReferences = false;
         void* (*MapResolveValueReference)(const void*) = nullptr;
         uint32_t SerializedCount = 0;
@@ -284,13 +196,28 @@ namespace
         auto& Context = *static_cast<FMapSaveContext*>(RawContext);
         if (Context.Archive->IsError())
             return;
-        if (!Key || !Value ||
-            !SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType))
+        if (!Key || !Value)
         {
             Context.Archive->SetError();
             return;
         }
-        if (Context.bValuesAreReferences)
+
+        const bool bKeySerialized = Context.KeyValueInfo
+            ? SerializePropertyValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyValueInfo)
+            : SerializeValue(*Context.Archive, const_cast<void*>(Key), *Context.KeyType);
+        if (!bKeySerialized)
+        {
+            Context.Archive->SetError();
+            return;
+        }
+
+        bool bValueSerialized = false;
+        if (Context.MappedValueInfo)
+        {
+            bValueSerialized = SerializePropertyValue(
+                *Context.Archive, const_cast<void*>(Value), *Context.MappedValueInfo);
+        }
+        else if (Context.bValuesAreReferences)
         {
             if (!Context.MapResolveValueReference)
             {
@@ -298,10 +225,15 @@ namespace
                 return;
             }
             void* Object = Context.MapResolveValueReference(Value);
-            if (!SerializeReference(*Context.Archive, Object))
-                return;
+            bValueSerialized = SerializeReference(*Context.Archive, Object);
         }
-        else if (!SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType))
+        else
+        {
+            bValueSerialized = Context.ValueType &&
+                SerializeValue(*Context.Archive, const_cast<void*>(Value), *Context.ValueType);
+        }
+
+        if (!bValueSerialized)
         {
             Context.Archive->SetError();
             return;
@@ -311,18 +243,24 @@ namespace
 
     bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map)
     {
-        if (!Value || !Map.IsMap() || !Map.KeyType ||
-            (!Map.bValuesAreReferences && (!Map.ValueType || !IsSupportedMapValueType(*Map.ValueType))) ||
-            !IsSupportedMapValueType(*Map.KeyType) || Map.bKeysAreReferences)
+        const FPropertyValueInfo* KeyInfo = Map.KeyValueInfo;
+        const FPropertyValueInfo* MappedInfo = Map.MappedValueInfo;
+        const FTypeInfo* KeyType = KeyInfo && KeyInfo->Kind == EPropertyValueKind::Value
+            ? KeyInfo->Type : Map.KeyType;
+        const FTypeInfo* ValueType = MappedInfo && MappedInfo->Kind == EPropertyValueKind::Value
+            ? MappedInfo->Type : Map.ValueType;
+
+        if (!Value || !Map.IsMap() || !Map.Num || !Map.ForEach || !KeyType ||
+            (KeyInfo && KeyInfo->Kind != EPropertyValueKind::Value) ||
+            !IsSupportedMapValueType(*KeyType) || Map.bKeysAreReferences ||
+            (!MappedInfo && !Map.bValuesAreReferences && !ValueType) ||
+            (MappedInfo && !MappedInfo->CanSave() && Archive.IsSaving()))
         {
             Archive.SetError();
             return false;
         }
 
-        // As with arrays, the metadata declares enumeration and mutation capabilities
-        // separately; a map that can be written cannot necessarily be reconstructed.
-        if ((Archive.IsSaving() && (!Map.Num || !Map.ForEach || !Map.KeyType ||
-                (!Map.bValuesAreReferences && !Map.ValueType))) ||
+        if ((Archive.IsSaving() && !Map.CanSave()) ||
             (Archive.IsLoading() && !Map.CanLoad()))
         {
             Archive.SetError();
@@ -347,7 +285,10 @@ namespace
 
         if (Archive.IsSaving())
         {
-            FMapSaveContext Context{ &Archive, Map.KeyType, Map.ValueType, Map.bValuesAreReferences, Map.ResolveValueReference, 0 };
+            FMapSaveContext Context{
+                &Archive, KeyInfo, MappedInfo, KeyType, ValueType,
+                Map.bValuesAreReferences, Map.ResolveValueReference, 0
+            };
             Map.ForEach(Value, &SerializeMapEntry, &Context);
             if (!Archive.IsError() && Context.SerializedCount != Count)
                 Archive.SetError();
@@ -355,13 +296,13 @@ namespace
         }
 
         if (static_cast<uint64_t>(Count) > Archive.GetMaxContainerElements() ||
-            Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+            Count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+            !Map.Clear || !Map.CreateKey || !Map.DestroyKey || !Map.FindOrAdd || !Map.Contains)
         {
             Archive.SetError();
             return false;
         }
 
-        // The destination is replaced only after the count has passed its safety bound.
         Map.Clear(Value);
         for (uint32_t Index = 0; Index < Count; ++Index)
         {
@@ -372,7 +313,9 @@ namespace
                 return false;
             }
 
-            const bool bKeyDecoded = SerializeValue(Archive, Key, *Map.KeyType);
+            const bool bKeyDecoded = KeyInfo
+                ? SerializePropertyValue(Archive, Key, *KeyInfo)
+                : SerializeValue(Archive, Key, *KeyType);
             if (!bKeyDecoded)
             {
                 Map.DestroyKey(Key);
@@ -381,8 +324,6 @@ namespace
 
             if (Map.Contains(Value, Key))
             {
-                // Duplicate serialized keys are malformed; silently overwriting would
-                // make the decoded result depend on the order of the archive entries.
                 Map.DestroyKey(Key);
                 Archive.SetError();
                 return false;
@@ -395,7 +336,13 @@ namespace
                 Archive.SetError();
                 return false;
             }
-            if (Map.bValuesAreReferences)
+
+            if (MappedInfo)
+            {
+                if (!SerializePropertyValue(Archive, MappedValue, *MappedInfo))
+                    return false;
+            }
+            else if (Map.bValuesAreReferences)
             {
                 void* Object = nullptr;
                 if (!SerializeReference(Archive, Object) ||
@@ -405,7 +352,7 @@ namespace
                     return false;
                 }
             }
-            else if (!SerializeValue(Archive, MappedValue, *Map.ValueType))
+            else if (!ValueType || !SerializeValue(Archive, MappedValue, *ValueType))
             {
                 Archive.SetError();
                 return false;
