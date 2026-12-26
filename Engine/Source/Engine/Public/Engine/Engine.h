@@ -23,6 +23,7 @@ class FRendererSceneManager;
 class FSceneViewportManager;
 class RTexture2D;
 class RStaticMesh;
+class FPrimitiveMeshLibrary;
 struct FPrimitiveComponentRenderData;
 struct FLightComponentRenderData;
 struct FRenderFrameState;
@@ -77,6 +78,7 @@ public:
     FRenderDevice* GetRenderDevice() const { return RenderDevice.Get(); }
     bool InitializeTextureAssetResource(RTexture2D& Texture);
     bool InitializeStaticMeshAssetResource(RStaticMesh& Mesh);
+    FPrimitiveMeshLibrary& GetPrimitiveMeshes();
     IShaderProgramFactory* GetShaderProgramFactory() const { return ShaderProgramFactory; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
@@ -162,6 +164,7 @@ private:
     TUniquePtr<FRenderFrameState> RenderFrameState;
     TArray<TSharedObjectPtr<RAsset>> InitializedTextureAssets;
     TArray<TSharedObjectPtr<RAsset>> InitializedStaticMeshAssets;
+    TUniquePtr<FPrimitiveMeshLibrary> PrimitiveMeshes;
     bool bOwnsProjectContentPackageMount = false;
 };
 extern Engine_API class REngine* GEngine;

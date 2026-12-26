@@ -7,16 +7,13 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerUnit.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Engine.h"
+#include "Engine/PrimitiveMeshLibrary.h"
 #include "GameFramework/World.h"
 #include "Logging/Log.h"
 #include "Object/Object.h"
 #include "Window/SurfaceWindow.h"
-#include "RHI/Primitives.h"
-
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-
+""
 bool CreateRenderTestScene(
     RWorld& World,
     RStaticMesh& ReferenceMesh,
@@ -96,15 +93,6 @@ bool CreateRenderTestScene(
 
 namespace
 {
-    struct FLightingCubeVertex
-    {
-        float Position[3];
-        float Normal[3];
-        float UV0[2];
-        float UV1[2];
-        uint8_t Color[4];
-    };
-
     bool CreateLightingCubeFreeFlyCamera(RWorld& World)
     {
         WPlayerUnit* PlayerUnit = World.SpawnObject<WPlayerUnit>();
@@ -134,204 +122,6 @@ namespace
 
         PlayerController->SetInputWindowId(Windows[0]->GetWindowId());
         return true;
-    }
-
-    RStaticMesh* CreateLightingCubeMesh(RWorld& World)
-    {
-        RStaticMesh* Mesh = NewObject<RStaticMesh>(&World);
-        if (!Mesh)
-            return nullptr;
-
-        TArray<FLightingCubeVertex> Vertices;
-        Vertices.Reserve(24);
-        TArray<uint16_t> Indices;
-        Indices.Reserve(36);
-
-        const auto AddVertex = [&Vertices](
-            const FVector3f& Position,
-            const FVector3f& Normal,
-            float U,
-            float V)
-        {
-            FLightingCubeVertex Vertex{};
-            Vertex.Position[0] = Position.X;
-            Vertex.Position[1] = Position.Y;
-            Vertex.Position[2] = Position.Z;
-            Vertex.Normal[0] = Normal.X;
-            Vertex.Normal[1] = Normal.Y;
-            Vertex.Normal[2] = Normal.Z;
-            Vertex.UV0[0] = U;
-            Vertex.UV0[1] = V;
-            Vertex.UV1[0] = U;
-            Vertex.UV1[1] = V;
-            Vertex.Color[0] = 255;
-            Vertex.Color[1] = 255;
-            Vertex.Color[2] = 255;
-            Vertex.Color[3] = 255;
-            Vertices.Add(Vertex);
-        };
-
-        const auto AddFace = [&Vertices, &Indices, &AddVertex](
-            const FVector3f& P0,
-            const FVector3f& P1,
-            const FVector3f& P2,
-            const FVector3f& P3,
-            const FVector3f& Normal)
-        {
-            const uint16_t FirstVertex = static_cast<uint16_t>(Vertices.Num());
-            AddVertex(P0, Normal, 0.0f, 0.0f);
-            AddVertex(P1, Normal, 1.0f, 0.0f);
-            AddVertex(P2, Normal, 1.0f, 1.0f);
-            AddVertex(P3, Normal, 0.0f, 1.0f);
-
-            // Each face owns four vertices so its normal remains flat and
-            // independent from the normals on adjacent faces.
-            Indices.Add(static_cast<uint16_t>(FirstVertex + 0));
-            Indices.Add(static_cast<uint16_t>(FirstVertex + 1));
-            Indices.Add(static_cast<uint16_t>(FirstVertex + 2));
-            Indices.Add(static_cast<uint16_t>(FirstVertex + 0));
-            Indices.Add(static_cast<uint16_t>(FirstVertex + 2));
-            Indices.Add(static_cast<uint16_t>(FirstVertex + 3));
-        };
-
-        constexpr float HalfExtent = 1.0f;
-        // -X face (camera-facing in the unrotated fixture).
-        AddFace(
-            FVector3f(-HalfExtent,  HalfExtent, -HalfExtent),
-            FVector3f(-HalfExtent, -HalfExtent, -HalfExtent),
-            FVector3f(-HalfExtent, -HalfExtent,  HalfExtent),
-            FVector3f(-HalfExtent,  HalfExtent,  HalfExtent),
-            FVector3f(-1.0f, 0.0f, 0.0f));
-        // +X face.
-        AddFace(
-            FVector3f( HalfExtent, -HalfExtent, -HalfExtent),
-            FVector3f( HalfExtent,  HalfExtent, -HalfExtent),
-            FVector3f( HalfExtent,  HalfExtent,  HalfExtent),
-            FVector3f( HalfExtent, -HalfExtent,  HalfExtent),
-            FVector3f(1.0f, 0.0f, 0.0f));
-        // -Y face.
-        AddFace(
-            FVector3f(-HalfExtent, -HalfExtent, -HalfExtent),
-            FVector3f( HalfExtent, -HalfExtent, -HalfExtent),
-            FVector3f( HalfExtent, -HalfExtent,  HalfExtent),
-            FVector3f(-HalfExtent, -HalfExtent,  HalfExtent),
-            FVector3f(0.0f, -1.0f, 0.0f));
-        // +Y face.
-        AddFace(
-            FVector3f(-HalfExtent,  HalfExtent, -HalfExtent),
-            FVector3f(-HalfExtent,  HalfExtent,  HalfExtent),
-            FVector3f( HalfExtent,  HalfExtent,  HalfExtent),
-            FVector3f( HalfExtent,  HalfExtent, -HalfExtent),
-            FVector3f(0.0f, 1.0f, 0.0f));
-        // +Z face.
-        AddFace(
-            FVector3f(-HalfExtent, -HalfExtent,  HalfExtent),
-            FVector3f( HalfExtent, -HalfExtent,  HalfExtent),
-            FVector3f( HalfExtent,  HalfExtent,  HalfExtent),
-            FVector3f(-HalfExtent,  HalfExtent,  HalfExtent),
-            FVector3f(0.0f, 0.0f, 1.0f));
-        // -Z face.
-        AddFace(
-            FVector3f(-HalfExtent, -HalfExtent, -HalfExtent),
-            FVector3f(-HalfExtent,  HalfExtent, -HalfExtent),
-            FVector3f( HalfExtent,  HalfExtent, -HalfExtent),
-            FVector3f( HalfExtent, -HalfExtent, -HalfExtent),
-            FVector3f(0.0f, 0.0f, -1.0f));
-
-        FRenderVertexLayout Layout;
-        Layout.Stride = static_cast<uint16_t>(sizeof(FLightingCubeVertex));
-        Layout.AttributeCount = 5;
-        Layout.Attributes[0] = {
-            ERenderVertexElement::Position,
-            ERenderVertexFormat::Float3,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Position))
-        };
-        Layout.Attributes[1] = {
-            ERenderVertexElement::Normal,
-            ERenderVertexFormat::Float3,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Normal))
-        };
-        Layout.Attributes[2] = {
-            ERenderVertexElement::TexCoord0,
-            ERenderVertexFormat::Float2,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, UV0))
-        };
-        Layout.Attributes[3] = {
-            ERenderVertexElement::TexCoord1,
-            ERenderVertexFormat::Float2,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, UV1))
-        };
-        Layout.Attributes[4] = {
-            ERenderVertexElement::Color0,
-            ERenderVertexFormat::UNorm8x4,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Color))
-        };
-
-        if (Vertices.Num() != 24 || Indices.Num() != 36
-            || !Mesh->SetVertexData(
-                Layout, Vertices.GetData(),
-                static_cast<uint32_t>(Vertices.Num()),
-                "RenderTestLightingCubeVertices")
-            || !Mesh->SetIndexData(
-                Indices.GetData(),
-                static_cast<uint32_t>(Indices.Num()),
-                false,
-                "RenderTestLightingCubeIndices"))
-        {
-            Destroy(Mesh);
-            return nullptr;
-        }
-
-        Mesh->SetBounds(FVector3f::ZeroVector, std::sqrt(3.0f));
-        return Mesh;
-    }
-
-    RStaticMesh* CreateLightingFloorMesh(RWorld& World)
-    {
-        RStaticMesh* Mesh = NewObject<RStaticMesh>(&World);
-        if (!Mesh)
-            return nullptr;
-
-        constexpr float MinX = -3.0f;
-        constexpr float MaxX = 17.0f;
-        constexpr float HalfWidth = 9.0f;
-        constexpr float ReceiverHeight = 0.0f;
-        const FLightingCubeVertex Vertices[] = {
-            {{MinX, -HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {255, 255, 255, 255}},
-            {{MaxX, -HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}, {255, 255, 255, 255}},
-            {{MaxX,  HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 1.0f}, {255, 255, 255, 255}},
-            {{MinX,  HalfWidth, ReceiverHeight}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}, {0.0f, 1.0f}, {255, 255, 255, 255}}
-        };
-        const uint16_t Indices[] = {0, 1, 2, 0, 2, 3};
-
-        FRenderVertexLayout Layout;
-        Layout.Stride = static_cast<uint16_t>(sizeof(FLightingCubeVertex));
-        Layout.AttributeCount = 5;
-        Layout.Attributes[0] = {
-            ERenderVertexElement::Position, ERenderVertexFormat::Float3,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Position))};
-        Layout.Attributes[1] = {
-            ERenderVertexElement::Normal, ERenderVertexFormat::Float3,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Normal))};
-        Layout.Attributes[2] = {
-            ERenderVertexElement::TexCoord0, ERenderVertexFormat::Float2,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, UV0))};
-        Layout.Attributes[3] = {
-            ERenderVertexElement::TexCoord1, ERenderVertexFormat::Float2,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, UV1))};
-        Layout.Attributes[4] = {
-            ERenderVertexElement::Color0, ERenderVertexFormat::UNorm8x4,
-            static_cast<uint16_t>(offsetof(FLightingCubeVertex, Color))};
-
-        if (!Mesh->SetVertexData(Layout, Vertices, 4, "RenderTestLightingFloorVertices")
-            || !Mesh->SetIndexData(Indices, 6, false, "RenderTestLightingFloorIndices"))
-        {
-            Destroy(Mesh);
-            return nullptr;
-        }
-
-        Mesh->SetBounds(FVector3f(7.0f, 0.0f, 0.0f), 15.2f);
-        return Mesh;
     }
 
 
@@ -366,8 +156,13 @@ bool CreateRenderTestLightingCubeScene(
     PointLight->SetIntensity(2.2f);
     PointLight->SetRadius(7.5f);
 
-    RStaticMesh* FloorMesh = CreateLightingFloorMesh(World);
-    RStaticMesh* CubeMesh = CreateLightingCubeMesh(World);
+    REngine* Engine = World.GetTypedOuter<REngine>();
+    if (!Engine)
+        return false;
+
+    FPrimitiveMeshLibrary& PrimitiveMeshes = Engine->GetPrimitiveMeshes();
+    RStaticMesh* FloorMesh = PrimitiveMeshes.Plane();
+    RStaticMesh* CubeMesh = PrimitiveMeshes.Cube();
 
     FTransform3f CubeTransform;
     CubeTransform.Translation = FVector3f(5.8f, 0.0f, 1.6f);
@@ -377,11 +172,7 @@ bool CreateRenderTestLightingCubeScene(
     WObject* FloorObject = World.SpawnObject<WObject>();
     WObject* CubeObject = World.SpawnObject<WObject>();
     if (!FloorMesh || !CubeMesh || !FloorObject || !CubeObject)
-    {
-        if (FloorMesh) Destroy(FloorMesh);
-        if (CubeMesh) Destroy(CubeMesh);
         return false;
-    }
 
     WStaticMeshComponent* FloorComponent =
         NewObject<WStaticMeshComponent>(FloorObject);
@@ -395,11 +186,11 @@ bool CreateRenderTestLightingCubeScene(
     {
         Destroy(FloorObject);
         Destroy(CubeObject);
-        Destroy(FloorMesh);
-        Destroy(CubeMesh);
         return false;
     }
 
+    FloorComponent->SetRelativeLocation(FVector3f(7.0f, 0.0f, 0.0f));
+    FloorComponent->SetRelativeScale(FVector3f(10.0f, 9.0f, 1.0f));
     FloorComponent->SetMaterial(&LightingMaterial);
     CubeComponent->SetWorldTransform(CubeTransform);
     CubeComponent->SetMaterial(&LightingMaterial);

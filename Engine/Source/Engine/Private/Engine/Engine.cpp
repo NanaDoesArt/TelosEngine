@@ -1,6 +1,7 @@
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/PrimitiveMeshLibrary.h"
 #include "GameFramework/GameInstance.h"
 #include "GameFramework/World.h"
 
@@ -192,6 +193,7 @@ REngine::REngine()
     : Subsystems(this)
 {
     RenderFrameState = MakeUnique<FRenderFrameState>();
+    PrimitiveMeshes = MakeUnique<FPrimitiveMeshLibrary>(*this);
 }
 
 REngine::~REngine() = default;
@@ -456,6 +458,14 @@ void REngine::ReleaseTextureAssetResources()
     InitializedTextureAssets.Empty();
 }
 
+FPrimitiveMeshLibrary& REngine::GetPrimitiveMeshes()
+{
+    FThreadContext::CheckGameThread("REngine::GetPrimitiveMeshes");
+    if (!PrimitiveMeshes)
+        PrimitiveMeshes = MakeUnique<FPrimitiveMeshLibrary>(*this);
+    return *PrimitiveMeshes;
+}
+
 bool REngine::InitializeStaticMeshAssetResource(RStaticMesh& Mesh)
 {
     FThreadContext::CheckGameThread("REngine::InitializeStaticMeshAssetResource");
@@ -542,6 +552,8 @@ void REngine::Shutdown()
     FSurfaceApplication::Destroy();
 
     ReleaseStaticMeshAssetResources();
+    if (PrimitiveMeshes)
+        PrimitiveMeshes->Reset();
     ReleaseTextureAssetResources();
 
     if (bOwnsProjectContentPackageMount)
