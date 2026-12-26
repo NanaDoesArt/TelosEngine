@@ -209,7 +209,8 @@ namespace
         const FTypeInfo& Type,
         void* Value,
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
-        bool bCanWrite);
+        bool bCanWrite,
+        uint32_t Depth = 0);
 
     bool RemapPropertyValue(
         const FPropertyValueInfo& Info,
@@ -271,7 +272,7 @@ namespace
             {
                 Context.bSuccess = RemapReflectedValue(
                     *Context.Map->KeyType, const_cast<void*>(Key),
-                    *Context.InstancesByTemplate, false);
+                    *Context.InstancesByTemplate, false, Context.Depth + 1);
             }
         }
 
@@ -301,7 +302,7 @@ namespace
         {
             Context.bSuccess = RemapReflectedValue(
                 *Context.Map->ValueType, const_cast<void*>(MapValue),
-                *Context.InstancesByTemplate, Context.bCanWrite);
+                *Context.InstancesByTemplate, Context.bCanWrite, Context.Depth + 1);
         }
     }
 
@@ -343,7 +344,7 @@ namespace
 
         case EPropertyValueKind::Value:
             return !IsCompositeReflectedType(Info.Type) ||
-                RemapReflectedValue(*Info.Type, Value, InstancesByTemplate, bCanWrite);
+                RemapReflectedValue(*Info.Type, Value, InstancesByTemplate, bCanWrite, Depth + 1);
 
         default:
             return false;
@@ -395,7 +396,8 @@ namespace
                     return false;
             }
             else if (IsCompositeReflectedType(Array.ElementType) &&
-                !RemapReflectedValue(*Array.ElementType, Element, InstancesByTemplate, bArrayWritable))
+                !RemapReflectedValue(*Array.ElementType, Element, InstancesByTemplate,
+                    bArrayWritable, Depth + 1))
             {
                 return false;
             }
@@ -429,10 +431,14 @@ namespace
         const FTypeInfo& Type,
         void* Value,
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
-        bool bCanWrite)
+        bool bCanWrite,
+        uint32_t Depth)
     {
+        constexpr uint32_t MaxRemapDepth = 256;
         if (!Value)
             return true;
+        if (Depth >= MaxRemapDepth)
+            return false;
 
         for (const FPropertyInfo& Property : Type.Properties)
         {
@@ -464,7 +470,7 @@ namespace
                     : const_cast<void*>(ConstAddress);
                 if (!Address || !RemapArrayContents(
                     Property.Array, Address, InstancesByTemplate,
-                    bCanWrite && Property.GetMutable, 1))
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
                 continue;
             }
@@ -480,7 +486,7 @@ namespace
 
                 if (!Address || !RemapMapContents(
                     Property.Map, Address, InstancesByTemplate,
-                    bCanWrite && Property.GetMutable, 1))
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
                 continue;
             }
@@ -495,7 +501,7 @@ namespace
                     : const_cast<void*>(ConstMember);
                 if (!RemapReflectedValue(
                     *Property.Type, Member, InstancesByTemplate,
-                    bCanWrite && Property.GetMutable))
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
             }
         }
