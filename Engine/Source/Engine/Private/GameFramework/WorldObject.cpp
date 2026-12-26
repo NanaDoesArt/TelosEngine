@@ -30,20 +30,6 @@ namespace
         }
     }
 
-    // Reparenting changes the World inherited by every descendant, so this walk
-    // deliberately traverses through WObjects as well as plain RObject intermediaries.
-    void CollectAllOwnedObjectIDs(const RObject& Owner, TArray<uint64_t>& OutIDs)
-    {
-        OutIDs.Empty();
-        AppendOwnedChildIDs(Owner, OutIDs);
-
-        for (int32_t Index = 0; Index < OutIDs.Num(); ++Index)
-        {
-            RObject* Child = FObjectRegistry::Get().FindInstance(OutIDs[Index]);
-            if (Child)
-                AppendOwnedChildIDs(*Child, OutIDs);
-        }
-    }
 }
 
 WObject::WObject()
