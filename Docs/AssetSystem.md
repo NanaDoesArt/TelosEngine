@@ -220,12 +220,6 @@ serialized object graph and shares the appropriate ownership/lifetime. Use
 ```cpp
 RPROPERTY()
 FAssetReference Material;
-
-void RExampleAsset::Serialize(FArchive& Ar)
-{
-    Super::Serialize(Ar);
-    Ar << Material;
-}
 ```
 
 An `FAssetReference` stores only a virtual path. It does not add the target to
@@ -252,7 +246,7 @@ that every non-root record's Outer chain reaches the root before constructing an
 objects, then constructs records parent-first with their recorded Outer already
 assigned. Constructors and `PostConstruct()` therefore observe the intended
 ownership hierarchy. Reflected object references must resolve inside the graph;
-the loader does not fall back to unrelated live objects for missing version-2
+the loader does not fall back to unrelated live objects for missing graph
 identities. This prevents process-state-dependent loads and incomplete or
 misattached asset hierarchies.
 
