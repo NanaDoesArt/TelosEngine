@@ -17,6 +17,7 @@ namespace ReflectionVisitation
         };
 
         void WarnUnresolvedTypeOnce(const char* TypeName, const char* Role);
+        bool IsComposite(const FTypeInfo* Type);
 
         int32_t VisitValue(
             const FTypeInfo& Type,
