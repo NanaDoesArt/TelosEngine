@@ -33,7 +33,18 @@ namespace
             Discovery->Pending.push_back(Referenced);
     }
 
-    bool DiscoverObjectGraph(RObject* Root, std::vector<RObject*>& OutObjects)
+    bool ShouldSerializeGraphProperty(
+        const FPropertyInfo& Property,
+        void* RawContext)
+    {
+        const auto* Archive = static_cast<const FArchive*>(RawContext);
+        return Archive && ShouldSerializeReflectedProperty(*Archive, Property);
+    }
+
+    bool DiscoverObjectGraph(
+        RObject* Root,
+        FArchive& Archive,
+        std::vector<RObject*>& OutObjects)
     {
         if (!Root)
             return false;
@@ -50,10 +61,6 @@ namespace
                 {
                     return false;
                 }
-                const FTypeInfoHandle OwnerType = FReflectionRegistry::Get().FindTypeHandle(
-                    Class->GetTypeInfo()->Name);
-                if (!OwnerType)
-                    return false;
                 // A graph record stores its Outer identity. Include the complete
                 // Outer chain so every identity written here can be reconstructed
                 // without depending on an unrelated object already being alive.
@@ -71,9 +78,13 @@ namespace
                 }
 
                 Discovery.Objects.push_back(Object);
-                ObjectVisitation::VisitEngineReferencesWithContext(
-                    OwnerType, Object->GetReflectionAddress(),
-                    &CollectGraphReference, &Discovery);
+                if (!ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                    Object,
+                    &CollectGraphReference,
+                    &Discovery,
+                    &ShouldSerializeGraphProperty,
+                    &Archive))
+                    return false;
 
                 // Named default subobjects are part of the owner's declared structure, not
                 // arbitrary Outer-owned runtime children. Persist them even when no reflected
@@ -251,7 +262,7 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
         return false;
     }
     std::vector<RObject*> Objects;
-    if (!DiscoverObjectGraph(Root, Objects) || Objects.empty() ||
+    if (!DiscoverObjectGraph(Root, Ar, Objects) || Objects.empty() ||
         Objects.size() > Ar.GetMaxContainerElements() ||
         Objects.size() > static_cast<size_t>(UINT32_MAX))
     {
