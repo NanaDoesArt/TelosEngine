@@ -84,10 +84,8 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     Ar << Tag;
     Ar << Version;
     Ar << ClassPath;
-    if (Version >= 2u)
-        Ar << PersistentID;
-    if (Version >= 3u)
-        Ar << DefaultSubobjectName;
+    Ar << PersistentID;
+    Ar << DefaultSubobjectName;
     if (Ar.IsError())
     {
         return false;
@@ -152,14 +150,12 @@ bool LoadObject(
         return false;
     }
 
-    // Version 1 predates persistent identities and remains readable for migration.
-    // The object constructor assigns it a fresh identity. Version 2 stores stable IDs.
-    if (Version == 0u || Version > ObjectRecordVersion)
+    if (Version != ObjectRecordVersion)
     {
         TELOS_LOG(
             LogCore,
             Error,
-            "[ObjectSerialization] Unsupported object record version {} (supported: 1-{}).",
+            "[ObjectSerialization] Unsupported object record version {} (expected {}).",
             Version,
             ObjectRecordVersion
         );
@@ -168,14 +164,12 @@ bool LoadObject(
     }
 
     Ar << ClassPath;
-    if (!Ar.IsError() && Version >= 2u)
-        Ar << PersistentID;
-    if (!Ar.IsError() && Version >= 3u)
-        Ar << DefaultSubobjectName;
+    Ar << PersistentID;
+    Ar << DefaultSubobjectName;
     if (Ar.IsError())
         return false;
 
-    if (ClassPath.IsEmpty() || (Version >= 2u && PersistentID.IsEmpty()))
+    if (ClassPath.IsEmpty() || PersistentID.IsEmpty())
     {
         TELOS_LOG(LogCore, Error, "[ObjectSerialization] Object record has an empty class path or persistent identity.");
         Ar.SetError();
@@ -299,7 +293,7 @@ bool LoadObject(
         return false;
     }
 
-    if (Version >= 2u && !Registry.RestorePersistentID(Object, PersistentID))
+    if (!Registry.RestorePersistentID(Object, PersistentID))
     {
         TELOS_LOG(LogCore, Error,
             "[ObjectSerialization] Could not restore persistent identity '{}' for '{}'; it may already be in use.",
