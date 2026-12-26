@@ -1,7 +1,7 @@
 #pragma once
 
 #include "EngineAPI.h"
-#include "GameFramework/Components/Component.h"
+#include "GameFramework/Components/SceneComponent.h"
 #include "Math/Math.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Material.h"
@@ -52,7 +52,7 @@ struct FPrimitiveComponentRenderData
 // Shared resource handles remain alive through component state, scene snapshots,
 // render-thread updates, and the corresponding GPU frame fences.
 RCLASS()
-class Engine_API WPrimitiveComponent : public WComponent
+class Engine_API WPrimitiveComponent : public WSceneComponent
 {
     GENERATED()
 
@@ -80,7 +80,6 @@ public:
         uint32_t InIndexCount,
         uint32_t InFirstIndex = 0,
         int32_t InVertexOffset = 0);
-    void SetWorldTransform(const FTransform3f& Transform);
     // Bounds are expressed in mesh-local space and transformed for scene culling.
     void SetBounds(const FVector3f& Center, float Radius);
     void SetVisibilityMask(uint32_t Mask);
@@ -91,6 +90,7 @@ public:
 protected:
     void OnRegister() override;
     void OnUnregister() override;
+    void OnTransformUpdated() override;
 
     // Replaces the component's geometry with buffers owned by a shared mesh
     // asset. The component keeps the shared owners alive for the render scene.

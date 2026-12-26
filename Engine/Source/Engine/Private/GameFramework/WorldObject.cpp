@@ -2,6 +2,7 @@
 #include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
 #include "GameFramework/Components/Component.h"
+#include "GameFramework/Components/SceneComponent.h"
 
 RWorld* WObject::GetWorld() const
 {
@@ -12,6 +13,12 @@ void WObject::PostConstruct()
 {
     FThreadContext::CheckGameThread("WObject::PostConstruct");
     RObject::PostConstruct();
+
+    // WComponent also derives from WObject, but components are not actors and must
+    // not recursively manufacture their own default root component.
+    if (!Cast<WComponent>(this) && !RootComponent)
+        RootComponent = NewObject<WSceneComponent>(this);
+
     RefreshWorldObjectRegistration();
 }
 
@@ -106,7 +113,11 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
             continue;
 
         if (WComponent* Component = Cast<WComponent>(Object))
+        {
             Component->RefreshRegistration();
+            if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
+                SceneComponent->RefreshAttachmentAfterWorldChange();
+        }
 
         for (RObject* Child : Object->GetChildren())
             if (WObject* ChildObject = Cast<WObject>(Child))

@@ -42,6 +42,15 @@ struct FRotator3f
         return FromQuaternion(LocalToWorld);
     }
 
+    FRotator3f GetInverse() const
+    {
+        const rtm::quatf Q = ToQuaternion();
+        const rtm::quatf Inverse = rtm::quat_set(
+            -rtm::quat_get_x(Q), -rtm::quat_get_y(Q),
+            -rtm::quat_get_z(Q),  rtm::quat_get_w(Q));
+        return FromQuaternion(rtm::quat_normalize(Inverse));
+    }
+
 private:
     template <typename T>
     friend struct Math::TVector3;

@@ -148,14 +148,7 @@ void WPrimitiveComponent::SetIndexedGeometryRange(
     MarkRenderStateDirty();
 }
 
-void WPrimitiveComponent::SetWorldTransform(const FTransform3f& Transform)
-{
-    FThreadContext::CheckGameThread("void WPrimitiveComponent::SetWorldTransform");
-    RenderData.WorldTransform = Transform;
-    MarkRenderTransformDirty();
-}
-
-void WPrimitiveComponent::SetBounds(const FVector3f& Center, float Radius)
+""void WPrimitiveComponent::SetBounds(const FVector3f& Center, float Radius)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetBounds");
     RenderData.BoundsCenter[0] = Center.X;
@@ -277,6 +270,7 @@ void WPrimitiveComponent::ApplyGeometryRangeOverride(
 void WPrimitiveComponent::OnRegister()
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::OnRegister");
+    RenderData.WorldTransform = GetComponentTransform();
     if (RWorld* World = GetRegisteredWorld())
         World->RegisterPrimitiveComponent(*this);
 }
@@ -299,6 +293,12 @@ void WPrimitiveComponent::SetResolvedMaterial(FMaterial&& Material)
 {
     TSharedPtr<FMaterial> Snapshot = MakeShared<FMaterial>(eastl::move(Material));
     SetResolvedMaterial(TSharedPtr<const FMaterial>(Snapshot));
+}
+
+void WPrimitiveComponent::OnTransformUpdated()
+{
+    RenderData.WorldTransform = GetComponentTransform();
+    MarkRenderTransformDirty();
 }
 
 void WPrimitiveComponent::MarkRenderStateDirty()

@@ -1,8 +1,7 @@
 #include "GameFramework/Components/LightComponent.h"
 
 #include "Async/ThreadContext.h"
-#include "GameFramework/PlayerUnit.h"
-#include "GameFramework/World.h"
+""#include "GameFramework/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,44 +32,7 @@ void WLightComponent::SetIntensity(float InIntensity)
     MarkLightStateDirty();
 }
 
-void WLightComponent::SetRelativeTransform(const FTransform3f& InTransform)
-{
-    FThreadContext::CheckGameThread("WLightComponent::SetRelativeTransform");
-    RelativeTransform = InTransform;
-    MarkLightStateDirty();
-}
-
-void WLightComponent::SetRelativeLocation(const FVector3f& InLocation)
-{
-    FThreadContext::CheckGameThread("WLightComponent::SetRelativeLocation");
-    RelativeTransform.Translation = InLocation;
-    MarkLightStateDirty();
-}
-
-void WLightComponent::SetRelativeRotation(const FRotator3f& InRotation)
-{
-    FThreadContext::CheckGameThread("WLightComponent::SetRelativeRotation");
-    RelativeTransform.Rotation = InRotation;
-    MarkLightStateDirty();
-}
-
-FVector3f WLightComponent::GetWorldLocation() const
-{
-    const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
-    return Unit
-        ? Unit->GetWorldTransform().TransformPosition(RelativeTransform.Translation)
-        : RelativeTransform.Translation;
-}
-
-FRotator3f WLightComponent::GetWorldRotation() const
-{
-    const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
-    return Unit
-        ? FRotator3f::Compose(RelativeTransform.Rotation, Unit->GetWorldRotation())
-        : RelativeTransform.Rotation;
-}
-
-FLightComponentRenderData WLightComponent::GetRenderData() const
+""FLightComponentRenderData WLightComponent::GetRenderData() const
 {
     FLightComponentRenderData Data;
     Data.Type = GetLightType();
@@ -96,6 +58,11 @@ void WLightComponent::OnUnregister()
     FThreadContext::CheckGameThread("WLightComponent::OnUnregister");
     if (RWorld* World = GetRegisteredWorld())
         World->UnregisterLightComponent(GetUniqueID());
+}
+
+void WLightComponent::OnTransformUpdated()
+{
+    MarkLightStateDirty();
 }
 
 void WLightComponent::MarkLightStateDirty()

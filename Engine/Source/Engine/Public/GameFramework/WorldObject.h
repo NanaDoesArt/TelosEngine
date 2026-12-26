@@ -5,6 +5,7 @@
 
 class RWorld;
 class WComponent;
+class WSceneComponent;
 
 RCLASS()
 class Engine_API WObject : public RObject
@@ -13,6 +14,11 @@ class Engine_API WObject : public RObject
 
 public:
     virtual RWorld* GetWorld() const;
+    WSceneComponent* GetRootComponent() const { return RootComponent; }
+
+    template <typename TComponent>
+    TComponent* CreateComponent();
+
     virtual void BeginPlay();
     virtual void Tick(float DeltaTime);
 
@@ -24,6 +30,9 @@ protected:
 
 private:
     void RefreshWorldObjectRegistration();
+
+    // Component ownership remains in the Outer tree; this is the spatial root.
+    WSceneComponent* RootComponent = nullptr;
 
     // Reused by BeginPlay/Tick to snapshot child IDs without allocating a temporary
     // array for every actor on every frame. Each object owns its own scratch storage.

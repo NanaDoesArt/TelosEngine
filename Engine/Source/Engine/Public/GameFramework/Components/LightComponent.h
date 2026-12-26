@@ -1,7 +1,7 @@
 #pragma once
 
 #include "EngineAPI.h"
-#include "GameFramework/Components/Component.h"
+#include "GameFramework/Components/SceneComponent.h"
 #include "Math/Math.h"
 
 #include "LightComponent.generated.h"
@@ -28,7 +28,7 @@ struct FLightComponentRenderData
 };
 
 RCLASS()
-class Engine_API WLightComponent : public WComponent
+class Engine_API WLightComponent : public WSceneComponent
 {
     GENERATED()
 
@@ -42,13 +42,6 @@ public:
     void SetIntensity(float InIntensity);
     float GetIntensity() const { return Intensity; }
 
-    void SetRelativeTransform(const FTransform3f& InTransform);
-    const FTransform3f& GetRelativeTransform() const { return RelativeTransform; }
-    void SetRelativeLocation(const FVector3f& InLocation);
-    void SetRelativeRotation(const FRotator3f& InRotation);
-
-    FVector3f GetWorldLocation() const;
-    FRotator3f GetWorldRotation() const;
     FLightComponentRenderData GetRenderData() const;
 
 protected:
@@ -60,9 +53,9 @@ protected:
     void MarkLightStateDirty();
     void OnRegister() override;
     void OnUnregister() override;
+    void OnTransformUpdated() override;
 
 private:
-    FTransform3f RelativeTransform;
     FVector3f Color = FVector3f(1.0f, 1.0f, 1.0f);
     float Intensity = 1.0f;
     bool bEnabled = true;

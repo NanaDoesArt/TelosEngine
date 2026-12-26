@@ -5,6 +5,8 @@
 
 #include "Component.generated.h"
 
+#include <type_traits>
+
 class RWorld;
 
 RCLASS()
@@ -33,3 +35,13 @@ private:
     RWorld* RegisteredWorld = nullptr;
     bool bPostConstructed = false;
 };
+
+
+// Defined after WComponent is complete so the template can enforce the component type.
+template <typename TComponent>
+TComponent* WObject::CreateComponent()
+{
+    static_assert(std::is_base_of_v<WComponent, TComponent>,
+        "CreateComponent requires a WComponent-derived type.");
+    return NewObject<TComponent>(this);
+}

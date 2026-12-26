@@ -2,11 +2,22 @@
 
 #include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
+#include "GameFramework/Components/SceneComponent.h"
 
 void WComponent::PostConstruct()
 {
     FThreadContext::CheckGameThread("WComponent::PostConstruct");
     WObject::PostConstruct();
+
+    // Outer owns the component; the attachment tree composes its spatial transform.
+    if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
+    {
+        WObject* Owner = GetOwner();
+        WSceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
+        if (Root && Root != SceneComponent && !SceneComponent->GetAttachParent())
+            SceneComponent->AttachToComponent(Root, false);
+    }
+
     bPostConstructed = true;
     RefreshRegistration();
 }
