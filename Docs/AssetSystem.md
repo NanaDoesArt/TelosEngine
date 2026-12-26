@@ -191,6 +191,12 @@ requires an exact schema-version match and owns its payload migration. Integer f
 use canonical little-endian widths: short=16-bit, int=32-bit, long/long long=64-bit,
 and wchar_t=32-bit with range checks on load.
 
+A standalone developer regression runner is available through the optional
+`SerializationTests` build tool. Configure with `TELOS_ENGINE_DEVELOPER=ON`,
+then build `run-serialization-tests` to exercise reflected nested values, arrays,
+maps, custom struct serializers, enums with platform-sized underlying types,
+malformed field headers, and fixed-width `long`/`wchar_t` encoding.
+
 Object-graph discovery uses the same property filtering policy as serialization,
 including nested struct and container members, and traverses references declared
 on base classes. Merely creating an `RObject` child with the asset as its Outer

@@ -9,6 +9,7 @@ TELOS_MODULE_ALLOCATORS
 
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <iostream>
 
 namespace
@@ -121,12 +122,12 @@ namespace
 
         TArray<uint8_t> Bytes;
         FMemoryWriter Writer(Bytes);
-        if (!SerializeReflected(Writer, Source, Type) || Writer.IsError())
+        if (!SerializeReflected(Writer, &Source, Type) || Writer.IsError())
             return Check(false, "reflected writer failed");
 
         FTestPayload Loaded;
         FMemoryReader Reader(Bytes);
-        if (!SerializeReflected(Reader, Loaded, Type) ||
+        if (!SerializeReflected(Reader, &Loaded, Type) ||
             Reader.IsError() || !Reader.IsAtEnd())
             return Check(false, "reflected reader failed");
 
@@ -151,7 +152,7 @@ namespace
         CorruptedBytes[0] ^= 0x01u;
         FTestPayload CorruptedValue;
         FMemoryReader CorruptReader(CorruptedBytes);
-        if (!Check(!SerializeReflected(CorruptReader, CorruptedValue, Type) &&
+        if (!Check(!SerializeReflected(CorruptReader, &CorruptedValue, Type) &&
                    CorruptReader.IsError(), "corrupt reflected-stream tag was accepted"))
             return false;
 
