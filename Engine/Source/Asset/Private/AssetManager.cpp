@@ -16,13 +16,6 @@
 
 namespace
 {
-    FTypeInfoHandle GetObjectTypeHandle(const FClassInfo* Class)
-    {
-        if (!Class || !Class->GetTypeInfo())
-            return {};
-        return FReflectionRegistry::Get().FindTypeHandle(Class->GetTypeInfo()->Name);
-    }
-
     bool SetError(FString* OutError, const char* Message)
     {
         if (OutError)
@@ -754,16 +747,9 @@ bool FAssetManager::HasExternalObjectReferences(const RAsset* Asset) const
 
     for (RObject* Object : AssetObjects)
     {
-        const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
-        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Class);
-        if (!OwnerType)
+        if (!Object || !ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                Object, VisitReference, &Check))
             return true;
-
-        ObjectVisitation::VisitEngineReferencesWithContext(
-            OwnerType,
-            Object->GetReflectionAddress(),
-            VisitReference,
-            &Check);
 
         if (Check.bHasExternalReference)
             return true;
@@ -814,15 +800,9 @@ bool FAssetManager::HasExternalReferencesToPackage(
         if (!Owner || PackageObjects.contains(Owner) || Check.bReferenced)
             return;
 
-        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Owner->GetClass());
-        if (OwnerType)
-        {
-            ObjectVisitation::VisitEngineReferencesWithContext(
-                OwnerType,
-                Owner->GetReflectionAddress(),
-                VisitReference,
-                &Check);
-        }
+        if (!ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                Owner, VisitReference, &Check))
+            Check.bReferenced = true;
     });
 
     return Check.bReferenced;
@@ -999,16 +979,15 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         if (!Owner || AssetObjects.contains(Owner) || Check.bReferenced)
             return;
 
-        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Owner->GetClass());
-        if (OwnerType)
+        if (!ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                Owner, VisitReference, &Check))
         {
-            ObjectVisitation::VisitEngineReferencesWithContext(
-                OwnerType,
-                Owner->GetReflectionAddress(),
-                VisitReference,
-                &Check);
-            if (Check.bReferenced)
-                Check.ReferencingObject = Owner;
+            Check.bReferenced = true;
+            Check.ReferencingObject = Owner;
+        }
+        else if (Check.bReferenced)
+        {
+            Check.ReferencingObject = Owner;
         }
     });
 
