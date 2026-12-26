@@ -188,6 +188,20 @@ data and updating the tests. No old-field aliases, migration callbacks or unknow
 skipping are provided. Integer fields use canonical little-endian widths: short=16-bit,
 int=32-bit, long/long long=64-bit, and wchar_t=32-bit with range checks on load.
 
+### Supported reflected value shapes
+
+The automatic serializer currently supports:
+
+- Scalar integers and character types, bool, float, and double; enums with integral underlying types.
+- FString, and registered reflected structs whose members are themselves supported.
+- Reflected structs with a custom bool Serialize(FArchive&) value serializer.
+- TArray<T>, including nested arrays and arrays of reflected values or engine-object references.
+- TMap<K, V> with default-constructible, hashable value keys and supported mapped values. Mapped values can be nested arrays/maps or engine-object references.
+- Reflected engine-object reference properties. Non-null references in a graph must resolve to objects discovered in that same graph.
+
+Container elements and map keys/values must be constructible during loading. Direct engine-object pointers and container types are not valid map keys. The serializer does not currently adapt arbitrary C++ types: TSet, STL containers such as std::vector, std::optional, std::variant, generic smart pointers, and raw pointers to non-engine objects are unsupported. Use FString rather than std::string.
+
+
 Object-graph discovery uses the same property filtering policy as serialization,
 including nested struct and container members, and traverses references declared
 on base classes. Merely creating an `RObject` child with the asset as its Outer
