@@ -355,8 +355,15 @@ FPropertyInfo MakeProperty(const char* PropertyName)
         static_assert(!PropertyAccessorDetail::TArrayTraits<TElement>::bIsArray &&
                       !PropertyAccessorDetail::TMapTraits<TElement>::bIsMap,
             "Nested reflected containers are not supported yet.");
-        static_assert(!std::is_array_v<TElement> && !std::is_pointer_v<TElement> && !std::is_reference_v<TElement> && !std::is_const_v<TElement> && !std::is_volatile_v<TElement>,
-            "TArray elements must be ordinary reflected value types.");
+        // Engine-object pointers are reference elements, not reflected pointer values.
+        // TArrayOperations installs the matching resolve/assign callbacks below.
+        static_assert(!std::is_array_v<TElement> &&
+                      (!std::is_pointer_v<TElement> ||
+                       PropertyAccessorDetail::TIsEngineObjectReference<TElement>::value) &&
+                      !std::is_reference_v<TElement> &&
+                      !std::is_const_v<TElement> &&
+                      !std::is_volatile_v<TElement>,
+            "TArray elements must be reflected value types or engine-object references.");
         Property.Array = PropertyAccessorDetail::TArrayOperations<TElement>::Make();
     }
 
