@@ -7,6 +7,7 @@
 
 #include "Renderer/Scene.h"
 #include "RenderCore/DrawList.h"
+#include "RenderCore/Texture.h"
 
 #include "Containers/Map.h"
 
@@ -677,7 +678,9 @@ bool FSceneRenderer::EnsureDirectionalShadowFallbackTexture(FRenderDevice& Devic
     }
 
     constexpr uint8_t WhitePixel[4] = {255, 255, 255, 255};
-    if (!Fallback->Update(0, 0, 0, 1, 1, WhitePixel, sizeof(WhitePixel)))
+    if (!Fallback->Update(
+            0, 0, 0, 1, 1, WhitePixel,
+            static_cast<uint32_t>(sizeof(WhitePixel))))
     {
         TELOS_LOG(LogCore, Warning,
             "[Renderer] Could not initialize the fallback directional shadow texture.");
@@ -835,7 +838,7 @@ bool FSceneRenderer::PrepareDirectionalShadowPass(
     if (DirectionalShadowFallbackDevice != Device)
     {
         DirectionalShadowFallbackTexture.Reset();
-        DirectionalShadowFallbackDevice = nullptr;
+        DirectionalShadowFallbackDevice = Device;
         bDirectionalShadowFallbackInitializationAttempted = false;
         bDirectionalShadowTargetCreationFailed = false;
     }
