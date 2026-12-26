@@ -165,6 +165,13 @@ namespace PropertyAccessorDetail
         using ValueType = V;
     };
 
+    template <typename T> struct TArrayTraits { static constexpr bool bIsArray = false; };
+    template <typename T> struct TArrayTraits<TArray<T>>
+    {
+        static constexpr bool bIsArray = true;
+        using ElementType = T;
+    };
+
     template <typename K, typename V>
     struct TMapOperations
     {
@@ -207,6 +214,14 @@ namespace PropertyAccessorDetail
         }
         static FMapPropertyInfo Make()
         {
+            static_assert(!std::is_pointer_v<K> && !std::is_reference_v<K> &&
+                          !std::is_const_v<K> && !std::is_volatile_v<K> &&
+                          !TMapTraits<K>::bIsMap && !TArrayTraits<K>::bIsArray,
+                "TMap keys must be ordinary value types.");
+            static_assert(!std::is_reference_v<V> && !std::is_const_v<V> &&
+                          !std::is_volatile_v<V> &&
+                          (!std::is_pointer_v<V> || TIsEngineObjectReference<V>::value),
+                "TMap values must be ordinary values, nested containers, or engine-object references.");
             FMapPropertyInfo Info;
             Info.KeyTypeName = QualifiedTypeName<K>();
             Info.ValueTypeName = QualifiedTypeName<V>();
@@ -247,13 +262,6 @@ namespace PropertyAccessorDetail
         }
     };
 
-    template <typename T> struct TArrayTraits { static constexpr bool bIsArray = false; };
-    template <typename T> struct TArrayTraits<TArray<T>>
-    {
-        static constexpr bool bIsArray = true;
-        using ElementType = T;
-    };
-
     template <typename T>
     struct TArrayOperations
     {
@@ -284,6 +292,10 @@ namespace PropertyAccessorDetail
         }
         static FArrayPropertyInfo Make()
         {
+            static_assert(!std::is_array_v<T> && !std::is_reference_v<T> &&
+                          !std::is_const_v<T> && !std::is_volatile_v<T> &&
+                          (!std::is_pointer_v<T> || TIsEngineObjectReference<T>::value),
+                "TArray elements must be reflected value types, nested containers, or engine-object references.");
             FArrayPropertyInfo Info;
             Info.ElementTypeName = QualifiedTypeName<T>();
             Info.Num = &Num;
