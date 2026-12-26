@@ -104,12 +104,27 @@ bool WObject::HasBegunPlayInCurrentWorld() const
 
 void WObject::EndPlayHierarchy(RWorld* EndingWorld)
 {
+    FThreadContext::CheckGameThread("WObject::EndPlayHierarchy");
     if (!bHasBegunPlay)
         return;
 
+    struct FChildPlayState
+    {
+        uint64_t ObjectId = 0;
+        uint64_t LifecycleSerial = 0;
+    };
+
     const uint64_t EndedWorldId = BegunPlayWorldId;
+    const uint64_t EndedLifecycleSerial = PlayLifecycleSerial;
     TArray<uint64_t> ChildIDs;
+    TArray<FChildPlayState> ChildStates;
     CollectOwnedWorldObjectIDs(*this, ChildIDs);
+    ChildStates.Reserve(ChildIDs.Num());
+    for (uint64_t ChildId : ChildIDs)
+        if (WObject* Child = Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildId));
+            Child && Child->bHasBegunPlay &&
+            Child->BegunPlayWorldId == EndedWorldId)
+            ChildStates.Add({ChildId, Child->PlayLifecycleSerial});
 
     // Clear the state before invoking user code. If an EndPlay callback reparents
     // this object into another active World, the hierarchy notification can begin
@@ -118,13 +133,23 @@ void WObject::EndPlayHierarchy(RWorld* EndingWorld)
     BegunPlayWorldId = 0;
     EndPlay(EndingWorld);
 
-    for (int32_t Index = ChildIDs.Num() - 1; Index >= 0; --Index)
+    // User callbacks can destroy, reparent, or restart this hierarchy. Do not tear
+    // down a new play session that began while the old session was ending.
+    if (PlayLifecycleSerial != EndedLifecycleSerial)
+        return;
+
+    for (int32_t Index = ChildStates.Num() - 1; Index >= 0; --Index)
     {
+        if (PlayLifecycleSerial != EndedLifecycleSerial)
+            return;
+
+        const FChildPlayState& ChildState = ChildStates[Index];
         WObject* Child =
-            Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildIDs[Index]));
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildState.ObjectId));
         if (!Child || !IsOwnedWithin(*Child, *this) ||
             !Child->bHasBegunPlay ||
-            Child->BegunPlayWorldId != EndedWorldId)
+            Child->BegunPlayWorldId != EndedWorldId ||
+            Child->PlayLifecycleSerial != ChildState.LifecycleSerial)
             continue;
         Child->EndPlayHierarchy(EndingWorld);
     }
@@ -177,6 +202,9 @@ void WObject::BeginPlay()
 
     bHasBegunPlay = true;
     BegunPlayWorldId = CurrentWorldId;
+    ++PlayLifecycleSerial;
+    if (PlayLifecycleSerial == 0)
+        ++PlayLifecycleSerial;
 
     // Snapshot the complete set of components owned through plain RObject
     // intermediaries, then let their OnRegister callbacks finish before BeginPlay.

@@ -30,13 +30,13 @@ public:
     virtual void Tick(float DeltaTime);
     bool HasBegunPlayInCurrentWorld() const;
 
+    void PostConstruct() override;
+
+protected:
     // Engine-managed lifecycle entry point. It calls the virtual EndPlay callback
     // and recursively ends the currently begun WObject subtree exactly once.
     void EndPlayHierarchy(RWorld* EndingWorld);
 
-    void PostConstruct() override;
-
-protected:
     void BeginDestroy() override;
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
     void OnOuterHierarchyChanged(
@@ -71,6 +71,7 @@ private:
     TArray<uint64_t> ChildObjectSnapshot;
     uint64_t RegisteredWorldId = 0;
     uint64_t BegunPlayWorldId = 0;
+    uint64_t PlayLifecycleSerial = 0;
     bool bHasBegunPlay = false;
 };
 

@@ -185,9 +185,16 @@ void RWorld::BeginDestroy()
     FThreadContext::CheckGameThread("RWorld::BeginDestroy");
 
     // End gameplay while World subsystems and renderer registrations are still valid.
-    // Each root recursively ends its nested WObject/component hierarchy exactly once.
-    for (WObject* WorldObject : WorldObjects)
-        if (WorldObject && WorldObject->HasBegunPlayInCurrentWorld())
+    // Snapshot identities because EndPlay callbacks may destroy or reparent World roots.
+    TArray<uint64_t> WorldObjectSnapshot;
+    WorldObjectSnapshot.Reserve(WorldObjectIds.Num());
+    for (uint64_t ObjectId : WorldObjectIds)
+        WorldObjectSnapshot.Add(ObjectId);
+    for (uint64_t ObjectId : WorldObjectSnapshot)
+        if (WObject* WorldObject =
+                Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+            WorldObject && WorldObject->GetWorld() == this &&
+            WorldObject->HasBegunPlayInCurrentWorld())
             WorldObject->EndPlayHierarchy(this);
 
     ClearGameRule();
