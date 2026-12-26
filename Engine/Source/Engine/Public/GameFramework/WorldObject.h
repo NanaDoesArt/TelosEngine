@@ -33,6 +33,10 @@ public:
 protected:
     void BeginDestroy() override;
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
+    void OnOuterAncestryChanged(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter) override;
 
 private:
     friend class WSceneComponent;

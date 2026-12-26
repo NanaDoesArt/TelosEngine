@@ -60,6 +60,11 @@ World package loading accepts any stored concrete World class that derives
 from `RWorld`. The package header's concrete class is also passed as the graph's
 exact root-class requirement, so the header and root record cannot disagree.
 
+A persistent `WObject` is a World root when it belongs to that World and has
+no enclosing `WObject`. Its immediate Outer may be a plain `RObject` intermediary.
+Nested `WObject` descendants remain part of their enclosing object's lifecycle
+tree, while the World tracks only the top-level persistent roots and the GameRule.
+
 The map graph contains:
 
 - The world's persistent `WObject` instances and the configured `WGameRule` instance.

@@ -93,8 +93,10 @@ void WObject::BeginDestroy()
 
 void WObject::RefreshWorldObjectRegistration()
 {
-    RWorld* World = Cast<RWorld>(GetOuter());
-    const uint64_t WorldId = World ? World->GetUniqueID() : 0;
+    RWorld* World = GetWorld();
+    const bool bIsWorldRoot =
+        IsWorldPersistent() && World && GetTypedOuter<WObject>() == nullptr;
+    const uint64_t WorldId = bIsWorldRoot ? World->GetUniqueID() : 0;
     if (RegisteredWorldId == WorldId)
         return;
 
@@ -147,5 +149,14 @@ void WObject::Tick(float DeltaTime)
 void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     RObject::OnOuterChanged(PreviousOuter, NewOuter);
+    RefreshWorldObjectRegistration();
+}
+
+void WObject::OnOuterAncestryChanged(
+    RObject* ChangedAncestor,
+    RObject* PreviousOuter,
+    RObject* NewOuter)
+{
+    RObject::OnOuterAncestryChanged(ChangedAncestor, PreviousOuter, NewOuter);
     RefreshWorldObjectRegistration();
 }

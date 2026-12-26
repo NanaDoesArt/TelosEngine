@@ -62,8 +62,9 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
     // actor's tree and must be reconstructed after both load and duplication.
     for (WObject* WorldObject : WorldObjects)
     {
-        if (!WorldObject || WorldObject->GetOuter() != this ||
-            WorldObject->GetWorld() != this || !WorldObject->IsWorldPersistent())
+        if (!WorldObject || WorldObject->GetWorld() != this ||
+            WorldObject->GetTypedOuter<WObject>() != nullptr ||
+            !WorldObject->IsWorldPersistent())
             return false;
         PendingOwnedObjects.Add(WorldObject);
     }
@@ -391,6 +392,11 @@ WObject* RWorld::GetWorldObject(int32_t Index) const
 void RWorld::RegisterWorldObject(WObject& WorldObject)
 {
     FThreadContext::CheckGameThread("RWorld::RegisterWorldObject");
+    if (!WorldObject.IsWorldPersistent() ||
+        WorldObject.GetWorld() != this ||
+        WorldObject.GetTypedOuter<WObject>() != nullptr)
+        return;
+
     const uint64_t ObjectId = WorldObject.GetUniqueID();
     if (ObjectId == 0 || WorldObjectIndices.Contains(ObjectId))
         return;
