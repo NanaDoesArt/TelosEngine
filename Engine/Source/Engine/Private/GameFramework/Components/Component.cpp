@@ -71,15 +71,22 @@ void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     FThreadContext::CheckGameThread("WComponent::OnOuterChanged");
 
+    // The immediate Outer may be a plain RObject intermediary. Resolve the previous
+    // owner from its outer chain, while GetOwner() resolves the new nearest WObject.
     WObject* PreviousOwner = Cast<WObject>(PreviousOuter);
-    WObject* NewOwner = Cast<WObject>(NewOuter);
-    if (PreviousOwner != NewOwner && PreviousOwner)
-        PreviousOwner->UnregisterComponent(this);
+    if (!PreviousOwner && PreviousOuter)
+        PreviousOwner = PreviousOuter->GetTypedOuter<WObject>();
 
     WObject::OnOuterChanged(PreviousOuter, NewOuter);
 
-    if (PreviousOwner != NewOwner && NewOwner)
-        NewOwner->RegisterComponent(this);
+    WObject* NewOwner = GetOwner();
+    if (PreviousOwner != NewOwner)
+    {
+        if (PreviousOwner)
+            PreviousOwner->UnregisterComponent(this);
+        if (NewOwner)
+            NewOwner->RegisterComponent(this);
+    }
 
     RefreshRegistration();
 }
