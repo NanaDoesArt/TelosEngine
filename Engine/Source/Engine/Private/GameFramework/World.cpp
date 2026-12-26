@@ -184,6 +184,10 @@ void RWorld::BeginDestroy()
 {
     FThreadContext::CheckGameThread("RWorld::BeginDestroy");
 
+    // Let the gameplay rule perform its final player/controller cleanup while
+    // World objects and subsystems are still alive.
+    ClearGameRule();
+
     // End gameplay while World subsystems and renderer registrations are still valid.
     // Snapshot identities because EndPlay callbacks may destroy or reparent World roots.
     TArray<uint64_t> WorldObjectSnapshot;
@@ -197,7 +201,6 @@ void RWorld::BeginDestroy()
             WorldObject->HasBegunPlayInCurrentWorld())
             WorldObject->EndPlayHierarchy(this);
 
-    ClearGameRule();
     DeinitializeSubsystems();
 
     // RObject destroys children in its base destructor, which runs only after
