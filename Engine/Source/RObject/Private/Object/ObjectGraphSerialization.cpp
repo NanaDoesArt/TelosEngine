@@ -317,6 +317,48 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
 
 namespace
 {
+class FScopedObjectGraphLoadRollback
+{
+public:
+    FScopedObjectGraphLoadRollback(
+        FObjectRegistry& InRegistry,
+        TArray<uint64_t>& InCreatedInstanceIDs)
+        : Registry(InRegistry), CreatedInstanceIDs(InCreatedInstanceIDs)
+    {
+    }
+
+    ~FScopedObjectGraphLoadRollback()
+    {
+        if (bActive)
+        {
+            try
+            {
+                }
+            catch (...)
+            {
+                // Preserve the original load failure. The registry reports rollback
+                // failures (for example, an escaped strong handle) through its log.
+            }
+        }
+    }
+
+    void Commit()
+    {
+        if (!bActive)
+            return;
+        Registry.CommitObjectGraphLoad(CreatedInstanceIDs);
+        bActive = false;
+    }
+
+    FScopedObjectGraphLoadRollback(const FScopedObjectGraphLoadRollback&) = delete;
+    FScopedObjectGraphLoadRollback& operator=(const FScopedObjectGraphLoadRollback&) = delete;
+
+private:
+    FObjectRegistry& Registry;
+    TArray<uint64_t>& CreatedInstanceIDs;
+    bool bActive = true;
+};
+
 bool LoadObjectGraphInternal(
     FArchive& Ar,
     RObject*& OutRoot,
@@ -326,6 +368,8 @@ bool LoadObjectGraphInternal(
     bool bGenerateNewIdentities)
 {
     OutRoot = nullptr;
+    try
+    {
     if (Ar.IsSaving() || !Outer)
     {
         Ar.SetError();
@@ -470,6 +514,7 @@ bool LoadObjectGraphInternal(
         Ar.SetError();
         return false;
     }
+    FScopedObjectGraphLoadRollback LoadRollback(Registry, CreatedInstanceIDs);
 
     // The registry records every instance created during this scope, including constructor
     // subobjects whose explicit Outer is not one of the serialized graph members. Graph
@@ -484,8 +529,7 @@ bool LoadObjectGraphInternal(
             if (Parent == RecordIndices.end() || !Records[Parent->second].Object)
             {
                 Ar.SetError();
-                Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
-                return false;
+                    return false;
             }
             RecordOuter = Records[Parent->second].Object;
         }
@@ -518,7 +562,6 @@ bool LoadObjectGraphInternal(
         }
         if (Ar.IsError() || !Record.Object)
         {
-            Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
             return false;
         }
         if (Index == 0)
@@ -527,7 +570,6 @@ bool LoadObjectGraphInternal(
             !Registry.RestorePersistentID(Record.Object, Record.PersistentID))
         {
             Ar.SetError();
-            Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
             return false;
         }
     }
@@ -546,7 +588,6 @@ bool LoadObjectGraphInternal(
     catch (...)
     {
         Ar.SetError();
-        Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
         return false;
     }
 
@@ -560,19 +601,24 @@ bool LoadObjectGraphInternal(
     }
     if (Ar.IsError())
     {
-        Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
         return false;
     }
 
     if (Ar.IsError())
     {
-        Registry.RollbackObjectGraphLoad(CreatedInstanceIDs);
         return false;
     }
 
-    Registry.CommitObjectGraphLoad(CreatedInstanceIDs);
+    LoadRollback.Commit();
     OutRoot = Root;
     return true;
+    }
+    catch (...)
+    {
+        Ar.SetError();
+        OutRoot = nullptr;
+        return false;
+    }
 }
 
 }
