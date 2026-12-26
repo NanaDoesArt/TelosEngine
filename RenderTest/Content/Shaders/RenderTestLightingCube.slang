@@ -132,9 +132,23 @@ float4 PSMain(PixelInput input) : SV_Target0
     const float3 Normal = normalize(input.WorldNormal);
     const float3 ViewDirection = normalize(u_viewPosition.xyz - input.WorldPosition);
 
+    // The shadow map is only evaluated for the first directional light.
+    // Keep its fixed, unrolled PCF taps outside the dynamic light loop: FXC's
+    // DXBC compiler rejects that unrolled loop when nested in a [loop] region.
+    const uint ActiveLightCount = min(u_lightCount, 32u);
+    float DirectionalShadowFactor = 1.0;
+    if (ActiveLightCount > 0u && u_lightPositionType[0].w < 0.5)
+    {
+        const float3 FirstToLight =
+            normalize(-u_lightDirectionIntensity[0].xyz);
+        const float FirstNDotL = saturate(dot(Normal, FirstToLight));
+        DirectionalShadowFactor =
+            DirectionalShadowVisibility(input.WorldPosition, FirstNDotL);
+    }
+
     float3 DirectLighting = float3(0.0, 0.0, 0.0);
     [loop]
-    for (uint LightIndex = 0; LightIndex < min(u_lightCount, 32u); ++LightIndex)
+    for (uint LightIndex = 0; LightIndex < ActiveLightCount; ++LightIndex)
     {
         const float4 PositionType = u_lightPositionType[LightIndex];
         const float4 DirectionIntensity = u_lightDirectionIntensity[LightIndex];
@@ -163,7 +177,7 @@ float4 PSMain(PixelInput input) : SV_Target0
         const float Specular = pow(
             saturate(dot(Normal, HalfVector)), 40.0) * 0.18;
         if (LightIndex == 0 && PositionType.w < 0.5)
-            Attenuation *= DirectionalShadowVisibility(input.WorldPosition, NDotL);
+            Attenuation *= DirectionalShadowFactor;
         DirectLighting += ColorRadius.rgb * DirectionIntensity.w
             * (NDotL + Specular) * Attenuation;
     }
