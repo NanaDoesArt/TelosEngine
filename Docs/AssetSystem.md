@@ -68,22 +68,16 @@ Content/
 ```
 
 The corresponding virtual paths are `/Game/Characters/Hero` and
-`/Game/Materials/HeroMaterial`. Asset files use one current envelope schema. Each file stores its tag,
-format version, virtual asset path and reflected class path, followed by the
-RObject object-graph record. The current payload includes authored material
-parameters and render state, plus CPU-side texture and static-mesh source data.
-The registry and loader require an exact match with the current asset format
-version; unsupported versions are rejected rather than migrated.
+`/Game/Materials/HeroMaterial`. Asset and package envelopes use identifying tags
+followed by their current path and class/identity fields. Asset payloads use the
+object-graph serializer.
 
-The registry reads the envelope only; loading then uses the object runtime's
-graph serializer. Use `RefreshPackage()` after external tools add, remove or
-replace asset files. Refresh currently requires the package's asset objects to
-be unloaded.
+The asset system is still an engine-development feature. Its on-disk data is
+current-build-only: changing reflected layouts or envelope fields means regenerating
+local development data. No old asset/package compatibility or migration layer is
+provided. GPU handles and other device-owned resources must not be serialized as
+asset payload.
 
-Current package and asset envelopes are versioned independently. The object
-graph payload has its own internal format version; incompatible development
-payloads are rejected rather than migrated. GPU handles and other device-owned
-resources must not be serialized as asset payload.
 
 ## Basic usage
 

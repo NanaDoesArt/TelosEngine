@@ -178,14 +178,11 @@ bool FAssetRegistry::ScanPackage(
         FMemoryReader Archive(HeaderBytes);
         Archive.SetMaxStringBytes(64ull * 1024ull);
         uint32_t Tag = 0;
-        uint32_t Version = 0;
         FString StoredAssetPath;
         FString ClassPath;
         Archive << Tag;
-        Archive << Version;
         Archive << StoredAssetPath;
-        if (!Archive.IsError() && Tag == AssetFileFormat::AssetTag &&
-            Version == AssetFileFormat::AssetVersion)
+        if (!Archive.IsError() && Tag == AssetFileFormat::AssetTag)
             Archive << ClassPath;
 
         std::string RelativeText(RelativeFile.CStr(),
@@ -201,7 +198,6 @@ bool FAssetRegistry::ScanPackage(
             std::string(PackagePath.CStr()) + "/" + RelativeText;
         const FString AssetPath(AssetPathText.c_str());
         if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
-            Version != AssetFileFormat::AssetVersion ||
             StoredAssetPath != AssetPath || ClassPath.IsEmpty() ||
             !IsValidRegistryPath(AssetPath))
             return SetError(OutError, "An asset file has an invalid or mismatched header.");

@@ -70,7 +70,6 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     }
 
     uint32_t Tag = ObjectRecordTag;
-    uint32_t Version = ObjectRecordVersion;
     FString ClassPath = Class->GetPath();
     FString PersistentID = Object->GetPersistentID();
     FString DefaultSubobjectName = Object->GetDefaultSubobjectName();
@@ -82,7 +81,6 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     }
 
     Ar << Tag;
-    Ar << Version;
     Ar << ClassPath;
     Ar << PersistentID;
     Ar << DefaultSubobjectName;
@@ -127,13 +125,11 @@ bool LoadObject(
     }
 
     uint32_t Tag = 0;
-    uint32_t Version = 0;
     FString ClassPath;
     FString PersistentID;
     FString DefaultSubobjectName;
 
     Ar << Tag;
-    Ar << Version;
     if (Ar.IsError())
         return false;
 
@@ -150,18 +146,6 @@ bool LoadObject(
         return false;
     }
 
-    if (Version != ObjectRecordVersion)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectSerialization] Unsupported object record version {} (expected {}).",
-            Version,
-            ObjectRecordVersion
-        );
-        Ar.SetError();
-        return false;
-    }
 
     Ar << ClassPath;
     Ar << PersistentID;
