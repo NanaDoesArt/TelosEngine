@@ -1628,9 +1628,11 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 return ETypeRegistrationResult::Failed;
             }
         }
-        else if (Property.Array.ElementType || Property.Array.Num || Property.Array.GetConst ||
-                 Property.Array.GetMutable || Property.Array.Clear || Property.Array.AddDefault ||
-                 Property.Array.bElementsAreReferences || Property.Array.ResolveReference)
+        else if (Property.Array.ElementType || Property.Array.ElementValueInfo ||
+                 Property.Array.Num || Property.Array.GetConst || Property.Array.GetMutable ||
+                 Property.Array.Clear || Property.Array.AddDefault ||
+                 Property.Array.bElementsAreReferences || Property.Array.ResolveReference ||
+                 Property.Array.AssignReference)
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has array operations without an element type.",
@@ -1658,11 +1660,13 @@ ETypeRegistrationResult FReflectionRegistry::RegisterType(FTypeInfo Info)
                 return ETypeRegistrationResult::Failed;
             }
         }
-        else if (Property.Map.KeyType || Property.Map.ValueType || Property.Map.Num ||
-                 Property.Map.ForEach || Property.Map.Clear || Property.Map.Contains ||
-                 Property.Map.FindOrAdd || Property.Map.CreateKey || Property.Map.DestroyKey ||
-                 Property.Map.bKeysAreReferences || Property.Map.ResolveKeyReference ||
-                 Property.Map.bValuesAreReferences || Property.Map.ResolveValueReference)
+        else if (Property.Map.KeyType || Property.Map.ValueType ||
+                 Property.Map.KeyValueInfo || Property.Map.MappedValueInfo ||
+                 Property.Map.Num || Property.Map.ForEach || Property.Map.Clear ||
+                 Property.Map.Contains || Property.Map.FindOrAdd || Property.Map.CreateKey ||
+                 Property.Map.DestroyKey || Property.Map.bKeysAreReferences ||
+                 Property.Map.ResolveKeyReference || Property.Map.bValuesAreReferences ||
+                 Property.Map.ResolveValueReference || Property.Map.AssignValueReference)
         {
             TELOS_LOG(LogCore, Error,
                 "[ReflectionRegistry] Refusing to register '{}': property '{}' has map operations without key/value type identities.",
