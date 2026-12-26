@@ -3,6 +3,7 @@
 #include "Object/Package.h"
 #include "Containers/Set.h"
 #include "ReflectionRegistry.h"
+#include "Serialization.h"
 #include "Logging/Log.h"
 #include <algorithm>
 #include <cstdio>
@@ -110,6 +111,48 @@ namespace
 
 void RObject::Serialize(FArchive& Ar)
 {
+    if (Ar.IsError())
+        return;
+
+    const FClassInfo* CurrentClass = GetClass();
+    void* CurrentAddress = GetReflectionAddress();
+    if (!CurrentClass || !CurrentAddress)
+    {
+        Ar.SetError();
+        return;
+    }
+
+    // Each class owns only its declared property descriptors. Walk the inheritance
+    // chain and adjust the complete-object address instead of assuming base subobjects
+    // have a fixed offset (multiple inheritance is supported by FClassInfo's cast thunk).
+    while (CurrentClass)
+    {
+        const FTypeInfo* TypeInfo = CurrentClass->GetTypeInfo();
+        if (!TypeInfo)
+        {
+            Ar.SetError();
+            return;
+        }
+
+        const FTypeInfoHandle Type =
+            FReflectionRegistry::Get().FindTypeHandle(TypeInfo->Name);
+        if (!Type || !SerializeReflectedProperties(Ar, CurrentAddress, Type))
+        {
+            Ar.SetError();
+            return;
+        }
+
+        if (!CurrentClass->SuperClass)
+            break;
+
+        CurrentAddress = CurrentClass->GetSuperAddress(CurrentAddress);
+        if (!CurrentAddress)
+        {
+            Ar.SetError();
+            return;
+        }
+        CurrentClass = CurrentClass->SuperClass;
+    }
 }
 
 // Everything the registry needs to know while one class default object is being constructed
