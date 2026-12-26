@@ -66,6 +66,7 @@ private:
         FSceneRenderContext& Context,
         const struct FScenePrimitive& Primitive,
         const TSharedPtr<FShaderProgram>*& OutProgramOwner);
+    bool EnsureDirectionalShadowFallbackTexture(FRenderDevice& Device);
 
     TArray<FCachedProgram> CachedPrograms;
     // Reused across views/frames to avoid allocating visibility and program
