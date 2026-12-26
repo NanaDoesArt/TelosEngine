@@ -368,10 +368,25 @@ namespace
                     ? Property.GetMutable(Value)
                     : const_cast<void*>(ConstAddress);
                 if (!Address || !Property.Array.ElementValueInfo ||
-                    !RemapPropertyValue(
-                        *Property.Array.ElementValueInfo, Address, InstancesByTemplate,
-                        bCanWrite && Property.GetMutable, 0))
+                    !Property.Array.Num || !Property.Array.GetConst)
                     return false;
+
+                const bool bArrayWritable = bCanWrite && Property.GetMutable &&
+                    Property.Array.GetMutable;
+                const int32_t Count = Property.Array.Num(Address);
+                for (int32_t Index = 0; Index < Count; ++Index)
+                {
+                    const void* ConstElement = Property.Array.GetConst(Address, Index);
+                    if (!ConstElement)
+                        continue;
+                    void* Element = bArrayWritable
+                        ? Property.Array.GetMutable(Address, Index)
+                        : const_cast<void*>(ConstElement);
+                    if (!Element || !RemapPropertyValue(
+                        *Property.Array.ElementValueInfo, Element, InstancesByTemplate,
+                        bArrayWritable, 1))
+                        return false;
+                }
                 continue;
             }
 
