@@ -45,6 +45,7 @@ protected:
         RObject* NewOuter) override;
 
 private:
+    friend class RWorld;
     friend class WSceneComponent;
     friend class WComponent;
     void RegisterComponent(WComponent* Component);
