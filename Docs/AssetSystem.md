@@ -187,7 +187,7 @@ fields are skipped, and newly added fields retain their constructor/default valu
 A property rename can be bridged with `RPROPERTY(FormerName=OldName)`. Same-name
 type changes are rejected. Ordinary reflected structs accept older field sets by
 name; higher stored schema versions are rejected. An opaque custom value serializer
-requires an exact schema-version match and owns its payload migration. Integer fields
+requires an exact schema-version match. A custom payload schema mismatch is rejected; this format currently has no custom-payload migration callback. Integer fields
 use canonical little-endian widths: short=16-bit, int=32-bit, long/long long=64-bit,
 and wchar_t=32-bit with range checks on load.
 
