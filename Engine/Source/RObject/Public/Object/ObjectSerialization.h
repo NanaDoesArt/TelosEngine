@@ -22,7 +22,8 @@
 //
 // Version 2 adds PersistentID; version 3 identifies named default subobjects so a loader can
 // reuse the object already instantiated from its owner's CDO. Version 4 uses the automatic
-// reflected-property payload contract.
+// reflected-property payload contract. Version 5 uses name-keyed, typed, length-delimited
+// reflected fields so unknown fields can be skipped safely.
 //
 // The outer is deliberately not stored. A serializer that reconstructs a graph has to decide
 // where a child belongs before it can create it, so LoadObject() takes the outer from the
@@ -40,7 +41,7 @@
 
 // "TOBJ" in little-endian byte order.
 inline constexpr uint32_t ObjectRecordTag = 0x4A424F54u;
-inline constexpr uint32_t ObjectRecordVersion = 4u;
+inline constexpr uint32_t ObjectRecordVersion = 5u
 
 // Writes one record for Object. Returns false and marks the archive on a defect. The caller
 // is responsible for choosing the archive's outer file header/version, if any.

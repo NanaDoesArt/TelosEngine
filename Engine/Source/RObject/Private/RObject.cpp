@@ -44,6 +44,15 @@ namespace
             RREFLECT_PROPERTY(FVector2d, Y, "Y")));
 
         REGISTER_REFLECTED_TYPE(RREFLECT_TYPE_WITH_PROPERTIES(
+            FVector2f, TELOS_CURRENT_MODULE_NAME, ETypeKind::Struct,
+            RREFLECT_PROPERTY(FVector2f, X, "X"),
+            RREFLECT_PROPERTY(FVector2f, Y, "Y")));
+        REGISTER_REFLECTED_TYPE(RREFLECT_TYPE_WITH_PROPERTIES(
+            FVector2d, TELOS_CURRENT_MODULE_NAME, ETypeKind::Struct,
+            RREFLECT_PROPERTY(FVector2d, X, "X"),
+            RREFLECT_PROPERTY(FVector2d, Y, "Y")));
+
+        REGISTER_REFLECTED_TYPE(RREFLECT_TYPE_WITH_PROPERTIES(
             FVector3f, TELOS_CURRENT_MODULE_NAME, ETypeKind::Struct,
             RREFLECT_PROPERTY(FVector3f, X, "X"),
             RREFLECT_PROPERTY(FVector3f, Y, "Y"),

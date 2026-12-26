@@ -73,7 +73,6 @@ namespace
         static_assert(std::is_integral_v<TUnderlying> && !std::is_same_v<TUnderlying, bool>);
 
         if (!Value ||
-            Type.EnumUnderlyingSize != sizeof(TUnderlying) ||
             Type.bEnumUnderlyingSigned != std::is_signed_v<TUnderlying>)
         {
             Archive.SetError();
