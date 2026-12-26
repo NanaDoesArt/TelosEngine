@@ -500,7 +500,8 @@ void PSMain()
             || A.VertexOffset != B.VertexOffset
             || A.VertexCount != B.VertexCount
             || A.FirstVertex != B.FirstVertex
-            || !AreUniformBindingsEqual(A.ViewProjectionUniform, B.ViewProjectionUniform)
+            || !AreUniformBindingsEqual(
+                A.ViewProjectionUniformOverride, B.ViewProjectionUniformOverride)
             || (A.Material.Get() != B.Material.Get()
                 && (!A.Material.IsValid() || !B.Material.IsValid()
                     || !A.Material->HasSameParameters(*B.Material)))
@@ -616,21 +617,30 @@ void PSMain()
             }
         }
 
-        if (Primitive.ViewProjectionUniform.IsValid())
+        // u_viewProjection is a renderer-owned scene semantic. Bind it whenever
+        // the shader declares it; ordinary mesh components do not need to know
+        // the uniform name or construct a placeholder handle.
+        const FShaderUniform* EffectiveViewProjectionUniform =
+            ViewProjectionUniform && ViewProjectionUniform->IsValid()
+                ? ViewProjectionUniform : nullptr;
+
+        // Low-level primitives may explicitly override the conventional name for
+        // custom shaders. Resolve that name against the current program when possible.
+        if (Primitive.ViewProjectionUniformOverride.IsValid())
         {
-            // Scene primitives may carry a name-only placeholder uniform. Prefer
-            // the program-owned handle so parameter resolution is cached; fall
-            // back to the primitive handle for generic scene data.
-            if (!ViewProjectionUniform && Packet.GetProgram())
-            {
-                ViewProjectionUniform = Packet.GetProgram()->FindUniformBinding(
-                    Primitive.ViewProjectionUniform.GetDesc().Name.CStr());
-            }
-            const FShaderUniform& Uniform =
-                (ViewProjectionUniform && ViewProjectionUniform->IsValid())
-                ? *ViewProjectionUniform : Primitive.ViewProjectionUniform;
-            Packet.SetUniform(Uniform, View.ViewProjectionMatrix, 1);
+            const FShaderUniform* OverrideUniform = nullptr;
+            if (Packet.GetProgram())
+                OverrideUniform = Packet.GetProgram()->FindUniformBinding(
+                    Primitive.ViewProjectionUniformOverride.GetDesc().Name.CStr());
+
+            EffectiveViewProjectionUniform =
+                OverrideUniform && OverrideUniform->IsValid()
+                    ? OverrideUniform : &Primitive.ViewProjectionUniformOverride;
         }
+
+        if (EffectiveViewProjectionUniform)
+            Packet.SetUniform(
+                *EffectiveViewProjectionUniform, View.ViewProjectionMatrix, 1);
 
         if (InstanceTransformsUniform && InstanceTransforms && InstanceCount > 0)
         {

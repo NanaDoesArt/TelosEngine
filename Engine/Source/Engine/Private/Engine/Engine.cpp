@@ -132,7 +132,7 @@ namespace
         // field only for primitives that use the pre-material program path.
         if (!bHasResolvedMaterial)
             Primitive.ShaderSource = Data.ShaderSource;
-        Primitive.ViewProjectionUniform = Data.ViewProjectionUniform;
+        Primitive.ViewProjectionUniformOverride = Data.ViewProjectionUniformOverride;
         Primitive.WorldTransformUniform = Data.WorldTransformUniform;
         if (Data.BaseColorSampler.IsValid() && Data.BaseColorTexture.IsValid())
         {

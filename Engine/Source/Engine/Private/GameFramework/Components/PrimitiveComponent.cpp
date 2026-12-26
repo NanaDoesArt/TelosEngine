@@ -65,7 +65,7 @@ void WPrimitiveComponent::SetShaderSource(const FShaderProgramSourceDesc& Source
 void WPrimitiveComponent::SetViewProjectionUniform(const FShaderUniform& Uniform)
 {
     FThreadContext::CheckGameThread("void WPrimitiveComponent::SetViewProjectionUniform");
-    RenderData.ViewProjectionUniform = Uniform;
+    RenderData.ViewProjectionUniformOverride = Uniform;
     MarkRenderStateDirty();
 }
 
@@ -74,7 +74,7 @@ bool WPrimitiveComponent::SetViewProjectionUniformName(const char* UniformName)
     FThreadContext::CheckGameThread("bool WPrimitiveComponent::SetViewProjectionUniformName");
     FShaderUniformDesc Desc;
     Desc.Name = UniformName ? FString(UniformName) : FString();
-    if (!RenderData.ViewProjectionUniform.Create(Desc))
+    if (!RenderData.ViewProjectionUniformOverride.Create(Desc))
         return false;
     MarkRenderStateDirty();
     return true;

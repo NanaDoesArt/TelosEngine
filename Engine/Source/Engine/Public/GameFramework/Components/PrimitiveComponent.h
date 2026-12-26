@@ -28,7 +28,9 @@ struct FPrimitiveComponentRenderData
     // The renderer consumes this immutable snapshot without touching assets.
     TSharedPtr<const FMaterial> ResolvedMaterial;
 
-    FShaderUniform ViewProjectionUniform;
+    // Optional non-standard view-projection uniform override. The renderer
+    // automatically binds its conventional u_viewProjection semantic when present.
+    FShaderUniform ViewProjectionUniformOverride;
     FShaderUniform WorldTransformUniform;
     FShaderUniform BaseColorSampler;
     TSharedPtr<FTexture> BaseColorTexture;
@@ -70,6 +72,7 @@ public:
     void SetIndexBuffer(const TSharedPtr<FIndexBuffer>& Buffer);
     void SetProgram(const TSharedPtr<FShaderProgram>& Program);
     void SetShaderSource(const FShaderProgramSourceDesc& Source);
+    // Explicit override for custom shaders that do not use u_viewProjection.
     void SetViewProjectionUniform(const FShaderUniform& Uniform);
     bool SetViewProjectionUniformName(const char* UniformName);
     void SetWorldTransformUniform(const FShaderUniform& Uniform);

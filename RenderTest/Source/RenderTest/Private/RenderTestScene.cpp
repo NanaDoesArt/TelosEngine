@@ -79,8 +79,7 @@ bool CreateRenderTestScene(
         return false;
     }
 
-    if (!MeshComponent->SetViewProjectionUniformName("u_viewProjection")
-        || !MeshComponent->SetStaticMesh(&ReferenceMesh))
+    if (!MeshComponent->SetStaticMesh(&ReferenceMesh))
     {
         Destroy(TriangleObject);
         return false;
@@ -186,9 +185,7 @@ bool CreateRenderTestLightingCubeScene(
     WStaticMeshComponent* CubeComponent =
         CubeObject->CreateComponent<WStaticMeshComponent>();
     if (!FloorComponent || !CubeComponent
-        || !FloorComponent->SetViewProjectionUniformName("u_viewProjection")
         || !FloorComponent->SetStaticMesh(FloorMesh)
-        || !CubeComponent->SetViewProjectionUniformName("u_viewProjection")
         || !CubeComponent->SetStaticMesh(CubeMesh))
     {
         Destroy(FloorObject);

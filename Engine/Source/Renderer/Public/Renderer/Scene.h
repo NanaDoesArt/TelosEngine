@@ -17,7 +17,8 @@ struct FScenePrimitive : FDrawItem
 {
     uint64_t Id = 0;
 
-    FShaderUniform ViewProjectionUniform;
+    // Optional override; standard u_viewProjection is bound by SceneRenderer.
+    FShaderUniform ViewProjectionUniformOverride;
     FShaderUniform WorldTransformUniform;
 
     uint32_t VisibilityMask = 0xffffffffu;

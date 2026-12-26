@@ -136,7 +136,7 @@ namespace
         MixSortValue(Hash, Primitive.FirstIndex);
         MixSortValue(Hash, Primitive.VertexCount);
         MixSortValue(Hash, Primitive.FirstVertex);
-        MixSortUniform(Hash, Primitive.ViewProjectionUniform);
+        MixSortUniform(Hash, Primitive.ViewProjectionUniformOverride);
         MixSortValue(Hash, static_cast<uint64_t>(Primitive.TextureBindings.Num()));
         for (const FDrawTextureBinding& Binding : Primitive.TextureBindings)
         {
