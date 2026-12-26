@@ -42,15 +42,67 @@ int32_t ObjectVisitation::VisitEngineReferencesWithContext(
     const FTypeInfoHandle& OwnerType,
     void* Value,
     FEngineReferenceVisitorWithContext Visitor,
-    void* UserContext)
+    void* UserContext,
+    FEngineReferencePropertyFilter Filter,
+    void* FilterContext)
 {
     if (!OwnerType)
         return 0;
 
     FForwardContext Context{ nullptr, Visitor, UserContext };
-    return ReflectionVisitation::VisitReferenceProperties(
+    return ReflectionVisitation::VisitReferencePropertiesWithFilter(
         OwnerType,
         Value,
         &ForwardReference,
-        &Context);
+        &Context,
+        Filter,
+        FilterContext);
+}
+
+bool ObjectVisitation::VisitObjectEngineReferencesWithContext(
+    RObject* Object,
+    FEngineReferenceVisitorWithContext Visitor,
+    void* UserContext,
+    FEngineReferencePropertyFilter Filter,
+    void* FilterContext)
+{
+    if (!Object)
+        return false;
+
+    const FClassInfo* CurrentClass = Object->GetClass();
+    void* CurrentAddress = Object->GetReflectionAddress();
+    if (!CurrentClass || !CurrentAddress)
+        return false;
+
+    try
+    {
+        while (CurrentClass)
+        {
+            const FTypeInfo* TypeInfo = CurrentClass->GetTypeInfo();
+            if (!TypeInfo)
+                return false;
+
+            const FTypeInfoHandle OwnerType =
+                FReflectionRegistry::Get().FindTypeHandle(TypeInfo->Name);
+            if (!OwnerType)
+                return false;
+
+            VisitEngineReferencesWithContext(
+                OwnerType, CurrentAddress, Visitor, UserContext, Filter, FilterContext);
+
+            if (!CurrentClass->SuperClass)
+                break;
+
+            CurrentAddress = CurrentClass->GetSuperAddress(CurrentAddress);
+            if (!CurrentAddress)
+                return false;
+            CurrentClass = CurrentClass->SuperClass;
+        }
+    }
+    catch (...)
+    {
+        return false;
+    }
+
+    return true;
 }
