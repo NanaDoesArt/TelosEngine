@@ -8,6 +8,7 @@ namespace
 {
     constexpr uint32_t MaxReflectedValueDepth = 256;
     bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type, uint32_t Depth = 0);
+    bool SerializeReflectedValue(FArchive& Archive, void* Value, const FTypeInfo& Type);
     bool SerializePropertyValue(FArchive& Archive, void* Value, const FPropertyValueInfo& Info, uint32_t Depth = 0);
     bool SerializeArray(FArchive& Archive, void* Value, const FArrayPropertyInfo& Array, uint32_t Depth = 0);
     bool SerializeMap(FArchive& Archive, void* Value, const FMapPropertyInfo& Map, uint32_t Depth = 0);
@@ -158,7 +159,7 @@ namespace
     }
 
 
-    bool IsSupportedMapValueType(const FTypeInfo& Type)
+    bool IsSupportedReflectedValueType(const FTypeInfo& Type)
     {
         if (Type.Kind == ETypeKind::Class)
             return false;
@@ -206,7 +207,7 @@ namespace
         case EPropertyValueKind::Map:
             return SerializeMap(Archive, Value, Info.Map, Depth + 1);
         case EPropertyValueKind::Value:
-            if (!Info.Type || !IsSupportedMapValueType(*Info.Type))
+            if (!Info.Type || !IsSupportedReflectedValueType(*Info.Type))
             {
                 Archive.SetError();
                 return false;
@@ -410,7 +411,7 @@ namespace
 
         if (!Value || !Map.IsMap() || !Map.Num || !Map.ForEach || !KeyType ||
             (KeyInfo && KeyInfo->Kind != EPropertyValueKind::Value) ||
-            !IsSupportedMapValueType(*KeyType) || Map.bKeysAreReferences ||
+            !IsSupportedReflectedValueType(*KeyType) || Map.bKeysAreReferences ||
             (!MappedInfo && !Map.bValuesAreReferences && !ValueType) ||
             (MappedInfo && !MappedInfo->CanSave() && Archive.IsSaving()))
         {
