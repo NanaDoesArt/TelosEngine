@@ -26,8 +26,13 @@ public:
     TComponent* CreateComponent();
 
     virtual void BeginPlay();
+    virtual void EndPlay(RWorld* EndingWorld) { (void)EndingWorld; }
     virtual void Tick(float DeltaTime);
     bool HasBegunPlayInCurrentWorld() const;
+
+    // Engine-managed lifecycle entry point. It calls the virtual EndPlay callback
+    // and recursively ends the currently begun WObject subtree exactly once.
+    void EndPlayHierarchy(RWorld* EndingWorld);
 
     void PostConstruct() override;
 

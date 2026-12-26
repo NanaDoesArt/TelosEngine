@@ -61,6 +61,12 @@ void WComponent::UnregisterComponent()
 void WComponent::BeginDestroy()
 {
     FThreadContext::CheckGameThread("WComponent::BeginDestroy");
+    if (bHasBegunPlay)
+    {
+        RWorld* EndingWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(EndingWorld);
+    }
     UnregisterComponent();
     if (WObject* Owner = GetOwner())
         Owner->UnregisterComponent(this);
@@ -134,8 +140,19 @@ void WComponent::OnOuterHierarchyChanged(
 
     WObject* Owner = GetOwner();
     RWorld* World = GetWorld();
-    if (Owner && World && World->HasBegunPlay() &&
-        Owner->bHasBegunPlay && Owner->BegunPlayWorldId == World->GetUniqueID())
+    const bool bOwnerPlaying =
+        Owner && World && World->HasBegunPlay() &&
+        Owner->HasBegunPlayInCurrentWorld();
+    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+
+    if (bHasBegunPlay &&
+        (!bOwnerPlaying || BegunPlayWorldId != CurrentWorldId))
+    {
+        RWorld* PreviousWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(PreviousWorld ? PreviousWorld : World);
+    }
+    if (!bHasBegunPlay && bOwnerPlaying)
         BeginPlay();
 
     (void)NewOuter;

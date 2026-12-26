@@ -261,8 +261,8 @@ void RWorld::ClearGameRule()
     while (!GameRule->GetPlayers().IsEmpty())
         GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
 
-    if (bHasBegunPlay)
-        GameRule->EndPlay();
+    if (GameRule->HasBegunPlayInCurrentWorld())
+        GameRule->EndPlayHierarchy(this);
 
     Destroy(GameRule);
     GameRule = nullptr;

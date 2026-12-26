@@ -102,9 +102,43 @@ bool WObject::HasBegunPlayInCurrentWorld() const
         BegunPlayWorldId == World->GetUniqueID();
 }
 
+void WObject::EndPlayHierarchy(RWorld* EndingWorld)
+{
+    if (!bHasBegunPlay)
+        return;
+
+    const uint64_t EndedWorldId = BegunPlayWorldId;
+    TArray<uint64_t> ChildIDs;
+    CollectOwnedWorldObjectIDs(*this, ChildIDs);
+
+    // Clear the state before invoking user code. If an EndPlay callback reparents
+    // this object into another active World, the hierarchy notification can begin
+    // the new lifecycle without the old teardown clearing that new state afterward.
+    bHasBegunPlay = false;
+    BegunPlayWorldId = 0;
+    EndPlay(EndingWorld);
+
+    for (int32_t Index = ChildIDs.Num() - 1; Index >= 0; --Index)
+    {
+        WObject* Child =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ChildIDs[Index]));
+        if (!Child || !IsOwnedWithin(*Child, *this) ||
+            !Child->bHasBegunPlay ||
+            Child->BegunPlayWorldId != EndedWorldId)
+            continue;
+        Child->EndPlayHierarchy(EndingWorld);
+    }
+}
+
 void WObject::BeginDestroy()
 {
     FThreadContext::CheckGameThread("WObject::BeginDestroy");
+    if (bHasBegunPlay)
+    {
+        RWorld* EndingWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(EndingWorld);
+    }
     if (RegisteredWorldId != 0)
     {
         if (RWorld* World = Cast<RWorld>(FObjectRegistry::Get().FindInstance(RegisteredWorldId)))
@@ -173,6 +207,21 @@ void WObject::Tick(float DeltaTime)
 void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     RObject::OnOuterChanged(PreviousOuter, NewOuter);
+
+    RWorld* CurrentWorld = GetWorld();
+    WObject* CurrentOwner = GetTypedOuter<WObject>();
+    const bool bShouldRemainInPlay =
+        CurrentWorld && CurrentWorld->HasBegunPlay() &&
+        (!CurrentOwner || CurrentOwner->HasBegunPlayInCurrentWorld());
+    const uint64_t CurrentWorldId = CurrentWorld ? CurrentWorld->GetUniqueID() : 0;
+    if (bHasBegunPlay &&
+        (!bShouldRemainInPlay || BegunPlayWorldId != CurrentWorldId))
+    {
+        RWorld* PreviousWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(PreviousWorld ? PreviousWorld : CurrentWorld);
+    }
+
     RefreshWorldObjectRegistration();
 }
 
@@ -186,9 +235,18 @@ void WObject::OnOuterHierarchyChanged(
 
     RWorld* World = GetWorld();
     WObject* Owner = GetTypedOuter<WObject>();
-    const bool bOwnerAlreadyPlaying =
-        Owner && Owner->bHasBegunPlay &&
-        Owner->BegunPlayWorldId == (World ? World->GetUniqueID() : 0);
-    if (World && World->HasBegunPlay() && (!Owner || bOwnerAlreadyPlaying))
+    const bool bShouldBeInPlay =
+        World && World->HasBegunPlay() &&
+        (!Owner || Owner->HasBegunPlayInCurrentWorld());
+    const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
+
+    if (bHasBegunPlay &&
+        (!bShouldBeInPlay || BegunPlayWorldId != CurrentWorldId))
+    {
+        RWorld* PreviousWorld =
+            Cast<RWorld>(FObjectRegistry::Get().FindInstance(BegunPlayWorldId));
+        EndPlayHierarchy(PreviousWorld ? PreviousWorld : World);
+    }
+    if (!bHasBegunPlay && bShouldBeInPlay)
         BeginPlay();
 }

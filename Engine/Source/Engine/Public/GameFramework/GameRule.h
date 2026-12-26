@@ -19,7 +19,7 @@ public:
     bool RemovePlayer(RPlayer* Player);
     const TArray<RPlayer*>& GetPlayers() const { return Players; }
 
-    virtual void EndPlay();
+    void EndPlay(RWorld* EndingWorld) override;
 
 protected:
     // Return nullptr to use the base WPlayerController class.
