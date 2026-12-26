@@ -23,6 +23,7 @@ class RObject;
 using FEngineReferenceVisitor = void (*)(RObject* Object, const FPropertyInfo& Property);
 using FEngineReferenceVisitorWithContext = void (*)(
     RObject* Object, const FPropertyInfo& Property, void* Context);
+using FEngineReferencePropertyFilter = bool (*)(const FPropertyInfo& Property, void* Context);
 
 namespace ObjectVisitation
 {
@@ -44,5 +45,17 @@ namespace ObjectVisitation
         const FTypeInfoHandle& OwnerType,
         void* Value,
         FEngineReferenceVisitorWithContext Visitor,
-        void* Context);
+        void* Context,
+        FEngineReferencePropertyFilter Filter = nullptr,
+        void* FilterContext = nullptr);
+
+    // Object-level traversal walks the dynamic class and every reflected base class,
+    // adjusting the complete-object address at each inheritance step. Returns false
+    // when any class metadata in the chain is unavailable or malformed.
+    RObject_API bool VisitObjectEngineReferencesWithContext(
+        RObject* Object,
+        FEngineReferenceVisitorWithContext Visitor,
+        void* Context,
+        FEngineReferencePropertyFilter Filter = nullptr,
+        void* FilterContext = nullptr);
 }
