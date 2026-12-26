@@ -415,16 +415,18 @@ namespace
         return !Archive.IsError();
     }
 
-    bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    bool SerializeProperties(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
-        if (!Value || Type.Kind != ETypeKind::Struct)
+        if (!Value ||
+            (Type.Kind != ETypeKind::Struct && Type.Kind != ETypeKind::Class))
         {
             Archive.SetError();
             return false;
         }
 
         // FString is a reflected struct with a deliberately opaque implementation.
-        if (Type.Name == QualifiedTypeName<FString>())
+        if (Type.Kind == ETypeKind::Struct &&
+            Type.Name == QualifiedTypeName<FString>())
         {
             Archive << *static_cast<FString*>(Value);
             return !Archive.IsError();
@@ -434,6 +436,9 @@ namespace
         {
             if (Archive.IsError())
                 return false;
+
+            if (!ShouldSerializeReflectedProperty(Archive, Property))
+                continue;
 
             if (!Property.GetConst)
             {
@@ -510,6 +515,16 @@ namespace
         return !Archive.IsError();
     }
 
+    bool SerializeStruct(FArchive& Archive, void* Value, const FTypeInfo& Type)
+    {
+        if (Type.Kind != ETypeKind::Struct)
+        {
+            Archive.SetError();
+            return false;
+        }
+        return SerializeProperties(Archive, Value, Type);
+    }
+
     bool SerializeValue(FArchive& Archive, void* Value, const FTypeInfo& Type)
     {
         if (!Value || Archive.IsError())
@@ -531,6 +546,45 @@ namespace
                 Archive.SetError();
                 return false;
         }
+    }
+}
+
+bool ShouldSerializeReflectedProperty(
+    const FArchive& Archive,
+    const FPropertyInfo& Property)
+{
+    switch (Archive.GetPurpose())
+    {
+    case EArchivePurpose::Persistent:
+        return !Property.Metadata.Has("Transient");
+    case EArchivePurpose::Duplicate:
+        return !Property.Metadata.Has("DuplicateTransient");
+    default:
+        return false;
+    }
+}
+
+bool SerializeReflectedProperties(
+    FArchive& Archive,
+    void* Value,
+    const FTypeInfoHandle& Type)
+{
+    if (!Type ||
+        (Type->Kind != ETypeKind::Class && Type->Kind != ETypeKind::Struct))
+    {
+        Archive.SetError();
+        return false;
+    }
+
+    // The handle pins the module for all property accessors and nested type operations.
+    try
+    {
+        return SerializeProperties(Archive, Value, *Type);
+    }
+    catch (...)
+    {
+        Archive.SetError();
+        return false;
     }
 }
 
