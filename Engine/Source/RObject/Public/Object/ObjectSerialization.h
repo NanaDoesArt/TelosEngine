@@ -185,6 +185,11 @@ RObject_API bool LoadObjectGraph(
 
 // Creates a second instance of an existing graph. Source persistent IDs are used
 // only to remap internal references; cloned objects retain their new identities.
+//
+// The input archive must contain bytes produced by SaveObjectGraph() while its
+// purpose was EArchivePurpose::Duplicate. Set that purpose on the saving archive
+// before SaveObjectGraph(); this loader scopes Duplicate purpose for the read and
+// restores the archive's previous purpose when it returns.
 RObject_API bool DuplicateObjectGraph(
     FArchive& Ar,
     RObject*& OutRoot,
