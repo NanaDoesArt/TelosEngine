@@ -3102,8 +3102,29 @@ void RObject::SetOuter(RObject* InOuter)
         OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
 
         for (uint64_t DescendantID : DescendantIDs)
-            if (RObject* Descendant = Registry.FindInstance(DescendantID))
+        {
+            RObject* Descendant = Registry.FindInstance(DescendantID);
+            if (!Descendant)
+                continue;
+
+            bool bStillDescendant = false;
+            for (RObject* Ancestor = Descendant->GetOuter();
+                 Ancestor;
+                 Ancestor = Ancestor->GetOuter())
+            {
+                if (Ancestor == this)
+                {
+                    bStillDescendant = true;
+                    break;
+                }
+            }
+
+            // Earlier lifecycle callbacks may have reparented or destroyed this
+            // object. Only propagate the hierarchy change through the subtree that
+            // still belongs to the moved ancestor.
+            if (bStillDescendant)
                 Descendant->OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
+        }
     }
 }
 
