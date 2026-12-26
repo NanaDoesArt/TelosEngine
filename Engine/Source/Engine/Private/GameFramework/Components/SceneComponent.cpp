@@ -200,6 +200,14 @@ void WSceneComponent::UpdateComponentToWorld()
             continue;
         }
 
+        // The parent and child can have different Outer owners. If one owner moves
+        // between Worlds independently, do not retain an attachment across Worlds.
+        if (Child->GetWorld() != GetWorld())
+        {
+            Child->DetachFromComponent(true);
+            continue;
+        }
+
         Child->UpdateComponentToWorld();
         ++Index;
     }
