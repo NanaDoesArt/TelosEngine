@@ -161,21 +161,5 @@ void WObject::Tick(float DeltaTime)
 void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 {
     RObject::OnOuterChanged(PreviousOuter, NewOuter);
-
     RefreshWorldObjectRegistration();
-
-    // Reparenting changes the World inherited by every descendant. Walk the
-    // complete RObject ownership tree, including non-world-object intermediaries.
-    TArray<uint64_t> PendingIDs;
-    CollectAllOwnedObjectIDs(*this, PendingIDs);
-    for (uint64_t ChildId : PendingIDs)
-    {
-        RObject* Child = FObjectRegistry::Get().FindInstance(ChildId);
-        if (WComponent* Component = Cast<WComponent>(Child))
-        {
-            Component->RefreshRegistration();
-            if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(Component))
-                SceneComponent->RefreshAttachmentAfterWorldChange();
-        }
-    }
 }

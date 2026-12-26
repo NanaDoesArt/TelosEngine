@@ -150,6 +150,18 @@ protected:
         (void)NewOuter;
     }
 
+    // Called on descendants when an ancestor's Outer changes. Their immediate Outer
+    // is unchanged, but typed Outer lookups (World, component owner, etc.) may differ.
+    virtual void OnOuterAncestryChanged(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter)
+    {
+        (void)ChangedAncestor;
+        (void)PreviousOuter;
+        (void)NewOuter;
+    }
+
     // Protected so that game code cannot construct an RObject anywhere but through the registry.
     // A class that needs a hand-written factory (or a test) exposes its own static MakeInstance(),
     // because a member of a derived class is allowed to call these.

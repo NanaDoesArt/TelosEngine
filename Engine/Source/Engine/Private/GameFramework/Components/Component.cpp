@@ -90,3 +90,46 @@ void WComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
 
     RefreshRegistration();
 }
+
+void WComponent::OnOuterAncestryChanged(
+    RObject* ChangedAncestor,
+    RObject* PreviousOuter,
+    RObject* NewOuter)
+{
+    FThreadContext::CheckGameThread("WComponent::OnOuterAncestryChanged");
+
+    // Find a WObject owner between this component and the moved ancestor. If none
+    // exists, the old owner came from the moved ancestor's previous Outer chain.
+    WObject* PreviousOwner = nullptr;
+    for (RObject* Current = GetOuter();
+         Current && Current != ChangedAncestor;
+         Current = Current->GetOuter())
+    {
+        if (WObject* Owner = Cast<WObject>(Current))
+        {
+            PreviousOwner = Owner;
+            break;
+        }
+    }
+    if (!PreviousOwner && PreviousOuter)
+    {
+        PreviousOwner = Cast<WObject>(PreviousOuter);
+        if (!PreviousOwner)
+            PreviousOwner = PreviousOuter->GetTypedOuter<WObject>();
+    }
+
+    WObject* NewOwner = GetOwner();
+    if (PreviousOwner != NewOwner)
+    {
+        if (PreviousOwner)
+            PreviousOwner->UnregisterComponent(this);
+        if (NewOwner)
+            NewOwner->RegisterComponent(this);
+    }
+
+    RefreshRegistration();
+    if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
+        SceneComponent->RefreshAttachmentAfterWorldChange();
+
+    (void)NewOuter;
+}

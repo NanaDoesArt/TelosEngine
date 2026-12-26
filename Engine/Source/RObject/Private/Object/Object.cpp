@@ -3051,7 +3051,36 @@ void RObject::SetOuter(RObject* InOuter)
         Registry.ActiveInstancingContext != nullptr ||
         Registry.ActiveConstructorDepth > 0;
     if (!bDeferOuterChanged)
+    {
+        // Snapshot descendant identities before callbacks: a lifecycle callback may
+        // mutate the ownership tree. Notify descendants after the moved object has
+        // handled its own immediate Outer transition.
+        TArray<uint64_t> DescendantIDs;
+        for (int32_t Index = 0; Index < OwnedChildren.Num(); ++Index)
+        {
+            RObject* Child = OwnedChildren[Index];
+            if (Child && Registry.IsRegisteredInstance(Child))
+                DescendantIDs.Add(Child->GetUniqueID());
+        }
+
+        for (int32_t Index = 0; Index < DescendantIDs.Num(); ++Index)
+        {
+            RObject* Descendant = Registry.FindInstance(DescendantIDs[Index]);
+            if (!Descendant)
+                continue;
+
+            for (RObject* Child : Descendant->GetChildren())
+                if (Child && Registry.IsRegisteredInstance(Child) &&
+                    !DescendantIDs.Contains(Child->GetUniqueID()))
+                    DescendantIDs.Add(Child->GetUniqueID());
+        }
+
         OnOuterChanged(PreviousOuter, InOuter);
+
+        for (uint64_t DescendantID : DescendantIDs)
+            if (RObject* Descendant = Registry.FindInstance(DescendantID))
+                Descendant->OnOuterAncestryChanged(this, PreviousOuter, InOuter);
+    }
 }
 
 RObject* RObject::FindDefaultSubobject(const FString& Name) const
