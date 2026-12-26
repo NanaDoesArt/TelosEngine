@@ -13,6 +13,7 @@
 #include "Logging/Log.h"
 #include "Object/Object.h"
 #include "Window/SurfaceWindow.h"
+
 bool CreateRenderTestScene(
     RWorld& World,
     RStaticMesh& ReferenceMesh,
@@ -103,7 +104,7 @@ namespace
         PlayerUnit->SetWorldLocation(FVector3f(0.0f, 0.0f, 1.2f));
         PlayerUnit->SetWorldRotation(FRotator3f(-13.0f, 0.0f, 0.0f));
 
-        WCameraComponent* Camera = NewObject<WCameraComponent>(PlayerUnit);
+        WCameraComponent* Camera = PlayerUnit->CreateComponent<WCameraComponent>();
         WPlayerController* PlayerController = World.SpawnObject<WPlayerController>();
         if (!Camera || !PlayerController)
             return false;
@@ -139,9 +140,9 @@ bool CreateRenderTestLightingCubeScene(
         return false;
 
     WDirectionalLightComponent* DirectionalLight =
-        NewObject<WDirectionalLightComponent>(DirectionalLightObject);
+        DirectionalLightObject->CreateComponent<WDirectionalLightComponent>();
     WPointLightComponent* PointLight =
-        NewObject<WPointLightComponent>(PointLightObject);
+        PointLightObject->CreateComponent<WPointLightComponent>();
     if (!DirectionalLight || !PointLight)
         return false;
 
@@ -168,10 +169,17 @@ bool CreateRenderTestLightingCubeScene(
     CubeTransform.Rotation = FRotator3f(18.0f, 32.0f, 0.0f);
     CubeTransform.Scale = FVector3f(1.0f, 1.0f, 1.0f);
 
+    if (!FloorMesh || !CubeMesh)
+        return false;
+
     WObject* FloorObject = World.SpawnObject<WObject>();
     WObject* CubeObject = World.SpawnObject<WObject>();
-    if (!FloorMesh || !CubeMesh || !FloorObject || !CubeObject)
+    if (!FloorObject || !CubeObject)
+    {
+        if (FloorObject) Destroy(FloorObject);
+        if (CubeObject) Destroy(CubeObject);
         return false;
+    }
 
     WStaticMeshComponent* FloorComponent =
         FloorObject->CreateComponent<WStaticMeshComponent>();

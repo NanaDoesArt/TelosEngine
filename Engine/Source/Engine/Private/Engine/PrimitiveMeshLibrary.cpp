@@ -2,6 +2,7 @@
 
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
+#include "Async/ThreadContext.h"
 #include "Object/Object.h"
 #include "RenderCore/GPUResources.h"
 
@@ -163,7 +164,6 @@ namespace
         TArray<FPrimitiveVertex>& Vertices,
         TArray<uint16_t>& Indices)
     {
-        const uint32_t RowSize = RadialSegments + 1;
         for (uint32_t Slice = 0; Slice <= RadialSegments; ++Slice)
         {
             const float U = static_cast<float>(Slice) / RadialSegments;
@@ -367,6 +367,7 @@ FPrimitiveMeshLibrary::FPrimitiveMeshLibrary(REngine& InEngine)
 
 RStaticMesh* FPrimitiveMeshLibrary::Get(EPrimitiveMeshType Type)
 {
+    FThreadContext::CheckGameThread("FPrimitiveMeshLibrary::Get");
     const uint8_t Index = static_cast<uint8_t>(Type);
     if (!Engine || Index >= 6)
         return nullptr;
@@ -427,7 +428,7 @@ RStaticMesh* FPrimitiveMeshLibrary::Create(EPrimitiveMeshType Type)
     }
 
     // Every built-in primitive stays comfortably within the 16-bit index domain.
-    if (Vertices.IsEmpty() || Indices.IsEmpty() || Vertices.Num() > UINT16_MAX)
+    if (Vertices.IsEmpty() || Indices.IsEmpty() || static_cast<uint32_t>(Vertices.Num()) > UINT16_MAX)
         return nullptr;
 
     RStaticMesh* Mesh = NewObject<RStaticMesh>(Engine);
@@ -450,6 +451,7 @@ RStaticMesh* FPrimitiveMeshLibrary::Create(EPrimitiveMeshType Type)
 
 void FPrimitiveMeshLibrary::Reset()
 {
+    FThreadContext::CheckGameThread("FPrimitiveMeshLibrary::Reset");
     for (RStaticMesh*& Mesh : CachedMeshes)
     {
         if (Mesh)
