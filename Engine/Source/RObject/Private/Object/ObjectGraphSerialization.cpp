@@ -19,6 +19,7 @@ namespace
         std::vector<RObject*> Pending;
         std::vector<RObject*> Objects;
         std::unordered_set<RObject*> Seen;
+        uint64_t MaxObjects = 0;
         bool bValid = true;
     };
 
@@ -40,8 +41,16 @@ namespace
             return;
         }
 
-        if (Discovery->Seen.insert(Referenced).second)
+        if (Discovery->Seen.find(Referenced) == Discovery->Seen.end())
+        {
+            if (Discovery->Pending.size() >= Discovery->MaxObjects)
+            {
+                Discovery->bValid = false;
+                return;
+            }
+            Discovery->Seen.insert(Referenced);
             Discovery->Pending.push_back(Referenced);
+        }
     }
 
     bool ShouldSerializeGraphProperty(
@@ -62,6 +71,9 @@ namespace
             return false;
 
         FGraphDiscovery Discovery;
+        Discovery.MaxObjects = Archive.GetMaxContainerElements();
+        if (Discovery.MaxObjects == 0)
+            return false;
         Discovery.Seen.insert(Root);
         Discovery.Pending.push_back(Root);
         try
@@ -89,8 +101,13 @@ namespace
                             !OuterChain.insert(Ancestor).second)
                             return false; // A stale owner or cycle makes the graph invalid.
 
-                        if (Discovery.Seen.insert(Ancestor).second)
+                        if (Discovery.Seen.find(Ancestor) == Discovery.Seen.end())
+                        {
+                            if (Discovery.Pending.size() >= Discovery.MaxObjects)
+                                return false;
+                            Discovery.Seen.insert(Ancestor);
                             Discovery.Pending.push_back(Ancestor);
+                        }
                         Ancestor = Ancestor->GetOuter();
                     }
                     if (Ancestor != Root)
@@ -113,8 +130,12 @@ namespace
                 for (RObject* Child : Object->GetChildren())
                 {
                     if (Child && Child->IsDefaultSubobject() &&
-                        Discovery.Seen.insert(Child).second)
+                        Discovery.Seen.find(Child) == Discovery.Seen.end())
                     {
+                        if (!Registry.IsRegisteredInstance(Child) ||
+                            Discovery.Pending.size() >= Discovery.MaxObjects)
+                            return false;
+                        Discovery.Seen.insert(Child);
                         Discovery.Pending.push_back(Child);
                     }
                 }
