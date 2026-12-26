@@ -443,6 +443,8 @@ namespace
                 ((Left.FindOrAdd != nullptr) == (Right.FindOrAdd != nullptr)) &&
                 ((Left.CreateKey != nullptr) == (Right.CreateKey != nullptr)) &&
                 ((Left.DestroyKey != nullptr) == (Right.DestroyKey != nullptr)) &&
+                Left.bCanCreateKey == Right.bCanCreateKey &&
+                Left.bCanDefaultConstructValue == Right.bCanDefaultConstructValue &&
                 Left.bKeysAreReferences == Right.bKeysAreReferences &&
                 Left.bValuesAreReferences == Right.bValuesAreReferences &&
                 ((Left.ResolveKeyReference != nullptr) == (Right.ResolveKeyReference != nullptr)) &&
