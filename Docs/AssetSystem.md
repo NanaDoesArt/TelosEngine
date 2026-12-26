@@ -80,8 +80,10 @@ graph serializer. Use `RefreshPackage()` after external tools add, remove or
 replace asset files. Refresh currently requires the package's asset objects to
 be unloaded.
 
-Current package and asset envelopes are versioned independently. GPU handles and
-other device-owned resources must not be serialized as asset payload.
+Current package and asset envelopes are versioned independently. The object
+graph payload has its own internal format version; incompatible development
+payloads are rejected rather than migrated. GPU handles and other device-owned
+resources must not be serialized as asset payload.
 
 ## Basic usage
 
@@ -124,29 +126,60 @@ subclass. The example methods and class above are illustrative.
 
 ## Serialization contract
 
-Reflection metadata and serialization are separate responsibilities in
-TelosEngine. Marking a field with `RPROPERTY` does **not** automatically cause an
-`RObject` subclass's fields to be serialized. An asset subclass must implement
-its payload serialization and call its parent implementation:
+Reflected object properties are serialized by default. When an object graph is
+saved, `RObject::Serialize` walks the object's dynamic class and every reflected
+base class and serializes each class's declared `RPROPERTY` values. This includes
+supported primitives, enums, structs, arrays, maps and engine-object references.
+Reference properties are encoded as graph identities; their targets must belong
+to the same object graph and Outer-owned tree.
 
-Object-graph serialization also discovers referenced objects through reflected
-engine-object reference properties. Merely creating an `RObject` child with the
-asset as its Outer does not, by itself, add that child to the saved graph. A
-subobject that must survive save/load should be reachable through an appropriately
-reflected object-reference property (and must serialize its own payload).
+`RPROPERTY(Transient)` excludes a property from persistent object-graph data,
+including asset and map files. Transient properties are still copied by the
+in-memory duplication path unless they are also marked
+`RPROPERTY(Transient, DuplicateTransient)` or otherwise carry
+`DuplicateTransient`. The latter flag excludes a property from duplication but
+does not exclude it from ordinary persistent serialization. A property without
+either flag is included in both operations. `Config` remains a separate
+configuration-file mechanism; it does not control object-graph serialization.
+
+Most asset classes therefore need no custom serializer for reflected fields:
+
+```cpp
+RCLASS()
+class RExampleAsset : public RAsset
+{
+    GENERATED()
+
+public:
+    RPROPERTY()
+    int32_t Value = 0;
+
+    RPROPERTY()
+    FAssetReference Material;
+};
+```
+
+A custom `Serialize(FArchive&)` override remains the escape hatch for
+non-reflected data, custom encodings or validation. It must call
+`Super::Serialize(Ar)` exactly once. Do not manually write a reflected property
+again after the base call; that would duplicate data already written by the
+automatic property serializer. A non-reflected field can still be handled with
+the archive operators:
 
 ```cpp
 void RExampleAsset::Serialize(FArchive& Ar)
 {
     Super::Serialize(Ar);
-    Ar << Value;
-    Ar << Dependency;
+    Ar << CustomPayload;
 }
 ```
 
-Calling `Super::Serialize` preserves the common asset path. Ordinary values use
-the Serialization operators. `FAssetReference` has an explicit
-`Serialize(FArchive&)` implementation and can be serialized the same way.
+Object-graph discovery uses the same property filtering policy as serialization,
+including nested struct and container members, and traverses references declared
+on base classes. Merely creating an `RObject` child with the asset as its Outer
+does not add it to the graph. A subobject that must survive save/load must be
+reachable through a non-transient reflected object-reference property (or be a
+named default subobject) and must serialize its own payload.
 
 ## Material assets and runtime resolution
 
@@ -213,7 +246,7 @@ handle; a raw object pointer does not pin lifetime.
 
 ## Persistence and filesystem invariants
 
-Version-2 object graphs are self-contained ownership trees. Saving a referenced
+Version-3 object graphs are self-contained ownership trees. Saving a referenced
 subobject also includes its Outer ancestors up to the graph root. Loading validates
 that every non-root record's Outer chain reaches the root before constructing any
 objects, then constructs records parent-first with their recorded Outer already
@@ -242,7 +275,14 @@ harness is introduced:
 - Save and reload an asset whose reflected reference points to a nested child
   whose Outer parent is not itself referenced.
 - Save and reload cyclic reflected references between objects in one asset tree.
-- Reject a graph with a hard reference outside the asset-owned tree.
+- Round-trip reflected scalar, enum, struct, array and map properties declared on
+  both a derived class and its reflected base classes without custom serializers.
+- Verify `Transient` is omitted from persistent asset/map graphs but retained
+  during duplication, while `DuplicateTransient` is omitted from duplication.
+- Verify transient references nested in reflected structs and containers are not
+  pulled into a persistent object graph.
+- Reject a graph with a hard reference outside the asset-owned tree, including
+  references declared on base classes.
 - Reject a graph whose serialized Outer chain is missing, cyclic or disconnected
   from its root, without leaving partially constructed objects registered.
 - Reject create, save and load paths that traverse an existing symbolic link
