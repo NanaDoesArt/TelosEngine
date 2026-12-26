@@ -9,8 +9,9 @@
 struct FTypeInfo;
 struct FPropertyValueInfo;
 
-// Type-erased operations for a reflected TArray<T> property. The callbacks are instantiated
-// in the module that owns the containing reflected type and are removed with that metadata.
+// Type-erased operations for a reflected TArray<T> value. ElementValueInfo describes
+// the slot recursively (ordinary value, engine-object reference, array, or map). The
+// callbacks and child descriptor are instantiated in the module that owns the property.
 struct FArrayPropertyInfo
 {
     const char* ElementTypeName = nullptr;
@@ -31,7 +32,9 @@ struct FArrayPropertyInfo
 };
 
 
-// Type-erased operations for a reflected TMap<TKey, TValue> property.
+// Type-erased operations for a reflected TMap<TKey, TValue> value. KeyValueInfo and
+// MappedValueInfo describe their values recursively; keys are constrained to ordinary
+// hashable values by the registration helpers.
 struct FMapPropertyInfo
 {
     const char* KeyTypeName = nullptr;
@@ -71,6 +74,9 @@ enum class EPropertyValueKind : uint8_t
     Map
 };
 
+// This descriptor graph is module-owned template-static metadata. Its callbacks and
+// resolved type pointers are consumed only while the owning reflected type's module lease
+// is alive; the registry's module dependency graph includes every resolved leaf type.
 struct FPropertyValueInfo
 {
     EPropertyValueKind Kind = EPropertyValueKind::Value;
