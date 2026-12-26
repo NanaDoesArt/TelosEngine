@@ -13,7 +13,6 @@
 #include "Logging/Log.h"
 #include "Object/Object.h"
 #include "Window/SurfaceWindow.h"
-""
 bool CreateRenderTestScene(
     RWorld& World,
     RStaticMesh& ReferenceMesh,
@@ -24,7 +23,7 @@ bool CreateRenderTestScene(
     if (!PlayerUnit)
         return false;
 
-    WCameraComponent* Camera = NewObject<WCameraComponent>(PlayerUnit);
+    WCameraComponent* Camera = PlayerUnit->CreateComponent<WCameraComponent>();
     WPlayerController* PlayerController = World.SpawnObject<WPlayerController>();
     if (!Camera || !PlayerController)
         return false;
@@ -50,9 +49,9 @@ bool CreateRenderTestScene(
         return false;
 
     WDirectionalLightComponent* DirectionalLight =
-        NewObject<WDirectionalLightComponent>(DirectionalLightObject);
+        DirectionalLightObject->CreateComponent<WDirectionalLightComponent>();
     WPointLightComponent* PointLight =
-        NewObject<WPointLightComponent>(PointLightObject);
+        PointLightObject->CreateComponent<WPointLightComponent>();
     if (!DirectionalLight || !PointLight)
         return false;
 
@@ -72,7 +71,7 @@ bool CreateRenderTestScene(
         return false;
 
     WStaticMeshComponent* MeshComponent =
-        NewObject<WStaticMeshComponent>(TriangleObject);
+        TriangleObject->CreateComponent<WStaticMeshComponent>();
     if (!MeshComponent)
     {
         Destroy(TriangleObject);
@@ -175,9 +174,9 @@ bool CreateRenderTestLightingCubeScene(
         return false;
 
     WStaticMeshComponent* FloorComponent =
-        NewObject<WStaticMeshComponent>(FloorObject);
+        FloorObject->CreateComponent<WStaticMeshComponent>();
     WStaticMeshComponent* CubeComponent =
-        NewObject<WStaticMeshComponent>(CubeObject);
+        CubeObject->CreateComponent<WStaticMeshComponent>();
     if (!FloorComponent || !CubeComponent
         || !FloorComponent->SetViewProjectionUniformName("u_viewProjection")
         || !FloorComponent->SetStaticMesh(FloorMesh)

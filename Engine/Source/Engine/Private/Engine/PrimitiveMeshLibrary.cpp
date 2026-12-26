@@ -235,7 +235,7 @@ namespace
             const FVector3f Normal = FVector3f(
                 2.0f * std::cos(MidPhi),
                 2.0f * std::sin(MidPhi),
-                -1.0f).GetSafeNormal();
+                1.0f).GetSafeNormal();
 
             const uint32_t First = static_cast<uint32_t>(Vertices.Num());
             AddVertex(Vertices, {std::cos(Phi0), std::sin(Phi0), -1.0f}, Normal, U0, 0.0f);

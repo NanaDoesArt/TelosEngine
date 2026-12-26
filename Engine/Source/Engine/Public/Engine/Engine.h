@@ -8,6 +8,7 @@
 #include "Engine/FrameTime.h"
 #include "Engine/FrameMetrics.h"
 #include "Engine/RenderThread.h"
+#include "Engine/PrimitiveMeshLibrary.h"
 
 #include <type_traits>
 #include "RenderCore/RenderDevice.h"
@@ -23,7 +24,6 @@ class FRendererSceneManager;
 class FSceneViewportManager;
 class RTexture2D;
 class RStaticMesh;
-class FPrimitiveMeshLibrary;
 struct FPrimitiveComponentRenderData;
 struct FLightComponentRenderData;
 struct FRenderFrameState;
