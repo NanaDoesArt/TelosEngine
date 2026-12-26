@@ -282,41 +282,17 @@ void RWorld::BeginPlay()
     BegunPlayObjectIds.Reserve(WorldObjectIds.Num());
 
     // The game rule is a runtime policy object, not a persistent WorldObject.
-    // Start it explicitly before draining the queue so any actors it spawns are
-    // included in this same BeginPlay work cycle.
+    // Start it before draining the world-object queue so spawned actors are included.
     if (GameRule && BegunPlayObjectIds.Add(GameRule->GetUniqueID()))
         GameRule->BeginPlay();
 
-    // This is a work queue, not a repeated search through the complete object list.
-    // RegisterWorldObject appends objects spawned by BeginPlay callbacks to this queue.
     for (uint64_t ObjectId : WorldObjectIds)
         PendingBeginPlayObjectIds.Add(ObjectId);
 
-    for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
-    {
-        const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
-
-        // A queued object may have been destroyed before its turn.
-        if (!WorldObjectIndices.Contains(ObjectId))
-            continue;
-        if (!BegunPlayObjectIds.Add(ObjectId))
-            continue;
-
-        WObject* WorldObject =
-            Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
-        if (!WorldObject)
-        {
-            BegunPlayObjectIds.Remove(ObjectId);
-            continue;
-        }
-
-        WorldObject->BeginPlay();
-    }
-
+    DispatchPendingBeginPlayObjects();
     bIsBeginningPlay = false;
-    const int32_t BegunObjectCount = BegunPlayObjectIds.Num();
-    PendingBeginPlayObjectIds.Empty();
 
+    const int32_t BegunObjectCount = BegunPlayObjectIds.Num();
     const double BeginPlayMs = std::chrono::duration<double, std::milli>(
         FClock::now() - BeginPlayStart).count();
     TELOS_LOG(LogCore, Info,
@@ -404,14 +380,49 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
     const int32_t Index = WorldObjectIds.Num();
     WorldObjectIds.Add(ObjectId);
     WorldObjectIndices.Add(ObjectId, Index);
-    if (WorldObject.IsWorldPersistent() && !WorldObjects.Contains(&WorldObject))
+    if (!WorldObjects.Contains(&WorldObject))
         WorldObjects.Add(&WorldObject);
 
     if (Cast<WCamera>(&WorldObject))
         CameraObjectIds.Add(ObjectId);
 
-    if (bIsBeginningPlay)
+    // Objects registered during startup join the startup work queue. Objects
+    // added/reparented after startup are initialized through the same non-recursive
+    // queue drain, including any objects they spawn from BeginPlay.
+    if (bHasBegunPlay)
+    {
         PendingBeginPlayObjectIds.Add(ObjectId);
+        if (!bIsBeginningPlay && !bIsDispatchingPendingBeginPlay)
+            DispatchPendingBeginPlayObjects();
+    }
+}
+
+void RWorld::DispatchPendingBeginPlayObjects()
+{
+    if (!bHasBegunPlay || bIsDispatchingPendingBeginPlay)
+        return;
+
+    bIsDispatchingPendingBeginPlay = true;
+    for (int32_t NextIndex = 0; NextIndex < PendingBeginPlayObjectIds.Num(); ++NextIndex)
+    {
+        const uint64_t ObjectId = PendingBeginPlayObjectIds[NextIndex];
+        if (!WorldObjectIndices.Contains(ObjectId) ||
+            !BegunPlayObjectIds.Add(ObjectId))
+            continue;
+
+        WObject* WorldObject =
+            Cast<WObject>(FObjectRegistry::Get().FindInstance(ObjectId));
+        if (!WorldObject)
+        {
+            BegunPlayObjectIds.Remove(ObjectId);
+            continue;
+        }
+
+        WorldObject->BeginPlay();
+    }
+
+    PendingBeginPlayObjectIds.Empty();
+    bIsDispatchingPendingBeginPlay = false;
 }
 
 void RWorld::UnregisterWorldObject(uint64_t ObjectId)
