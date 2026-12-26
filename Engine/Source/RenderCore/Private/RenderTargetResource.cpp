@@ -2475,8 +2475,17 @@ bool FRenderTargetResource::Create(FRenderDevice& InDevice, const FRenderTargetR
                 ? ERHIFormat::D24S8 : ERHIFormat::Unknown);
         if (DepthFormat == ERHIFormat::Unknown)
         {
+            const FRHIFormatCapabilities D32Caps =
+                Device->GetFormatCapabilities(ERHIFormat::D32Float);
+            const FRHIFormatCapabilities D24Caps =
+                Device->GetFormatCapabilities(ERHIFormat::D24S8);
             TELOS_LOG(LogCore, Warning,
-                "[RenderCore] Device supports no depth-stencil format; creating target without depth.");
+                "[RenderCore] Device has no {} depth-stencil format (D32: known={}, depth={}, sampled={}, samples=0x{:X}; D24S8: known={}, depth={}, sampled={}, samples=0x{:X}); creating target without depth.",
+                bSampleableDepth ? "sampleable" : "usable",
+                D32Caps.bIsKnown, D32Caps.bDepthStencil, D32Caps.bSampled,
+                D32Caps.SupportedSampleCounts,
+                D24Caps.bIsKnown, D24Caps.bDepthStencil, D24Caps.bSampled,
+                D24Caps.SupportedSampleCounts);
         }
         else
         {
