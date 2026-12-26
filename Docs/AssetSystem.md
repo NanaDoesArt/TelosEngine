@@ -74,8 +74,9 @@ object-graph serializer.
 
 Object-graph saving validates every non-null engine-object reference against
 the discovered graph before writing it. A reference hidden in a custom serializer
-or otherwise omitted from reflected graph discovery now fails at save time instead
-of producing a file whose references cannot be resolved on load.
+or otherwise omitted from reflected graph discovery fails at save time instead of
+producing a file whose references cannot be resolved on load. Asset loading also
+requires the graph root's concrete class to match the class stored in its asset header.
 
 The asset system is still an engine-development feature. Its on-disk data is
 current-build-only: changing reflected layouts or envelope fields means regenerating

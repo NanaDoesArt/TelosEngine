@@ -56,9 +56,9 @@ Duplicated worlds have no package path by default, so a PIE/Preview copy cannot 
 
 ## Authored data and runtime state
 
-World package loading accepts the stored concrete World class as long as it
-derives from `RWorld`; the class path written during save is validated against the
-registered World base type rather than requiring an exact base-class match.
+World package loading accepts any stored concrete World class that derives
+from `RWorld`. The package header's concrete class is also passed as the graph's
+exact root-class requirement, so the header and root record cannot disagree.
 
 The map graph contains:
 

@@ -268,7 +268,7 @@ RWorld* FWorldPackageManager::LoadWorld(
 
     RObject* RootObject = nullptr;
     const bool bLoaded = LoadObjectGraph(
-        Archive, RootObject, &Engine, WorldBaseClass);
+        Archive, RootObject, &Engine, WorldBaseClass, StoredWorldClass);
     if (!bLoaded || Archive.IsError() || !Archive.IsAtEnd())
     {
         if (RootObject && Registry.IsRegisteredInstance(RootObject))

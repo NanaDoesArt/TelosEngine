@@ -371,242 +371,242 @@ bool LoadObjectGraphInternal(
     OutRoot = nullptr;
     try
     {
-    if (Ar.IsSaving() || !Outer)
-    {
-        Ar.SetError();
-        return false;
-    }
-
-    uint32_t Tag = 0;
-    uint32_t Count = 0;
-    Ar << Tag;
-    if (Ar.IsError() || Tag != ObjectGraphTag)
-    {
-        Ar.SetError();
-        return false;
-    }
-    Ar << Count;
-    if (Ar.IsError() || Count == 0 ||
-        static_cast<uint64_t>(Count) > Ar.GetMaxContainerElements())
-    {
-        Ar.SetError();
-        return false;
-    }
-
-    std::vector<FGraphRecord> Records(Count);
-    std::unordered_set<std::string> PersistentIDs;
-    FObjectRegistry& Registry = FObjectRegistry::Get();
-    if (!Registry.IsRegisteredInstance(Outer) ||
-        Outer->IsTemplateObject())
-    {
-        Ar.SetError();
-        return false;
-    }
-
-    // Validate all record envelopes and class identities before invoking constructors.
-    for (FGraphRecord& Record : Records)
-    {
-        if (!ReadRecordHeader(Ar, Record))
-            return false;
-        if (!PersistentIDs.insert(Record.PersistentID.CStr()).second)
-        {
-            Ar.SetError();
-            return false;
-        }
-        Record.Class = Registry.ResolveClass(Record.ClassPath);
-        if (!Record.Class)
-        {
-            Ar.SetError();
-            return false;
-        }
-    }
-
-    // Current records describe a self-contained ownership tree. Validate
-    // that every non-root record's Outer chain reaches the graph root before
-    // running any constructors or mutating the object registry. Also derive a
-    // parent-before-child construction order so constructors and PostConstruct()
-    // observe the correct Outer hierarchy.
-    std::unordered_map<std::string, size_t> RecordIndices;
-    std::vector<size_t> ConstructionOrder;
-    std::vector<size_t> OuterDepths;
-    try
-    {
-        ConstructionOrder.resize(Records.size());
-        for (size_t Index = 0; Index < Records.size(); ++Index)
-            ConstructionOrder[Index] = Index;
-
-        RecordIndices.reserve(Records.size());
-        for (size_t Index = 0; Index < Records.size(); ++Index)
-            RecordIndices.emplace(Records[Index].PersistentID.CStr(), Index);
-
-        if (!Records.front().OuterPersistentID.IsEmpty())
+        if (Ar.IsSaving() || !Outer)
         {
             Ar.SetError();
             return false;
         }
 
-        OuterDepths.resize(Records.size(), 0);
-        const std::string RootID = Records.front().PersistentID.CStr();
-        for (size_t Index = 1; Index < Records.size(); ++Index)
-        {
-            std::string OuterID = Records[Index].OuterPersistentID.CStr();
-            bool bReachedRoot = false;
-            // A valid chain reaches the root in at most Records.size() hops.
-            // The bound also detects cycles without allocating a visited set.
-            for (size_t Depth = 1; Depth <= Records.size(); ++Depth)
-            {
-                if (OuterID == RootID)
-                {
-                    OuterDepths[Index] = Depth;
-                    bReachedRoot = true;
-                    break;
-                }
-                if (OuterID.empty())
-                    break;
-                const auto OuterRecord = RecordIndices.find(OuterID);
-                if (OuterRecord == RecordIndices.end() || OuterRecord->second == 0)
-                    break;
-                OuterID = Records[OuterRecord->second].OuterPersistentID.CStr();
-            }
-            if (!bReachedRoot)
-            {
-                Ar.SetError();
-                return false;
-            }
-        }
-
-        std::stable_sort(ConstructionOrder.begin(), ConstructionOrder.end(),
-            [&](size_t Left, size_t Right)
-            {
-                return OuterDepths[Left] < OuterDepths[Right];
-            });
-    }
-    catch (...)
-    {
-        Ar.SetError();
-        return false;
-    }
-
-    if ((RequiredBaseClass && !Registry.IsRegisteredClass(RequiredBaseClass)) ||
-        (RequiredExactClass && !Registry.IsRegisteredClass(RequiredExactClass)))
-    {
-        Ar.SetError();
-        return false;
-    }
-    if (RequiredExactClass && Records.front().Class != RequiredExactClass)
-    {
-        Ar.SetError();
-        return false;
-    }
-    if (RequiredBaseClass &&
-        !Records.front().Class->IsChildOf(RequiredBaseClass))
-    {
-        Ar.SetError();
-        return false;
-    }
-
-    const FClassInfo* RootContract =
-        RequiredBaseClass ? RequiredBaseClass : Records.front().Class;
-    RObject* Root = nullptr;
-
-    TArray<uint64_t> CreatedInstanceIDs;
-    if (!Registry.BeginObjectGraphLoad(CreatedInstanceIDs))
-    {
-        Ar.SetError();
-        return false;
-    }
-    FScopedObjectGraphLoadRollback LoadRollback(Registry, CreatedInstanceIDs);
-
-    // The registry records every instance created during this scope, including constructor
-    // subobjects whose explicit Outer is not one of the serialized graph members. Graph
-    // records are constructed parent-first with their actual Outer already available.
-    for (const size_t Index : ConstructionOrder)
-    {
-        FGraphRecord& Record = Records[Index];
-        RObject* RecordOuter = Outer;
-        if (Index != 0)
-        {
-            const auto Parent = RecordIndices.find(Record.OuterPersistentID.CStr());
-            if (Parent == RecordIndices.end() || !Records[Parent->second].Object)
-            {
-                Ar.SetError();
-                return false;
-            }
-            RecordOuter = Records[Parent->second].Object;
-        }
-
-        const FClassInfo* Contract = Index == 0 ? RootContract : Record.Class;
-        if (Index == 0 && !Record.DefaultSubobjectName.IsEmpty())
-        {
-            Ar.SetError();
-        }
-        else if (!Record.DefaultSubobjectName.IsEmpty())
-        {
-            Record.Object = RecordOuter
-                ? RecordOuter->FindDefaultSubobject(Record.DefaultSubobjectName)
-                : nullptr;
-            if (!Record.Object || Record.Object->GetClass() != Record.Class ||
-                Record.Object->GetOuter() != RecordOuter)
-                Ar.SetError();
-        }
-        else
-        {
-            try
-            {
-                Record.Object = Registry.ConstructObjectOfClass(
-                    Record.Class, RecordOuter, Contract);
-            }
-            catch (...)
-            {
-                Ar.SetError();
-            }
-        }
-        if (Ar.IsError() || !Record.Object)
-        {
-            return false;
-        }
-        if (Index == 0)
-            Root = Record.Object;
-        if (!bGenerateNewIdentities &&
-            !Registry.RestorePersistentID(Record.Object, Record.PersistentID))
+        uint32_t Tag = 0;
+        uint32_t Count = 0;
+        Ar << Tag;
+        if (Ar.IsError() || Tag != ObjectGraphTag)
         {
             Ar.SetError();
             return false;
         }
-    }
+        Ar << Count;
+        if (Ar.IsError() || Count == 0 ||
+            static_cast<uint64_t>(Count) > Ar.GetMaxContainerElements())
+        {
+            Ar.SetError();
+            return false;
+        }
 
-    std::unordered_map<std::string, RObject*> ObjectsByPersistentID;
-    try
-    {
-        ObjectsByPersistentID.reserve(Records.size());
-        for (const FGraphRecord& Record : Records)
-            ObjectsByPersistentID.emplace(
-                (bGenerateNewIdentities
-                    ? Record.PersistentID
-                    : Record.Object->GetPersistentID()).CStr(),
-                Record.Object);
-    }
-    catch (...)
-    {
-        Ar.SetError();
-        return false;
-    }
+        std::vector<FGraphRecord> Records(Count);
+        std::unordered_set<std::string> PersistentIDs;
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        if (!Registry.IsRegisteredInstance(Outer) ||
+            Outer->IsTemplateObject())
+        {
+            Ar.SetError();
+            return false;
+        }
 
-    {
-        FGraphReferenceContext ReferenceContext;
-        ReferenceContext.ObjectsByPersistentID = &ObjectsByPersistentID;
-        FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializeGraphReference, &ReferenceContext);
+        // Validate all record envelopes and class identities before invoking constructors.
         for (FGraphRecord& Record : Records)
-            if (!SerializeGraphPayload(Ar, Record))
-                break;
-    }
-    if (Ar.IsError())
-        return false;
+        {
+            if (!ReadRecordHeader(Ar, Record))
+                return false;
+            if (!PersistentIDs.insert(Record.PersistentID.CStr()).second)
+            {
+                Ar.SetError();
+                return false;
+            }
+            Record.Class = Registry.ResolveClass(Record.ClassPath);
+            if (!Record.Class)
+            {
+                Ar.SetError();
+                return false;
+            }
+        }
 
-    LoadRollback.Commit();
-    OutRoot = Root;
-    return true;
-    }
+        // Current records describe a self-contained ownership tree. Validate
+        // that every non-root record's Outer chain reaches the graph root before
+        // running any constructors or mutating the object registry. Also derive a
+        // parent-before-child construction order so constructors and PostConstruct()
+        // observe the correct Outer hierarchy.
+        std::unordered_map<std::string, size_t> RecordIndices;
+        std::vector<size_t> ConstructionOrder;
+        std::vector<size_t> OuterDepths;
+        try
+        {
+            ConstructionOrder.resize(Records.size());
+            for (size_t Index = 0; Index < Records.size(); ++Index)
+                ConstructionOrder[Index] = Index;
+
+            RecordIndices.reserve(Records.size());
+            for (size_t Index = 0; Index < Records.size(); ++Index)
+                RecordIndices.emplace(Records[Index].PersistentID.CStr(), Index);
+
+            if (!Records.front().OuterPersistentID.IsEmpty())
+            {
+                Ar.SetError();
+                return false;
+            }
+
+            OuterDepths.resize(Records.size(), 0);
+            const std::string RootID = Records.front().PersistentID.CStr();
+            for (size_t Index = 1; Index < Records.size(); ++Index)
+            {
+                std::string OuterID = Records[Index].OuterPersistentID.CStr();
+                bool bReachedRoot = false;
+                // A valid chain reaches the root in at most Records.size() hops.
+                // The bound also detects cycles without allocating a visited set.
+                for (size_t Depth = 1; Depth <= Records.size(); ++Depth)
+                {
+                    if (OuterID == RootID)
+                    {
+                        OuterDepths[Index] = Depth;
+                        bReachedRoot = true;
+                        break;
+                    }
+                    if (OuterID.empty())
+                        break;
+                    const auto OuterRecord = RecordIndices.find(OuterID);
+                    if (OuterRecord == RecordIndices.end() || OuterRecord->second == 0)
+                        break;
+                    OuterID = Records[OuterRecord->second].OuterPersistentID.CStr();
+                }
+                if (!bReachedRoot)
+                {
+                    Ar.SetError();
+                    return false;
+                }
+            }
+
+            std::stable_sort(ConstructionOrder.begin(), ConstructionOrder.end(),
+                [&](size_t Left, size_t Right)
+                {
+                    return OuterDepths[Left] < OuterDepths[Right];
+                });
+        }
+        catch (...)
+        {
+            Ar.SetError();
+            return false;
+        }
+
+        if ((RequiredBaseClass && !Registry.IsRegisteredClass(RequiredBaseClass)) ||
+            (RequiredExactClass && !Registry.IsRegisteredClass(RequiredExactClass)))
+        {
+            Ar.SetError();
+            return false;
+        }
+        if (RequiredExactClass && Records.front().Class != RequiredExactClass)
+        {
+            Ar.SetError();
+            return false;
+        }
+        if (RequiredBaseClass &&
+            !Records.front().Class->IsChildOf(RequiredBaseClass))
+        {
+            Ar.SetError();
+            return false;
+        }
+
+        const FClassInfo* RootContract =
+            RequiredBaseClass ? RequiredBaseClass : Records.front().Class;
+        RObject* Root = nullptr;
+
+        TArray<uint64_t> CreatedInstanceIDs;
+        if (!Registry.BeginObjectGraphLoad(CreatedInstanceIDs))
+        {
+            Ar.SetError();
+            return false;
+        }
+        FScopedObjectGraphLoadRollback LoadRollback(Registry, CreatedInstanceIDs);
+
+        // The registry records every instance created during this scope, including constructor
+        // subobjects whose explicit Outer is not one of the serialized graph members. Graph
+        // records are constructed parent-first with their actual Outer already available.
+        for (const size_t Index : ConstructionOrder)
+        {
+            FGraphRecord& Record = Records[Index];
+            RObject* RecordOuter = Outer;
+            if (Index != 0)
+            {
+                const auto Parent = RecordIndices.find(Record.OuterPersistentID.CStr());
+                if (Parent == RecordIndices.end() || !Records[Parent->second].Object)
+                {
+                    Ar.SetError();
+                    return false;
+                }
+                RecordOuter = Records[Parent->second].Object;
+            }
+
+            const FClassInfo* Contract = Index == 0 ? RootContract : Record.Class;
+            if (Index == 0 && !Record.DefaultSubobjectName.IsEmpty())
+            {
+                Ar.SetError();
+            }
+            else if (!Record.DefaultSubobjectName.IsEmpty())
+            {
+                Record.Object = RecordOuter
+                    ? RecordOuter->FindDefaultSubobject(Record.DefaultSubobjectName)
+                    : nullptr;
+                if (!Record.Object || Record.Object->GetClass() != Record.Class ||
+                    Record.Object->GetOuter() != RecordOuter)
+                    Ar.SetError();
+            }
+            else
+            {
+                try
+                {
+                    Record.Object = Registry.ConstructObjectOfClass(
+                        Record.Class, RecordOuter, Contract);
+                }
+                catch (...)
+                {
+                    Ar.SetError();
+                }
+            }
+            if (Ar.IsError() || !Record.Object)
+            {
+                return false;
+            }
+            if (Index == 0)
+                Root = Record.Object;
+            if (!bGenerateNewIdentities &&
+                !Registry.RestorePersistentID(Record.Object, Record.PersistentID))
+            {
+                Ar.SetError();
+                return false;
+            }
+        }
+
+        std::unordered_map<std::string, RObject*> ObjectsByPersistentID;
+        try
+        {
+            ObjectsByPersistentID.reserve(Records.size());
+            for (const FGraphRecord& Record : Records)
+                ObjectsByPersistentID.emplace(
+                    (bGenerateNewIdentities
+                        ? Record.PersistentID
+                        : Record.Object->GetPersistentID()).CStr(),
+                    Record.Object);
+        }
+        catch (...)
+        {
+            Ar.SetError();
+            return false;
+        }
+
+        {
+            FGraphReferenceContext ReferenceContext;
+            ReferenceContext.ObjectsByPersistentID = &ObjectsByPersistentID;
+            FScopedReferenceSerializer ReferenceSerializer(Ar, &SerializeGraphReference, &ReferenceContext);
+            for (FGraphRecord& Record : Records)
+                if (!SerializeGraphPayload(Ar, Record))
+                    break;
+        }
+        if (Ar.IsError())
+            return false;
+
+        LoadRollback.Commit();
+        OutRoot = Root;
+        return true;
+        }
     catch (...)
     {
         Ar.SetError();

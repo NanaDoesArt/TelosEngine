@@ -667,17 +667,20 @@ RAsset* FAssetManager::LoadAsset(
     Archive << StoredPath;
     Archive << StoredClassPath;
 
+    const FClassInfo* StoredAssetClass = StoredClassPath.IsEmpty()
+        ? nullptr : Registry.ResolveClass(StoredClassPath);
     if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
-        StoredPath != AssetPath || StoredClassPath.IsEmpty() ||
-        StoredClassPath != AssetData->ClassPath)
+        StoredPath != AssetPath || !StoredAssetClass ||
+        StoredClassPath != AssetData->ClassPath ||
+        !StoredAssetClass->IsChildOf(RequiredBaseClass))
     {
-        SetError(OutError, "The asset file header is invalid or does not match its registry metadata.");
+        SetError(OutError, "The asset file header is invalid or does not match its registered asset class.");
         return nullptr;
     }
 
     RObject* RootObject = nullptr;
     const bool bGraphLoaded =
-        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass);
+        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass, StoredAssetClass);
     if (!bGraphLoaded || Archive.IsError() || !Archive.IsAtEnd())
     {
         // LoadObjectGraph rolls back failed reconstructions. A successful graph
