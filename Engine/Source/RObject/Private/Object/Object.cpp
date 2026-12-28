@@ -2300,7 +2300,7 @@ bool FObjectRegistry::AddSharedReference(uint64_t UniqueID)
     }
 
     FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
-    if (!Record || !Record->Instance ||
+    if (!Record || !Record->Instance || Record->bIsBeingDestroyed ||
         Record->Kind == EInstanceKind::ClassDefaultObject || Record->bIsTemplateObject ||
         Record->Instance->IsA<RPackage>())
     {
@@ -2902,6 +2902,13 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
 
 bool FObjectRegistry::DestroyObjectTree(RObject* Obj)
 {
+    return DestroyObjectTreeInternal(Obj, false);
+}
+
+bool FObjectRegistry::DestroyObjectTreeInternal(
+    RObject* Obj,
+    bool bAllowAlreadyDestroying)
+{
     if (!Obj)
         return true;
 
@@ -2912,19 +2919,29 @@ bool FObjectRegistry::DestroyObjectTree(RObject* Obj)
 
     if (IsClassDefaultObject(UniqueID))
     {
-        TELOS_LOG(LogCore, Error, "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.", Obj->GetClassName());
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.",
+            Obj->GetClassName());
         return false;
     }
 
-    FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
-    if (!Record || Record->Instance != Obj)
+    FLiveInstanceRecord* RootRecord = LiveInstances.Find(UniqueID);
+    if (!RootRecord || RootRecord->Instance != Obj)
         return false;
 
-    if (Record->bIsTemplateObject)
+    if (RootRecord->bIsTemplateObject)
     {
         TELOS_LOG(LogCore, Error,
             "[RObject] Refusing to destroy template default subobject '{}'.",
             Obj->GetDefaultSubobjectName().CStr());
+        return false;
+    }
+
+    if (RootRecord->bIsBeingDestroyed && !bAllowAlreadyDestroying)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RObject] Ignored re-entrant Destroy() for '{}' (ID {}): its ownership tree is already being destroyed.",
+            Obj->GetClassName(), UniqueID);
         return false;
     }
 
@@ -2935,6 +2952,35 @@ bool FObjectRegistry::DestroyObjectTree(RObject* Obj)
             "[RObject] Refused to destroy '{}' (ID {}): {} object(s) in its owned tree are pinned. Release those handles and retry.",
             Obj->GetClassName(), UniqueID, PinnedObjects);
         return false;
+    }
+
+    // Freeze the full ownership tree before calling user callbacks. This prevents
+    // BeginDestroy from acquiring new strong handles or changing the tree after the
+    // pin preflight has succeeded.
+    TArray<RObject*> Pending;
+    TSet<RObject*> Visited;
+    Pending.Add(Obj);
+    while (!Pending.IsEmpty())
+    {
+        RObject* Current = Pending[Pending.Num() - 1];
+        Pending.RemoveAtSwap(Pending.Num() - 1);
+        if (!Current || !Visited.Add(Current))
+            continue;
+
+        const uint64_t CurrentID = FindUniqueID(Current);
+        FLiveInstanceRecord* CurrentRecord =
+            CurrentID ? LiveInstances.Find(CurrentID) : nullptr;
+        if (!CurrentRecord || CurrentRecord->Instance != Current)
+        {
+            TELOS_LOG(LogCore, Fatal,
+                "[ObjectRegistry] Ownership tree became invalid after destruction preflight.");
+            return false;
+        }
+
+        CurrentRecord->bIsBeingDestroyed = true;
+        for (RObject* Child : Current->GetChildren())
+            if (Child)
+                Pending.Add(Child);
     }
 
     Obj->BeginDestroy();
@@ -2987,6 +3033,16 @@ void RObject::SetOuter(RObject* InOuter)
             "[RObject] Rejected SetOuter() for an unregistered object.");
         return;
     }
+    const uint64_t ThisID = Registry.FindUniqueID(this);
+    const FObjectRegistry::FLiveInstanceRecord* ThisRecord =
+        Registry.LiveInstances.Find(ThisID);
+    if (!ThisRecord || ThisRecord->bIsBeingDestroyed)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RObject] Rejected SetOuter() for '{}' (ID {}): its ownership tree is being destroyed.",
+            GetClassName(), ThisID);
+        return;
+    }
     // Template objects have a fixed ownership path. Moving one would invalidate its
     // owner-local name and the matching CDO template relationship. The registry does not
     // detach templates through DestroyObject; CDO teardown destroys them with their owner.
@@ -3007,6 +3063,19 @@ void RObject::SetOuter(RObject* InOuter)
         TELOS_LOG(LogCore, Error,
             "[RObject] Rejected SetOuter() to an unregistered outer.");
         return;
+    }
+    if (InOuter)
+    {
+        const uint64_t OuterID = Registry.FindUniqueID(InOuter);
+        const FObjectRegistry::FLiveInstanceRecord* OuterRecord =
+            Registry.LiveInstances.Find(OuterID);
+        if (!OuterRecord || OuterRecord->bIsBeingDestroyed)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() to '{}': its ownership tree is being destroyed.",
+                InOuter->GetClassName());
+            return;
+        }
     }
 
     // Packages are permanent hierarchy roots. They may own objects, but can never
@@ -3172,12 +3241,21 @@ void RObject::DestroyChildren()
 {
     while (!OwnedChildren.IsEmpty())
     {
-        RObject* Child = OwnedChildren[OwnedChildren.Num() - 1];
+        const int32_t PreviousChildCount = OwnedChildren.Num();
+        RObject* Child = OwnedChildren[PreviousChildCount - 1];
         FObjectRegistry& Registry = FObjectRegistry::Get();
         if (Child && Child->IsTemplateObject())
             Registry.DestroyTemplateSubobject(Child);
-        else
-            Registry.DestroyObject(Child);
+        else if (Child)
+            Registry.DestroyObjectTreeInternal(Child, true);
+
+        if (OwnedChildren.Num() >= PreviousChildCount)
+        {
+            TELOS_LOG(LogCore, Fatal,
+                "[RObject] Failed to destroy an owned child of '{}'. Refusing to continue with a dangling Outer relationship.",
+                GetClassName());
+            return;
+        }
     }
 }
 
