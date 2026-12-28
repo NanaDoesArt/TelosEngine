@@ -7,12 +7,42 @@
 #include <bit>
 #include <concepts>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
-#include <utility>
 
 // Integral values use little-endian byte order. Signed values preserve their bit pattern.
 namespace SerializationDetail
 {
+    // std::in_range intentionally excludes wchar_t in some standard-library
+    // implementations (including MSVC). Use the widest standard integer types
+    // instead; intmax_t/uintmax_t can represent every standard integer type.
+    template <typename TTo, typename TFrom>
+    constexpr bool IsRepresentableAs(TFrom Value) noexcept
+    {
+        static_assert(std::is_integral_v<TTo> && std::is_integral_v<TFrom>);
+
+        if constexpr (std::is_signed_v<TFrom>)
+        {
+            const std::intmax_t SignedValue = static_cast<std::intmax_t>(Value);
+            if constexpr (std::is_signed_v<TTo>)
+            {
+                return SignedValue >= static_cast<std::intmax_t>(std::numeric_limits<TTo>::lowest()) &&
+                       SignedValue <= static_cast<std::intmax_t>(std::numeric_limits<TTo>::max());
+            }
+            else
+            {
+                return SignedValue >= 0 &&
+                       static_cast<std::uintmax_t>(SignedValue) <=
+                           static_cast<std::uintmax_t>(std::numeric_limits<TTo>::max());
+            }
+        }
+        else
+        {
+            const std::uintmax_t UnsignedValue = static_cast<std::uintmax_t>(Value);
+            return UnsignedValue <= static_cast<std::uintmax_t>(std::numeric_limits<TTo>::max());
+        }
+    }
+
     template <typename T>
     bool SerializeIntegral(FArchive& Archive, T& Value);
 
@@ -22,7 +52,7 @@ namespace SerializationDetail
         TWire Encoded{};
         if (Archive.IsSaving())
         {
-            if (!std::in_range<TWire>(Value))
+            if (!IsRepresentableAs<TWire>(Value))
             {
                 Archive.SetError();
                 return Archive;
@@ -32,7 +62,7 @@ namespace SerializationDetail
         SerializeIntegral(Archive, Encoded);
         if (Archive.IsLoading() && !Archive.IsError())
         {
-            if (!std::in_range<TValue>(Encoded))
+            if (!IsRepresentableAs<TValue>(Encoded))
                 Archive.SetError();
             else
                 Value = static_cast<TValue>(Encoded);
