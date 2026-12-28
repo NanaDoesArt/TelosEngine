@@ -14,7 +14,9 @@ namespace
             RObject* Object = static_cast<RObject*>(Reference);
             if (Object)
             {
-                if (!FObjectRegistry::Get().IsRegisteredInstance(Object))
+                FObjectRegistry& Registry = FObjectRegistry::Get();
+                if (!Registry.IsRegisteredInstance(Object) ||
+                    Registry.IsObjectBeingDestroyed(Object))
                 {
                     Ar.SetError();
                     return false;
@@ -65,10 +67,12 @@ bool SaveObject(FArchive& Ar, RObject* Object)
         Ar.SetError();
         return false;
     }
-    if (!FObjectRegistry::Get().IsRegisteredInstance(Object))
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    if (!Registry.IsRegisteredInstance(Object) ||
+        Registry.IsObjectBeingDestroyed(Object))
     {
         TELOS_LOG(LogCore, Error,
-            "[ObjectSerialization] Refusing to save an unregistered object pointer.");
+            "[ObjectSerialization] Refusing to save an unregistered or destroying object.");
         Ar.SetError();
         return false;
     }

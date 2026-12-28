@@ -543,6 +543,7 @@ public:
     void UnregisterInstance(uint64_t UniqueID);
     RObject* FindInstance(uint64_t UniqueID) const;
     bool IsRegisteredInstance(const RObject* Instance) const;
+    bool IsObjectBeingDestroyed(const RObject* Instance) const;
     // Visits every registered instance, CDOs and default subobjects.
     // The visitor must not mutate the object registry or destroy instances during enumeration.
     void ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const;

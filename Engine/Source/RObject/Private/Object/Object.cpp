@@ -2148,6 +2148,17 @@ bool FObjectRegistry::IsRegisteredInstance(const RObject* Instance) const
     return Record && Record->Instance == Instance;
 }
 
+bool FObjectRegistry::IsObjectBeingDestroyed(const RObject* Instance) const
+{
+    CheckGameThread("IsObjectBeingDestroyed");
+    if (!Instance)
+        return false;
+
+    const uint64_t* ID = InstanceIDsByAddress.Find(Instance);
+    const FLiveInstanceRecord* Record = ID ? LiveInstances.Find(*ID) : nullptr;
+    return Record && Record->Instance == Instance && Record->bIsBeingDestroyed;
+}
+
 void FObjectRegistry::ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const
 {
     CheckGameThread("ForEachLiveObject");

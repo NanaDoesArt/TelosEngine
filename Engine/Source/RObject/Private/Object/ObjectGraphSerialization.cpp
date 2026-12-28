@@ -35,7 +35,9 @@ namespace
         // A stale raw object pointer must not be dereferenced while discovering
         // Outer ownership. The registry check is address-based and does not inspect
         // the pointed-to object's memory.
-        if (!FObjectRegistry::Get().IsRegisteredInstance(Referenced))
+        FObjectRegistry& Registry = FObjectRegistry::Get();
+        if (!Registry.IsRegisteredInstance(Referenced) ||
+            Registry.IsObjectBeingDestroyed(Referenced))
         {
             Discovery->bValid = false;
             return;
@@ -67,7 +69,8 @@ namespace
         std::vector<RObject*>& OutObjects)
     {
         FObjectRegistry& Registry = FObjectRegistry::Get();
-        if (!Root || !Registry.IsRegisteredInstance(Root) || Root->IsTemplateObject())
+        if (!Root || !Registry.IsRegisteredInstance(Root) ||
+            Registry.IsObjectBeingDestroyed(Root) || Root->IsTemplateObject())
             return false;
 
         FGraphDiscovery Discovery;
@@ -81,7 +84,8 @@ namespace
             for (size_t Index = 0; Index < Discovery.Pending.size(); ++Index)
             {
                 RObject* Object = Discovery.Pending[Index];
-                if (!Object || !Registry.IsRegisteredInstance(Object))
+                if (!Object || !Registry.IsRegisteredInstance(Object) ||
+                    Registry.IsObjectBeingDestroyed(Object))
                     return false;
                 const FClassInfo* Class = Object->GetClass();
                 if (!Class || !Class->GetTypeInfo())
@@ -98,6 +102,7 @@ namespace
                     while (Ancestor && Ancestor != Root)
                     {
                         if (!Registry.IsRegisteredInstance(Ancestor) ||
+                            Registry.IsObjectBeingDestroyed(Ancestor) ||
                             !OuterChain.insert(Ancestor).second)
                             return false; // A stale owner or cycle makes the graph invalid.
 
@@ -130,6 +135,7 @@ namespace
                 for (RObject* Child : Object->GetChildren())
                 {
                     if (!Child || !Registry.IsRegisteredInstance(Child) ||
+                        Registry.IsObjectBeingDestroyed(Child) ||
                         Child->GetOuter() != Object)
                         return false;
 
@@ -174,7 +180,9 @@ namespace
                 const auto SavedObject = GraphObjects
                     ? GraphObjects->find(Object)
                     : std::unordered_map<const RObject*, uint64_t>::const_iterator{};
-                if (!FObjectRegistry::Get().IsRegisteredInstance(Object) ||
+                FObjectRegistry& Registry = FObjectRegistry::Get();
+                if (!Registry.IsRegisteredInstance(Object) ||
+                    Registry.IsObjectBeingDestroyed(Object) ||
                     !GraphObjects || SavedObject == GraphObjects->end() ||
                     SavedObject->second != Object->GetUniqueID())
                 {
@@ -362,6 +370,7 @@ bool SaveObjectGraph(FArchive& Ar, RObject* Root)
     {
         const auto SavedObject = GraphObjects.find(Object);
         if (!FObjectRegistry::Get().IsRegisteredInstance(Object) ||
+            FObjectRegistry::Get().IsObjectBeingDestroyed(Object) ||
             SavedObject == GraphObjects.end() ||
             SavedObject->second != Object->GetUniqueID())
         {
