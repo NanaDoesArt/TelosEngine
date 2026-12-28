@@ -601,14 +601,10 @@ function(telos_orchestrate_workspace)
             list(APPEND RUNTIME_PROJECTS "${PROJ}")
         endif()
     endforeach()
-    # Developer-only runtime projects (for example, renderer integration
-    # harnesses) may link ordinary engine modules. Configure the runtime
-    # dependency graph first, then add developer projects before module-
-    # dependent build tools.
-    foreach(PROJ IN LISTS RUNTIME_PROJECTS)
+    foreach(PROJ IN LISTS DEVELOPER_PROJECTS)
         add_subdirectory("${PROJ}")
     endforeach()
-    foreach(PROJ IN LISTS DEVELOPER_PROJECTS)
+    foreach(PROJ IN LISTS RUNTIME_PROJECTS)
         add_subdirectory("${PROJ}")
     endforeach()
     # Runtime modules are configured before module-dependent build tools.
