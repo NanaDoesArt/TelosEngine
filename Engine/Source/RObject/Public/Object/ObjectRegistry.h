@@ -667,6 +667,7 @@ private:
         EInstanceKind Kind = EInstanceKind::Ordinary;
         int32_t SharedReferenceCount = 0;
         bool bIsTemplateObject = false;
+        bool bIsBeingDestroyed = false;
         TArray<const void*> FunctionInstanceAddresses;
     };
 
@@ -688,6 +689,7 @@ private:
         const FString& DefaultSubobjectName = FString(),
         FClassInfo* DefaultSubobjectOwnerClass = nullptr);
     void DestroyTemplateSubobject(RObject* Object);
+    bool DestroyObjectTreeInternal(RObject* Object, bool bAllowAlreadyDestroying);
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
 
