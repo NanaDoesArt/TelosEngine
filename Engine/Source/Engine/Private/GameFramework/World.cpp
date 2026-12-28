@@ -288,7 +288,11 @@ void RWorld::ClearGameRule()
     while (!GameRule->GetPlayers().IsEmpty())
         GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
 
-    Destroy(GameRule);
+    // During World destruction the registry has already frozen the entire Outer tree.
+    // Leave the GameRule in that tree; the World's child-destruction pass will release it
+    // after all root EndPlay callbacks have completed.
+    if (!bIsShuttingDown)
+        Destroy(GameRule);
     GameRule = nullptr;
 }
 
