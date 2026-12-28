@@ -46,6 +46,11 @@ public:
 protected:
     void OnComponentPostConstruct() override;
     void BeginDestroy() override;
+    void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
+    void OnOuterHierarchyChanged(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter) override;
     virtual void OnTransformUpdated() {}
 
 private:
@@ -54,6 +59,7 @@ private:
 
     void UpdateComponentToWorld();
     void RemoveAttachedChild(uint64_t ChildId);
+    void RefreshAttachmentAfterOuterChange();
 
     FTransform3f RelativeTransform;
     FTransform3f ComponentTransform;

@@ -268,4 +268,35 @@ void WSceneComponent::BeginDestroy()
 
     WComponent::BeginDestroy();
 }
+void WSceneComponent::RefreshAttachmentAfterOuterChange()
+{
+    if (WSceneComponent* Parent = GetAttachParent())
+    {
+        if (Parent->GetWorld() != GetWorld())
+        {
+            DetachFromComponent(true);
+            return;
+        }
+    }
+
+    UpdateComponentToWorld();
+}
+
+void WSceneComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
+{
+    WComponent::OnOuterChanged(PreviousOuter, NewOuter);
+    if (FObjectRegistry::Get().IsRegisteredInstance(this))
+        RefreshAttachmentAfterOuterChange();
+}
+
+void WSceneComponent::OnOuterHierarchyChanged(
+    RObject* ChangedAncestor,
+    RObject* PreviousOuter,
+    RObject* NewOuter)
+{
+    WComponent::OnOuterHierarchyChanged(ChangedAncestor, PreviousOuter, NewOuter);
+    if (FObjectRegistry::Get().IsRegisteredInstance(this))
+        RefreshAttachmentAfterOuterChange();
+}
+
 
