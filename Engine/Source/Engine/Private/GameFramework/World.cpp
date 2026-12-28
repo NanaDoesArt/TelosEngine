@@ -204,12 +204,14 @@ void RWorld::BeginDestroy()
             WorldObject->HasBegunPlayInCurrentWorld())
             WorldObject->EndPlayHierarchy(this);
 
+    // Destroy owned WorldObjects/components while World subsystems are still alive.
+    // Their BeginDestroy/OnUnregister callbacks remove renderer and gameplay registrations.
+    // RObject destroys children in its base destructor, which runs only after RWorld
+    // members have been destroyed, so this must happen here.
+    DestroyChildren();
+
     DeinitializeSubsystems();
 
-    // RObject destroys children in its base destructor, which runs only after
-    // RWorld members have been destroyed. Destroy them here while the World's lifetime
-    // and Engine association are still intact, so components can unregister safely.
-    DestroyChildren();
     WorldObjects.Empty();
     WorldObjectIds.Empty();
     WorldObjectIndices.Empty();
@@ -361,6 +363,9 @@ void RWorld::Tick(float DeltaSeconds)
 
 void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
 {
+    if (bIsShuttingDown)
+        return;
+
     TArray<uint64_t> ObjectIds;
     ObjectIds.Reserve(WorldObjectIds.Num());
     for (uint64_t ObjectId : WorldObjectIds)

@@ -48,9 +48,10 @@ public:
     bool IsShuttingDown() const { return bIsShuttingDown; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
-    // World objects (actors) are the direct WObject children of the World. Components
-    // live under their owning world object and are not part of this list. Enumeration order
-    // is not stable when objects are removed; use object IDs for persistent identity.
+    // World objects are persistent WObjects whose Outer chain reaches this World without
+    // passing through another WObject. Plain RObject intermediaries may exist in the chain;
+    // nested WObjects/components remain owned by their nearest WObject and are not listed.
+    // Enumeration order is not stable when objects are removed; use IDs for identity.
     const TArray<uint64_t>& GetWorldObjectIds() const { return WorldObjectIds; }
     int32_t GetWorldObjectCount() const { return WorldObjectIds.Num(); }
     WObject* GetWorldObject(int32_t Index) const;
