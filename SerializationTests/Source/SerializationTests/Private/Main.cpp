@@ -9,8 +9,9 @@ TELOS_MODULE_ALLOCATORS
 
 #include <cstdint>
 #include <cstring>
-#include <utility>
 #include <iostream>
+#include <limits>
+#include <type_traits>
 
 namespace
 {
@@ -511,10 +512,41 @@ namespace
         FMemoryReader Reader(Bytes);
         Reader << LoadedLong;
         Reader << LoadedWideCharacter;
-        return Check(!Reader.IsError() && Reader.IsAtEnd() &&
-                     LoadedLong == LongValue &&
-                     LoadedWideCharacter == WideCharacter,
-                     "canonical integer widths did not round-trip");
+        if (!Check(!Reader.IsError() && Reader.IsAtEnd() &&
+                   LoadedLong == LongValue &&
+                   LoadedWideCharacter == WideCharacter,
+                   "canonical integer widths did not round-trip"))
+            return false;
+
+        // Windows wchar_t is 16-bit while its canonical wire representation is
+        // 32-bit. Reject values that cannot be represented without modifying the
+        // destination. Other platforms with 32-bit wchar_t have no narrower range.
+        if constexpr (sizeof(wchar_t) < sizeof(uint32_t))
+        {
+            TArray<uint8_t> OutOfRangeBytes;
+            FMemoryWriter OutOfRangeWriter(OutOfRangeBytes);
+            if constexpr (std::is_signed_v<wchar_t>)
+            {
+                const int32_t OutOfRangeValue =
+                    static_cast<int32_t>(std::numeric_limits<wchar_t>::max()) + 1;
+                OutOfRangeWriter << const_cast<int32_t&>(OutOfRangeValue);
+            }
+            else
+            {
+                const uint32_t OutOfRangeValue =
+                    static_cast<uint32_t>(std::numeric_limits<wchar_t>::max()) + 1u;
+                OutOfRangeWriter << const_cast<uint32_t&>(OutOfRangeValue);
+            }
+
+            wchar_t PreservedValue = L'R';
+            FMemoryReader OutOfRangeReader(OutOfRangeBytes);
+            OutOfRangeReader << PreservedValue;
+            if (!Check(OutOfRangeReader.IsError() && PreservedValue == L'R',
+                       "out-of-range wchar_t input was accepted or modified the destination"))
+                return false;
+        }
+
+        return true;
     }
 }
 
