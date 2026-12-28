@@ -12,6 +12,7 @@ TELOS_MODULE_ALLOCATORS
 #include <iostream>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -527,15 +528,15 @@ namespace
             FMemoryWriter OutOfRangeWriter(OutOfRangeBytes);
             if constexpr (std::is_signed_v<wchar_t>)
             {
-                const int32_t OutOfRangeValue =
+                int32_t OutOfRangeValue =
                     static_cast<int32_t>(std::numeric_limits<wchar_t>::max()) + 1;
-                OutOfRangeWriter << const_cast<int32_t&>(OutOfRangeValue);
+                OutOfRangeWriter << OutOfRangeValue;
             }
             else
             {
-                const uint32_t OutOfRangeValue =
+                uint32_t OutOfRangeValue =
                     static_cast<uint32_t>(std::numeric_limits<wchar_t>::max()) + 1u;
-                OutOfRangeWriter << const_cast<uint32_t&>(OutOfRangeValue);
+                OutOfRangeWriter << OutOfRangeValue;
             }
 
             wchar_t PreservedValue = L'R';
