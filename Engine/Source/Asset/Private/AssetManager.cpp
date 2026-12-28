@@ -220,21 +220,80 @@ bool FAssetManager::MountPackage(
             return SetError(OutError, "The package descriptor is missing, unreadable, empty, or too large.");
         }
 
-        FMemoryReader Archive(Bytes);
-        uint32_t Tag = 0;
+        // The package descriptor originally stored tag/path/identity without a
+        // version. Version 1 added an explicit version field. Build output persists
+        // across branch switches, so accept both layouts while writing only v1.
+        uint32_t FirstField = 0;
+        {
+            FMemoryReader Probe(Bytes);
+            uint32_t Tag = 0;
+            Probe << Tag;
+            Probe << FirstField;
+            if (Probe.IsError() || Tag != AssetFileFormat::PackageTag)
+            {
+                Registry.DestroyContentPackage(Package);
+                return SetError(OutError, "The package descriptor has an invalid signature or truncated header.");
+            }
+        }
+
         FString StoredPackagePath;
         FString PersistentID;
-        Archive << Tag;
-        Archive << StoredPackagePath;
-        Archive << PersistentID;
+        bool bDescriptorValid = false;
+        bool bLegacyDescriptor = false;
+        if (FirstField == AssetFileFormat::PackageVersion)
+        {
+            FMemoryReader Archive(Bytes);
+            uint32_t Tag = 0;
+            uint32_t Version = 0;
+            Archive << Tag;
+            Archive << Version;
+            Archive << StoredPackagePath;
+            Archive << PersistentID;
+            bDescriptorValid = !Archive.IsError() && Archive.IsAtEnd() &&
+                Tag == AssetFileFormat::PackageTag &&
+                Version == AssetFileFormat::PackageVersion &&
+                StoredPackagePath == PackagePath && !PersistentID.IsEmpty();
+        }
+        else
+        {
+            FMemoryReader Archive(Bytes);
+            uint32_t Tag = 0;
+            Archive << Tag;
+            Archive << StoredPackagePath;
+            Archive << PersistentID;
+            bDescriptorValid = !Archive.IsError() && Archive.IsAtEnd() &&
+                Tag == AssetFileFormat::PackageTag &&
+                StoredPackagePath == PackagePath && !PersistentID.IsEmpty();
+            bLegacyDescriptor = bDescriptorValid;
+        }
 
-        if (Archive.IsError() || !Archive.IsAtEnd() ||
-            Tag != AssetFileFormat::PackageTag ||
-            StoredPackagePath != PackagePath || PersistentID.IsEmpty() ||
-            !Registry.RestorePersistentID(Package, PersistentID))
+        if (!bDescriptorValid)
         {
             Registry.DestroyContentPackage(Package);
-            return SetError(OutError, "The package descriptor is invalid or its persistent identity is already in use.");
+            return SetError(OutError,
+                "The package descriptor is malformed, uses an unsupported format, or belongs to a different virtual package path.");
+        }
+
+        if (!Registry.RestorePersistentID(Package, PersistentID))
+        {
+            RObject* ExistingObject = Registry.FindObjectByPersistentID(PersistentID);
+            if (ExistingObject)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Asset] Cannot mount '{}': package identity is already assigned to live object '{}' (ID {}).",
+                    PackagePath.CStr(), ExistingObject->GetClassName(),
+                    ExistingObject->GetUniqueID());
+            }
+            Registry.DestroyContentPackage(Package);
+            return SetError(OutError,
+                "The package descriptor's persistent identity is already in use by another live object.");
+        }
+
+        if (bLegacyDescriptor)
+        {
+            TELOS_LOG(LogCore, Verbose,
+                "[Asset] Accepted legacy unversioned package descriptor for '{}'.",
+                PackagePath.CStr());
         }
     }
     else
@@ -242,9 +301,11 @@ bool FAssetManager::MountPackage(
         TArray<uint8_t> Bytes;
         FMemoryWriter Archive(Bytes);
         uint32_t Tag = AssetFileFormat::PackageTag;
+        uint32_t Version = AssetFileFormat::PackageVersion;
         FString StoredPackagePath = PackagePath;
         FString PersistentID = Package->GetPersistentID();
         Archive << Tag;
+        Archive << Version;
         Archive << StoredPackagePath;
         Archive << PersistentID;
         if (Archive.IsError() || !WriteAssetFile(PackageFile, Bytes, OutError))
