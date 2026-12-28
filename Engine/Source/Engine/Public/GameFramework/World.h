@@ -45,6 +45,7 @@ public:
 
     bool HasBegunPlay() const { return bHasBegunPlay; }
     bool IsRuntimeContextReady() const { return bRuntimeContextReady; }
+    bool IsShuttingDown() const { return bIsShuttingDown; }
     RGameInstance* GetGameInstance() const { return GameInstance; }
 
     // World objects (actors) are the direct WObject children of the World. Components
@@ -130,6 +131,8 @@ private:
     bool bIsDispatchingPendingBeginPlay = false;
     RPROPERTY(Transient, DuplicateTransient)
     bool bRuntimeContextReady = false;
+    RPROPERTY(Transient, DuplicateTransient)
+    bool bIsShuttingDown = false;
 };
 
 extern Engine_API RWorld* GWorld;

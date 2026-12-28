@@ -141,7 +141,7 @@ void WComponent::OnOuterHierarchyChanged(
     WObject* Owner = GetOwner();
     RWorld* World = GetWorld();
     const bool bOwnerPlaying =
-        Owner && World && World->HasBegunPlay() &&
+        Owner && World && World->HasBegunPlay() && !World->IsShuttingDown() &&
         Owner->HasBegunPlayInCurrentWorld();
     const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
 

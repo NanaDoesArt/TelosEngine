@@ -183,6 +183,9 @@ bool RWorld::RebuildRuntimeStateAfterLoad()
 void RWorld::BeginDestroy()
 {
     FThreadContext::CheckGameThread("RWorld::BeginDestroy");
+    if (bIsShuttingDown)
+        return;
+    bIsShuttingDown = true;
 
     // Let the gameplay rule perform its final player/controller cleanup while
     // World objects and subsystems are still alive.
@@ -232,6 +235,8 @@ void RWorld::DeinitializeSubsystems()
 
 bool RWorld::SetGameRuleClass(const FClassInfo* GameRuleClass)
 {
+    if (bIsShuttingDown)
+        return false;
     if (!GameRuleClass)
     {
         ClearGameRule();
@@ -273,11 +278,13 @@ void RWorld::ClearGameRule()
     if (!GameRule)
         return;
 
-    while (!GameRule->GetPlayers().IsEmpty())
-        GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
-
+    // Let the rule inspect its player list during EndPlay. The fallback cleanup
+    // handles rules that never entered play or overrides that omit the base callback.
     if (GameRule->HasBegunPlayInCurrentWorld())
         GameRule->EndPlayHierarchy(this);
+
+    while (!GameRule->GetPlayers().IsEmpty())
+        GameRule->RemovePlayer(GameRule->GetPlayers()[GameRule->GetPlayers().Num() - 1]);
 
     Destroy(GameRule);
     GameRule = nullptr;
@@ -285,7 +292,7 @@ void RWorld::ClearGameRule()
 
 void RWorld::BeginPlay()
 {
-    if (bHasBegunPlay)
+    if (bIsShuttingDown || bHasBegunPlay)
         return;
 
     if (!Subsystems.IsInitialized())
@@ -319,6 +326,9 @@ void RWorld::BeginPlay()
 
 void RWorld::Tick(float DeltaSeconds)
 {
+    if (bIsShuttingDown)
+        return;
+
     Subsystems.Tick(DeltaSeconds);
 
     if (!bHasBegunPlay)
@@ -393,7 +403,7 @@ WObject* RWorld::GetWorldObject(int32_t Index) const
 void RWorld::RegisterWorldObject(WObject& WorldObject)
 {
     FThreadContext::CheckGameThread("RWorld::RegisterWorldObject");
-    if (!WorldObject.IsWorldPersistent() ||
+    if (bIsShuttingDown || !WorldObject.IsWorldPersistent() ||
         WorldObject.GetWorld() != this ||
         WorldObject.GetTypedOuter<WObject>() != nullptr)
         return;
@@ -421,7 +431,7 @@ void RWorld::RegisterWorldObject(WObject& WorldObject)
 void RWorld::QueueBeginPlayObject(WObject& WorldObject)
 {
     FThreadContext::CheckGameThread("RWorld::QueueBeginPlayObject");
-    if (!bHasBegunPlay || WorldObject.GetWorld() != this)
+    if (bIsShuttingDown || !bHasBegunPlay || WorldObject.GetWorld() != this)
         return;
 
     WObject* Owner = WorldObject.GetTypedOuter<WObject>();
@@ -436,7 +446,7 @@ void RWorld::QueueBeginPlayObject(WObject& WorldObject)
 
 void RWorld::DispatchPendingBeginPlayObjects()
 {
-    if (!bHasBegunPlay || bIsDispatchingPendingBeginPlay)
+    if (bIsShuttingDown || !bHasBegunPlay || bIsDispatchingPendingBeginPlay)
         return;
 
     bIsDispatchingPendingBeginPlay = true;

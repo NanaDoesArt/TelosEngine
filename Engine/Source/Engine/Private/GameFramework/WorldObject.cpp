@@ -189,7 +189,8 @@ void WObject::RefreshWorldObjectRegistration()
 {
     RWorld* World = GetWorld();
     const bool bIsWorldRoot =
-        IsWorldPersistent() && World && GetTypedOuter<WObject>() == nullptr;
+        IsWorldPersistent() && World && !World->IsShuttingDown() &&
+        GetTypedOuter<WObject>() == nullptr;
     const uint64_t WorldId = bIsWorldRoot ? World->GetUniqueID() : 0;
     if (RegisteredWorldId == WorldId)
         return;
@@ -208,7 +209,7 @@ void WObject::RefreshWorldObjectRegistration()
 void WObject::BeginPlay()
 {
     RWorld* World = GetWorld();
-    if (!World || !World->HasBegunPlay())
+    if (!World || !World->HasBegunPlay() || World->IsShuttingDown())
         return;
 
     const uint64_t CurrentWorldId = World->GetUniqueID();
@@ -279,6 +280,7 @@ void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
     WObject* CurrentOwner = GetTypedOuter<WObject>();
     const bool bShouldRemainInPlay =
         CurrentWorld && CurrentWorld->HasBegunPlay() &&
+        !CurrentWorld->IsShuttingDown() &&
         (!CurrentOwner || CurrentOwner->HasBegunPlayInCurrentWorld());
     const uint64_t CurrentWorldId = CurrentWorld ? CurrentWorld->GetUniqueID() : 0;
     if (bHasBegunPlay &&
@@ -303,7 +305,7 @@ void WObject::OnOuterHierarchyChanged(
     RWorld* World = GetWorld();
     WObject* Owner = GetTypedOuter<WObject>();
     const bool bShouldBeInPlay =
-        World && World->HasBegunPlay() &&
+        World && World->HasBegunPlay() && !World->IsShuttingDown() &&
         (!Owner || Owner->HasBegunPlayInCurrentWorld());
     const uint64_t CurrentWorldId = World ? World->GetUniqueID() : 0;
 
