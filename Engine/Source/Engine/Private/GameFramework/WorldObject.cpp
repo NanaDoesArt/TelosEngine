@@ -139,8 +139,8 @@ void WObject::EndPlayHierarchy(RWorld* EndingWorld)
             ChildStates.Add({ChildId, Child->PlayLifecycleSerial});
 
     // Clear the state before invoking user code. If an EndPlay callback reparents
-    // this object into another active World, the hierarchy notification can begin
-    // the new lifecycle without the old teardown clearing that new state afterward.
+    // this object beneath another active owner in the same World, the hierarchy
+    // notification can begin the new lifecycle without the old teardown clearing it.
     bHasBegunPlay = false;
     BegunPlayWorldId = 0;
     EndPlay(EndingWorld);
@@ -270,6 +270,27 @@ void WObject::Tick(float DeltaTime)
             Child->GetWorld() == GetWorld())
             Child->Tick(DeltaTime);
     }
+}
+
+bool WObject::CanChangeOuterHierarchy(
+    RObject* ChangedAncestor,
+    RObject* PreviousOuter,
+    RObject* NewOuter) const
+{
+    (void)ChangedAncestor;
+    (void)PreviousOuter;
+
+    RWorld* CurrentWorld = GetWorld();
+    if (!CurrentWorld)
+        return true;
+
+    RWorld* DestinationWorld = Cast<RWorld>(NewOuter);
+    if (!DestinationWorld && NewOuter)
+        DestinationWorld = NewOuter->GetTypedOuter<RWorld>();
+
+    // A World owns its gameplay hierarchy. Move the hierarchy only within that World;
+    // destroy it with the old World and create/load new instances in the destination.
+    return DestinationWorld == CurrentWorld;
 }
 
 void WObject::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)

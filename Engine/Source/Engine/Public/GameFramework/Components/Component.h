@@ -26,6 +26,7 @@ public:
     RWorld* GetRegisteredWorld() const { return RegisteredWorld; }
 
 protected:
+    virtual void OnComponentPostConstruct() {}
     void BeginDestroy() override;
     void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
     void OnOuterHierarchyChanged(

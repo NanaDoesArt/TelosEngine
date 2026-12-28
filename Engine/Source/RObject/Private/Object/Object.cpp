@@ -3125,6 +3125,58 @@ void RObject::SetOuter(RObject* InOuter)
         Ancestor = Ancestor->GetOuter();
     }
 
+    // Snapshot descendant identities before changing the Outer chain. A plain RObject
+    // intermediary may own WObjects, so every descendant must be allowed to follow it.
+    TArray<uint64_t> DescendantIDs;
+    std::unordered_set<uint64_t> SeenDescendants;
+    for (int32_t Index = 0; Index < OwnedChildren.Num(); ++Index)
+    {
+        RObject* Child = OwnedChildren[Index];
+        if (Child && Registry.IsRegisteredInstance(Child) && Child->GetOuter() == this)
+        {
+            const uint64_t ChildID = Child->GetUniqueID();
+            if (SeenDescendants.insert(ChildID).second)
+                DescendantIDs.Add(ChildID);
+        }
+    }
+
+    for (int32_t Index = 0; Index < DescendantIDs.Num(); ++Index)
+    {
+        RObject* Descendant = Registry.FindInstance(DescendantIDs[Index]);
+        if (!Descendant)
+            continue;
+
+        for (RObject* Child : Descendant->GetChildren())
+        {
+            if (!Child || !Registry.IsRegisteredInstance(Child) ||
+                Child->GetOuter() != Descendant)
+                continue;
+            const uint64_t ChildID = Child->GetUniqueID();
+            if (SeenDescendants.insert(ChildID).second)
+                DescendantIDs.Add(ChildID);
+        }
+    }
+
+    if (!CanChangeOuterHierarchy(this, Outer, InOuter))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RObject] Rejected SetOuter() on '{}' (ID {}): the object vetoed this ownership change.",
+            GetClassName(), ThisID);
+        return;
+    }
+
+    for (uint64_t DescendantID : DescendantIDs)
+    {
+        RObject* Descendant = Registry.FindInstance(DescendantID);
+        if (Descendant && !Descendant->CanChangeOuterHierarchy(this, Outer, InOuter))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() on '{}' (ID {}): descendant '{}' (ID {}) vetoed this ownership change.",
+                GetClassName(), ThisID, Descendant->GetClassName(), DescendantID);
+            return;
+        }
+    }
+
     RObject* PreviousOuter = Outer;
     if (Outer)
     {
@@ -3145,39 +3197,8 @@ void RObject::SetOuter(RObject* InOuter)
         Registry.ActiveConstructorDepth > 0;
     if (!bDeferOuterChanged)
     {
-        // Snapshot descendant identities before callbacks: a lifecycle callback may
-        // mutate the ownership tree. Notify descendants after the moved object has
-        // handled its own immediate Outer transition.
-        TArray<uint64_t> DescendantIDs;
-        std::unordered_set<uint64_t> SeenDescendants;
-        for (int32_t Index = 0; Index < OwnedChildren.Num(); ++Index)
-        {
-            RObject* Child = OwnedChildren[Index];
-            if (Child && Registry.IsRegisteredInstance(Child))
-            {
-                const uint64_t ChildID = Child->GetUniqueID();
-                if (SeenDescendants.insert(ChildID).second)
-                    DescendantIDs.Add(ChildID);
-            }
-        }
-
-        for (int32_t Index = 0; Index < DescendantIDs.Num(); ++Index)
-        {
-            RObject* Descendant = Registry.FindInstance(DescendantIDs[Index]);
-            if (!Descendant)
-                continue;
-
-            for (RObject* Child : Descendant->GetChildren())
-            {
-                if (!Child || !Registry.IsRegisteredInstance(Child) ||
-                    Child->GetOuter() != Descendant)
-                    continue;
-                const uint64_t ChildID = Child->GetUniqueID();
-                if (SeenDescendants.insert(ChildID).second)
-                    DescendantIDs.Add(ChildID);
-            }
-        }
-
+        // The descendant list was preflighted before mutation. Notify the moved object
+        // first; callbacks may still mutate the tree, so descendants are revalidated below.
         OnOuterChanged(PreviousOuter, InOuter);
         OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
 

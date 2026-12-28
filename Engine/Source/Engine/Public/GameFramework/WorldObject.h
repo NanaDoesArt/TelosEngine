@@ -33,6 +33,11 @@ public:
     void PostConstruct() override;
 
 protected:
+    bool CanChangeOuterHierarchy(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter) const final;
+
     // Engine-managed lifecycle entry point. It calls the virtual EndPlay callback
     // and recursively ends the currently begun WObject subtree exactly once.
     void EndPlayHierarchy(RWorld* EndingWorld);

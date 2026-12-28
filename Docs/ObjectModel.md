@@ -108,7 +108,11 @@ the explicit Outer or the active post-construction owner.
 
 `Outer` is a lifetime-owning relationship. Destroying an object destroys its
 entire owned subtree. Reparenting with `SetOuter()` transfers the object and its
-subtree to the new owner.
+subtree to the new owner. World-owned `WObject` hierarchies reject a transfer
+that would move any member to a different World, including when the moved Outer
+is a plain `RObject` intermediary. Destroy the old hierarchy and create/load
+new instances in the destination World instead. Same-World ownership changes
+remain valid.
 
 `TSharedObjectPtr` pins its target. A destroy request for that target or any
 ancestor is refused while any member of the subtree is pinned. The tree remains

@@ -2,7 +2,6 @@
 
 #include "Async/ThreadContext.h"
 #include "GameFramework/World.h"
-#include "GameFramework/Components/SceneComponent.h"
 #include "Object/Object.h"
 
 WComponent::WComponent() = default;
@@ -15,14 +14,7 @@ void WComponent::PostConstruct()
     if (WObject* Owner = GetOwner())
         Owner->RegisterComponent(this);
 
-    // Outer owns the component; the attachment tree composes its spatial transform.
-    if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
-    {
-        WObject* Owner = GetOwner();
-        WSceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
-        if (Root && Root != SceneComponent && !SceneComponent->GetAttachParent())
-            SceneComponent->AttachToComponent(Root, false);
-    }
+    OnComponentPostConstruct();
 
     bPostConstructed = true;
     RefreshRegistration();
@@ -136,8 +128,6 @@ void WComponent::OnOuterHierarchyChanged(
     }
 
     RefreshRegistration();
-    if (WSceneComponent* SceneComponent = Cast<WSceneComponent>(this))
-        SceneComponent->RefreshAttachmentAfterWorldChange();
 
     WObject* Owner = GetOwner();
     RWorld* World = GetWorld();

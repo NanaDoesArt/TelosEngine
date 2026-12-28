@@ -64,6 +64,16 @@ WSceneComponent* WSceneComponent::GetAttachParent() const
     return AttachParent;
 }
 
+void WSceneComponent::OnComponentPostConstruct()
+{
+    WComponent::OnComponentPostConstruct();
+
+    WObject* Owner = GetOwner();
+    WSceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
+    if (Root && Root != this && !GetAttachParent())
+        AttachToComponent(Root, false);
+}
+
 bool WSceneComponent::AttachToComponent(
     WSceneComponent* Parent,
     bool bKeepWorldTransform)
@@ -215,8 +225,8 @@ void WSceneComponent::UpdateComponentToWorld()
             continue;
         }
 
-        // The parent and child can have different Outer owners. If one owner moves
-        // between Worlds independently, do not retain an attachment across Worlds.
+        // Attachment relationships are World-local. Never propagate a transform
+        // through a stale link that crosses a World boundary.
         if (Child->GetWorld() != GetWorld())
         {
             Child->DetachFromComponent(true);
@@ -233,20 +243,6 @@ void WSceneComponent::RemoveAttachedChild(uint64_t ChildId)
     for (int32_t Index = AttachedChildIds.Num() - 1; Index >= 0; --Index)
         if (AttachedChildIds[Index] == ChildId)
             AttachedChildIds.RemoveAtSwap(Index);
-}
-
-void WSceneComponent::RefreshAttachmentAfterWorldChange()
-{
-    if (WSceneComponent* Parent = GetAttachParent())
-    {
-        if (Parent->GetWorld() != GetWorld())
-        {
-            DetachFromComponent(true);
-            return;
-        }
-    }
-
-    UpdateComponentToWorld();
 }
 
 void WSceneComponent::BeginDestroy()
@@ -273,8 +269,3 @@ void WSceneComponent::BeginDestroy()
     WComponent::BeginDestroy();
 }
 
-void WSceneComponent::OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
-{
-    WComponent::OnOuterChanged(PreviousOuter, NewOuter);
-    RefreshAttachmentAfterWorldChange();
-}

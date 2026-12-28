@@ -141,6 +141,19 @@ public:
     virtual void PostConstruct() {}
 
 protected:
+    // Called before SetOuter mutates this object or an ancestor of this object.
+    // Descendants can veto a transfer that would invalidate their ownership invariants.
+    virtual bool CanChangeOuterHierarchy(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter) const
+    {
+        (void)ChangedAncestor;
+        (void)PreviousOuter;
+        (void)NewOuter;
+        return true;
+    }
+
     // Registry-driven lifecycle callbacks. BeginDestroy executes before the most-derived
     // destructor releases component-owned resources. Outer notifications run after reparenting.
     virtual void BeginDestroy() {}

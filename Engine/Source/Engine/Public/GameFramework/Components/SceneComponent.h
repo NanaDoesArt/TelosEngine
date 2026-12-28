@@ -44,8 +44,8 @@ public:
     const FRotator3f& GetWorldRotation() const { return ComponentTransform.Rotation; }
 
 protected:
+    void OnComponentPostConstruct() override;
     void BeginDestroy() override;
-    void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter) override;
     virtual void OnTransformUpdated() {}
 
 private:
@@ -54,7 +54,6 @@ private:
 
     void UpdateComponentToWorld();
     void RemoveAttachedChild(uint64_t ChildId);
-    void RefreshAttachmentAfterWorldChange();
 
     FTransform3f RelativeTransform;
     FTransform3f ComponentTransform;
