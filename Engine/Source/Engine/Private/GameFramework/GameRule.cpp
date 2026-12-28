@@ -7,13 +7,15 @@
 
 bool WGameRule::AddPlayer(RPlayer* Player)
 {
-    if (!Player || !GetWorld() || !GetWorld()->GetGameInstance() ||
-        Player->GetTypedOuter<RGameInstance>() != GetWorld()->GetGameInstance() ||
+    RWorld* World = GetWorld();
+    RGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+    if (!Player || !World || World->IsShuttingDown() || !GameInstance ||
+        Player->GetTypedOuter<RGameInstance>() != GameInstance ||
         Players.Contains(Player))
         return false;
 
     if (WPlayerController* ExistingController = Player->GetPlayerController())
-        if (ExistingController->GetWorld() != GetWorld())
+        if (ExistingController->GetWorld() != World)
             Player->DestroyPlayerController();
 
     if (Player->GameRule)

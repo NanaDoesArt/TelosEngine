@@ -101,6 +101,7 @@ The standalone serialization test runner does not instantiate an Engine or exerc
 5. Duplicate the loaded world. Verify internal references point to duplicate objects, nested WObjects receive BeginPlay in the duplicate, component registrations are rebuilt, and no attachment or object reference points back into the source world.
 6. Reparent a plain RObject intermediary that contains nested WObjects/components between two worlds. Verify the old hierarchy receives EndPlay once, descendant notifications refresh world-root membership, component registrations and owner arrays, BeginPlay runs once in the destination World, invalid cross-world attachments detach, and reparenting the WObject root itself has the same result.
 7. Destroy a begun WObject and then destroy an active World. Verify EndPlay runs before component unregistration and before World subsystems deinitialize; no child receives EndPlay twice.
+8. From EndPlay/BeginDestroy callbacks, attempt to acquire a new strong handle to the destroying tree, reparent one of its children, spawn a new child under it, and add a player to its GameRule. Verify each operation is rejected and teardown completes without retry loops or dangling Outer links.
 
 These are manual integration checks, not tests executed by the SerializationTests runner.
 
