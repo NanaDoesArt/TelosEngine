@@ -12,6 +12,7 @@ class SurfaceWindow;
 class Surface_API ISurfaceWindowHandler
 {
 public:
+    virtual ~ISurfaceWindowHandler() = default;
     // Called after the window render target has a new pixel size. Handlers that own
     // viewports adjust their rectangles here; the default does nothing.
     virtual void OnSurfaceResize(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
