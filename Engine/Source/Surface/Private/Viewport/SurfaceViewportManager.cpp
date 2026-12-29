@@ -44,6 +44,8 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
         }
 
         Compositor.RemoveLayer(&Viewport);
+        if (FocusedViewport == &Viewport)
+            FocusedViewport = nullptr;
         Viewports.RemoveAt(Index);
         return true;
     }
@@ -62,6 +64,7 @@ void FSurfaceViewportManager::RemoveAllViewports()
     }
 
     Viewports.Empty();
+    FocusedViewport = nullptr;
 }
 
 bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport) const
@@ -98,33 +101,57 @@ ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& Surfa
     return nullptr;
 }
 
+void FSurfaceViewportManager::ClearInputFocus()
+{
+    FocusedViewport = nullptr;
+}
+
 bool FSurfaceViewportManager::RouteSurfaceInput(
     const FApplicationEvent& Event,
-    const FIntPoint& SurfacePoint) const
+    const FIntPoint& SurfacePoint,
+    bool bPointerCaptured)
 {
+    if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
+    {
+        if (FocusedViewport)
+            FocusedViewport->OnSurfaceInput(Event, FIntPoint());
+        FocusedViewport = nullptr;
+        return true;
+    }
+
+    const bool bKeyboardEvent = Event.IsKeyboard()
+        || Event.Type == EApplicationEventType::TextInput
+        || Event.Type == EApplicationEventType::TextEditing;
+
+    ISurfaceViewport* Target = nullptr;
     FIntPoint Point = SurfacePoint;
     if (PhysicalSize.X > 0 && PhysicalSize.Y > 0 && LogicalSize.X > 0 && LogicalSize.Y > 0)
     {
         Point.X = Point.X * LogicalSize.X / PhysicalSize.X;
         Point.Y = Point.Y * LogicalSize.Y / PhysicalSize.Y;
     }
-    for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
-    {
-        ISurfaceViewport* Viewport = Viewports[Index];
-        if (!Viewport || !Viewport->GetViewportRect().Contains(Point))
-        {
-            continue;
-        }
 
-        const FIntRect Rect = Viewport->GetViewportRect();
-        const FIntPoint LocalPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
-        if (Viewport->OnSurfaceInput(Event, LocalPoint))
-        {
-            return true;
-        }
+    if (bKeyboardEvent)
+    {
+        Target = FocusedViewport;
+    }
+    else if (Event.IsMouse())
+    {
+        Target = bPointerCaptured ? FocusedViewport : FindViewportAt(SurfacePoint);
+        if (Event.Type == EApplicationEventType::MouseButtonDown)
+            FocusedViewport = Target;
+    }
+    else
+    {
+        return false;
     }
 
-    return false;
+    if (!Target || !Target->IsViewportValid())
+        return false;
+
+    const FIntRect Rect = Target->GetViewportRect();
+    const FIntPoint LocalPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
+    return Target->OnSurfaceInput(Event, LocalPoint);
 }
 
 void FSurfaceViewportManager::SetCoordinateSpace(
