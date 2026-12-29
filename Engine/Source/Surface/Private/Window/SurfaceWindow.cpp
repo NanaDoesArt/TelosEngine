@@ -312,7 +312,7 @@ void SurfaceWindow::DestroyRenderObjects()
     ViewportManager.Reset();
     Compositor.Reset();
     RenderTarget.Reset();
-    InputHandler = nullptr;
+    WindowHandler = nullptr;
 }
 
 bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
