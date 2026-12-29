@@ -299,7 +299,9 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         if (ModalTarget && ContainsInputTarget(ModalTarget))
             ModalTarget->OnSurfaceInput(Event, FIntPoint());
         SetHoveredTarget(nullptr);
-        SetFocusedTarget(nullptr);
+        // Preserve target focus across window deactivation. The target receives
+        // the focus-loss event and can clear transient input, but should regain
+        // keyboard ownership when the native window is activated again.
         CapturedTarget = nullptr;
         bCaptureReleaseRequested = false;
         return true;
