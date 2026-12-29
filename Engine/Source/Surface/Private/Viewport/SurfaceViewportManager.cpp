@@ -456,22 +456,19 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             break;
         }
 
-        const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
+        Target->OnSurfaceInput(Event, LocalPoint);
         if (!ContainsInputTarget(Target))
-        {
-            if (bHandled)
-            {
-                bRouted = true;
-                break;
-            }
             continue;
-        }
 
+        // Observe targets refresh their own hit-test state (for example RmlUI
+        // updates hover from the current pointer position). Their return value
+        // only reports that the event was processed, not that they own it.
+        // Re-query policy after dispatch so empty UI space can pass through
+        // while actual controls claim the event.
         const ESurfaceInputPolicy UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
         if (UpdatedPolicy == ESurfaceInputPolicy::Handle
             || UpdatedPolicy == ESurfaceInputPolicy::Block
-            || UpdatedPolicy == ESurfaceInputPolicy::Modal
-            || bHandled)
+            || UpdatedPolicy == ESurfaceInputPolicy::Modal)
         {
             SetHoveredTarget(Target);
             bRouted = true;
