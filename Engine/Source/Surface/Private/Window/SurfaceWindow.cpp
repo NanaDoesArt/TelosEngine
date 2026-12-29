@@ -250,6 +250,8 @@ bool SurfaceWindow::SetPointerCapture(ISurfaceInputTarget& Owner, bool bCapture)
 
     if (!bCapture)
     {
+        if (ViewportManager->GetCapturedInputTarget() != &Owner)
+            return false;
         ViewportManager->ReleasePointerCapture(&Owner);
         return NativeWindow->SetRelativeMouseMode(false);
     }
