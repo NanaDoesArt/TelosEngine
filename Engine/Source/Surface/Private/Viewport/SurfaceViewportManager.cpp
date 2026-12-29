@@ -55,14 +55,15 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
 
 void FSurfaceViewportManager::RemoveAllViewports()
 {
-    ClearInputFocus();
-    CapturedTarget = nullptr;
     for (ISurfaceViewport* Viewport : Viewports)
-        if (Viewport)
-            Compositor.RemoveLayer(Viewport);
+    {
+        if (!Viewport)
+            continue;
+        RemoveInputTarget(*Viewport);
+        Compositor.RemoveLayer(Viewport);
+    }
 
     Viewports.Empty();
-    InputTargets.Empty();
 }
 
 void FSurfaceViewportManager::AddInputTarget(ISurfaceInputTarget& Target)
