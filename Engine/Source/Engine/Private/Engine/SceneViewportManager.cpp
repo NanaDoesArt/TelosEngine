@@ -80,6 +80,11 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         {
             HandleViewportInput(*ViewportPtr, Event, LocalPoint);
         });
+    const FDelegateHandle SurfaceInputHandle = SurfaceLayer->OnInput.AddLambda(
+        [ViewportPtr](const FApplicationEvent& Event, const FIntPoint& LocalPoint)
+        {
+            ViewportPtr->OnSurfaceInput(Event, LocalPoint);
+        });
 
     Viewport->SetWorld(InWorld);
     SurfaceViewports->AddViewport(*SurfaceLayer.Get());
@@ -88,7 +93,8 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         Viewport,
         eastl::move(SurfaceLayer),
         &Window,
-        InputHandle
+        InputHandle,
+        SurfaceInputHandle
     });
     Viewports.Add(Viewport);
 
@@ -132,6 +138,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateOffscreenViewport(
         Viewport,
         eastl::move(EmptySurfaceLayer),
         nullptr,
+        FDelegateHandle(),
         FDelegateHandle()
     });
     Viewports.Add(Viewport);
@@ -170,6 +177,8 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             Window->SetInputHandler(nullptr);
 
         Viewport.OnInput.Remove(Entry.InputHandle);
+        if (Entry.SurfaceLayer.IsValid())
+            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         Viewport.Destroy();
         Entries.RemoveAt(Index);
 
@@ -202,6 +211,8 @@ void FSceneViewportManager::DestroyAllViewports()
             Entry.Window->SetInputHandler(nullptr);
 
         Entry.Viewport->OnInput.Remove(Entry.InputHandle);
+        if (Entry.SurfaceLayer.IsValid())
+            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         Entry.Viewport->Destroy();
     }
 
@@ -275,66 +286,10 @@ bool FSceneViewportManager::OnSurfaceInput(
     const FApplicationEvent& Event,
     SurfaceWindow& Window)
 {
-    if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
-    {
-        // Deliver focus loss while the previous viewport is still identifiable so
-        // its World can clear held input and release any gameplay capture request.
-        if (FSceneViewport* FocusedViewport = GetFocusedViewport())
-            FocusedViewport->OnSurfaceInput(Event, FIntPoint());
-        ClearFocus();
-        return true;
-    }
-
-    if (!Event.IsMouse() && !Event.IsKeyboard())
-        return true;
-
-    FSceneViewport* Viewport = nullptr;
-    FIntPoint LocalPoint;
-    bool bHasLocalPoint = false;
-
-    if (Event.IsMouse())
-    {
-        // Relative mode no longer provides a meaningful pointer position for hit
-        // testing. While captured, keep routing motion/buttons to the viewport that
-        // owns focus; otherwise use Surface-space hit testing.
-        Viewport = Window.IsPointerCaptured()
-            ? GetFocusedViewport()
-            : GetViewportUnderPoint(Window, Event.MouseX, Event.MouseY);
-        if (Viewport)
-        {
-            int32 WindowWidth = 0;
-            int32 WindowHeight = 0;
-            Window.GetFramebufferSize(WindowWidth, WindowHeight);
-
-            FVector2D ViewportPoint;
-            if (WindowWidth > 0 && WindowHeight > 0
-                && Viewport->MapWindowPoint(
-                    Event.MouseX,
-                    Event.MouseY,
-                    static_cast<uint32_t>(WindowWidth),
-                    static_cast<uint32_t>(WindowHeight),
-                    ViewportPoint))
-            {
-                LocalPoint = FIntPoint(
-                    static_cast<int32_t>(ViewportPoint.X),
-                    static_cast<int32_t>(ViewportPoint.Y));
-                bHasLocalPoint = true;
-            }
-        }
-    }
-    else
-    {
-        Viewport = GetFocusedViewport();
-    }
-
-    if (!Viewport)
-    {
-        ClearFocus();
-        return true;
-    }
-
-    SetFocusedViewport(Viewport);
-    return Viewport->OnSurfaceInput(Event, bHasLocalPoint ? LocalPoint : FIntPoint());
+    (void)Event;
+    (void)Window;
+    // Input selection, focus, and capture routing are owned by Surface.
+    return false;
 }
 
 void FSceneViewportManager::OnSurfaceResize(
