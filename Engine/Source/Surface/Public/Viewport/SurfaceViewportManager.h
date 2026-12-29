@@ -2,6 +2,7 @@
 
 #include "SurfaceAPI.h"
 #include "Application/ApplicationEvent.h"
+#include "Input/SurfaceInputTarget.h"
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
 
@@ -18,6 +19,8 @@ public:
     FSurfaceViewportManager& operator=(const FSurfaceViewportManager&) = delete;
 
     void AddViewport(ISurfaceViewport& Viewport);
+    void AddInputTarget(ISurfaceInputTarget& Target);
+    bool RemoveInputTarget(ISurfaceInputTarget& Target);
     bool RemoveViewport(ISurfaceViewport& Viewport);
     void RemoveAllViewports();
 
@@ -25,17 +28,21 @@ public:
     const TArray<ISurfaceViewport*>& GetViewports() const { return Viewports; }
     ISurfaceViewport* FindViewportAt(const FIntPoint& SurfacePoint) const;
     bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint, bool bPointerCaptured = false);
-    ISurfaceViewport* GetFocusedViewport() const { return FocusedViewport; }
+    ISurfaceInputTarget* GetFocusedInputTarget() const { return FocusedTarget; }
     void ClearInputFocus();
     void ResizeViewports(const FIntPoint& NewSurfaceSize);
     void SetCoordinateSpace(const FIntPoint& PhysicalSize, const FIntPoint& LogicalSize);
 
 private:
     int32_t FindInsertIndex(int32_t SortOrder) const;
+    void SetFocusedTarget(ISurfaceInputTarget* Target);
+    FIntPoint ToLogicalPoint(const FIntPoint& SurfacePoint) const;
 
     FSurfaceCompositor& Compositor;
     TArray<ISurfaceViewport*> Viewports;
-    ISurfaceViewport* FocusedViewport = nullptr;
+    TArray<ISurfaceInputTarget*> InputTargets;
+    ISurfaceInputTarget* FocusedTarget = nullptr;
+    ISurfaceInputTarget* CapturedTarget = nullptr;
     FIntPoint PhysicalSize;
     FIntPoint LogicalSize;
 };
