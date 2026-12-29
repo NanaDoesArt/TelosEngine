@@ -79,38 +79,21 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         }
     }
 
-    ISurfaceInputHandler* Handler = Window->GetInputHandler();
     const EKey RoutedKey = Event.PhysicalKey != EKey::Unknown
         ? Event.PhysicalKey : Event.Key;
     const bool bReleaseCapture = Window->IsPointerCaptured()
         && Event.Type == EApplicationEventType::KeyDown
         && RoutedKey == EKey::Escape;
 
-    // Escape cancels relative mouse capture. Deliver it to the active input handler
-    // first so gameplay can clear its capture intent and held-key state; UI must not
-    // swallow the cancellation key while the pointer is captured.
-    if (bReleaseCapture)
-    {
-        if (Handler)
-            Handler->OnSurfaceInput(Event, *Window);
-        Window->SetPointerCapture(false);
-        return true;
-    }
-
     const bool bKeyboardEvent = Event.IsKeyboard()
         || Event.Type == EApplicationEventType::TextInput
         || Event.Type == EApplicationEventType::TextEditing;
-
-    // Pointer capture is exclusive: the captured target owns the complete
-    // pointer/keyboard/text stream until it releases capture or the window loses focus.
     const bool bCapturedInput = Window->IsPointerCaptured()
         && (Event.IsMouse() || bKeyboardEvent);
 
-    // UI hit testing and UI event dispatch happen together in SurfaceCore. The
-    // context updates its hover target before dispatching button/wheel events;
-    // use that hit result even when the hovered element has no event listener.
-    // This prevents the underlying scene viewport from receiving clicks through
-    // visually interactive UI while still allowing clicks outside UI to reach it.
+    // UI dispatch updates its hit/focus state before Surface chooses a scene
+    // viewport. Captured input bypasses UI and remains exclusive to the focused
+    // viewport until capture is released.
     const bool bHasUiKeyboardFocus = Window->HasSurfaceKeyboardFocus();
     const bool bContentProcessed = !bCapturedInput
         && Window->ProcessSurfaceInput(Event);
@@ -121,14 +104,23 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
             || (bKeyboardEvent && bHasUiKeyboardFocus)
             || bPointerOverContent);
 
-    // Focus transitions always reach the active Engine target so it can clear
-    // held input. All other events fall through only when SurfaceCore does not
-    // own them and no native pointer capture is active.
-    if (Handler && (!bContentOwnsEvent || bCapturedInput
-        || Event.Type == EApplicationEventType::WindowFocusChanged))
+    FSurfaceViewportManager* Viewports = Window->GetViewportManager();
+    const FIntPoint PointerPoint(
+        static_cast<int32_t>(Event.MouseX),
+        static_cast<int32_t>(Event.MouseY));
+
+    // Focus loss is always delivered to the currently focused target so it can
+    // clear held input, even when the content context also observes the event.
+    if (Viewports && (Event.Type == EApplicationEventType::WindowFocusChanged
+        || !bContentOwnsEvent || bCapturedInput))
     {
-        Handler->OnSurfaceInput(Event, *Window);
+        Viewports->RouteSurfaceInput(Event, PointerPoint, bCapturedInput);
     }
+
+    // Escape is a Surface-level cancellation of native relative mode. The focused
+    // target receives the key first, then capture is released.
+    if (bReleaseCapture)
+        Window->SetPointerCapture(false);
 
     // Routing to a Surface window is terminal. An unhandled event simply has no
     // recipient; it is never forwarded to an Engine-level platform-event path.
