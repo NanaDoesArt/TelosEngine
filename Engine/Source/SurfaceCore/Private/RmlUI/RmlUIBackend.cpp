@@ -127,8 +127,9 @@ class FSurfaceDocumentImpl : public ISurfaceDocument
 public:
     FSurfaceDocumentImpl(
         FRmlUISurfaceRuntimeBackend& InManager,
+        FSurfaceContextImpl& InContext,
         Rml::ElementDocument* InDocument)
-        : Manager(InManager), Document(InDocument)
+        : Manager(InManager), Context(&InContext), Document(InDocument)
     {
     }
 
@@ -146,7 +147,9 @@ public:
 
 private:
     FRmlUISurfaceRuntimeBackend& Manager;
+    FSurfaceContextImpl* Context = nullptr;
     Rml::ElementDocument* Document = nullptr;
+    bool bModalVisible = false;
 };
 
 class FRmlUISurfaceRuntimeBackend : public ISurfaceRuntimeBackend
@@ -274,7 +277,7 @@ public:
             return nullptr;
 
         Documents.emplace_back(
-            std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
+            std::make_unique<FSurfaceDocumentImpl>(Manager, *this, Document));
         return Documents.back().get();
     }
 
@@ -409,6 +412,20 @@ public:
         return Context && Context->GetFocusElement() != nullptr;
     }
 
+    bool IsModal() const override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+        return ModalDocumentCount > 0;
+    }
+
+    void SetModalDocumentVisible(bool bVisible)
+    {
+        if (bVisible)
+            ++ModalDocumentCount;
+        else if (ModalDocumentCount > 0)
+            --ModalDocumentCount;
+    }
+
     const FString& GetName() const override { return Name; }
 
 private:
@@ -425,6 +442,7 @@ private:
     FRmlUISurfaceRuntimeBackend& Manager;
     Rml::Context* Context = nullptr;
     FString Name;
+    int32_t ModalDocumentCount = 0;
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
 };
 
@@ -450,14 +468,26 @@ void FSurfaceDocumentImpl::Show(bool bModal)
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     if (Document)
+    {
         Document->Show(bModal ? Rml::ModalFlag::Modal : Rml::ModalFlag::None);
+        if (Context && bModal && !bModalVisible)
+            Context->SetModalDocumentVisible(true);
+        else if (Context && !bModal && bModalVisible)
+            Context->SetModalDocumentVisible(false);
+        bModalVisible = bModal;
+    }
 }
 
 void FSurfaceDocumentImpl::Hide()
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     if (Document)
+    {
         Document->Hide();
+        if (Context && bModalVisible)
+            Context->SetModalDocumentVisible(false);
+        bModalVisible = false;
+    }
 }
 
 void FSurfaceDocumentImpl::Close()
@@ -466,6 +496,9 @@ void FSurfaceDocumentImpl::Close()
     if (!Document)
         return;
     Document->Close();
+    if (Context && bModalVisible)
+        Context->SetModalDocumentVisible(false);
+    bModalVisible = false;
     Document = nullptr;
 }
 
