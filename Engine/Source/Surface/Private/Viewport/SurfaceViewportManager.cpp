@@ -211,6 +211,13 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         return true;
     }
 
+    if (Event.Type == EApplicationEventType::WindowFocusChanged && Event.bFocused)
+    {
+        if (FocusedTarget && FocusedTarget->IsInputTargetValid())
+            FocusedTarget->OnSurfaceInput(Event, FIntPoint());
+        return true;
+    }
+
     if (!bPointerCaptured)
         CapturedTarget = nullptr;
     else if (!CapturedTarget)
