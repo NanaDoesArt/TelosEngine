@@ -95,6 +95,9 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
         if (InputTargets[Index] != &Target)
             continue;
 
+        // Unregister first so focus/hover callbacks can safely trigger teardown
+        // without recursively trying to remove the same target.
+        InputTargets.RemoveAt(Index);
         if (FocusedTarget == &Target)
             SetFocusedTarget(nullptr);
         if (CapturedTarget == &Target)
@@ -104,7 +107,6 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
         }
         if (HoveredTarget == &Target)
             SetHoveredTarget(nullptr);
-        InputTargets.RemoveAt(Index);
         return true;
     }
     return false;
@@ -140,12 +142,16 @@ void FSurfaceViewportManager::SetFocusedTarget(ISurfaceInputTarget* Target)
     if (FocusedTarget == Target)
         return;
 
-    if (FocusedTarget)
-        FocusedTarget->OnSurfaceFocusChanged(false);
+    ISurfaceInputTarget* Previous = FocusedTarget;
+    FocusedTarget = nullptr;
+    if (Previous && ContainsInputTarget(Previous))
+        Previous->OnSurfaceFocusChanged(false);
 
-    FocusedTarget = Target && Target->IsInputTargetValid() ? Target : nullptr;
-    if (FocusedTarget)
-        FocusedTarget->OnSurfaceFocusChanged(true);
+    if (Target && ContainsInputTarget(Target) && Target->IsInputTargetValid())
+    {
+        FocusedTarget = Target;
+        Target->OnSurfaceFocusChanged(true);
+    }
 }
 
 void FSurfaceViewportManager::ClearInputFocus()
@@ -158,12 +164,16 @@ void FSurfaceViewportManager::SetHoveredTarget(ISurfaceInputTarget* Target)
     if (HoveredTarget == Target)
         return;
 
-    if (HoveredTarget)
-        HoveredTarget->OnSurfaceHoverChanged(false);
+    ISurfaceInputTarget* Previous = HoveredTarget;
+    HoveredTarget = nullptr;
+    if (Previous && ContainsInputTarget(Previous))
+        Previous->OnSurfaceHoverChanged(false);
 
-    HoveredTarget = Target && Target->IsInputTargetValid() ? Target : nullptr;
-    if (HoveredTarget)
-        HoveredTarget->OnSurfaceHoverChanged(true);
+    if (Target && ContainsInputTarget(Target) && Target->IsInputTargetValid())
+    {
+        HoveredTarget = Target;
+        Target->OnSurfaceHoverChanged(true);
+    }
 }
 
 bool FSurfaceViewportManager::ContainsInputTarget(const ISurfaceInputTarget* Target) const
@@ -378,8 +388,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
         if (Event.Type == EApplicationEventType::MouseButtonDown)
             SetFocusedTarget(Target);
+        if (!ContainsInputTarget(Target))
+            continue;
 
-        if (Policy == ESurfaceInputPolicy::Handle || Policy == ESurfaceInputPolicy::Modal)
+        if (Policy == ESurfaceInputPolicy::Handle || Policy == ESurfaceInputPolicy::Modal
         {
             SetHoveredTarget(Target);
             if (ContainsInputTarget(Target))
