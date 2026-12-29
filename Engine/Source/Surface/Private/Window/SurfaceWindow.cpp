@@ -404,6 +404,7 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
     case EApplicationEventType::TextEditing:
         SurfaceEvent.Type = ESurfaceInputEventType::TextEditing;
         break;
+    case EApplicationEventType::MouseEntered:
     case EApplicationEventType::MouseMove:
         SurfaceEvent.Type = ESurfaceInputEventType::PointerMove;
         break;
