@@ -75,12 +75,12 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     }
 
     FSceneViewport* ViewportPtr = Viewport.Get();
-    const FDelegateHandle SurfaceInputHandle = SurfaceLayer->OnInput.AddLambda(
+    SurfaceLayer->OnInput.AddLambda(
         [ViewportPtr](const FApplicationEvent& Event, const FIntPoint& LocalPoint)
         {
             ViewportPtr->OnSurfaceInput(Event, LocalPoint);
         });
-    const FDelegateHandle SurfaceFocusHandle = SurfaceLayer->OnFocusChanged.AddLambda(
+    SurfaceLayer->OnFocusChanged.AddLambda(
         [this, ViewportPtr](bool bFocused)
         {
             if (bFocused)
@@ -95,9 +95,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     Entries.Emplace(FViewportEntry{
         Viewport,
         eastl::move(SurfaceLayer),
-        &Window,
-        SurfaceInputHandle,
-        SurfaceFocusHandle
+        &Window
     });
     Viewports.Add(Viewport);
 
@@ -163,11 +161,6 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             continue;
 
         SurfaceWindow* Window = Entry.Window;
-        if (Entry.SurfaceLayer.IsValid())
-        {
-            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
-            Entry.SurfaceLayer->OnFocusChanged.Remove(Entry.SurfaceFocusHandle);
-        }
         if (Window && Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
@@ -208,8 +201,6 @@ void FSceneViewportManager::DestroyAllViewports()
     CurrentPreparedFrame.Reset();
     for (FViewportEntry& Entry : Entries)
     {
-        if (Entry.SurfaceLayer.IsValid())
-            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         if (Entry.Window && Entry.Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Entry.Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
