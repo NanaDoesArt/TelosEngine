@@ -3,6 +3,7 @@
 #include "EngineAPI.h"
 #include "Application/ApplicationEvent.h"
 #include "Engine/Viewport.h"
+#include "Input/SurfaceInputTarget.h"
 #include "Containers/String.h"
 #include "Math/Color.h"
 #include "Math/IntRect.h"
@@ -27,6 +28,8 @@ struct FSceneViewportDefinition
     FIntRect Rect;
     FLinearColor ClearColor{ 0.07f, 0.09f, 0.12f, 1.0f };
     bool bFillSurface = false;
+    int32_t InputPriority = 10;
+    ESurfaceInputPolicy InputPolicy = ESurfaceInputPolicy::Handle;
 };
 
 class Engine_API FSceneViewport : public FViewport
