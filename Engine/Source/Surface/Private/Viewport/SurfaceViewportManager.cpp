@@ -45,7 +45,10 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
 
         Compositor.RemoveLayer(&Viewport);
         if (FocusedViewport == &Viewport)
+        {
+            FocusedViewport->OnSurfaceFocusChanged(false);
             FocusedViewport = nullptr;
+        }
         Viewports.RemoveAt(Index);
         return true;
     }
@@ -59,6 +62,11 @@ void FSurfaceViewportManager::RemoveAllViewports()
     {
         if (Viewport)
         {
+            if (FocusedViewport == Viewport)
+            {
+                FocusedViewport->OnSurfaceFocusChanged(false);
+                FocusedViewport = nullptr;
+            }
             Compositor.RemoveLayer(Viewport);
         }
     }
