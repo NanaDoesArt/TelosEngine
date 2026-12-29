@@ -164,6 +164,14 @@ void FSurfaceViewportManager::SetFocusedTarget(ISurfaceInputTarget* Target)
     }
 }
 
+bool FSurfaceViewportManager::FocusInputTarget(ISurfaceInputTarget& Target)
+{
+    if (!ContainsInputTarget(&Target) || !Target.IsInputTargetValid())
+        return false;
+    SetFocusedTarget(&Target);
+    return FocusedTarget == &Target;
+}
+
 void FSurfaceViewportManager::ClearInputFocus()
 {
     SetFocusedTarget(nullptr);
@@ -236,7 +244,8 @@ bool FSurfaceViewportManager::CapturePointer(ISurfaceInputTarget& Target)
     if (!bRegistered)
         return false;
 
-    SetFocusedTarget(&Target);
+    if (!FocusInputTarget(Target))
+        return false;
     CapturedTarget = &Target;
     bCaptureReleaseRequested = false;
     return true;
