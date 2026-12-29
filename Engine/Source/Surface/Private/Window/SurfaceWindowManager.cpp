@@ -79,9 +79,13 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         }
     }
 
-    // Surface content is the topmost input layer. A consumed event must not reach
-    // viewport/gameplay handlers or REngine::OnApplicationEvent.
-    const bool bContentConsumed = Window->ProcessSurfaceInput(Event);
+    // Surface content is the normal first recipient. Once a viewport has captured
+    // the pointer, however, its routed input context owns mouse and keyboard events
+    // until capture is released (including Escape); UI must not steal that stream.
+    const bool bCapturedInput = Window->IsPointerCaptured()
+        && (Event.IsMouse() || Event.IsKeyboard());
+    const bool bContentConsumed = !bCapturedInput
+        && Window->ProcessSurfaceInput(Event);
 
     // Focus transitions must reach the input recipient even if a content layer
     // reports them handled, so it can clear gameplay state and capture requests.
