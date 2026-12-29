@@ -123,20 +123,6 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
     return false;
 }
 
-ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& SurfacePoint) const
-{
-    const FIntPoint Point = ToLogicalPoint(SurfacePoint);
-    for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
-    {
-        ISurfaceViewport* Viewport = Viewports[Index];
-        if (Viewport && Viewport->IsInputTargetValid()
-            && Viewport->GetInputRect().Contains(Point))
-        {
-            return Viewport;
-        }
-    }
-    return nullptr;
-}
 
 FIntPoint FSurfaceViewportManager::ToLogicalPoint(const FIntPoint& SurfacePoint) const
 {
