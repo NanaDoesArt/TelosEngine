@@ -423,12 +423,9 @@ public:
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         Rml::Element* FocusElement = Context ? Context->GetFocusElement() : nullptr;
-        if (!FocusElement || FocusElement == Context->GetRootElement())
-            return false;
-        for (const std::unique_ptr<FSurfaceDocumentImpl>& Document : Documents)
-            if (Document && Document->IsDocumentRoot(FocusElement))
-                return false;
-        return true;
+        // A document itself is a valid focus owner (for Tab navigation); only
+        // the context root represents the absence of a focused document/control.
+        return FocusElement && FocusElement != Context->GetRootElement();
     }
 
     bool IsModal() const override
