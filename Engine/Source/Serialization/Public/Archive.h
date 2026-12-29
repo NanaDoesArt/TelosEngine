@@ -11,6 +11,15 @@ enum class EArchiveMode : uint8_t
     Loading
 };
 
+// The operation being performed with this archive controls property filtering.
+// Persistent data excludes Transient properties; duplication preserves them but
+// excludes DuplicateTransient properties.
+enum class EArchivePurpose : uint8_t
+{
+    Persistent,
+    Duplicate
+};
+
 class FScopedReferenceSerializer;
 
 // A format-independent stream of serialized bytes.
@@ -26,6 +35,9 @@ public:
     bool IsSaving() const { return GetMode() == EArchiveMode::Saving; }
     bool IsLoading() const { return GetMode() == EArchiveMode::Loading; }
     bool IsError() const { return bError; }
+
+    EArchivePurpose GetPurpose() const { return Purpose; }
+    void SetPurpose(EArchivePurpose InPurpose) { Purpose = InPurpose; }
 
     void SetError() { bError = true; }
 
@@ -61,6 +73,7 @@ public:
 
 protected:
     bool bError = false;
+    EArchivePurpose Purpose = EArchivePurpose::Persistent;
     uint64_t MaxStringBytes = 64ull * 1024ull * 1024ull;
     uint64_t MaxContainerElements = 1ull * 1024ull * 1024ull;
     FReferenceSerializer ReferenceSerializer = nullptr;
@@ -75,6 +88,30 @@ private:
     }
     FReferenceSerializer GetReferenceSerializer() const { return ReferenceSerializer; }
     void* GetReferenceSerializerContext() const { return ReferenceSerializerContext; }
+};
+
+// Temporarily changes an archive's property-filtering purpose and restores the
+// previous purpose on every exit path.
+class Serialization_API FScopedArchivePurpose
+{
+public:
+    FScopedArchivePurpose(FArchive& InArchive, EArchivePurpose InPurpose)
+        : Archive(InArchive), PreviousPurpose(InArchive.GetPurpose())
+    {
+        Archive.SetPurpose(InPurpose);
+    }
+
+    ~FScopedArchivePurpose()
+    {
+        Archive.SetPurpose(PreviousPurpose);
+    }
+
+    FScopedArchivePurpose(const FScopedArchivePurpose&) = delete;
+    FScopedArchivePurpose& operator=(const FScopedArchivePurpose&) = delete;
+
+private:
+    FArchive& Archive;
+    EArchivePurpose PreviousPurpose;
 };
 
 // Temporarily installs a reference policy on an archive and restores the previous

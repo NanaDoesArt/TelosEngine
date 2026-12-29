@@ -1,5 +1,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/BootGraph.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/Packaging.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ProjectDescriptor.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ShaderCooking.cmake")
 
 # Resolve a build tool from either its developer-built target or its
 # checked-in platform distribution.
@@ -403,6 +405,43 @@ function(telos_generate_reflection_sources)
     endforeach()
 endfunction()
 
+function(telos_finalize_build_tool_dependencies)
+    get_property(BUILD_TOOL_PROJECTS GLOBAL PROPERTY TELOS_BUILD_TOOL_PROJECTS)
+    foreach(BUILD_TOOL_NAME IN LISTS BUILD_TOOL_PROJECTS)
+        if(NOT TARGET "${BUILD_TOOL_NAME}")
+            continue()
+        endif()
+
+        get_property(DEPENDENCY_MODULES GLOBAL PROPERTY
+            "TELOS_BUILD_TOOL_${BUILD_TOOL_NAME}_DEPENDENCY_MODULES")
+        if(NOT DEPENDENCY_MODULES)
+            continue()
+        endif()
+
+        set_property(GLOBAL PROPERTY TELOS_VISITED "")
+        set_property(GLOBAL PROPERTY TELOS_VISITING "")
+        set_property(GLOBAL PROPERTY TELOS_CLOSURE_TARGETS "")
+        foreach(DEPENDENCY_MODULE IN LISTS DEPENDENCY_MODULES)
+            string(REPLACE "::" "_" DEPENDENCY_TARGET "Module_${DEPENDENCY_MODULE}")
+            if(NOT TARGET "${DEPENDENCY_TARGET}")
+                message(FATAL_ERROR
+                    "[Telos] Build tool '${BUILD_TOOL_NAME}' depends on unknown module '${DEPENDENCY_MODULE}'.")
+            endif()
+            telos_visit_module("${DEPENDENCY_TARGET}")
+        endforeach()
+        get_property(DEPENDENCY_CLOSURE GLOBAL PROPERTY TELOS_CLOSURE_TARGETS)
+        if(NOT DEPENDENCY_CLOSURE)
+            message(FATAL_ERROR
+                "[Telos] Build tool '${BUILD_TOOL_NAME}' has module dependencies but no runtime dependency closure.")
+        endif()
+
+        # Stage the complete native module closure beside the tool, never in a game package.
+        telos_create_staging_target(
+            "${BUILD_TOOL_NAME}" "${DEPENDENCY_CLOSURE}"
+            "$<TARGET_FILE_DIR:${BUILD_TOOL_NAME}>")
+    endforeach()
+endfunction()
+
 function(telos_orchestrate_workspace)
     set(TEMPLATE_DIR "${CMAKE_SOURCE_DIR}/Templates")
     set(BUILD_TOOLS_DIR "${CMAKE_SOURCE_DIR}/BuildTools")
@@ -430,22 +469,11 @@ function(telos_orchestrate_workspace)
         get_filename_component(ITEM "${ITEM_DIR}" NAME)
         list(APPEND DISCOVERED_PROJECTS "${ITEM}")
 
-        set(TARGET_TYPE "LIBRARY")
-        set(ENTRY_POINT_MODULE "")
-        set(BAKED_IN_MODULES "")
-        set(DEVELOPER_ONLY OFF)
-        set(PROJECT_KIND "RUNTIME")
-        set(BUILD_STAGE "")
-        set(BUILD_TOOL_CAPABILITY "")
-        include("${ITEM_DIR}/Target.cmake")
+        telos_load_project_descriptor("${ITEM_DIR}")
 
         if(PROJECT_KIND STREQUAL "BUILD_TOOL")
-            if(NOT DEVELOPER_ONLY)
-                message(FATAL_ERROR "[Telos] Build-tool project '${ITEM}' must declare DEVELOPER_ONLY ON.")
-            endif()
-            if(NOT BUILD_STAGE MATCHES "^[A-Z][A-Z0-9_]*$")
-                message(FATAL_ERROR "[Telos] Build-tool project '${ITEM}' must declare a valid BUILD_STAGE (for example PRE_BUILD).")
-            endif()
+            # Role, output type, stage syntax, and capability syntax were
+            # validated by the shared project descriptor loader.
             get_property(DECLARING_PROJECT GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT")
             if(DECLARING_PROJECT)
                 message(FATAL_ERROR "[Telos] Build tool '${ITEM}' is declared more than once.")
@@ -453,9 +481,6 @@ function(telos_orchestrate_workspace)
             set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PROJECT" "${ITEM}")
             set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_STAGE" "${BUILD_STAGE}")
             if(BUILD_TOOL_CAPABILITY)
-                if(NOT BUILD_TOOL_CAPABILITY MATCHES "^[A-Z][A-Z0-9_]*$")
-                    message(FATAL_ERROR "[Telos] Build tool '${ITEM}' declares invalid BUILD_TOOL_CAPABILITY '${BUILD_TOOL_CAPABILITY}'.")
-                endif()
                 get_property(CAPABILITY_PROVIDER GLOBAL PROPERTY
                     "TELOS_BUILD_TOOL_CAPABILITY_${BUILD_TOOL_CAPABILITY}_PROJECT")
                 if(CAPABILITY_PROVIDER)
@@ -480,23 +505,32 @@ function(telos_orchestrate_workspace)
                     endif()
                 endforeach()
                 if(NOT TOOL_DISTRIBUTION)
-                    message(FATAL_ERROR
-                        "[Telos] Required build tool '${ITEM}' is missing for ${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}. "
-                        "Expected ${BUILD_TOOLS_DIR}/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}. "
-                        "This is an incomplete engine distribution; normal users must not need LLVM/Clang development files.")
+                    if(BUILD_TOOL_OPTIONAL)
+                        set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PREBUILT_UNAVAILABLE" ON)
+                        message(STATUS
+                            "[Telos] Optional build tool '${ITEM}' has no prebuilt distribution; "
+                            "projects using its capability must enable TELOS_ENGINE_DEVELOPER or install the tool.")
+                    else()
+                        message(FATAL_ERROR
+                            "[Telos] Required build tool '${ITEM}' is missing for ${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}. "
+                            "Expected ${BUILD_TOOLS_DIR}/${CMAKE_HOST_SYSTEM_NAME}-${CMAKE_HOST_SYSTEM_PROCESSOR}/${ITEM}${CMAKE_EXECUTABLE_SUFFIX}. "
+                            "This is an incomplete engine distribution; normal users must not need LLVM/Clang development files.")
+                    endif()
+                else()
+                    set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PREBUILT_PATH" "${TOOL_DISTRIBUTION}")
+                    message(STATUS "[Telos] Using build tool '${ITEM}': ${TOOL_DISTRIBUTION}")
                 endif()
-                set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_PREBUILT_PATH" "${TOOL_DISTRIBUTION}")
-                message(STATUS "[Telos] Using build tool '${ITEM}': ${TOOL_DISTRIBUTION}")
             else()
                 message(STATUS "[Telos] Building developer-only build tool '${ITEM}' from source (stage ${BUILD_STAGE}).")
             endif()
-        elseif(NOT PROJECT_KIND STREQUAL "RUNTIME")
-            message(FATAL_ERROR "[Telos] Project '${ITEM}' has unsupported PROJECT_KIND '${PROJECT_KIND}'. Use RUNTIME.")
         endif()
 
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_KIND" "${PROJECT_KIND}")
+        set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_SHADER_BACKENDS" "${SHADER_BACKENDS}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BUILD_STAGE" "${BUILD_STAGE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_DEVELOPER_ONLY" "${DEVELOPER_ONLY}")
+        set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_DEPENDENCY_MODULES" "${BUILD_TOOL_DEPENDENCY_MODULES}")
+        set_property(GLOBAL PROPERTY "TELOS_BUILD_TOOL_${ITEM}_OPTIONAL" "${BUILD_TOOL_OPTIONAL}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_TARGET_TYPE" "${TARGET_TYPE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_ENTRY_POINT" "${ENTRY_POINT_MODULE}")
         set_property(GLOBAL PROPERTY "TELOS_PROJECT_${ITEM}_BAKED_IN_MODULES" "${BAKED_IN_MODULES}")
@@ -542,16 +576,16 @@ function(telos_orchestrate_workspace)
         endif()
         if(TELOS_ENGINE_DEVELOPER)
             foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
-                add_subdirectory("${PROJ}")
+                get_property(TOOL_DEPENDENCIES GLOBAL PROPERTY "TELOS_BUILD_TOOL_${PROJ}_DEPENDENCY_MODULES")
+                if(TOOL_DEPENDENCIES)
+                    message(STATUS
+                        "[Telos] Skipping '${PROJ}' in TELOS_BUILD_TOOLS_ONLY because it links runtime engine modules.")
+                else()
+                    add_subdirectory("${PROJ}")
+                endif()
             endforeach()
         endif()
         return()
-    endif()
-
-    if(TELOS_ENGINE_DEVELOPER)
-        foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
-            add_subdirectory("${PROJ}")
-        endforeach()
     endif()
 
     foreach(PROJ IN LISTS DISCOVERED_PROJECTS)
@@ -573,6 +607,13 @@ function(telos_orchestrate_workspace)
     foreach(PROJ IN LISTS RUNTIME_PROJECTS)
         add_subdirectory("${PROJ}")
     endforeach()
+    # Runtime modules are configured before module-dependent build tools.
+    # HeaderTool remains standalone; ShaderCooker links Engine::Shaders.
+    if(TELOS_ENGINE_DEVELOPER)
+        foreach(PROJ IN LISTS BUILD_TOOL_PROJECTS)
+            add_subdirectory("${PROJ}")
+        endforeach()
+    endif()
 
     telos_generate_reflection_sources()
     foreach(PROJ IN LISTS RUNTIME_PROJECTS)
@@ -581,6 +622,9 @@ function(telos_orchestrate_workspace)
     telos_resolve_module_lifetime_policies()
     foreach(PROJ IN LISTS RUNTIME_PROJECTS)
         telos_package_project("${PROJ}")
+        telos_generate_project_shader_cooking(
+            "${PROJ}" "${CMAKE_SOURCE_DIR}/Build/Binaries/$<CONFIG>/${PROJ}")
     endforeach()
+    telos_finalize_build_tool_dependencies()
     telos_finalize_build_stages()
 endfunction()

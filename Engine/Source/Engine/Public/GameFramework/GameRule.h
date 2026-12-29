@@ -14,11 +14,12 @@ class Engine_API WGameRule : public WObject
 {
     GENERATED()
 public:
+    bool IsWorldPersistent() const override { return false; }
     bool AddPlayer(RPlayer* Player);
     bool RemovePlayer(RPlayer* Player);
     const TArray<RPlayer*>& GetPlayers() const { return Players; }
 
-    virtual void EndPlay();
+    void EndPlay(RWorld* EndingWorld) override;
 
 protected:
     // Return nullptr to use the base WPlayerController class.
@@ -27,5 +28,7 @@ protected:
     virtual void OnPlayerLeaving(RPlayer* Player);
 
 private:
+    // The target GameInstance re-associates players after a world is loaded or duplicated.
+    RPROPERTY(Transient, DuplicateTransient)
     TArray<RPlayer*> Players;
 };

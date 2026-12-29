@@ -22,7 +22,7 @@ public:
             return false;
         }
 
-        TELOS_LOG(LogCore, Info, "[Engine_Shaders] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Shaders] Module started!");
         return true;
     }
 
@@ -30,7 +30,7 @@ public:
     {
         // The module manager removes this module's feature registrations before
         // the module image is unloaded. No consumer may retain the borrowed pointer.
-        TELOS_LOG(LogCore, Info, "[Engine_Shaders] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Shaders] Module shutting down!");
     }
 };
 

@@ -12,14 +12,14 @@ public:
             return false;
         }
 
-        TELOS_LOG(LogCore, Info, "[Engine_Config] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Config] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
         FConfigSystem::Destroy();
-        TELOS_LOG(LogCore, Info, "[Engine_Config] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Config] Module shutting down!");
     }
 };
 

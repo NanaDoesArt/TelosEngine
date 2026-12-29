@@ -1,5 +1,6 @@
 #include "RenderCore/Texture.h"
 
+#include "Core.h"
 #include "RHI/RHIDevice.h"
 
 namespace
@@ -20,6 +21,8 @@ namespace
     }
 }
 
+FTexture::FTexture() noexcept = default;
+
 FTexture::~FTexture()
 {
     Destroy();
@@ -39,6 +42,7 @@ bool FTexture::Create(const FTextureDesc& InDesc)
     TextureView.Reset();
     Sampler.Reset();
     Initialize();
+    bValid = true;
     return true;
 }
 
@@ -58,18 +62,39 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     RHIDesc.Format = ToRHITextureFormat(InDesc.Format);
     const bool bDepthFormat = InDesc.Format == EPixelFormat::D24S8
         || InDesc.Format == EPixelFormat::D32Float;
-    RHIDesc.UsageFlags = bDepthFormat
-        ? ERHITextureUsageFlags::DepthStencil | ERHITextureUsageFlags::ShaderResource
-        : (InDesc.bRenderTarget
-            ? ERHITextureUsageFlags::RenderTarget | ERHITextureUsageFlags::ShaderResource
-            : (InDesc.bStorage
-                ? ERHITextureUsageFlags::Storage | ERHITextureUsageFlags::ShaderResource
-                : ERHITextureUsageFlags::ShaderResource));
+    if (bDepthFormat)
+    {
+        RHIDesc.UsageFlags = ERHITextureUsageFlags::DepthStencil;
+        if (InDesc.bSampleable)
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::ShaderResource;
+    }
+    else
+    {
+        // RenderCore exposes Update() and GPU readback for owned color textures,
+        // so these allocations must support the backend's upload/copy paths.
+        RHIDesc.UsageFlags =
+            ERHITextureUsageFlags::ShaderResource
+            | ERHITextureUsageFlags::TransferDestination
+            | ERHITextureUsageFlags::TransferSource;
+        if (InDesc.bRenderTarget)
+        {
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags
+                | ERHITextureUsageFlags::RenderTarget;
+        }
+        if (InDesc.bStorage)
+            RHIDesc.UsageFlags = RHIDesc.UsageFlags | ERHITextureUsageFlags::Storage;
+    }
     RHIDesc.DebugName = "RenderCoreTexture";
 
     TUniquePtr<IRHITexture> NewTexture = NativeDevice->CreateTexture(RHIDesc);
     if (!NewTexture.IsValid() || !NewTexture->IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderCore] Failed to create texture (format={}, extent={}x{}, usage={}, sampleable={}).",
+            static_cast<uint32_t>(InDesc.Format), InDesc.Width, InDesc.Height,
+            static_cast<uint32_t>(RHIDesc.UsageFlags), InDesc.bSampleable);
         return false;
+    }
 
     FRHITextureViewDesc ViewDesc;
     ViewDesc.Texture = NewTexture.Get();
@@ -78,8 +103,12 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     ViewDesc.ArrayLayerCount = RHIDesc.ArrayLayers;
     ViewDesc.DebugName = "RenderCoreTextureView";
     TUniquePtr<IRHITextureView> NewView = NativeDevice->CreateTextureView(ViewDesc);
-    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
-    if (!NewView.IsValid() || !NewView->IsValid() || !NewSampler.IsValid() || !NewSampler->IsValid())
+    const bool bNeedsSampler = !bDepthFormat || InDesc.bSampleable;
+    TUniquePtr<IRHISampler> NewSampler;
+    if (bNeedsSampler)
+        NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
+    if (!NewView.IsValid() || !NewView->IsValid()
+        || (bNeedsSampler && (!NewSampler.IsValid() || !NewSampler->IsValid())))
         return false;
 
     Destroy();
@@ -87,6 +116,7 @@ bool FTexture::Create(FRenderDevice& Device, const FTextureDesc& InDesc)
     OwnedTexture = TUniquePtr<IRHITexture>(NewTexture.Release());
     TextureView = TUniquePtr<IRHITextureView>(NewView.Release());
     Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    bValid = true;
     Initialize();
     return true;
 }
@@ -105,6 +135,10 @@ bool FTexture::SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc)
         return false;
 
     Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
+    bValid = true;
     return true;
 }
 
@@ -125,8 +159,14 @@ bool FTexture::CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc,
     ViewDesc.ArrayLayerCount = InTexture->GetDesc().ArrayLayers;
     ViewDesc.DebugName = "RenderCoreExternalTextureView";
     TUniquePtr<IRHITextureView> NewView = NativeDevice->CreateTextureView(ViewDesc);
-    TUniquePtr<IRHISampler> NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
-    if (!NewView.IsValid() || !NewView->IsValid() || !NewSampler.IsValid() || !NewSampler->IsValid())
+    const bool bDepthFormat = InDesc.Format == EPixelFormat::D24S8
+        || InDesc.Format == EPixelFormat::D32Float;
+    const bool bNeedsSampler = !bDepthFormat || InDesc.bSampleable;
+    TUniquePtr<IRHISampler> NewSampler;
+    if (bNeedsSampler)
+        NewSampler = NativeDevice->CreateSampler(FRHISamplerDesc{});
+    if (!NewView.IsValid() || !NewView->IsValid()
+        || (bNeedsSampler && (!NewSampler.IsValid() || !NewSampler->IsValid())))
         return false;
     Destroy();
     Desc = InDesc;
@@ -134,6 +174,7 @@ bool FTexture::CreateExternal(FRenderDevice& Device, const FTextureDesc& InDesc,
     ExternalTexture = InTexture;
     TextureView = TUniquePtr<IRHITextureView>(NewView.Release());
     Sampler = TUniquePtr<IRHISampler>(NewSampler.Release());
+    bValid = true;
     return true;
 }
 
@@ -162,25 +203,21 @@ bool FTexture::IsValid() const
     {
         return false;
     }
-
-    // A logical FTexture may exist before it is backed by a GPU allocation.
-    // Once it owns or wraps a native texture, the explicit view and sampler are
-    // required for resource binding.
-    if (!ExternalTexture && !OwnedTexture.IsValid())
-        return true;
-
-    return TextureView.IsValid() && TextureView->IsValid()
-        && Sampler.IsValid() && Sampler->IsValid();
+    return bValid;
 }
 
 void FTexture::Destroy()
 {
+    bValid = false;
     Release();
     ExternalTexture = nullptr;
     TextureView.Reset();
     Sampler.Reset();
     OwnedTexture.Reset();
     Desc = FTextureDesc();
+    ++Generation;
+    if (Generation == 0)
+        ++Generation;
 }
 
 bool FTexture2D::Create(

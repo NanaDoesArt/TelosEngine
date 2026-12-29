@@ -14,6 +14,13 @@ namespace
             RObject* Object = static_cast<RObject*>(Reference);
             if (Object)
             {
+                FObjectRegistry& Registry = FObjectRegistry::Get();
+                if (!Registry.IsRegisteredInstance(Object) ||
+                    Registry.IsObjectBeingDestroyed(Object))
+                {
+                    Ar.SetError();
+                    return false;
+                }
                 PersistentID = Object->GetPersistentID();
                 if (PersistentID.IsEmpty())
                 {
@@ -60,6 +67,15 @@ bool SaveObject(FArchive& Ar, RObject* Object)
         Ar.SetError();
         return false;
     }
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    if (!Registry.IsRegisteredInstance(Object) ||
+        Registry.IsObjectBeingDestroyed(Object))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[ObjectSerialization] Refusing to save an unregistered or destroying object.");
+        Ar.SetError();
+        return false;
+    }
 
     const FClassInfo* Class = Object->GetClass();
     if (!Class)
@@ -70,7 +86,6 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     }
 
     uint32_t Tag = ObjectRecordTag;
-    uint32_t Version = ObjectRecordVersion;
     FString ClassPath = Class->GetPath();
     FString PersistentID = Object->GetPersistentID();
     FString DefaultSubobjectName = Object->GetDefaultSubobjectName();
@@ -82,12 +97,9 @@ bool SaveObject(FArchive& Ar, RObject* Object)
     }
 
     Ar << Tag;
-    Ar << Version;
     Ar << ClassPath;
-    if (Version >= 2u)
-        Ar << PersistentID;
-    if (Version >= 3u)
-        Ar << DefaultSubobjectName;
+    Ar << PersistentID;
+    Ar << DefaultSubobjectName;
     if (Ar.IsError())
     {
         return false;
@@ -129,13 +141,11 @@ bool LoadObject(
     }
 
     uint32_t Tag = 0;
-    uint32_t Version = 0;
     FString ClassPath;
     FString PersistentID;
     FString DefaultSubobjectName;
 
     Ar << Tag;
-    Ar << Version;
     if (Ar.IsError())
         return false;
 
@@ -152,30 +162,14 @@ bool LoadObject(
         return false;
     }
 
-    // Version 1 predates persistent identities and remains readable for migration.
-    // The object constructor assigns it a fresh identity. Version 2 stores stable IDs.
-    if (Version == 0u || Version > ObjectRecordVersion)
-    {
-        TELOS_LOG(
-            LogCore,
-            Error,
-            "[ObjectSerialization] Unsupported object record version {} (supported: 1-{}).",
-            Version,
-            ObjectRecordVersion
-        );
-        Ar.SetError();
-        return false;
-    }
 
     Ar << ClassPath;
-    if (!Ar.IsError() && Version >= 2u)
-        Ar << PersistentID;
-    if (!Ar.IsError() && Version >= 3u)
-        Ar << DefaultSubobjectName;
+    Ar << PersistentID;
+    Ar << DefaultSubobjectName;
     if (Ar.IsError())
         return false;
 
-    if (ClassPath.IsEmpty() || (Version >= 2u && PersistentID.IsEmpty()))
+    if (ClassPath.IsEmpty() || PersistentID.IsEmpty())
     {
         TELOS_LOG(LogCore, Error, "[ObjectSerialization] Object record has an empty class path or persistent identity.");
         Ar.SetError();
@@ -299,7 +293,7 @@ bool LoadObject(
         return false;
     }
 
-    if (Version >= 2u && !Registry.RestorePersistentID(Object, PersistentID))
+    if (!Registry.RestorePersistentID(Object, PersistentID))
     {
         TELOS_LOG(LogCore, Error,
             "[ObjectSerialization] Could not restore persistent identity '{}' for '{}'; it may already be in use.",

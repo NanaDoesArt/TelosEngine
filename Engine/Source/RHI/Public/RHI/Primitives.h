@@ -79,7 +79,9 @@ enum class ERHIResourceState : uint8_t
     CopySource,
     CopyDestination,
     IndirectArgument,
-    Present
+    Present,
+    // Host writes use a GENERAL-layout texture during NRI's host-memory upload path.
+    HostWrite
 };
 
 enum class ERHIResourceBindingType : uint8_t
@@ -89,6 +91,24 @@ enum class ERHIResourceBindingType : uint8_t
     Sampler,
     StorageBuffer,
     StorageTexture
+};
+
+// Buffer resources retain the shader-declared view shape. Typed formats are
+// explicit because Vulkan requires a concrete format for typed buffer views.
+enum class ERHIBufferViewType : uint8_t
+{
+    Unknown,
+    Typed,
+    Structured,
+    ByteAddress
+};
+
+enum class ERHIBufferFormat : uint8_t
+{
+    Unknown,
+    R32Float, RG32Float, RGB32Float, RGBA32Float,
+    R32SInt, RG32SInt, RGB32SInt, RGBA32SInt,
+    R32UInt, RG32UInt, RGB32UInt, RGBA32UInt
 };
 
 enum class ERHIAttachmentLoadOp : uint8_t
@@ -194,7 +214,13 @@ enum class ERHIVertexFormat : uint8_t
     Int16x2,
     Int16x4,
     SNorm16x2,
-    SNorm16x4
+    SNorm16x4,
+    Float16x2,
+    Float16x3,
+    Float16x4,
+    UNorm16x2,
+    UNorm16x4,
+    SNorm8x4
 };
 
 struct FRHIVertexAttribute
@@ -233,6 +259,8 @@ struct FRHIStorageBufferDesc : FRHIBufferCreateDesc
 {
     FRHIStorageBufferDesc() { Usage = ERHIBufferUsageFlags::Storage; }
     ERHIAccess Access = ERHIAccess::ReadWrite;
+    // Enables this storage buffer to be consumed by indirect draw/dispatch commands.
+    bool bIndirectArguments = false;
 
     bool IsValid() const
     {
@@ -321,11 +349,24 @@ struct FRHIShaderModuleDesc
 struct FRHIResourceBindingDesc
 {
     FString Name;
+    // Descriptor register space / descriptor set owning this binding. Binding is
+    // the index within this space, matching HLSL/Slang register spaces and
+    // explicit APIs' descriptor-set semantics.
+    uint32_t RegisterSpace = 0;
     uint32_t Binding = 0;
     uint32_t BindingSlot = 0;
     ERHIResourceBindingType Type = ERHIResourceBindingType::ConstantBuffer;
     uint32_t StageMask = 0;
     uint32_t ArrayCount = 1;
+    // Storage-buffer metadata comes from shader reflection and determines the
+    // native descriptor/view type without changing the underlying buffer owner.
+    ERHIBufferViewType BufferViewType = ERHIBufferViewType::Unknown;
+    ERHIBufferFormat BufferFormat = ERHIBufferFormat::Unknown;
+    uint32_t StructureStride = 0;
+    ERHIAccess Access = ERHIAccess::ReadWrite;
+    // Dynamic constant-buffer bindings keep the buffer descriptor stable while
+    // the command list supplies a per-draw byte offset.
+    bool bDynamicOffset = false;
 };
 
 // Backends whose shader language combines image and sampler resources use this
@@ -370,14 +411,19 @@ struct FRHIUniformDesc
 
 struct FRHIResourceLayoutDesc
 {
+    // One layout describes one descriptor register space. Backends map this
+    // directly to their native descriptor-set / register-space identity rather
+    // than inferring it from array position.
+    uint32_t RegisterSpace = 0;
     TArray<FRHIResourceBindingDesc> Bindings;
     TArray<FRHICombinedSamplerDesc> CombinedSamplers;
     TArray<FRHIUniformDesc> Uniforms;
-    const char* DebugName = nullptr;
+    FString DebugName;
 };
 
 struct FRHIBindingResource
 {
+    uint32_t RegisterSpace = 0;
     uint32_t Binding = 0;
     uint32_t ArrayElement = 0;
     IRHIBuffer* Buffer = nullptr;
@@ -385,6 +431,15 @@ struct FRHIBindingResource
     uint64_t BufferSize = 0;
     IRHITextureView* Texture = nullptr;
     IRHISampler* Sampler = nullptr;
+};
+
+// Per-bind dynamic offsets are independent of the immutable binding-set
+// description and may change between draws recorded into the same command list.
+struct FRHIBindingOffset
+{
+    uint32_t RegisterSpace = 0;
+    uint32_t Binding = 0;
+    uint64_t Offset = 0;
 };
 
 // Resource pointers in a binding set are borrowed. Bound buffers, texture views,
@@ -570,6 +625,10 @@ class RHI_API IRHIBuffer : public IRHIResource
 public:
     virtual const FRHIBufferCreateDesc& GetDesc() const = 0;
     virtual bool Update(uint64_t Offset, const void* Data, uint64_t Size) = 0;
+    // Optional write batching. Backends that do not support a shared mapping
+    // retain their existing Update behavior through these default no-op hooks.
+    virtual bool BeginUpdateBatch() { return true; }
+    virtual bool EndUpdateBatch() { return true; }
     virtual bool Readback(uint64_t Offset, void* Data, uint64_t Size) = 0;
 };
 
@@ -661,7 +720,9 @@ public:
 };
 
 // Command lists are recorded between Begin/End and submitted through a queue.
-// All referenced resources must outlive the last submission that uses the list.
+// The command list, its allocator, and all referenced resources must remain alive
+// until the last submission that uses them has completed. Owners synchronize through
+// fence points; backend destructors do not implicitly wait for queue/device idle.
 class RHI_API IRHICommandList
 {
 public:
@@ -673,7 +734,13 @@ public:
     virtual bool EndRenderPass() = 0;
     virtual bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) = 0;
     virtual bool SetComputePipeline(IRHIComputePipeline& Pipeline) = 0;
-    virtual bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet) = 0;
+    // Bind a descriptor set by its RHI register space (descriptor set identity),
+    // not by an array position in a pipeline's layout list.
+    virtual bool SetBindingSet(
+        uint32_t RegisterSpace,
+        IRHIBindingSet& BindingSet,
+        const FRHIBindingOffset* DynamicOffsets = nullptr,
+        uint32_t DynamicOffsetCount = 0) = 0;
     virtual bool SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount) = 0;
     virtual bool SetIndexBuffer(const FRHIBufferView& Buffer, ERHIIndexFormat Format) = 0;
     virtual bool SetViewport(const FRHIViewport& Viewport) = 0;

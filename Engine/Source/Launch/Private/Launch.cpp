@@ -7,13 +7,13 @@ class FLaunchModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Launch] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Launch] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Launch] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Launch] Module shutting down!");
     }
 };
 

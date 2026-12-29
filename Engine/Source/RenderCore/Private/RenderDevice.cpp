@@ -1,21 +1,24 @@
 #include "RenderCore/RenderDevice.h"
+#include "RenderCore/GPUResources.h"
 
 #include "Async/ThreadContext.h"
 #include "Logging/Log.h"
 #include "RHI/RHIDevice.h"
+#include "Containers/Array.h"
 
 #include <condition_variable>
-#include <deque>
+#include <type_traits>
 #include <exception>
 #include <future>
 #include <mutex>
 #include <thread>
+#include <limits>
 #include <utility>
 
 class FRHISubmissionThread
 {
 public:
-    using FCommand = std::function<bool()>;
+    using FCommand = TDelegate<bool()>;
 
     ~FRHISubmissionThread()
     {
@@ -58,7 +61,7 @@ public:
         Thread.join();
 
         std::lock_guard<std::mutex> Lock(Mutex);
-        PendingCommands.clear();
+        PendingCommands.Empty();
         bRunning = false;
         bStartupComplete = false;
         bStopRequested = false;
@@ -66,31 +69,32 @@ public:
 
     bool ExecuteSync(FCommand Command)
     {
-        if (!Command)
+        if (!Command.IsBound())
             return false;
         if (FThreadContext::IsRHIThread())
-            return Command();
+            return Command.Execute();
 
-        const auto Completion = std::make_shared<std::promise<bool>>();
+        TSharedPtr<std::promise<bool>> Completion = MakeShared<std::promise<bool>>();
         std::future<bool> Result = Completion->get_future();
+        FCommand QueuedCommand;
+        QueuedCommand.BindLambda([Command = eastl::move(Command), Completion]() mutable
+        {
+            try
+            {
+                Completion->set_value(Command.Execute());
+            }
+            catch (...)
+            {
+                Completion->set_exception(std::current_exception());
+            }
+            return true;
+        });
         {
             std::lock_guard<std::mutex> Lock(Mutex);
             if (!bRunning || bStopRequested)
                 return false;
 
-            PendingCommands.emplace_back(
-                [Command = std::move(Command), Completion]() mutable
-                {
-                    try
-                    {
-                        Completion->set_value(Command());
-                    }
-                    catch (...)
-                    {
-                        Completion->set_exception(std::current_exception());
-                    }
-                    return true;
-                });
+            PendingCommands.Add(eastl::move(QueuedCommand));
         }
         WakeCondition.notify_one();
 
@@ -109,6 +113,15 @@ public:
         return false;
     }
 
+    template <typename Functor>
+        requires (!std::is_same_v<std::remove_cvref_t<Functor>, FCommand>)
+    bool ExecuteSync(Functor&& InCommand)
+    {
+        FCommand Command;
+        Command.BindLambda(eastl::forward<Functor>(InCommand));
+        return ExecuteSync(eastl::move(Command));
+    }
+
 private:
     void Run()
     {
@@ -122,30 +135,33 @@ private:
 
         for (;;)
         {
-            FCommand Command;
+            TArray<FCommand> CommandsToRun;
             {
                 std::unique_lock<std::mutex> Lock(Mutex);
                 WakeCondition.wait(Lock, [this]()
                 {
-                    return bStopRequested || !PendingCommands.empty();
+                    return bStopRequested || !PendingCommands.IsEmpty();
                 });
-                if (PendingCommands.empty() && bStopRequested)
+                if (PendingCommands.IsEmpty() && bStopRequested)
                     break;
-                Command = std::move(PendingCommands.front());
-                PendingCommands.pop_front();
+                CommandsToRun.Swap(PendingCommands);
             }
 
-            try
+            for (FCommand& Command : CommandsToRun)
             {
-                (void)Command();
-            }
-            catch (const std::exception& Error)
-            {
-                TELOS_LOG(LogCore, Error, "[RHIThread] Submission command raised an exception: {}.", Error.what());
-            }
-            catch (...)
-            {
-                TELOS_LOG(LogCore, Error, "[RHIThread] Submission command raised an unknown exception.");
+                try
+                {
+                    if (Command.IsBound())
+                        (void)Command.Execute();
+                }
+                catch (const std::exception& Error)
+                {
+                    TELOS_LOG(LogCore, Error, "[RHIThread] Submission command raised an exception: {}.", Error.what());
+                }
+                catch (...)
+                {
+                    TELOS_LOG(LogCore, Error, "[RHIThread] Submission command raised an unknown exception.");
+                }
             }
         }
         FThreadContext::BindCurrentThread(EThreadRole::Unknown);
@@ -154,7 +170,7 @@ private:
     std::mutex Mutex;
     std::condition_variable WakeCondition;
     std::condition_variable StartupCondition;
-    std::deque<FCommand> PendingCommands;
+    TArray<FCommand> PendingCommands;
     std::thread Thread;
     bool bRunning = false;
     bool bStartupComplete = false;
@@ -226,6 +242,20 @@ bool FRenderDevice::Initialize(const FRenderDeviceDesc& Desc)
             SubmissionThread.Reset();
         }
     }
+
+    const bool bRetirementFenceCreated = ExecuteRHICommand([this]()
+    {
+        GraphicsRetirementFence = Device->CreateFence();
+        return GraphicsRetirementFence.IsValid();
+    });
+    if (!bRetirementFenceCreated)
+    {
+        GraphicsRetirementFence.Reset();
+        TELOS_LOG(LogCore, Warning,
+            "[RenderCore] Failed to create graphics retirement timeline; deferred scene resources "
+            "will use the conservative synchronization fallback.");
+    }
+    LastGraphicsRetirementValue = 0;
     return true;
 }
 
@@ -233,6 +263,11 @@ void FRenderDevice::Shutdown()
 {
     if (!Device.IsValid())
     {
+        if (GeometryBufferPool.IsValid())
+            GeometryBufferPool->Shutdown();
+        GeometryBufferPool.Reset();
+        GraphicsRetirementFence.Reset();
+        LastGraphicsRetirementValue = 0;
         if (SubmissionThread.IsValid())
         {
             SubmissionThread->Stop();
@@ -243,11 +278,31 @@ void FRenderDevice::Shutdown()
 
     auto ShutdownDevice = [this]()
     {
-        if (Device.IsValid() && Device->IsInitialized())
+        if (Device.IsValid())
         {
-            Device->WaitIdle();
-            Device->Shutdown();
+            if (Device->IsInitialized())
+                Device->WaitIdle();
+
+            // Geometry ranges are only reclaimed after frame owners have been
+            // released. At shutdown, idle the device before destroying the pages.
+            if (GeometryBufferPool.IsValid())
+                GeometryBufferPool->Shutdown();
+            GeometryBufferPool.Reset();
+
+            // The fence is an RHI object whose destructor calls the live
+            // device interface. Release it before destroying the native device.
+            GraphicsRetirementFence.Reset();
+            LastGraphicsRetirementValue = 0;
+
+            if (Device->IsInitialized())
+                Device->Shutdown();
         }
+        else
+        {
+            GraphicsRetirementFence.Reset();
+            LastGraphicsRetirementValue = 0;
+        }
+
         Device.Reset();
         return true;
     };
@@ -282,13 +337,26 @@ void FRenderDevice::WaitIdle()
     });
 }
 
-bool FRenderDevice::ExecuteRHICommand(std::function<bool()> Command)
+bool FRenderDevice::ExecuteRHICommand(FExecuteRHICommand Command)
 {
-    if (!Command)
+    if (!Command.IsBound())
         return false;
     if (SubmissionThread.IsValid())
-        return SubmissionThread->ExecuteSync(std::move(Command));
-    return Command();
+        return SubmissionThread->ExecuteSync(eastl::move(Command));
+    return Command.Execute();
+}
+
+bool FRenderDevice::ExecuteRHICommand(FExecuteRHICommandWithDevice Command)
+{
+    if (!Command.IsBound())
+        return false;
+
+    FExecuteRHICommand WrappedCommand;
+    WrappedCommand.BindLambda([this, Command = eastl::move(Command)]() mutable
+    {
+        return Device.IsValid() && Device->IsInitialized() && Command.Execute(*Device);
+    });
+    return ExecuteRHICommand(eastl::move(WrappedCommand));
 }
 
 bool FRenderDevice::IsInitialized() const
@@ -305,6 +373,22 @@ ERenderGraphicsAPI FRenderDevice::GetGraphicsAPI() const
 {
     return IsInitialized() ? FromRHIGraphicsAPI(Device->GetGraphicsAPI())
         : ERenderGraphicsAPI::Default;
+}
+
+uint64_t FRenderDevice::GetNextGraphicsRetirementValue() const
+{
+    const uint64_t LastValue = LastGraphicsRetirementValue.load(std::memory_order_relaxed);
+    return LastValue == std::numeric_limits<uint64_t>::max() ? 0 : LastValue + 1;
+}
+
+void FRenderDevice::CommitGraphicsRetirementValue(uint64_t Value)
+{
+    uint64_t LastValue = LastGraphicsRetirementValue.load(std::memory_order_relaxed);
+    while (Value > LastValue
+        && !LastGraphicsRetirementValue.compare_exchange_weak(
+            LastValue, Value, std::memory_order_release, std::memory_order_relaxed))
+    {
+    }
 }
 
 IRHIDevice* FRenderDevice::GetRHI() const

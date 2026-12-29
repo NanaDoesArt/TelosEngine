@@ -7,11 +7,69 @@
 #include <bit>
 #include <concepts>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
 
 // Integral values use little-endian byte order. Signed values preserve their bit pattern.
 namespace SerializationDetail
 {
+    // std::in_range intentionally excludes wchar_t in some standard-library
+    // implementations (including MSVC). Use the widest standard integer types
+    // instead; intmax_t/uintmax_t can represent every standard integer type.
+    template <typename TTo, typename TFrom>
+    constexpr bool IsRepresentableAs(TFrom Value) noexcept
+    {
+        static_assert(std::is_integral_v<TTo> && std::is_integral_v<TFrom>);
+
+        if constexpr (std::is_signed_v<TFrom>)
+        {
+            const std::intmax_t SignedValue = static_cast<std::intmax_t>(Value);
+            if constexpr (std::is_signed_v<TTo>)
+            {
+                return SignedValue >= static_cast<std::intmax_t>(std::numeric_limits<TTo>::lowest()) &&
+                       SignedValue <= static_cast<std::intmax_t>(std::numeric_limits<TTo>::max());
+            }
+            else
+            {
+                return SignedValue >= 0 &&
+                       static_cast<std::uintmax_t>(SignedValue) <=
+                           static_cast<std::uintmax_t>(std::numeric_limits<TTo>::max());
+            }
+        }
+        else
+        {
+            const std::uintmax_t UnsignedValue = static_cast<std::uintmax_t>(Value);
+            return UnsignedValue <= static_cast<std::uintmax_t>(std::numeric_limits<TTo>::max());
+        }
+    }
+
+    template <typename T>
+    bool SerializeIntegral(FArchive& Archive, T& Value);
+
+    template <typename TWire, typename TValue>
+    FArchive& SerializeFixedWidthIntegral(FArchive& Archive, TValue& Value)
+    {
+        TWire Encoded{};
+        if (Archive.IsSaving())
+        {
+            if (!IsRepresentableAs<TWire>(Value))
+            {
+                Archive.SetError();
+                return Archive;
+            }
+            Encoded = static_cast<TWire>(Value);
+        }
+        SerializeIntegral(Archive, Encoded);
+        if (Archive.IsLoading() && !Archive.IsError())
+        {
+            if (!IsRepresentableAs<TValue>(Encoded))
+                Archive.SetError();
+            else
+                Value = static_cast<TValue>(Encoded);
+        }
+        return Archive;
+    }
+
     template <typename T>
     bool SerializeIntegral(FArchive& Archive, T& Value)
     {
@@ -49,6 +107,30 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
 {
     SerializationDetail::SerializeIntegral(Archive, Value);
     return Archive;
+}
+
+// Platform-sized integers have canonical wire widths: short=16, int=32,
+// long/long long=64, wchar_t=32 bits (range-checked on load).
+inline FArchive& operator<<(FArchive& A, short& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int16_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned short& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint16_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, int& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int32_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned int& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint32_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, long long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<int64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, unsigned long long& V)
+{ return SerializationDetail::SerializeFixedWidthIntegral<uint64_t>(A, V); }
+inline FArchive& operator<<(FArchive& A, wchar_t& V)
+{
+    using TWire = std::conditional_t<std::is_signed_v<wchar_t>, int32_t, uint32_t>;
+    return SerializationDetail::SerializeFixedWidthIntegral<TWire>(A, V);
 }
 
 inline FArchive& operator<<(FArchive& Archive, bool& Value)
@@ -106,6 +188,21 @@ inline FArchive& operator<<(FArchive& Archive, T& Value)
     if (!Value.Serialize(Archive)) Archive.SetError();
     return Archive;
 }
+
+// Returns whether a reflected property participates in the current archive purpose.
+// Persistent archives omit Transient properties. Duplicate archives omit
+// DuplicateTransient properties while retaining ordinary Transient properties.
+Serialization_API bool ShouldSerializeReflectedProperty(
+    const FArchive& Archive,
+    const FPropertyInfo& Property);
+
+// Serializes the declared properties of a reflected struct or class. Class values here
+// are metadata views over an existing instance; object construction and object-reference
+// identity remain the responsibility of the object runtime.
+Serialization_API bool SerializeReflectedProperties(
+    FArchive& Archive,
+    void* Value,
+    const FTypeInfoHandle& Type);
 
 // Serializes an ordinary reflected struct by visiting its registered properties, or
 // an enum using its registered C++ underlying integer type. TArray<T> and TMap<K, V>

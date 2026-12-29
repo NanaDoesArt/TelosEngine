@@ -12,10 +12,9 @@ namespace
         float UV[2];
     };
 
-    constexpr const char* SurfaceTextureShader = R"(
-Texture2D<float4> u_sceneTexture;
-SamplerState u_sceneSampler;
-
+    // Keep stage modules separate so fragment-only resources are not reflected
+    // as vertex-stage bindings merely because both entry points share one source.
+    constexpr const char* SurfaceTextureVertexShader = R"(
 struct VertexInput
 {
     float2 Position : POSITION;
@@ -28,11 +27,6 @@ struct VertexOutput
     float2 UV : TEXCOORD0;
 };
 
-struct FragmentInput
-{
-    float2 UV : TEXCOORD0;
-};
-
 [shader("vertex")]
 VertexOutput VSMain(VertexInput input)
 {
@@ -41,11 +35,62 @@ VertexOutput VSMain(VertexInput input)
     output.UV = input.UV;
     return output;
 }
+)";
+
+    constexpr const char* SurfaceTextureFragmentShader = R"(
+Texture2D<float4> u_sceneTexture;
+SamplerState u_sceneSampler;
+
+struct FragmentInput
+{
+    float4 Position : SV_Position;
+    float2 UV : TEXCOORD0;
+};
+
+float Luma(float3 Color)
+{
+    return dot(Color, float3(0.299, 0.587, 0.114));
+}
 
 [shader("fragment")]
 float4 PSMain(FragmentInput input) : SV_Target0
 {
-    return u_sceneTexture.Sample(u_sceneSampler, input.UV);
+    float4 Center = u_sceneTexture.Sample(u_sceneSampler, input.UV);
+#if defined(SURFACE_ENABLE_FXAA)
+    uint TextureWidth = 0;
+    uint TextureHeight = 0;
+    u_sceneTexture.GetDimensions(TextureWidth, TextureHeight);
+    float2 Texel = 1.0 / float2(TextureWidth, TextureHeight);
+    float3 RGBNW = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(-1.0, -1.0)).rgb;
+    float3 RGBNE = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(1.0, -1.0)).rgb;
+    float3 RGBSW = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(-1.0, 1.0)).rgb;
+    float3 RGBSE = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(1.0, 1.0)).rgb;
+    float LumaNW = Luma(RGBNW);
+    float LumaNE = Luma(RGBNE);
+    float LumaSW = Luma(RGBSW);
+    float LumaSE = Luma(RGBSE);
+    float LumaM = Luma(Center.rgb);
+    float LumaMin = min(LumaM, min(min(LumaNW, LumaNE), min(LumaSW, LumaSE)));
+    float LumaMax = max(LumaM, max(max(LumaNW, LumaNE), max(LumaSW, LumaSE)));
+    float2 Direction;
+    Direction.x = -((LumaNW + LumaNE) - (LumaSW + LumaSE));
+    Direction.y = ((LumaNW + LumaSW) - (LumaNE + LumaSE));
+    float DirectionReduce = max((LumaNW + LumaNE + LumaSW + LumaSE) * 0.0625, 1.0 / 128.0);
+    float ReciprocalDirectionMin = 1.0 / (min(abs(Direction.x), abs(Direction.y)) + DirectionReduce);
+    Direction = clamp(Direction * ReciprocalDirectionMin,
+        float2(-8.0, -8.0), float2(8.0, 8.0)) * Texel;
+    float3 RGBa = 0.5 * (
+        u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * (1.0 / 3.0 - 0.5)).rgb
+        + u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * (2.0 / 3.0 - 0.5)).rgb);
+    float3 RGBb = RGBa * 0.5 + 0.25 * (
+        u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * -0.5).rgb
+        + u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * 0.5).rgb);
+    float LumaB = Luma(RGBb);
+    float3 Result = (LumaB < LumaMin || LumaB > LumaMax) ? RGBa : RGBb;
+    return float4(Result, Center.a);
+#else
+    return Center;
+#endif
 }
 )";
 }
@@ -80,6 +125,8 @@ bool FSurfaceTextureViewport::Create(
 
     // Clamp prevents linear filtering at v=0 from wrapping to the final row.
     FRHISamplerDesc SamplerDesc;
+    // FXAA operates on the linearly sampled scene image; Nearest preserves
+    // point sampling, while Bilinear and FXAA both use linear filtering.
     const ERHIFilter Filter = UpscalingFilter == ERenderUpscalingFilter::Nearest
         ? ERHIFilter::Nearest : ERHIFilter::Linear;
     SamplerDesc.MinFilter = Filter;
@@ -109,19 +156,22 @@ bool FSurfaceTextureViewport::Create(
     }
 
     FShaderProgramSourceDesc ShaderDesc;
-    ShaderDesc.VertexSource = SurfaceTextureShader;
-    ShaderDesc.FragmentSource = SurfaceTextureShader;
+    ShaderDesc.VertexSource = SurfaceTextureVertexShader;
+    ShaderDesc.FragmentSource = SurfaceTextureFragmentShader;
+    if (UpscalingFilter == ERenderUpscalingFilter::FXAA)
+        ShaderDesc.Definitions.Add("SURFACE_ENABLE_FXAA=1");
     ShaderDesc.VertexEntryPoint = "VSMain";
     ShaderDesc.FragmentEntryPoint = "PSMain";
     ShaderDesc.DebugName = "SurfaceTextureComposite";
-    if (!ShaderPrograms.CreateProgram(Device, ShaderDesc, Program))
+    DrawItem.Program = MakeShared<FShaderProgram>();
+    if (!ShaderPrograms.CreateProgram(Device, ShaderDesc, *DrawItem.Program))
     {
         TELOS_LOG(LogCore, Error, "[Surface] Failed to create the scene-texture composition shader.");
         Destroy();
         return false;
     }
 
-    for (const FShaderProgramParameter& Parameter : Program.GetParameters())
+    for (const FShaderProgramParameter& Parameter : DrawItem.Program->GetParameters())
     {
         if (Parameter.Kind != ERenderShaderParameterKind::Texture
             && Parameter.Kind != ERenderShaderParameterKind::Sampler)
@@ -129,7 +179,7 @@ bool FSurfaceTextureViewport::Create(
             continue;
         }
 
-        TextureBinding = Program.FindTextureBinding(Parameter.Name.CStr());
+        TextureBinding = DrawItem.Program->FindTextureBinding(Parameter.Name.CStr());
         if (TextureBinding)
             break;
     }
@@ -142,6 +192,13 @@ bool FSurfaceTextureViewport::Create(
         return false;
     }
 
+    FRenderPipelineState MaterialPipelineState;
+    MaterialPipelineState.CullMode = ERenderCullMode::None;
+    MaterialPipelineState.bDepthTest = false;
+    MaterialPipelineState.bDepthWrite = false;
+    MaterialPipelineState.bBlendEnabled = false;
+    DrawItem.PipelineState = MaterialPipelineState;
+
     if (!CreateQuad(InTexture.GetDesc().Width, InTexture.GetDesc().Height))
     {
         TELOS_LOG(LogCore, Error, "[Surface] Failed to create the scene-texture composition geometry.");
@@ -149,14 +206,31 @@ bool FSurfaceTextureViewport::Create(
         return false;
     }
 
+    DrawItem.VertexBuffer = Quad;
+    DrawItem.VertexCount = 6;
+    FDrawTextureBinding& TextureDrawBinding = DrawItem.TextureBindings.Emplace();
+    TextureDrawBinding.Stage = 0;
+    TextureDrawBinding.SamplerUniform = *TextureBinding;
+    TextureDrawBinding.BorrowedTexture = &InTexture;
+
     return true;
 }
 
 void FSurfaceTextureViewport::Destroy()
 {
+    DrawList.Clear();
+    EmitState.Reset();
     Pass.Reset();
-    Quad.Destroy();
-    Program.Destroy();
+
+    DrawItem.TextureBindings.Empty();
+    DrawItem.VertexBuffer.Reset();
+    if (DrawItem.Program.IsValid())
+        DrawItem.Program->Destroy();
+    DrawItem.Program.Reset();
+    if (Quad.IsValid())
+        Quad->Destroy();
+    Quad.Reset();
+
     TextureBinding = nullptr;
     Texture = nullptr;
     Target = nullptr;
@@ -169,27 +243,125 @@ void FSurfaceTextureViewport::Render(FSurfaceRenderContext& Context)
     if (!IsViewportValid() || &Context.Target != Target)
         return;
 
-    Pass->Begin(*Target, GetPresentationRect(), false);
+    if (!Pass->Begin(*Target, GetPresentationRect(), false))
+    {
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to begin the scene-texture composition pass.");
+        return;
+    }
 
-    FRenderPipelineState PipelineState;
-    PipelineState.CullMode = ERenderCullMode::None;
-    PipelineState.bDepthTest = false;
-    PipelineState.bDepthWrite = false;
-    PipelineState.bBlendEnabled = false;
+    DrawList.Clear();
+    FDrawPacket& Packet = DrawList.AddPacket();
+    if (DrawItem.BuildDrawPacket(*DrawItem.Program, Packet, DrawItem.Program))
+    {
+        DrawList.Emit(*Pass, EmitState);
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] Failed to prepare the scene-texture composition draw packet.");
+    }
+    DrawList.Clear();
+    EmitState.Reset();
+    if (!Pass->End(Context.bIsFinalLayer))
+        TELOS_LOG(LogCore, Warning, "[Surface] Failed to end the scene-texture composition pass.");
+}
 
-    Pass->SetPipelineState(PipelineState);
-    Pass->BindVertexBuffer(Quad);
-    Pass->BindProgram(Program);
-    Pass->BindTexture(0, *TextureBinding, *Texture);
-    Pass->Draw(6);
-    Pass->End();
+bool FSurfaceTextureViewport::AddToRenderGraph(
+    FRDGBuilder& Graph,
+    FSurfaceRenderContext& Context,
+    FRDGTextureRef Output,
+    bool bFinalLayer,
+    bool bClearBeforeDraw)
+{
+    if (!IsViewportValid() || &Context.Target != Target || !Output || !Texture)
+        return false;
+
+    FRDGTextureRef Source = Graph.RegisterExternalTexture(
+        *Texture, ERHIResourceState::ShaderResource);
+    if (!Source)
+        return false;
+
+    const FIntRect PresentationRect = GetPresentationRect();
+    FRDGPassDesc PassDesc;
+    PassDesc.Name = Definition.DebugName;
+    PassDesc.Type = ERDGPassType::Graphics;
+
+    FRDGTextureAccess& OutputAccess = PassDesc.Textures.Emplace();
+    OutputAccess.Texture = Output;
+    // A later layer loads the existing window contents, so declare the
+    // read-modify-write dependency explicitly. A clearing first layer is write-only.
+    OutputAccess.Access = bClearBeforeDraw
+        ? ERDGResourceAccess::Write : ERDGResourceAccess::ReadWrite;
+    OutputAccess.State = ERHIResourceState::ShaderResource;
+
+    FRDGTextureAccess& SourceAccess = PassDesc.Textures.Emplace();
+    SourceAccess.Texture = Source;
+    SourceAccess.Access = ERDGResourceAccess::Read;
+    SourceAccess.State = ERHIResourceState::ShaderResource;
+
+    PassDesc.Execute.BindLambda(
+        [this, Output, PresentationRect, bFinalLayer, bClearBeforeDraw, &Context]
+        (FRDGPassContext& PassContext)
+        {
+            FRenderTargetResource* RenderTarget = PassContext.GetRenderTargetResource(Output);
+            if (!RenderTarget || !RenderTarget->GetPrimaryPass())
+                return false;
+
+            DrawList.Clear();
+            FDrawPacket& Packet = DrawList.AddPacket();
+            if (!DrawItem.BuildDrawPacket(*DrawItem.Program, Packet, DrawItem.Program))
+            {
+                DrawList.Clear();
+                return false;
+            }
+            if (!DrawList.PrepareForPass(*RenderTarget->GetPrimaryPass()))
+            {
+                DrawList.Clear();
+                return false;
+            }
+
+            RenderTarget->GetPrimaryPass()->SetClearColor(Context.BackgroundColor);
+            FRenderPass* ActivePass = PassContext.BeginRenderPass(
+                Output, PresentationRect, bClearBeforeDraw);
+            if (!ActivePass)
+            {
+                DrawList.Clear();
+                return false;
+            }
+
+            DrawList.Emit(*ActivePass, EmitState);
+            DrawList.Clear();
+            EmitState.Reset();
+            return PassContext.EndRenderPass(bFinalLayer);
+        });
+
+    return Graph.AddPass(PassDesc);
+}
+
+bool FSurfaceTextureViewport::CoversSurfaceOpaque(const FSurfaceRenderContext& Context) const
+{
+    if (!Definition.bFillSurface || !IsViewportValid() || !Target
+        || &Context.Target != Target)
+    {
+        return false;
+    }
+
+    // Render() uses bBlendEnabled=false, so coverage is opaque regardless of
+    // sampled alpha. Verify the mapped viewport really reaches every target edge.
+    const FIntRect PresentationRect = GetPresentationRect();
+    const FIntRect TargetRect = Target->GetRect();
+    return PresentationRect.Min.X <= TargetRect.Min.X
+        && PresentationRect.Min.Y <= TargetRect.Min.Y
+        && PresentationRect.Max.X >= TargetRect.Max.X
+        && PresentationRect.Max.Y >= TargetRect.Max.Y;
 }
 
 bool FSurfaceTextureViewport::IsViewportValid() const
 {
     return Target && Target->IsValid() && Target->IsWindowTarget()
         && Texture && Texture->IsValid()
-        && Pass.IsValid() && Quad.IsValid() && Program.IsValid()
+        && Pass.IsValid() && Quad.IsValid() && Quad->IsValid()
+        && DrawItem.Program.IsValid() && DrawItem.Program->IsValid()
         && TextureBinding && !Definition.Rect.IsEmpty();
 }
 
@@ -274,7 +446,9 @@ bool FSurfaceTextureViewport::CreateQuad(uint32_t TextureWidth, uint32_t Texture
         static_cast<uint16_t>(offsetof(FSurfaceTextureVertex, UV))
     };
 
-    return Quad.Create(*Device, VertexDesc, Vertices);
+    if (!Quad.IsValid())
+        Quad = MakeShared<FVertexBuffer>();
+    return Quad->Create(*Device, VertexDesc, Vertices);
 }
 
 void FSurfaceTextureViewport::ClampRectToTarget()

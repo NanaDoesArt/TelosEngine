@@ -48,6 +48,9 @@ public:
     {
         if (Definition.GameResolution.X > 0 && Definition.GameResolution.Y > 0)
             return Definition.GameResolution;
+        if (LastFramebufferWidth > 0 && LastFramebufferHeight > 0)
+            return FIntPoint(LastFramebufferWidth, LastFramebufferHeight);
+
         int32 Width = 0;
         int32 Height = 0;
         GetFramebufferSize(Width, Height);
@@ -114,6 +117,8 @@ private:
 
     FSurfaceWindowDefinition Definition;
     FWindow* NativeWindow = nullptr; // FApplication owns the native FWindow.
+    int32 LastFramebufferWidth = 0;
+    int32 LastFramebufferHeight = 0;
 
     TUniquePtr<FSurfaceRenderTarget> RenderTarget;
     TUniquePtr<FSurfaceCompositor> Compositor;

@@ -4,6 +4,8 @@
 #include "Viewport/SurfaceViewport.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/ShaderProgramFactory.h"
+#include "RenderCore/DrawItem.h"
+#include "RenderCore/DrawList.h"
 
 class Surface_API FSurfaceTextureViewport : public ISurfaceViewport
 {
@@ -26,6 +28,13 @@ public:
     const char* GetLayerName() const override { return Definition.DebugName.CStr(); }
     int32_t GetSortOrder() const override { return Definition.SortOrder; }
     void Render(FSurfaceRenderContext& Context) override;
+    bool AddToRenderGraph(
+        FRDGBuilder& Graph,
+        FSurfaceRenderContext& Context,
+        FRDGTextureRef Output,
+        bool bFinalLayer,
+        bool bClearBeforeDraw) override;
+    bool CoversSurfaceOpaque(const FSurfaceRenderContext& Context) const override;
 
     const FSurfaceViewportDefinition& GetViewportDefinition() const override { return Definition; }
     FIntRect GetViewportRect() const override { return Definition.Rect; }
@@ -51,7 +60,9 @@ private:
     FTexture* Texture = nullptr;
     FSurfaceViewportDefinition Definition;
     TUniquePtr<FRenderPass> Pass;
-    FVertexBuffer Quad;
-    FShaderProgram Program;
+    TSharedPtr<FVertexBuffer> Quad;
+    FDrawItem DrawItem;
+    FDrawList DrawList;
+    FDrawEmitState EmitState;
     FShaderUniform* TextureBinding = nullptr;
 };

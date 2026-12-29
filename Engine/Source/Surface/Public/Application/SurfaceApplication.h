@@ -6,6 +6,9 @@
 #include "Templates/SmartPointer.h"
 #include "Window/SurfaceWindow.h"
 
+#include <functional>
+#include <mutex>
+
 class FSurfaceRenderer;
 class FSurfaceWindowManager;
 class FRenderDevice;
@@ -29,9 +32,20 @@ public:
     // Pumps platform events, updates render-target sizes, and routes input.
     void Tick();
 
-    // Renders all registered windows inside the frame opened by Engine.
-    // DeltaSeconds is used by animated layers.
+    // Execute scene rendering and Surface composition as one serialized render-state
+    // operation. The callback runs immediately before the window compositor.
+    void RenderFrame(
+        float DeltaSeconds,
+        const std::function<void()>& BeforeSurfaceRender,
+        double* OutSurfaceRenderMs = nullptr);
+    // Renders all registered windows inside a serialized render-state operation.
     void Render(float DeltaSeconds);
+
+    using FRenderStateLock = std::unique_lock<std::recursive_mutex>;
+    FRenderStateLock LockRenderState()
+    {
+        return FRenderStateLock(RenderStateMutex);
+    }
 
     bool AddWindow(const TSharedRef<SurfaceWindow>& Window, bool bShowImmediately = true);
     bool DestroyWindow(const TSharedRef<SurfaceWindow>& Window);
@@ -51,6 +65,7 @@ private:
     FSurfaceApplication() = default;
     ~FSurfaceApplication();
 
+    std::recursive_mutex RenderStateMutex;
     TArray<TSharedRef<SurfaceWindow>> Windows;
     TArray<FApplicationEvent> PendingEvents;
     TUniquePtr<FSurfaceRenderer> SurfaceRenderer;

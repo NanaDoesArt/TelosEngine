@@ -6,7 +6,9 @@
 struct Core_API FPlatformProcess
 {
     // Loads a dynamic library (.dll on Windows, .so on Linux, .dylib on macOS)
-    static void* GetDllHandle(const FString& ModuleName);
+    // Loads the project-staged module next to the running executable.
+    // OutError receives the platform loader diagnostic when loading fails.
+    static void* GetDllHandle(const FString& ModuleName, FString* OutError = nullptr);
     static void FreeDllHandle(void* DllHandle);
     static void* GetDllExport(void* DllHandle, const char* ProcName);
 
@@ -26,7 +28,13 @@ struct Core_API FPlatformProcess
         const FString& Executable,
         const TArray<FString>& Arguments,
         const FString& WorkingDirectory,
-        int32_t& OutReturnCode);
+        int32_t& OutReturnCode,
+        FString* OutError = nullptr);
+
+    // Adds the executable's directory to the dynamic-library search path inherited by
+    // child processes. Windows already searches the application directory by default;
+    // POSIX platforms update their loader-path environment variable. Repeated calls are safe.
+    static bool AddExecutableDirectoryToLibrarySearchPath(const FString& Executable);
 
     // Sleeps the calling thread. Negative values return immediately.
     static void SleepSeconds(double Seconds);

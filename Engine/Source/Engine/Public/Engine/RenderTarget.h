@@ -55,8 +55,8 @@ public:
     // texture as GetRenderTargetTexture(); cubemaps and similar may differ.
     virtual const FTexture* GetShaderResourceTexture() const;
 
-    // Returns an RDG-visible texture for this target. External-target registration
-    // arrives with the render-graph executor; until then this returns null.
+    // Registers this target-owned texture with the graph. The target must remain
+    // alive until graph execution has completed.
     virtual FRDGTextureRef GetRenderTargetTexture(FRDGBuilder& GraphBuilder) const;
 
     virtual FIntPoint GetSizeXY() const = 0;

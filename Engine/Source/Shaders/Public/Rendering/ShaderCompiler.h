@@ -11,6 +11,16 @@ enum class EShaderStage : uint8_t
     Compute
 };
 
+enum class EShaderCompilerBackend : uint8_t
+{
+    Vulkan,
+    Direct3D11,
+    Direct3D12,
+    Metal,
+    OpenGL,
+    OpenGLES
+};
+
 enum class EShaderScalarType : uint8_t
 {
     Unknown,
@@ -29,6 +39,9 @@ struct FShaderInterfaceVariable
     uint32_t Location = 0;
     EShaderScalarType ScalarType = EShaderScalarType::Unknown;
     uint8_t ComponentCount = 0;
+    uint8_t RowCount = 1;
+    uint8_t ColumnCount = 1;
+    uint16_t ArrayCount = 1;
     bool bSystemValue = false;
 };
 
@@ -36,6 +49,12 @@ struct FShaderStageInterface
 {
     TArray<FShaderInterfaceVariable> Inputs;
     TArray<FShaderInterfaceVariable> Outputs;
+};
+
+struct FShaderEntryPointDesc
+{
+    FString Name;
+    EShaderStage Stage = EShaderStage::Vertex;
 };
 
 enum class EShaderParameterKind : uint8_t
@@ -83,17 +102,45 @@ enum class EShaderResourceDimension : uint8_t
     ByteAddressBuffer
 };
 
-// Register shifts applied when Slang assigns descriptor bindings for
-// descriptor-based targets (SPIR-V). Register N of a class is emitted at
-// binding N + shift; reflection reports BindingSlot = N.
+// Engine-owned descriptor-space assignment follows HLSL register classes:
+// b = constant buffers, t = all SRVs (textures and read-only buffers),
+// s = samplers, and u = writable storage resources. Space 0 is reserved for
+// constant buffers: graphics dynamic constant buffers are root descriptors
+// there, while compute constant buffers form a descriptor set there (the two
+// never coexist in one pipeline). Each other class gets a contiguous space so
+// NRI/Vulkan can map spaces 1:1 without large gaps or colliding with root space.
+namespace ShaderRegisterSpaces
+{
+    constexpr uint32_t UniformBuffer = 0;
+    constexpr uint32_t Texture = 1;
+    constexpr uint32_t Sampler = 2;
+    constexpr uint32_t Storage = 3;
+}
+
+// While compiling descriptor-based targets, Slang needs one binding namespace
+// so independently registered HLSL classes do not collide. Engine::Shaders
+// shifts each class by a disjoint stride during compilation, then lowers the
+// shifted bindings back into (RegisterSpace, binding) pairs in the target
+// module and reflection.
+constexpr uint32_t ShaderBindingClassStride = 1024;
+
 struct FShaderBindingShifts
 {
     uint32_t UniformBuffer = 0;
     uint32_t Texture = 0;
     uint32_t Sampler = 0;
     uint32_t Storage = 0;
-    uint32_t DescriptorSet = 0;
 };
+
+inline FShaderBindingShifts MakeEngineBindingShifts()
+{
+    FShaderBindingShifts Shifts;
+    Shifts.UniformBuffer = 0;
+    Shifts.Texture = ShaderBindingClassStride;
+    Shifts.Sampler = ShaderBindingClassStride * 2;
+    Shifts.Storage = ShaderBindingClassStride * 3;
+    return Shifts;
+}
 
 // Reflected global shader parameter. Uniform members are reported as individual
 // parameters (matching the binding names a renderer sets by name); textures,
@@ -101,6 +148,8 @@ struct FShaderBindingShifts
 struct FShaderStageParameter
 {
     FString Name;
+    // Name of the containing cbuffer for uniform members (e.g. ViewParameters).
+    FString BufferName;
     FString TypeName;
     EShaderParameterKind Kind = EShaderParameterKind::Uniform;
     EShaderParameterValueType ValueType = EShaderParameterValueType::Unknown;
@@ -111,16 +160,22 @@ struct FShaderStageParameter
     uint16_t ArrayCount = 1;
     uint32_t Offset = 0;
     uint32_t Size = 0;
-    // Binding index reported by Slang reflection for the compile target,
-    // including any FShaderBindingShifts.
+    // Descriptor register space / descriptor set assigned by the engine binding
+    // model (ShaderRegisterSpaces). Unused for plain uniform members, which
+    // inherit their constant buffer's space and binding.
+    uint32_t RegisterSpace = 0;
+    // Binding number within RegisterSpace after the engine has lowered Slang's
+    // compilation-only class shifts back to the original register number.
     uint32_t BindingIndex = 0;
-    // Canonical backend-independent resource slot: the register number
-    // (BindingIndex minus the class shift). A texture and its sampler declared
-    // as a pair (t0/s0) share a slot. For targets that report descriptor-table
-    // slots instead of register classes (GLSL), slots are assigned by ordinal.
+    // Canonical backend-independent resource slot shared by a texture and its
+    // sampler pair. For targets that report descriptor-table slots instead of
+    // register classes (GLSL), slots are assigned by ordinal.
     uint32_t BindingSlot = 0;
     EShaderParameterAccess Access = EShaderParameterAccess::None;
     EShaderResourceDimension Dimension = EShaderResourceDimension::Unknown;
+    // Byte stride of one structured-buffer element, as reported/derived from
+    // Slang's reflected element layout. Zero means the layout is unavailable.
+    uint32_t ElementStride = 0;
     bool bUsed = false;
 };
 
@@ -143,6 +198,8 @@ struct FShaderCompileDesc
     FString EntryPoint;
     EShaderStage Stage = EShaderStage::Vertex;
     FString OutputPath;
+    // Optional explicit sidecar paths used by cooked shader catalogs.
+    FString ReflectionPath;
     FString DependencyFilePath;
 
     // Optional override. When empty, the engine resolves its checked-in BuildTools
@@ -162,6 +219,9 @@ struct FShaderCompileDesc
 
     // Preserve the generated target output for inspection after program creation.
     bool bKeepIntermediate = false;
+    // Build tools can retain the reflection and dependency sidecars next to cooked output.
+    bool bKeepReflectionJson = false;
+    bool bKeepDependencyFile = false;
 
     bool IsValid() const;
 };
@@ -210,6 +270,20 @@ struct FShaderProgramBinary
 class Shaders_API FShaderCompiler
 {
 public:
+    // Applies the engine's canonical Slang target, profile, matrix convention,
+    // and resource-binding shifts for a graphics backend.
+    static bool ConfigureCompileTarget(
+        EShaderCompilerBackend Backend,
+        FShaderCompileDesc& InOutDesc);
+
+    // Discovers every [shader(...)] entry point declared by one Slang source file.
+    // The Slang compiler performs language parsing; Engine::Shaders interprets
+    // its reflection so cooker and runtime use identical source discovery.
+    static bool DiscoverEntryPoints(
+        const FShaderCompileDesc& SourceDesc,
+        TArray<FShaderEntryPointDesc>& OutEntryPoints,
+        TArray<FString>* OutDependencies = nullptr);
+
     // Compiles Slang entry points directly to the selected target representation.
     // RHI consumes the resulting format-tagged code without a second compile step.
     static bool CompileToTarget(
@@ -229,4 +303,17 @@ public:
     static bool CompileComputeToTarget(
         const FShaderCompileDesc& Desc,
         FShaderStageReflection* OutReflection = nullptr);
+
+    // Loads a stage that was previously produced by CompileToTarget/CookProject.
+    // No compiler process is launched; the existing binary and Slang reflection
+    // sidecar are validated and reconstructed into the same runtime metadata.
+    static bool LoadCompiledStage(
+        const FString& OutputPath,
+        const FString& ReflectionPath,
+        const FString& DependencyFilePath,
+        EShaderStage Stage,
+        const FString& EntryPoint,
+        const FShaderBindingShifts& BindingShifts,
+        FShaderStageInterface* OutInterface,
+        FShaderStageReflection* OutReflection);
 };

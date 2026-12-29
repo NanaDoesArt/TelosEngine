@@ -40,6 +40,48 @@ namespace
         return TypeName ? TypeName : "void";
     }
 
+    void AppendPropertyValueType(FString& Text, const FPropertyValueInfo& Value)
+    {
+        switch (Value.Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference:
+            Text.Append("engine object");
+            break;
+        case EPropertyValueKind::Array:
+            Text.Append("array of ");
+            if (Value.Array.ElementValueInfo)
+                AppendPropertyValueType(Text, *Value.Array.ElementValueInfo);
+            else
+                Text.Append(Value.Array.ElementType
+                    ? Value.Array.ElementType->Name.CStr()
+                    : (Value.Array.ElementTypeName ? Value.Array.ElementTypeName : "<unresolved>"));
+            break;
+        case EPropertyValueKind::Map:
+            Text.Append("map<");
+            if (Value.Map.KeyValueInfo)
+                AppendPropertyValueType(Text, *Value.Map.KeyValueInfo);
+            else
+                Text.Append(Value.Map.KeyType
+                    ? Value.Map.KeyType->Name.CStr()
+                    : (Value.Map.KeyTypeName ? Value.Map.KeyTypeName : "<unresolved>"));
+            Text.Append(", ");
+            if (Value.Map.MappedValueInfo)
+                AppendPropertyValueType(Text, *Value.Map.MappedValueInfo);
+            else
+                Text.Append(Value.Map.ValueType
+                    ? Value.Map.ValueType->Name.CStr()
+                    : (Value.Map.ValueTypeName ? Value.Map.ValueTypeName : "<unresolved>"));
+            Text.Append(">");
+            break;
+        case EPropertyValueKind::Value:
+        default:
+            Text.Append(Value.Type
+                ? Value.Type->Name.CStr()
+                : (Value.TypeName ? Value.TypeName : "<unresolved>"));
+            break;
+        }
+    }
+
     // '[const ]<Type>[*|&|&&]', the way the parameter or result is declared.
     FString SpellType(const char* Name, bool bConst, bool bPointer, bool bPointerConst, bool bReference, bool bRValueReference)
     {
@@ -134,20 +176,29 @@ namespace ReflectionInspection
             else if (Property.Array.IsArray())
             {
                 Text.Append("array of ");
-                Text.Append(Property.Array.ElementType
-                    ? Property.Array.ElementType->Name.CStr()
-                    : (Property.Array.ElementTypeName ? Property.Array.ElementTypeName : "<unresolved>"));
+                if (Property.Array.ElementValueInfo)
+                    AppendPropertyValueType(Text, *Property.Array.ElementValueInfo);
+                else
+                    Text.Append(Property.Array.ElementType
+                        ? Property.Array.ElementType->Name.CStr()
+                        : (Property.Array.ElementTypeName ? Property.Array.ElementTypeName : "<unresolved>"));
             }
             else if (Property.Map.IsMap())
             {
                 Text.Append("map<");
-                Text.Append(Property.Map.KeyType
-                    ? Property.Map.KeyType->Name.CStr()
-                    : (Property.Map.KeyTypeName ? Property.Map.KeyTypeName : "<unresolved>"));
+                if (Property.Map.KeyValueInfo)
+                    AppendPropertyValueType(Text, *Property.Map.KeyValueInfo);
+                else
+                    Text.Append(Property.Map.KeyType
+                        ? Property.Map.KeyType->Name.CStr()
+                        : (Property.Map.KeyTypeName ? Property.Map.KeyTypeName : "<unresolved>"));
                 Text.Append(", ");
-                Text.Append(Property.Map.ValueType
-                    ? Property.Map.ValueType->Name.CStr()
-                    : (Property.Map.ValueTypeName ? Property.Map.ValueTypeName : "<unresolved>"));
+                if (Property.Map.MappedValueInfo)
+                    AppendPropertyValueType(Text, *Property.Map.MappedValueInfo);
+                else
+                    Text.Append(Property.Map.ValueType
+                        ? Property.Map.ValueType->Name.CStr()
+                        : (Property.Map.ValueTypeName ? Property.Map.ValueTypeName : "<unresolved>"));
                 Text.Append(">");
             }
             else

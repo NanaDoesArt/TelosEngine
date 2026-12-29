@@ -3,6 +3,7 @@
 
 #include "Core.h"
 
+#include <algorithm>
 #include <limits>
 #include <system_error>
 #include <cstring>
@@ -34,22 +35,23 @@ namespace
     bool TryMapVertexElement(const FString& Semantic, uint32_t SemanticIndex,
         ERenderVertexElement& OutElement)
     {
-        if (SemanticEquals(Semantic, "POSITION"))
+        if (SemanticEquals(Semantic, "POSITION") && SemanticIndex == 0)
         {
             OutElement = ERenderVertexElement::Position;
             return true;
         }
-        if (SemanticEquals(Semantic, "NORMAL"))
+        if (SemanticEquals(Semantic, "NORMAL") && SemanticIndex == 0)
         {
             OutElement = ERenderVertexElement::Normal;
             return true;
         }
-        if (SemanticEquals(Semantic, "TANGENT"))
+        if (SemanticEquals(Semantic, "TANGENT") && SemanticIndex == 0)
         {
             OutElement = ERenderVertexElement::Tangent;
             return true;
         }
-        if (SemanticEquals(Semantic, "BINORMAL") || SemanticEquals(Semantic, "BITANGENT"))
+        if ((SemanticEquals(Semantic, "BINORMAL") || SemanticEquals(Semantic, "BITANGENT"))
+            && SemanticIndex == 0)
         {
             OutElement = ERenderVertexElement::Bitangent;
             return true;
@@ -65,12 +67,13 @@ namespace
             if (SemanticIndex == 0) { OutElement = ERenderVertexElement::Color0; return true; }
             return false;
         }
-        if (SemanticEquals(Semantic, "BLENDINDICES"))
+        if (SemanticEquals(Semantic, "BLENDINDICES") && SemanticIndex == 0)
         {
             OutElement = ERenderVertexElement::BlendIndices;
             return true;
         }
-        if (SemanticEquals(Semantic, "BLENDWEIGHT") || SemanticEquals(Semantic, "BLENDWEIGHTS"))
+        if ((SemanticEquals(Semantic, "BLENDWEIGHT") || SemanticEquals(Semantic, "BLENDWEIGHTS"))
+            && SemanticIndex == 0)
         {
             OutElement = ERenderVertexElement::BlendWeights;
             return true;
@@ -89,33 +92,340 @@ namespace
         }
     }
 
-    bool AreStageInterfacesCompatible(
-        const FShaderStageInterface& Vertex,
-        const FShaderStageInterface& Fragment)
+    bool SemanticsEqual(const FString& Left, const FString& Right)
     {
-        for (const FShaderInterfaceVariable& FragmentInput : Fragment.Inputs)
+        const int32_t Length = Left.Len();
+        if (Length != Right.Len())
+            return false;
+
+        const char* A = Left.CStr();
+        const char* B = Right.CStr();
+        for (int32_t Index = 0; Index < Length; ++Index)
         {
-            if (FragmentInput.bSystemValue) continue;
-            bool bMatched = false;
-            for (const FShaderInterfaceVariable& VertexOutput : Vertex.Outputs)
+            char UpperA = A[Index];
+            char UpperB = B[Index];
+            if (UpperA >= 'a' && UpperA <= 'z')
+                UpperA = static_cast<char>(UpperA - 'a' + 'A');
+            if (UpperB >= 'a' && UpperB <= 'z')
+                UpperB = static_cast<char>(UpperB - 'a' + 'A');
+            if (UpperA != UpperB)
+                return false;
+        }
+        return true;
+    }
+
+    bool IsSemantic(const FShaderInterfaceVariable& Variable, const char* Semantic)
+    {
+        return SemanticEquals(Variable.Semantic, Semantic);
+    }
+
+    bool AreInterfaceTypesCompatible(
+        const FShaderInterfaceVariable& Producer,
+        const FShaderInterfaceVariable& Consumer)
+    {
+        if (Producer.ScalarType == EShaderScalarType::Unknown
+            || Consumer.ScalarType == EShaderScalarType::Unknown
+            || Producer.ComponentCount == 0 || Consumer.ComponentCount == 0)
+        {
+            return false;
+        }
+        return Producer.ScalarType == Consumer.ScalarType
+            && Producer.ComponentCount == Consumer.ComponentCount
+            && Producer.RowCount == Consumer.RowCount
+            && Producer.ColumnCount == Consumer.ColumnCount
+            && Producer.ArrayCount == Consumer.ArrayCount;
+    }
+
+    bool IsDirect3DAPI(ERenderGraphicsAPI GraphicsAPI)
+    {
+        return GraphicsAPI == ERenderGraphicsAPI::Direct3D11
+            || GraphicsAPI == ERenderGraphicsAPI::Direct3D12;
+    }
+
+    bool ValidateVertexPositionOutput(
+        const FShaderStageInterface& Vertex,
+        const FString& DebugName)
+    {
+        const FShaderInterfaceVariable* Position = nullptr;
+        for (const FShaderInterfaceVariable& Output : Vertex.Outputs)
+        {
+            if (!IsSemantic(Output, "SV_POSITION"))
+                continue;
+            if (Position)
             {
-                if (!VertexOutput.bSystemValue
-                    && VertexOutput.Semantic == FragmentInput.Semantic
-                    && VertexOutput.SemanticIndex == FragmentInput.SemanticIndex)
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_DUPLICATE_SYSTEM_VALUE: '{}': vertex shader declares SV_Position more than once.",
+                    DebugName.CStr());
+                return false;
+            }
+            Position = &Output;
+        }
+
+        if (!Position)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_MISSING_VERTEX_POSITION: '{}': vertex shader must write SV_Position.",
+                DebugName.CStr());
+            return false;
+        }
+
+        if (Position->ScalarType != EShaderScalarType::Float
+            || Position->ComponentCount != 4
+            || Position->RowCount != 1
+            || Position->ColumnCount != 1
+            || Position->ArrayCount != 1)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_INVALID_VERTEX_POSITION: '{}': SV_Position must be a single float4 value (reflected scalar={}, components={}, rows={}, columns={}, arrayCount={}).",
+                DebugName.CStr(), static_cast<uint32_t>(Position->ScalarType),
+                static_cast<uint32_t>(Position->ComponentCount),
+                static_cast<uint32_t>(Position->RowCount),
+                static_cast<uint32_t>(Position->ColumnCount),
+                static_cast<uint32_t>(Position->ArrayCount));
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateFragmentOutputs(
+        const FShaderStageInterface& Fragment,
+        const FString& DebugName)
+    {
+        TArray<uint32_t> ColorTargetIndices;
+        bool bValid = true;
+        for (const FShaderInterfaceVariable& Output : Fragment.Outputs)
+        {
+            const bool bColorTarget = IsSemantic(Output, "SV_TARGET");
+            const bool bDepthOutput = IsSemantic(Output, "SV_DEPTH")
+                || IsSemantic(Output, "SV_DEPTHGREATEREQUAL")
+                || IsSemantic(Output, "SV_DEPTHLESSEQUAL");
+            const bool bCoverageOutput = IsSemantic(Output, "SV_COVERAGE");
+
+            if (!bColorTarget && !bDepthOutput && !bCoverageOutput)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_UNSUPPORTED_FRAGMENT_OUTPUT: '{}': pixel output '{}' is not supported. Use SV_Target[n], SV_Depth, or SV_Coverage.",
+                    DebugName.CStr(), Output.Semantic.CStr());
+                bValid = false;
+                continue;
+            }
+
+            if (bColorTarget)
+            {
+                for (uint32_t ExistingIndex : ColorTargetIndices)
                 {
-                    if (VertexOutput.Location != FragmentInput.Location
-                        || VertexOutput.ScalarType != FragmentInput.ScalarType
-                        || VertexOutput.ComponentCount != FragmentInput.ComponentCount)
+                    if (ExistingIndex == Output.SemanticIndex)
                     {
-                        return false;
+                        TELOS_LOG(LogCore, Error,
+                            "[Shaders] E_SHADER_DUPLICATE_FRAGMENT_TARGET: '{}': SV_Target{} is declared more than once.",
+                            DebugName.CStr(), Output.SemanticIndex);
+                        bValid = false;
+                        break;
                     }
-                    bMatched = true;
+                }
+                ColorTargetIndices.Add(Output.SemanticIndex);
+                if (Output.ComponentCount == 0 || Output.ComponentCount > 4
+                    || Output.RowCount != 1 || Output.ColumnCount != 1
+                    || Output.ArrayCount != 1
+                    || (Output.ScalarType != EShaderScalarType::Float
+                        && Output.ScalarType != EShaderScalarType::Int
+                        && Output.ScalarType != EShaderScalarType::UInt))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[Shaders] E_SHADER_INVALID_FRAGMENT_TARGET_TYPE: '{}': SV_Target{} must be a 1-4 component float, int, or uint value.",
+                        DebugName.CStr(), Output.SemanticIndex);
+                    bValid = false;
+                }
+            }
+            else if ((bDepthOutput || bCoverageOutput)
+                && (Output.ComponentCount != 1
+                    || Output.RowCount != 1 || Output.ColumnCount != 1
+                    || Output.ArrayCount != 1
+                    || (bDepthOutput && Output.ScalarType != EShaderScalarType::Float)
+                    || (bCoverageOutput && Output.ScalarType != EShaderScalarType::UInt)))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_INVALID_FRAGMENT_SYSTEM_OUTPUT: '{}': {}{} has an unsupported type.",
+                    DebugName.CStr(), Output.Semantic.CStr(), Output.SemanticIndex);
+                bValid = false;
+            }
+        }
+        return bValid;
+    }
+
+    bool ValidateDirect3DStageSignature(
+        const FShaderStageInterface& Vertex,
+        const FShaderStageInterface& Fragment,
+        const FString& DebugName)
+    {
+        // D3D stage linkage compares the pixel input signature against the
+        // ordered prefix of the vertex output signature. System values supplied
+        // by rasterization (front-face, sample index, coverage, etc.) are not
+        // vertex-to-pixel varyings; SV_Position is and must remain in order.
+        TArray<const FShaderInterfaceVariable*> VertexSignature;
+        TArray<const FShaderInterfaceVariable*> FragmentSignature;
+        for (const FShaderInterfaceVariable& Output : Vertex.Outputs)
+        {
+            if (!Output.bSystemValue || IsSemantic(Output, "SV_POSITION"))
+                VertexSignature.Add(&Output);
+        }
+        for (const FShaderInterfaceVariable& Input : Fragment.Inputs)
+        {
+            if (!Input.bSystemValue || IsSemantic(Input, "SV_POSITION"))
+                FragmentSignature.Add(&Input);
+        }
+
+        if (FragmentSignature.Num() > VertexSignature.Num())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_STAGE_SIGNATURE_MISMATCH: '{}': pixel shader consumes {} inter-stage parameters, but the vertex shader only produces {}.",
+                DebugName.CStr(), FragmentSignature.Num(), VertexSignature.Num());
+            return false;
+        }
+
+        bool bValid = true;
+        for (int32_t Index = 0; Index < FragmentSignature.Num(); ++Index)
+        {
+            const FShaderInterfaceVariable& Produced = *VertexSignature[Index];
+            const FShaderInterfaceVariable& Consumed = *FragmentSignature[Index];
+            if (!SemanticsEqual(Produced.Semantic, Consumed.Semantic)
+                || Produced.SemanticIndex != Consumed.SemanticIndex)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_D3D_SIGNATURE_ORDER_MISMATCH: '{}': pixel input {}{} at signature position {} does not match vertex output {}{} at that position. D3D shader inputs must match the ordered prefix of the preceding stage output. Reorder the pixel input fields or move unused vertex outputs after the consumed fields.",
+                    DebugName.CStr(), Consumed.Semantic.CStr(),
+                    Consumed.SemanticIndex, Index,
+                    Produced.Semantic.CStr(), Produced.SemanticIndex);
+                bValid = false;
+                continue;
+            }
+
+            if (!AreInterfaceTypesCompatible(Produced, Consumed))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_STAGE_INTERFACE_TYPE_MISMATCH: '{}': {}{} differs between vertex output and pixel input (scalar={}, components={}, rows={}, columns={}, arrayCount={} versus scalar={}, components={}, rows={}, columns={}, arrayCount={}).",
+                    DebugName.CStr(), Consumed.Semantic.CStr(),
+                    Consumed.SemanticIndex,
+                    static_cast<uint32_t>(Produced.ScalarType),
+                    static_cast<uint32_t>(Produced.ComponentCount),
+                    static_cast<uint32_t>(Produced.RowCount),
+                    static_cast<uint32_t>(Produced.ColumnCount),
+                    static_cast<uint32_t>(Produced.ArrayCount),
+                    static_cast<uint32_t>(Consumed.ScalarType),
+                    static_cast<uint32_t>(Consumed.ComponentCount),
+                    static_cast<uint32_t>(Consumed.RowCount),
+                    static_cast<uint32_t>(Consumed.ColumnCount),
+                    static_cast<uint32_t>(Consumed.ArrayCount));
+                bValid = false;
+            }
+        }
+        return bValid;
+    }
+
+    bool ValidateNonDirect3DStageInterfaces(
+        ERenderGraphicsAPI GraphicsAPI,
+        const FShaderStageInterface& Vertex,
+        const FShaderStageInterface& Fragment,
+        const FString& DebugName)
+    {
+        bool bCompatible = true;
+        const bool bLocationBasedLinkage =
+            GraphicsAPI == ERenderGraphicsAPI::Vulkan
+            || GraphicsAPI == ERenderGraphicsAPI::OpenGL
+            || GraphicsAPI == ERenderGraphicsAPI::OpenGLES;
+
+        for (const FShaderInterfaceVariable& Input : Fragment.Inputs)
+        {
+            if (Input.bSystemValue)
+                continue;
+
+            const FShaderInterfaceVariable* Match = nullptr;
+            for (const FShaderInterfaceVariable& Output : Vertex.Outputs)
+            {
+                if (!Output.bSystemValue
+                    && SemanticsEqual(Output.Semantic, Input.Semantic)
+                    && Output.SemanticIndex == Input.SemanticIndex)
+                {
+                    Match = &Output;
                     break;
                 }
             }
-            if (!bMatched) return false;
+
+            if (!Match)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_UNWRITTEN_FRAGMENT_INPUT: '{}': pixel input {}{} is not written by the vertex shader.",
+                    DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex);
+                bCompatible = false;
+                continue;
+            }
+
+            if (bLocationBasedLinkage && Match->Location != Input.Location)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_STAGE_LOCATION_MISMATCH: '{}': {}{} has vertex output location {} but pixel input location {}. The selected backend links these stages by location.",
+                    DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex,
+                    Match->Location, Input.Location);
+                bCompatible = false;
+            }
+
+            if (!AreInterfaceTypesCompatible(*Match, Input))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[Shaders] E_SHADER_STAGE_INTERFACE_TYPE_MISMATCH: '{}': {}{} has incompatible reflected types between vertex and pixel stages.",
+                    DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex);
+                bCompatible = false;
+            }
         }
-        return true;
+        return bCompatible;
+    }
+
+    bool ValidateUniqueSemantics(
+        const TArray<FShaderInterfaceVariable>& Variables,
+        const char* StageDirection,
+        const FString& DebugName)
+    {
+        bool bValid = true;
+        for (int32_t Index = 0; Index < Variables.Num(); ++Index)
+        {
+            const FShaderInterfaceVariable& Variable = Variables[Index];
+            for (int32_t PreviousIndex = 0; PreviousIndex < Index; ++PreviousIndex)
+            {
+                const FShaderInterfaceVariable& Previous = Variables[PreviousIndex];
+                if (SemanticsEqual(Previous.Semantic, Variable.Semantic)
+                    && Previous.SemanticIndex == Variable.SemanticIndex)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[Shaders] E_SHADER_DUPLICATE_STAGE_SEMANTIC: '{}': {} declares semantic {}{} more than once.",
+                        DebugName.CStr(), StageDirection,
+                        Variable.Semantic.CStr(), Variable.SemanticIndex);
+                    bValid = false;
+                    break;
+                }
+            }
+        }
+        return bValid;
+    }
+
+    bool AreStageInterfacesCompatible(
+        ERenderGraphicsAPI GraphicsAPI,
+        const FShaderStageInterface& Vertex,
+        const FShaderStageInterface& Fragment,
+        const FString& DebugName)
+    {
+        bool bCompatible = ValidateVertexPositionOutput(Vertex, DebugName);
+        bCompatible = ValidateFragmentOutputs(Fragment, DebugName) && bCompatible;
+        bCompatible = ValidateUniqueSemantics(
+            Vertex.Inputs, "vertex input", DebugName) && bCompatible;
+        bCompatible = ValidateUniqueSemantics(
+            Vertex.Outputs, "vertex output", DebugName) && bCompatible;
+        bCompatible = ValidateUniqueSemantics(
+            Fragment.Inputs, "pixel input", DebugName) && bCompatible;
+
+        const bool bStagesCompatible = IsDirect3DAPI(GraphicsAPI)
+            ? ValidateDirect3DStageSignature(Vertex, Fragment, DebugName)
+            : ValidateNonDirect3DStageInterfaces(GraphicsAPI, Vertex, Fragment, DebugName);
+        return bStagesCompatible && bCompatible;
     }
 
     ERenderShaderParameterKind ToRenderParameterKind(EShaderParameterKind Kind)
@@ -194,6 +504,7 @@ namespace
         const FShaderProgramParameter& B)
     {
         return A.Name == B.Name
+            && A.BufferName == B.BufferName
             && A.TypeName == B.TypeName
             && A.Kind == B.Kind
             && A.ValueType == B.ValueType
@@ -204,10 +515,12 @@ namespace
             && A.ArrayCount == B.ArrayCount
             && A.Offset == B.Offset
             && A.Size == B.Size
+            && A.RegisterSpace == B.RegisterSpace
             && A.BindingIndex == B.BindingIndex
             && A.BindingSlot == B.BindingSlot
             && A.Access == B.Access
-            && A.Dimension == B.Dimension;
+            && A.Dimension == B.Dimension
+            && A.ElementStride == B.ElementStride;
     }
 
     bool MergeStageParameters(
@@ -215,6 +528,30 @@ namespace
         ERHIShaderStage Stage,
         TArray<FShaderProgramParameter>& InOutParameters)
     {
+        struct FBindingSlotMapping
+        {
+            uint32_t StageSlot = 0;
+            uint32_t ProgramSlot = 0;
+        };
+
+        // Reflection assigns sampled texture/sampler pair slots independently
+        // for each compiled stage. Those ordinals are only stage-local: two
+        // unrelated pairs in the vertex and fragment stages can both be slot 0.
+        // RenderCore uses BindingSlot to bind each pair as a unit, so remap each
+        // stage's local slots into one program-wide namespace while preserving
+        // shared resources that have already been merged by parameter name.
+        std::vector<FBindingSlotMapping> BindingSlotMappings;
+        uint32_t NextProgramBindingSlot = 0;
+        for (const FShaderProgramParameter& Parameter : InOutParameters)
+        {
+            if (Parameter.Kind == ERenderShaderParameterKind::Texture
+                || Parameter.Kind == ERenderShaderParameterKind::Sampler)
+            {
+                NextProgramBindingSlot = std::max(
+                    NextProgramBindingSlot, Parameter.BindingSlot + 1);
+            }
+        }
+
         const uint8_t StageMask = RHIShaderStageBit(Stage);
         for (const FShaderStageParameter& Source : StageReflection.Parameters)
         {
@@ -223,6 +560,7 @@ namespace
 
             FShaderProgramParameter Candidate;
             Candidate.Name = Source.Name;
+            Candidate.BufferName = Source.BufferName;
             Candidate.TypeName = Source.TypeName;
             Candidate.Kind = ToRenderParameterKind(Source.Kind);
             Candidate.ValueType = ToRenderParameterValueType(Source.ValueType);
@@ -233,10 +571,12 @@ namespace
             Candidate.ArrayCount = Source.ArrayCount;
             Candidate.Offset = Source.Offset;
             Candidate.Size = Source.Size;
+            Candidate.RegisterSpace = Source.RegisterSpace;
             Candidate.BindingIndex = Source.BindingIndex;
             Candidate.BindingSlot = Source.BindingSlot;
             Candidate.Access = ToRenderParameterAccess(Source.Access);
             Candidate.Dimension = ToRenderResourceDimension(Source.Dimension);
+            Candidate.ElementStride = Source.ElementStride;
             Candidate.StageMask = StageMask;
             Candidate.bUsed = Source.bUsed;
 
@@ -248,6 +588,34 @@ namespace
                     Existing = &Parameter;
                     break;
                 }
+            }
+
+            if (Candidate.Kind == ERenderShaderParameterKind::Texture
+                || Candidate.Kind == ERenderShaderParameterKind::Sampler)
+            {
+                uint32_t ProgramSlot = Existing
+                    ? Existing->BindingSlot : std::numeric_limits<uint32_t>::max();
+                bool bMappedStageSlot = false;
+                for (const FBindingSlotMapping& Mapping : BindingSlotMappings)
+                {
+                    if (Mapping.StageSlot != Source.BindingSlot)
+                        continue;
+                    bMappedStageSlot = true;
+                    if (ProgramSlot == std::numeric_limits<uint32_t>::max())
+                        ProgramSlot = Mapping.ProgramSlot;
+                    else if (ProgramSlot != Mapping.ProgramSlot)
+                        return false;
+                    break;
+                }
+
+                if (!bMappedStageSlot)
+                {
+                    if (ProgramSlot == std::numeric_limits<uint32_t>::max())
+                        ProgramSlot = NextProgramBindingSlot++;
+                    BindingSlotMappings.push_back({ Source.BindingSlot, ProgramSlot });
+                }
+
+                Candidate.BindingSlot = ProgramSlot;
             }
 
             if (!Existing)
@@ -334,9 +702,12 @@ namespace
     {
         const FShaderCompileDesc& Vertex;
         const FShaderCompileDesc& Fragment;
+        bool bEnabled = true;
 
         ~FShaderOutputCleanup()
         {
+            if (!bEnabled)
+                return;
             if (!Vertex.bKeepIntermediate && !Vertex.OutputPath.IsEmpty())
                 FFileSystem::RemoveFile(Vertex.OutputPath);
             if (!Fragment.bKeepIntermediate && !Fragment.OutputPath.IsEmpty())
@@ -347,72 +718,56 @@ namespace
     struct FComputeShaderOutputCleanup
     {
         const FShaderCompileDesc& Compute;
+        bool bEnabled = true;
 
         ~FComputeShaderOutputCleanup()
         {
-            if (!Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
-            {
+            if (bEnabled && !Compute.bKeepIntermediate && !Compute.OutputPath.IsEmpty())
                 FFileSystem::RemoveFile(Compute.OutputPath);
-            }
         }
     };
-
-    struct FShaderTargetInfo
-    {
-        const char* Target = nullptr;
-        const char* Profile = nullptr;
-        ERHIShaderBinaryFormat Format = ERHIShaderBinaryFormat::Unknown;
-    };
-
-    bool ResolveShaderTarget(ERenderGraphicsAPI GraphicsAPI, FShaderTargetInfo& OutTarget)
-    {
-        switch (GraphicsAPI)
-        {
-        case ERenderGraphicsAPI::Vulkan:
-            OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
-            return true;
-        case ERenderGraphicsAPI::Direct3D11:
-            OutTarget = { "dxbc", "sm_5_0", ERHIShaderBinaryFormat::DXBC };
-            return true;
-        case ERenderGraphicsAPI::Direct3D12:
-            OutTarget = { "dxil", "sm_6_0", ERHIShaderBinaryFormat::DXIL };
-            return true;
-        case ERenderGraphicsAPI::Metal:
-            // Slang's Metal target selects the platform language version itself.
-            OutTarget = { "metal", "", ERHIShaderBinaryFormat::MSL };
-            return true;
-        case ERenderGraphicsAPI::OpenGL:
-            // Slang emits SPIR-V first. SPIRV-Cross then lowers the module to
-            // the OpenGL 3.3 GLSL profile and removes Vulkan-only semantics.
-            OutTarget = { "spirv", "glsl_450", ERHIShaderBinaryFormat::SPIRV };
-            return true;
-        case ERenderGraphicsAPI::OpenGLES:
-            TELOS_LOG(LogCore, Error,
-                "[Shaders] Slang does not emit GLSL ES. OpenGLES needs an ESSL translation path.");
-            return false;
-        case ERenderGraphicsAPI::Default:
-        default:
-            TELOS_LOG(LogCore, Error,
-                "[Shaders] Cannot select a shader target without a concrete graphics API.");
-            return false;
-        }
-    }
 
     bool ApplyCompilerTarget(
         ERenderGraphicsAPI GraphicsAPI,
         FShaderCompileDesc& CompileDesc,
         ERHIShaderBinaryFormat& OutFormat)
     {
-        FShaderTargetInfo Target;
-        if (!ResolveShaderTarget(GraphicsAPI, Target))
+        EShaderCompilerBackend Backend;
+        switch (GraphicsAPI)
+        {
+        case ERenderGraphicsAPI::Vulkan: Backend = EShaderCompilerBackend::Vulkan; break;
+        case ERenderGraphicsAPI::Direct3D11: Backend = EShaderCompilerBackend::Direct3D11; break;
+        case ERenderGraphicsAPI::Direct3D12: Backend = EShaderCompilerBackend::Direct3D12; break;
+        case ERenderGraphicsAPI::Metal: Backend = EShaderCompilerBackend::Metal; break;
+        case ERenderGraphicsAPI::OpenGL: Backend = EShaderCompilerBackend::OpenGL; break;
+        case ERenderGraphicsAPI::OpenGLES: Backend = EShaderCompilerBackend::OpenGLES; break;
+        case ERenderGraphicsAPI::Default:
+        default:
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Cannot select a shader target without a concrete graphics API.");
+            return false;
+        }
+
+        if (!FShaderCompiler::ConfigureCompileTarget(Backend, CompileDesc))
             return false;
 
-        CompileDesc.Target = Target.Target;
-        CompileDesc.Profile = Target.Profile;
-        // FMatrix4x4f uploads row-major, row-vector transforms directly. Compile
-        // shaders with the matching layout so shader math sees the uploaded matrix.
-        CompileDesc.bColumnMajorMatrices = false;
-        OutFormat = Target.Format;
+        // Backend target selection is shared with ShaderCooker. The RHI builder
+        // only translates the compiler's output kind into its own binary enum.
+        if (CompileDesc.Target == "spirv")
+            OutFormat = ERHIShaderBinaryFormat::SPIRV;
+        else if (CompileDesc.Target == "dxbc")
+            OutFormat = ERHIShaderBinaryFormat::DXBC;
+        else if (CompileDesc.Target == "dxil")
+            OutFormat = ERHIShaderBinaryFormat::DXIL;
+        else if (CompileDesc.Target == "metal")
+            OutFormat = ERHIShaderBinaryFormat::MSL;
+        else
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Compiler target '{}' has no matching RHI shader format.",
+                CompileDesc.Target.CStr());
+            return false;
+        }
         return true;
     }
 
@@ -532,10 +887,12 @@ namespace
     bool CompileComputeProgram(
         FRenderDevice& Device,
         const FShaderProgramCompileDesc& Desc,
-        FShaderProgram& OutProgram)
+        FShaderProgram& OutProgram,
+        bool bUseCooked)
     {
         if (Desc.ComputeShader.Stage != EShaderStage::Compute
-            || !Desc.ComputeShader.IsValid())
+            || Desc.ComputeShader.OutputPath.IsEmpty()
+            || (!bUseCooked && !Desc.ComputeShader.IsValid()))
         {
             return false;
         }
@@ -547,10 +904,24 @@ namespace
         {
             return false;
         }
-        FComputeShaderOutputCleanup Cleanup{ EffectiveDesc.ComputeShader };
+        FComputeShaderOutputCleanup Cleanup{ EffectiveDesc.ComputeShader, !bUseCooked };
 
         FShaderStageReflection Reflection;
-        if (!FShaderCompiler::CompileComputeToTarget(EffectiveDesc.ComputeShader, &Reflection))
+        const bool bStageLoaded = bUseCooked
+            ? FShaderCompiler::LoadCompiledStage(
+                EffectiveDesc.ComputeShader.OutputPath,
+                EffectiveDesc.ComputeShader.ReflectionPath.IsEmpty()
+                    ? FString((std::string(EffectiveDesc.ComputeShader.OutputPath.CStr())
+                        + ".reflection.json").c_str())
+                    : EffectiveDesc.ComputeShader.ReflectionPath,
+                EffectiveDesc.ComputeShader.DependencyFilePath,
+                EShaderStage::Compute,
+                EffectiveDesc.ComputeShader.EntryPoint,
+                EffectiveDesc.ComputeShader.BindingShifts,
+                nullptr, &Reflection)
+            : FShaderCompiler::CompileComputeToTarget(
+                EffectiveDesc.ComputeShader, &Reflection);
+        if (!bStageLoaded)
             return false;
 
         TArray<FShaderProgramParameter> ProgramParameters;
@@ -591,20 +962,26 @@ namespace
     }
 }
 
-bool FShaderProgramBuilder::CompileAndCreate(
+static bool CreateProgramInternal(
     FRenderDevice& Device,
     const FShaderProgramCompileDesc& Desc,
-    FShaderProgram& OutProgram)
+    FShaderProgram& OutProgram,
+    bool bUseCooked)
 {
     if (Desc.IsCompute())
-        return CompileComputeProgram(Device, Desc, OutProgram);
+        return CompileComputeProgram(Device, Desc, OutProgram, bUseCooked);
 
-    if (!Desc.VertexShader.IsValid()
-        || !Desc.FragmentShader.IsValid()
+    if (Desc.VertexShader.OutputPath.IsEmpty()
+        || Desc.FragmentShader.OutputPath.IsEmpty()
+        || (!bUseCooked
+            && (!Desc.VertexShader.IsValid() || !Desc.FragmentShader.IsValid()))
         || Desc.VertexShader.Stage != EShaderStage::Vertex
         || Desc.FragmentShader.Stage != EShaderStage::Fragment
         || Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath)
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_PROGRAM_DESCRIPTION_INVALID: '{}': graphics programs require valid vertex and pixel stages with distinct output paths.",
+            Desc.DebugName.CStr());
         return false;
     }
 
@@ -620,6 +997,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
             Device.GetGraphicsAPI(), EffectiveDesc.FragmentShader, FragmentShaderFormat)
         || FragmentShaderFormat != ShaderFormat)
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_TARGET_MISMATCH: '{}': vertex and pixel stages could not be compiled to the same target format.",
+            Desc.DebugName.CStr());
         return false;
     }
 
@@ -627,14 +1007,37 @@ bool FShaderProgramBuilder::CompileAndCreate(
     FShaderStageInterface FragmentInterface;
     FShaderStageReflection VertexReflection;
     FShaderStageReflection FragmentReflection;
-    FShaderOutputCleanup Cleanup{EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader};
-    if (!FShaderCompiler::CompileProgramToTarget(
-        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
-        &VertexInterface, &FragmentInterface,
-        &VertexReflection, &FragmentReflection))
-    {
+    FShaderOutputCleanup Cleanup{
+        EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader, !bUseCooked};
+    const bool bStagesReady = bUseCooked
+        ? FShaderCompiler::LoadCompiledStage(
+            EffectiveDesc.VertexShader.OutputPath,
+            EffectiveDesc.VertexShader.ReflectionPath.IsEmpty()
+                ? FString((std::string(EffectiveDesc.VertexShader.OutputPath.CStr())
+                    + ".reflection.json").c_str())
+                : EffectiveDesc.VertexShader.ReflectionPath,
+            EffectiveDesc.VertexShader.DependencyFilePath,
+            EShaderStage::Vertex,
+            EffectiveDesc.VertexShader.EntryPoint,
+            EffectiveDesc.VertexShader.BindingShifts,
+            &VertexInterface, &VertexReflection)
+            && FShaderCompiler::LoadCompiledStage(
+                EffectiveDesc.FragmentShader.OutputPath,
+                EffectiveDesc.FragmentShader.ReflectionPath.IsEmpty()
+                    ? FString((std::string(EffectiveDesc.FragmentShader.OutputPath.CStr())
+                        + ".reflection.json").c_str())
+                    : EffectiveDesc.FragmentShader.ReflectionPath,
+                EffectiveDesc.FragmentShader.DependencyFilePath,
+                EShaderStage::Fragment,
+                EffectiveDesc.FragmentShader.EntryPoint,
+                EffectiveDesc.FragmentShader.BindingShifts,
+                &FragmentInterface, &FragmentReflection)
+        : FShaderCompiler::CompileProgramToTarget(
+            EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
+            &VertexInterface, &FragmentInterface,
+            &VertexReflection, &FragmentReflection);
+    if (!bStagesReady)
         return false;
-    }
 
     TArray<FShaderProgramParameter> ProgramParameters;
     if (!MergeStageParameters(VertexReflection, ERHIShaderStage::Vertex, ProgramParameters)
@@ -645,7 +1048,8 @@ bool FShaderProgramBuilder::CompileAndCreate(
     if (!ValidateProgramCapabilities(Device, ProgramParameters, false))
         return false;
 
-    if (!AreStageInterfacesCompatible(VertexInterface, FragmentInterface))
+    if (!AreStageInterfacesCompatible(
+            Device.GetGraphicsAPI(), VertexInterface, FragmentInterface, Desc.DebugName))
     {
         return false;
     }
@@ -657,7 +1061,12 @@ bool FShaderProgramBuilder::CompileAndCreate(
             continue;
         ERenderVertexElement Element = ERenderVertexElement::Position;
         if (!TryMapVertexElement(Input.Semantic, Input.SemanticIndex, Element))
-            continue;
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] E_SHADER_UNSUPPORTED_VERTEX_INPUT: '{}': vertex input '{}'{} is not exposed by TelosEngine's vertex layout. Supported attributes are POSITION0, NORMAL0, TANGENT0, BINORMAL0, TEXCOORD0-1, COLOR0, BLENDINDICES0, and BLENDWEIGHT0.",
+                Desc.DebugName.CStr(), Input.Semantic.CStr(), Input.SemanticIndex);
+            return false;
+        }
         FShaderVertexInput Entry;
         Entry.Element = Element;
         Entry.Location = Input.Location;
@@ -716,6 +1125,9 @@ bool FShaderProgramBuilder::CompileAndCreate(
             Device, VertexModule, FragmentModule, ProgramParameters,
             VertexInputs, CombinedSamplers))
     {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] E_SHADER_RHI_MODULE_CREATION_FAILED: '{}': the RHI rejected validated shader modules or their reflected resource layout.",
+            Desc.DebugName.CStr());
         return false;
     }
 
@@ -738,6 +1150,22 @@ bool FShaderProgramBuilder::CompileAndCreate(
 
     OutProgram = eastl::move(CreatedProgram);
     return true;
+}
+
+bool FShaderProgramBuilder::CompileAndCreate(
+    FRenderDevice& Device,
+    const FShaderProgramCompileDesc& Desc,
+    FShaderProgram& OutProgram)
+{
+    return CreateProgramInternal(Device, Desc, OutProgram, false);
+}
+
+bool FShaderProgramBuilder::CreateFromCooked(
+    FRenderDevice& Device,
+    const FShaderProgramCompileDesc& Desc,
+    FShaderProgram& OutProgram)
+{
+    return CreateProgramInternal(Device, Desc, OutProgram, true);
 }
 
 bool FShaderProgramBuilder::CompileAndCreate(

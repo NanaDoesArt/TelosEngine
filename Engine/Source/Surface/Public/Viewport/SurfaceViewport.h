@@ -50,6 +50,12 @@ public:
     const char* GetLayerName() const override { return Definition.DebugName.CStr(); }
     int32_t GetSortOrder() const override { return Definition.SortOrder; }
     void Render(FSurfaceRenderContext& Context) override;
+    bool AddToRenderGraph(
+        FRDGBuilder& Graph,
+        FSurfaceRenderContext& Context,
+        FRDGTextureRef Output,
+        bool bFinalLayer,
+        bool bClearBeforeDraw) override;
 
     const FSurfaceViewportDefinition& GetViewportDefinition() const override { return Definition; }
     FIntRect GetViewportRect() const override { return Definition.Rect; }

@@ -15,14 +15,14 @@ class FSurfaceModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Surface] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Surface] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
         FSurfaceApplication::Destroy();
-        TELOS_LOG(LogCore, Info, "[Engine_Surface] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Surface] Module shutting down!");
     }
 };
 

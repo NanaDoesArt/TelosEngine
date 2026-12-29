@@ -3,6 +3,7 @@
 #include "Object/Package.h"
 #include "Containers/Set.h"
 #include "ReflectionRegistry.h"
+#include "Serialization.h"
 #include "Logging/Log.h"
 #include <algorithm>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -110,6 +112,48 @@ namespace
 
 void RObject::Serialize(FArchive& Ar)
 {
+    if (Ar.IsError())
+        return;
+
+    const FClassInfo* CurrentClass = GetClass();
+    void* CurrentAddress = GetReflectionAddress();
+    if (!CurrentClass || !CurrentAddress)
+    {
+        Ar.SetError();
+        return;
+    }
+
+    // Each class owns only its declared property descriptors. Walk the inheritance
+    // chain and adjust the complete-object address instead of assuming base subobjects
+    // have a fixed offset (multiple inheritance is supported by FClassInfo's cast thunk).
+    while (CurrentClass)
+    {
+        const FTypeInfo* TypeInfo = CurrentClass->GetTypeInfo();
+        if (!TypeInfo)
+        {
+            Ar.SetError();
+            return;
+        }
+
+        const FTypeInfoHandle Type =
+            FReflectionRegistry::Get().FindTypeHandle(TypeInfo->Name);
+        if (!Type || !SerializeReflectedProperties(Ar, CurrentAddress, Type))
+        {
+            Ar.SetError();
+            return;
+        }
+
+        if (!CurrentClass->SuperClass)
+            break;
+
+        CurrentAddress = CurrentClass->GetSuperAddress(CurrentAddress);
+        if (!CurrentAddress)
+        {
+            Ar.SetError();
+            return;
+        }
+        CurrentClass = CurrentClass->SuperClass;
+    }
 }
 
 // Everything the registry needs to know while one class default object is being constructed
@@ -166,24 +210,236 @@ namespace
         const FTypeInfo& Type,
         void* Value,
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
-        bool bCanWrite);
+        bool bCanWrite,
+        uint32_t Depth = 0);
+
+    bool RemapPropertyValue(
+        const FPropertyValueInfo& Info,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth = 0);
 
     struct FMapRemapContext
     {
         const FMapPropertyInfo* Map = nullptr;
+        const FPropertyValueInfo* KeyInfo = nullptr;
+        const FPropertyValueInfo* MappedValueInfo = nullptr;
         const std::unordered_map<const RObject*, RObject*>* InstancesByTemplate = nullptr;
         bool bCanWrite = false;
         bool bSuccess = true;
+        uint32_t Depth = 0;
     };
+
+    bool RemapArrayContents(
+        const FArrayPropertyInfo& Array,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth);
+
+    bool RemapMapContents(
+        const FMapPropertyInfo& Map,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth);
+
+    void RemapNestedMapEntry(const void* Key, const void* MapValue, void* RawContext)
+    {
+        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
+        if (!Context.bSuccess || !Context.InstancesByTemplate || !Context.Map)
+            return;
+
+        // TMap keys cannot be reassigned without rehashing the map. Traverse them read-only:
+        // if a key contains a reference into the duplicated graph, RemapReference rejects
+        // the operation rather than mutating a key in place and corrupting the hash table.
+        if (Key)
+        {
+            if (Context.KeyInfo)
+            {
+                Context.bSuccess = RemapPropertyValue(
+                    *Context.KeyInfo, const_cast<void*>(Key), *Context.InstancesByTemplate,
+                    false, Context.Depth + 1);
+            }
+            else if (Context.Map->bKeysAreReferences && Context.Map->ResolveKeyReference)
+            {
+                RObject* Target = static_cast<RObject*>(Context.Map->ResolveKeyReference(Key));
+                if (Target && (Context.InstancesByTemplate->find(Target) !=
+                    Context.InstancesByTemplate->end() || Target->IsTemplateObject()))
+                    Context.bSuccess = false;
+            }
+            else if (IsCompositeReflectedType(Context.Map->KeyType))
+            {
+                Context.bSuccess = RemapReflectedValue(
+                    *Context.Map->KeyType, const_cast<void*>(Key),
+                    *Context.InstancesByTemplate, false, Context.Depth + 1);
+            }
+        }
+
+        if (!Context.bSuccess || !MapValue)
+            return;
+
+        if (Context.MappedValueInfo)
+        {
+            Context.bSuccess = RemapPropertyValue(
+                *Context.MappedValueInfo, const_cast<void*>(MapValue), *Context.InstancesByTemplate,
+                Context.bCanWrite, Context.Depth + 1);
+        }
+        else if (Context.Map->bValuesAreReferences && Context.Map->ResolveValueReference)
+        {
+            void* Reference = Context.Map->ResolveValueReference(MapValue);
+            Context.bSuccess = RemapReference(
+                Reference,
+                Context.bCanWrite && Context.Map->AssignValueReference,
+                *Context.InstancesByTemplate,
+                [&](void* Replacement)
+                {
+                    return Context.Map->AssignValueReference &&
+                        Context.Map->AssignValueReference(const_cast<void*>(MapValue), Replacement);
+                });
+        }
+        else if (IsCompositeReflectedType(Context.Map->ValueType))
+        {
+            Context.bSuccess = RemapReflectedValue(
+                *Context.Map->ValueType, const_cast<void*>(MapValue),
+                *Context.InstancesByTemplate, Context.bCanWrite, Context.Depth + 1);
+        }
+    }
+
+    bool RemapPropertyValue(
+        const FPropertyValueInfo& Info,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value)
+            return true;
+        if (Depth >= MaxRemapDepth)
+            return false;
+
+        switch (Info.Kind)
+        {
+        case EPropertyValueKind::EngineObjectReference:
+        {
+            if (!Info.ResolveReference)
+                return false;
+            void* Reference = Info.ResolveReference(Value);
+            return RemapReference(
+                Reference,
+                bCanWrite && Info.AssignReference,
+                InstancesByTemplate,
+                [&](void* Replacement)
+                {
+                    return Info.AssignReference && Info.AssignReference(Value, Replacement);
+                });
+        }
+
+        case EPropertyValueKind::Array:
+            return RemapArrayContents(Info.Array, Value, InstancesByTemplate, bCanWrite, Depth + 1);
+
+        case EPropertyValueKind::Map:
+            return RemapMapContents(Info.Map, Value, InstancesByTemplate, bCanWrite, Depth + 1);
+
+        case EPropertyValueKind::Value:
+            return !IsCompositeReflectedType(Info.Type) ||
+                RemapReflectedValue(*Info.Type, Value, InstancesByTemplate, bCanWrite, Depth + 1);
+
+        default:
+            return false;
+        }
+    }
+
+    bool RemapArrayContents(
+        const FArrayPropertyInfo& Array,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value)
+            return true;
+        if (Depth >= MaxRemapDepth || !Array.Num || !Array.GetConst)
+            return false;
+
+        const int32_t Count = Array.Num(Value);
+        const bool bArrayWritable = bCanWrite && Array.GetMutable != nullptr;
+        for (int32_t Index = 0; Index < Count; ++Index)
+        {
+            const void* ConstElement = Array.GetConst(Value, Index);
+            if (!ConstElement)
+                continue;
+            void* Element = bArrayWritable
+                ? Array.GetMutable(Value, Index)
+                : const_cast<void*>(ConstElement);
+            if (!Element)
+                return false;
+
+            if (Array.ElementValueInfo)
+            {
+                if (!RemapPropertyValue(
+                    *Array.ElementValueInfo, Element, InstancesByTemplate,
+                    bArrayWritable, Depth + 1))
+                    return false;
+            }
+            else if (Array.bElementsAreReferences && Array.ResolveReference)
+            {
+                void* Reference = Array.ResolveReference(Element);
+                if (!RemapReference(
+                    Reference, bArrayWritable && Array.AssignReference, InstancesByTemplate,
+                    [&](void* Replacement)
+                    {
+                        return Array.AssignReference && Array.AssignReference(Element, Replacement);
+                    }))
+                    return false;
+            }
+            else if (IsCompositeReflectedType(Array.ElementType) &&
+                !RemapReflectedValue(*Array.ElementType, Element, InstancesByTemplate,
+                    bArrayWritable, Depth + 1))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool RemapMapContents(
+        const FMapPropertyInfo& Map,
+        void* Value,
+        const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
+        bool bCanWrite,
+        uint32_t Depth)
+    {
+        constexpr uint32_t MaxRemapDepth = 256;
+        if (!Value || Depth >= MaxRemapDepth || !Map.ForEach)
+            return false;
+
+        FMapRemapContext Context;
+        Context.Map = &Map;
+        Context.KeyInfo = Map.KeyValueInfo;
+        Context.MappedValueInfo = Map.MappedValueInfo;
+        Context.InstancesByTemplate = &InstancesByTemplate;
+        Context.bCanWrite = bCanWrite;
+        Context.Depth = Depth;
+        Map.ForEach(Value, &RemapNestedMapEntry, &Context);
+        return Context.bSuccess;
+    }
 
     bool RemapReflectedValue(
         const FTypeInfo& Type,
         void* Value,
         const std::unordered_map<const RObject*, RObject*>& InstancesByTemplate,
-        bool bCanWrite)
+        bool bCanWrite,
+        uint32_t Depth)
     {
+        constexpr uint32_t MaxRemapDepth = 256;
         if (!Value)
             return true;
+        if (Depth >= MaxRemapDepth)
+            return false;
 
         for (const FPropertyInfo& Property : Type.Properties)
         {
@@ -213,39 +469,10 @@ namespace
                 void* Address = bCanWrite && Property.GetMutable
                     ? Property.GetMutable(Value)
                     : const_cast<void*>(ConstAddress);
-                const bool bArrayWritable = bCanWrite && Property.GetMutable &&
-                    Property.Array.GetMutable;
-                const int32_t Count = Property.Array.Num ? Property.Array.Num(Address) : 0;
-                for (int32_t Index = 0; Index < Count; ++Index)
-                {
-                    const void* ConstElement = Property.Array.GetConst
-                        ? Property.Array.GetConst(Address, Index) : nullptr;
-                    if (!ConstElement)
-                        continue;
-                    void* Element = bArrayWritable
-                        ? Property.Array.GetMutable(Address, Index)
-                        : const_cast<void*>(ConstElement);
-                    if (Property.Array.bElementsAreReferences)
-                    {
-                        if (!Property.Array.ResolveReference)
-                            return false;
-                        void* Reference = Property.Array.ResolveReference(Element);
-                        if (!RemapReference(
-                            Reference,
-                            bArrayWritable && Property.Array.AssignReference,
-                            InstancesByTemplate,
-                            [&](void* Replacement)
-                            {
-                                return Property.Array.AssignReference &&
-                                    Property.Array.AssignReference(Element, Replacement);
-                            }))
-                            return false;
-                    }
-                    else if (IsCompositeReflectedType(Property.Array.ElementType) &&
-                        !RemapReflectedValue(
-                            *Property.Array.ElementType, Element, InstancesByTemplate, bArrayWritable))
-                        return false;
-                }
+                if (!Address || !RemapArrayContents(
+                    Property.Array, Address, InstancesByTemplate,
+                    bCanWrite && Property.GetMutable, Depth + 1))
+                    return false;
                 continue;
             }
 
@@ -258,70 +485,9 @@ namespace
                     ? Property.GetMutable(Value)
                     : const_cast<void*>(ConstAddress);
 
-                FMapRemapContext Context;
-                Context.Map = &Property.Map;
-                Context.InstancesByTemplate = &InstancesByTemplate;
-                Context.bCanWrite = bCanWrite && Property.GetMutable;
-                Property.Map.ForEach(
-                    Address,
-                    [](const void* Key, const void* MapValue, void* RawContext)
-                    {
-                        auto& Context = *static_cast<FMapRemapContext*>(RawContext);
-                        if (!Context.bSuccess || !Context.Map || !Context.InstancesByTemplate)
-                            return;
-
-                        if (Key && Context.Map->bKeysAreReferences &&
-                            Context.Map->ResolveKeyReference)
-                        {
-                            RObject* Target = static_cast<RObject*>(
-                                Context.Map->ResolveKeyReference(Key));
-                            if (Target && (Context.InstancesByTemplate->find(Target) !=
-                                Context.InstancesByTemplate->end() || Target->IsTemplateObject()))
-                                Context.bSuccess = false;
-                        }
-                        else if (Key && IsCompositeReflectedType(Context.Map->KeyType))
-                        {
-                            Context.bSuccess = RemapReflectedValue(
-                                *Context.Map->KeyType,
-                                const_cast<void*>(Key),
-                                *Context.InstancesByTemplate,
-                                false);
-                        }
-
-                        if (!Context.bSuccess || !MapValue)
-                            return;
-
-                        if (Context.Map->bValuesAreReferences)
-                        {
-                            if (!Context.Map->ResolveValueReference)
-                            {
-                                Context.bSuccess = false;
-                                return;
-                            }
-                            void* Reference = Context.Map->ResolveValueReference(MapValue);
-                            Context.bSuccess = RemapReference(
-                                Reference,
-                                Context.bCanWrite && Context.Map->AssignValueReference,
-                                *Context.InstancesByTemplate,
-                                [&](void* Replacement)
-                                {
-                                    return Context.Map->AssignValueReference &&
-                                        Context.Map->AssignValueReference(
-                                            const_cast<void*>(MapValue), Replacement);
-                                });
-                        }
-                        else if (IsCompositeReflectedType(Context.Map->ValueType))
-                        {
-                            Context.bSuccess = RemapReflectedValue(
-                                *Context.Map->ValueType,
-                                const_cast<void*>(MapValue),
-                                *Context.InstancesByTemplate,
-                                Context.bCanWrite);
-                        }
-                    },
-                    &Context);
-
-                if (!Context.bSuccess)
+                if (!Address || !RemapMapContents(
+                    Property.Map, Address, InstancesByTemplate,
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
                 continue;
             }
@@ -336,7 +502,7 @@ namespace
                     : const_cast<void*>(ConstMember);
                 if (!RemapReflectedValue(
                     *Property.Type, Member, InstancesByTemplate,
-                    bCanWrite && Property.GetMutable))
+                    bCanWrite && Property.GetMutable, Depth + 1))
                     return false;
             }
         }
@@ -692,12 +858,18 @@ EClassRegistrationResult FObjectRegistry::RegisterClass(
     ResolveSuperClasses();
 
     FClassInfo* ClassInfo = Classes.Find(TypeInfo.Name);
+    if (!ClassInfo)
+        return EClassRegistrationResult::Failed;
+
+    RegisteredClasses.Add(ClassInfo);
+    AdvanceClassRegistryEpoch();
+
     if (AttachInterfaces)
         AttachInterfaces(*ClassInfo);
 
     TELOS_LOG(
         LogCore,
-        Info,
+        Verbose,
         "[ObjectRegistry] Registered class metadata: {} (Super: {}, Module: {})",
         TypeInfo.Name.CStr(),
         SuperName.IsEmpty() ? "None" : SuperName.CStr(),
@@ -898,7 +1070,10 @@ bool FObjectRegistry::UnregisterClass(const FString& Name, const FString& Module
         return false;
     }
 
+    // Invalidate non-owning class handles before the map frees this node.
+    RegisteredClasses.Remove(ClassInfo);
     Classes.Remove(Name);
+    AdvanceClassRegistryEpoch();
     ResolveSuperClasses();
     TELOS_LOG(LogCore, Info, "[ObjectRegistry] Unregistered: {}", Name.CStr());
     return true;
@@ -1714,22 +1889,8 @@ bool FObjectRegistry::IsRegisteredClass(const FClassInfo* Class) const
 {
     CheckGameThread("IsRegisteredClass");
 
-    if (!Class)
-    {
-        return false;
-    }
-
-    // Compare addresses owned by the registry. Never inspect the supplied handle
-    // until its identity has been established.
-    for (const auto& Pair : Classes)
-    {
-        if (&Pair.second == Class)
-        {
-            return true;
-        }
-    }
-
-    return false;
+    // Pointer hashing validates identity without dereferencing a potentially stale handle.
+    return Class && RegisteredClasses.Contains(Class);
 }
 
 const FClassInfo* FObjectRegistry::FindClassByPath(const FString& Path) const
@@ -1987,6 +2148,17 @@ bool FObjectRegistry::IsRegisteredInstance(const RObject* Instance) const
     return Record && Record->Instance == Instance;
 }
 
+bool FObjectRegistry::IsObjectBeingDestroyed(const RObject* Instance) const
+{
+    CheckGameThread("IsObjectBeingDestroyed");
+    if (!Instance)
+        return false;
+
+    const uint64_t* ID = InstanceIDsByAddress.Find(Instance);
+    const FLiveInstanceRecord* Record = ID ? LiveInstances.Find(*ID) : nullptr;
+    return Record && Record->Instance == Instance && Record->bIsBeingDestroyed;
+}
+
 void FObjectRegistry::ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const
 {
     CheckGameThread("ForEachLiveObject");
@@ -2034,12 +2206,15 @@ bool FObjectRegistry::CanDestroyObjectTree(const RObject* Root, int32_t* OutPinn
         return false;
     }
 
-    std::vector<const RObject*> Stack{ Root };
+    TArray<const RObject*> Stack;
+    Stack.Reserve(Root->GetChildren().Num() + 1);
+    Stack.Add(Root);
     TSet<const RObject*> Visited;
-    while (!Stack.empty())
+    Visited.Reserve(Root->GetChildren().Num() + 1);
+    while (!Stack.IsEmpty())
     {
-        const RObject* Current = Stack.back();
-        Stack.pop_back();
+        const RObject* Current = Stack[Stack.Num() - 1];
+        Stack.RemoveAtSwap(Stack.Num() - 1);
         if (!Current || !Visited.Add(Current))
             continue;
 
@@ -2054,7 +2229,7 @@ bool FObjectRegistry::CanDestroyObjectTree(const RObject* Root, int32_t* OutPinn
         if (Record->SharedReferenceCount > 0)
             ++Pinned;
         for (RObject* Child : Current->GetChildren())
-            if (Child) Stack.push_back(Child);
+            if (Child) Stack.Add(Child);
     }
     if (OutPinnedCount) *OutPinnedCount = Pinned;
     return Pinned == 0;
@@ -2136,7 +2311,7 @@ bool FObjectRegistry::AddSharedReference(uint64_t UniqueID)
     }
 
     FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
-    if (!Record || !Record->Instance ||
+    if (!Record || !Record->Instance || Record->bIsBeingDestroyed ||
         Record->Kind == EInstanceKind::ClassDefaultObject || Record->bIsTemplateObject ||
         Record->Instance->IsA<RPackage>())
     {
@@ -2563,63 +2738,53 @@ bool FObjectRegistry::ReleaseModuleObjects(const FString& ModuleName)
         return false;
     }
 
-    // Preflight every live instance of a class owned by this module. Ordinary instances
-    // beneath its package will be destroyed with it; instances in another package must
-    // block unload. Foreign CDO subobjects are checked here too.
-    // This pass is read-only: a failed release leaves the package hierarchy untouched.
-    for (const auto& ClassPair : Classes)
+    // Visit live instances once rather than scanning the full instance registry once
+    // for every class owned by this module. Package ownership and foreign CDO
+    // subobject rules remain exactly the same as the previous preflight.
+    for (const auto& InstancePair : LiveInstances)
     {
-        const FClassInfo& ClassInfo = ClassPair.second;
-        if (ClassInfo.GetOwningModule() != ModuleName)
+        const FLiveInstanceRecord& Record = InstancePair.second;
+        const FClassInfo* ClassInfo = Record.ClassInfo;
+        if (!ClassInfo || ClassInfo->GetOwningModule() != ModuleName
+            || Record.Kind == EInstanceKind::ClassDefaultObject)
         {
             continue;
         }
 
-        for (const auto& InstancePair : LiveInstances)
+        if (Record.SharedReferenceCount > 0)
         {
-            const FLiveInstanceRecord& Record = InstancePair.second;
-            if (Record.ClassInfo != &ClassInfo || Record.Kind == EInstanceKind::ClassDefaultObject)
-            {
-                continue;
-            }
-
-            if (Record.SharedReferenceCount > 0)
-            {
-                TELOS_LOG(
-                    LogCore,
-                    Error,
-                    "[ObjectRegistry] Cannot release module '{}': object '{}' (ID: {}) still has {} shared reference(s).",
-                    ModuleName.CStr(),
-                    ClassInfo.GetName().CStr(),
-                    Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first,
-                    Record.SharedReferenceCount
-                );
-                return false;
-            }
-
-            if (Record.Kind == EInstanceKind::DefaultSubobject)
-            {
-                if (Record.OwnerClass && Record.OwnerClass->GetOwningModule() == ModuleName)
-                {
-                    continue;
-                }
-            }
-            else if (Package && Record.Instance && IsOwnedBy(Record.Instance, Package))
-            {
-                continue;
-            }
-
             TELOS_LOG(
                 LogCore,
                 Error,
-                "[ObjectRegistry] Cannot release objects for '{}': instance of '{}' (ID: {}) "
-                "is not owned by that module's package. The module must remain loaded.",
+                "[ObjectRegistry] Cannot release module '{}': object '{}' (ID: {}) still has {} shared reference(s).",
                 ModuleName.CStr(),
-                ClassInfo.GetName().CStr(),
-                Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first
+                ClassInfo->GetName().CStr(),
+                Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first,
+                Record.SharedReferenceCount
             );
             return false;
         }
+
+        if (Record.Kind == EInstanceKind::DefaultSubobject)
+        {
+            if (Record.OwnerClass && Record.OwnerClass->GetOwningModule() == ModuleName)
+                continue;
+        }
+        else if (Package && Record.Instance && IsOwnedBy(Record.Instance, Package))
+        {
+            continue;
+        }
+
+        TELOS_LOG(
+            LogCore,
+            Error,
+            "[ObjectRegistry] Cannot release objects for '{}': instance of '{}' (ID: {}) "
+            "is not owned by that module's package. The module must remain loaded.",
+            ModuleName.CStr(),
+            ClassInfo->GetName().CStr(),
+            Record.Instance ? Record.Instance->GetUniqueID() : InstancePair.first
+        );
+        return false;
     }
 
     // No externally-owned instances remain. Remove the lookup before destroying
@@ -2748,6 +2913,13 @@ void FObjectRegistry::DestroyObject(RObject* Obj)
 
 bool FObjectRegistry::DestroyObjectTree(RObject* Obj)
 {
+    return DestroyObjectTreeInternal(Obj, false);
+}
+
+bool FObjectRegistry::DestroyObjectTreeInternal(
+    RObject* Obj,
+    bool bAllowAlreadyDestroying)
+{
     if (!Obj)
         return true;
 
@@ -2758,19 +2930,29 @@ bool FObjectRegistry::DestroyObjectTree(RObject* Obj)
 
     if (IsClassDefaultObject(UniqueID))
     {
-        TELOS_LOG(LogCore, Error, "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.", Obj->GetClassName());
+        TELOS_LOG(LogCore, Error,
+            "[RObject] Refusing to Destroy() the class default object of '{}'. It is owned by the registry.",
+            Obj->GetClassName());
         return false;
     }
 
-    FLiveInstanceRecord* Record = LiveInstances.Find(UniqueID);
-    if (!Record || Record->Instance != Obj)
+    FLiveInstanceRecord* RootRecord = LiveInstances.Find(UniqueID);
+    if (!RootRecord || RootRecord->Instance != Obj)
         return false;
 
-    if (Record->bIsTemplateObject)
+    if (RootRecord->bIsTemplateObject)
     {
         TELOS_LOG(LogCore, Error,
             "[RObject] Refusing to destroy template default subobject '{}'.",
             Obj->GetDefaultSubobjectName().CStr());
+        return false;
+    }
+
+    if (RootRecord->bIsBeingDestroyed && !bAllowAlreadyDestroying)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RObject] Ignored re-entrant Destroy() for '{}' (ID {}): its ownership tree is already being destroyed.",
+            Obj->GetClassName(), UniqueID);
         return false;
     }
 
@@ -2781,6 +2963,35 @@ bool FObjectRegistry::DestroyObjectTree(RObject* Obj)
             "[RObject] Refused to destroy '{}' (ID {}): {} object(s) in its owned tree are pinned. Release those handles and retry.",
             Obj->GetClassName(), UniqueID, PinnedObjects);
         return false;
+    }
+
+    // Freeze the full ownership tree before calling user callbacks. This prevents
+    // BeginDestroy from acquiring new strong handles or changing the tree after the
+    // pin preflight has succeeded.
+    TArray<RObject*> Pending;
+    TSet<RObject*> Visited;
+    Pending.Add(Obj);
+    while (!Pending.IsEmpty())
+    {
+        RObject* Current = Pending[Pending.Num() - 1];
+        Pending.RemoveAtSwap(Pending.Num() - 1);
+        if (!Current || !Visited.Add(Current))
+            continue;
+
+        const uint64_t CurrentID = FindUniqueID(Current);
+        FLiveInstanceRecord* CurrentRecord =
+            CurrentID ? LiveInstances.Find(CurrentID) : nullptr;
+        if (!CurrentRecord || CurrentRecord->Instance != Current)
+        {
+            TELOS_LOG(LogCore, Fatal,
+                "[ObjectRegistry] Ownership tree became invalid after destruction preflight.");
+            return false;
+        }
+
+        CurrentRecord->bIsBeingDestroyed = true;
+        for (RObject* Child : Current->GetChildren())
+            if (Child)
+                Pending.Add(Child);
     }
 
     Obj->BeginDestroy();
@@ -2833,6 +3044,16 @@ void RObject::SetOuter(RObject* InOuter)
             "[RObject] Rejected SetOuter() for an unregistered object.");
         return;
     }
+    const uint64_t ThisID = Registry.FindUniqueID(this);
+    const FObjectRegistry::FLiveInstanceRecord* ThisRecord =
+        Registry.LiveInstances.Find(ThisID);
+    if (!ThisRecord || ThisRecord->bIsBeingDestroyed)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RObject] Rejected SetOuter() for '{}' (ID {}): its ownership tree is being destroyed.",
+            GetClassName(), ThisID);
+        return;
+    }
     // Template objects have a fixed ownership path. Moving one would invalidate its
     // owner-local name and the matching CDO template relationship. The registry does not
     // detach templates through DestroyObject; CDO teardown destroys them with their owner.
@@ -2854,6 +3075,19 @@ void RObject::SetOuter(RObject* InOuter)
             "[RObject] Rejected SetOuter() to an unregistered outer.");
         return;
     }
+    if (InOuter)
+    {
+        const uint64_t OuterID = Registry.FindUniqueID(InOuter);
+        const FObjectRegistry::FLiveInstanceRecord* OuterRecord =
+            Registry.LiveInstances.Find(OuterID);
+        if (!OuterRecord || OuterRecord->bIsBeingDestroyed)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() to '{}': its ownership tree is being destroyed.",
+                InOuter->GetClassName());
+            return;
+        }
+    }
 
     // Packages are permanent hierarchy roots. They may own objects, but can never
     // themselves be attached beneath another object.
@@ -2870,11 +3104,75 @@ void RObject::SetOuter(RObject* InOuter)
         return;
     }
 
-    for (const RObject* Ancestor = InOuter; Ancestor != nullptr; Ancestor = Ancestor->GetOuter())
+    std::unordered_set<const RObject*> SeenAncestors;
+    for (const RObject* Ancestor = InOuter; Ancestor != nullptr;)
     {
+        if (!Registry.IsRegisteredInstance(Ancestor) ||
+            !SeenAncestors.insert(Ancestor).second)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() on '{}' (ID: {}): the requested Outer chain contains an unregistered object or cycle.",
+                GetClassName(), UniqueID);
+            return;
+        }
         if (Ancestor == this)
         {
-            TELOS_LOG(LogCore, Warning, "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {})", GetClassName(), UniqueID);
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected cyclic SetOuter() on '{}' (ID: {}).",
+                GetClassName(), UniqueID);
+            return;
+        }
+        Ancestor = Ancestor->GetOuter();
+    }
+
+    // Snapshot descendant identities before changing the Outer chain. A plain RObject
+    // intermediary may own WObjects, so every descendant must be allowed to follow it.
+    TArray<uint64_t> DescendantIDs;
+    std::unordered_set<uint64_t> SeenDescendants;
+    for (int32_t Index = 0; Index < OwnedChildren.Num(); ++Index)
+    {
+        RObject* Child = OwnedChildren[Index];
+        if (Child && Registry.IsRegisteredInstance(Child) && Child->GetOuter() == this)
+        {
+            const uint64_t ChildID = Child->GetUniqueID();
+            if (SeenDescendants.insert(ChildID).second)
+                DescendantIDs.Add(ChildID);
+        }
+    }
+
+    for (int32_t Index = 0; Index < DescendantIDs.Num(); ++Index)
+    {
+        RObject* Descendant = Registry.FindInstance(DescendantIDs[Index]);
+        if (!Descendant)
+            continue;
+
+        for (RObject* Child : Descendant->GetChildren())
+        {
+            if (!Child || !Registry.IsRegisteredInstance(Child) ||
+                Child->GetOuter() != Descendant)
+                continue;
+            const uint64_t ChildID = Child->GetUniqueID();
+            if (SeenDescendants.insert(ChildID).second)
+                DescendantIDs.Add(ChildID);
+        }
+    }
+
+    if (!CanChangeOuterHierarchy(this, Outer, InOuter))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RObject] Rejected SetOuter() on '{}' (ID {}): the object vetoed this ownership change.",
+            GetClassName(), ThisID);
+        return;
+    }
+
+    for (uint64_t DescendantID : DescendantIDs)
+    {
+        RObject* Descendant = Registry.FindInstance(DescendantID);
+        if (Descendant && !Descendant->CanChangeOuterHierarchy(this, Outer, InOuter))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[RObject] Rejected SetOuter() on '{}' (ID {}): descendant '{}' (ID {}) vetoed this ownership change.",
+                GetClassName(), ThisID, Descendant->GetClassName(), DescendantID);
             return;
         }
     }
@@ -2898,7 +3196,37 @@ void RObject::SetOuter(RObject* InOuter)
         Registry.ActiveInstancingContext != nullptr ||
         Registry.ActiveConstructorDepth > 0;
     if (!bDeferOuterChanged)
+    {
+        // The descendant list was preflighted before mutation. Notify the moved object
+        // first; callbacks may still mutate the tree, so descendants are revalidated below.
         OnOuterChanged(PreviousOuter, InOuter);
+        OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
+
+        for (uint64_t DescendantID : DescendantIDs)
+        {
+            RObject* Descendant = Registry.FindInstance(DescendantID);
+            if (!Descendant)
+                continue;
+
+            bool bStillDescendant = false;
+            for (RObject* Ancestor = Descendant->GetOuter();
+                 Ancestor;
+                 Ancestor = Ancestor->GetOuter())
+            {
+                if (Ancestor == this)
+                {
+                    bStillDescendant = true;
+                    break;
+                }
+            }
+
+            // Earlier lifecycle callbacks may have reparented or destroyed this
+            // object. Only propagate the hierarchy change through the subtree that
+            // still belongs to the moved ancestor.
+            if (bStillDescendant)
+                Descendant->OnOuterHierarchyChanged(this, PreviousOuter, InOuter);
+        }
+    }
 }
 
 RObject* RObject::FindDefaultSubobject(const FString& Name) const
@@ -2945,12 +3273,21 @@ void RObject::DestroyChildren()
 {
     while (!OwnedChildren.IsEmpty())
     {
-        RObject* Child = OwnedChildren[OwnedChildren.Num() - 1];
+        const int32_t PreviousChildCount = OwnedChildren.Num();
+        RObject* Child = OwnedChildren[PreviousChildCount - 1];
         FObjectRegistry& Registry = FObjectRegistry::Get();
         if (Child && Child->IsTemplateObject())
             Registry.DestroyTemplateSubobject(Child);
-        else
-            Registry.DestroyObject(Child);
+        else if (Child)
+            Registry.DestroyObjectTreeInternal(Child, true);
+
+        if (OwnedChildren.Num() >= PreviousChildCount)
+        {
+            TELOS_LOG(LogCore, Fatal,
+                "[RObject] Failed to destroy an owned child of '{}'. Refusing to continue with a dangling Outer relationship.",
+                GetClassName());
+            return;
+        }
     }
 }
 

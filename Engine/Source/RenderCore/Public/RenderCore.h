@@ -11,3 +11,6 @@
 #include "RenderCore/Texture.h"
 #include "RenderCore/RenderGraphResources.h"
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderCore/DrawPacket.h"
+#include "RenderCore/DrawItem.h"
+#include "RenderCore/DrawList.h"

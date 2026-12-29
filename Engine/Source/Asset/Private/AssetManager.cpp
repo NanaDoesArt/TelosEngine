@@ -16,13 +16,6 @@
 
 namespace
 {
-    FTypeInfoHandle GetObjectTypeHandle(const FClassInfo* Class)
-    {
-        if (!Class || !Class->GetTypeInfo())
-            return {};
-        return FReflectionRegistry::Get().FindTypeHandle(Class->GetTypeInfo()->Name);
-    }
-
     bool SetError(FString* OutError, const char* Message)
     {
         if (OutError)
@@ -229,21 +222,20 @@ bool FAssetManager::MountPackage(
 
         FMemoryReader Archive(Bytes);
         uint32_t Tag = 0;
-        uint32_t Version = 0;
         FString StoredPackagePath;
         FString PersistentID;
         Archive << Tag;
-        Archive << Version;
         Archive << StoredPackagePath;
         Archive << PersistentID;
 
         if (Archive.IsError() || !Archive.IsAtEnd() ||
-            Tag != AssetFileFormat::PackageTag || Version != AssetFileFormat::PackageVersion ||
+            Tag != AssetFileFormat::PackageTag ||
             StoredPackagePath != PackagePath || PersistentID.IsEmpty() ||
             !Registry.RestorePersistentID(Package, PersistentID))
         {
             Registry.DestroyContentPackage(Package);
-            return SetError(OutError, "The package descriptor is invalid or its persistent identity is already in use.");
+            return SetError(OutError,
+                "The package descriptor is invalid or its persistent identity is already in use.");
         }
     }
     else
@@ -251,11 +243,9 @@ bool FAssetManager::MountPackage(
         TArray<uint8_t> Bytes;
         FMemoryWriter Archive(Bytes);
         uint32_t Tag = AssetFileFormat::PackageTag;
-        uint32_t Version = AssetFileFormat::PackageVersion;
         FString StoredPackagePath = PackagePath;
         FString PersistentID = Package->GetPersistentID();
         Archive << Tag;
-        Archive << Version;
         Archive << StoredPackagePath;
         Archive << PersistentID;
         if (Archive.IsError() || !WriteAssetFile(PackageFile, Bytes, OutError))
@@ -547,14 +537,11 @@ bool FAssetManager::SaveAsset(
     TArray<uint8_t> Bytes;
     FMemoryWriter Archive(Bytes);
     uint32_t Tag = AssetFileFormat::AssetTag;
-    uint32_t Version = AssetFileFormat::AssetVersion;
     FString StoredPath = AssetPath;
     FString StoredClassPath = Asset->GetClass()->GetPath();
     Archive << Tag;
-    Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
-
     if (!Archive.IsError() && !SaveObjectGraph(Archive, Asset))
         Archive.SetError();
 
@@ -675,25 +662,26 @@ RAsset* FAssetManager::LoadAsset(
 
     FMemoryReader Archive(Bytes);
     uint32_t Tag = 0;
-    uint32_t Version = 0;
     FString StoredPath;
     FString StoredClassPath;
     Archive << Tag;
-    Archive << Version;
     Archive << StoredPath;
     Archive << StoredClassPath;
 
+    const FClassInfo* StoredAssetClass = StoredClassPath.IsEmpty()
+        ? nullptr : Registry.ResolveClass(StoredClassPath);
     if (Archive.IsError() || Tag != AssetFileFormat::AssetTag ||
-        Version != AssetFileFormat::AssetVersion || StoredPath != AssetPath ||
-        StoredClassPath.IsEmpty() || StoredClassPath != AssetData->ClassPath)
+        StoredPath != AssetPath || !StoredAssetClass ||
+        StoredClassPath != AssetData->ClassPath ||
+        !StoredAssetClass->IsChildOf(RequiredBaseClass))
     {
-        SetError(OutError, "The asset file header is invalid or does not match its registry metadata.");
+        SetError(OutError, "The asset file header is invalid or does not match its registered asset class.");
         return nullptr;
     }
 
     RObject* RootObject = nullptr;
     const bool bGraphLoaded =
-        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass);
+        LoadObjectGraph(Archive, RootObject, Package, RequiredBaseClass, StoredAssetClass);
     if (!bGraphLoaded || Archive.IsError() || !Archive.IsAtEnd())
     {
         // LoadObjectGraph rolls back failed reconstructions. A successful graph
@@ -754,16 +742,9 @@ bool FAssetManager::HasExternalObjectReferences(const RAsset* Asset) const
 
     for (RObject* Object : AssetObjects)
     {
-        const FClassInfo* Class = Object ? Object->GetClass() : nullptr;
-        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Class);
-        if (!OwnerType)
+        if (!Object || !ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                Object, VisitReference, &Check))
             return true;
-
-        ObjectVisitation::VisitEngineReferencesWithContext(
-            OwnerType,
-            Object->GetReflectionAddress(),
-            VisitReference,
-            &Check);
 
         if (Check.bHasExternalReference)
             return true;
@@ -814,15 +795,9 @@ bool FAssetManager::HasExternalReferencesToPackage(
         if (!Owner || PackageObjects.contains(Owner) || Check.bReferenced)
             return;
 
-        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Owner->GetClass());
-        if (OwnerType)
-        {
-            ObjectVisitation::VisitEngineReferencesWithContext(
-                OwnerType,
-                Owner->GetReflectionAddress(),
-                VisitReference,
-                &Check);
-        }
+        if (!ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                Owner, VisitReference, &Check))
+            Check.bReferenced = true;
     });
 
     return Check.bReferenced;
@@ -866,6 +841,86 @@ void FAssetManager::IndexLoadedAssetsInMountedPackages()
                 Pending.Add(Child);
         }
     }
+}
+
+bool FAssetManager::LoadDependencyClosure(
+    RAsset* Root,
+    TArray<TSharedObjectPtr<RAsset>>& OutClosure,
+    FString* OutError)
+{
+    ClearError(OutError);
+    FObjectRegistry& Registry = FObjectRegistry::Get();
+    Registry.CheckGameThread("FAssetManager::LoadDependencyClosure");
+    OutClosure.Empty();
+
+    if (!Root || !Root->HasAssetPath())
+        return SetError(OutError,
+            "Dependency loading requires a registered root asset with an asset path.");
+
+    std::vector<RAsset*> Pending;
+    Pending.push_back(Root);
+    std::unordered_set<std::string> VisitedPaths;
+
+    for (std::size_t Index = 0; Index < Pending.size(); ++Index)
+    {
+        RAsset* Asset = Pending[Index];
+        if (!Asset || !Asset->HasAssetPath())
+        {
+            OutClosure.Empty();
+            return SetError(OutError,
+                "The dependency graph contains an invalid or unsaved asset.");
+        }
+
+        const FString& AssetPath = Asset->GetAssetPath();
+        const std::string PathText(
+            AssetPath.CStr(), static_cast<std::size_t>(AssetPath.Len()));
+        if (!VisitedPaths.insert(PathText).second)
+            continue;
+
+        TSharedObjectPtr<RAsset> AssetPin(Asset);
+        if (!AssetPin.IsValid())
+        {
+            OutClosure.Empty();
+            return SetError(OutError,
+                "The object registry could not pin an asset in the dependency graph.");
+        }
+        OutClosure.Add(eastl::move(AssetPin));
+
+        TArray<FString> DependencyPaths;
+        Asset->GatherAssetDependencies(DependencyPaths);
+        for (const FString& DependencyPath : DependencyPaths)
+        {
+            if (DependencyPath.IsEmpty())
+                continue;
+
+            const std::string DependencyText(
+                DependencyPath.CStr(),
+                static_cast<std::size_t>(DependencyPath.Len()));
+            if (VisitedPaths.find(DependencyText) != VisitedPaths.end())
+                continue;
+
+            FString DependencyError;
+            RAsset* Dependency = LoadAsset(
+                DependencyPath, nullptr, &DependencyError);
+            if (!Dependency)
+            {
+                if (OutError)
+                {
+                    *OutError = FString(
+                        (std::string("Could not load dependency '")
+                            + DependencyText + "' referenced by '"
+                            + PathText + "': "
+                            + DependencyError.CStr()).c_str());
+                }
+                OutClosure.Empty();
+                return false;
+            }
+
+            Pending.push_back(Dependency);
+        }
+    }
+
+    return true;
 }
 
 bool FAssetManager::UnloadAsset(const FString& AssetPath)
@@ -919,16 +974,15 @@ bool FAssetManager::UnloadAsset(const FString& AssetPath)
         if (!Owner || AssetObjects.contains(Owner) || Check.bReferenced)
             return;
 
-        const FTypeInfoHandle OwnerType = GetObjectTypeHandle(Owner->GetClass());
-        if (OwnerType)
+        if (!ObjectVisitation::VisitObjectEngineReferencesWithContext(
+                Owner, VisitReference, &Check))
         {
-            ObjectVisitation::VisitEngineReferencesWithContext(
-                OwnerType,
-                Owner->GetReflectionAddress(),
-                VisitReference,
-                &Check);
-            if (Check.bReferenced)
-                Check.ReferencingObject = Owner;
+            Check.bReferenced = true;
+            Check.ReferencingObject = Owner;
+        }
+        else if (Check.bReferenced)
+        {
+            Check.ReferencingObject = Owner;
         }
     });
 

@@ -82,12 +82,30 @@ public:
         return ClassInfo && ClassInfo->IsChildOf(TargetClass);
     }
 
-    // Note: the target class is looked up by name (one hash) because caching a FClassInfo* in
-    // a static would dangle if that class is ever unregistered and re-registered.
+    // Cache the resolved class handle per queried type. Class metadata is stable between
+    // registry mutations, and the epoch invalidates every cached handle before an unloaded
+    // module can leave a dangling FClassInfo pointer behind.
     template <typename T>
     bool IsA() const
     {
-        return IsA(FObjectRegistry::Get().FindClass(T::StaticClassName()));
+        struct FClassCache
+        {
+            const FObjectRegistry* Registry = nullptr;
+            uint64_t Epoch = 0;
+            const FClassInfo* Class = nullptr;
+        };
+        static FClassCache Cache;
+
+        const FObjectRegistry& Registry = FObjectRegistry::Get();
+        const uint64_t CurrentEpoch = Registry.GetClassRegistryEpoch();
+        if (Cache.Registry != &Registry || Cache.Epoch != CurrentEpoch)
+        {
+            Cache.Registry = &Registry;
+            Cache.Class = Registry.FindClass(T::StaticClassName());
+            Cache.Epoch = CurrentEpoch;
+        }
+
+        return IsA(Cache.Class);
     }
 
     // Finds the nearest object of type T in this object's Outer chain.
@@ -123,11 +141,37 @@ public:
     virtual void PostConstruct() {}
 
 protected:
+    // Called before SetOuter mutates this object or an ancestor of this object.
+    // Descendants can veto a transfer that would invalidate their ownership invariants.
+    virtual bool CanChangeOuterHierarchy(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter) const
+    {
+        (void)ChangedAncestor;
+        (void)PreviousOuter;
+        (void)NewOuter;
+        return true;
+    }
+
     // Registry-driven lifecycle callbacks. BeginDestroy executes before the most-derived
     // destructor releases component-owned resources. Outer notifications run after reparenting.
     virtual void BeginDestroy() {}
     virtual void OnOuterChanged(RObject* PreviousOuter, RObject* NewOuter)
     {
+        (void)PreviousOuter;
+        (void)NewOuter;
+    }
+
+    // Called on the moved object and its descendants after a live Outer-chain change.
+    // Descendants keep their immediate Outer, but typed Outer lookups (World, owner, etc.)
+    // may differ.
+    virtual void OnOuterHierarchyChanged(
+        RObject* ChangedAncestor,
+        RObject* PreviousOuter,
+        RObject* NewOuter)
+    {
+        (void)ChangedAncestor;
         (void)PreviousOuter;
         (void)NewOuter;
     }

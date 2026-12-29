@@ -13,8 +13,8 @@ struct FAssetData
     FString FilePath;
 };
 
-// Metadata-only index of addressable assets. Scanning reads the versioned asset
-// envelope but does not construct objects or deserialize object graphs.
+// Metadata-only index of addressable assets. Scanning reads the asset envelope
+// but does not construct objects or deserialize object graphs.
 class Asset_API FAssetRegistry final
 {
 public:

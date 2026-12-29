@@ -1,22 +1,34 @@
 #include "GameFramework/Camera.h"
 #include "GameFramework/Components/CameraComponent.h"
-#include "GameFramework/WorldObject.h"
-#include "GameFramework/PlayerUnit.h"
+#include "GameFramework/World.h"
+#include "Serialization.h"
 
-FVector3f WCameraComponent::GetWorldLocation() const
+WCameraComponent::WCameraComponent()
+    : WSceneComponent(FTransform3f{
+        FVector3f(0.0f, 0.0f, 1.6f),
+        FRotator3f::ZeroRotator(),
+        FVector3f(1.0f, 1.0f, 1.0f)
+    })
 {
-    const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
-    if (!Unit)
-        return RelativeLocation;
-
-    return Unit->GetWorldLocation() + RelativeLocation;
 }
 
-FVector3f WCameraComponent::GetWorldRotation() const
+void WCameraComponent::Serialize(FArchive& Ar)
 {
-    const WPlayerUnit* Unit = Cast<WPlayerUnit>(GetOwner());
-    if (!Unit)
-        return RelativeRotation;
+    WSceneComponent::Serialize(Ar);
+    Ar << FieldOfView;
+    Ar << NearClipPlane;
+    Ar << FarClipPlane;
+    Ar << bActive;
+}
 
-    return Unit->GetWorldRotation() + RelativeRotation;
+void WCameraComponent::OnRegister()
+{
+    if (RWorld* World = GetRegisteredWorld())
+        World->RegisterCameraComponent(*this);
+}
+
+void WCameraComponent::OnUnregister()
+{
+    if (RWorld* World = GetRegisteredWorld())
+        World->UnregisterCameraComponent(GetUniqueID());
 }

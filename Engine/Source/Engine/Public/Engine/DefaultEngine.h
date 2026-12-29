@@ -7,13 +7,13 @@
 #include "DefaultEngine.generated.h"
 
 RCLASS(Config=Engine)
-class RDefaultEngine : public REngine
+class Engine_API RDefaultEngine : public REngine
 {
     GENERATED()
 public:
-    Engine_API virtual ~RDefaultEngine() override;
+    virtual ~RDefaultEngine() override;
 
-    Engine_API virtual void Init() override;
+    virtual void Init() override;
 
     const FString& GetWindowTitle() const { return WindowTitle; }
     int32_t GetWindowWidth() const { return WindowWidth; }
@@ -26,8 +26,13 @@ public:
     }
     virtual ERenderGraphicsAPI GetGraphicsAPI() const override { return GraphicsAPI; }
     virtual bool GetVSync() const override { return VSync; }
+    virtual bool GetEnableRHIValidation() const override { return EnableRHIValidation; }
+    virtual bool GetEnableRenderStats() const override { return EnableRenderStats; }
 
 private:
+    RPROPERTY(Config)
+    FString StartupWorldPackage;
+
     RPROPERTY(Config)
     FString WindowTitle = FString("Telos Engine");
 
@@ -51,8 +56,16 @@ private:
     RPROPERTY(Config)
     ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear;
 
+    // API validation is independent of the C++ build configuration.
+    RPROPERTY(Config)
+    bool EnableRHIValidation = false;
+
+    // Logs rolling Game/Render Thread and scene-renderer CPU timings.
+    RPROPERTY(Config)
+    bool EnableRenderStats = false;
+
     RPROPERTY(Config)
     ERenderGraphicsAPI GraphicsAPI = ERenderGraphicsAPI::Default;
 
-    Engine_API virtual void CreateDefaultEngineWindow();
+    virtual void CreateMainEngineWindow();
 };

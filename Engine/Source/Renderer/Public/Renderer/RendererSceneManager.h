@@ -3,6 +3,7 @@
 #include "RendererAPI.h"
 #include "Renderer/Scene.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Templates/SmartPointer.h"
 #include "RenderCore/RenderDevice.h"
 
@@ -34,7 +35,18 @@ public:
         uint64_t SceneId,
         uint64_t ComponentId,
         const FScenePrimitive& Primitive);
+    bool UpdatePrimitiveTransform(
+        uint64_t SceneId,
+        uint64_t ComponentId,
+        const FTransform3f& WorldTransform,
+        const FVector3f& LocalBoundsCenter,
+        float LocalBoundsRadius,
+        bool bHasBounds);
     bool UnregisterPrimitive(uint64_t SceneId, uint64_t ComponentId);
+
+    bool RegisterLight(uint64_t SceneId, uint64_t ComponentId, const FSceneLight& Light);
+    bool UpdateLight(uint64_t SceneId, uint64_t ComponentId, const FSceneLight& Light);
+    bool UnregisterLight(uint64_t SceneId, uint64_t ComponentId);
 
     FScene* FindScene(uint64_t SceneId);
     const FScene* FindScene(uint64_t SceneId) const;
@@ -44,14 +56,22 @@ private:
     {
         uint64_t SceneId = 0;
         TUniquePtr<FScene> Scene;
-        TArray<uint64_t> ComponentIds;
-        TArray<uint64_t> PrimitiveIds;
+        TMap<uint64_t, uint64_t> PrimitiveIdsByComponent;
+        TMap<uint64_t, uint64_t> LightIdsByComponent;
+    };
+
+    struct FRetiredPrimitive
+    {
+        FScenePrimitive Primitive;
+        uint64_t GraphicsFenceValue = 0;
     };
 
     FSceneEntry* FindEntry(uint64_t SceneId);
     const FSceneEntry* FindEntry(uint64_t SceneId) const;
+    void RetirePrimitive(const FScenePrimitive& Primitive);
 
     TArray<FSceneEntry> Scenes;
-    TArray<FScenePrimitive> RetiredPrimitives;
+    TMap<uint64_t, int32_t> SceneIndices;
+    TArray<FRetiredPrimitive> RetiredPrimitives;
     FRenderDevice* Device = nullptr;
 };

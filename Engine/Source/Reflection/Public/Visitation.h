@@ -19,6 +19,7 @@
 // type is a pointer, and the type of the referenced value is a runtime property of that value.
 // ==============================================================================
 using FReferenceVisitor = void (*)(void* Referenced, const FPropertyInfo& Property, void* Context);
+using FReferencePropertyFilter = bool (*)(const FPropertyInfo& Property, void* Context);
 
 namespace ReflectionVisitation
 {
@@ -50,4 +51,14 @@ namespace ReflectionVisitation
         void* Value,
         FReferenceVisitor Visitor,
         void* Context = nullptr);
+
+    // Filter is evaluated before each property is traversed. Returning false prunes
+    // the complete property subtree, including references nested in structs/containers.
+    Reflection_API int32_t VisitReferencePropertiesWithFilter(
+        const FTypeInfoHandle& OwnerType,
+        void* Value,
+        FReferenceVisitor Visitor,
+        void* Context,
+        FReferencePropertyFilter Filter,
+        void* FilterContext = nullptr);
 }

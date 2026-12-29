@@ -4,8 +4,8 @@
 
 struct Core_API FPlatformTime
 {
-    static void InitTiming();
+    // Monotonic seconds since a process-local epoch. Never use for calendar time.
     static double Seconds();
-    static uint64_t Cycles64();
-    static double ToMilliseconds(uint64_t Cycles);
+    static uint64_t Nanoseconds64();
+    static double ToMilliseconds(uint64_t Nanoseconds);
 };

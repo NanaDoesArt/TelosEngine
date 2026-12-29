@@ -91,11 +91,11 @@ void WPlayerController::ProcessInputEvent(const FApplicationEvent& Event)
     }
     else if (Event.Type == EApplicationEventType::MouseMove && ControlledUnit && bMouseCaptured)
     {
-        FVector3f Rotation = ControlledUnit->GetWorldRotation();
-        Rotation.Y += Event.DeltaX * LookSensitivity;
-        Rotation.X -= Event.DeltaY * LookSensitivity;
-        if (Rotation.X > 89.0f) Rotation.X = 89.0f;
-        if (Rotation.X < -89.0f) Rotation.X = -89.0f;
+        FRotator3f Rotation = ControlledUnit->GetWorldRotation();
+        Rotation.Yaw += Event.DeltaX * LookSensitivity;
+        Rotation.Pitch -= Event.DeltaY * LookSensitivity;
+        if (Rotation.Pitch > 89.0f) Rotation.Pitch = 89.0f;
+        if (Rotation.Pitch < -89.0f) Rotation.Pitch = -89.0f;
         ControlledUnit->SetWorldRotation(Rotation);
     }
 }
@@ -112,7 +112,7 @@ void WPlayerController::Tick(float DeltaTime)
     const float UpInput = (IsKeyDown(EKey::E) ? 1.0f : 0.0f)
         - (IsKeyDown(EKey::Q) ? 1.0f : 0.0f);
 
-    const FVector3f Rotation = ControlledUnit->GetWorldRotation();
+    const FRotator3f Rotation = ControlledUnit->GetWorldRotation();
     const FVector3f Forward = FVector3f::RotateVector(FVector3f(1.0f, 0.0f, 0.0f), Rotation).GetSafeNormal();
     const FVector3f Right = FVector3f::RotateVector(FVector3f(0.0f, 1.0f, 0.0f), Rotation).GetSafeNormal();
     const FVector3f Up = FVector3f::RotateVector(FVector3f(0.0f, 0.0f, 1.0f), Rotation).GetSafeNormal();

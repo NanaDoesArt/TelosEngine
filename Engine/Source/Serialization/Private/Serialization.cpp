@@ -14,13 +14,13 @@ class FSerializationModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Serialization] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Serialization] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Serialization] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Serialization] Module shutting down!");
     }
 };
 

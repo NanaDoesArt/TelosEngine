@@ -7,6 +7,7 @@
 #include "RenderCore/RenderTargetResource.h"
 #include "Window/SurfaceWindow.h"
 
+
 FSurfaceRenderer::FSurfaceRenderer(FRenderDevice* InDevice)
     : Device(InDevice)
 {
@@ -68,26 +69,17 @@ void FSurfaceRenderer::RenderWindow(SurfaceWindow& Window, float DeltaSeconds)
     }
 
     FRenderTargetResource& Resource = Target->GetResource();
-    FRenderPass* BackgroundPass = Resource.GetPrimaryPass();
-    if (!BackgroundPass)
-    {
-        return;
-    }
-
-    // One target-scoped frame owns the acquired swapchain image. The background
-    // pass and compositor layers render to that image; presentation occurs only
-    // after every layer has submitted its work.
-    if (!Resource.BeginFrame())
-        return;
-    BackgroundPass->SetClearColor(Target->GetClearColor());
-    BackgroundPass->Begin(Resource, Resource.GetRect());
-    BackgroundPass->Clear();
-    BackgroundPass->End();
-
     FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window.GetGameResolution() };
+    Context.BackgroundColor = Target->GetClearColor();
+
+    const bool bBeganFrame = Resource.BeginFrame();
+    if (!bBeganFrame)
+        return;
+
+    // Surface builds the ordered layer sequence in one RDG. Its final pass
+    // presents; EndFrame remains the failure fallback.
     Compositor->Render(Context);
-    if (!Resource.EndFrame())
-    {
+    const bool bFrameEnded = !Resource.IsFrameActive() || Resource.EndFrame();
+    if (!bFrameEnded)
         TELOS_LOG(LogCore, Warning, "[Surface] Failed to complete and present the window frame.");
-    }
 }

@@ -203,9 +203,9 @@ public:
     void ResolveProperties() { ResolveTypeReferences(); }
 
 
-    // Number of registered properties whose value type (or array element type) is still
-    // unresolved. Engine references are not counted: they have no declared member type to
-    // resolve, so a null Type is their normal state.
+    // Number of unresolved reflected value types, including leaves nested inside arrays
+    // and map keys/values. Engine-object references are not counted: their targets are
+    // runtime values rather than statically resolved reflected types.
     int32_t CountUnresolvedProperties() const;
     
     // Number of function return types and parameter types still waiting for their value

@@ -1,4 +1,5 @@
 #include "Engine/SceneViewport.h"
+#include "Engine/SceneViewportRenderData.h"
 
 #include "Core.h"
 #include "Async/ThreadContext.h"
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <GameFramework/Components/CameraComponent.h>
 #include "RenderCore/RenderTargetResource.h"
+#include "RenderCore/RenderGraphResources.h"
 #include "Renderer/SceneRenderer.h"
 #include "Renderer/SceneViewFamily.h"
 #include "Renderer/RendererSceneManager.h"
@@ -40,6 +42,7 @@ bool FSceneViewport::Create(
     TargetDesc.Height = TargetHeight;
     TargetDesc.ColorFormat = EPixelFormat::BGRA8;
     TargetDesc.DepthFormat = EPixelFormat::D24S8;
+    // The scene pass only writes depth; shader sampling is reserved for shadow maps.
     TargetDesc.bWindow = false;
 
     OwnedTarget = MakeUnique<FRenderTargetResource>();
@@ -67,28 +70,23 @@ bool FSceneViewport::Create(
         ClampRectToTarget();
     SetRect(Definition.Rect);
 
-    Pass = OwnedTarget->CreatePass(Definition.DebugName.CStr());
-    if (!Pass.IsValid())
-    {
-        TELOS_LOG(LogCore, Error, "[Engine] Failed to create the scene viewport render pass.");
-        SetRenderTargetResource(nullptr);
-        OwnedTarget.Reset();
-        return false;
-    }
-
+    RenderGraph = MakeUnique<FRDGBuilder>();
     SceneRenderer = MakeUnique<FSceneRenderer>();
     return true;
 }
 
 void FSceneViewport::Destroy()
 {
-    PreparedView.Reset();
+    AdvanceStateGeneration();
     WorldId = 0;
-    PreparedSceneId = 0;
-    PreparedDeltaSeconds = 0.0f;
-    bHasPreparedView = false;
+    bRenderEnabled = true;
     SceneRenderer.Reset();
-    Pass.Reset();
+    if (RenderGraph.IsValid())
+    {
+        RenderGraph->ReleaseAll();
+        RenderGraph->ClearPool();
+        RenderGraph.Reset();
+    }
     bFocused = false;
     SetRenderTargetResource(nullptr);
     OwnedTarget.Reset();
@@ -97,12 +95,17 @@ void FSceneViewport::Destroy()
 
 void FSceneViewport::ClearSceneTarget()
 {
-    if (!OwnedTarget || !Pass.IsValid() || !OwnedTarget->IsValid())
+    if (!OwnedTarget || !OwnedTarget->IsValid())
         return;
 
-    Pass->SetClearColor(Definition.ClearColor);
-    Pass->Begin(*OwnedTarget, OwnedTarget->GetRect());
-    Pass->End();
+    OwnedTarget->SetClearColor(Definition.ClearColor);
+    OwnedTarget->Clear();
+}
+
+void FSceneViewport::SetRenderEnabled(bool bEnabled)
+{
+    FThreadContext::CheckGameThread("FSceneViewport::SetRenderEnabled");
+    bRenderEnabled = bEnabled;
 }
 
 void FSceneViewport::SetWorld(RWorld* InWorld)
@@ -119,29 +122,37 @@ RWorld* FSceneViewport::GetWorld() const
         : nullptr;
 }
 
-void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
+bool FSceneViewport::BuildRenderSnapshot(
+    double TimeSeconds,
+    FSceneViewportRenderData& OutData) const
 {
-    FThreadContext::CheckGameThread("FSceneViewport::PrepareRenderScene");
-    PreparedView.Reset();
-    PreparedSceneId = 0;
-    PreparedDeltaSeconds = 0.0f;
-    bHasPreparedView = false;
+    FThreadContext::CheckGameThread(
+        "bool FSceneViewport::BuildRenderSnapshot");
+
+    OutData = FSceneViewportRenderData{};
+    OutData.SceneId = WorldId;
+    OutData.ViewportGeneration = StateGeneration;
+    OutData.TimeSeconds = TimeSeconds;
+    OutData.bRenderEnabled = bRenderEnabled;
+
+    if (!bRenderEnabled || !IsViewportValid())
+        return false;
 
     RWorld* World = GetWorld();
-    if (!IsViewportValid() || !World)
-        return;
+    if (!World)
+        return false;
 
     FRenderTargetResource* Resource = OwnedTarget.Get();
     WCamera* Camera = World->GetActiveCamera();
     WCameraComponent* CameraComponent = Camera ? nullptr : World->GetActiveCameraComponent();
-    if (!Resource || !Pass.IsValid() || (!Camera && !CameraComponent))
-        return;
+    if (!Resource || (!Camera && !CameraComponent))
+        return false;
 
     const FIntRect& Rect = GetRect();
     const float Width = static_cast<float>(Rect.Width());
     const float Height = static_cast<float>(Rect.Height());
     if (Width <= 0.0f || Height <= 0.0f)
-        return;
+        return false;
 
     const float FieldOfView = Camera ? Camera->GetFieldOfView() : CameraComponent->GetFieldOfView();
     const float NearClip = Camera ? Camera->GetNearClipPlane() : CameraComponent->GetNearClipPlane();
@@ -149,24 +160,23 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
     if (!(FieldOfView > 0.0f && FieldOfView < 180.0f
         && NearClip > 0.0f && FarClip > NearClip))
     {
-        return;
+        return false;
     }
 
-    // Camera and World access stays on the Game Thread. Only the completed view
-    // matrices and renderer-owned scene reference cross to the Render Thread.
     constexpr float DegreesToRadians = 0.01745329251994329577f;
-    const FVector3f Euler = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
+    const FRotator3f Rotation = Camera ? Camera->GetWorldRotation() : CameraComponent->GetWorldRotation();
     const FVector3f Forward = FVector3f::RotateVector(
-        FVector3f(1.0f, 0.0f, 0.0f), Euler).GetSafeNormal();
+        FVector3f(1.0f, 0.0f, 0.0f), Rotation).GetSafeNormal();
     const FVector3f Right = FVector3f::RotateVector(
-        FVector3f(0.0f, 1.0f, 0.0f), Euler).GetSafeNormal();
+        FVector3f(0.0f, 1.0f, 0.0f), Rotation).GetSafeNormal();
     const FVector3f Up = FVector3f::RotateVector(
-        FVector3f(0.0f, 0.0f, 1.0f), Euler).GetSafeNormal();
+        FVector3f(0.0f, 0.0f, 1.0f), Rotation).GetSafeNormal();
     const FVector3f Origin = Camera ? Camera->GetWorldLocation() : CameraComponent->GetWorldLocation();
 
     FSceneView View;
     View.ViewRect = Rect;
     View.BackgroundColor = Definition.ClearColor;
+    View.ViewPosition = Origin;
     View.ViewMatrix = FMatrix4x4f{{
         Right.X, Up.X, Forward.X, 0.0f,
         Right.Y, Up.Y, Forward.Y, 0.0f,
@@ -192,64 +202,169 @@ void FSceneViewport::PrepareRenderScene(float DeltaSeconds)
     }};
     View.ViewProjectionMatrix = View.ViewMatrix * View.ProjectionMatrix;
 
-    PreparedView = MakeUnique<FSceneView>();
-    *PreparedView = View;
-    PreparedSceneId = WorldId;
-    PreparedDeltaSeconds = DeltaSeconds;
-    bHasPreparedView = true;
+    OutData.View = View;
+    OutData.bHasView = true;
+    return true;
 }
 
 void FSceneViewport::RenderPreparedScene(
     FRendererSceneManager& Scenes,
-    IShaderProgramFactory* ShaderPrograms)
+    IShaderProgramFactory* ShaderPrograms,
+    const FSceneViewportRenderData& RenderData)
 {
     FThreadContext::CheckRenderThread("FSceneViewport::RenderPreparedScene");
 
-    if (!IsViewportValid())
+    if (!RenderData.bRenderEnabled || !IsViewportValid())
+        return;
+
+    // A queued snapshot may outlive a target resize. Never apply an old view rect
+    // or projection to the replacement attachments; clear once and use next frame's
+    // freshly captured camera data.
+    if (RenderData.ViewportGeneration != StateGeneration)
     {
-        PreparedView.Reset();
-        bHasPreparedView = false;
+        ClearSceneTarget();
+        return;
+    }
+
+    if (!RenderData.bHasView)
+    {
+        ClearSceneTarget();
         return;
     }
 
     // No World or gameplay pointer is read here. Resolve scene state solely through
     // the Renderer-owned scene manager on the Render Thread.
-    if (!bHasPreparedView || !PreparedView)
-    {
-        ClearSceneTarget();
-        return;
-    }
-
-    FScene* Scene = Scenes.FindScene(PreparedSceneId);
+    FScene* Scene = Scenes.FindScene(RenderData.SceneId);
     FRenderTargetResource* Resource = OwnedTarget.Get();
-    if (!Scene || !Resource || !Pass.IsValid())
+    if (!Scene || !Resource || !RenderGraph.IsValid())
     {
         ClearSceneTarget();
-        PreparedView.Reset();
-        PreparedSceneId = 0;
-        PreparedDeltaSeconds = 0.0f;
-        bHasPreparedView = false;
         return;
     }
 
-    FSceneViewFamily ViewFamily(*Scene, *Resource, PreparedDeltaSeconds);
-    ViewFamily.AddView(*PreparedView);
+    FSceneViewFamily ViewFamily(*Scene, *Resource);
+    ViewFamily.AddView(RenderData.View);
 
     FSceneRenderContext Context{
         *Resource,
-        PreparedView->ViewRect,
-        *Pass.Get(),
-        PreparedDeltaSeconds,
+        RenderData.View.ViewRect,
+        RenderData.TimeSeconds,
         ShaderPrograms
     };
 
-    if (SceneRenderer)
-        SceneRenderer->RenderViewFamily(Context, ViewFamily);
+    // Rebuild graph-local handles and callbacks every frame while retaining the
+    // builder's compatible transient pool and command/fence resources.
+    RenderGraph->ReleaseAll();
 
-    PreparedView.Reset();
-    PreparedSceneId = 0;
-    PreparedDeltaSeconds = 0.0f;
-    bHasPreparedView = false;
+    FRenderTargetResource* DirectionalShadowTarget = nullptr;
+    FRDGTextureRef DirectionalShadowDepth = nullptr;
+    if (!SceneRenderer->PrepareDirectionalShadowPass(
+            Context, ViewFamily, DirectionalShadowTarget))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Engine] Failed to prepare the directional shadow depth target; scene rendering was skipped.");
+        RenderGraph->ReleaseAll();
+        ClearSceneTarget();
+        return;
+    }
+
+    // A scene without a directional light has no shadow pass. Do not allocate
+    // or clear a depth map in unlit scenes and benchmark fixtures.
+    if (DirectionalShadowTarget)
+    {
+        DirectionalShadowDepth =
+            RenderGraph->RegisterExternalDepthTexture(*DirectionalShadowTarget);
+        if (!DirectionalShadowDepth)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Engine] Failed to import the directional shadow map into RDG; scene rendering was skipped.");
+            RenderGraph->ReleaseAll();
+            ClearSceneTarget();
+            return;
+        }
+
+        FRDGPassDesc ShadowPass;
+        ShadowPass.Name = FString("DirectionalShadowDepth");
+        ShadowPass.Type = ERDGPassType::Graphics;
+        FRDGTextureAccess& ShadowDepthOutput = ShadowPass.Textures.Emplace();
+        ShadowDepthOutput.Texture = DirectionalShadowDepth;
+        ShadowDepthOutput.Access = ERDGResourceAccess::Write;
+        ShadowDepthOutput.State = ERHIResourceState::DepthWrite;
+        ShadowPass.Execute.BindLambda(
+            [this, &Context, &ViewFamily, DirectionalShadowDepth](FRDGPassContext& PassContext)
+            {
+                return SceneRenderer
+                    && SceneRenderer->RenderDirectionalShadowPass(
+                        Context, ViewFamily, PassContext, DirectionalShadowDepth);
+            });
+        if (!RenderGraph->AddPass(ShadowPass))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Engine] Failed to add the directional shadow depth pass; scene rendering was skipped.");
+            RenderGraph->ReleaseAll();
+            ClearSceneTarget();
+            return;
+        }
+    }
+
+    FTexture* SceneColorTexture = Resource->GetColorTexture();
+    FRDGTextureRef SceneColor = SceneColorTexture
+        ? RenderGraph->RegisterExternalTexture(
+            *SceneColorTexture, ERHIResourceState::ShaderResource, Resource, 0)
+        : nullptr;
+    FTexture* SceneDepthTexture = Resource->GetDepthTexture();
+    FRDGTextureRef SceneDepth = SceneDepthTexture
+        ? RenderGraph->RegisterExternalDepthTexture(*Resource) : nullptr;
+    if (!SceneColor || (SceneDepthTexture && !SceneDepth))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Engine] Failed to import scene color or available depth attachment into RDG.");
+        RenderGraph->ReleaseAll();
+        ClearSceneTarget();
+        return;
+    }
+
+    FRDGPassDesc ScenePass;
+    ScenePass.Name = Definition.DebugName;
+    ScenePass.Type = ERDGPassType::Graphics;
+    FRDGTextureAccess& SceneColorOutput = ScenePass.Textures.Emplace();
+    SceneColorOutput.Texture = SceneColor;
+    SceneColorOutput.Access = ERDGResourceAccess::Write;
+    SceneColorOutput.State = ERHIResourceState::ShaderResource;
+    if (SceneDepth)
+    {
+        FRDGTextureAccess& SceneDepthOutput = ScenePass.Textures.Emplace();
+        SceneDepthOutput.Texture = SceneDepth;
+        SceneDepthOutput.Access = ERDGResourceAccess::Write;
+        SceneDepthOutput.State = ERHIResourceState::DepthWrite;
+    }
+    if (DirectionalShadowDepth)
+    {
+        FRDGTextureAccess& ShadowDepthInput = ScenePass.Textures.Emplace();
+        ShadowDepthInput.Texture = DirectionalShadowDepth;
+        ShadowDepthInput.Access = ERDGResourceAccess::Read;
+        ShadowDepthInput.State = ERHIResourceState::DepthRead;
+    }
+    ScenePass.Execute.BindLambda(
+        [this, &Context, &ViewFamily, SceneColor, DirectionalShadowDepth](FRDGPassContext& PassContext)
+        {
+            return SceneRenderer
+                && SceneRenderer->RenderViewFamily(
+                    Context, ViewFamily, PassContext, SceneColor, DirectionalShadowDepth);
+        });
+
+    const bool bAdded = RenderGraph->AddPass(ScenePass);
+    const bool bExecuted = bAdded
+        && RenderGraph->Execute(*Resource->GetRenderDevice());
+    RenderGraph->ReleaseAll();
+
+    if (!bExecuted)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Engine] Scene viewport render graph execution failed for '{}'.",
+            Definition.DebugName.CStr());
+        ClearSceneTarget();
+    }
 }
 
 bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
@@ -260,15 +375,11 @@ bool FSceneViewport::ResizeTarget(uint32_t Width, uint32_t Height)
     if (OwnedTarget->GetWidth() == Width && OwnedTarget->GetHeight() == Height)
         return true;
 
-    // Wait for the viewport's previous submission before replacing its attachments.
-    Pass.Reset();
+    // The target's primary pass survives attachment recreation and is used by RDG.
     if (!OwnedTarget->Resize(Width, Height))
         return false;
 
-    Pass = OwnedTarget->CreatePass(Definition.DebugName.CStr());
-    if (!Pass.IsValid())
-        return false;
-
+    AdvanceStateGeneration();
     FViewport::Resize(Width, Height);
     return true;
 }
@@ -278,6 +389,7 @@ void FSceneViewport::OnSurfaceResized(uint32_t Width, uint32_t Height)
     if (Width == 0 || Height == 0)
     {
         SetRect(FIntRect());
+        AdvanceStateGeneration();
         return;
     }
 
@@ -290,12 +402,20 @@ void FSceneViewport::OnSurfaceResized(uint32_t Width, uint32_t Height)
         ClampRectToTarget();
 
     SetRect(Definition.Rect);
+    AdvanceStateGeneration();
+}
+
+void FSceneViewport::AdvanceStateGeneration()
+{
+    ++StateGeneration;
+    if (StateGeneration == 0)
+        ++StateGeneration;
 }
 
 bool FSceneViewport::IsViewportValid() const
 {
-    return OwnedTarget.IsValid() && FViewport::IsValid()
-        && Pass.IsValid() && !GetRect().IsEmpty();
+    return OwnedTarget.IsValid() && OwnedTarget->IsValid()
+        && FViewport::IsValid() && !GetRect().IsEmpty();
 }
 
 FTexture* FSceneViewport::GetSceneTexture() const

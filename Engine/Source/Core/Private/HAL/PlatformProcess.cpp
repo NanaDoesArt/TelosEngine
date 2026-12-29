@@ -1,4 +1,5 @@
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 
 #include <chrono>
 #include <thread>
@@ -6,6 +7,8 @@
 #include <system_error>
 #include <string>
 #include <vector>
+#include <cstdlib>
+#include <mutex>
 
 #if defined(__APPLE__)
     #include <mach-o/dyld.h>
@@ -60,33 +63,121 @@ namespace
         Quoted += '"';
         return Quoted;
     }
+
+    std::string DescribeWindowsError(DWORD ErrorCode)
+    {
+        char ErrorBuffer[1024]{};
+        const DWORD ErrorLength = FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr,
+            ErrorCode,
+            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            ErrorBuffer,
+            static_cast<DWORD>(sizeof(ErrorBuffer)),
+            nullptr);
+
+        std::string Message = "Win32 error " + std::to_string(ErrorCode);
+        if (ErrorLength > 0)
+        {
+            std::string Description(ErrorBuffer, ErrorLength);
+            while (!Description.empty()
+                && (Description.back() == '\r' || Description.back() == '\n'))
+                Description.pop_back();
+            Message += ": " + Description;
+        }
+        return Message;
+    }
+
+    void SetWindowsProcessError(
+        FString* OutError,
+        const char* Action,
+        const FString& Executable,
+        DWORD ErrorCode)
+    {
+        if (!OutError)
+            return;
+
+        std::string Message = Action ? Action : "Child process operation failed";
+        Message += " '";
+        Message.append(Executable.CStr(), static_cast<std::size_t>(Executable.Len()));
+        Message += "': ";
+        Message += DescribeWindowsError(ErrorCode);
+        *OutError = FString(Message.c_str());
+    }
 #endif
 }
 
-void* FPlatformProcess::GetDllHandle(const FString& ModuleName)
+void* FPlatformProcess::GetDllHandle(const FString& ModuleName, FString* OutError)
 {
-    // Convert "Engine_Core" or "Engine::Core" -> "Engine-Core"
-    FString FormattedName = ModuleName;
-    // (Or pass "Engine_Core" from manifest and format "Telos-Engine-Core")
-    std::string Raw(FormattedName.CStr());
+    if (OutError)
+        OutError->Empty();
+
+    // Convert "Engine_Core" or "Engine::Core" -> "Engine-Core".
+    std::string Raw(ModuleName.CStr());
     for (size_t pos = 0; (pos = Raw.find("::", pos)) != std::string::npos; )
-    {
         Raw.replace(pos, 2, "-");
-    }
-    for (char& c : Raw)
-    {
-        if (c == '_') c = '-';
-    }
+    for (char& Character : Raw)
+        if (Character == '_')
+            Character = '-';
 
 #if defined(_WIN32)
-    FString FileName = FString("Telos-") + Raw.c_str() + ".dll";
-    return static_cast<void*>(LoadLibraryA(FileName.CStr()));
+    const FString FileName = FString("Telos-") + Raw.c_str() + ".dll";
 #elif defined(__APPLE__)
-    FString FileName = FString("libTelos-") + Raw.c_str() + ".dylib";
-    return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
+    const FString FileName = FString("libTelos-") + Raw.c_str() + ".dylib";
 #else
-    FString FileName = FString("libTelos-") + Raw.c_str() + ".so";
-    return dlopen(FileName.CStr(), RTLD_LAZY | RTLD_LOCAL);
+    const FString FileName = FString("libTelos-") + Raw.c_str() + ".so";
+#endif
+
+    // Project packaging stages every dynamic module beside the executable.
+    // Resolve that package-relative path explicitly instead of relying on the
+    // process working directory or platform-specific bare-name search rules.
+    const FString ExecutablePath = GetExecutablePath();
+    const std::filesystem::path LibraryPath = ExecutablePath.IsEmpty()
+        ? std::filesystem::path(FileName.CStr())
+        : std::filesystem::path(ExecutablePath.CStr()).parent_path() / FileName.CStr();
+    const std::string FullLibraryPath = LibraryPath.string();
+
+#if defined(_WIN32)
+    HMODULE Handle = LoadLibraryA(FullLibraryPath.c_str());
+    if (!Handle && OutError)
+    {
+        const DWORD ErrorCode = GetLastError();
+        char ErrorBuffer[1024]{};
+        const DWORD ErrorLength = FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr,
+            ErrorCode,
+            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            ErrorBuffer,
+            static_cast<DWORD>(sizeof(ErrorBuffer)),
+            nullptr);
+
+        std::string Message = "LoadLibraryA('" + FullLibraryPath + "') failed with Win32 error "
+            + std::to_string(ErrorCode);
+        if (ErrorLength > 0)
+        {
+            Message += ": ";
+            Message.append(ErrorBuffer, ErrorLength);
+        }
+        *OutError = FString(Message.c_str());
+    }
+    return static_cast<void*>(Handle);
+#else
+    // Clear any previous loader error so dlerror() below belongs to this attempt.
+    (void)dlerror();
+    void* Handle = dlopen(FullLibraryPath.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (!Handle && OutError)
+    {
+        const char* LoaderError = dlerror();
+        std::string Message = "dlopen('" + FullLibraryPath + "') failed";
+        if (LoaderError)
+        {
+            Message += ": ";
+            Message += LoaderError;
+        }
+        *OutError = FString(Message.c_str());
+    }
+    return Handle;
 #endif
 }
 
@@ -198,15 +289,78 @@ FString FPlatformProcess::GetWorkingDirectory()
     return Error ? FString() : FString(Directory.string().c_str());
 }
 
+bool FPlatformProcess::AddExecutableDirectoryToLibrarySearchPath(const FString& Executable)
+{
+    if (Executable.IsEmpty())
+        return false;
+
+#if defined(_WIN32)
+    // Windows' default DLL search order already includes the directory containing
+    // the child process executable. No process-wide environment change is needed.
+    return true;
+#else
+    const std::filesystem::path ExecutablePath(Executable.CStr());
+    const std::filesystem::path Directory = ExecutablePath.parent_path();
+    if (Directory.empty())
+        return false;
+
+#if defined(__APPLE__)
+    constexpr const char* LibraryPathVariable = "DYLD_LIBRARY_PATH";
+#else
+    constexpr const char* LibraryPathVariable = "LD_LIBRARY_PATH";
+#endif
+
+    const std::string DirectoryString = Directory.string();
+    if (DirectoryString.empty())
+        return false;
+
+    // Shader compilation can be requested concurrently. Serialize modifications to
+    // the inherited process environment so two tool launches cannot overwrite one
+    // another's directory additions.
+    static std::mutex EnvironmentMutex;
+    const std::lock_guard<std::mutex> Lock(EnvironmentMutex);
+
+    const char* ExistingValuePointer = std::getenv(LibraryPathVariable);
+    const std::string ExistingValue = ExistingValuePointer ? ExistingValuePointer : "";
+
+    size_t EntryStart = 0;
+    while (EntryStart <= ExistingValue.size())
+    {
+        const size_t EntryEnd = ExistingValue.find(':', EntryStart);
+        const size_t EntryLength = EntryEnd == std::string::npos
+            ? ExistingValue.size() - EntryStart
+            : EntryEnd - EntryStart;
+        if (ExistingValue.compare(EntryStart, EntryLength, DirectoryString) == 0)
+            return true;
+        if (EntryEnd == std::string::npos)
+            break;
+        EntryStart = EntryEnd + 1;
+    }
+
+    std::string UpdatedValue = DirectoryString;
+    if (!ExistingValue.empty())
+    {
+        UpdatedValue.push_back(':');
+        UpdatedValue += ExistingValue;
+    }
+    return setenv(LibraryPathVariable, UpdatedValue.c_str(), 1) == 0;
+#endif
+}
+
 bool FPlatformProcess::ExecProcess(
     const FString& Executable,
     const TArray<FString>& Arguments,
     const FString& WorkingDirectory,
-    int32_t& OutReturnCode)
+    int32_t& OutReturnCode,
+    FString* OutError)
 {
     OutReturnCode = -1;
+    if (OutError)
+        OutError->Empty();
     if (Executable.IsEmpty())
     {
+        if (OutError)
+            *OutError = FString("Cannot launch a child process with an empty executable path.");
         return false;
     }
 
@@ -242,6 +396,8 @@ bool FPlatformProcess::ExecProcess(
         &ProcessInfo);
     if (!bCreated)
     {
+        const DWORD ErrorCode = GetLastError();
+        SetWindowsProcessError(OutError, "CreateProcessA failed for", Executable, ErrorCode);
         return false;
     }
 
@@ -249,11 +405,19 @@ bool FPlatformProcess::ExecProcess(
     DWORD ExitCode = static_cast<DWORD>(-1);
     const BOOL bReadExitCode = WaitResult == WAIT_OBJECT_0
         && GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    const DWORD WaitError = WaitResult == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(ProcessInfo.hProcess);
 
     if (!bReadExitCode)
     {
+        SetWindowsProcessError(
+            OutError,
+            WaitResult == WAIT_OBJECT_0
+                ? "Could not read the child-process exit code for"
+                : "Waiting for child process failed for",
+            Executable,
+            WaitError);
         return false;
     }
 
@@ -358,14 +522,14 @@ void FPlatformProcess::SleepSeconds(double Seconds)
 
     // Fallback (and the whole POSIX path): sleep, then yield out the last millisecond in case the
     // OS rounded the sleep up to its timer tick.
-    const auto Target = std::chrono::steady_clock::now() + std::chrono::duration<double>(Seconds);
+    const double TargetSeconds = FPlatformTime::Seconds() + Seconds;
 
     constexpr double SpinThresholdSeconds = 0.001;
     if (Seconds > SpinThresholdSeconds)
     {
         std::this_thread::sleep_for(std::chrono::duration<double>(Seconds - SpinThresholdSeconds));
     }
-    while (std::chrono::steady_clock::now() < Target)
+    while (FPlatformTime::Seconds() < TargetSeconds)
     {
         std::this_thread::yield();
     }

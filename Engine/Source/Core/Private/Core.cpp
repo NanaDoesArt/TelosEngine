@@ -18,13 +18,13 @@ class FCoreModule : public IModuleInterface
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Core] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Core] Module started!");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Info, "[Engine_Core] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_Core] Module shutting down!");
     }
 };
 

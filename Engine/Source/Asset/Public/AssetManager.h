@@ -6,6 +6,7 @@
 #include "Assets/Asset.h"
 #include "Object/Package.h"
 #include "Templates/WeakObjectPtr.h"
+#include "Templates/SharedObjectPtr.h"
 
 #include <type_traits>
 
@@ -17,6 +18,11 @@
 class Asset_API FAssetManager final
 {
 public:
+    // Virtual package namespace mounted to the current runtime project's
+    // Content/ directory. It is intentionally neutral: projects are not
+    // necessarily games.
+    static constexpr const char* ProjectContentPackagePath = "/Project";
+
     static FAssetManager& Get();
 
     FAssetManager(const FAssetManager&) = delete;
@@ -98,6 +104,17 @@ public:
     }
 
     RAsset* FindLoadedAsset(const FString& AssetPath) const;
+
+    // Loads the transitive path-backed dependency closure of Root and returns
+    // object-aware pins for Root and every dependency. Keep OutClosure alive for
+    // as long as callers need the loaded asset objects; release/destroy it on the
+    // Game Thread to permit ordinary asset unload again. Cycles and duplicate
+    // paths are handled.
+    bool LoadDependencyClosure(
+        RAsset* Root,
+        TArray<TSharedObjectPtr<RAsset>>& OutClosure,
+        FString* OutError = nullptr);
+
     bool UnloadAsset(const FString& AssetPath);
     void UnloadAll();
 

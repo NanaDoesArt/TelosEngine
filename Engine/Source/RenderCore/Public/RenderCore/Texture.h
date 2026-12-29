@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "RenderCoreAPI.h"
 #include "RenderDevice.h"
 #include "HAL/PixelFormat.h"
@@ -12,9 +14,7 @@ class IRHISampler;
 class IRHIDevice;
 struct FRHISamplerDesc;
 
-#include <cstdint>
-
-// ==============================================================================
+// ================================================================================
 // Renderer-facing texture description and resource.
 //
 // This is not an RHI texture: it is the renderer-facing description and lifetime
@@ -32,6 +32,10 @@ struct FTextureDesc
     EPixelFormat Format = EPixelFormat::RGBA8;
     bool bRenderTarget = false;
     bool bStorage = false;
+    // Depth formats default to attachment-only so backends can deny shader
+    // resource creation on depth images. Set this to also sample the depth
+    // texture; creation fails if the backend does not report sampled support.
+    bool bSampleable = false;
 
     bool IsValid() const
     {
@@ -43,7 +47,7 @@ struct FTextureDesc
 class RenderCore_API FTexture : public FRenderResource
 {
 public:
-    FTexture() = default;
+    FTexture() noexcept;
     ~FTexture() override;
 
     bool Create(const FTextureDesc& InDesc);
@@ -54,6 +58,7 @@ public:
     bool Update(uint8_t Mip, uint16_t X, uint16_t Y, uint16_t Width, uint16_t Height, const void* Data, uint32_t DataSize);
 
     bool IsValid() const;
+    uint64_t GetGeneration() const { return Generation; }
     const FTextureDesc& GetDesc() const { return Desc; }
     IRHITexture* GetRHITexture() const { return ExternalTexture ? ExternalTexture : OwnedTexture.Get(); }
     IRHITextureView* GetRHITextureView() const { return TextureView.Get(); }
@@ -72,6 +77,8 @@ private:
     TUniquePtr<IRHITexture> OwnedTexture;
     TUniquePtr<IRHITextureView> TextureView;
     TUniquePtr<IRHISampler> Sampler;
+    uint64_t Generation = 1;
+    bool bValid = false;
 };
 
 // A 2D texture is the common case. It exists as a distinct type so APIs can ask for

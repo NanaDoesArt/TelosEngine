@@ -1,83 +1,52 @@
 #pragma once
 
 #include "RendererAPI.h"
+#include "Math/Math.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "RenderCore/DrawItem.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/Texture.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
 #include <cstdint>
 
-// A renderer-facing primitive. Resources are non-owning and must outlive the
-// primitive registration. Gameplay objects never enter the Scene module.
-struct FScenePrimitive
+// Scene-level primitive: a generic renderable item plus the scene/view metadata
+// used for frustum visibility and scene uniform binding.
+struct FScenePrimitive : FDrawItem
 {
     uint64_t Id = 0;
-    TSharedPtr<FVertexBuffer> VertexBufferOwner;
-    TSharedPtr<FIndexBuffer> IndexBufferOwner;
-    FVertexBuffer* VertexBuffer = nullptr;
-    FIndexBuffer* IndexBuffer = nullptr;
-    FShaderProgram* Program = nullptr;
 
-    // When Program is null, the scene renderer can build and cache a program
-    // from this source description through the RenderCore shader service.
-    FShaderProgramSourceDesc ShaderSource;
+    // Optional override; standard u_viewProjection is bound by SceneRenderer.
+    FShaderUniform ViewProjectionUniformOverride;
+    FShaderUniform WorldTransformUniform;
 
-    FShaderUniform* ViewProjectionUniform = nullptr;
-    FShaderUniform* WorldTransformUniform = nullptr;
-    FShaderUniform* BaseColorSampler = nullptr;
-    FTexture* BaseColorTexture = nullptr;
-
-    FRenderPipelineState PipelineState;
-    float WorldTransform[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f
-    };
-    uint32_t VertexCount = 0;
-    uint32_t IndexCount = 0;
-    uint32_t FirstVertex = 0;
-    uint32_t FirstIndex = 0;
-    float BoundsCenter[3] = { 0.0f, 0.0f, 0.0f };
-    float BoundsRadius = 0.0f;
     uint32_t VisibilityMask = 0xffffffffu;
-    bool bHasBounds = false;
-    bool bVisible = true;
 
-    bool IsRenderable() const
-    {
-        const bool bHasProgram = Program && Program->IsValid();
-        const bool bHasShaderSource =
-            (!ShaderSource.VertexSourcePath.IsEmpty() || !ShaderSource.VertexSource.IsEmpty())
-            && (!ShaderSource.FragmentSourcePath.IsEmpty() || !ShaderSource.FragmentSource.IsEmpty())
-            && !ShaderSource.VertexEntryPoint.IsEmpty()
-            && !ShaderSource.FragmentEntryPoint.IsEmpty();
+    // Derived on scene insertion/update. SortKey is an ordering accelerator only;
+    // CanInstanceScenePrimitives remains the authoritative state-compatibility test.
+    FMatrix4x4f CachedWorldMatrix = FMatrix4x4f::Identity();
+    uint64_t SortKey = 0;
+};
 
-        if (!bVisible || (!bHasProgram && !bHasShaderSource)
-            || !VertexBuffer || !VertexBuffer->IsValid())
-        {
-            return false;
-        }
+// Compact scene-side light record. It contains no gameplay objects or GPU handles;
+// updates cross from the Game Thread as immutable values.
+enum class ESceneLightType : uint8_t
+{
+    Directional,
+    Point
+};
 
-        const FRenderVertexBufferDesc& VertexDesc = VertexBuffer->GetDesc();
-        if (!VertexDesc.Layout.IsValid() || VertexDesc.Layout.Stride == 0)
-            return false;
-
-        const uint64_t AvailableVertices = VertexDesc.Size / VertexDesc.Layout.Stride;
-        if (IndexCount > 0)
-        {
-            if (!IndexBuffer || !IndexBuffer->IsValid())
-                return false;
-            const uint64_t IndexStride = IndexBuffer->GetDesc().b32BitIndices
-                ? sizeof(uint32_t) : sizeof(uint16_t);
-            const uint64_t AvailableIndices = IndexBuffer->GetDesc().Size / IndexStride;
-            return static_cast<uint64_t>(FirstIndex) + IndexCount <= AvailableIndices;
-        }
-
-        return VertexCount > 0
-            && static_cast<uint64_t>(FirstVertex) + VertexCount <= AvailableVertices;
-    }
+struct FSceneLight
+{
+    uint64_t Id = 0;
+    ESceneLightType Type = ESceneLightType::Directional;
+    FVector3f Position = FVector3f::ZeroVector;
+    FVector3f Direction = FVector3f(-1.0f, 0.0f, -0.25f);
+    FVector3f Color = FVector3f(1.0f, 1.0f, 1.0f);
+    float Intensity = 1.0f;
+    float Radius = 10.0f;
+    bool bEnabled = true;
 };
 
 // Renderer-facing representation of a world's renderable state. It is owned by
@@ -85,7 +54,7 @@ struct FScenePrimitive
 class Renderer_API FScene
 {
 public:
-    FScene() = default;
+    FScene();
     ~FScene() = default;
 
     FScene(const FScene&) = delete;
@@ -93,14 +62,36 @@ public:
 
     uint64_t AddPrimitive(const FScenePrimitive& Primitive);
     bool UpdatePrimitive(uint64_t PrimitiveId, const FScenePrimitive& Primitive);
+    bool UpdatePrimitiveTransform(
+        uint64_t PrimitiveId,
+        const FTransform3f& WorldTransform,
+        const FVector3f& LocalBoundsCenter,
+        float LocalBoundsRadius,
+        bool bHasBounds);
     bool RemovePrimitive(uint64_t PrimitiveId);
-    FScenePrimitive* FindPrimitive(uint64_t PrimitiveId);
     const FScenePrimitive* FindPrimitive(uint64_t PrimitiveId) const;
+
+    uint64_t AddLight(const FSceneLight& Light);
+    bool UpdateLight(uint64_t LightId, const FSceneLight& Light);
+    bool RemoveLight(uint64_t LightId);
+    const FSceneLight* FindLight(uint64_t LightId) const;
+    const FSceneLight* GetLightAt(uint32_t Index) const;
+    uint32_t GetLightCount() const { return static_cast<uint32_t>(Lights.Num()); }
     void GatherVisiblePrimitives(uint32_t ViewMask, TArray<const FScenePrimitive*>& OutPrimitives) const;
     const FScenePrimitive* GetPrimitiveAt(uint32_t Index) const;
     uint32_t GetPrimitiveCount() const { return static_cast<uint32_t>(Primitives.Num()); }
+    uint64_t GetInstanceId() const { return InstanceId; }
+    uint64_t GetRevision() const { return Revision; }
 
 private:
+    void AdvanceRevision();
+
     TArray<FScenePrimitive> Primitives;
+    TMap<uint64_t, int32_t> PrimitiveIndices;
+    TArray<FSceneLight> Lights;
+    TMap<uint64_t, int32_t> LightIndices;
     uint64_t NextPrimitiveId = 1;
+    uint64_t NextLightId = 1;
+    uint64_t InstanceId = 0;
+    uint64_t Revision = 1;
 };

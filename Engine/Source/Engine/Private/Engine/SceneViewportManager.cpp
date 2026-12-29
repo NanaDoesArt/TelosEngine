@@ -3,6 +3,8 @@
 #include "Core.h"
 #include "Async/ThreadContext.h"
 #include "Engine/SceneViewport.h"
+#include "Engine/SceneViewportRenderData.h"
+#include "Application/SurfaceApplication.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "Render/SurfaceTextureViewport.h"
@@ -11,6 +13,12 @@
 #include "RenderCore/ShaderProgramFactory.h"
 #include "Viewport/SurfaceViewportManager.h"
 #include "Window/SurfaceWindow.h"
+
+FSceneViewportManager::FSceneViewportManager()
+{
+    for (TSharedPtr<FPreparedSceneFrame>& Buffer : PreparedFrameBuffers)
+        Buffer = MakeShared<FPreparedSceneFrame>();
+}
 
 FSceneViewportManager::~FSceneViewportManager()
 {
@@ -24,6 +32,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     IShaderProgramFactory& ShaderPrograms,
     RWorld* InWorld)
 {
+    auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
     FSurfaceRenderTarget* SurfaceTarget = Window.GetRenderTarget();
     FSurfaceViewportManager* SurfaceViewports = Window.GetViewportManager();
     if (!SurfaceTarget || !SurfaceTarget->IsValid() || !SurfaceViewports
@@ -95,8 +104,48 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     return Viewport;
 }
 
+TSharedPtr<FSceneViewport> FSceneViewportManager::CreateOffscreenViewport(
+    const FSceneViewportDefinition& Definition,
+    uint32_t TargetWidth,
+    uint32_t TargetHeight,
+    FRenderDevice& Device,
+    RWorld* InWorld)
+{
+    FThreadContext::CheckGameThread("FSceneViewportManager::CreateOffscreenViewport");
+    auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
+    if (!Device.IsInitialized() || TargetWidth == 0 || TargetHeight == 0)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Cannot create an offscreen scene viewport without a live render device and non-zero dimensions.");
+        return TSharedPtr<FSceneViewport>();
+    }
+
+    TSharedRef<FSceneViewport> Viewport = MakeSharedRef<FSceneViewport>();
+    if (!Viewport->Create(Device, TargetWidth, TargetHeight, Definition))
+        return TSharedPtr<FSceneViewport>();
+
+    Viewport->SetWorld(InWorld);
+    Viewport->SetRenderEnabled(false);
+
+    TUniquePtr<FSurfaceTextureViewport> EmptySurfaceLayer;
+    Entries.Emplace(FViewportEntry{
+        Viewport,
+        eastl::move(EmptySurfaceLayer),
+        nullptr,
+        FDelegateHandle()
+    });
+    Viewports.Add(Viewport);
+
+    TELOS_LOG(LogCore, Info,
+        "[Engine] Created standalone offscreen scene viewport {}x{}.",
+        Viewport->GetRect().Width(),
+        Viewport->GetRect().Height());
+    return Viewport;
+}
+
 bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
 {
+    auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         FViewportEntry& Entry = Entries[Index];
@@ -141,6 +190,8 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
 
 void FSceneViewportManager::DestroyAllViewports()
 {
+    auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
+    CurrentPreparedFrame.Reset();
     for (FViewportEntry& Entry : Entries)
     {
         if (Entry.Window && Entry.Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
@@ -158,22 +209,66 @@ void FSceneViewportManager::DestroyAllViewports()
     Viewports.Empty();
 }
 
-void FSceneViewportManager::PrepareRender(float DeltaSeconds)
+void FSceneViewportManager::PrepareRender(double TimeSeconds)
 {
     FThreadContext::CheckGameThread("FSceneViewportManager::PrepareRender");
+
+    // Drop an unsubmitted snapshot from an aborted previous Game Thread frame.
+    CurrentPreparedFrame.Reset();
+    for (uint32_t Offset = 0; Offset < 2; ++Offset)
+    {
+        const uint32_t Index = (NextPreparedFrameIndex + Offset) % 2;
+        if (PreparedFrameBuffers[Index].GetSharedReferenceCount() != 1)
+            continue;
+
+        CurrentPreparedFrame = PreparedFrameBuffers[Index];
+        NextPreparedFrameIndex = (Index + 1) % 2;
+        break;
+    }
+
+    // REngine enforces at most one existing in-flight frame before preparing the
+    // next one. If neither buffer is free, that frame-ownership invariant was broken.
+    if (!CurrentPreparedFrame)
+    {
+        TELOS_LOG(LogCore, Fatal,
+            "[Engine] No free scene viewport snapshot buffer; frame ownership is inconsistent.");
+        return;
+    }
+
+    TArray<FPreparedSceneViewport>& Frame = CurrentPreparedFrame->Viewports;
+    Frame.Empty();
+    Frame.Reserve(Entries.Num());
+
     for (FViewportEntry& Entry : Entries)
-        if (Entry.Viewport.Get() != nullptr)
-            Entry.Viewport->PrepareRenderScene(DeltaSeconds);
+    {
+        FSceneViewportRenderData RenderData;
+        Entry.Viewport->BuildRenderSnapshot(TimeSeconds, RenderData);
+        Frame.Add(FPreparedSceneViewport(Entry.Viewport, RenderData));
+    }
+}
+
+TSharedPtr<FPreparedSceneFrame> FSceneViewportManager::TakePreparedFrame()
+{
+    FThreadContext::CheckGameThread("FSceneViewportManager::TakePreparedFrame");
+    TSharedPtr<FPreparedSceneFrame> Result = CurrentPreparedFrame;
+    CurrentPreparedFrame.Reset();
+    return Result;
 }
 
 void FSceneViewportManager::RenderPrepared(
     FRendererSceneManager& Scenes,
-    IShaderProgramFactory* ShaderPrograms)
+    IShaderProgramFactory* ShaderPrograms,
+    const TSharedPtr<FPreparedSceneFrame>& PreparedFrame)
 {
     FThreadContext::CheckRenderThread("FSceneViewportManager::RenderPrepared");
-    for (FViewportEntry& Entry : Entries)
-        if (Entry.Viewport.Get() != nullptr)
-            Entry.Viewport->RenderPreparedScene(Scenes, ShaderPrograms);
+    if (!PreparedFrame.IsValid())
+        return;
+
+    for (const FPreparedSceneViewport& Prepared : PreparedFrame->Viewports)
+    {
+        Prepared.Viewport->RenderPreparedScene(
+            Scenes, ShaderPrograms, Prepared.RenderData);
+    }
 }
 
 bool FSceneViewportManager::OnSurfaceInput(
@@ -238,6 +333,7 @@ void FSceneViewportManager::OnSurfaceResize(
     uint32_t Width,
     uint32_t Height)
 {
+    auto RenderStateLock = FSurfaceApplication::Get().LockRenderState();
     (void)Width;
     (void)Height;
     const FIntPoint GameResolution = Window.GetGameResolution();

@@ -93,6 +93,23 @@ public:
         Data.resize(static_cast<size_t>(NewNum));
     }
 
+    // Appends a raw range of elements, copy-constructing them directly into the
+    // destination. Unlike SetNum followed by memcpy, this does not value-initialize
+    // the appended storage first.
+    void Append(const T* Items, int32_t Count)
+    {
+        if (Count <= 0)
+        {
+            return;
+        }
+        if (!Items || Count > MaxSize - Num())
+        {
+            assert(false && "TArray Append received an invalid range.");
+            std::abort();
+        }
+        Data.insert(Data.end(), Items, Items + Count);
+    }
+
     void Empty(int32_t Slack = 0)
     {
         Data.clear();
@@ -100,6 +117,12 @@ public:
         {
             Data.reserve(static_cast<size_t>(Slack));
         }
+    }
+
+    // Exchanges storage with another array without copying elements.
+    void Swap(TArray& Other)
+    {
+        Data.swap(Other.Data);
     }
 
     int32_t Num() const { return static_cast<int32_t>(Data.size()); }

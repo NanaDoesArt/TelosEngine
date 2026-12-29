@@ -2,7 +2,8 @@
 # Loading Phases: PreDefault, Default, PostEngineInit
 set(LOADING_PHASE "PreDefault")
 
-# Shaders publishes the runtime shader-program provider through its public API.
+# Engine::Shaders owns compilation, reflection, backend target selection, and the runtime provider.
+# ShaderCooker and runtime shader creation both call the same compiler API.
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
         Engine::RenderCore

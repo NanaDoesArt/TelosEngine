@@ -25,6 +25,9 @@ struct FShaderProgramSourceDesc
     FString VertexEntryPoint;
     FString FragmentEntryPoint;
     FString ComputeEntryPoint;
+    // Stable project-relative path below Content/Shaders, e.g. Basic/Surface.slang.
+    // When omitted, the shader provider derives it from the source path.
+    FString ShaderSourceIdentity;
     FString WorkingDirectory;
     TArray<FString> IncludeDirectories;
     TArray<FString> Definitions;

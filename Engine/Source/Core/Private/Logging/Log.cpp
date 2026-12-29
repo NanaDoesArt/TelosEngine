@@ -66,6 +66,8 @@ namespace
     protected:
         void sink_it_(const spdlog::details::log_msg& Message) override
         {
+            if (Message.level < spdlog::level::info)
+                return;
             FConsoleDashboard::Get().Push(
                 FromSpdlogLevel(Message.level),
                 std::string_view(Message.payload.data(), Message.payload.size())
@@ -111,6 +113,7 @@ namespace
 
         ConsoleSink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
         ConsoleSink->set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
+        ConsoleSink->set_level(spdlog::level::info);
 
         DashboardSink = std::make_shared<FDashboardSink>();
 

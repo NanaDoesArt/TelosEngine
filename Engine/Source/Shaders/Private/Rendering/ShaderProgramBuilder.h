@@ -16,4 +16,10 @@ public:
         FRenderDevice& Device,
         const FShaderComputeProgramCompileDesc& Desc,
         FShaderProgram& OutProgram);
+
+    // Creates a program from cooked binary/reflection sidecars without invoking Slang.
+    static bool CreateFromCooked(
+        FRenderDevice& Device,
+        const FShaderProgramCompileDesc& Desc,
+        FShaderProgram& OutProgram);
 };

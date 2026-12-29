@@ -8,7 +8,8 @@ LLVM/Clang.
 
 ## Slang Shader Compiler
 
-The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected in `BuildTools/<platform>/` as `slangc` / `slangc.exe`. Engine::Shaders invokes Slang and collects reflection; backend target translation and shader-module creation are part of the ongoing render refactor. The checked-in platform package contains `slangc[.exe]` and its runtime libraries. The `Slang Shader Compiler` GitHub Actions workflow validates the hash-pinned upstream distribution and commits it to the active branch.
+The engine's shader authoring language is Slang. Its pinned host compiler distribution is documented in [`Slang.md`](Slang.md) and is expected in `BuildTools/<platform>/` as `slangc` / `slangc.exe`. Engine::Shaders owns Slang compilation, reflection, binding normalization,
+backend target selection and translation, and RHI shader-module creation. The checked-in platform package contains `slangc[.exe]` and its runtime libraries. The `Slang Shader Compiler` GitHub Actions workflow validates the hash-pinned upstream distribution and commits it to the active branch.
 
 ## Reflection Header Tool
 
@@ -40,9 +41,10 @@ CMake always discovers projects through their `Target.cmake` descriptors. A
 build-tool project declares `PROJECT_KIND BUILD_TOOL`, its `BUILD_STAGE`, and
 `DEVELOPER_ONLY ON`. In ordinary engine configurations, CMake does not add or
 configure that source project; it must resolve the checked-in executable from
-`BuildTools/<platform>/` (with a flat-directory fallback). A missing executable
+`BuildTools/<platform>/` (with a flat-directory fallback). A missing required executable
 is a distribution error and configuration fails rather than silently trying
-to build LLVM/Clang-dependent source.
+to build LLVM/Clang-dependent source. Optional capability tools are required
+only when a project declares work that uses that capability.
 
 ## Engine developer tooling
 
@@ -108,3 +110,45 @@ their target's SIMD configuration. CMake supplies the host C++ standard-library
 include paths, while developer source builds can use the matching Clang resource
 directory from the installed LLVM/Clang toolchain. Windows runtime DLLs are
 copied beside the executable as well.
+
+## Shader Cooker
+
+ShaderCooker is an optional developer build tool. It does not contain a shader
+compiler or a second discovery implementation: it links Engine::Shaders and
+calls the module's project-cooking API. Its engine-module dependency closure is
+staged beside the executable under BuildTools/<platform>/. The cooker is never
+copied into runtime project outputs.
+
+Projects place Slang sources under:
+
+```text
+<Project>/
+  Content/
+    Shaders/
+      Materials/
+        Default.slang
+```
+
+No per-shader manifest is maintained. Engine::Shaders recursively discovers
+`.slang` files and asks Slang for the `[shader("vertex")]`,
+`[shader("fragment")]`, and `[shader("compute")]` entry points declared by
+each source. It compiles every discovered entry point for the backends selected
+by the project's `SHADER_BACKENDS` property in `Target.cmake`. The default
+set is Vulkan, Direct3D11, Direct3D12, and desktop OpenGL.
+
+The generated catalog and cooked binaries are written under:
+
+`Build/Binaries/<config>/<Project>/Assets/Shaders/`
+
+Catalog paths are relative to that directory, so the project output can be
+relocated without rewriting the catalog. The project-wide cook runs in
+`PRE_BUILD`; CMake tracks source additions, removals, and Slang import
+dependencies incrementally.
+
+The prebuilt cooker distribution is optional until a platform package is
+published. A project without a `Content/Shaders` directory does not require it.
+When a project contains Slang files, normal builds require the prebuilt tool;
+engine developers can build it from source with `TELOS_ENGINE_DEVELOPER=ON` using a
+full workspace configuration. `TELOS_BUILD_TOOLS_ONLY=ON` continues to
+support standalone tools such as HeaderTool and skips tools that link runtime
+engine modules.

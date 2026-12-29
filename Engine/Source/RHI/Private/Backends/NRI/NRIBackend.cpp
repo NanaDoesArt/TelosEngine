@@ -1,7 +1,10 @@
 #include "NRIBackend.h"
 
 #include "Core.h"
+#include "HAL/PlatformTime.h"
+#include "Logging/ConsoleDashboard.h"
 #include "HAL/NativeWindowHandle.h"
+#include "Containers/Map.h"
 
 #include <NRI.h>
 #include <NRIDescs.h>
@@ -9,7 +12,9 @@
 #include <Extensions/NRISwapChain.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -19,8 +24,19 @@
 #include <utility>
 #include <vector>
 
+
 namespace
 {
+    // NRI's default AbortExecution callback calls DebugBreak/SIGTRAP for any
+    // positive result, including recoverable resource/pipeline creation
+    // failures. Let the RHI propagate those results so callers can report and
+    // handle them instead of terminating the process inside NRI.
+    void NRI_CALL IgnoreNRIAbortExecution(void*)
+    {
+    }
+
+    std::atomic<uint64_t> GNRIRequestWaitDiagnosticCounter{0};
+
     constexpr uint32_t RHI_STAGE_VERTEX = 1u << 0;
     constexpr uint32_t RHI_STAGE_FRAGMENT = 1u << 1;
     constexpr uint32_t RHI_STAGE_COMPUTE = 1u << 2;
@@ -101,6 +117,12 @@ namespace
         case ERHIVertexFormat::Int16x4: return nri::Format::RGBA16_SINT;
         case ERHIVertexFormat::SNorm16x2: return nri::Format::RG16_SNORM;
         case ERHIVertexFormat::SNorm16x4: return nri::Format::RGBA16_SNORM;
+        case ERHIVertexFormat::Float16x2: return nri::Format::RG16_SFLOAT;
+        case ERHIVertexFormat::Float16x3: return nri::Format::RGBA16_SFLOAT;
+        case ERHIVertexFormat::Float16x4: return nri::Format::RGBA16_SFLOAT;
+        case ERHIVertexFormat::UNorm16x2: return nri::Format::RG16_UNORM;
+        case ERHIVertexFormat::UNorm16x4: return nri::Format::RGBA16_UNORM;
+        case ERHIVertexFormat::SNorm8x4: return nri::Format::RGBA8_SNORM;
         default: return nri::Format::UNKNOWN;
         }
     }
@@ -174,7 +196,7 @@ namespace
 
     nri::StageBits ToNriStageMask(uint32_t Mask)
     {
-        nri::StageBits Result = nri::StageBits::ALL;
+        nri::StageBits Result = nri::StageBits::NONE;
         if (Mask & RHI_STAGE_VERTEX) Result = Result | nri::StageBits::VERTEX_SHADER;
         if (Mask & RHI_STAGE_FRAGMENT) Result = Result | nri::StageBits::FRAGMENT_SHADER;
         if (Mask & RHI_STAGE_COMPUTE) Result = Result | nri::StageBits::COMPUTE_SHADER;
@@ -191,6 +213,68 @@ namespace
         case ERHIResourceBindingType::StorageBuffer: return nri::DescriptorType::STORAGE_BUFFER;
         case ERHIResourceBindingType::StorageTexture: return nri::DescriptorType::STORAGE_TEXTURE;
         default: return nri::DescriptorType::MUTABLE;
+        }
+    }
+
+    nri::Format ToNriBufferFormat(ERHIBufferFormat Format)
+    {
+        switch (Format)
+        {
+        case ERHIBufferFormat::R32Float: return nri::Format::R32_SFLOAT;
+        case ERHIBufferFormat::RG32Float: return nri::Format::RG32_SFLOAT;
+        case ERHIBufferFormat::RGB32Float: return nri::Format::RGB32_SFLOAT;
+        case ERHIBufferFormat::RGBA32Float: return nri::Format::RGBA32_SFLOAT;
+        case ERHIBufferFormat::R32SInt: return nri::Format::R32_SINT;
+        case ERHIBufferFormat::RG32SInt: return nri::Format::RG32_SINT;
+        case ERHIBufferFormat::RGB32SInt: return nri::Format::RGB32_SINT;
+        case ERHIBufferFormat::RGBA32SInt: return nri::Format::RGBA32_SINT;
+        case ERHIBufferFormat::R32UInt: return nri::Format::R32_UINT;
+        case ERHIBufferFormat::RG32UInt: return nri::Format::RG32_UINT;
+        case ERHIBufferFormat::RGB32UInt: return nri::Format::RGB32_UINT;
+        case ERHIBufferFormat::RGBA32UInt: return nri::Format::RGBA32_UINT;
+        default: return nri::Format::UNKNOWN;
+        }
+    }
+
+    nri::DescriptorType ToNriDescriptorType(const FRHIResourceBindingDesc& Binding)
+    {
+        if (Binding.Type != ERHIResourceBindingType::StorageBuffer)
+            return ToNriDescriptorType(Binding.Type);
+
+        const bool bWritable = Binding.Access != ERHIAccess::Read;
+        switch (Binding.BufferViewType)
+        {
+        case ERHIBufferViewType::Typed:
+            return bWritable
+                ? nri::DescriptorType::STORAGE_BUFFER
+                : nri::DescriptorType::BUFFER;
+        case ERHIBufferViewType::Structured:
+        case ERHIBufferViewType::ByteAddress:
+            return bWritable
+                ? nri::DescriptorType::STORAGE_STRUCTURED_BUFFER
+                : nri::DescriptorType::STRUCTURED_BUFFER;
+        default:
+            return nri::DescriptorType::MUTABLE;
+        }
+    }
+
+    nri::BufferView ToNriBufferView(const FRHIResourceBindingDesc& Binding)
+    {
+        const bool bWritable = Binding.Access != ERHIAccess::Read;
+        switch (Binding.BufferViewType)
+        {
+        case ERHIBufferViewType::Typed:
+            return bWritable ? nri::BufferView::STORAGE_BUFFER : nri::BufferView::BUFFER;
+        case ERHIBufferViewType::Structured:
+            return bWritable
+                ? nri::BufferView::STORAGE_STRUCTURED_BUFFER
+                : nri::BufferView::STRUCTURED_BUFFER;
+        case ERHIBufferViewType::ByteAddress:
+            return bWritable
+                ? nri::BufferView::STORAGE_BYTE_ADDRESS_BUFFER
+                : nri::BufferView::BYTE_ADDRESS_BUFFER;
+        default:
+            return nri::BufferView::CONSTANT_BUFFER;
         }
     }
 
@@ -242,11 +326,45 @@ namespace
         }
     }
 
+    nri::AccessStage ToNriAccessStage(ERHIResourceState State);
+    nri::Layout ToNriLayout(ERHIResourceState State);
+
+    // Direct3D 12 copy command lists only accept COPY/NONE barrier sync and access
+    // flags, so non-copy states must be neutralized there (e.g. Common -> CopySource).
+    nri::AccessStage ToNriAccessStage(ERHIResourceState State, ERHICommandQueueType QueueType)
+    {
+        if (QueueType == ERHICommandQueueType::Copy
+            && State != ERHIResourceState::CopySource
+            && State != ERHIResourceState::CopyDestination)
+        {
+            return {};
+        }
+        return ToNriAccessStage(State);
+    }
+
+    nri::Layout ToNriLayout(ERHIResourceState State, ERHICommandQueueType QueueType)
+    {
+        if (QueueType == ERHICommandQueueType::Copy
+            && State != ERHIResourceState::Undefined
+            && State != ERHIResourceState::CopySource
+            && State != ERHIResourceState::CopyDestination)
+        {
+            // NRI maps Layout::GENERAL to D3D12_BARRIER_LAYOUT_COMMON, the only
+            // non-discard layout accepted by copy command lists.
+            return nri::Layout::GENERAL;
+        }
+        return ToNriLayout(State);
+    }
+
     nri::AccessStage ToNriAccessStage(ERHIResourceState State)
     {
         nri::AccessStage Result{};
         switch (State)
         {
+        case ERHIResourceState::HostWrite:
+            Result.access = nri::AccessBits::HOST_WRITE;
+            Result.stages = nri::StageBits::HOST;
+            break;
         case ERHIResourceState::VertexBuffer:
             Result.access = nri::AccessBits::VERTEX_BUFFER;
             Result.stages = nri::StageBits::VERTEX_SHADER;
@@ -276,8 +394,12 @@ namespace
             Result.stages = nri::StageBits::DEPTH_STENCIL_ATTACHMENT;
             break;
         case ERHIResourceState::DepthRead:
-            Result.access = nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_READ | nri::AccessBits::SHADER_RESOURCE;
-            Result.stages = nri::StageBits::DEPTH_STENCIL_ATTACHMENT | nri::StageBits::ALL_SHADERS;
+            // DepthRead is the read-only depth-attachment state. Sampling a
+            // depth texture is expressed separately as ShaderResource; adding
+            // SHADER_RESOURCE here would require every depth attachment to be
+            // created with sampled-texture usage, even when it is not sampleable.
+            Result.access = nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_READ;
+            Result.stages = nri::StageBits::DEPTH_STENCIL_ATTACHMENT;
             break;
         case ERHIResourceState::CopySource:
             Result.access = nri::AccessBits::COPY_SOURCE;
@@ -286,6 +408,10 @@ namespace
         case ERHIResourceState::CopyDestination:
             Result.access = nri::AccessBits::COPY_DESTINATION;
             Result.stages = nri::StageBits::COPY;
+            break;
+        case ERHIResourceState::IndirectArgument:
+            Result.access = nri::AccessBits::ARGUMENT_BUFFER;
+            Result.stages = nri::StageBits::INDIRECT;
             break;
         case ERHIResourceState::Present:
             Result.access = nri::AccessBits::NONE;
@@ -304,6 +430,7 @@ namespace
         switch (State)
         {
         case ERHIResourceState::Present: return nri::Layout::PRESENT;
+        case ERHIResourceState::HostWrite: return nri::Layout::GENERAL;
         case ERHIResourceState::RenderTarget: return nri::Layout::COLOR_ATTACHMENT;
         case ERHIResourceState::DepthWrite: return nri::Layout::DEPTH_STENCIL_ATTACHMENT;
         case ERHIResourceState::DepthRead: return nri::Layout::DEPTH_STENCIL_READONLY;
@@ -374,6 +501,8 @@ public:
     const char* GetDebugName() const override { return Desc.DebugName; }
     const FRHIBufferCreateDesc& GetDesc() const override { return Desc; }
     bool Update(uint64_t Offset, const void* Data, uint64_t Size) override;
+    bool BeginUpdateBatch() override;
+    bool EndUpdateBatch() override;
     bool Readback(uint64_t Offset, void* Data, uint64_t Size) override;
 
     nri::Buffer* GetNative() const { return Native; }
@@ -385,6 +514,8 @@ private:
     nri::Buffer* Native = nullptr;
     FRHIBufferCreateDesc Desc;
     nri::MemoryLocation MemoryLocation = nri::MemoryLocation::DEVICE;
+    // Non-null only while an explicit update batch owns the buffer mapping.
+    void* MappedUpdateData = nullptr;
 };
 
 class FNRITexture final : public IRHITexture
@@ -401,12 +532,24 @@ public:
     nri::Texture* GetNative() const { return Native; }
     FNRIDevice* GetDevice() const { return Device; }
     bool OwnsNative() const { return bOwnsNative; }
+    uint32_t GetSubresourceCount() const { return static_cast<uint32_t>(SubresourceStates.size()); }
+    ERHIResourceState GetSubresourceState(uint32_t Subresource) const
+    {
+        return Subresource < SubresourceStates.size()
+            ? SubresourceStates[Subresource] : ERHIResourceState::Undefined;
+    }
+    void SetSubresourceState(uint32_t Subresource, ERHIResourceState State)
+    {
+        if (Subresource < SubresourceStates.size())
+            SubresourceStates[Subresource] = State;
+    }
 
 private:
     FNRIDevice* Device = nullptr;
     nri::Texture* Native = nullptr;
     FRHITextureDesc Desc;
     bool bOwnsNative = false;
+    std::vector<ERHIResourceState> SubresourceStates;
 };
 
 class FNRITextureView final : public IRHITextureView
@@ -503,7 +646,7 @@ class FNRIResourceLayout final : public IRHIResourceLayout
 public:
     explicit FNRIResourceLayout(const FRHIResourceLayoutDesc& InDesc) : Desc(InDesc) {}
     bool IsValid() const override { return true; }
-    const char* GetDebugName() const override { return Desc.DebugName; }
+    const char* GetDebugName() const override { return Desc.DebugName.IsEmpty() ? nullptr : Desc.DebugName.CStr(); }
     const FRHIResourceLayoutDesc& GetDesc() const override { return Desc; }
 private:
     FRHIResourceLayoutDesc Desc;
@@ -529,15 +672,37 @@ public:
     bool Initialize(const TArray<IRHIResourceLayout*>& Layouts);
     bool IsValid() const { return Device && Native; }
     nri::PipelineLayout* GetNative() const { return Native; }
-    uint32_t FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const;
-    FNRIResourceLayout* GetResourceLayout(uint32_t SetIndex) const;
-    uint32_t GetSetCount() const { return static_cast<uint32_t>(Layouts.size()); }
+    uint32_t FindRangeIndex(uint32_t RegisterSpace, uint32_t Binding) const;
+    uint32_t FindRootDescriptorIndex(uint32_t RegisterSpace, uint32_t Binding) const;
+    bool HasDescriptorRanges(uint32_t RegisterSpace) const;
+    FNRIResourceLayout* GetResourceLayout(uint32_t RegisterSpace) const;
+    bool GetNativeSetIndex(uint32_t RegisterSpace, uint32_t& OutSetIndex) const;
+    uint32_t GetNativeSetCount() const { return NativeSetCount; }
 
 private:
+    struct FSpaceLayout
+    {
+        uint32_t RegisterSpace = 0;
+        FNRIResourceLayout* Layout = nullptr;
+        // Index into PipelineLayoutDesc::descriptorSets (and NRI descriptor-set
+        // APIs). This is not the register space; NRI maps the array entry back
+        // to its native set via DescriptorSetDesc::registerSpace.
+        uint32_t NativeSetIndex = std::numeric_limits<uint32_t>::max();
+        std::vector<nri::DescriptorRangeDesc> Ranges;
+        std::vector<uint32_t> RangeIndices;
+    };
+    struct FRootBinding
+    {
+        uint32_t RegisterSpace = 0;
+        uint32_t Binding = 0;
+        uint32_t RootDescriptorIndex = 0;
+    };
+
     FNRIDevice* Device = nullptr;
     nri::PipelineLayout* Native = nullptr;
-    std::vector<FNRIResourceLayout*> Layouts;
-    std::vector<std::vector<nri::DescriptorRangeDesc>> Ranges;
+    std::vector<FSpaceLayout> SpaceLayouts;
+    std::vector<FRootBinding> RootBindings;
+    uint32_t NativeSetCount = 0;
 };
 
 class FNRIGraphicsPipeline final : public IRHIGraphicsPipeline
@@ -606,6 +771,14 @@ public:
 private:
     FNRIDevice* Device = nullptr;
     FRHISurfaceDesc Desc;
+};
+
+struct FDeferredCollectionDiagnostics
+{
+    double MutexWaitMilliseconds = 0.0;
+    double CollectionMilliseconds = 0.0;
+    uint64_t ObjectsExamined = 0;
+    uint64_t ObjectsDestroyed = 0;
 };
 
 class FNRIFence final : public IRHIFence
@@ -682,7 +855,8 @@ public:
     bool EndRenderPass() override;
     bool SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline) override;
     bool SetComputePipeline(IRHIComputePipeline& Pipeline) override;
-    bool SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet) override;
+    bool SetBindingSet(uint32_t RegisterSpace, IRHIBindingSet& BindingSet,
+        const FRHIBindingOffset* DynamicOffsets, uint32_t DynamicOffsetCount) override;
     bool SetVertexBuffers(uint32_t FirstSlot, const FRHIBufferView* Buffers, uint32_t BufferCount) override;
     bool SetIndexBuffer(const FRHIBufferView& Buffer, ERHIIndexFormat Format) override;
     bool SetViewport(const FRHIViewport& Viewport) override;
@@ -712,13 +886,64 @@ public:
     FNRIDevice* GetDevice() const { return Device; }
     bool IsExecutable() const { return bExecutable; }
     ERHICommandQueueType GetQueueType() const { return Allocator ? Allocator->GetType() : ERHICommandQueueType::Graphics; }
+    void CommitPendingTextureStates();
 
 private:
     FNRIDevice* Device = nullptr;
     nri::CommandBuffer* Native = nullptr;
     FNRICommandAllocator* Allocator = nullptr;
     nri::DescriptorPool* DescriptorPool = nullptr;
+    struct FDynamicBindingCache
+    {
+        uint32_t Binding = 0;
+        FNRIBuffer* Buffer = nullptr;
+        uint64_t ResourceBufferOffset = 0;
+        uint64_t BufferRange = 0;
+        uint32_t RootIndex = 0;
+        nri::Descriptor* Descriptor = nullptr;
+    };
+    struct FDynamicBufferViewCache
+    {
+        FNRIBuffer* Buffer = nullptr;
+        uint64_t ResourceBufferOffset = 0;
+        uint64_t BufferRange = 0;
+        nri::Descriptor* Descriptor = nullptr;
+    };
+    struct FDynamicRootDescriptorState
+    {
+        const FNRIPipelineLayout* PipelineLayout = nullptr;
+        nri::BindPoint BindPoint = nri::BindPoint::GRAPHICS;
+        uint32_t RootIndex = 0;
+        nri::Descriptor* Descriptor = nullptr;
+        uint32_t Offset = 0;
+    };
+    struct FNativeBindingSetCache
+    {
+        const FNRIBindingSet* BindingSet = nullptr;
+        const FNRIPipelineLayout* PipelineLayout = nullptr;
+        uint32_t RegisterSpace = 0;
+        uint32_t NativeSetIndex = 0;
+        nri::DescriptorSet* NativeSet = nullptr;
+        bool bHasDescriptorRanges = false;
+        std::vector<FDynamicBindingCache> DynamicBindings;
+    };
+    struct FPendingTextureState
+    {
+        FNRITexture* Texture = nullptr;
+        uint32_t Subresource = 0;
+        ERHIResourceState State = ERHIResourceState::Undefined;
+    };
+
     std::vector<nri::Descriptor*> OwnedBufferViews;
+    // Dynamic CBV views are shared between binding-set variants for the same
+    // buffer/range and live until this command list's next fence-safe Begin().
+    std::vector<FDynamicBufferViewCache> DynamicBufferViews;
+    // Root descriptor state belongs to the command list, not one binding-set
+    // variant. This avoids redundant CmdSetRootDescriptor calls when variants switch.
+    std::vector<FDynamicRootDescriptorState> RootDescriptorStates;
+    std::vector<FNativeBindingSetCache> NativeBindingSets;
+    std::vector<FPendingTextureState> PendingTextureStates;
+    TMap<uint32_t, const FNRIBindingSet*> BoundDescriptorSets;
     FNRIPipelineLayout* CurrentLayout = nullptr;
     nri::BindPoint CurrentBindPoint = nri::BindPoint::GRAPHICS;
     bool bRecording = false;
@@ -755,6 +980,13 @@ private:
     TArray<TUniquePtr<FNRITextureView>> ImageViews;
     TArray<TUniquePtr<FNRIFence>> AcquireSemaphores;
     TArray<TUniquePtr<FNRIFence>> ReleaseSemaphores;
+    // Acquire semaphores are binary; each slot is reusable only after the
+    // graphics queue has consumed its previous wait. Track that completion
+    // with a timeline fence instead of stalling the entire queue.
+    TUniquePtr<IRHIFence> AcquireConsumptionFence;
+    TArray<uint64_t> AcquireSemaphoreRetirementValues;
+    uint64_t AcquireConsumptionFenceValue = 0;
+    uint32_t CurrentAcquireSemaphoreIndex = 0;
     uint32_t CurrentImageIndex = 0;
     uint64_t FrameIndex = 0;
     uint64_t PresentId = 0;
@@ -803,6 +1035,10 @@ public:
     const nri::CoreInterface& GetCore() const { return Core; }
     nri::SwapChainInterface& GetSwapChainInterface() { return SwapChainInterface; }
     nri::Device* GetNative() const { return Native; }
+    uint32_t GetConstantBufferOffsetAlignment() const
+    {
+        return std::max(1u, NativeDesc.memoryAlignment.constantBufferOffset);
+    }
     std::mutex& GetApiMutex() { return ApiMutex; }
     nri::DescriptorPool* CreateCommandDescriptorPool();
     void ResetCommandDescriptorPool(nri::DescriptorPool* Pool);
@@ -820,6 +1056,28 @@ public:
 
 private:
     friend class FNRIQueue;
+    friend class FNRIFence;
+    struct FQueueRetirementPoint
+    {
+        uint64_t Values[3] = {0, 0, 0};
+    };
+
+    template <typename T>
+    struct FDeferredNativeObject
+    {
+        T* Native = nullptr;
+        FQueueRetirementPoint RetirementPoint;
+    };
+
+    FNRIFence* GetQueueRetirementFence(ERHICommandQueueType Type) const;
+    uint64_t GetNextQueueRetirementValue(ERHICommandQueueType Type) const;
+    void CommitQueueRetirementValue(ERHICommandQueueType Type, uint64_t Value);
+    FQueueRetirementPoint CaptureRetirementPointLocked() const;
+    bool IsRetirementPointCompleteLocked(const FQueueRetirementPoint& Point) const;
+    void CollectDeferredResourcesLocked();
+    FDeferredCollectionDiagnostics CollectDeferredResources(bool bCaptureDiagnostics = false);
+    void DestroyDeferredResourcesLocked();
+
     bool LoadInterfaces();
     bool SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API, nri::AdapterDesc& OutAdapter);
 
@@ -828,11 +1086,17 @@ private:
     nri::SwapChainInterface SwapChainInterface{};
     nri::DeviceDesc NativeDesc{};
     nri::AdapterDesc SelectedAdapter{};
-    std::vector<nri::Descriptor*> DeferredDescriptors;
-    std::vector<nri::Buffer*> DeferredBuffers;
-    std::vector<nri::Texture*> DeferredTextures;
-    std::vector<nri::Pipeline*> DeferredPipelines;
-    std::vector<nri::PipelineLayout*> DeferredPipelineLayouts;
+    std::vector<FDeferredNativeObject<nri::Descriptor>> DeferredDescriptors;
+    std::vector<FDeferredNativeObject<nri::Buffer>> DeferredBuffers;
+    std::vector<FDeferredNativeObject<nri::Texture>> DeferredTextures;
+    std::vector<FDeferredNativeObject<nri::Pipeline>> DeferredPipelines;
+    std::vector<FDeferredNativeObject<nri::PipelineLayout>> DeferredPipelineLayouts;
+    TUniquePtr<IRHIFence> GraphicsRetirementFence;
+    TUniquePtr<IRHIFence> ComputeRetirementFence;
+    TUniquePtr<IRHIFence> CopyRetirementFence;
+    uint64_t LastGraphicsRetirementValue = 0;
+    uint64_t LastComputeRetirementValue = 0;
+    uint64_t LastCopyRetirementValue = 0;
     nri::Queue* GraphicsQueue = nullptr;
     nri::Queue* ComputeQueue = nullptr;
     nri::Queue* CopyQueue = nullptr;
@@ -855,8 +1119,39 @@ FNRIBuffer::FNRIBuffer(FNRIDevice& InDevice, nri::Buffer* InNative,
 
 FNRIBuffer::~FNRIBuffer()
 {
+    EndUpdateBatch();
     if (Device && Native)
         Device->DeferBufferDestroy(Native);
+}
+
+bool FNRIBuffer::BeginUpdateBatch()
+{
+    if (!IsValid() || MappedUpdateData
+        || (MemoryLocation != nri::MemoryLocation::HOST_UPLOAD
+            && MemoryLocation != nri::MemoryLocation::DEVICE_UPLOAD))
+    {
+        return false;
+    }
+
+    // D3D11 dynamic upload buffers require the normal per-update mapping path.
+    // Vulkan and D3D12 can keep upload memory mapped through command recording.
+    if (Device->GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D11)
+        return true;
+
+    MappedUpdateData = Device->GetCore().MapBuffer(*Native, 0, Desc.Size);
+    return MappedUpdateData != nullptr;
+}
+
+bool FNRIBuffer::EndUpdateBatch()
+{
+    if (!MappedUpdateData)
+        return true;
+    if (!Device || !Native)
+        return false;
+
+    Device->GetCore().UnmapBuffer(*Native);
+    MappedUpdateData = nullptr;
+    return true;
 }
 
 bool FNRIBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
@@ -866,6 +1161,13 @@ bool FNRIBuffer::Update(uint64_t Offset, const void* Data, uint64_t Size)
     if (MemoryLocation != nri::MemoryLocation::HOST_UPLOAD
         && MemoryLocation != nri::MemoryLocation::DEVICE_UPLOAD)
         return false;
+
+    if (MappedUpdateData)
+    {
+        std::memcpy(static_cast<uint8_t*>(MappedUpdateData) + static_cast<size_t>(Offset),
+            Data, static_cast<size_t>(Size));
+        return true;
+    }
 
     void* Mapped = Device->GetCore().MapBuffer(*Native, Offset, Size);
     if (!Mapped)
@@ -892,8 +1194,63 @@ bool FNRIBuffer::Readback(uint64_t Offset, void* Data, uint64_t Size)
 
 FNRITexture::FNRITexture(FNRIDevice& InDevice, nri::Texture* InNative,
     const FRHITextureDesc& InDesc, bool bInOwnsNative)
-    : Device(&InDevice), Native(InNative), Desc(InDesc), bOwnsNative(bInOwnsNative)
+    : Device(&InDevice), Native(InNative), Desc(InDesc), bOwnsNative(bInOwnsNative),
+      SubresourceStates(static_cast<size_t>(InDesc.NumMips) * InDesc.ArrayLayers,
+          ERHIResourceState::Undefined)
 {
+}
+
+namespace
+{
+    // NRI v192's host-memory texture upload path operates in GENERAL layout and
+    // returns the image in its host-write state. Record explicit barriers around
+    // that operation so sampled views never observe a texture left in GENERAL.
+    bool ExecuteTextureTransitionAndWait(
+        FNRIDevice& Device,
+        FNRITexture& Texture,
+        uint32_t Subresource,
+        ERHIResourceState Before,
+        ERHIResourceState After)
+    {
+        TUniquePtr<IRHICommandAllocator> Allocator =
+            Device.CreateCommandAllocator(ERHICommandQueueType::Graphics);
+        if (!Allocator.IsValid())
+            return false;
+
+        TUniquePtr<IRHICommandList> CommandList =
+            Device.CreateCommandList(ERHICommandQueueType::Graphics, *Allocator);
+        TUniquePtr<IRHIFence> Fence = Device.CreateFence();
+        IRHICommandQueue* Queue = Device.GetCommandQueue(ERHICommandQueueType::Graphics);
+        if (!CommandList.IsValid() || !Fence.IsValid() || !Queue)
+            return false;
+
+        FRHIResourceBarrierDesc Barrier;
+        Barrier.Resource = &Texture;
+        Barrier.Before = Before;
+        Barrier.After = After;
+        Barrier.Subresource = Subresource;
+
+        if (!CommandList->Begin())
+            return false;
+        if (!CommandList->ResourceBarrier(&Barrier, 1))
+        {
+            CommandList->End();
+            return false;
+        }
+        if (!CommandList->End())
+            return false;
+
+        FRHIQueueSubmitDesc SubmitDesc;
+        SubmitDesc.CommandLists.Add(CommandList.Get());
+        FRHIQueueFencePoint Signal;
+        Signal.Fence = Fence.Get();
+        Signal.Value = 1;
+        SubmitDesc.Signals.Add(Signal);
+
+        if (!RHIIsSuccess(Queue->Submit(SubmitDesc)))
+            return false;
+        return RHIIsSuccess(Fence->Wait(1, UINT64_MAX));
+    }
 }
 
 bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint64_t DataSize)
@@ -928,6 +1285,22 @@ bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint
     if (!Queue || !Queue->GetNative())
         return false;
 
+    const uint32_t Subresource = Region.ArrayLayer * Desc.NumMips + Region.MipLevel;
+    ERHIResourceState PreviousState = ERHIResourceState::Undefined;
+    {
+        std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
+        PreviousState = GetSubresourceState(Subresource);
+    }
+
+    // NRI's upload helper uses GENERAL layout. Transition the subresource before
+    // upload so both Vulkan host-image-copy and staging-copy paths have a valid
+    // source layout and wait for any earlier GPU reads/writes on the graphics queue.
+    if (!ExecuteTextureTransitionAndWait(
+            *Device, *this, Subresource, PreviousState, ERHIResourceState::HostWrite))
+    {
+        return false;
+    }
+
     nri::UploadHostMemoryToTextureDesc Upload{};
     Upload.srcData = Data;
     Upload.dstTexture = Native;
@@ -943,9 +1316,27 @@ bool FNRITexture::Update(const FRHITextureRegion& Region, const void* Data, uint
     Upload.srcRowPitch = static_cast<uint32_t>(RowPitch);
     Upload.srcSlicePitch = static_cast<uint32_t>(SlicePitch);
 
-    std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
-    return Device->GetCore().UploadHostMemoryToTexture(*Queue->GetNative(), &Upload, 1)
-        == nri::Result::SUCCESS;
+    nri::Result UploadResult;
+    {
+        std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
+        UploadResult = Device->GetCore().UploadHostMemoryToTexture(*Queue->GetNative(), &Upload, 1);
+    }
+
+    // A newly populated shader-readable texture should be ready for sampling.
+    // Resources that were already in use return to their prior state.
+    const ERHIResourceState FinalState = PreviousState == ERHIResourceState::Undefined
+        ? (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource)
+            ? ERHIResourceState::ShaderResource : ERHIResourceState::Common)
+        : PreviousState;
+    if (UploadResult != nri::Result::SUCCESS)
+    {
+        ExecuteTextureTransitionAndWait(
+            *Device, *this, Subresource, ERHIResourceState::HostWrite, PreviousState);
+        return false;
+    }
+
+    return ExecuteTextureTransitionAndWait(
+        *Device, *this, Subresource, ERHIResourceState::HostWrite, FinalState);
 }
 
 FNRITexture::~FNRITexture()
@@ -1053,50 +1444,154 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
     if (!Device || !Device->IsInitialized())
         return false;
 
-    nri::PipelineLayoutDesc Desc{};
-    Desc.rootRegisterSpace = 0;
-    Desc.shaderStages = nri::StageBits::ALL_SHADERS;
+    constexpr uint32_t RootRegisterSpace = 0;
 
-    Layouts.clear();
-    Ranges.clear();
-    Layouts.reserve(static_cast<size_t>(InLayouts.Num()));
-    Ranges.resize(static_cast<size_t>(InLayouts.Num()));
+    SpaceLayouts.clear();
+    RootBindings.clear();
+    NativeSetCount = 0;
 
-    for (int32_t SetIndex = 0; SetIndex < InLayouts.Num(); ++SetIndex)
+    struct FOrderedLayout
     {
-        auto* Layout = dynamic_cast<FNRIResourceLayout*>(InLayouts[SetIndex]);
+        uint32_t RegisterSpace = 0;
+        FNRIResourceLayout* Layout = nullptr;
+    };
+    std::vector<FOrderedLayout> Ordered;
+    Ordered.reserve(static_cast<size_t>(InLayouts.Num()));
+    for (int32_t LayoutIndex = 0; LayoutIndex < InLayouts.Num(); ++LayoutIndex)
+    {
+        auto* Layout = dynamic_cast<FNRIResourceLayout*>(InLayouts[LayoutIndex]);
         if (!Layout || !Layout->IsValid())
             return false;
 
-        Layouts.push_back(Layout);
-        std::vector<nri::DescriptorRangeDesc>& SetRanges = Ranges[static_cast<size_t>(SetIndex)];
-        const TArray<FRHIResourceBindingDesc>& Bindings = Layout->GetDesc().Bindings;
-        SetRanges.reserve(static_cast<size_t>(Bindings.Num()));
-
-        for (const FRHIResourceBindingDesc& Binding : Bindings)
+        const uint32_t RegisterSpace = Layout->GetDesc().RegisterSpace;
+        for (const FOrderedLayout& Existing : Ordered)
         {
+            if (Existing.RegisterSpace == RegisterSpace)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI] Pipeline layout received multiple RHI layouts for register space {}.",
+                    RegisterSpace);
+                return false;
+            }
+        }
+        Ordered.push_back({RegisterSpace, Layout});
+    }
+    std::sort(Ordered.begin(), Ordered.end(),
+        [](const FOrderedLayout& A, const FOrderedLayout& B)
+        {
+            return A.RegisterSpace < B.RegisterSpace;
+        });
+
+    SpaceLayouts.reserve(Ordered.size());
+    std::vector<nri::RootDescriptorDesc> RootDescriptors;
+    for (const FOrderedLayout& Entry : Ordered)
+    {
+        const TArray<FRHIResourceBindingDesc>& Bindings = Entry.Layout->GetDesc().Bindings;
+        if (Bindings.IsEmpty())
+            continue;
+
+        SpaceLayouts.emplace_back();
+        FSpaceLayout& SpaceLayout = SpaceLayouts.back();
+        SpaceLayout.RegisterSpace = Entry.RegisterSpace;
+        SpaceLayout.Layout = Entry.Layout;
+        SpaceLayout.Ranges.reserve(static_cast<size_t>(Bindings.Num()));
+        SpaceLayout.RangeIndices.resize(
+            static_cast<size_t>(Bindings.Num()), std::numeric_limits<uint32_t>::max());
+
+        bool bHasDynamicBinding = false;
+        bool bHasDescriptorRanges = false;
+        for (int32_t BindingIndex = 0; BindingIndex < Bindings.Num(); ++BindingIndex)
+        {
+            const FRHIResourceBindingDesc& Binding = Bindings[BindingIndex];
+            if (Binding.RegisterSpace != Entry.RegisterSpace)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI] Binding '{}' space {} does not match its layout space {}.",
+                    Binding.Name.CStr(), Binding.RegisterSpace, Entry.RegisterSpace);
+                return false;
+            }
             if (Binding.ArrayCount != 1)
                 return false;
+
+            if (Binding.bDynamicOffset)
+            {
+                if (Binding.Type != ERHIResourceBindingType::ConstantBuffer)
+                    return false;
+                if (Entry.RegisterSpace != RootRegisterSpace)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RHI/NRI] Dynamic binding '{}' is in register space {}, but this backend "
+                        "only supports dynamic root descriptors in root space {}.",
+                        Binding.Name.CStr(), Entry.RegisterSpace, RootRegisterSpace);
+                    return false;
+                }
+                nri::RootDescriptorDesc Root{};
+                Root.registerIndex = Binding.Binding;
+                Root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+                Root.shaderStages = ToNriStageMask(Binding.StageMask);
+                const uint32_t RootIndex = static_cast<uint32_t>(RootDescriptors.size());
+                RootDescriptors.push_back(Root);
+                RootBindings.push_back({Entry.RegisterSpace, Binding.Binding, RootIndex});
+                bHasDynamicBinding = true;
+                continue;
+            }
 
             nri::DescriptorRangeDesc Range{};
             Range.baseRegisterIndex = Binding.Binding;
             Range.descriptorNum = Binding.ArrayCount;
-            Range.descriptorType = ToNriDescriptorType(Binding.Type);
+            Range.descriptorType = ToNriDescriptorType(Binding);
             Range.shaderStages = ToNriStageMask(Binding.StageMask);
             Range.flags = nri::DescriptorRangeBits::NONE;
-            SetRanges.push_back(Range);
+            SpaceLayout.RangeIndices[static_cast<size_t>(BindingIndex)] =
+                static_cast<uint32_t>(SpaceLayout.Ranges.size());
+            SpaceLayout.Ranges.push_back(Range);
+            bHasDescriptorRanges = true;
+        }
+
+        if (bHasDynamicBinding && bHasDescriptorRanges)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Register space {} mixes dynamic root descriptors with descriptor-set ranges; "
+                "a space must use one binding model.",
+                Entry.RegisterSpace);
+            return false;
         }
     }
 
+    // PipelineLayoutDesc::descriptorSets is indexed by NRI's setIndex. Empty
+    // spaces (for example a root-only dynamic-constant-buffer space) are
+    // omitted; NRI handles register-space gaps itself.
     std::vector<nri::DescriptorSetDesc> Sets;
-    Sets.resize(Ranges.size());
-    for (size_t Index = 0; Index < Ranges.size(); ++Index)
+    Sets.reserve(SpaceLayouts.size());
+    for (FSpaceLayout& SpaceLayout : SpaceLayouts)
     {
-        Sets[Index].registerSpace = static_cast<uint32_t>(Index);
-        Sets[Index].ranges = Ranges[Index].empty() ? nullptr : Ranges[Index].data();
-        Sets[Index].rangeNum = static_cast<uint32_t>(Ranges[Index].size());
-    }
+        if (SpaceLayout.Ranges.empty())
+            continue;
+        if (!RootDescriptors.empty() && SpaceLayout.RegisterSpace == RootRegisterSpace)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Register space {} is used by both root descriptors and a descriptor set.",
+                RootRegisterSpace);
+            return false;
+        }
 
+        SpaceLayout.NativeSetIndex = static_cast<uint32_t>(Sets.size());
+        nri::DescriptorSetDesc Set{};
+        Set.registerSpace = SpaceLayout.RegisterSpace;
+        Set.ranges = SpaceLayout.Ranges.data();
+        Set.rangeNum = static_cast<uint32_t>(SpaceLayout.Ranges.size());
+        Sets.push_back(Set);
+    }
+    NativeSetCount = static_cast<uint32_t>(Sets.size());
+
+    nri::PipelineLayoutDesc Desc{};
+    // Shaders are authored and lowered against exact engine (space, binding)
+    // pairs, so disable global SPIR-V binding offsets in NRI's Vulkan backend.
+    Desc.flags = nri::PipelineLayoutBits::IGNORE_GLOBAL_SPIRV_OFFSETS;
+    Desc.rootRegisterSpace = RootRegisterSpace;
+    Desc.shaderStages = nri::StageBits::ALL_SHADERS;
+    Desc.rootDescriptors = RootDescriptors.empty() ? nullptr : RootDescriptors.data();
+    Desc.rootDescriptorNum = static_cast<uint32_t>(RootDescriptors.size());
     Desc.descriptorSets = Sets.empty() ? nullptr : Sets.data();
     Desc.descriptorSetNum = static_cast<uint32_t>(Sets.size());
 
@@ -1104,21 +1599,59 @@ bool FNRIPipelineLayout::Initialize(const TArray<IRHIResourceLayout*>& InLayouts
         && Native != nullptr;
 }
 
-uint32_t FNRIPipelineLayout::FindRangeIndex(uint32_t SetIndex, uint32_t Binding) const
+uint32_t FNRIPipelineLayout::FindRangeIndex(uint32_t RegisterSpace, uint32_t Binding) const
 {
-    if (SetIndex >= Layouts.size())
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+    {
+        if (SpaceLayout.RegisterSpace != RegisterSpace || !SpaceLayout.Layout)
+            continue;
+        const TArray<FRHIResourceBindingDesc>& Bindings = SpaceLayout.Layout->GetDesc().Bindings;
+        for (int32_t Index = 0; Index < Bindings.Num(); ++Index)
+            if (Bindings[Index].Binding == Binding)
+                return SpaceLayout.RangeIndices[static_cast<size_t>(Index)];
         return std::numeric_limits<uint32_t>::max();
-
-    const TArray<FRHIResourceBindingDesc>& Bindings = Layouts[SetIndex]->GetDesc().Bindings;
-    for (int32_t Index = 0; Index < Bindings.Num(); ++Index)
-        if (Bindings[Index].Binding == Binding)
-            return static_cast<uint32_t>(Index);
+    }
     return std::numeric_limits<uint32_t>::max();
 }
 
-FNRIResourceLayout* FNRIPipelineLayout::GetResourceLayout(uint32_t SetIndex) const
+uint32_t FNRIPipelineLayout::FindRootDescriptorIndex(
+    uint32_t RegisterSpace, uint32_t Binding) const
 {
-    return SetIndex < Layouts.size() ? Layouts[SetIndex] : nullptr;
+    for (const FRootBinding& Root : RootBindings)
+        if (Root.RegisterSpace == RegisterSpace && Root.Binding == Binding)
+            return Root.RootDescriptorIndex;
+    return std::numeric_limits<uint32_t>::max();
+}
+
+bool FNRIPipelineLayout::HasDescriptorRanges(uint32_t RegisterSpace) const
+{
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+        if (SpaceLayout.RegisterSpace == RegisterSpace)
+            return !SpaceLayout.Ranges.empty();
+    return false;
+}
+
+FNRIResourceLayout* FNRIPipelineLayout::GetResourceLayout(uint32_t RegisterSpace) const
+{
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+        if (SpaceLayout.RegisterSpace == RegisterSpace)
+            return SpaceLayout.Layout;
+    return nullptr;
+}
+
+bool FNRIPipelineLayout::GetNativeSetIndex(
+    uint32_t RegisterSpace, uint32_t& OutSetIndex) const
+{
+    for (const FSpaceLayout& SpaceLayout : SpaceLayouts)
+    {
+        if (SpaceLayout.RegisterSpace != RegisterSpace)
+            continue;
+        if (SpaceLayout.NativeSetIndex == std::numeric_limits<uint32_t>::max())
+            return false;
+        OutSetIndex = SpaceLayout.NativeSetIndex;
+        return true;
+    }
+    return false;
 }
 
 FNRIGraphicsPipeline::FNRIGraphicsPipeline(FNRIDevice& InDevice, nri::Pipeline* InNative,
@@ -1192,27 +1725,116 @@ ERHIResult FNRIFence::Wait(uint64_t Value, uint64_t TimeoutNanoseconds)
         return ERHIResult::Failure;
     if (Type == ERHIFenceType::Binary)
         return ERHIResult::Unsupported;
-    if (GetCompletedValue() >= Value)
+
+    const uint64_t DiagnosticSample =
+        GNRIRequestWaitDiagnosticCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+    const bool bCaptureDiagnostics = (DiagnosticSample % 120u) == 1u;
+    const double WaitStartSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+
+    uint64_t CompletedBeforeWait = 0;
+    bool bHasCompletedBeforeWait = false;
+    bool bNativeWaitPerformed = false;
+    double NativeWaitMilliseconds = 0.0;
+    uint32_t CollectionCallCount = 0;
+    FDeferredCollectionDiagnostics CollectionDiagnostics;
+
+    const auto Complete = [this, Value, bCaptureDiagnostics, &CompletedBeforeWait,
+        &bHasCompletedBeforeWait, &CollectionCallCount, &CollectionDiagnostics]()
+    {
+        const uint64_t CompletedValue = GetCompletedValue();
+        if (!bHasCompletedBeforeWait)
+        {
+            CompletedBeforeWait = CompletedValue;
+            bHasCompletedBeforeWait = true;
+        }
+        if (CompletedValue < Value)
+            return false;
+
+        const FDeferredCollectionDiagnostics CurrentCollection =
+            Device->CollectDeferredResources(bCaptureDiagnostics);
+        if (bCaptureDiagnostics)
+        {
+            ++CollectionCallCount;
+            CollectionDiagnostics.MutexWaitMilliseconds +=
+                CurrentCollection.MutexWaitMilliseconds;
+            CollectionDiagnostics.CollectionMilliseconds +=
+                CurrentCollection.CollectionMilliseconds;
+            CollectionDiagnostics.ObjectsExamined += CurrentCollection.ObjectsExamined;
+            CollectionDiagnostics.ObjectsDestroyed += CurrentCollection.ObjectsDestroyed;
+        }
+        return true;
+    };
+
+    const auto PublishWait = [Value, TimeoutNanoseconds, DiagnosticSample, FenceType = Type,
+        bCaptureDiagnostics, WaitStartSeconds, &CompletedBeforeWait, &bNativeWaitPerformed,
+        &NativeWaitMilliseconds, &CollectionCallCount, &CollectionDiagnostics](ERHIResult Result)
+    {
+        if (!bCaptureDiagnostics)
+            return;
+
+        FDashboardRHIFenceTelemetry Metrics;
+        Metrics.Sample = DiagnosticSample;
+        Metrics.Value = Value;
+        Metrics.CompletedBeforeWait = CompletedBeforeWait;
+        Metrics.TimeoutNanoseconds = TimeoutNanoseconds;
+        Metrics.DeferredExamined = CollectionDiagnostics.ObjectsExamined;
+        Metrics.DeferredDestroyed = CollectionDiagnostics.ObjectsDestroyed;
+        Metrics.FenceType = static_cast<uint32_t>(FenceType);
+        Metrics.CollectionCalls = CollectionCallCount;
+        Metrics.Result = static_cast<uint32_t>(Result);
+        Metrics.bNativeWait = bNativeWaitPerformed;
+        Metrics.NativeWaitMilliseconds = NativeWaitMilliseconds;
+        Metrics.CollectionMutexWaitMilliseconds = CollectionDiagnostics.MutexWaitMilliseconds;
+        Metrics.CollectionMilliseconds = CollectionDiagnostics.CollectionMilliseconds;
+        Metrics.TotalMilliseconds = (FPlatformTime::Seconds() - WaitStartSeconds) * 1000.0;
+        FConsoleDashboard::Get().PublishRHIFenceTelemetry(Metrics);
+    };
+
+    if (Complete())
+    {
+        PublishWait(ERHIResult::Success);
         return ERHIResult::Success;
+    }
     if (TimeoutNanoseconds == 0)
+    {
+        PublishWait(ERHIResult::Timeout);
         return ERHIResult::Timeout;
+    }
     if (TimeoutNanoseconds == std::numeric_limits<uint64_t>::max())
     {
+        bNativeWaitPerformed = true;
+        const double NativeWaitStartSeconds =
+            bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
         Device->GetCore().Wait(*Native, Value);
-        return GetCompletedValue() >= Value ? ERHIResult::Success : ERHIResult::Failure;
+        if (bCaptureDiagnostics)
+            NativeWaitMilliseconds =
+                (FPlatformTime::Seconds() - NativeWaitStartSeconds) * 1000.0;
+
+        const ERHIResult Result = Complete()
+            ? ERHIResult::Success : ERHIResult::Failure;
+        PublishWait(Result);
+        return Result;
     }
 
-    const auto Start = std::chrono::steady_clock::now();
-    const auto MaxTimeout = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
-    const auto Timeout = std::chrono::nanoseconds(
-        static_cast<int64_t>(std::min(TimeoutNanoseconds, MaxTimeout)));
-    while (std::chrono::steady_clock::now() - Start < Timeout)
+    const uint64_t StartNanoseconds = FPlatformTime::Nanoseconds64();
+    const uint64_t MaxTimeoutNanoseconds =
+        static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    const uint64_t Timeout = std::min(TimeoutNanoseconds, MaxTimeoutNanoseconds);
+    while (FPlatformTime::Nanoseconds64() - StartNanoseconds < Timeout)
     {
-        if (GetCompletedValue() >= Value)
+        if (Complete())
+        {
+            PublishWait(ERHIResult::Success);
             return ERHIResult::Success;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return GetCompletedValue() >= Value ? ERHIResult::Success : ERHIResult::Timeout;
+
+    const ERHIResult Result = Complete()
+        ? ERHIResult::Success : ERHIResult::Timeout;
+    PublishWait(Result);
+    return Result;
 }
 
 uint64_t FNRIFence::GetCompletedValue() const
@@ -1241,11 +1863,13 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
         return ERHIResult::Failure;
 
     std::vector<nri::CommandBuffer*> CommandBuffers;
+    std::vector<FNRICommandList*> RecordedCommandLists;
     std::vector<nri::FenceSubmitDesc> Waits;
     std::vector<nri::FenceSubmitDesc> Signals;
     CommandBuffers.reserve(static_cast<size_t>(Desc.CommandLists.Num()));
+    RecordedCommandLists.reserve(static_cast<size_t>(Desc.CommandLists.Num()));
     Waits.reserve(static_cast<size_t>(Desc.Waits.Num()));
-    Signals.reserve(static_cast<size_t>(Desc.Signals.Num()));
+    Signals.reserve(static_cast<size_t>(Desc.Signals.Num()) + 1u);
 
     for (IRHICommandList* CommandList : Desc.CommandLists)
     {
@@ -1255,6 +1879,7 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
             || !NriCommandList->GetNative() || !NriCommandList->IsExecutable())
             return ERHIResult::Failure;
         CommandBuffers.push_back(NriCommandList->GetNative());
+        RecordedCommandLists.push_back(NriCommandList);
     }
 
     for (const FRHIQueueFencePoint& Point : Desc.Waits)
@@ -1283,14 +1908,6 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
         Signals.push_back(NativeSignal);
     }
 
-    nri::QueueSubmitDesc SubmitDesc{};
-    SubmitDesc.waitFences = Waits.empty() ? nullptr : Waits.data();
-    SubmitDesc.waitFenceNum = static_cast<uint32_t>(Waits.size());
-    SubmitDesc.commandBuffers = CommandBuffers.empty() ? nullptr : CommandBuffers.data();
-    SubmitDesc.commandBufferNum = static_cast<uint32_t>(CommandBuffers.size());
-    SubmitDesc.signalFences = Signals.empty() ? nullptr : Signals.data();
-    SubmitDesc.signalFenceNum = static_cast<uint32_t>(Signals.size());
-
     std::lock_guard<std::mutex> Lock(Device->ApiMutex);
     for (int32_t Index = 0; Index < Desc.Signals.Num(); ++Index)
     {
@@ -1311,15 +1928,50 @@ ERHIResult FNRIQueue::Submit(const FRHIQueueSubmitDesc& Desc)
             return ERHIResult::Failure;
     }
 
+    // Add the backend's own queue timeline signal to every successful submit.
+    // This gives deferred native objects a precise completion point without
+    // requiring a device-wide wait or changing the public RHI submit contract.
+    FNRIFence* QueueRetirementFence = Device->GetQueueRetirementFence(Type);
+    const uint64_t QueueRetirementValue = Device->GetNextQueueRetirementValue(Type);
+    const bool bSignalQueueRetirement = QueueRetirementFence && QueueRetirementValue != 0;
+    if (bSignalQueueRetirement)
+    {
+        if (!QueueRetirementFence->CanQueueSignal(QueueRetirementValue))
+            return ERHIResult::Failure;
+        nri::FenceSubmitDesc NativeSignal{};
+        NativeSignal.fence = QueueRetirementFence->GetNative();
+        NativeSignal.value = QueueRetirementValue;
+        NativeSignal.stages = nri::StageBits::ALL;
+        Signals.push_back(NativeSignal);
+    }
+
+    nri::QueueSubmitDesc SubmitDesc{};
+    SubmitDesc.waitFences = Waits.empty() ? nullptr : Waits.data();
+    SubmitDesc.waitFenceNum = static_cast<uint32_t>(Waits.size());
+    SubmitDesc.commandBuffers = CommandBuffers.empty() ? nullptr : CommandBuffers.data();
+    SubmitDesc.commandBufferNum = static_cast<uint32_t>(CommandBuffers.size());
+    SubmitDesc.signalFences = Signals.empty() ? nullptr : Signals.data();
+    SubmitDesc.signalFenceNum = static_cast<uint32_t>(Signals.size());
+
     const ERHIResult Result = ToRHIResult(Device->GetCore().QueueSubmit(*Native, SubmitDesc));
     if (RHIIsSuccess(Result))
     {
+        for (FNRICommandList* CommandList : RecordedCommandLists)
+            CommandList->CommitPendingTextureStates();
+
         for (const FRHIQueueFencePoint& Point : Desc.Signals)
         {
             auto* Fence = static_cast<FNRIFence*>(Point.Fence);
             if (Fence->GetType() == ERHIFenceType::Timeline)
                 Fence->MarkQueuedSignal(Point.Value);
         }
+
+        if (bSignalQueueRetirement)
+        {
+            QueueRetirementFence->MarkQueuedSignal(QueueRetirementValue);
+            Device->CommitQueueRetirementValue(Type, QueueRetirementValue);
+        }
+        Device->CollectDeferredResourcesLocked();
     }
     return Result;
 }
@@ -1329,7 +1981,10 @@ ERHIResult FNRIQueue::WaitIdle()
     if (!Device || !Native)
         return ERHIResult::Failure;
     std::lock_guard<std::mutex> Lock(Device->ApiMutex);
-    return ToRHIResult(Device->GetCore().QueueWaitIdle(Native));
+    const ERHIResult Result = ToRHIResult(Device->GetCore().QueueWaitIdle(Native));
+    if (RHIIsSuccess(Result))
+        Device->CollectDeferredResourcesLocked();
+    return Result;
 }
 
 FNRICommandList::FNRICommandList(FNRIDevice& InDevice, nri::CommandBuffer* InNative,
@@ -1342,7 +1997,10 @@ FNRICommandList::~FNRICommandList()
 {
     if (Device)
     {
-        Device->WaitIdle();
+        // The command-list owner must wait for its submission fence before
+        // releasing this object. Do not turn destruction into a device-wide stall:
+        // render and compute passes already own the fence that protects this list.
+        std::lock_guard<std::mutex> Lock(Device->GetApiMutex());
         for (nri::Descriptor* Descriptor : OwnedBufferViews)
             if (Descriptor)
                 Device->GetCore().DestroyDescriptor(Descriptor);
@@ -1359,7 +2017,12 @@ FNRICommandList::~FNRICommandList()
 
 bool FNRICommandList::Begin()
 {
-    if (!Device || !Native || !DescriptorPool || bRecording || bRenderPass)
+    if (!Device || !Native || bRecording || bRenderPass)
+        return false;
+
+    // Copy command lists cannot bind descriptor heaps, so they carry no pool.
+    const bool bUsesDescriptors = GetQueueType() != ERHICommandQueueType::Copy;
+    if (bUsesDescriptors && !DescriptorPool)
         return false;
 
     // The caller waits for this command list's prior submission before reuse.
@@ -1368,9 +2031,15 @@ bool FNRICommandList::Begin()
         if (Descriptor)
             Device->GetCore().DestroyDescriptor(Descriptor);
     OwnedBufferViews.clear();
+    DynamicBufferViews.clear();
+    RootDescriptorStates.clear();
+    NativeBindingSets.clear();
+    PendingTextureStates.clear();
+    BoundDescriptorSets.Empty();
     Device->ResetCommandDescriptorPool(DescriptorPool);
 
-    if (Device->GetCore().BeginCommandBuffer(*Native, DescriptorPool) != nri::Result::SUCCESS)
+    if (Device->GetCore().BeginCommandBuffer(*Native, bUsesDescriptors ? DescriptorPool : nullptr)
+        != nri::Result::SUCCESS)
         return false;
     CurrentLayout = nullptr;
     bRecording = true;
@@ -1389,6 +2058,14 @@ bool FNRICommandList::End()
     return Result == nri::Result::SUCCESS;
 }
 
+void FNRICommandList::CommitPendingTextureStates()
+{
+    for (const FPendingTextureState& Pending : PendingTextureStates)
+        if (Pending.Texture)
+            Pending.Texture->SetSubresourceState(Pending.Subresource, Pending.State);
+    PendingTextureStates.clear();
+}
+
 bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
 {
     if (!Device || !Native || !bRecording || bRenderPass || !Desc.IsValid())
@@ -1398,11 +2075,50 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
     if (!Framebuffer || !Framebuffer->IsValid() || Framebuffer->GetDevice() != Device)
         return false;
 
-    std::vector<nri::AttachmentDesc> Colors;
-    Colors.reserve(static_cast<size_t>(Framebuffer->GetDesc().ColorAttachments.Num()));
-    for (int32_t Index = 0; Index < Framebuffer->GetDesc().ColorAttachments.Num(); ++Index)
+    const FRHIFramebufferDesc& FramebufferDesc = Framebuffer->GetDesc();
+    const FRHIRect& RenderArea = Desc.RenderArea;
+    if (RenderArea.X < 0 || RenderArea.Y < 0
+        || static_cast<uint64_t>(RenderArea.X) + RenderArea.Width > FramebufferDesc.Width
+        || static_cast<uint64_t>(RenderArea.Y) + RenderArea.Height > FramebufferDesc.Height)
+        return false;
+
+    const bool bFullRenderArea = RenderArea.X == 0 && RenderArea.Y == 0
+        && RenderArea.Width == FramebufferDesc.Width
+        && RenderArea.Height == FramebufferDesc.Height;
+    bool bNeedsRectColorClear = false;
+    for (int32_t Index = 0; Index < FramebufferDesc.ColorAttachments.Num(); ++Index)
     {
-        auto* View = dynamic_cast<FNRITextureView*>(Framebuffer->GetDesc().ColorAttachments[Index]);
+        const FRHIColorAttachmentOps Ops = Index < Desc.ColorAttachments.Num()
+            ? Desc.ColorAttachments[Index] : FRHIColorAttachmentOps{};
+        bNeedsRectColorClear |= !bFullRenderArea
+            && Ops.LoadOp == ERHIAttachmentLoadOp::Clear;
+    }
+    const bool bNeedsRectDepthClear = !bFullRenderArea
+        && FramebufferDesc.DepthStencilAttachment
+        && Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Clear;
+    const bool bNeedsRectStencilClear = !bFullRenderArea
+        && FramebufferDesc.DepthStencilAttachment
+        && Desc.DepthStencil.StencilLoadOp == ERHIAttachmentLoadOp::Clear;
+
+    const nri::DeviceDesc& NativeDeviceDesc =
+        Device->GetCore().GetDeviceDesc(*Device->GetNative());
+    if ((bNeedsRectColorClear && !NativeDeviceDesc.features.rectColorClears)
+        || ((bNeedsRectDepthClear || bNeedsRectStencilClear)
+            && !NativeDeviceDesc.features.rectDepthStencilClears))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RHI/NRI] The device does not support the rectangular attachment clear requested for render area ({}, {}, {}x{}).",
+            RenderArea.X, RenderArea.Y, RenderArea.Width, RenderArea.Height);
+        return false;
+    }
+
+    std::vector<nri::ClearAttachmentDesc> RectClears;
+    RectClears.reserve(static_cast<size_t>(FramebufferDesc.ColorAttachments.Num()) + 1);
+    std::vector<nri::AttachmentDesc> Colors;
+    Colors.reserve(static_cast<size_t>(FramebufferDesc.ColorAttachments.Num()));
+    for (int32_t Index = 0; Index < FramebufferDesc.ColorAttachments.Num(); ++Index)
+    {
+        auto* View = dynamic_cast<FNRITextureView*>(FramebufferDesc.ColorAttachments[Index]);
         if (!View || View->GetDevice() != Device || !View->GetColorAttachmentDescriptor())
             return false;
         nri::AttachmentDesc Attachment{};
@@ -1411,29 +2127,46 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
             ? Desc.ColorAttachments[Index] : FRHIColorAttachmentOps{};
         if (Ops.LoadOp == ERHIAttachmentLoadOp::Discard)
             return false;
-        Attachment.loadOp = Ops.LoadOp == ERHIAttachmentLoadOp::Clear
+
+        const bool bClearInRect = !bFullRenderArea
+            && Ops.LoadOp == ERHIAttachmentLoadOp::Clear;
+        Attachment.loadOp = Ops.LoadOp == ERHIAttachmentLoadOp::Clear && !bClearInRect
             ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
         Attachment.storeOp = Ops.StoreOp == ERHIAttachmentStoreOp::Store
             ? nri::StoreOp::STORE : nri::StoreOp::DISCARD;
-        Attachment.clearValue.color.f = { Ops.ClearValue.R, Ops.ClearValue.G, Ops.ClearValue.B, Ops.ClearValue.A };
+        Attachment.clearValue.color.f = {
+            Ops.ClearValue.R, Ops.ClearValue.G, Ops.ClearValue.B, Ops.ClearValue.A };
         Colors.push_back(Attachment);
+
+        if (bClearInRect)
+        {
+            nri::ClearAttachmentDesc Clear{};
+            Clear.value.color.f = {
+                Ops.ClearValue.R, Ops.ClearValue.G, Ops.ClearValue.B, Ops.ClearValue.A };
+            Clear.planes = nri::PlaneBits::COLOR;
+            Clear.colorAttachmentIndex = static_cast<uint8_t>(Index);
+            RectClears.push_back(Clear);
+        }
     }
 
     nri::RenderingDesc NativeDesc{};
     NativeDesc.colors = Colors.empty() ? nullptr : Colors.data();
     NativeDesc.colorNum = static_cast<uint32_t>(Colors.size());
 
-    if (Framebuffer->GetDesc().DepthStencilAttachment)
+    if (FramebufferDesc.DepthStencilAttachment)
     {
         if (Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Discard)
             return false;
 
-        auto* DepthView = dynamic_cast<FNRITextureView*>(Framebuffer->GetDesc().DepthStencilAttachment);
+        auto* DepthView = dynamic_cast<FNRITextureView*>(FramebufferDesc.DepthStencilAttachment);
         if (!DepthView || DepthView->GetDevice() != Device || !DepthView->GetDepthStencilAttachmentDescriptor())
             return false;
+
+        const bool bClearDepthInRect = bNeedsRectDepthClear;
+        const bool bClearStencilInRect = bNeedsRectStencilClear;
         NativeDesc.depth.descriptor = DepthView->GetDepthStencilAttachmentDescriptor();
         NativeDesc.depth.loadOp = Desc.DepthStencil.DepthLoadOp == ERHIAttachmentLoadOp::Clear
-            ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
+            && !bClearDepthInRect ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
         NativeDesc.depth.storeOp = Desc.DepthStencil.DepthStoreOp == ERHIAttachmentStoreOp::Store
             ? nri::StoreOp::STORE : nri::StoreOp::DISCARD;
         NativeDesc.depth.clearValue.depthStencil.depth = Desc.DepthStencil.ClearDepth;
@@ -1442,18 +2175,48 @@ bool FNRICommandList::BeginRenderPass(const FRHIRenderPassDesc& Desc)
         {
             NativeDesc.stencil.descriptor = DepthView->GetDepthStencilAttachmentDescriptor();
             NativeDesc.stencil.loadOp = Desc.DepthStencil.StencilLoadOp == ERHIAttachmentLoadOp::Clear
-                ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
+                && !bClearStencilInRect ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
             NativeDesc.stencil.storeOp = Desc.DepthStencil.StencilStoreOp == ERHIAttachmentStoreOp::Store
                 ? nri::StoreOp::STORE : nri::StoreOp::DISCARD;
             NativeDesc.stencil.clearValue.depthStencil.stencil = Desc.DepthStencil.ClearStencil;
         }
+
+        if (bClearDepthInRect || bClearStencilInRect)
+        {
+            nri::ClearAttachmentDesc Clear{};
+            Clear.value.depthStencil.depth = Desc.DepthStencil.ClearDepth;
+            Clear.value.depthStencil.stencil = Desc.DepthStencil.ClearStencil;
+            Clear.planes = bClearDepthInRect
+                ? nri::PlaneBits::DEPTH : nri::PlaneBits::STENCIL;
+            if (bClearDepthInRect && bClearStencilInRect)
+                Clear.planes = Clear.planes | nri::PlaneBits::STENCIL;
+            RectClears.push_back(Clear);
+        }
     }
 
+    if (!RectClears.empty()
+        && (RenderArea.X > std::numeric_limits<int16_t>::max()
+            || RenderArea.Y > std::numeric_limits<int16_t>::max()
+            || RenderArea.Width > std::numeric_limits<nri::Dim_t>::max()
+            || RenderArea.Height > std::numeric_limits<nri::Dim_t>::max()))
+        return false;
+
     Device->GetCore().CmdBeginRendering(*Native, NativeDesc);
+    if (!RectClears.empty())
+    {
+        nri::Rect ClearRect{};
+        ClearRect.x = static_cast<int16_t>(RenderArea.X);
+        ClearRect.y = static_cast<int16_t>(RenderArea.Y);
+        ClearRect.width = static_cast<nri::Dim_t>(RenderArea.Width);
+        ClearRect.height = static_cast<nri::Dim_t>(RenderArea.Height);
+        Device->GetCore().CmdClearAttachments(
+            *Native, RectClears.data(), static_cast<uint32_t>(RectClears.size()),
+            &ClearRect, 1);
+    }
+    BoundDescriptorSets.Empty();
     bRenderPass = true;
     return true;
 }
-
 bool FNRICommandList::EndRenderPass()
 {
     if (!Device || !Native || !bRecording || !bRenderPass)
@@ -1471,7 +2234,10 @@ bool FNRICommandList::SetGraphicsPipeline(IRHIGraphicsPipeline& Pipeline)
     if (!NriPipeline || NriPipeline->GetDevice() != Device || !NriPipeline->IsValid())
         return false;
 
-    CurrentLayout = &NriPipeline->GetLayout();
+    FNRIPipelineLayout* NewLayout = &NriPipeline->GetLayout();
+    RootDescriptorStates.clear();
+    BoundDescriptorSets.Empty();
+    CurrentLayout = NewLayout;
     CurrentBindPoint = nri::BindPoint::GRAPHICS;
     Device->GetCore().CmdSetPipelineLayout(*Native, CurrentBindPoint, *CurrentLayout->GetNative());
     Device->GetCore().CmdSetPipeline(*Native, *NriPipeline->GetNative());
@@ -1486,99 +2252,317 @@ bool FNRICommandList::SetComputePipeline(IRHIComputePipeline& Pipeline)
     if (!NriPipeline || NriPipeline->GetDevice() != Device || !NriPipeline->IsValid())
         return false;
 
-    CurrentLayout = &NriPipeline->GetLayout();
+    FNRIPipelineLayout* NewLayout = &NriPipeline->GetLayout();
+    RootDescriptorStates.clear();
+    BoundDescriptorSets.Empty();
+    CurrentLayout = NewLayout;
     CurrentBindPoint = nri::BindPoint::COMPUTE;
     Device->GetCore().CmdSetPipelineLayout(*Native, CurrentBindPoint, *CurrentLayout->GetNative());
     Device->GetCore().CmdSetPipeline(*Native, *NriPipeline->GetNative());
     return true;
 }
 
-bool FNRICommandList::SetBindingSet(uint32_t SetIndex, IRHIBindingSet& BindingSet)
+bool FNRICommandList::SetBindingSet(
+    uint32_t RegisterSpace,
+    IRHIBindingSet& BindingSet,
+    const FRHIBindingOffset* DynamicOffsets,
+    uint32_t DynamicOffsetCount)
 {
-    if (!Device || !Native || !bRecording || !CurrentLayout)
+    if (!Device || !Native || !bRecording || !CurrentLayout
+        || (DynamicOffsetCount > 0 && !DynamicOffsets))
         return false;
     auto* NriSet = dynamic_cast<FNRIBindingSet*>(&BindingSet);
     if (!NriSet || !NriSet->IsValid())
         return false;
 
-    FNRIResourceLayout* ResourceLayout = CurrentLayout->GetResourceLayout(SetIndex);
-    if (!ResourceLayout || NriSet->GetDesc().Layout != ResourceLayout)
-        return false;
-
-    nri::DescriptorSet* NativeSet = nullptr;
-    if (!Device->AllocateDescriptorSet(DescriptorPool, *CurrentLayout, SetIndex, NativeSet) || !NativeSet)
+    FNRIResourceLayout* ResourceLayout = CurrentLayout->GetResourceLayout(RegisterSpace);
+    if (!ResourceLayout || NriSet->GetDesc().Layout != ResourceLayout
+        || ResourceLayout->GetDesc().RegisterSpace != RegisterSpace)
         return false;
 
     const TArray<FRHIResourceBindingDesc>& LayoutBindings = ResourceLayout->GetDesc().Bindings;
-    for (const FRHIBindingResource& Resource : NriSet->GetDesc().Resources)
-    {
-        const uint32_t RangeIndex = CurrentLayout->FindRangeIndex(SetIndex, Resource.Binding);
-        if (RangeIndex == std::numeric_limits<uint32_t>::max() || RangeIndex >= static_cast<uint32_t>(LayoutBindings.Num()))
-            return false;
+    const TArray<FRHIBindingResource>& Resources = NriSet->GetDesc().Resources;
 
-        const FRHIResourceBindingDesc& Binding = LayoutBindings[static_cast<int32_t>(RangeIndex)];
-        nri::Descriptor* Descriptor = nullptr;
-        switch (Binding.Type)
+    // Resolve the immutable binding-set resources and root descriptor indices
+    // once per command-list/pipeline-layout pair. Per-draw calls then only update
+    // dynamic offsets and the descriptor set when the active binding set changes.
+    FNativeBindingSetCache* Cache = nullptr;
+    for (FNativeBindingSetCache& Cached : NativeBindingSets)
+        if (Cached.BindingSet == NriSet && Cached.PipelineLayout == CurrentLayout
+            && Cached.RegisterSpace == RegisterSpace)
         {
-        case ERHIResourceBindingType::ConstantBuffer:
-        case ERHIResourceBindingType::StorageBuffer:
+            Cache = &Cached;
+            break;
+        }
+
+    if (!Cache)
+    {
+        for (const FRHIBindingResource& Resource : Resources)
+            if (Resource.RegisterSpace != RegisterSpace)
+                return false;
+
+        const auto FindLayoutBinding = [&LayoutBindings](uint32_t Binding) -> const FRHIResourceBindingDesc*
         {
+            for (const FRHIResourceBindingDesc& Candidate : LayoutBindings)
+                if (Candidate.Binding == Binding)
+                    return &Candidate;
+            return nullptr;
+        };
+
+        FNativeBindingSetCache NewCache;
+        NewCache.BindingSet = NriSet;
+        NewCache.PipelineLayout = CurrentLayout;
+        NewCache.RegisterSpace = RegisterSpace;
+        NewCache.bHasDescriptorRanges = CurrentLayout->HasDescriptorRanges(RegisterSpace);
+
+        if (NewCache.bHasDescriptorRanges)
+        {
+            if (!CurrentLayout->GetNativeSetIndex(RegisterSpace, NewCache.NativeSetIndex)
+                || !Device->AllocateDescriptorSet(
+                    DescriptorPool, *CurrentLayout, NewCache.NativeSetIndex, NewCache.NativeSet)
+                || !NewCache.NativeSet)
+                return false;
+
+            for (const FRHIBindingResource& Resource : Resources)
+            {
+                const FRHIResourceBindingDesc* Binding = FindLayoutBinding(Resource.Binding);
+                if (!Binding || Binding->bDynamicOffset)
+                    continue;
+
+                const uint32_t RangeIndex =
+                    CurrentLayout->FindRangeIndex(RegisterSpace, Resource.Binding);
+                if (RangeIndex == std::numeric_limits<uint32_t>::max())
+                    return false;
+
+                nri::Descriptor* Descriptor = nullptr;
+                switch (Binding->Type)
+                {
+                case ERHIResourceBindingType::ConstantBuffer:
+                case ERHIResourceBindingType::StorageBuffer:
+                {
+                    auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
+                    if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
+                        || Resource.BufferOffset > Buffer->GetDesc().Size
+                        || (Resource.BufferSize != 0
+                            && Resource.BufferSize > Buffer->GetDesc().Size - Resource.BufferOffset))
+                        return false;
+                    nri::BufferViewDesc ViewDesc{};
+                    ViewDesc.buffer = Buffer->GetNative();
+                    ViewDesc.type = Binding->Type == ERHIResourceBindingType::ConstantBuffer
+                        ? nri::BufferView::CONSTANT_BUFFER : ToNriBufferView(*Binding);
+                    ViewDesc.offset = Resource.BufferOffset;
+                    ViewDesc.size = Resource.BufferSize
+                        ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
+                    if (Binding->Type == ERHIResourceBindingType::StorageBuffer)
+                    {
+                        if (Binding->BufferViewType == ERHIBufferViewType::Typed)
+                        {
+                            ViewDesc.format = ToNriBufferFormat(Binding->BufferFormat);
+                            if (ViewDesc.format == nri::Format::UNKNOWN)
+                                return false;
+                        }
+                        else if (Binding->BufferViewType == ERHIBufferViewType::Structured)
+                        {
+                            if (Binding->StructureStride == 0)
+                                return false;
+                            ViewDesc.structureStride = Binding->StructureStride;
+                        }
+                        else if (Binding->BufferViewType != ERHIBufferViewType::ByteAddress)
+                        {
+                            return false;
+                        }
+                    }
+                    if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
+                        return false;
+                    OwnedBufferViews.push_back(Descriptor);
+                    break;
+                }
+                case ERHIResourceBindingType::SampledTexture:
+                case ERHIResourceBindingType::StorageTexture:
+                {
+                    auto* View = dynamic_cast<FNRITextureView*>(Resource.Texture);
+                    if (!View || View->GetDevice() != Device || !View->IsValid())
+                        return false;
+                    Descriptor = Binding->Type == ERHIResourceBindingType::SampledTexture
+                        ? View->GetSampledDescriptor() : View->GetStorageDescriptor();
+                    if (!Descriptor)
+                        return false;
+                    break;
+                }
+                case ERHIResourceBindingType::Sampler:
+                {
+                    auto* Sampler = dynamic_cast<FNRISampler*>(Resource.Sampler);
+                    if (!Sampler || Sampler->GetDevice() != Device || !Sampler->IsValid())
+                        return false;
+                    Descriptor = Sampler->GetNative();
+                    break;
+                }
+                default:
+                    return false;
+                }
+
+                nri::UpdateDescriptorRangeDesc Update{};
+                Update.descriptorSet = NewCache.NativeSet;
+                Update.rangeIndex = RangeIndex;
+                Update.baseDescriptor = 0;
+                Update.descriptors = &Descriptor;
+                Update.descriptorNum = 1;
+                // NRI's descriptor-update API does not expose a result status.
+                Device->GetCore().UpdateDescriptorRanges(&Update, 1);
+            }
+        }
+
+        for (const FRHIBindingResource& Resource : Resources)
+        {
+            const FRHIResourceBindingDesc* Binding = FindLayoutBinding(Resource.Binding);
+            if (!Binding || !Binding->bDynamicOffset)
+                continue;
+            if (Binding->Type != ERHIResourceBindingType::ConstantBuffer)
+                return false;
+
             auto* Buffer = dynamic_cast<FNRIBuffer*>(Resource.Buffer);
             if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
-                || Resource.BufferOffset > Buffer->GetDesc().Size
-                || (Resource.BufferSize != 0
-                    && Resource.BufferSize > Buffer->GetDesc().Size - Resource.BufferOffset))
+                || Resource.BufferOffset > Buffer->GetDesc().Size)
                 return false;
-            nri::BufferViewDesc ViewDesc{};
-            ViewDesc.buffer = Buffer->GetNative();
-            ViewDesc.type = Binding.Type == ERHIResourceBindingType::ConstantBuffer
-                ? nri::BufferView::CONSTANT_BUFFER : nri::BufferView::STORAGE_BUFFER;
-            ViewDesc.offset = Resource.BufferOffset;
-            ViewDesc.size = Resource.BufferSize
+
+            const uint64_t BufferRange = Resource.BufferSize
                 ? Resource.BufferSize : Buffer->GetDesc().Size - Resource.BufferOffset;
-            if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS || !Descriptor)
+            const uint32_t RootIndex =
+                CurrentLayout->FindRootDescriptorIndex(RegisterSpace, Resource.Binding);
+            if (RootIndex == std::numeric_limits<uint32_t>::max())
                 return false;
-            OwnedBufferViews.push_back(Descriptor);
-            break;
-        }
-        case ERHIResourceBindingType::SampledTexture:
-        case ERHIResourceBindingType::StorageTexture:
-        {
-            auto* View = dynamic_cast<FNRITextureView*>(Resource.Texture);
-            if (!View || View->GetDevice() != Device || !View->IsValid())
-                return false;
-            Descriptor = Binding.Type == ERHIResourceBindingType::SampledTexture
-                ? View->GetSampledDescriptor() : View->GetStorageDescriptor();
+
+            nri::Descriptor* Descriptor = nullptr;
+            for (const FDynamicBufferViewCache& ExistingView : DynamicBufferViews)
+            {
+                if (ExistingView.Buffer == Buffer
+                    && ExistingView.ResourceBufferOffset == Resource.BufferOffset
+                    && ExistingView.BufferRange == BufferRange)
+                {
+                    Descriptor = ExistingView.Descriptor;
+                    break;
+                }
+            }
+
             if (!Descriptor)
-                return false;
-            break;
-        }
-        case ERHIResourceBindingType::Sampler:
-        {
-            auto* Sampler = dynamic_cast<FNRISampler*>(Resource.Sampler);
-            if (!Sampler || Sampler->GetDevice() != Device || !Sampler->IsValid())
-                return false;
-            Descriptor = Sampler->GetNative();
-            break;
-        }
-        default:
-            return false;
+            {
+                nri::BufferViewDesc ViewDesc{};
+                ViewDesc.buffer = Buffer->GetNative();
+                ViewDesc.type = nri::BufferView::CONSTANT_BUFFER;
+                ViewDesc.offset = Resource.BufferOffset;
+                ViewDesc.size = BufferRange;
+                if (Device->GetCore().CreateBufferView(ViewDesc, Descriptor) != nri::Result::SUCCESS
+                    || !Descriptor)
+                {
+                    return false;
+                }
+
+                OwnedBufferViews.push_back(Descriptor);
+                FDynamicBufferViewCache& NewView = DynamicBufferViews.emplace_back();
+                NewView.Buffer = Buffer;
+                NewView.ResourceBufferOffset = Resource.BufferOffset;
+                NewView.BufferRange = BufferRange;
+                NewView.Descriptor = Descriptor;
+            }
+
+            FDynamicBindingCache& Dynamic = NewCache.DynamicBindings.emplace_back();
+            Dynamic.Binding = Resource.Binding;
+            Dynamic.Buffer = Buffer;
+            Dynamic.ResourceBufferOffset = Resource.BufferOffset;
+            Dynamic.BufferRange = BufferRange;
+            Dynamic.RootIndex = RootIndex;
+            Dynamic.Descriptor = Descriptor;
         }
 
-        nri::UpdateDescriptorRangeDesc Update{};
-        Update.descriptorSet = NativeSet;
-        Update.rangeIndex = RangeIndex;
-        Update.baseDescriptor = 0;
-        Update.descriptors = &Descriptor;
-        Update.descriptorNum = 1;
-        Device->GetCore().UpdateDescriptorRanges(&Update, 1);
+        NativeBindingSets.push_back(eastl::move(NewCache));
+        Cache = &NativeBindingSets.back();
     }
 
-    nri::SetDescriptorSetDesc SetDesc{};
-    SetDesc.setIndex = SetIndex;
-    SetDesc.descriptorSet = NativeSet;
-    SetDesc.bindPoint = CurrentBindPoint;
-    Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
+    if (Cache->bHasDescriptorRanges)
+    {
+        if (!Cache->NativeSet)
+            return false;
+        const FNRIBindingSet* const* LastBoundSet = BoundDescriptorSets.Find(RegisterSpace);
+        if (!LastBoundSet || *LastBoundSet != NriSet)
+        {
+            nri::SetDescriptorSetDesc SetDesc{};
+            SetDesc.setIndex = Cache->NativeSetIndex;
+            SetDesc.descriptorSet = Cache->NativeSet;
+            SetDesc.bindPoint = CurrentBindPoint;
+            Device->GetCore().CmdSetDescriptorSet(*Native, SetDesc);
+            BoundDescriptorSets.Add(RegisterSpace, NriSet);
+        }
+    }
+
+    if (Cache->DynamicBindings.empty())
+        return true;
+
+    const uint32_t Alignment = Device->GetConstantBufferOffsetAlignment();
+    for (FDynamicBindingCache& Dynamic : Cache->DynamicBindings)
+    {
+        FNRIBuffer* Buffer = Dynamic.Buffer;
+        if (!Buffer || Buffer->GetDevice() != Device || !Buffer->IsValid()
+            || Dynamic.ResourceBufferOffset > Buffer->GetDesc().Size)
+            return false;
+
+        uint64_t DynamicOffset = 0;
+        bool bFoundDynamicOffset = false;
+        for (uint32_t Index = 0; Index < DynamicOffsetCount; ++Index)
+            if (DynamicOffsets[Index].RegisterSpace == RegisterSpace
+                && DynamicOffsets[Index].Binding == Dynamic.Binding)
+            {
+                DynamicOffset = DynamicOffsets[Index].Offset;
+                bFoundDynamicOffset = true;
+                break;
+            }
+        if (!bFoundDynamicOffset)
+            return false;
+
+        const uint64_t BufferSize = Buffer->GetDesc().Size;
+        if (DynamicOffset > BufferSize - Dynamic.ResourceBufferOffset
+            || Dynamic.BufferRange > BufferSize - Dynamic.ResourceBufferOffset - DynamicOffset)
+            return false;
+
+        const uint64_t EffectiveOffset = Dynamic.ResourceBufferOffset + DynamicOffset;
+        if (EffectiveOffset % Alignment != 0
+            || EffectiveOffset > std::numeric_limits<uint32_t>::max())
+            return false;
+
+        const uint32_t RootOffset = static_cast<uint32_t>(DynamicOffset);
+        FDynamicRootDescriptorState* RootState = nullptr;
+        for (FDynamicRootDescriptorState& ExistingState : RootDescriptorStates)
+        {
+            if (ExistingState.PipelineLayout == CurrentLayout
+                && ExistingState.BindPoint == CurrentBindPoint
+                && ExistingState.RootIndex == Dynamic.RootIndex)
+            {
+                RootState = &ExistingState;
+                break;
+            }
+        }
+        if (!RootState)
+            RootState = &RootDescriptorStates.emplace_back();
+
+        if (RootState->Descriptor != Dynamic.Descriptor
+            || RootState->Offset != RootOffset
+            || RootState->PipelineLayout != CurrentLayout
+            || RootState->BindPoint != CurrentBindPoint)
+        {
+            nri::SetRootDescriptorDesc RootDesc{};
+            RootDesc.rootDescriptorIndex = Dynamic.RootIndex;
+            RootDesc.descriptor = Dynamic.Descriptor;
+            RootDesc.offset = RootOffset;
+            RootDesc.bindPoint = CurrentBindPoint;
+            Device->GetCore().CmdSetRootDescriptor(*Native, RootDesc);
+
+            RootState->PipelineLayout = CurrentLayout;
+            RootState->BindPoint = CurrentBindPoint;
+            RootState->RootIndex = Dynamic.RootIndex;
+            RootState->Descriptor = Dynamic.Descriptor;
+            RootState->Offset = RootOffset;
+        }
+    }
+
     return true;
 }
 
@@ -1695,6 +2679,7 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
 
     std::vector<nri::BufferBarrierDesc> BufferBarriers;
     std::vector<nri::TextureBarrierDesc> TextureBarriers;
+    std::vector<FPendingTextureState> StateUpdates;
     for (uint32_t Index = 0; Index < BarrierCount; ++Index)
     {
         const FRHIResourceBarrierDesc& Barrier = Barriers[Index];
@@ -1705,22 +2690,39 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
         {
             if (TextureView->GetDevice() != Device || !TextureView->IsValid())
                 return false;
+
+            FNRITexture& Texture = TextureView->GetTexture();
             const FRHITextureViewDesc& ViewDesc = TextureView->GetDesc();
-            const FRHITextureDesc& TextureDesc = TextureView->GetTexture().GetDesc();
+            const FRHITextureDesc& TextureDesc = Texture.GetDesc();
             nri::TextureBarrierDesc NativeBarrier{};
-            NativeBarrier.texture = TextureView->GetTexture().GetNative();
-            NativeBarrier.before.access = ToNriAccessStage(Barrier.Before).access;
-            NativeBarrier.before.stages = ToNriAccessStage(Barrier.Before).stages;
-            NativeBarrier.before.layout = ToNriLayout(Barrier.Before);
-            NativeBarrier.after.access = ToNriAccessStage(Barrier.After).access;
-            NativeBarrier.after.stages = ToNriAccessStage(Barrier.After).stages;
-            NativeBarrier.after.layout = ToNriLayout(Barrier.After);
+            NativeBarrier.texture = Texture.GetNative();
+            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before, GetQueueType());
+            const nri::AccessStage After = ToNriAccessStage(Barrier.After, GetQueueType());
+            NativeBarrier.before.access = Before.access;
+            NativeBarrier.before.stages = Before.stages;
+            NativeBarrier.before.layout = ToNriLayout(Barrier.Before, GetQueueType());
+            NativeBarrier.after.access = After.access;
+            NativeBarrier.after.stages = After.stages;
+            NativeBarrier.after.layout = ToNriLayout(Barrier.After, GetQueueType());
+
             if (Barrier.Subresource == 0xFFFFFFFFu)
             {
                 NativeBarrier.mipOffset = static_cast<nri::Dim_t>(ViewDesc.BaseMipLevel);
                 NativeBarrier.mipNum = static_cast<nri::Dim_t>(ViewDesc.MipLevelCount);
                 NativeBarrier.layerOffset = static_cast<nri::Dim_t>(ViewDesc.BaseArrayLayer);
                 NativeBarrier.layerNum = static_cast<nri::Dim_t>(ViewDesc.ArrayLayerCount);
+
+                for (uint32_t Layer = ViewDesc.BaseArrayLayer;
+                    Layer < ViewDesc.BaseArrayLayer + ViewDesc.ArrayLayerCount; ++Layer)
+                {
+                    for (uint32_t Mip = ViewDesc.BaseMipLevel;
+                        Mip < ViewDesc.BaseMipLevel + ViewDesc.MipLevelCount; ++Mip)
+                    {
+                        StateUpdates.push_back({
+                            &Texture, Layer * TextureDesc.NumMips + Mip, Barrier.After
+                        });
+                    }
+                }
             }
             else
             {
@@ -1733,6 +2735,9 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
                 NativeBarrier.mipNum = 1;
                 NativeBarrier.layerOffset = static_cast<nri::Dim_t>(Layer);
                 NativeBarrier.layerNum = 1;
+                StateUpdates.push_back({
+                    &Texture, static_cast<uint32_t>(Layer * TextureDesc.NumMips + Mip), Barrier.After
+                });
             }
             NativeBarrier.planes = nri::PlaneBits::ALL;
             TextureBarriers.push_back(NativeBarrier);
@@ -1744,31 +2749,38 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
             const FRHITextureDesc& TextureDesc = Texture->GetDesc();
             nri::TextureBarrierDesc NativeBarrier{};
             NativeBarrier.texture = Texture->GetNative();
-            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before);
-            const nri::AccessStage After = ToNriAccessStage(Barrier.After);
+            const nri::AccessStage Before = ToNriAccessStage(Barrier.Before, GetQueueType());
+            const nri::AccessStage After = ToNriAccessStage(Barrier.After, GetQueueType());
             NativeBarrier.before.access = Before.access;
             NativeBarrier.before.stages = Before.stages;
-            NativeBarrier.before.layout = ToNriLayout(Barrier.Before);
+            NativeBarrier.before.layout = ToNriLayout(Barrier.Before, GetQueueType());
             NativeBarrier.after.access = After.access;
             NativeBarrier.after.stages = After.stages;
-            NativeBarrier.after.layout = ToNriLayout(Barrier.After);
+            NativeBarrier.after.layout = ToNriLayout(Barrier.After, GetQueueType());
+
             if (Barrier.Subresource == 0xFFFFFFFFu)
             {
                 NativeBarrier.mipOffset = 0;
                 NativeBarrier.mipNum = nri::REMAINING;
                 NativeBarrier.layerOffset = 0;
                 NativeBarrier.layerNum = nri::REMAINING;
+                for (uint32_t Subresource = 0;
+                    Subresource < Texture->GetSubresourceCount(); ++Subresource)
+                {
+                    StateUpdates.push_back({Texture, Subresource, Barrier.After});
+                }
             }
             else
             {
                 const uint64_t Layer = Barrier.Subresource / TextureDesc.NumMips;
                 const uint64_t Mip = Barrier.Subresource % TextureDesc.NumMips;
-                if (Layer >= TextureDesc.ArrayLayers)
+                if (Layer >= TextureDesc.ArrayLayers || Mip >= TextureDesc.NumMips)
                     return false;
                 NativeBarrier.mipOffset = static_cast<nri::Dim_t>(Mip);
                 NativeBarrier.mipNum = 1;
                 NativeBarrier.layerOffset = static_cast<nri::Dim_t>(Layer);
                 NativeBarrier.layerNum = 1;
+                StateUpdates.push_back({Texture, Barrier.Subresource, Barrier.After});
             }
             NativeBarrier.planes = nri::PlaneBits::ALL;
             TextureBarriers.push_back(NativeBarrier);
@@ -1779,8 +2791,8 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
                 return false;
             nri::BufferBarrierDesc NativeBarrier{};
             NativeBarrier.buffer = Buffer->GetNative();
-            NativeBarrier.before = ToNriAccessStage(Barrier.Before);
-            NativeBarrier.after = ToNriAccessStage(Barrier.After);
+            NativeBarrier.before = ToNriAccessStage(Barrier.Before, GetQueueType());
+            NativeBarrier.after = ToNriAccessStage(Barrier.After, GetQueueType());
             BufferBarriers.push_back(NativeBarrier);
         }
         else
@@ -1795,6 +2807,8 @@ bool FNRICommandList::ResourceBarrier(const FRHIResourceBarrierDesc* Barriers, u
     NativeDesc.textures = TextureBarriers.empty() ? nullptr : TextureBarriers.data();
     NativeDesc.textureNum = static_cast<uint32_t>(TextureBarriers.size());
     Device->GetCore().CmdBarrier(*Native, NativeDesc);
+    PendingTextureStates.insert(
+        PendingTextureStates.end(), StateUpdates.begin(), StateUpdates.end());
     return true;
 }
 
@@ -2113,7 +3127,7 @@ bool FNRIDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API,
 {
     uint32_t AdapterCount = 0;
     nri::Result Result = nri::nriEnumerateAdapters(nullptr, AdapterCount, API);
-    if (Result != nri::Result::SUCCESS || AdapterCount == 0 || Desc.AdapterIndex >= AdapterCount)
+    if (Result != nri::Result::SUCCESS || AdapterCount == 0)
         return false;
 
     std::vector<nri::AdapterDesc> Adapters(AdapterCount);
@@ -2121,8 +3135,59 @@ bool FNRIDevice::SelectAdapter(const FRHIDeviceDesc& Desc, nri::GraphicsAPI API,
     if (Result != nri::Result::SUCCESS)
         return false;
 
-    OutAdapter = Adapters[Desc.AdapterIndex];
-    return (static_cast<uint32_t>(OutAdapter.supportedGraphicsAPIs) & static_cast<uint32_t>(API)) != 0;
+    // A non-zero AdapterIndex is an explicit caller choice. Index zero remains
+    // the automatic/default choice when high-performance selection is enabled.
+    if (Desc.AdapterIndex != 0 || !Desc.bPreferHighPerformance)
+    {
+        if (Desc.AdapterIndex >= AdapterCount)
+            return false;
+        OutAdapter = Adapters[Desc.AdapterIndex];
+        return (static_cast<uint32_t>(OutAdapter.supportedGraphicsAPIs)
+            & static_cast<uint32_t>(API)) != 0;
+    }
+
+    const auto GetArchitectureRank = [](nri::Architecture Architecture) -> uint32_t
+    {
+        switch (Architecture)
+        {
+        case nri::Architecture::DISCRETE: return 4;
+        case nri::Architecture::INTEGRATED: return 3;
+        case nri::Architecture::UNKNOWN: return 2;
+        case nri::Architecture::VIRTUAL: return 1;
+        case nri::Architecture::SOFTWARE: return 0;
+        default: return 0;
+        }
+    };
+
+    const nri::AdapterDesc* BestAdapter = nullptr;
+    uint32_t BestArchitectureRank = 0;
+    for (const nri::AdapterDesc& Adapter : Adapters)
+    {
+        if ((static_cast<uint32_t>(Adapter.supportedGraphicsAPIs)
+                & static_cast<uint32_t>(API)) == 0)
+        {
+            continue;
+        }
+
+        const uint32_t ArchitectureRank = GetArchitectureRank(Adapter.architecture);
+        if (!BestAdapter
+            || ArchitectureRank > BestArchitectureRank
+            || (ArchitectureRank == BestArchitectureRank
+                && Adapter.videoMemorySize > BestAdapter->videoMemorySize)
+            || (ArchitectureRank == BestArchitectureRank
+                && Adapter.videoMemorySize == BestAdapter->videoMemorySize
+                && Adapter.sharedSystemMemorySize > BestAdapter->sharedSystemMemorySize))
+        {
+            BestAdapter = &Adapter;
+            BestArchitectureRank = ArchitectureRank;
+        }
+    }
+
+    if (!BestAdapter)
+        return false;
+
+    OutAdapter = *BestAdapter;
+    return true;
 }
 
 bool FNRIDevice::LoadInterfaces()
@@ -2176,49 +3241,250 @@ void FNRIDevice::DestroyCommandDescriptorPool(nri::DescriptorPool* Pool)
         Core.DestroyDescriptorPool(Pool);
 }
 
+FNRIFence* FNRIDevice::GetQueueRetirementFence(ERHICommandQueueType Type) const
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics:
+        return dynamic_cast<FNRIFence*>(GraphicsRetirementFence.Get());
+    case ERHICommandQueueType::Compute:
+        return dynamic_cast<FNRIFence*>(ComputeRetirementFence.Get());
+    case ERHICommandQueueType::Copy:
+        return dynamic_cast<FNRIFence*>(CopyRetirementFence.Get());
+    default:
+        return nullptr;
+    }
+}
+
+uint64_t FNRIDevice::GetNextQueueRetirementValue(ERHICommandQueueType Type) const
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics:
+        return LastGraphicsRetirementValue >= std::numeric_limits<uint64_t>::max() - 1
+            ? 0 : LastGraphicsRetirementValue + 1;
+    case ERHICommandQueueType::Compute:
+        return LastComputeRetirementValue >= std::numeric_limits<uint64_t>::max() - 1
+            ? 0 : LastComputeRetirementValue + 1;
+    case ERHICommandQueueType::Copy:
+        return LastCopyRetirementValue >= std::numeric_limits<uint64_t>::max() - 1
+            ? 0 : LastCopyRetirementValue + 1;
+    default:
+        return 0;
+    }
+}
+
+void FNRIDevice::CommitQueueRetirementValue(ERHICommandQueueType Type, uint64_t Value)
+{
+    switch (Type)
+    {
+    case ERHICommandQueueType::Graphics: LastGraphicsRetirementValue = Value; break;
+    case ERHICommandQueueType::Compute: LastComputeRetirementValue = Value; break;
+    case ERHICommandQueueType::Copy: LastCopyRetirementValue = Value; break;
+    default: break;
+    }
+}
+
+FNRIDevice::FQueueRetirementPoint FNRIDevice::CaptureRetirementPointLocked() const
+{
+    FQueueRetirementPoint Point;
+    const nri::Queue* Queues[3] = {GraphicsQueue, ComputeQueue, CopyQueue};
+    const ERHICommandQueueType Types[3] = {
+        ERHICommandQueueType::Graphics,
+        ERHICommandQueueType::Compute,
+        ERHICommandQueueType::Copy
+    };
+
+    for (uint32_t Index = 0; Index < 3; ++Index)
+    {
+        if (!Queues[Index])
+            continue;
+
+        FNRIFence* Fence = GetQueueRetirementFence(Types[Index]);
+        Point.Values[Index] = Fence ? (
+            Index == 0 ? LastGraphicsRetirementValue
+            : Index == 1 ? LastComputeRetirementValue
+            : LastCopyRetirementValue) : std::numeric_limits<uint64_t>::max();
+    }
+    return Point;
+}
+
+bool FNRIDevice::IsRetirementPointCompleteLocked(const FQueueRetirementPoint& Point) const
+{
+    const nri::Queue* Queues[3] = {GraphicsQueue, ComputeQueue, CopyQueue};
+    const ERHICommandQueueType Types[3] = {
+        ERHICommandQueueType::Graphics,
+        ERHICommandQueueType::Compute,
+        ERHICommandQueueType::Copy
+    };
+
+    for (uint32_t Index = 0; Index < 3; ++Index)
+    {
+        const uint64_t RequiredValue = Point.Values[Index];
+        if (RequiredValue == 0)
+            continue;
+        if (RequiredValue == std::numeric_limits<uint64_t>::max() || !Queues[Index])
+            return false;
+
+        FNRIFence* Fence = GetQueueRetirementFence(Types[Index]);
+        if (!Fence || Fence->GetCompletedValue() < RequiredValue)
+            return false;
+    }
+    return true;
+}
+
+void FNRIDevice::CollectDeferredResourcesLocked()
+{
+    for (size_t Index = DeferredPipelines.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Pipeline>& Object = DeferredPipelines[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyPipeline(Object.Native);
+            DeferredPipelines.erase(DeferredPipelines.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredPipelineLayouts.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::PipelineLayout>& Object = DeferredPipelineLayouts[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyPipelineLayout(Object.Native);
+            DeferredPipelineLayouts.erase(DeferredPipelineLayouts.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredDescriptors.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Descriptor>& Object = DeferredDescriptors[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyDescriptor(Object.Native);
+            DeferredDescriptors.erase(DeferredDescriptors.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredBuffers.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Buffer>& Object = DeferredBuffers[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyBuffer(Object.Native);
+            DeferredBuffers.erase(DeferredBuffers.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+    for (size_t Index = DeferredTextures.size(); Index-- > 0;)
+    {
+        const FDeferredNativeObject<nri::Texture>& Object = DeferredTextures[Index];
+        if (IsRetirementPointCompleteLocked(Object.RetirementPoint))
+        {
+            if (Object.Native) Core.DestroyTexture(Object.Native);
+            DeferredTextures.erase(DeferredTextures.begin() + static_cast<std::ptrdiff_t>(Index));
+        }
+    }
+}
+
+FDeferredCollectionDiagnostics FNRIDevice::CollectDeferredResources(bool bCaptureDiagnostics)
+{
+    FDeferredCollectionDiagnostics Diagnostics;
+    const double LockStartSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+    std::unique_lock<std::mutex> Lock(ApiMutex);
+    const double LockAcquiredSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+    if (bCaptureDiagnostics)
+        Diagnostics.MutexWaitMilliseconds =
+            (LockAcquiredSeconds - LockStartSeconds) * 1000.0;
+
+    const double CollectionStartSeconds =
+        bCaptureDiagnostics ? FPlatformTime::Seconds() : 0.0;
+    if (bCaptureDiagnostics)
+    {
+        const size_t DeferredCountBefore =
+            DeferredPipelines.size() + DeferredPipelineLayouts.size()
+            + DeferredDescriptors.size() + DeferredBuffers.size() + DeferredTextures.size();
+        CollectDeferredResourcesLocked();
+        const size_t DeferredCountAfter =
+            DeferredPipelines.size() + DeferredPipelineLayouts.size()
+            + DeferredDescriptors.size() + DeferredBuffers.size() + DeferredTextures.size();
+        Diagnostics.ObjectsExamined = static_cast<uint64_t>(DeferredCountBefore);
+        Diagnostics.ObjectsDestroyed = static_cast<uint64_t>(
+            DeferredCountBefore - DeferredCountAfter);
+    }
+    else
+    {
+        CollectDeferredResourcesLocked();
+    }
+    if (bCaptureDiagnostics)
+        Diagnostics.CollectionMilliseconds =
+            (FPlatformTime::Seconds() - CollectionStartSeconds) * 1000.0;
+    return Diagnostics;
+}
+
+void FNRIDevice::DestroyDeferredResourcesLocked()
+{
+    for (const auto& Object : DeferredPipelines)
+        if (Object.Native) Core.DestroyPipeline(Object.Native);
+    DeferredPipelines.clear();
+
+    for (const auto& Object : DeferredPipelineLayouts)
+        if (Object.Native) Core.DestroyPipelineLayout(Object.Native);
+    DeferredPipelineLayouts.clear();
+
+    for (const auto& Object : DeferredDescriptors)
+        if (Object.Native) Core.DestroyDescriptor(Object.Native);
+    DeferredDescriptors.clear();
+
+    for (const auto& Object : DeferredBuffers)
+        if (Object.Native) Core.DestroyBuffer(Object.Native);
+    DeferredBuffers.clear();
+
+    for (const auto& Object : DeferredTextures)
+        if (Object.Native) Core.DestroyTexture(Object.Native);
+    DeferredTextures.clear();
+}
+
 void FNRIDevice::DeferDescriptorDestroy(nri::Descriptor* Descriptor)
 {
-    if (Descriptor)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredDescriptors.push_back(Descriptor);
-    }
+    if (!Descriptor)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredDescriptors.push_back({Descriptor, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferBufferDestroy(nri::Buffer* Buffer)
 {
-    if (Buffer)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredBuffers.push_back(Buffer);
-    }
+    if (!Buffer)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredBuffers.push_back({Buffer, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferTextureDestroy(nri::Texture* Texture)
 {
-    if (Texture)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredTextures.push_back(Texture);
-    }
+    if (!Texture)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredTextures.push_back({Texture, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferPipelineDestroy(nri::Pipeline* Pipeline)
 {
-    if (Pipeline)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredPipelines.push_back(Pipeline);
-    }
+    if (!Pipeline)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredPipelines.push_back({Pipeline, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 void FNRIDevice::DeferPipelineLayoutDestroy(nri::PipelineLayout* Layout)
 {
-    if (Layout)
-    {
-        std::lock_guard<std::mutex> Lock(ApiMutex);
-        DeferredPipelineLayouts.push_back(Layout);
-    }
+    if (!Layout)
+        return;
+    std::lock_guard<std::mutex> Lock(ApiMutex);
+    DeferredPipelineLayouts.push_back({Layout, CaptureRetirementPointLocked()});
+    CollectDeferredResourcesLocked();
 }
 
 bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
@@ -2269,8 +3535,13 @@ bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
     CreateDesc.adapterDesc = &Adapter;
     CreateDesc.queueFamilies = QueueFamilies.data();
     CreateDesc.queueFamilyNum = static_cast<uint32_t>(QueueFamilies.size());
+    // Keep validation backend-neutral. NRI owns native API validation setup;
+    // this switch enables NRI's validation layer without asking the engine to
+    // initialize or configure API-specific debug runtimes.
     CreateDesc.enableNRIValidation = Desc.bEnableDebug;
-    CreateDesc.enableGraphicsAPIValidation = Desc.bEnableDebug;
+    CreateDesc.enableGraphicsAPIValidation = false;
+    CreateDesc.enableD3D12GpuBasedValidation = false;
+    CreateDesc.callbackInterface.AbortExecution = IgnoreNRIAbortExecution;
 
     const nri::Result CreateResult = nri::nriCreateDevice(CreateDesc, Native);
     if (CreateResult != nri::Result::SUCCESS || !Native)
@@ -2308,6 +3579,27 @@ bool FNRIDevice::Initialize(const FRHIDeviceDesc& Desc)
         return false;
     }
 
+    // Each active queue signals its own timeline on every submission. Deferred
+    // native resources are released once all queues pass the snapshot captured
+    // when their wrappers were destroyed.
+    GraphicsRetirementFence = CreateFence();
+    if (ComputeQueue)
+        ComputeRetirementFence = CreateFence();
+    if (CopyQueue)
+        CopyRetirementFence = CreateFence();
+    LastGraphicsRetirementValue = 0;
+    LastComputeRetirementValue = 0;
+    LastCopyRetirementValue = 0;
+
+    if (!GraphicsRetirementFence.IsValid()
+        || (ComputeQueue && !ComputeRetirementFence.IsValid())
+        || (CopyQueue && !CopyRetirementFence.IsValid()))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[RHI] Failed to create one or more queue retirement timelines; affected deferred resources "
+            "will remain queued until device idle.");
+    }
+
     TELOS_LOG(LogCore, Info, "[RHI] NRI initialized {}.", GetGraphicsAPI() == ERHIGraphicsAPI::Vulkan ? "Vulkan" :
         (GetGraphicsAPI() == ERHIGraphicsAPI::Direct3D12 ? "Direct3D 12" : "Direct3D 11"));
     return true;
@@ -2319,6 +3611,12 @@ void FNRIDevice::Shutdown()
         return;
 
     WaitIdle();
+    GraphicsRetirementFence.Reset();
+    ComputeRetirementFence.Reset();
+    CopyRetirementFence.Reset();
+    LastGraphicsRetirementValue = 0;
+    LastComputeRetirementValue = 0;
+    LastCopyRetirementValue = 0;
     GraphicsQueueWrapper.Reset();
     ComputeQueueWrapper.Reset();
     CopyQueueWrapper.Reset();
@@ -2384,6 +3682,8 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     Result.bMultiDrawIndirect = GraphicsQueue != nullptr
         && NativeDesc.other.drawIndirectMaxNum > 1;
     Result.bUniformBuffers = NativeDesc.descriptorSet.constantBufferMaxNum > 0;
+    // DeviceDesc reports storage-buffer descriptor capacity independently
+    // of the typed/structured view representation used by individual bindings.
     Result.bStorageBuffers = NativeDesc.descriptorSet.storageBufferMaxNum > 0;
     Result.bStorageTextures = NativeDesc.descriptorSet.storageTextureMaxNum > 0;
     Result.bTextureArrays = NativeDesc.dimensions.textureLayerMaxNum > 1;
@@ -2408,6 +3708,7 @@ FRHIDeviceCapabilities FNRIDevice::GetCapabilities() const
     Result.MaxVertexAttributes = NativeDesc.shaderStage.vertex.attributeMaxNum;
     Result.TextureTransferRowPitchAlignment = std::max(1u, NativeDesc.memoryAlignment.uploadBufferTextureRow);
     Result.TextureTransferSlicePitchAlignment = std::max(1u, NativeDesc.memoryAlignment.uploadBufferTextureSlice);
+    Result.ConstantBufferOffsetAlignment = std::max(1u, NativeDesc.memoryAlignment.constantBufferOffset);
     Result.SupportedSampleCounts = 1u << 1; // Per-format multisampling is queried separately.
     return Result;
 }
@@ -2422,6 +3723,7 @@ FRHIFormatCapabilities FNRIDevice::GetFormatCapabilities(ERHIFormat Format) cons
     const uint32_t Bits = static_cast<uint32_t>(Support);
     Result.bIsKnown = true;
     Result.bSampled = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::TEXTURE)) != 0;
+
     Result.bStorage = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::STORAGE_TEXTURE)) != 0;
     Result.bRenderTarget = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::COLOR_ATTACHMENT)) != 0;
     Result.bDepthStencil = (Bits & static_cast<uint32_t>(nri::FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)) != 0;
@@ -2458,7 +3760,10 @@ TUniquePtr<IRHIBuffer> FNRIDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc
     nri::BufferDesc NativeDesc{};
     NativeDesc.size = Desc.Size;
     NativeDesc.structureStride = 0;
-    NativeDesc.byteAddress = false;
+    // Storage buffers may be viewed as typed, structured, or byte-address
+    // resources according to their shader binding layout. Keep the native
+    // allocation flexible; each immutable binding selects its exact view type.
+    NativeDesc.byteAddress = RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Storage);
     NativeDesc.usage = nri::BufferUsageBits::NONE;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Vertex))
         NativeDesc.usage |= nri::BufferUsageBits::VERTEX;
@@ -2467,13 +3772,10 @@ TUniquePtr<IRHIBuffer> FNRIDevice::CreateBuffer(const FRHIBufferCreateDesc& Desc
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Constant))
         NativeDesc.usage |= nri::BufferUsageBits::CONSTANT;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Storage))
-        NativeDesc.usage |= nri::BufferUsageBits::SHADER_RESOURCE_STORAGE;
+        NativeDesc.usage |= nri::BufferUsageBits::SHADER_RESOURCE
+            | nri::BufferUsageBits::SHADER_RESOURCE_STORAGE;
     if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::Indirect))
         NativeDesc.usage |= nri::BufferUsageBits::ARGUMENT;
-    if (RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::TransferSource)
-        || RHIHasFlag(Desc.Usage, ERHIBufferUsageFlags::TransferDestination))
-        NativeDesc.usage |= nri::BufferUsageBits::SHADER_RESOURCE;
-
     if (Desc.bHostReadable && InitialData)
         return {};
     const nri::MemoryLocation Location = Desc.bHostReadable
@@ -2508,10 +3810,18 @@ TUniquePtr<IRHITexture> FNRIDevice::CreateTexture(const FRHITextureDesc& Desc)
         return {};
 
     const FRHIFormatCapabilities FormatCaps = GetFormatCapabilities(Desc.Format);
+    const bool bRequestsSampledDepth =
+        RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource)
+        && RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::DepthStencil);
     if (!FormatCaps.bIsKnown
         || (!FormatCaps.bSampled && !FormatCaps.bRenderTarget && !FormatCaps.bDepthStencil && !FormatCaps.bStorage)
         || !(FormatCaps.SupportedSampleCounts & (1u << Desc.SampleCount))
-        || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource) && !FormatCaps.bSampled)
+        // A depth texture requests both usages as one native resource. Let NRI
+        // validate/create that combination because some APIs expose sampled
+        // depth through a compatible view format not represented by the depth
+        // format's standalone TEXTURE capability bit.
+        || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::ShaderResource)
+            && !FormatCaps.bSampled && !bRequestsSampledDepth)
         || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::RenderTarget) && !FormatCaps.bRenderTarget)
         || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::DepthStencil) && !FormatCaps.bDepthStencil)
         || (RHIHasFlag(Desc.UsageFlags, ERHITextureUsageFlags::Storage) && !FormatCaps.bStorage))
@@ -2619,9 +3929,31 @@ TUniquePtr<IRHIResourceLayout> FNRIDevice::CreateResourceLayout(const FRHIResour
 {
     if (!Native)
         return {};
-    for (const FRHIResourceBindingDesc& Binding : Desc.Bindings)
+    for (int32_t BindingIndex = 0; BindingIndex < Desc.Bindings.Num(); ++BindingIndex)
+    {
+        const FRHIResourceBindingDesc& Binding = Desc.Bindings[BindingIndex];
         if (Binding.ArrayCount != 1)
             return {};
+        if (Binding.RegisterSpace != Desc.RegisterSpace)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Resource layout space {} contains binding '{}' declared in space {}.",
+                Desc.RegisterSpace, Binding.Name.CStr(), Binding.RegisterSpace);
+            return {};
+        }
+        for (int32_t PreviousIndex = 0; PreviousIndex < BindingIndex; ++PreviousIndex)
+        {
+            const FRHIResourceBindingDesc& Previous = Desc.Bindings[PreviousIndex];
+            if (Previous.Binding == Binding.Binding)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI] Resource layout space {} has duplicate binding {} ('{}' and '{}').",
+                    Desc.RegisterSpace, Binding.Binding,
+                    Previous.Name.CStr(), Binding.Name.CStr());
+                return {};
+            }
+        }
+    }
     return TUniquePtr<IRHIResourceLayout>(new FNRIResourceLayout(Desc));
 }
 
@@ -2629,6 +3961,31 @@ TUniquePtr<IRHIBindingSet> FNRIDevice::CreateBindingSet(const FRHIBindingSetDesc
 {
     if (!Native || !Desc.Layout)
         return {};
+    const FRHIResourceLayoutDesc& LayoutDesc = Desc.Layout->GetDesc();
+    for (const FRHIBindingResource& Resource : Desc.Resources)
+    {
+        if (Resource.RegisterSpace != LayoutDesc.RegisterSpace)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Binding set resource space {} does not match layout space {}.",
+                Resource.RegisterSpace, LayoutDesc.RegisterSpace);
+            return {};
+        }
+        bool bFoundBinding = false;
+        for (const FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
+            if (Binding.Binding == Resource.Binding)
+            {
+                bFoundBinding = true;
+                break;
+            }
+        if (!bFoundBinding)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI] Binding set resource binding {} does not exist in layout space {}.",
+                Resource.Binding, LayoutDesc.RegisterSpace);
+            return {};
+        }
+    }
     return TUniquePtr<IRHIBindingSet>(new FNRIBindingSet(Desc));
 }
 
@@ -2639,7 +3996,8 @@ bool FNRIDevice::AllocateDescriptorSet(
     nri::DescriptorSet*& OutSet)
 {
     OutSet = nullptr;
-    if (!Native || !Pool || !Layout.IsValid() || SetIndex >= Layout.GetSetCount())
+    if (!Native || !Pool || !Layout.IsValid()
+        || SetIndex >= Layout.GetNativeSetCount())
         return false;
 
     const nri::Result Result = Core.AllocateDescriptorSets(*Pool,
@@ -2728,7 +4086,8 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
         Rasterization.cullMode = bCullWindingIsFront
             ? nri::CullMode::FRONT : nri::CullMode::BACK;
     }
-    Rasterization.frontCounterClockwise = Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
+    Rasterization.frontCounterClockwise =
+        Desc.State.FrontFace == ERHIFrontFace::CounterClockwise;
     Rasterization.depthClamp = Desc.State.bDepthClampEnabled;
     Rasterization.depthBias.constant = Desc.State.DepthBiasConstant;
     Rasterization.depthBias.slope = Desc.State.DepthBiasSlope;
@@ -2780,9 +4139,13 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     OutputMerger.colors = Colors.empty() ? nullptr : Colors.data();
     OutputMerger.colorNum = static_cast<uint32_t>(Colors.size());
     OutputMerger.depthStencilFormat = ToNriFormat(Desc.DepthStencilFormat);
+    // When depth testing is disabled, use an always-pass comparison and
+    // suppress depth writes. This preserves the observable RHI behavior while
+    // avoiding NRI's D3D12 translation of CompareOp::NONE to the non-Agility
+    // D3D12_COMPARISON_FUNC value 0 in the native PSO descriptor.
     OutputMerger.depth.compareOp = Desc.State.bDepthTest
-        ? ToNriCompare(Desc.State.DepthCompare) : nri::CompareOp::NONE;
-    OutputMerger.depth.write = Desc.State.bDepthWrite;
+        ? ToNriCompare(Desc.State.DepthCompare) : nri::CompareOp::ALWAYS;
+    OutputMerger.depth.write = Desc.State.bDepthTest && Desc.State.bDepthWrite;
     OutputMerger.depth.boundsTest = false;
     if (Desc.State.bStencilTest)
     {
@@ -2815,8 +4178,76 @@ TUniquePtr<IRHIGraphicsPipeline> FNRIDevice::CreateGraphicsPipeline(const FRHIGr
     NativeDesc.robustness = nri::Robustness::DEFAULT;
 
     nri::Pipeline* Pipeline = nullptr;
-    if (Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline) != nri::Result::SUCCESS || !Pipeline)
+    const nri::Result PipelineResult = Core.CreateGraphicsPipeline(*Native, NativeDesc, Pipeline);
+    if (PipelineResult != nri::Result::SUCCESS || !Pipeline)
+    {
+        // Keep pipeline-creation diagnostics in the backend-neutral RHI
+        // descriptor vocabulary. This identifies the exact engine pipeline
+        // that NRI rejected without leaking native API state into RenderCore.
+        TELOS_LOG(LogCore, Error,
+            "[RHI/NRI] Graphics pipeline creation failed: name='{}', result={}, "
+            "VS='{}', PS='{}', topology={}, samples={}, colorAttachments={}, "
+            "depthFormat={}, depthTest={}, depthWrite={}, vertexStreams={}, vertexAttributes={}.",
+            Desc.DebugName ? Desc.DebugName : "<unnamed>",
+            static_cast<uint32_t>(PipelineResult),
+            V.DebugName ? V.DebugName : "<unnamed>",
+            F.DebugName ? F.DebugName : "<unnamed>",
+            static_cast<uint32_t>(Desc.Topology),
+            Desc.State.SampleCount,
+            Desc.ColorFormats.Num(),
+            static_cast<uint32_t>(Desc.DepthStencilFormat),
+            Desc.State.bDepthTest,
+            Desc.State.bDepthWrite,
+            Desc.VertexStreams.Num(),
+            Desc.VertexAttributes.Num());
+        for (int32_t Index = 0; Index < Desc.ColorFormats.Num(); ++Index)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   Color[{}] format={}",
+                Index, static_cast<uint32_t>(Desc.ColorFormats[Index]));
+        }
+        for (const FRHIVertexStreamDesc& Stream : Desc.VertexStreams)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   VertexStream binding={} stride={} perInstance={} stepRate={}",
+                Stream.Binding, Stream.Stride, Stream.bPerInstance, Stream.InstanceStepRate);
+        }
+        for (const FRHIVertexAttributeDesc& Attribute : Desc.VertexAttributes)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   VertexAttribute element={} location={} binding={} format={} offset={}",
+                static_cast<uint32_t>(Attribute.Element), Attribute.Location,
+                Attribute.Binding, static_cast<uint32_t>(Attribute.Format), Attribute.Offset);
+        }
+        TELOS_LOG(LogCore, Error,
+            "[RHI/NRI]   Native OM: depthCompare={}, depthWrite={}, stencilFrontCompare={}, "
+            "stencilBackCompare={}, depthStencilFormat={}, colorCount={}.",
+            static_cast<uint32_t>(OutputMerger.depth.compareOp),
+            OutputMerger.depth.write,
+            static_cast<uint32_t>(OutputMerger.stencil.front.compareOp),
+            static_cast<uint32_t>(OutputMerger.stencil.back.compareOp),
+            static_cast<uint32_t>(OutputMerger.depthStencilFormat),
+            OutputMerger.colorNum);
+        for (int32_t LayoutIndex = 0; LayoutIndex < Desc.ResourceLayouts.Num(); ++LayoutIndex)
+        {
+            const IRHIResourceLayout* ResourceLayout = Desc.ResourceLayouts[LayoutIndex];
+            if (!ResourceLayout)
+                continue;
+            const FRHIResourceLayoutDesc& LayoutDesc = ResourceLayout->GetDesc();
+            TELOS_LOG(LogCore, Error,
+                "[RHI/NRI]   ResourceLayout space={} bindings={}.",
+                LayoutDesc.RegisterSpace, LayoutDesc.Bindings.Num());
+            for (const FRHIResourceBindingDesc& Binding : LayoutDesc.Bindings)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[RHI/NRI]     Binding '{}' space={} register={} type={} stages={} arrayCount={} dynamicOffset={}.",
+                    Binding.Name.CStr(), Binding.RegisterSpace, Binding.Binding,
+                    static_cast<uint32_t>(Binding.Type), Binding.StageMask,
+                    Binding.ArrayCount, Binding.bDynamicOffset);
+            }
+        }
         return {};
+    }
 
     return TUniquePtr<IRHIGraphicsPipeline>(new FNRIGraphicsPipeline(*this, Pipeline, Desc, eastl::move(Layout)));
 }
@@ -2899,8 +4330,8 @@ TUniquePtr<IRHICommandList> FNRIDevice::CreateCommandList(ERHICommandQueueType T
     if (Core.CreateCommandBuffer(*NriAllocator->GetNative(), CommandBuffer) != nri::Result::SUCCESS || !CommandBuffer)
         return {};
 
-    nri::DescriptorPool* Pool = CreateCommandDescriptorPool();
-    if (!Pool)
+    nri::DescriptorPool* Pool = Type == ERHICommandQueueType::Copy ? nullptr : CreateCommandDescriptorPool();
+    if (Type != ERHICommandQueueType::Copy && !Pool)
     {
         Core.DestroyCommandBuffer(CommandBuffer);
         return {};
@@ -2940,30 +4371,9 @@ void FNRIDevice::WaitIdle()
     if (Core.DeviceWaitIdle)
         Core.DeviceWaitIdle(Native);
 
-    for (nri::Pipeline* Pipeline : DeferredPipelines)
-        if (Pipeline)
-            Core.DestroyPipeline(Pipeline);
-    DeferredPipelines.clear();
-
-    for (nri::PipelineLayout* Layout : DeferredPipelineLayouts)
-        if (Layout)
-            Core.DestroyPipelineLayout(Layout);
-    DeferredPipelineLayouts.clear();
-
-    for (nri::Descriptor* Descriptor : DeferredDescriptors)
-        if (Descriptor)
-            Core.DestroyDescriptor(Descriptor);
-    DeferredDescriptors.clear();
-
-    for (nri::Buffer* Buffer : DeferredBuffers)
-        if (Buffer)
-            Core.DestroyBuffer(Buffer);
-    DeferredBuffers.clear();
-
-    for (nri::Texture* Texture : DeferredTextures)
-        if (Texture)
-            Core.DestroyTexture(Texture);
-    DeferredTextures.clear();
+    // Device idle is reserved for explicit global synchronization and teardown.
+    // It is also the final drain for resources whose queue timeline could not be created.
+    DestroyDeferredResourcesLocked();
 }
 
 FNRISwapChain::FNRISwapChain(FNRIDevice& InDevice, const FRHISwapChainDesc& InDesc,
@@ -2996,7 +4406,12 @@ bool FNRISwapChain::CreateNative()
     // Ask for that count up front instead of relying on a driver-side clamp.
     NativeDesc.textureNum = static_cast<uint8_t>(std::clamp(Desc.BufferCount, 3u, 8u));
     NativeDesc.format = nri::SwapChainFormat::BT709_G22_8BIT;
-    NativeDesc.flags = Desc.bVSync ? nri::SwapChainBits::VSYNC : nri::SwapChainBits::NONE;
+    // Non-VSync means an unpaced present. Explicit backends still require
+    // ALLOW_TEARING to opt out of the compositor's refresh-bound present path.
+    // NRI checks platform support and falls back to a supported present mode.
+    NativeDesc.flags = Desc.bVSync
+        ? nri::SwapChainBits::VSYNC
+        : nri::SwapChainBits::ALLOW_TEARING;
     NativeDesc.queuedFrameNum = static_cast<uint8_t>(
         std::min(2u, NativeDesc.textureNum > 1 ? static_cast<uint32_t>(NativeDesc.textureNum) - 1u : 1u));
 
@@ -3113,6 +4528,18 @@ bool FNRISwapChain::CreateNative()
             *Device, Release, true, ERHIFenceType::Binary)));
     }
 
+    AcquireConsumptionFence = Device->CreateFence();
+    if (!AcquireConsumptionFence.IsValid())
+    {
+        TELOS_LOG(LogCore, Error, "[RHI] Failed to create NRI acquire-semaphore retirement fence.");
+        DestroyNative();
+        return false;
+    }
+
+    AcquireSemaphoreRetirementValues.SetNum(static_cast<int32_t>(TextureCount));
+    AcquireConsumptionFenceValue = 0;
+    CurrentAcquireSemaphoreIndex = 0;
+
     Desc.BufferCount = TextureCount;
     return true;
 }
@@ -3129,6 +4556,12 @@ void FNRISwapChain::DestroyNative()
     Images.Empty();
     AcquireSemaphores.Empty();
     ReleaseSemaphores.Empty();
+    AcquireConsumptionFence.Reset();
+    AcquireSemaphoreRetirementValues.Empty();
+    AcquireConsumptionFenceValue = 0;
+    CurrentAcquireSemaphoreIndex = 0;
+    FrameIndex = 0;
+    PresentId = 0;
     if (Device && Native)
         Device->GetSwapChainInterface().DestroySwapChain(Native);
     Native = nullptr;
@@ -3146,37 +4579,71 @@ ERHIResult FNRISwapChain::Resize(uint32_t Width, uint32_t Height)
 }
 
 ERHIResult FNRISwapChain::AcquireNextImage(IRHITextureView*& OutImage,
-    IRHIFence*& OutAcquireFence, uint64_t)
+    IRHIFence*& OutAcquireFence, uint64_t TimeoutNanoseconds)
 {
     OutImage = nullptr;
     OutAcquireFence = nullptr;
-    if (!IsPresentable() || AcquireSemaphores.IsEmpty())
-        return ERHIResult::SurfaceLost;
-
-    // The NRI acquire semaphore is binary. Reusing one requires the preceding queue
-    // wait to have consumed it, so this small first implementation serializes only
-    // when the frame-latency ring wraps.
-    const uint32_t SemaphoreIndex = static_cast<uint32_t>(FrameIndex % AcquireSemaphores.Num());
-    if (FrameIndex >= static_cast<uint64_t>(AcquireSemaphores.Num()))
+    if (!IsPresentable() || AcquireSemaphores.IsEmpty()
+        || !AcquireConsumptionFence.IsValid())
     {
-        auto* Queue = static_cast<FNRIQueue*>(Device->GetCommandQueue(ERHICommandQueueType::Graphics));
-        const ERHIResult IdleResult = Queue ? Queue->WaitIdle() : ERHIResult::Failure;
-        if (!RHIIsSuccess(IdleResult))
-            return IdleResult;
+        return ERHIResult::SurfaceLost;
     }
+
+    const bool bCaptureAcquireTiming = (FrameIndex % 120u) == 0u;
+    const auto AcquireStart = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const uint32_t SemaphoreIndex = static_cast<uint32_t>(FrameIndex % AcquireSemaphores.Num());
+    const uint64_t RetirementValue =
+        AcquireSemaphoreRetirementValues[static_cast<int32_t>(SemaphoreIndex)];
+    const auto RetirementWaitStart = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (RetirementValue > 0
+        && AcquireConsumptionFence->GetCompletedValue() < RetirementValue)
+    {
+        const ERHIResult WaitResult =
+            AcquireConsumptionFence->Wait(RetirementValue, TimeoutNanoseconds);
+        if (!RHIIsSuccess(WaitResult))
+            return WaitResult;
+    }
+    const auto RetirementWaitEnd = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
     FNRIFence* AcquireFence = AcquireSemaphores[static_cast<int32_t>(SemaphoreIndex)].Get();
     uint32_t ImageIndex = 0;
+    const auto AcquireTextureStart = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const nri::Result Result = Device->GetSwapChainInterface().AcquireNextTexture(
         *Native, *AcquireFence->GetNative(), ImageIndex);
+    const auto AcquireTextureEnd = bCaptureAcquireTiming
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (Result != nri::Result::SUCCESS)
         return ToRHIResult(Result);
     if (ImageIndex >= static_cast<uint32_t>(ImageViews.Num()))
         return ERHIResult::Failure;
 
+    CurrentAcquireSemaphoreIndex = SemaphoreIndex;
     CurrentImageIndex = ImageIndex;
     OutImage = ImageViews[static_cast<int32_t>(ImageIndex)].Get();
     OutAcquireFence = AcquireFence;
+    if (bCaptureAcquireTiming)
+    {
+        const double RetirementWaitMs =
+            std::chrono::duration<double, std::milli>(
+                RetirementWaitEnd - RetirementWaitStart).count();
+        const double AcquireTextureMs =
+            std::chrono::duration<double, std::milli>(
+                AcquireTextureEnd - AcquireTextureStart).count();
+        const double TotalAcquireMs =
+            std::chrono::duration<double, std::milli>(
+                AcquireTextureEnd - AcquireStart).count();
+        FDashboardRHIAcquireTelemetry Metrics;
+        Metrics.Frame = FrameIndex + 1;
+        Metrics.ImageIndex = ImageIndex;
+        Metrics.SemaphoreRetirementWaitMilliseconds = RetirementWaitMs;
+        Metrics.AcquireTextureMilliseconds = AcquireTextureMs;
+        Metrics.TotalMilliseconds = TotalAcquireMs;
+        FConsoleDashboard::Get().PublishRHIAcquireTelemetry(Metrics);
+    }
     ++FrameIndex;
     return ERHIResult::Success;
 }
@@ -3200,16 +4667,52 @@ ERHIResult FNRISwapChain::Present(const FRHIQueueFencePoint* Waits, uint32_t Wai
     }
 
     FNRIFence* ReleaseFence = ReleaseSemaphores[static_cast<int32_t>(CurrentImageIndex)].Get();
+    const uint64_t RetirementValue = AcquireConsumptionFenceValue + 1;
     FRHIQueueSubmitDesc QueueSubmitDesc{};
     for (uint32_t Index = 0; Index < WaitCount; ++Index)
         QueueSubmitDesc.Waits.Add(Waits[Index]);
     QueueSubmitDesc.Signals.Add(FRHIQueueFencePoint{ ReleaseFence, 0 });
+    QueueSubmitDesc.Signals.Add(FRHIQueueFencePoint{ AcquireConsumptionFence.Get(), RetirementValue });
+    const uint64_t NextPresentId = PresentId + 1;
+    const bool bCapturePresentTiming = ((NextPresentId - 1) % 120u) == 0u;
+    using FPresentClock = std::chrono::steady_clock;
+    const auto ReleaseSubmitStart = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
     const ERHIResult SubmitResult = Queue->Submit(QueueSubmitDesc);
+    const auto ReleaseSubmitEnd = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
     if (!RHIIsSuccess(SubmitResult))
         return SubmitResult;
 
-    ++PresentId;
-    return ToRHIResult(Device->GetSwapChainInterface().QueuePresent(*Native, *ReleaseFence->GetNative(), PresentId));
+    AcquireConsumptionFenceValue = RetirementValue;
+    AcquireSemaphoreRetirementValues[static_cast<int32_t>(CurrentAcquireSemaphoreIndex)] =
+        RetirementValue;
+
+    PresentId = NextPresentId;
+    const auto QueuePresentStart = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
+    const nri::Result NativePresentResult = Device->GetSwapChainInterface().QueuePresent(
+        *Native, *ReleaseFence->GetNative(), PresentId);
+    const auto QueuePresentEnd = bCapturePresentTiming
+        ? FPresentClock::now() : FPresentClock::time_point{};
+
+    if (bCapturePresentTiming)
+    {
+        const double ReleaseSubmitMs = std::chrono::duration<double, std::milli>(
+            ReleaseSubmitEnd - ReleaseSubmitStart).count();
+        const double QueuePresentMs = std::chrono::duration<double, std::milli>(
+            QueuePresentEnd - QueuePresentStart).count();
+        FDashboardRHIPresentTelemetry Metrics;
+        Metrics.PresentId = PresentId;
+        Metrics.GraphicsAPI = static_cast<uint32_t>(Device->GetGraphicsAPI());
+        Metrics.Result = static_cast<uint32_t>(NativePresentResult);
+        Metrics.bVSync = Desc.bVSync;
+        Metrics.bAllowTearing = !Desc.bVSync;
+        Metrics.ReleaseSubmitMilliseconds = ReleaseSubmitMs;
+        Metrics.QueuePresentMilliseconds = QueuePresentMs;
+        FConsoleDashboard::Get().PublishRHIPresentTelemetry(Metrics);
+    }
+    return ToRHIResult(NativePresentResult);
 }
 
 bool FNRIBackend::SupportsAPI(ERHIGraphicsAPI API) const

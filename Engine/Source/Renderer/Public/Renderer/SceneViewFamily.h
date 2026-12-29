@@ -13,11 +13,9 @@ struct Renderer_API FSceneViewFamily
 {
     explicit FSceneViewFamily(
         FScene& InScene,
-        FRenderTargetResource& InRenderTarget,
-        float InDeltaSeconds = 0.0f)
+        FRenderTargetResource& InRenderTarget)
         : Scene(&InScene)
         , RenderTarget(&InRenderTarget)
-        , DeltaSeconds(InDeltaSeconds)
     {
     }
 
@@ -37,5 +35,4 @@ struct Renderer_API FSceneViewFamily
     FScene* Scene = nullptr;
     FRenderTargetResource* RenderTarget = nullptr;
     TArray<FSceneView> Views;
-    float DeltaSeconds = 0.0f;
 };

@@ -6,6 +6,7 @@
 #include "TypeRegistration.h"
 #include "Containers/String.h"
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Containers/Array.h"
 #include <cstddef>
 #include <cstdint>
@@ -498,6 +499,14 @@ public:
     const RObject* GetCDO(const FString& Name) const;
     const FClassInfo* FindClass(const FString& Name) const;
 
+    // Changes whenever class metadata is added or removed. Typed IsA caches use this
+    // epoch to detect stale FClassInfo pointers across module unload/reload.
+    uint64_t GetClassRegistryEpoch() const
+    {
+        CheckGameThread("GetClassRegistryEpoch");
+        return ClassRegistryEpoch;
+    }
+
     // Returns every registered subclass (including BaseClass), sorted by reflected name.
     // The returned pointers are non-owning and remain valid only while their modules stay loaded.
     TArray<const FClassInfo*> GetDerivedClasses(const FClassInfo* BaseClass) const;
@@ -534,6 +543,7 @@ public:
     void UnregisterInstance(uint64_t UniqueID);
     RObject* FindInstance(uint64_t UniqueID) const;
     bool IsRegisteredInstance(const RObject* Instance) const;
+    bool IsObjectBeingDestroyed(const RObject* Instance) const;
     // Visits every registered instance, CDOs and default subobjects.
     // The visitor must not mutate the object registry or destroy instances during enumeration.
     void ForEachLiveObject(const TFunction<void(RObject*)>& Visitor) const;
@@ -658,6 +668,7 @@ private:
         EInstanceKind Kind = EInstanceKind::Ordinary;
         int32_t SharedReferenceCount = 0;
         bool bIsTemplateObject = false;
+        bool bIsBeingDestroyed = false;
         TArray<const void*> FunctionInstanceAddresses;
     };
 
@@ -666,6 +677,12 @@ private:
 
     void ResolveSuperClasses();
     void RegisterFunctionInstanceAddresses(RObject* Instance);
+    void AdvanceClassRegistryEpoch()
+    {
+        ++ClassRegistryEpoch;
+        if (ClassRegistryEpoch == 0)
+            ++ClassRegistryEpoch;
+    }
     RObject* ConstructInternal(
         FClassInfo* Info,
         RObject* InOuter,
@@ -673,6 +690,7 @@ private:
         const FString& DefaultSubobjectName = FString(),
         FClassInfo* DefaultSubobjectOwnerClass = nullptr);
     void DestroyTemplateSubobject(RObject* Object);
+    bool DestroyObjectTreeInternal(RObject* Object, bool bAllowAlreadyDestroying);
     void DestroyClassDefaultObject(FClassInfo& Info);
     int32_t DestroyUnownedDefaultSubobjects(FCdoBuildContext& Context, const RObject* Root);
 
@@ -692,6 +710,10 @@ private:
     // Swapping in a flat container (vector-based hash map, sorted array) would silently dangle
     // every one of those pointers, so update the caches above in the same change if you ever do.
     TMap<FString, FClassInfo> Classes;
+    // Address membership is separate from Classes so non-owning class handles can be
+    // validated without scanning every registered class.
+    TSet<const FClassInfo*> RegisteredClasses;
+    uint64_t ClassRegistryEpoch = 1;
     TMap<uint64_t, FLiveInstanceRecord> LiveInstances;
     TMap<const RObject*, uint64_t> InstanceIDsByAddress;
     TMap<FString, RObject*> PersistentInstances;

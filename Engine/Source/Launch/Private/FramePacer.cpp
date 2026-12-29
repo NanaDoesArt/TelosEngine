@@ -27,16 +27,11 @@ void FFramePacer::Reset(double NowSeconds)
         : 0.0;
 }
 
-void FFramePacer::Pace(double FirstFrameStartSeconds)
+void FFramePacer::Pace()
 {
     if (FrameIntervalSeconds <= 0.0)
     {
         return;
-    }
-
-    if (NextFrameDeadlineSeconds <= 0.0)
-    {
-        NextFrameDeadlineSeconds = FirstFrameStartSeconds + FrameIntervalSeconds;
     }
 
     double RemainingSeconds = NextFrameDeadlineSeconds - FPlatformTime::Seconds();
