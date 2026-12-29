@@ -160,6 +160,8 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             continue;
 
         SurfaceWindow* Window = Entry.Window;
+        if (Entry.SurfaceLayer.IsValid())
+            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         if (Window && Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
@@ -177,8 +179,6 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             Window->SetInputHandler(nullptr);
 
         Viewport.OnInput.Remove(Entry.InputHandle);
-        if (Entry.SurfaceLayer.IsValid())
-            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         Viewport.Destroy();
         Entries.RemoveAt(Index);
 
@@ -203,6 +203,8 @@ void FSceneViewportManager::DestroyAllViewports()
     CurrentPreparedFrame.Reset();
     for (FViewportEntry& Entry : Entries)
     {
+        if (Entry.SurfaceLayer.IsValid())
+            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         if (Entry.Window && Entry.Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Entry.Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
@@ -211,8 +213,6 @@ void FSceneViewportManager::DestroyAllViewports()
             Entry.Window->SetInputHandler(nullptr);
 
         Entry.Viewport->OnInput.Remove(Entry.InputHandle);
-        if (Entry.SurfaceLayer.IsValid())
-            Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
         Entry.Viewport->Destroy();
     }
 
