@@ -32,6 +32,7 @@ void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
         Viewport.OnSurfaceResized(LogicalSize);
 
     Compositor.AddLayer(&Viewport);
+    AddInputTarget(Viewport);
 }
 
 bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
@@ -43,12 +44,8 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
             continue;
         }
 
+        RemoveInputTarget(Viewport);
         Compositor.RemoveLayer(&Viewport);
-        if (FocusedViewport == &Viewport)
-        {
-            FocusedViewport->OnSurfaceFocusChanged(false);
-            FocusedViewport = nullptr;
-        }
         Viewports.RemoveAt(Index);
         return true;
     }
@@ -58,21 +55,56 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
 
 void FSurfaceViewportManager::RemoveAllViewports()
 {
+    ClearInputFocus();
+    CapturedTarget = nullptr;
     for (ISurfaceViewport* Viewport : Viewports)
-    {
         if (Viewport)
-        {
-            if (FocusedViewport == Viewport)
-            {
-                FocusedViewport->OnSurfaceFocusChanged(false);
-                FocusedViewport = nullptr;
-            }
             Compositor.RemoveLayer(Viewport);
+
+    Viewports.Empty();
+    InputTargets.Empty();
+}
+
+void FSurfaceViewportManager::AddInputTarget(ISurfaceInputTarget& Target)
+{
+    if (&Target == nullptr)
+        return;
+
+    for (ISurfaceInputTarget* Existing : InputTargets)
+        if (Existing == &Target)
+            return;
+
+    int32_t InsertIndex = InputTargets.Num();
+    for (int32_t Index = 0; Index < InputTargets.Num(); ++Index)
+    {
+        if (Target.GetInputPriority() < InputTargets[Index]->GetInputPriority())
+        {
+            InsertIndex = Index;
+            break;
         }
     }
 
-    Viewports.Empty();
-    FocusedViewport = nullptr;
+    InputTargets.Emplace(nullptr);
+    for (int32_t Index = InputTargets.Num() - 1; Index > InsertIndex; --Index)
+        InputTargets[Index] = InputTargets[Index - 1];
+    InputTargets[InsertIndex] = &Target;
+}
+
+bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
+{
+    for (int32_t Index = 0; Index < InputTargets.Num(); ++Index)
+    {
+        if (InputTargets[Index] != &Target)
+            continue;
+
+        if (FocusedTarget == &Target)
+            SetFocusedTarget(nullptr);
+        if (CapturedTarget == &Target)
+            CapturedTarget = nullptr;
+        InputTargets.RemoveAt(Index);
+        return true;
+    }
+    return false;
 }
 
 bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport) const
@@ -90,30 +122,53 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
 
 ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& SurfacePoint) const
 {
-    FIntPoint Point = SurfacePoint;
-    if (PhysicalSize.X > 0 && PhysicalSize.Y > 0 && LogicalSize.X > 0 && LogicalSize.Y > 0)
+    const FIntPoint Point = ToLogicalPoint(SurfacePoint);
+    for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
     {
-        Point.X = Point.X * LogicalSize.X / PhysicalSize.X;
-        Point.Y = Point.Y * LogicalSize.Y / PhysicalSize.Y;
-    }
-    // Later entries sit above earlier ones, so hit-test from the top down.
-    for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
-    {
-        ISurfaceViewport* Viewport = Viewports[Index];
-        if (Viewport && Viewport->IsViewportValid() && Viewport->GetViewportRect().Contains(Point)
+        ISurfaceViewport* Viewport = dynamic_cast<ISurfaceViewport*>(InputTargets[Index]);
+        if (!Viewport || !Viewport->IsInputTargetValid())
+            continue;
+
+        const FIntRect Rect = Viewport->GetInputRect();
+        if (Rect.Contains(Point))
         {
-            return Viewport;
+            const FIntPoint LocalPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
+            const ESurfaceInputPolicy Policy = Viewport->GetInputPolicy(
+                FApplicationEvent{}, LocalPoint);
+            if (Policy != ESurfaceInputPolicy::PassThrough)
+                return Viewport;
         }
     }
-
     return nullptr;
+}
+
+FIntPoint FSurfaceViewportManager::ToLogicalPoint(const FIntPoint& SurfacePoint) const
+{
+    if (PhysicalSize.X <= 0 || PhysicalSize.Y <= 0
+        || LogicalSize.X <= 0 || LogicalSize.Y <= 0)
+        return SurfacePoint;
+
+    return FIntPoint(
+        SurfacePoint.X * LogicalSize.X / PhysicalSize.X,
+        SurfacePoint.Y * LogicalSize.Y / PhysicalSize.Y);
+}
+
+void FSurfaceViewportManager::SetFocusedTarget(ISurfaceInputTarget* Target)
+{
+    if (FocusedTarget == Target)
+        return;
+
+    if (FocusedTarget)
+        FocusedTarget->OnSurfaceFocusChanged(false);
+
+    FocusedTarget = Target && Target->IsInputTargetValid() ? Target : nullptr;
+    if (FocusedTarget)
+        FocusedTarget->OnSurfaceFocusChanged(true);
 }
 
 void FSurfaceViewportManager::ClearInputFocus()
 {
-    if (FocusedViewport)
-        FocusedViewport->OnSurfaceFocusChanged(false);
-    FocusedViewport = nullptr;
+    SetFocusedTarget(nullptr);
 }
 
 bool FSurfaceViewportManager::RouteSurfaceInput(
@@ -121,56 +176,137 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     const FIntPoint& SurfacePoint,
     bool bPointerCaptured)
 {
-    if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
+    const bool bFocusLost =
+        Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused;
+    if (bFocusLost)
     {
-        if (FocusedViewport)
-        {
-            FocusedViewport->OnSurfaceInput(Event, FIntPoint());
-            FocusedViewport->OnSurfaceFocusChanged(false);
-        }
-        FocusedViewport = nullptr;
+        if (FocusedTarget && FocusedTarget->IsInputTargetValid())
+            FocusedTarget->OnSurfaceInput(Event, FIntPoint());
+        SetFocusedTarget(nullptr);
+        CapturedTarget = nullptr;
         return true;
     }
 
+    if (!bPointerCaptured)
+        CapturedTarget = nullptr;
+    else if (!CapturedTarget)
+        CapturedTarget = FocusedTarget;
+
+    const FIntPoint Point = ToLogicalPoint(SurfacePoint);
     const bool bKeyboardEvent = Event.IsKeyboard()
         || Event.Type == EApplicationEventType::TextInput
         || Event.Type == EApplicationEventType::TextEditing;
 
-    ISurfaceViewport* Target = nullptr;
-    FIntPoint Point = SurfacePoint;
-    if (PhysicalSize.X > 0 && PhysicalSize.Y > 0 && LogicalSize.X > 0 && LogicalSize.Y > 0)
+    auto GetLocalPoint = [&Point](const ISurfaceInputTarget& Target)
     {
-        Point.X = Point.X * LogicalSize.X / PhysicalSize.X;
-        Point.Y = Point.Y * LogicalSize.Y / PhysicalSize.Y;
+        const FIntRect Rect = Target.GetInputRect();
+        return FIntPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
+    };
+
+    // Native capture owns the entire input stream, including keyboard/text,
+    // until release. The target identity is retained independently of native
+    // relative-mouse mode.
+    if (CapturedTarget && (Event.IsMouse() || bKeyboardEvent))
+    {
+        if (!CapturedTarget->IsInputTargetValid())
+        {
+            CapturedTarget = nullptr;
+        }
+        else
+        {
+            const FIntPoint LocalPoint = GetLocalPoint(*CapturedTarget);
+            CapturedTarget->OnSurfaceInput(Event, LocalPoint);
+            return true;
+        }
+    }
+
+    // A modal target is globally exclusive and takes precedence over ordinary
+    // focus and pointer hit testing.
+    ISurfaceInputTarget* ModalTarget = nullptr;
+    for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+    {
+        ISurfaceInputTarget* Candidate = InputTargets[Index];
+        if (!Candidate || !Candidate->IsInputTargetValid())
+            continue;
+        const FIntPoint LocalPoint = GetLocalPoint(*Candidate);
+        if (Candidate->GetInputPolicy(Event, LocalPoint) == ESurfaceInputPolicy::Modal)
+        {
+            ModalTarget = Candidate;
+            break;
+        }
     }
 
     if (bKeyboardEvent)
     {
-        Target = FocusedViewport;
-    }
-    else if (Event.IsMouse())
-    {
-        Target = bPointerCaptured ? FocusedViewport : FindViewportAt(SurfacePoint);
-        if (Event.Type == EApplicationEventType::MouseButtonDown && FocusedViewport != Target)
+        ISurfaceInputTarget* Target = ModalTarget ? ModalTarget : FocusedTarget;
+        if (!Target || !Target->IsInputTargetValid())
+            return false;
+
+        const FIntPoint LocalPoint = GetLocalPoint(*Target);
+        const ESurfaceInputPolicy Policy = Target->GetInputPolicy(Event, LocalPoint);
+        if (Policy == ESurfaceInputPolicy::PassThrough)
         {
-            if (FocusedViewport)
-                FocusedViewport->OnSurfaceFocusChanged(false);
-            FocusedViewport = Target;
-            if (FocusedViewport)
-                FocusedViewport->OnSurfaceFocusChanged(true);
+            if (Target == FocusedTarget)
+                SetFocusedTarget(nullptr);
+            return false;
         }
+        if (Policy == ESurfaceInputPolicy::Block)
+            return true;
+
+        if (ModalTarget)
+            SetFocusedTarget(ModalTarget);
+        Target->OnSurfaceInput(Event, LocalPoint);
+        return true;
     }
-    else
+
+    if (!Event.IsMouse())
+        return false;
+
+    bool bRouted = false;
+    for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
     {
-        return false;
+        ISurfaceInputTarget* Target = InputTargets[Index];
+        if (!Target || !Target->IsInputTargetValid())
+            continue;
+
+        const FIntRect Rect = Target->GetInputRect();
+        const FIntPoint LocalPoint = GetLocalPoint(*Target);
+        const ESurfaceInputPolicy Policy = Target->GetInputPolicy(Event, LocalPoint);
+        const bool bInside = Rect.Contains(Point);
+        if (Policy != ESurfaceInputPolicy::Modal && !bInside)
+            continue;
+        if (Policy == ESurfaceInputPolicy::PassThrough)
+            continue;
+        if (Policy == ESurfaceInputPolicy::Block)
+        {
+            if (Event.Type == EApplicationEventType::MouseButtonDown)
+                SetFocusedTarget(nullptr);
+            return true;
+        }
+
+        if (Event.Type == EApplicationEventType::MouseButtonDown)
+            SetFocusedTarget(Target);
+
+        const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
+        const ESurfaceInputPolicy UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
+        if (Policy == ESurfaceInputPolicy::Handle
+            || Policy == ESurfaceInputPolicy::Modal
+            || UpdatedPolicy == ESurfaceInputPolicy::Handle
+            || UpdatedPolicy == ESurfaceInputPolicy::Block
+            || UpdatedPolicy == ESurfaceInputPolicy::Modal
+            || bHandled)
+        {
+            bRouted = true;
+            break;
+        }
+        // Observe targets receive the event to update hover/gesture state, but
+        // allow lower targets to handle it when they decline ownership.
     }
 
-    if (!Target || !Target->IsViewportValid())
-        return false;
+    if (!bRouted && Event.Type == EApplicationEventType::MouseButtonDown)
+        SetFocusedTarget(nullptr);
 
-    const FIntRect Rect = Target->GetViewportRect();
-    const FIntPoint LocalPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
-    return Target->OnSurfaceInput(Event, LocalPoint);
+    return bRouted;
 }
 
 void FSurfaceViewportManager::SetCoordinateSpace(
