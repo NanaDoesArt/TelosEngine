@@ -58,6 +58,8 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     // physical drawable. Surface coordinates and the swapchain stay physical.
     SurfaceDefinition.bFillSurface = Definition.bFillSurface;
     SurfaceDefinition.SortOrder = 10;
+    SurfaceDefinition.InputPriority = Definition.InputPriority;
+    SurfaceDefinition.InputPolicy = Definition.InputPolicy;
 
     TUniquePtr<FSurfaceTextureViewport> SurfaceLayer = MakeUnique<FSurfaceTextureViewport>();
     FTexture* SceneTexture = Viewport->GetSceneTexture();
