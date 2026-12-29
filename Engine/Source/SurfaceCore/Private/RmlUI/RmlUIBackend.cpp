@@ -418,6 +418,13 @@ public:
         return ModalDocumentCount > 0;
     }
 
+    void ClearKeyboardFocus() override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+        if (Context)
+            Context->SetFocusElement(nullptr);
+    }
+
     void SetModalDocumentVisible(bool bVisible)
     {
         if (bVisible)
