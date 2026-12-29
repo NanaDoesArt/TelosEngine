@@ -31,6 +31,7 @@ public:
     virtual bool IsViewportValid() const = 0;
     virtual void OnSurfaceResized(const FIntPoint& NewSurfaceSize) = 0;
     virtual bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) = 0;
+    virtual void OnSurfaceFocusChanged(bool bFocused) { (void)bFocused; }
 };
 
 class Surface_API FSurfaceViewport : public ISurfaceViewport
