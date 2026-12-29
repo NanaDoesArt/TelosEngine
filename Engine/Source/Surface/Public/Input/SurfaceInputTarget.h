@@ -5,6 +5,8 @@
 #include "Math/IntPoint.h"
 #include "Math/IntRect.h"
 
+#include <cstdint>
+
 // Input policy is independent of visual composition. Targets are queried from
 // highest priority to lowest priority; a pass-through target never owns input.
 enum class ESurfaceInputPolicy : uint8_t
