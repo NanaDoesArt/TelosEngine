@@ -17,7 +17,7 @@ class FSurfaceContentLayer;
 class FRenderDevice;
 class FSurfaceRuntime;
 class ISurfaceContext;
-class ISurfaceInputHandler;
+class ISurfaceWindowHandler;
 
 struct FSurfaceWindowDefinition
 {
@@ -91,8 +91,8 @@ public:
     bool IsPointerOverContent() const;
     bool HasSurfaceKeyboardFocus() const;
 
-    void SetInputHandler(ISurfaceInputHandler* InHandler) { InputHandler = InHandler; }
-    ISurfaceInputHandler* GetInputHandler() const { return InputHandler; }
+    void SetWindowHandler(ISurfaceWindowHandler* InHandler) { WindowHandler = InHandler; }
+    ISurfaceWindowHandler* GetWindowHandler() const { return WindowHandler; }
 
     bool IsVisible() const { return NativeWindow && NativeWindow->IsVisible(); }
     void Show() { if (NativeWindow) NativeWindow->Show(); }
@@ -137,7 +137,7 @@ private:
     TUniquePtr<FSurfaceCompositor> Compositor;
     TUniquePtr<FSurfaceViewportManager> ViewportManager;
     TUniquePtr<FSurfaceContentLayer> ContentLayer;
-    ISurfaceInputHandler* InputHandler = nullptr;
+    ISurfaceWindowHandler* WindowHandler = nullptr;
 };
 
 template <typename TSurface, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
