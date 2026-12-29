@@ -312,8 +312,6 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             CapturedTarget->OnSurfaceInput(Event, LocalPoint);
             if (Event.Type == EApplicationEventType::MouseLeft)
                 SetHoveredTarget(nullptr);
-            else
-                SetHoveredTarget(CapturedTarget);
             return true;
         }
     }
