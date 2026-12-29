@@ -24,7 +24,9 @@ public:
     bool ContainsViewport(const ISurfaceViewport* Viewport) const;
     const TArray<ISurfaceViewport*>& GetViewports() const { return Viewports; }
     ISurfaceViewport* FindViewportAt(const FIntPoint& SurfacePoint) const;
-    bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint) const;
+    bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint, bool bPointerCaptured = false);
+    ISurfaceViewport* GetFocusedViewport() const { return FocusedViewport; }
+    void ClearInputFocus();
     void ResizeViewports(const FIntPoint& NewSurfaceSize);
     void SetCoordinateSpace(const FIntPoint& PhysicalSize, const FIntPoint& LogicalSize);
 
@@ -33,6 +35,7 @@ private:
 
     FSurfaceCompositor& Compositor;
     TArray<ISurfaceViewport*> Viewports;
+    ISurfaceViewport* FocusedViewport = nullptr;
     FIntPoint PhysicalSize;
     FIntPoint LogicalSize;
 };
