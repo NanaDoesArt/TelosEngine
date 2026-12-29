@@ -46,6 +46,7 @@ private:
     TArray<ISurfaceInputTarget*> InputTargets;
     ISurfaceInputTarget* FocusedTarget = nullptr;
     ISurfaceInputTarget* CapturedTarget = nullptr;
+    ISurfaceInputTarget* HoveredTarget = nullptr;
     FIntPoint PhysicalSize;
     FIntPoint LogicalSize;
 };
