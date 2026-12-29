@@ -4,6 +4,7 @@
 #include "Core.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderDevice.h"
+#include "RenderCore/RenderTargetResource.h"
 #include "RenderCore/RenderState.h"
 #include "RenderCore/ShaderProgramFactory.h"
 #include "RenderCore/Texture.h"

@@ -4,10 +4,10 @@ set(MODULE_PACKAGE_PATH "/Engine/SurfaceRenderer")
 
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::SurfaceCore
-        Engine::RenderCore
 )
 
 set(PRIVATE_DEPENDENCY_MODULES
+        Engine::RenderCore
 )
 
 set(PUBLIC_INTERFACE_DEPENDENCY_MODULES
