@@ -83,6 +83,7 @@ private:
         TUniquePtr<FSurfaceTextureViewport> SurfaceLayer;
         SurfaceWindow* Window = nullptr;
         FDelegateHandle InputHandle;
+        FDelegateHandle SurfaceInputHandle;
     };
 
     TArray<FViewportEntry> Entries;
