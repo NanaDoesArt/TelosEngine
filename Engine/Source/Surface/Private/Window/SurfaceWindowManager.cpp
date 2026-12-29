@@ -105,6 +105,12 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
             || bPointerOverContent);
 
     FSurfaceViewportManager* Viewports = Window->GetViewportManager();
+    if (Viewports && bContentOwnsEvent
+        && (Event.Type == EApplicationEventType::MouseButtonDown
+            || (bKeyboardEvent && bHasUiKeyboardFocus)))
+    {
+        Viewports->ClearInputFocus();
+    }
     const FIntPoint PointerPoint(
         static_cast<int32_t>(Event.MouseX),
         static_cast<int32_t>(Event.MouseY));
