@@ -101,6 +101,7 @@ public:
 
     // Native pointer capture is controlled exclusively through the Surface window.
     bool SetPointerCapture(bool bCapture);
+    bool SetPointerCapture(ISurfaceInputTarget& Owner, bool bCapture);
     bool IsPointerCaptured() const;
 
 private:
