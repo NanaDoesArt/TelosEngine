@@ -1,8 +1,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Player.h"
 #include "GameFramework/PlayerUnit.h"
-#include "Application/Application.h"
-#include "Application/Window.h"
+#include "Application/SurfaceApplication.h"
 
 
 WPlayerController::~WPlayerController()
@@ -49,8 +48,8 @@ void WPlayerController::SetInputWindowId(FWindowId InWindowId)
 
 void WPlayerController::SetMouseCapture(bool bCapture)
 {
-    FWindow* Window = FApplication::Get().FindWindow(InputWindowId);
-    bMouseCaptured = Window && Window->SetRelativeMouseMode(bCapture);
+    bMouseCaptured = InputWindowId != InvalidWindowId
+        && FSurfaceApplication::Get().SetPointerCapture(InputWindowId, bCapture);
 }
 
 bool WPlayerController::IsKeyDown(EKey Key) const
