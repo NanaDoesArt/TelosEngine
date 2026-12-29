@@ -88,8 +88,6 @@ public:
     FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
     FRenderDevice* GetRenderDevice() const;
     ISurfaceContext* GetSurfaceContext() const;
-    bool IsPointerOverContent() const;
-    bool HasSurfaceKeyboardFocus() const;
 
     void SetWindowHandler(ISurfaceWindowHandler* InHandler) { WindowHandler = InHandler; }
     ISurfaceWindowHandler* GetWindowHandler() const { return WindowHandler; }
