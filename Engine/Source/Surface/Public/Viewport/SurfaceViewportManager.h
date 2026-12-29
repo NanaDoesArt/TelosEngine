@@ -41,6 +41,7 @@ private:
     int32_t FindInsertIndex(int32_t SortOrder) const;
     void SetFocusedTarget(ISurfaceInputTarget* Target);
     void SetHoveredTarget(ISurfaceInputTarget* Target);
+    void UpdateModalFocus(ISurfaceInputTarget* ModalTarget);
     bool ContainsInputTarget(const ISurfaceInputTarget* Target) const;
     FIntPoint ToLogicalPoint(const FIntPoint& SurfacePoint) const;
 
@@ -50,6 +51,8 @@ private:
     ISurfaceInputTarget* FocusedTarget = nullptr;
     ISurfaceInputTarget* CapturedTarget = nullptr;
     ISurfaceInputTarget* HoveredTarget = nullptr;
+    ISurfaceInputTarget* ActiveModalTarget = nullptr;
+    ISurfaceInputTarget* FocusBeforeModal = nullptr;
     bool bCaptureReleaseRequested = false;
     FIntPoint PhysicalSize;
     FIntPoint LogicalSize;
