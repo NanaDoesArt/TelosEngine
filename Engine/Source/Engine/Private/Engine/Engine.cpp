@@ -826,10 +826,6 @@ void REngine::Tick(const FFrameTime& FrameTime)
         bCollectRenderStats ? FPlatformTime::Seconds() : 0.0;
     Application.Tick();
 
-    TArray<FApplicationEvent> Events;
-    Application.DrainEvents(Events);
-    for (const FApplicationEvent& Event : Events)
-        OnApplicationEvent(Event);
     const double ApplicationPumpMs = bCollectRenderStats
         ? ElapsedMilliseconds(StageStartSeconds) : 0.0;
 
@@ -1126,12 +1122,6 @@ void REngine::CompleteRenderFrame(const FEngineFrameTimingSample& Metrics)
 
     RenderFrameState->FrameSlotAvailable.notify_one();
 
-}
-
-void REngine::OnApplicationEvent(const FApplicationEvent& Event)
-{
-    if (RWorld* World = GetWorld())
-        World->DispatchInputEvent(Event);
 }
 
 void REngine::PrepareRender(double TimeSeconds)
