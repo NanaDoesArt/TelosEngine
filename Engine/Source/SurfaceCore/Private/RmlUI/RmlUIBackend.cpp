@@ -403,6 +403,12 @@ public:
         return Context && Context->GetHoverElement() != nullptr;
     }
 
+    bool HasKeyboardFocus() const override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+        return Context && Context->GetFocusElement() != nullptr;
+    }
+
     const FString& GetName() const override { return Name; }
 
 private:
