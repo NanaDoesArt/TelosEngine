@@ -75,11 +75,6 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     }
 
     FSceneViewport* ViewportPtr = Viewport.Get();
-    const FDelegateHandle InputHandle = Viewport->OnInput.AddLambda(
-        [this, ViewportPtr](const FApplicationEvent& Event, const FIntPoint& LocalPoint)
-        {
-            HandleViewportInput(*ViewportPtr, Event, LocalPoint);
-        });
     const FDelegateHandle SurfaceInputHandle = SurfaceLayer->OnInput.AddLambda(
         [ViewportPtr](const FApplicationEvent& Event, const FIntPoint& LocalPoint)
         {
@@ -101,7 +96,6 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         Viewport,
         eastl::move(SurfaceLayer),
         &Window,
-        InputHandle,
         SurfaceInputHandle,
         SurfaceFocusHandle
     });
@@ -148,7 +142,6 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateOffscreenViewport(
         eastl::move(EmptySurfaceLayer),
         nullptr,
         FDelegateHandle(),
-        FDelegateHandle(),
         FDelegateHandle()
     });
     Viewports.Add(Viewport);
@@ -191,7 +184,6 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
         if (Window && !bHasOtherViewportsForWindow && Window->GetInputHandler() == this)
             Window->SetInputHandler(nullptr);
 
-        Viewport.OnInput.Remove(Entry.InputHandle);
         Viewport.Destroy();
         Entries.RemoveAt(Index);
 
@@ -225,7 +217,6 @@ void FSceneViewportManager::DestroyAllViewports()
         if (Entry.Window && Entry.Window->GetInputHandler() == this)
             Entry.Window->SetInputHandler(nullptr);
 
-        Entry.Viewport->OnInput.Remove(Entry.InputHandle);
         Entry.Viewport->Destroy();
     }
 
@@ -328,21 +319,6 @@ void FSceneViewportManager::OnSurfaceWindowDestroyed(SurfaceWindow& Window)
             DestroyViewport(*Entries[Index].Viewport.Get());
 }
 
-void FSceneViewportManager::HandleViewportInput(
-    FSceneViewport& Viewport,
-    const FApplicationEvent& Event,
-    const FIntPoint& LocalPoint)
-{
-    (void)LocalPoint;
-
-    if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
-    {
-        Viewport.SetFocused(false);
-        return;
-    }
-
-    SetFocusedViewport(&Viewport);
-}
 
 FSceneViewport* FSceneViewportManager::GetViewportUnderPoint(
     SurfaceWindow& Window,
