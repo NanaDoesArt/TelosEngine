@@ -92,7 +92,7 @@ ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& Surfa
     for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
     {
         ISurfaceViewport* Viewport = Viewports[Index];
-        if (Viewport && Viewport->GetViewportRect().Contains(Point))
+        if (Viewport && Viewport->IsViewportValid() && Viewport->GetViewportRect().Contains(Point)
         {
             return Viewport;
         }
