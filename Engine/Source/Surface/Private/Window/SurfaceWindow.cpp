@@ -179,6 +179,16 @@ ISurfaceContext* SurfaceWindow::GetSurfaceContext() const
     return ContentLayer ? ContentLayer->GetContext() : nullptr;
 }
 
+bool SurfaceWindow::SetPointerCapture(bool bCapture)
+{
+    return NativeWindow && NativeWindow->SetRelativeMouseMode(bCapture);
+}
+
+bool SurfaceWindow::IsPointerCaptured() const
+{
+    return NativeWindow && NativeWindow->IsRelativeMouseMode();
+}
+
 bool SurfaceWindow::CreateRenderObjects(
     FRenderDevice& Device, uint32_t Width, uint32_t Height,
     FSurfaceRuntime* Runtime, ISurfaceRenderer* Renderer)
