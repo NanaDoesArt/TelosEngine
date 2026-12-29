@@ -97,16 +97,33 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         return true;
     }
 
-    // Captured input belongs to the active handler; otherwise Surface content gets
-    // first refusal and unhandled events continue to the handler.
+    // Pointer capture is exclusive: the captured target owns the complete
+    // pointer/keyboard stream until it releases capture or the window loses focus.
     const bool bCapturedInput = Window->IsPointerCaptured()
         && (Event.IsMouse() || Event.IsKeyboard());
-    const bool bContentConsumed = !bCapturedInput
-        && Window->ProcessSurfaceInput(Event);
 
-    // Focus transitions must reach the input recipient even if a content layer
-    // reports them handled, so it can clear held input and capture requests.
-    if (Handler && (!bContentConsumed
+    // UI hit testing and UI event dispatch happen together in SurfaceCore. The
+    // context updates its hover target before dispatching button/wheel events;
+    // use that hit result even when the hovered element has no event listener.
+    // This prevents the underlying scene viewport from receiving clicks through
+    // visually interactive UI while still allowing clicks outside UI to reach it.
+    const bool bHasUiKeyboardFocus = Window->HasSurfaceKeyboardFocus();
+    const bool bKeyboardEvent = Event.IsKeyboard()
+        || Event.Type == EApplicationEventType::TextInput
+        || Event.Type == EApplicationEventType::TextEditing;
+    const bool bContentProcessed = !bCapturedInput
+        && Window->ProcessSurfaceInput(Event);
+    const bool bPointerOverContent = Event.IsMouse()
+        && Window->IsPointerOverContent();
+    const bool bContentOwnsEvent = !bCapturedInput
+        && (bContentProcessed
+            || (bKeyboardEvent && bHasUiKeyboardFocus)
+            || bPointerOverContent);
+
+    // Focus transitions always reach the active Engine target so it can clear
+    // held input. All other events fall through only when SurfaceCore does not
+    // own them and no native pointer capture is active.
+    if (Handler && (!bContentOwnsEvent || bCapturedInput
         || Event.Type == EApplicationEventType::WindowFocusChanged))
     {
         Handler->OnSurfaceInput(Event, *Window);
