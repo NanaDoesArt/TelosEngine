@@ -107,10 +107,16 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
         }
         if (HoveredTarget == &Target)
             SetHoveredTarget(nullptr);
-        if (ActiveModalTarget == &Target)
-            ActiveModalTarget = nullptr;
         if (FocusBeforeModal == &Target)
             FocusBeforeModal = nullptr;
+        if (ActiveModalTarget == &Target)
+        {
+            ActiveModalTarget = nullptr;
+            ISurfaceInputTarget* RestoreTarget = FocusBeforeModal;
+            FocusBeforeModal = nullptr;
+            if (!FocusedTarget)
+                SetFocusedTarget(ContainsInputTarget(RestoreTarget) ? RestoreTarget : nullptr);
+        }
         return true;
     }
     return false;
