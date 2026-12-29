@@ -311,37 +311,6 @@ void FSceneViewportManager::OnSurfaceWindowDestroyed(SurfaceWindow& Window)
 }
 
 
-FSceneViewport* FSceneViewportManager::GetViewportUnderPoint(
-    SurfaceWindow& Window,
-    float WindowX,
-    float WindowY) const
-{
-    int32 WindowWidth = 0;
-    int32 WindowHeight = 0;
-    Window.GetFramebufferSize(WindowWidth, WindowHeight);
-    if (WindowWidth <= 0 || WindowHeight <= 0)
-        return nullptr;
-
-    for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
-    {
-        const FViewportEntry& Entry = Entries[Index];
-        if (Entry.Window != &Window)
-            continue;
-
-        FVector2D LocalPoint;
-        if (Entry.Viewport->MapWindowPoint(
-                WindowX,
-                WindowY,
-                static_cast<uint32_t>(WindowWidth),
-                static_cast<uint32_t>(WindowHeight),
-                LocalPoint))
-        {
-            return Entry.Viewport.Get();
-        }
-    }
-
-    return nullptr;
-}
 
 FSceneViewport* FSceneViewportManager::GetFocusedViewport() const
 {
@@ -351,11 +320,6 @@ FSceneViewport* FSceneViewportManager::GetFocusedViewport() const
     return nullptr;
 }
 
-void FSceneViewportManager::ClearFocus()
-{
-    for (const TSharedRef<FSceneViewport>& Viewport : Viewports)
-        Viewport->SetFocused(false);
-}
 
 void FSceneViewportManager::SetFocusedViewport(FSceneViewport* Viewport)
 {
