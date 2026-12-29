@@ -6,7 +6,6 @@
 #include "RmlUI/RmlUIRenderInterface.h"
 #include "Content/SurfaceDocument.h"
 
-
 #include <RmlUi/Core.h>
 
 #include <algorithm>

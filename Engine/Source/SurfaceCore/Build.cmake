@@ -1,4 +1,4 @@
-# SurfaceCore exposes engine-facing UI contracts. RmlUi itself stays private.
+# SurfaceCore exposes engine-facing surface-content contracts. RmlUi itself stays private.
 set(LOADING_PHASE "PreDefault")
 set(MODULE_PACKAGE_PATH "/Engine/SurfaceCore")
 
