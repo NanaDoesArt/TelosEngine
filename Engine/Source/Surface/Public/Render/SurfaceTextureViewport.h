@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SurfaceAPI.h"
+#include "Delegates/Delegate.h"
 #include "Viewport/SurfaceViewport.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/ShaderProgramFactory.h"
