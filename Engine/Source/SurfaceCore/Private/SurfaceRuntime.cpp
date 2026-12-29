@@ -1,0 +1,99 @@
+#include "Content/SurfaceRuntime.h"
+
+#include "SurfaceRuntimeBackend.h"
+
+class FSurfaceRuntimeImpl
+{
+public:
+    FSurfaceRuntimeImpl()
+        : Backend(CreateRmlUISurfaceRuntimeBackend())
+    {
+    }
+
+    bool Initialize()
+    {
+        return Backend && Backend->Initialize();
+    }
+
+    void Shutdown()
+    {
+        if (Backend)
+            Backend->Shutdown();
+    }
+
+    bool IsInitialized() const
+    {
+        return Backend && Backend->IsInitialized();
+    }
+
+    ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc)
+    {
+        return Backend ? Backend->CreateContext(Desc) : nullptr;
+    }
+
+    bool DestroyContext(ISurfaceContext& Context)
+    {
+        return Backend && Backend->DestroyContext(Context);
+    }
+
+    void SetResourceProvider(ISurfaceResourceProvider* Provider)
+    {
+        if (Backend)
+            Backend->SetResourceProvider(Provider);
+    }
+
+    bool LoadFontFace(const FString& Path, bool bFallback)
+    {
+        return Backend && Backend->LoadFontFace(Path, bFallback);
+    }
+
+private:
+    TUniquePtr<ISurfaceRuntimeBackend> Backend;
+};
+
+FSurfaceRuntime::FSurfaceRuntime()
+    : Impl(new FSurfaceRuntimeImpl())
+{
+}
+
+FSurfaceRuntime::~FSurfaceRuntime()
+{
+    Shutdown();
+}
+
+bool FSurfaceRuntime::Initialize()
+{
+    return Impl && Impl->Initialize();
+}
+
+void FSurfaceRuntime::Shutdown()
+{
+    if (Impl)
+        Impl->Shutdown();
+}
+
+bool FSurfaceRuntime::IsInitialized() const
+{
+    return Impl && Impl->IsInitialized();
+}
+
+ISurfaceContext* FSurfaceRuntime::CreateContext(const FSurfaceContextDesc& Desc)
+{
+    return Impl ? Impl->CreateContext(Desc) : nullptr;
+}
+
+bool FSurfaceRuntime::DestroyContext(ISurfaceContext& Context)
+{
+    return Impl && Impl->DestroyContext(Context);
+}
+
+void FSurfaceRuntime::SetResourceProvider(ISurfaceResourceProvider* Provider)
+{
+    if (Impl)
+        Impl->SetResourceProvider(Provider);
+}
+
+bool FSurfaceRuntime::LoadFontFace(const FString& Path, bool bFallback)
+{
+    return Impl && Impl->LoadFontFace(Path, bFallback);
+}

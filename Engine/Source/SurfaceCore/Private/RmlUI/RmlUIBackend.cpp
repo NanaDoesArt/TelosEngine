@@ -1,11 +1,11 @@
-#include "Content/SurfaceRuntime.h"
+#include "SurfaceRuntimeBackend.h"
 
 #include "Core.h"
 #include "Rendering/SurfaceDrawList.h"
 #include "RmlUI/RmlUISystemInterfaces.h"
 #include "RmlUI/RmlUIRenderInterface.h"
 #include "Content/SurfaceDocument.h"
-#include "Content/SurfaceResourceProvider.h"
+
 
 #include <RmlUi/Core.h>
 
@@ -15,7 +15,7 @@
 #include <vector>
 #include <utility>
 
-class FSurfaceRuntimeImpl;
+class FRmlUISurfaceRuntimeBackend;
 class FSurfaceContextImpl;
 
 namespace
@@ -127,7 +127,7 @@ class FSurfaceDocumentImpl final : public ISurfaceDocument
 {
 public:
     FSurfaceDocumentImpl(
-        FSurfaceRuntimeImpl& InManager,
+        FRmlUISurfaceRuntimeBackend& InManager,
         Rml::ElementDocument* InDocument)
         : Manager(InManager), Document(InDocument)
     {
@@ -146,16 +146,16 @@ public:
     }
 
 private:
-    FSurfaceRuntimeImpl& Manager;
+    FRmlUISurfaceRuntimeBackend& Manager;
     Rml::ElementDocument* Document = nullptr;
 };
 
-class FSurfaceRuntimeImpl
+class FRmlUISurfaceRuntimeBackend final : public ISurfaceRuntimeBackend
 {
 public:
-    ~FSurfaceRuntimeImpl();
+    ~FRmlUISurfaceRuntimeBackend() override;
 
-    bool Initialize()
+    bool Initialize() override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
         if (bInitialized)
@@ -186,18 +186,18 @@ public:
         return true;
     }
 
-    void Shutdown();
+    void Shutdown() override;
 
-    bool IsInitialized() const
+    bool IsInitialized() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
         return bInitialized;
     }
 
-    ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc);
-    bool DestroyContext(ISurfaceContext& Context);
+    ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc) override;
+    bool DestroyContext(ISurfaceContext& Context) override;
 
-    void SetResourceProvider(ISurfaceResourceProvider* Provider)
+    void SetResourceProvider(ISurfaceResourceProvider* Provider) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
         ResourceProvider = Provider;
@@ -205,7 +205,7 @@ public:
         FileInterface.SetResourceProvider(Provider);
     }
 
-    bool LoadFontFace(const FString& Path, bool bFallback)
+    bool LoadFontFace(const FString& Path, bool bFallback) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
         return bInitialized && !Path.IsEmpty()
@@ -236,16 +236,16 @@ private:
     ISurfaceResourceProvider* ResourceProvider = nullptr;
     std::vector<std::unique_ptr<FSurfaceContextImpl>> Contexts;
     bool bInitialized = false;
-    static FSurfaceRuntimeImpl* GActiveManager;
+    static FRmlUISurfaceRuntimeBackend* GActiveManager;
 };
 
-FSurfaceRuntimeImpl* FSurfaceRuntimeImpl::GActiveManager = nullptr;
+FRmlUISurfaceRuntimeBackend* FRmlUISurfaceRuntimeBackend::GActiveManager = nullptr;
 
 class FSurfaceContextImpl final : public ISurfaceContext
 {
 public:
     FSurfaceContextImpl(
-        FSurfaceRuntimeImpl& InManager,
+        FRmlUISurfaceRuntimeBackend& InManager,
         Rml::Context& InContext,
         const FString& InName)
         : Manager(InManager), Context(&InContext), Name(InName)
@@ -399,7 +399,7 @@ public:
     const FString& GetName() const override { return Name; }
 
 private:
-    friend class FSurfaceRuntimeImpl;
+    friend class FRmlUISurfaceRuntimeBackend;
     friend class FSurfaceDocumentImpl;
 
     void InvalidateDocuments()
@@ -409,7 +409,7 @@ private:
                 Document->Invalidate();
     }
 
-    FSurfaceRuntimeImpl& Manager;
+    FRmlUISurfaceRuntimeBackend& Manager;
     Rml::Context* Context = nullptr;
     FString Name;
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
@@ -456,7 +456,7 @@ void FSurfaceDocumentImpl::Close()
     Document = nullptr;
 }
 
-ISurfaceContext* FSurfaceRuntimeImpl::CreateContext(const FSurfaceContextDesc& Desc)
+ISurfaceContext* FRmlUISurfaceRuntimeBackend::CreateContext(const FSurfaceContextDesc& Desc)
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     if (!bInitialized || Desc.Name.IsEmpty()
@@ -485,12 +485,12 @@ ISurfaceContext* FSurfaceRuntimeImpl::CreateContext(const FSurfaceContextDesc& D
     return Contexts.back().get();
 }
 
-FSurfaceRuntimeImpl::~FSurfaceRuntimeImpl()
+FRmlUISurfaceRuntimeBackend::~FRmlUISurfaceRuntimeBackend()
 {
     Shutdown();
 }
 
-void FSurfaceRuntimeImpl::Shutdown()
+void FRmlUISurfaceRuntimeBackend::Shutdown()
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     if (!bInitialized)
@@ -526,7 +526,7 @@ void FSurfaceRuntimeImpl::Shutdown()
     bInitialized = false;
 }
 
-bool FSurfaceRuntimeImpl::DestroyContextUnlocked(FSurfaceContextImpl& Context)
+bool FRmlUISurfaceRuntimeBackend::DestroyContextUnlocked(FSurfaceContextImpl& Context)
 {
     for (auto It = Contexts.begin(); It != Contexts.end(); ++It)
     {
@@ -546,56 +546,14 @@ bool FSurfaceRuntimeImpl::DestroyContextUnlocked(FSurfaceContextImpl& Context)
     return false;
 }
 
-bool FSurfaceRuntimeImpl::DestroyContext(ISurfaceContext& Context)
+bool FRmlUISurfaceRuntimeBackend::DestroyContext(ISurfaceContext& Context)
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     FSurfaceContextImpl* Implementation = dynamic_cast<FSurfaceContextImpl*>(&Context);
     return Implementation && DestroyContextUnlocked(*Implementation);
 }
 
-FSurfaceRuntime::FSurfaceRuntime()
-    : Impl(new FSurfaceRuntimeImpl())
+TUniquePtr<ISurfaceRuntimeBackend> CreateRmlUISurfaceRuntimeBackend()
 {
-}
-
-FSurfaceRuntime::~FSurfaceRuntime()
-{
-    Shutdown();
-}
-
-bool FSurfaceRuntime::Initialize()
-{
-    return Impl && Impl->Initialize();
-}
-
-void FSurfaceRuntime::Shutdown()
-{
-    if (Impl)
-        Impl->Shutdown();
-}
-
-bool FSurfaceRuntime::IsInitialized() const
-{
-    return Impl && Impl->IsInitialized();
-}
-
-ISurfaceContext* FSurfaceRuntime::CreateContext(const FSurfaceContextDesc& Desc)
-{
-    return Impl ? Impl->CreateContext(Desc) : nullptr;
-}
-
-bool FSurfaceRuntime::DestroyContext(ISurfaceContext& Context)
-{
-    return Impl && Impl->DestroyContext(Context);
-}
-
-void FSurfaceRuntime::SetResourceProvider(ISurfaceResourceProvider* Provider)
-{
-    if (Impl)
-        Impl->SetResourceProvider(Provider);
-}
-
-bool FSurfaceRuntime::LoadFontFace(const FString& Path, bool bFallback)
-{
-    return Impl && Impl->LoadFontFace(Path, bFallback);
+    return TUniquePtr<ISurfaceRuntimeBackend>(new FRmlUISurfaceRuntimeBackend());
 }
