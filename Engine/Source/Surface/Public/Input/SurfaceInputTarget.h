@@ -11,11 +11,11 @@
 // highest priority to lowest priority; a pass-through target never owns input.
 enum class ESurfaceInputPolicy : uint8_t
 {
-    PassThrough,
-    Observe,
-    Handle,
-    Block,
-    Modal
+    PassThrough, // Skip this target and continue hit testing.
+    Observe,     // Dispatch first; continue unless consumed or policy changes to exclusive.
+    Handle,      // This target exclusively owns events within its bounds.
+    Block,       // Consume without dispatching to this or lower targets.
+    Modal        // This target exclusively owns the complete input stream, even outside bounds.
 };
 
 class Surface_API ISurfaceInputTarget
