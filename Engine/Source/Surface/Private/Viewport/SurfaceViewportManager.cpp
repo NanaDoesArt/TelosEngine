@@ -162,6 +162,33 @@ void FSurfaceViewportManager::ClearInputFocus()
     SetFocusedTarget(nullptr);
 }
 
+bool FSurfaceViewportManager::CaptureFocusedTarget()
+{
+    return FocusedTarget && CapturePointer(*FocusedTarget);
+}
+
+bool FSurfaceViewportManager::CapturePointer(ISurfaceInputTarget& Target)
+{
+    if (!Target.IsInputTargetValid())
+        return false;
+    bool bRegistered = false;
+    for (ISurfaceInputTarget* Existing : InputTargets)
+        if (Existing == &Target)
+            bRegistered = true;
+    if (!bRegistered)
+        return false;
+
+    SetFocusedTarget(&Target);
+    CapturedTarget = &Target;
+    return true;
+}
+
+void FSurfaceViewportManager::ReleasePointerCapture(ISurfaceInputTarget* Target)
+{
+    if (!Target || CapturedTarget == Target)
+        CapturedTarget = nullptr;
+}
+
 bool FSurfaceViewportManager::RouteSurfaceInput(
     const FApplicationEvent& Event,
     const FIntPoint& SurfacePoint,
@@ -280,8 +307,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
         const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
         const ESurfaceInputPolicy UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
-        if (Policy == ESurfaceInputPolicy::Handle
-            || Policy == ESurfaceInputPolicy::Modal
+        if (Policy == ESurfaceInputPolicy::Modal
             || UpdatedPolicy == ESurfaceInputPolicy::Handle
             || UpdatedPolicy == ESurfaceInputPolicy::Block
             || UpdatedPolicy == ESurfaceInputPolicy::Modal
