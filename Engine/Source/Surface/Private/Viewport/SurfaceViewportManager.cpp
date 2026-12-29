@@ -240,6 +240,8 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         {
             const FIntPoint LocalPoint = GetLocalPoint(*CapturedTarget);
             CapturedTarget->OnSurfaceInput(Event, LocalPoint);
+            if (Event.Type == EApplicationEventType::MouseLeft)
+                HoveredTarget = nullptr;
             return true;
         }
     }
