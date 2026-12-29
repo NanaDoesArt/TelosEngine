@@ -145,6 +145,11 @@ public:
         Document = nullptr;
     }
 
+    bool IsDocumentRoot(const Rml::Element* Element) const
+    {
+        return Document == Element;
+    }
+
 private:
     FRmlUISurfaceRuntimeBackend& Manager;
     FSurfaceContextImpl* Context = nullptr;
@@ -404,14 +409,24 @@ public:
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         Rml::Element* HoverElement = Context ? Context->GetHoverElement() : nullptr;
-        return HoverElement && HoverElement != Context->GetRootElement();
+        if (!HoverElement || HoverElement == Context->GetRootElement())
+            return false;
+        for (const std::unique_ptr<FSurfaceDocumentImpl>& Document : Documents)
+            if (Document && Document->IsDocumentRoot(HoverElement))
+                return false;
+        return true;
     }
 
     bool HasKeyboardFocus() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         Rml::Element* FocusElement = Context ? Context->GetFocusElement() : nullptr;
-        return FocusElement && FocusElement != Context->GetRootElement();
+        if (!FocusElement || FocusElement == Context->GetRootElement())
+            return false;
+        for (const std::unique_ptr<FSurfaceDocumentImpl>& Document : Documents)
+            if (Document && Document->IsDocumentRoot(FocusElement))
+                return false;
+        return true;
     }
 
     bool IsModal() const override
