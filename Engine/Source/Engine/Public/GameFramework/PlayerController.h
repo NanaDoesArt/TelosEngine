@@ -36,6 +36,7 @@ private:
     TArray<EKey> PressedKeys;
     float MoveSpeed = 5.0f;
     float LookSensitivity = 0.15f;
-    bool bWantsMouseCapture = true;
+    // The pointer remains available to Surface UI until gameplay receives a click.
+    bool bWantsMouseCapture = false;
     bool bMouseCaptured = false;
 };
