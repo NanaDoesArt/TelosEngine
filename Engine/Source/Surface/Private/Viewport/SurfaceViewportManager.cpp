@@ -281,7 +281,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         const FIntRect Rect = Target.GetInputRect();
         return FIntPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
     };
-    auto FindModalTarget = [this, &GetLocalPoint, &Event]() -> ISurfaceInputTarget*
+    auto FindModalTarget = [this, &Targets, &GetLocalPoint, &Event]() -> ISurfaceInputTarget*
     {
         for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
         {
@@ -414,7 +414,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     if (Event.Type == EApplicationEventType::MouseLeft)
     {
         ISurfaceInputTarget* LeaveTarget = ModalTarget ? ModalTarget : HoveredTarget;
-        if (LeaveTarget && LeaveTarget->IsInputTargetValid())
+        if (LeaveTarget && ContainsInputTarget(LeaveTarget) && LeaveTarget->IsInputTargetValid())
             LeaveTarget->OnSurfaceInput(Event, GetLocalPoint(*LeaveTarget));
         SetHoveredTarget(nullptr);
         return LeaveTarget != nullptr;
@@ -424,7 +424,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
     {
         ISurfaceInputTarget* Target = Targets[Index];
-        if (!Target || !ContainsInputTarget(Target) || !Target->IsInputTargetValid()
+        if (!Target || !ContainsInputTarget(Target) || !Target->IsInputTargetValid())
             continue;
 
         const FIntRect Rect = Target->GetInputRect();
