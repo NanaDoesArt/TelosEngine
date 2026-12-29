@@ -435,7 +435,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         if (!ContainsInputTarget(Target))
             continue;
 
-        if (Policy == ESurfaceInputPolicy::Handle || Policy == ESurfaceInputPolicy::Modal
+        if (Policy == ESurfaceInputPolicy::Handle || Policy == ESurfaceInputPolicy::Modal)
         {
             SetHoveredTarget(Target);
             if (ContainsInputTarget(Target))
