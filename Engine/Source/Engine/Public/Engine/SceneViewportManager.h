@@ -51,11 +51,6 @@ public:
     void OnSurfaceResize(SurfaceWindow& Window, uint32_t Width, uint32_t Height) override;
     void OnSurfaceWindowDestroyed(SurfaceWindow& Window) override;
 
-    FSceneViewport* GetViewportUnderPoint(
-        SurfaceWindow& Window,
-        float WindowX,
-        float WindowY) const;
-
     FSceneViewport* GetFocusedViewport() const;
     const TArray<TSharedRef<FSceneViewport>>& GetViewports() const { return Viewports; }
 
@@ -69,7 +64,6 @@ private:
         IShaderProgramFactory* ShaderPrograms,
         const TSharedPtr<FPreparedSceneFrame>& PreparedFrame);
 
-    void ClearFocus();
     void SetFocusedViewport(FSceneViewport* Viewport);
 
     struct FViewportEntry
