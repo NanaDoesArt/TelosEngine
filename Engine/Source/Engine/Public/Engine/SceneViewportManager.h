@@ -2,7 +2,7 @@
 
 #include "EngineAPI.h"
 #include "Containers/Array.h"
-#include "Input/SurfaceInputHandler.h"
+#include "Window/SurfaceWindowHandler.h"
 #include "Math/IntPoint.h"
 #include "Templates/SmartPointer.h"
 #include "Delegates/Delegate.h"
