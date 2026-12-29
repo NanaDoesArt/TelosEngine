@@ -90,9 +90,10 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     FSurfaceViewportManager* Input = Window->GetViewportManager();
     if (Input)
     {
+        const float PixelDensity = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
         const FIntPoint PointerPoint(
-            static_cast<int32_t>(Event.MouseX),
-            static_cast<int32_t>(Event.MouseY));
+            static_cast<int32_t>(Event.MouseX * PixelDensity),
+            static_cast<int32_t>(Event.MouseY * PixelDensity));
         Input->RouteSurfaceInput(Event, PointerPoint, Window->IsPointerCaptured());
     }
 
