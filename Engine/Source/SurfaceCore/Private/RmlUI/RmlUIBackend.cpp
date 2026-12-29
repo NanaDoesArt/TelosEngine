@@ -441,7 +441,10 @@ public:
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         if (Context)
-            Context->SetFocusElement(nullptr);
+        {
+            if (Rml::Element* FocusElement = Context->GetFocusElement())
+                FocusElement->Blur();
+        }
     }
 
     const FString& GetName() const override { return Name; }
