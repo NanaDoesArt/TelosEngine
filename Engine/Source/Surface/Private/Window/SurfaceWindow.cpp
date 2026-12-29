@@ -5,8 +5,9 @@
 #include "SurfaceCore.h"
 
 #include <cstdio>
+#include <functional>
 
-class FSurfaceContentLayer final : public ISurfaceRenderLayer
+class FSurfaceContentLayer final : public ISurfaceRenderLayer, public ISurfaceInputTarget
 {
 public:
     FSurfaceContentLayer(
@@ -15,9 +16,11 @@ public:
         ISurfaceRenderer& InRenderer,
         FWindowId WindowId,
         const FIntPoint& InLogicalSize,
-        float DensityScale)
+        const FIntPoint& InInputSize,
+        float DensityScale,
+        std::function<bool(const FApplicationEvent&)> InInputCallback)
         : Compositor(&InCompositor), Runtime(&InRuntime), Renderer(&InRenderer),
-          LogicalSize(InLogicalSize)
+          LogicalSize(InLogicalSize), InputSize(InInputSize), InputCallback(eastl::move(InInputCallback))
     {
         char ContextName[48]{};
         std::snprintf(ContextName, sizeof(ContextName), "SurfaceWindow_%u", WindowId);
@@ -49,6 +52,28 @@ public:
     }
 
     bool IsValid() const { return SurfaceContext != nullptr; }
+    bool IsInputTargetValid() const override { return IsValid(); }
+    FIntRect GetInputRect() const override { return FIntRect(0, 0, InputSize.X, InputSize.Y); }
+    int32_t GetInputPriority() const override { return 10000; }
+    ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent& Event, const FIntPoint&) const override
+    {
+        if (!SurfaceContext)
+            return ESurfaceInputPolicy::PassThrough;
+        if (SurfaceContext->IsModal())
+            return ESurfaceInputPolicy::Modal;
+        if (Event.IsKeyboard() || Event.Type == EApplicationEventType::TextInput
+            || Event.Type == EApplicationEventType::TextEditing)
+            return SurfaceContext->HasKeyboardFocus()
+                ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::PassThrough;
+        if (Event.IsMouse())
+            return SurfaceContext->IsPointerOverContent()
+                ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
+        return ESurfaceInputPolicy::PassThrough;
+    }
+    bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint&) override
+    {
+        return InputCallback ? InputCallback(Event) : false;
+    }
     ISurfaceContext* GetContext() const { return SurfaceContext; }
     const char* GetLayerName() const override { return "SurfaceContent"; }
     int32_t GetSortOrder() const override { return 10000; }
@@ -156,6 +181,8 @@ private:
     ISurfaceRenderer* Renderer = nullptr;
     ISurfaceContext* SurfaceContext = nullptr;
     FIntPoint LogicalSize;
+    FIntPoint InputSize;
+    std::function<bool(const FApplicationEvent&)> InputCallback;
     bool bLoggedFirstDrawList = false;
 };
 
@@ -252,13 +279,19 @@ bool SurfaceWindow::CreateRenderObjects(
     {
         ContentLayer = TUniquePtr<FSurfaceContentLayer>(
             new FSurfaceContentLayer(
-                *Compositor, *Runtime, *Renderer, GetWindowId(), GetContentResolution(), ContentScale));
+                *Compositor, *Runtime, *Renderer, GetWindowId(),
+                GetContentResolution(), GetGameResolution(), ContentScale,
+                [this](const FApplicationEvent& Event) { return ProcessSurfaceInput(Event); }));
         if (!ContentLayer->IsValid())
         {
             TELOS_LOG(LogCore, Warning,
                 "[Surface] Window {} could not create its SurfaceCore content context.",
                 GetWindowId());
             ContentLayer.Reset();
+        }
+        else
+        {
+            ViewportManager->AddInputTarget(*ContentLayer.Get());
         }
     }
     else
@@ -272,6 +305,8 @@ bool SurfaceWindow::CreateRenderObjects(
 
 void SurfaceWindow::DestroyRenderObjects()
 {
+    if (ViewportManager && ContentLayer)
+        ViewportManager->RemoveInputTarget(*ContentLayer.Get());
     ContentLayer.Reset();
     ViewportManager.Reset();
     Compositor.Reset();
