@@ -277,12 +277,16 @@ bool FSceneViewportManager::OnSurfaceInput(
 {
     if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
     {
+        // Deliver focus loss while the previous viewport is still identifiable so
+        // its World can clear held input and release any gameplay capture request.
+        if (FSceneViewport* FocusedViewport = GetFocusedViewport())
+            FocusedViewport->OnSurfaceInput(Event, FIntPoint());
         ClearFocus();
-        return false;
+        return true;
     }
 
     if (!Event.IsMouse() && !Event.IsKeyboard())
-        return false;
+        return true;
 
     FSceneViewport* Viewport = nullptr;
     FIntPoint LocalPoint;
@@ -290,7 +294,12 @@ bool FSceneViewportManager::OnSurfaceInput(
 
     if (Event.IsMouse())
     {
-        Viewport = GetViewportUnderPoint(Window, Event.MouseX, Event.MouseY);
+        // Relative mode no longer provides a meaningful pointer position for hit
+        // testing. While captured, keep routing motion/buttons to the viewport that
+        // owns focus; otherwise use Surface-space hit testing.
+        Viewport = Window.IsPointerCaptured()
+            ? GetFocusedViewport()
+            : GetViewportUnderPoint(Window, Event.MouseX, Event.MouseY);
         if (Viewport)
         {
             int32 WindowWidth = 0;
@@ -321,7 +330,7 @@ bool FSceneViewportManager::OnSurfaceInput(
     if (!Viewport)
     {
         ClearFocus();
-        return false;
+        return true;
     }
 
     SetFocusedViewport(Viewport);
