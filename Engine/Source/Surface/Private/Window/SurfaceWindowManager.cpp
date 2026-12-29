@@ -104,6 +104,7 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
             || (bKeyboardEvent && bHasUiKeyboardFocus)
             || bPointerOverContent);
 
+    ISurfaceInputHandler* Handler = Window->GetInputHandler();
     FSurfaceViewportManager* Viewports = Window->GetViewportManager();
     if (Viewports && bContentOwnsEvent
         && (Event.Type == EApplicationEventType::MouseButtonDown
@@ -117,14 +118,27 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
 
     // Focus loss is always delivered to the currently focused target so it can
     // clear held input, even when the content context also observes the event.
+    bool bViewportProcessed = false;
     if (Viewports && (Event.Type == EApplicationEventType::WindowFocusChanged
         || !bContentOwnsEvent || bCapturedInput))
     {
-        Viewports->RouteSurfaceInput(Event, PointerPoint, bCapturedInput);
+        bViewportProcessed = Viewports->RouteSurfaceInput(
+            Event, PointerPoint, bCapturedInput);
     }
+
+    // Preserve the generic window handler for non-viewport input consumers. A
+    // focused or hit-tested Surface viewport gets first refusal, preventing the
+    // old scene manager from independently repeating its hit test.
 
     // Escape is a Surface-level cancellation of native relative mode. The focused
     // target receives the key first, then capture is released.
+    if (Handler && (Event.Type == EApplicationEventType::WindowFocusChanged
+        || (!bContentOwnsEvent && !bViewportProcessed)
+        || (bCapturedInput && !bViewportProcessed)))
+    {
+        Handler->OnSurfaceInput(Event, *Window);
+    }
+
     if (bReleaseCapture)
         Window->SetPointerCapture(false);
 
