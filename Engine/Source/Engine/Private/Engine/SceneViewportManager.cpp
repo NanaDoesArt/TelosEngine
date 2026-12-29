@@ -138,9 +138,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateOffscreenViewport(
     Entries.Emplace(FViewportEntry{
         Viewport,
         eastl::move(EmptySurfaceLayer),
-        nullptr,
-        FDelegateHandle(),
-        FDelegateHandle()
+        nullptr
     });
     Viewports.Add(Viewport);
 
