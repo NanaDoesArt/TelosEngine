@@ -28,7 +28,13 @@ public:
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
     // Engine supplies the shared RenderCore device; Surface owns window targets and presentation.
-    void Initialize(FRenderDevice* InDevice, IShaderProgramFactory* ShaderPrograms);
+    // The executor must run the command synchronously on the Render Thread.
+    // SurfaceRenderer owns GPU resources, so its creation and release use this path.
+    using FRenderThreadExecutor = std::function<bool(std::function<void()>)>;
+    void Initialize(
+        FRenderDevice* InDevice,
+        IShaderProgramFactory* ShaderPrograms,
+        FRenderThreadExecutor ExecuteOnRenderThread);
     void Shutdown();
 
     void Tick();
@@ -71,6 +77,7 @@ private:
     TArray<FApplicationEvent> PendingEvents;
     FRenderDevice* Device = nullptr; // Borrowed from Engine.
     TUniquePtr<ISurfaceRenderer> SurfaceRenderer;
+    FRenderThreadExecutor ExecuteOnRenderThread;
     TUniquePtr<FSurfaceWindowManager> WindowManager;
     TUniquePtr<FSurfaceRuntime> SurfaceRuntime;
     bool bInitialized = false;

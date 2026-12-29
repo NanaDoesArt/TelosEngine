@@ -35,6 +35,8 @@ public:
 
     bool Initialize()
     {
+        if (!FThreadContext::CheckRenderThread("FSurfaceRenderer::Initialize"))
+            return false;
         if (!Device || !Device->IsInitialized() || !ShaderPrograms)
             return false;
 

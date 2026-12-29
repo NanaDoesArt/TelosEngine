@@ -190,13 +190,26 @@ bool SurfaceWindow::CreateRenderObjects(
         FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
     ViewportManager->ResizeViewports(GameSize);
 
-    if (Runtime && Runtime->IsInitialized() && Renderer && Renderer->IsInitialized())
+    const bool bRuntimeReady = Runtime && Runtime->IsInitialized();
+    const bool bRendererReady = Renderer && Renderer->IsInitialized();
+    if (bRuntimeReady && bRendererReady)
     {
         ContentLayer = TUniquePtr<FSurfaceContentLayer>(
             new FSurfaceContentLayer(
                 *Compositor, *Runtime, *Renderer, GetWindowId(), GetContentResolution(), ContentScale));
         if (!ContentLayer->IsValid())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Surface] Window {} could not create its SurfaceCore content context.",
+                GetWindowId());
             ContentLayer.Reset();
+        }
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] Window {} has no content layer (runtime initialized={}, renderer initialized={}).",
+            GetWindowId(), bRuntimeReady, bRendererReady);
     }
     return true;
 }

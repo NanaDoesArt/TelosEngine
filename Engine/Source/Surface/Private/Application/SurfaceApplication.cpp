@@ -51,7 +51,10 @@ FSurfaceApplication::~FSurfaceApplication()
     Shutdown();
 }
 
-void FSurfaceApplication::Initialize(FRenderDevice* InDevice, IShaderProgramFactory* ShaderPrograms)
+void FSurfaceApplication::Initialize(
+    FRenderDevice* InDevice,
+    IShaderProgramFactory* ShaderPrograms,
+    FRenderThreadExecutor InExecuteOnRenderThread)
 {
     if (bInitialized)
     {
@@ -63,6 +66,7 @@ void FSurfaceApplication::Initialize(FRenderDevice* InDevice, IShaderProgramFact
     Application.SetAutoExitOnWindowClose(false);
 
     Device = InDevice;
+    ExecuteOnRenderThread = InExecuteOnRenderThread;
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
 
     SurfaceRuntime = TUniquePtr<FSurfaceRuntime>(new FSurfaceRuntime());
@@ -73,19 +77,27 @@ void FSurfaceApplication::Initialize(FRenderDevice* InDevice, IShaderProgramFact
         SurfaceRuntime.Reset();
     }
 
-    if (Device && Device->IsInitialized() && ShaderPrograms)
-    {
-        SurfaceRenderer = CreateSurfaceRenderer(*Device, *ShaderPrograms);
-        if (!SurfaceRenderer)
-        {
-            TELOS_LOG(LogCore, Warning,
-                "[Surface] The concrete Surface renderer could not be initialized; windows will render without Surface content.");
-        }
-    }
-    else
+    if (!Device || !Device->IsInitialized() || !ShaderPrograms)
     {
         TELOS_LOG(LogCore, Warning,
             "[Surface] SurfaceRenderer is unavailable because the RenderCore device or shader provider is missing.");
+    }
+    else if (!ExecuteOnRenderThread)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Surface] SurfaceRenderer creation requires a synchronous Render Thread executor.");
+    }
+    else
+    {
+        const bool bCreationDispatched = ExecuteOnRenderThread([this, ShaderPrograms]()
+        {
+            SurfaceRenderer = CreateSurfaceRenderer(*Device, *ShaderPrograms);
+        });
+        if (!bCreationDispatched || !SurfaceRenderer)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Surface] The concrete Surface renderer could not be initialized on the Render Thread; windows will render without Surface content.");
+        }
     }
 
     bInitialized = true;
@@ -133,7 +145,21 @@ void FSurfaceApplication::Shutdown()
         SurfaceRuntime->Shutdown();
     SurfaceRuntime.Reset();
 
-    SurfaceRenderer.Reset();
+    if (SurfaceRenderer)
+    {
+        const bool bReleaseDispatched = ExecuteOnRenderThread
+            && ExecuteOnRenderThread([this]()
+            {
+                SurfaceRenderer.Reset();
+            });
+        if (!bReleaseDispatched)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Surface] Could not release SurfaceRenderer on the Render Thread; releasing during shutdown as a fallback.");
+            SurfaceRenderer.Reset();
+        }
+    }
+    ExecuteOnRenderThread = {};
     Device = nullptr;
 
     if (bInitialized)

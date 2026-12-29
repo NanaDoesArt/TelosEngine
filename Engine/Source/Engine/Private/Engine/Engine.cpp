@@ -544,7 +544,18 @@ void REngine::Init()
     if (!ShaderProgramFactory)
         TELOS_LOG(LogCore, Error, "[Engine] No shader-program provider is registered.");
 
-    FSurfaceApplication::Get().Initialize(RenderDevice.Get(), ShaderProgramFactory);
+    FSurfaceApplication::Get().Initialize(
+        RenderDevice.Get(),
+        ShaderProgramFactory,
+        [this](std::function<void()> Command)
+        {
+            return ExecuteRenderThreadCommand(
+                [Command = eastl::move(Command)]() mutable
+                {
+                    if (Command)
+                        Command();
+                });
+        });
     SceneViewportManager = MakeShared<FSceneViewportManager>();
 
     // Mount the project's content package before worlds and game systems
