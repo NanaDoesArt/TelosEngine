@@ -3,7 +3,7 @@
 #include "Async/ThreadContext.h"
 
 #include "Application/Application.h"
-#include "Input/SurfaceInputHandler.h"
+#include "Window/SurfaceWindowHandler.h"
 #include "Logging/Log.h"
 #include "Render/SurfaceRenderer.h"
 #include "Window/SurfaceWindowManager.h"
