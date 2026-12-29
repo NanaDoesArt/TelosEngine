@@ -25,7 +25,8 @@ public:
 
     const TArray<SurfaceWindow*>& GetWindows() const { return Windows; }
 
-    // Returns true when a window handler consumed the event.
+    // Routes an event within Surface. Returns true once Surface has taken ownership,
+    // even when no content or viewport recipient chooses to handle it.
     bool RouteEvent(const FApplicationEvent& Event);
 
 private:
