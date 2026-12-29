@@ -85,6 +85,14 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         {
             ViewportPtr->OnSurfaceInput(Event, LocalPoint);
         });
+    const FDelegateHandle SurfaceFocusHandle = SurfaceLayer->OnFocusChanged.AddLambda(
+        [this, ViewportPtr](bool bFocused)
+        {
+            if (bFocused)
+                SetFocusedViewport(ViewportPtr);
+            else
+                ViewportPtr->SetFocused(false);
+        });
 
     Viewport->SetWorld(InWorld);
     SurfaceViewports->AddViewport(*SurfaceLayer.Get());
@@ -94,7 +102,8 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
         eastl::move(SurfaceLayer),
         &Window,
         InputHandle,
-        SurfaceInputHandle
+        SurfaceInputHandle,
+        SurfaceFocusHandle
     });
     Viewports.Add(Viewport);
 
@@ -139,6 +148,7 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateOffscreenViewport(
         eastl::move(EmptySurfaceLayer),
         nullptr,
         FDelegateHandle(),
+        FDelegateHandle(),
         FDelegateHandle()
     });
     Viewports.Add(Viewport);
@@ -161,7 +171,10 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
 
         SurfaceWindow* Window = Entry.Window;
         if (Entry.SurfaceLayer.IsValid())
+        {
             Entry.SurfaceLayer->OnInput.Remove(Entry.SurfaceInputHandle);
+            Entry.SurfaceLayer->OnFocusChanged.Remove(Entry.SurfaceFocusHandle);
+        }
         if (Window && Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
