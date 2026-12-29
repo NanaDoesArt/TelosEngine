@@ -1,6 +1,5 @@
 #include "Window/SurfaceWindowManager.h"
 
-#include "Input/SurfaceInputHandler.h"
 #include "Window/SurfaceWindow.h"
 
 void FSurfaceWindowManager::RegisterWindow(SurfaceWindow& Window)
