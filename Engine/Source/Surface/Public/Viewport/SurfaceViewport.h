@@ -20,6 +20,8 @@ struct FSurfaceViewportDefinition
     FLinearColor ClearColor{ 0.10f, 0.12f, 0.16f, 1.0f };
     bool bFillSurface = false;
     int32_t SortOrder = 10;
+    int32_t InputPriority = 10;
+    ESurfaceInputPolicy InputPolicy = ESurfaceInputPolicy::Handle;
 };
 
 class Surface_API ISurfaceViewport : public ISurfaceRenderLayer, public ISurfaceInputTarget
@@ -31,10 +33,10 @@ public:
     virtual FIntRect GetViewportRect() const = 0;
     bool IsInputTargetValid() const override { return IsViewportValid(); }
     FIntRect GetInputRect() const override { return GetViewportRect(); }
-    int32_t GetInputPriority() const override { return GetSortOrder(); }
+    int32_t GetInputPriority() const override { return GetViewportDefinition().InputPriority; }
     ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent&, const FIntPoint&) const override
     {
-        return ESurfaceInputPolicy::Handle;
+        return GetViewportDefinition().InputPolicy;
     }
     virtual bool IsViewportValid() const = 0;
     virtual void OnSurfaceResized(const FIntPoint& NewSurfaceSize) = 0;
