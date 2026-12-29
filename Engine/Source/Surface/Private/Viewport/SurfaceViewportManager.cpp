@@ -144,7 +144,7 @@ void FSurfaceViewportManager::SetFocusedTarget(ISurfaceInputTarget* Target)
 
     ISurfaceInputTarget* Previous = FocusedTarget;
     FocusedTarget = nullptr;
-    if (Previous && ContainsInputTarget(Previous))
+    if (Previous)
         Previous->OnSurfaceFocusChanged(false);
 
     if (Target && ContainsInputTarget(Target) && Target->IsInputTargetValid())
@@ -166,7 +166,7 @@ void FSurfaceViewportManager::SetHoveredTarget(ISurfaceInputTarget* Target)
 
     ISurfaceInputTarget* Previous = HoveredTarget;
     HoveredTarget = nullptr;
-    if (Previous && ContainsInputTarget(Previous))
+    if (Previous)
         Previous->OnSurfaceHoverChanged(false);
 
     if (Target && ContainsInputTarget(Target) && Target->IsInputTargetValid())
