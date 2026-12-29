@@ -330,8 +330,8 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
         if (ModalTarget)
             SetFocusedTarget(ModalTarget);
-        Target->OnSurfaceInput(Event, LocalPoint);
-        return true;
+        const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
+        return Policy != ESurfaceInputPolicy::Observe || bHandled;
     }
 
     if (!Event.IsMouse())
