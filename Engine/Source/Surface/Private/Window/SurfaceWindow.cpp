@@ -81,10 +81,31 @@ public:
             [this, Output, PhysicalRect, ContextLogicalSize, bFinalLayer](FRDGPassContext& PassContext)
             {
                 FSurfaceDrawList DrawList;
-                if (!SurfaceContext || !Renderer
-                    || !SurfaceContext->BuildDrawList(DrawList))
-                {
+                if (!SurfaceContext || !Renderer)
                     return false;
+                if (!SurfaceContext->BuildDrawList(DrawList))
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[Surface] Context '{}' failed to build its draw list.",
+                        SurfaceContext->GetName().CStr());
+                    return false;
+                }
+
+                if (!bLoggedFirstDrawList)
+                {
+                    TELOS_LOG(LogCore, Info,
+                        "[Surface] Context '{}' produced {} draw command(s), {} geometry buffer(s), and {} texture(s).",
+                        SurfaceContext->GetName().CStr(),
+                        DrawList.Commands.Num(),
+                        DrawList.Geometries.Num(),
+                        DrawList.Textures.Num());
+                    if (DrawList.Commands.IsEmpty())
+                    {
+                        TELOS_LOG(LogCore, Warning,
+                            "[Surface] Context '{}' produced an empty draw list; its documents may have no visible styled content.",
+                            SurfaceContext->GetName().CStr());
+                    }
+                    bLoggedFirstDrawList = true;
                 }
 
                 FRenderPass* Pass = PassContext.BeginRenderPass(Output, PhysicalRect, false);
@@ -97,6 +118,9 @@ public:
                 RendererContext.PhysicalRect = PhysicalRect;
                 if (!Renderer->Render(DrawList, RendererContext))
                 {
+                    TELOS_LOG(LogCore, Error,
+                        "[Surface] Renderer rejected the draw list for context '{}'.",
+                        SurfaceContext->GetName().CStr());
                     PassContext.AbortRenderPass();
                     return false;
                 }
@@ -132,6 +156,7 @@ private:
     ISurfaceRenderer* Renderer = nullptr;
     ISurfaceContext* SurfaceContext = nullptr;
     FIntPoint LogicalSize;
+    bool bLoggedFirstDrawList = false;
 };
 
 SurfaceWindow::SurfaceWindow(const FSurfaceWindowDefinition& InDefinition)
