@@ -222,6 +222,16 @@ bool FFileSystem::ReadFilePrefix(
     return ReadFileRange(Path, 0, std::min(Size, MaximumBytes), OutBytes, OutError);
 }
 
+bool FFileSystem::ReadFileRange(
+    const FString& Path,
+    uint64_t Offset,
+    uint64_t RequestedBytes,
+    TArray<uint8_t>& OutBytes,
+    FString* OutError)
+{
+    return ::ReadFileRange(Path, Offset, RequestedBytes, OutBytes, OutError);
+}
+
 bool FFileSystem::WriteFileAtomically(
     const FString& Path, const TArray<uint8_t>& Bytes, FString* OutError)
 {

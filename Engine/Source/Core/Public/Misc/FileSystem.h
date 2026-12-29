@@ -24,6 +24,13 @@ struct Core_API FFileSystem
         FString* OutError = nullptr);
     static bool ReadFile(const FString& Path, TArray<uint8_t>& OutBytes, uint64_t MaximumBytes, FString* OutError = nullptr);
     static bool ReadFilePrefix(const FString& Path, TArray<uint8_t>& OutBytes, uint64_t MaximumBytes, FString* OutError = nullptr);
+    // Reads an explicit byte range. The entire requested range must exist.
+    static bool ReadFileRange(
+        const FString& Path,
+        uint64_t Offset,
+        uint64_t RequestedBytes,
+        TArray<uint8_t>& OutBytes,
+        FString* OutError = nullptr);
     static bool WriteFileAtomically(const FString& Path, const TArray<uint8_t>& Bytes, FString* OutError = nullptr);
     static bool RemoveFile(const FString& Path, FString* OutError = nullptr);
     static bool RemoveDirectoryTree(const FString& Path, FString* OutError = nullptr);

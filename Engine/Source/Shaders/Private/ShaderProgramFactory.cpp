@@ -13,6 +13,8 @@
 #include <vector>
 #include <utility>
 
+#include "Logging/Log.h"
+
 namespace
 {
     bool MaterializeShaderSource(

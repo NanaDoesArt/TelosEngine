@@ -4,6 +4,8 @@
 
 #include <cstring>
 
+#include "Logging/Log.h"
+
 namespace
 {
     uint64_t MakeMaterialShaderSourceHash(const FShaderProgramSourceDesc& Source)
