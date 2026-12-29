@@ -4,6 +4,7 @@
 #include "SurfaceAPI.h"
 
 class FRenderDevice;
+class FUIManager;
 class SurfaceWindow;
 
 class Surface_API FSurfaceRenderer
@@ -20,7 +21,7 @@ public:
     bool IsInitialized() const;
     FRenderDevice* GetRenderDevice() const { return Device; }
 
-    bool InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height);
+    bool InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height, FUIManager* UIManager);
     void ShutdownWindow(SurfaceWindow& Window);
     void RenderWindow(SurfaceWindow& Window, float DeltaSeconds);
 

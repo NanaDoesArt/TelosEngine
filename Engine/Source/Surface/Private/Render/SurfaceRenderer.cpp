@@ -42,14 +42,14 @@ bool FSurfaceRenderer::IsInitialized() const
     return Device != nullptr && Device->IsInitialized();
 }
 
-bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height)
+bool FSurfaceRenderer::InitializeWindow(SurfaceWindow& Window, uint32_t Width, uint32_t Height, FUIManager* UIManager)
 {
     if (!IsInitialized())
     {
         return false;
     }
 
-    return Window.CreateRenderObjects(*Device, Width, Height);
+    return Window.CreateRenderObjects(*Device, Width, Height, UIManager);
 }
 
 void FSurfaceRenderer::ShutdownWindow(SurfaceWindow& Window)

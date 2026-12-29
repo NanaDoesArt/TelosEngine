@@ -12,6 +12,8 @@
 class FSurfaceRenderer;
 class FSurfaceWindowManager;
 class FRenderDevice;
+class FUIManager;
+class IShaderProgramFactory;
 
 class Surface_API FSurfaceApplication
 {
@@ -26,11 +28,14 @@ public:
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
     // Engine supplies the RenderCore device; Surface borrows it for window targets.
-    void Initialize(FRenderDevice* InDevice);
+    void Initialize(FRenderDevice* InDevice, IShaderProgramFactory* ShaderPrograms);
     void Shutdown();
 
     // Pumps platform events, updates render-target sizes, and routes input.
     void Tick();
+
+    // Advance document/layout state after gameplay ticks and before frame submission.
+    void Update();
 
     // Execute scene rendering and Surface composition as one serialized render-state
     // operation. The callback runs immediately before the window compositor.
@@ -57,6 +62,7 @@ public:
     FSurfaceRenderer* GetSurfaceRenderer() const;
     FSurfaceWindowManager* GetWindowManager() const;
     FRenderDevice* GetRenderDevice() const;
+    FUIManager* GetUIManager() const;
 
     bool IsInitialized() const { return bInitialized; }
     bool IsExitRequested() const;
@@ -70,6 +76,7 @@ private:
     TArray<FApplicationEvent> PendingEvents;
     TUniquePtr<FSurfaceRenderer> SurfaceRenderer;
     TUniquePtr<FSurfaceWindowManager> WindowManager;
+    TUniquePtr<FUIManager> UIManager;
     bool bInitialized = false;
     bool bPreviousAutoExitOnWindowClose = true;
 };

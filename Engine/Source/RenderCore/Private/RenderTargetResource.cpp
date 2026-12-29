@@ -349,6 +349,32 @@ void FRenderPass::Clear()
 {
     // Render-pass load operations perform the clear before drawing begins.
 }
+
+bool FRenderPass::SetScissor(const FIntRect& Rect)
+{
+    if (!bRecording || !Target || Rect.Width() < 0 || Rect.Height() < 0)
+        return false;
+
+    const FIntRect TargetRect = Target->GetRect();
+    FIntRect Clipped;
+    Clipped.Min.X = std::clamp(Rect.Min.X, TargetRect.Min.X, TargetRect.Max.X);
+    Clipped.Min.Y = std::clamp(Rect.Min.Y, TargetRect.Min.Y, TargetRect.Max.Y);
+    Clipped.Max.X = std::clamp(Rect.Max.X, TargetRect.Min.X, TargetRect.Max.X);
+    Clipped.Max.Y = std::clamp(Rect.Max.Y, TargetRect.Min.Y, TargetRect.Max.Y);
+
+    // Empty scissors are meaningful: they suppress rasterization until the
+    // next clip region is applied.
+    if (Clipped.Max.X < Clipped.Min.X)
+        Clipped.Max.X = Clipped.Min.X;
+    if (Clipped.Max.Y < Clipped.Min.Y)
+        Clipped.Max.Y = Clipped.Min.Y;
+
+    return GetActiveFrameResources().CommandList->SetScissor(FRHIRect(
+        Clipped.Min.X,
+        Clipped.Min.Y,
+        static_cast<uint32_t>(Clipped.Width()),
+        static_cast<uint32_t>(Clipped.Height())));
+}
 bool FRenderPass::CreateFramebufferForPass()
 {
     if (!Target || !Device)
