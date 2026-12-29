@@ -342,22 +342,27 @@ public:
         case ESurfaceInputEventType::PointerButtonDown:
         case ESurfaceInputEventType::PointerButtonUp:
         {
-            const bool bMoveNotConsumed = Context->ProcessMouseMove(
+            // Update hover state before dispatching the button, but do not let
+            // the hover/move result consume a distinct button event. A UI element
+            // may react to pointer movement without owning clicks in that region.
+            Context->ProcessMouseMove(
                 static_cast<int>(Event.X),
                 static_cast<int>(Event.Y),
                 Modifiers);
             const int Button = ToRmlMouseButton(Event.Button);
             if (Button < 0)
-                return !bMoveNotConsumed;
+                return false;
 
             const bool bButtonNotConsumed = Event.Type == ESurfaceInputEventType::PointerButtonDown
                 ? Context->ProcessMouseButtonDown(Button, Modifiers)
                 : Context->ProcessMouseButtonUp(Button, Modifiers);
-            return !bMoveNotConsumed || !bButtonNotConsumed;
+            return !bButtonNotConsumed;
         }
         case ESurfaceInputEventType::PointerWheel:
         {
-            const bool bMoveNotConsumed = Context->ProcessMouseMove(
+            // Keep hover state synchronized, while basing routing solely on
+            // whether the wheel event itself was consumed.
+            Context->ProcessMouseMove(
                 static_cast<int>(Event.X),
                 static_cast<int>(Event.Y),
                 Modifiers);
@@ -365,7 +370,7 @@ public:
             const bool bWheelNotConsumed = Context->ProcessMouseWheel(
                 Rml::Vector2f(Event.WheelX, -Event.WheelY),
                 Modifiers);
-            return !bMoveNotConsumed || !bWheelNotConsumed;
+            return !bWheelNotConsumed;
         }
         case ESurfaceInputEventType::PointerLeave:
             return !Context->ProcessMouseLeave();
