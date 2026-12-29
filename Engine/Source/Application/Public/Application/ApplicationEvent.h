@@ -97,7 +97,8 @@ struct FApplicationEvent
 
     bool IsMouse() const
     {
-        return Type == EApplicationEventType::MouseMove || Type == EApplicationEventType::MouseButtonDown ||
+        return Type == EApplicationEventType::MouseEntered || Type == EApplicationEventType::MouseLeft
+            || Type == EApplicationEventType::MouseMove || Type == EApplicationEventType::MouseButtonDown ||
                Type == EApplicationEventType::MouseButtonUp || Type == EApplicationEventType::MouseWheel;
     }
 
