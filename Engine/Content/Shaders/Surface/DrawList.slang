@@ -20,9 +20,11 @@ struct VertexInput
 
 struct VertexOutput
 {
-    float4 Position : SV_Position;
+    // D3D requires pixel-stage inputs to match the ordered prefix of the
+    // preceding stage's outputs. Keep interpolants consumed by PSMain first.
     float4 Color : COLOR0;
     float2 UV : TEXCOORD0;
+    float4 Position : SV_Position;
 };
 
 [shader("vertex")]
