@@ -61,10 +61,10 @@ SurfaceWindow* FSurfaceWindowManager::GetFocusedWindow() const
 bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
 {
     SurfaceWindow* Window = FindWindow(Event.WindowId);
+    // Events without a registered window (for example process-level events) are
+    // still owned by Surface; there is no downstream Engine input queue.
     if (!Window)
-    {
-        return false;
-    }
+        return true;
 
     if (Event.Type == EApplicationEventType::WindowFocusChanged)
     {
@@ -75,14 +75,24 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         else if (FocusedWindowId == Event.WindowId)
         {
             FocusedWindowId = InvalidWindowId;
+            Window->SetPointerCapture(false);
         }
     }
 
     // Surface content is the topmost input layer. A consumed event must not reach
     // viewport/gameplay handlers or REngine::OnApplicationEvent.
-    if (Window->ProcessSurfaceInput(Event))
-        return true;
+    const bool bContentConsumed = Window->ProcessSurfaceInput(Event);
 
+    // Focus transitions must reach the input recipient even if a content layer
+    // reports them handled, so it can clear gameplay state and capture requests.
     ISurfaceInputHandler* Handler = Window->GetInputHandler();
-    return Handler ? Handler->OnSurfaceInput(Event, *Window) : false;
+    if (Handler && (!bContentConsumed
+        || Event.Type == EApplicationEventType::WindowFocusChanged))
+    {
+        Handler->OnSurfaceInput(Event, *Window);
+    }
+
+    // Routing to a Surface window is terminal. An unhandled event simply has no
+    // recipient; it is never forwarded to an Engine-level platform-event path.
+    return true;
 }
