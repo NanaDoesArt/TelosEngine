@@ -44,6 +44,9 @@ public:
 
     DECLARE_EVENT_TwoParams(FSurfaceTextureViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
     FOnInput OnInput;
+    void OnSurfaceFocusChanged(bool bFocused) override { OnFocusChanged.Broadcast(bFocused); }
+    DECLARE_EVENT_OneParam(FSurfaceTextureViewport, FOnFocusChanged, bool);
+    FOnFocusChanged OnFocusChanged;
 
     void SetRect(const FIntRect& InRect) { Definition.Rect = InRect; }
     FTexture* GetTexture() const { return Texture; }
