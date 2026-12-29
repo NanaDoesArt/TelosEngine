@@ -120,20 +120,13 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
 ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& SurfacePoint) const
 {
     const FIntPoint Point = ToLogicalPoint(SurfacePoint);
-    for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+    for (int32_t Index = Viewports.Num() - 1; Index >= 0; --Index)
     {
-        ISurfaceViewport* Viewport = Viewports.IsValidIndex(Index) ? Viewports[Index] : nullptr;
-        if (!Viewport || !Viewport->IsInputTargetValid())
-            continue;
-
-        const FIntRect Rect = Viewport->GetInputRect();
-        if (Rect.Contains(Point))
+        ISurfaceViewport* Viewport = Viewports[Index];
+        if (Viewport && Viewport->IsInputTargetValid()
+            && Viewport->GetInputRect().Contains(Point))
         {
-            const FIntPoint LocalPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
-            const ESurfaceInputPolicy Policy = Viewport->GetInputPolicy(
-                FApplicationEvent{}, LocalPoint);
-            if (Policy != ESurfaceInputPolicy::PassThrough)
-                return Viewport;
+            return Viewport;
         }
     }
     return nullptr;
