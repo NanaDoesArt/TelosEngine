@@ -1,4 +1,5 @@
 #include "SurfaceRenderer.h"
+#include "Rendering/SurfaceRenderer.h"
 
 #include "Async/ThreadContext.h"
 #include "Core.h"
@@ -404,7 +405,7 @@ private:
     bool bInitialized = false;
 };
 
-TUniquePtr<ISurfaceRenderer> CreateSurfaceRenderer(
+SurfaceRenderer_API TUniquePtr<ISurfaceRenderer> CreateSurfaceRenderer(
     FRenderDevice& Device,
     IShaderProgramFactory& ShaderPrograms)
 {
