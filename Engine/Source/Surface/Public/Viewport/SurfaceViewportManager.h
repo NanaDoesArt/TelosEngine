@@ -49,6 +49,7 @@ private:
     ISurfaceInputTarget* FocusedTarget = nullptr;
     ISurfaceInputTarget* CapturedTarget = nullptr;
     ISurfaceInputTarget* HoveredTarget = nullptr;
+    bool bCaptureReleaseRequested = false;
     FIntPoint PhysicalSize;
     FIntPoint LogicalSize;
 };
