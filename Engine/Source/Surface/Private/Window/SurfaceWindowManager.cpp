@@ -79,17 +79,33 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         }
     }
 
-    // Surface content is the normal first recipient. Once a viewport has captured
-    // the pointer, however, its routed input context owns mouse and keyboard events
-    // until capture is released (including Escape); UI must not steal that stream.
+    ISurfaceInputHandler* Handler = Window->GetInputHandler();
+    const EKey RoutedKey = Event.PhysicalKey != EKey::Unknown
+        ? Event.PhysicalKey : Event.Key;
+    const bool bReleaseCapture = Window->IsPointerCaptured()
+        && Event.Type == EApplicationEventType::KeyDown
+        && RoutedKey == EKey::Escape;
+
+    // Escape cancels relative mouse capture. Deliver it to the active input handler
+    // first so gameplay can clear its capture intent and held-key state; UI must not
+    // swallow the cancellation key while the pointer is captured.
+    if (bReleaseCapture)
+    {
+        if (Handler)
+            Handler->OnSurfaceInput(Event, *Window);
+        Window->SetPointerCapture(false);
+        return true;
+    }
+
+    // Captured input belongs to the active handler; otherwise Surface content gets
+    // first refusal and unhandled events continue to the handler.
     const bool bCapturedInput = Window->IsPointerCaptured()
         && (Event.IsMouse() || Event.IsKeyboard());
     const bool bContentConsumed = !bCapturedInput
         && Window->ProcessSurfaceInput(Event);
 
     // Focus transitions must reach the input recipient even if a content layer
-    // reports them handled, so it can clear gameplay state and capture requests.
-    ISurfaceInputHandler* Handler = Window->GetInputHandler();
+    // reports them handled, so it can clear held input and capture requests.
     if (Handler && (!bContentConsumed
         || Event.Type == EApplicationEventType::WindowFocusChanged))
     {
