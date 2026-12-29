@@ -97,6 +97,10 @@ public:
     void Hide() { if (NativeWindow) NativeWindow->Hide(); }
     void RequestClose() { if (NativeWindow) NativeWindow->RequestClose(); }
 
+    // Native pointer capture is controlled exclusively through the Surface window.
+    bool SetPointerCapture(bool bCapture);
+    bool IsPointerCaptured() const;
+
 private:
     friend class FSurfaceApplication;
     friend class FSurfaceWindowManager;
