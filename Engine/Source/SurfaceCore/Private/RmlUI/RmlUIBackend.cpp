@@ -403,13 +403,15 @@ public:
     bool IsPointerOverContent() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-        return Context && Context->GetHoverElement() != nullptr;
+        Rml::Element* HoverElement = Context ? Context->GetHoverElement() : nullptr;
+        return HoverElement && HoverElement != Context->GetRootElement();
     }
 
     bool HasKeyboardFocus() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-        return Context && Context->GetFocusElement() != nullptr;
+        Rml::Element* FocusElement = Context ? Context->GetFocusElement() : nullptr;
+        return FocusElement && FocusElement != Context->GetRootElement();
     }
 
     bool IsModal() const override
