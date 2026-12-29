@@ -313,6 +313,23 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
                 SetError(OutError, "The selected project directory does not exist or is not a directory.");
                 return false;
             }
+
+            FString Candidate = ProjectDirectory;
+            while (!Candidate.IsEmpty())
+            {
+                const FString CandidateEngineConfig = FPaths::Combine(
+                    FPaths::Combine(Candidate, FString("Engine")), FString("Config"));
+                if (FFileSystem::IsDirectory(CandidateEngineConfig))
+                {
+                    EngineDirectory = FPaths::GetDirectoryName(CandidateEngineConfig);
+                    break;
+                }
+
+                const FString Parent = FPaths::GetDirectoryName(Candidate);
+                if (Parent.IsEmpty() || Parent == Candidate)
+                    break;
+                Candidate = Parent;
+            }
         }
         return bLoadedExplicit;
     }
@@ -358,6 +375,7 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     // upward from the selected project (or executable package) instead of
     // assuming a repository layout or a project named Game.
     FString EngineConfig;
+    FString EngineDirectory;
     FString Candidate = ProjectDirectory;
     while (!Candidate.IsEmpty())
     {
@@ -366,6 +384,7 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
         if (FFileSystem::IsDirectory(CandidateEngineConfig))
         {
             EngineConfig = CandidateEngineConfig;
+            EngineDirectory = FPaths::GetDirectoryName(CandidateEngineConfig);
             break;
         }
 
@@ -410,7 +429,10 @@ bool FConfigSystem::Initialize(int argc, char* argv[], FString* OutError)
     const bool bLoadedLayers = LoadFromLayeredDirectories(
         Layers, sizeof(Layers) / sizeof(Layers[0]), OutError, UserConfig);
     if (bLoadedLayers)
+    {
         this->ProjectDirectory = SelectedProjectDirectory;
+        this->EngineDirectory = EngineDirectory;
+    }
     return bLoadedLayers;
 }
 
@@ -731,6 +753,7 @@ void FConfigSystem::Reset()
     LoadedPath.Empty();
     UserConfigDirectory.Empty();
     ProjectDirectory.Empty();
+    EngineDirectory.Empty();
     bLoaded = false;
 }
 

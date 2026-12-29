@@ -334,55 +334,87 @@ namespace
         if (NormalizedIdentity.empty())
             return false;
 
-        const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
-        const FString ExecutableDirectory = FPaths::GetDirectoryName(ExecutablePath);
-        if (ExecutableDirectory.IsEmpty())
-            return false;
-
-        const FString CookedDirectory = FPaths::Combine(
-            FPaths::Combine(ExecutableDirectory, FString("Assets")),
-            FString("Shaders"));
-        const FString CatalogPath = FPaths::Combine(
-            CookedDirectory, FString("ShaderCatalog.json"));
-        std::vector<FCookedShaderRecord> Records;
-        if (!ParseShaderCatalog(CatalogPath, Records))
-            return false;
-
-        OutDesc = FShaderProgramCompileDesc();
-        OutDesc.DebugName = Source.DebugName;
-
-        if (Source.IsCompute())
+        // The shader source can belong to a package other than the running executable.
+        // Engine-owned shaders use EngineDirectory as WorkingDirectory; project-owned
+        // shaders use their project root. Prefer that package's catalog, then the
+        // executable package's catalog for ordinary project shader sources.
+        std::vector<FString> CandidateCookedDirectories;
+        const auto AddCandidateDirectory = [&CandidateCookedDirectories](const FString& Root)
         {
-            FCookedShaderRecord Record;
-            if (!FindCookedRecord(
-                    Records, NormalizedIdentity, Source.ComputeEntryPoint,
-                    "compute", Backend, Target, Record))
-                return false;
+            if (Root.IsEmpty())
+                return;
 
-            return BuildCookedCompileDescription(
-                CookedDirectory, Record, Source.ComputeSourcePath,
-                EShaderStage::Compute, Source.ComputeEntryPoint,
-                OutDesc.ComputeShader);
+            const FString Candidate = FPaths::Combine(
+                FPaths::Combine(Root, FString("Assets")), FString("Shaders"));
+            for (const FString& Existing : CandidateCookedDirectories)
+                if (Existing == Candidate)
+                    return;
+            CandidateCookedDirectories.push_back(Candidate);
+        };
+
+        AddCandidateDirectory(Source.WorkingDirectory);
+        const FString ExecutablePath = FPlatformProcess::GetExecutablePath();
+        AddCandidateDirectory(FPaths::GetDirectoryName(ExecutablePath));
+
+        for (const FString& CookedDirectory : CandidateCookedDirectories)
+        {
+            const FString CatalogPath = FPaths::Combine(
+                CookedDirectory, FString("ShaderCatalog.json"));
+            std::vector<FCookedShaderRecord> Records;
+            if (!ParseShaderCatalog(CatalogPath, Records))
+                continue;
+
+            FShaderProgramCompileDesc CandidateDesc;
+            CandidateDesc.DebugName = Source.DebugName;
+
+            if (Source.IsCompute())
+            {
+                FCookedShaderRecord Record;
+                if (!FindCookedRecord(
+                        Records, NormalizedIdentity, Source.ComputeEntryPoint,
+                        "compute", Backend, Target, Record))
+                {
+                    continue;
+                }
+
+                if (BuildCookedCompileDescription(
+                        CookedDirectory, Record, Source.ComputeSourcePath,
+                        EShaderStage::Compute, Source.ComputeEntryPoint,
+                        CandidateDesc.ComputeShader))
+                {
+                    OutDesc = CandidateDesc;
+                    return true;
+                }
+                continue;
+            }
+
+            FCookedShaderRecord VertexRecord;
+            FCookedShaderRecord FragmentRecord;
+            if (!FindCookedRecord(
+                    Records, NormalizedIdentity, Source.VertexEntryPoint,
+                    "vertex", Backend, Target, VertexRecord)
+                || !FindCookedRecord(
+                    Records, NormalizedIdentity, Source.FragmentEntryPoint,
+                    "fragment", Backend, Target, FragmentRecord))
+            {
+                continue;
+            }
+
+            if (BuildCookedCompileDescription(
+                    CookedDirectory, VertexRecord, Source.VertexSourcePath,
+                    EShaderStage::Vertex, Source.VertexEntryPoint,
+                    CandidateDesc.VertexShader)
+                && BuildCookedCompileDescription(
+                    CookedDirectory, FragmentRecord, Source.FragmentSourcePath,
+                    EShaderStage::Fragment, Source.FragmentEntryPoint,
+                    CandidateDesc.FragmentShader))
+            {
+                OutDesc = CandidateDesc;
+                return true;
+            }
         }
 
-        FCookedShaderRecord VertexRecord;
-        FCookedShaderRecord FragmentRecord;
-        if (!FindCookedRecord(
-                Records, NormalizedIdentity, Source.VertexEntryPoint,
-                "vertex", Backend, Target, VertexRecord)
-            || !FindCookedRecord(
-                Records, NormalizedIdentity, Source.FragmentEntryPoint,
-                "fragment", Backend, Target, FragmentRecord))
-            return false;
-
-        return BuildCookedCompileDescription(
-                CookedDirectory, VertexRecord, Source.VertexSourcePath,
-                EShaderStage::Vertex, Source.VertexEntryPoint,
-                OutDesc.VertexShader)
-            && BuildCookedCompileDescription(
-                CookedDirectory, FragmentRecord, Source.FragmentSourcePath,
-                EShaderStage::Fragment, Source.FragmentEntryPoint,
-                OutDesc.FragmentShader);
+        return false;
     }
 
     class FSlangShaderProgramFactory final : public IShaderProgramFactory

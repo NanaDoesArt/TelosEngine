@@ -8,6 +8,7 @@ set(PUBLIC_DEPENDENCY_MODULES
 
 set(PRIVATE_DEPENDENCY_MODULES
         Engine::RenderCore
+        Engine::Config
 )
 
 set(PUBLIC_INTERFACE_DEPENDENCY_MODULES

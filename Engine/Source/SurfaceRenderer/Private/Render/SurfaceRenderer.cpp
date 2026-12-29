@@ -3,6 +3,8 @@
 
 #include "Async/ThreadContext.h"
 #include "Core.h"
+#include "Config/ConfigSystem.h"
+#include "Misc/Paths.h"
 #include "RenderCore/GPUResources.h"
 #include "RenderCore/RenderDevice.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -17,63 +19,6 @@
 #include <limits>
 #include <unordered_map>
 #include <memory>
-
-namespace
-{
-    constexpr const char* SurfaceVertexShader = R"(
-float2 u_viewSize;
-float2 u_translation;
-float4x4 u_transform;
-
-struct VertexInput
-{
-    float2 Position : POSITION;
-    float4 Color : COLOR0;
-    float2 UV : TEXCOORD0;
-};
-
-struct VertexOutput
-{
-    float4 Position : SV_Position;
-    float4 Color : COLOR0;
-    float2 UV : TEXCOORD0;
-};
-
-[shader("vertex")]
-VertexOutput VSMain(VertexInput input)
-{
-    VertexOutput output;
-    float4 transformed = mul(u_transform, float4(input.Position, 0.0, 1.0));
-    transformed.xy += u_translation;
-
-    float2 ndc;
-    ndc.x = (transformed.x / u_viewSize.x) * 2.0 - 1.0;
-    ndc.y = 1.0 - (transformed.y / u_viewSize.y) * 2.0;
-    output.Position = float4(ndc, 0.0, 1.0);
-    output.Color = input.Color;
-    output.UV = input.UV;
-    return output;
-}
-)";
-
-    constexpr const char* SurfaceFragmentShader = R"(
-Texture2D<float4> u_texture;
-SamplerState u_sampler;
-
-struct FragmentInput
-{
-    float4 Color : COLOR0;
-    float2 UV : TEXCOORD0;
-};
-
-[shader("fragment")]
-float4 PSMain(FragmentInput input) : SV_Target0
-{
-    float4 textureColor = u_texture.Sample(u_sampler, input.UV);
-    return input.Color * textureColor;
-}
-)";
-}
 
 class FSurfaceRenderer : public ISurfaceRenderer
 {
@@ -93,13 +38,29 @@ public:
         if (!Device || !Device->IsInitialized() || !ShaderPrograms)
             return false;
 
+        const FString EngineDirectory = FConfigSystem::Get().GetEngineDirectory();
+        if (EngineDirectory.IsEmpty())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] The Engine content directory is unavailable.");
+            return false;
+        }
+
+        const FString ShaderDirectory = FPaths::Combine(
+            FPaths::Combine(EngineDirectory, FString("Content")),
+            FString("Shaders"));
+        const FString ShaderPath = FPaths::Combine(
+            ShaderDirectory, FString("Surface/DrawList.slang"));
+
         Program = MakeShared<FShaderProgram>();
         FShaderProgramSourceDesc ShaderDesc;
-        ShaderDesc.VertexSource = SurfaceVertexShader;
-        ShaderDesc.FragmentSource = SurfaceFragmentShader;
+        ShaderDesc.VertexSourcePath = ShaderPath;
+        ShaderDesc.FragmentSourcePath = ShaderPath;
         ShaderDesc.VertexEntryPoint = "VSMain";
         ShaderDesc.FragmentEntryPoint = "PSMain";
-        ShaderDesc.ShaderSourceIdentity = "Surface/DrawList";
+        ShaderDesc.ShaderSourceIdentity = "Engine/Surface/DrawList.slang";
+        ShaderDesc.WorkingDirectory = EngineDirectory;
+        ShaderDesc.IncludeDirectories.Add(ShaderDirectory);
         ShaderDesc.DebugName = "SurfaceDrawList";
         if (!ShaderPrograms->CreateProgram(*Device, ShaderDesc, *Program))
         {

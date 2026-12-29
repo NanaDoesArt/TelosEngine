@@ -11,6 +11,8 @@
 struct FShaderProjectCookDesc
 {
     FString SourceDirectory;
+    // Optional namespace prefixed to source identities in the cooked catalog.
+    FString SourceIdentityPrefix;
     FString ProjectDirectory;
     FString OutputDirectory;
     FString DependencyFilePath;

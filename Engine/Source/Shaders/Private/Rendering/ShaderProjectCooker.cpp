@@ -80,6 +80,25 @@ namespace
         return Result;
     }
 
+    bool IsSafeIdentityPrefix(const std::string& Prefix)
+    {
+        if (Prefix.empty() || Prefix.front() == '/' || Prefix.find(':') != std::string::npos)
+            return false;
+
+        std::size_t SegmentStart = 0;
+        for (std::size_t Index = 0; Index <= Prefix.size(); ++Index)
+        {
+            if (Index != Prefix.size() && Prefix[Index] != '/')
+                continue;
+            const std::string_view Segment(
+                Prefix.data() + SegmentStart, Index - SegmentStart);
+            if (Segment.empty() || Segment == "." || Segment == "..")
+                return false;
+            SegmentStart = Index + 1;
+        }
+        return true;
+    }
+
     std::string RemoveSlangExtension(std::string Path)
     {
         constexpr std::string_view Extension = ".slang";
@@ -194,6 +213,14 @@ bool FShaderProjectCooker::CookProject(
     if (!FFileSystem::IsDirectory(Desc.SourceDirectory))
         return SetError(OutError, "The project's shader source directory does not exist.");
 
+    const std::string SourceIdentityPrefix =
+        NormalizeRelativePath(Desc.SourceIdentityPrefix);
+    if (!SourceIdentityPrefix.empty()
+        && !IsSafeIdentityPrefix(SourceIdentityPrefix))
+    {
+        return SetError(OutError, "The shader source identity prefix is not a safe relative path.");
+    }
+
     if (Desc.Backends.IsEmpty())
         return SetError(OutError, "The project does not declare any shader cooking backends.");
 
@@ -264,7 +291,9 @@ bool FShaderProjectCooker::CookProject(
         if (EntryPoints.IsEmpty())
             continue;
 
-        const std::string RelativeText = NormalizeRelativePath(RelativeSource);
+        std::string RelativeText = NormalizeRelativePath(RelativeSource);
+        if (!SourceIdentityPrefix.empty())
+            RelativeText = SourceIdentityPrefix + "/" + RelativeText;
         const std::string SourceAssetPath = RemoveSlangExtension(RelativeText);
         for (const FShaderEntryPointDesc& EntryPoint : EntryPoints)
         {

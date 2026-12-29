@@ -19,6 +19,7 @@ namespace
     struct FOptions
     {
         std::string SourceRoot;
+        std::string SourceIdentityPrefix;
         std::string ProjectRoot;
         std::string OutputRoot;
         std::string DependencyFile;
@@ -40,6 +41,8 @@ namespace
             << "  --depfile <shader-cook.d>\n"
             << "  --stamp <shader-cook.stamp>\n"
             << "  --backend <Vulkan|Direct3D11|Direct3D12|Metal|OpenGL> (repeatable)\n\n"
+            << "Optional:\n"
+            << "  --source-prefix <identity/path>\n"
             << "Optional (repeatable):\n"
             << "  --include <directory>\n"
             << "  --define <name[=value]>\n"
@@ -68,6 +71,7 @@ namespace
 
             std::string* Destination = nullptr;
             if (Argument == "--source-root") Destination = &OutOptions.SourceRoot;
+            else if (Argument == "--source-prefix") Destination = &OutOptions.SourceIdentityPrefix;
             else if (Argument == "--project-root") Destination = &OutOptions.ProjectRoot;
             else if (Argument == "--output-root") Destination = &OutOptions.OutputRoot;
             else if (Argument == "--depfile") Destination = &OutOptions.DependencyFile;
@@ -171,6 +175,7 @@ int main(int argc, char** argv)
 
     FShaderProjectCookDesc Desc;
     Desc.SourceDirectory = FString(Options.SourceRoot.c_str());
+    Desc.SourceIdentityPrefix = FString(Options.SourceIdentityPrefix.c_str());
     Desc.ProjectDirectory = FString(Options.ProjectRoot.c_str());
     Desc.OutputDirectory = FString(Options.OutputRoot.c_str());
     Desc.DependencyFilePath = FString(Options.DependencyFile.c_str());

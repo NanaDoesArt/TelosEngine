@@ -106,6 +106,7 @@ public:
     bool SaveCategory(const FString& Category, FString* OutError = nullptr) const;
     const FString& GetUserConfigDirectory() const { return UserConfigDirectory; }
     const FString& GetProjectDirectory() const { return ProjectDirectory; }
+    const FString& GetEngineDirectory() const { return EngineDirectory; }
     void SetString(const char* Category, const char* Section, const char* Key, const FString& Value);
     void Reset();
 
@@ -191,5 +192,6 @@ private:
     FString LoadedPath;
     FString UserConfigDirectory;
     FString ProjectDirectory;
+    FString EngineDirectory;
     bool bLoaded = false;
 };

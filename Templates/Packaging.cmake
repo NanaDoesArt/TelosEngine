@@ -370,7 +370,7 @@ function(telos_package_project PROJ)
     # Every project owns its config, regardless of whether it packages an executable
     # or a library. This keeps Editor and Game settings independent.
     telos_stage_project_config("${PROJ}" "${PROJ_OUT_DIR}")
-    if(TARGET_TYPE STREQUAL "EXECUTABLE")
+    if(TARGET_TYPE STREQUAL "EXECUTABLE" OR PROJ STREQUAL "Engine")
         telos_stage_project_content("${PROJ}" "${PROJ_OUT_DIR}")
     endif()
 endfunction()

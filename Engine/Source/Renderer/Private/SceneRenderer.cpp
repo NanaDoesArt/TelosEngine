@@ -2,6 +2,8 @@
 
 #include "Logging/Log.h"
 #include "Logging/ConsoleDashboard.h"
+#include "Config/ConfigSystem.h"
+#include "Misc/Paths.h"
 #include "Async/ThreadContext.h"
 #include "Async/ThreadPool.h"
 
@@ -144,36 +146,24 @@ namespace
     FShaderProgramSourceDesc MakeDirectionalShadowDepthSource()
     {
         FShaderProgramSourceDesc Source;
-        Source.VertexSource = FString(R"slang(
-cbuffer ShadowViewParameters
-{
-    float4x4 u_shadowViewProjection;
-};
+        const FString EngineDirectory = FConfigSystem::Get().GetEngineDirectory();
+        if (EngineDirectory.IsEmpty())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Renderer] The Engine content directory is unavailable for the directional shadow shader.");
+            return Source;
+        }
 
-cbuffer ShadowObjectParameters
-{
-    float4x4 u_shadowWorldTransform;
-};
-
-struct VertexInput
-{
-    float3 Position : POSITION;
-};
-
-[shader("vertex")]
-float4 VSMain(VertexInput input) : SV_Position
-{
-    const float4 WorldPosition = mul(
-        float4(input.Position, 1.0), u_shadowWorldTransform);
-    return mul(WorldPosition, u_shadowViewProjection);
-}
-)slang");
-        Source.FragmentSource = FString(R"slang(
-[shader("fragment")]
-void PSMain()
-{
-}
-)slang");
+        const FString ShaderDirectory = FPaths::Combine(
+            FPaths::Combine(EngineDirectory, FString("Content")),
+            FString("Shaders"));
+        const FString ShaderPath = FPaths::Combine(
+            ShaderDirectory, FString("Renderer/DirectionalShadowDepth.slang"));
+        Source.VertexSourcePath = ShaderPath;
+        Source.FragmentSourcePath = ShaderPath;
+        Source.ShaderSourceIdentity = "Engine/Renderer/DirectionalShadowDepth.slang";
+        Source.WorkingDirectory = EngineDirectory;
+        Source.IncludeDirectories.Add(ShaderDirectory);
         Source.VertexEntryPoint = FString("VSMain");
         Source.FragmentEntryPoint = FString("PSMain");
         Source.DebugName = FString("RendererDirectionalShadowDepth");

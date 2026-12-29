@@ -44,6 +44,9 @@ function(telos_generate_project_shader_cooking PROJECT_NAME OUTPUT_DIRECTORY)
         --output-root "${OUTPUT_DIRECTORY}"
         --depfile "${DEPFILE}"
         --stamp "${STAMP}")
+    if(PROJECT_NAME STREQUAL "Engine")
+        list(APPEND COMMAND_ARGUMENTS --source-prefix "Engine")
+    endif()
     foreach(BACKEND IN LISTS SHADER_BACKENDS)
         list(APPEND COMMAND_ARGUMENTS --backend "${BACKEND}")
     endforeach()
