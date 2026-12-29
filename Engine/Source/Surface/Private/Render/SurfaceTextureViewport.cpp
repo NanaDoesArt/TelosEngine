@@ -216,6 +216,17 @@ bool FSurfaceTextureViewport::Create(
     return true;
 }
 
+bool FSurfaceTextureViewport::OnSurfaceInput(
+    const FApplicationEvent& Event,
+    const FIntPoint& LocalPoint)
+{
+    if (!IsViewportValid() || !OnInput.IsBound())
+        return false;
+
+    OnInput.Broadcast(Event, LocalPoint);
+    return true;
+}
+
 void FSurfaceTextureViewport::Destroy()
 {
     DrawList.Clear();
