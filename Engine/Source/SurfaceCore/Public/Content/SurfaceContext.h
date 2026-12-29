@@ -26,6 +26,10 @@ public:
     virtual bool BuildDrawList(FSurfaceDrawList& OutDrawList) = 0;
 
     virtual bool IsPointerOverContent() const = 0;
+
+    // True while a UI control owns keyboard focus. Surface uses this to keep
+    // keyboard/text events from leaking into the underlying scene target.
+    virtual bool HasKeyboardFocus() const { return false; }
     virtual const FString& GetName() const = 0;
 };
 
