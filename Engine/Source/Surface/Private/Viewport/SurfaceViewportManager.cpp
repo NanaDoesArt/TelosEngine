@@ -107,6 +107,10 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
         }
         if (HoveredTarget == &Target)
             SetHoveredTarget(nullptr);
+        if (ActiveModalTarget == &Target)
+            ActiveModalTarget = nullptr;
+        if (FocusBeforeModal == &Target)
+            FocusBeforeModal = nullptr;
         return true;
     }
     return false;
@@ -184,6 +188,32 @@ bool FSurfaceViewportManager::ContainsInputTarget(const ISurfaceInputTarget* Tar
     return false;
 }
 
+void FSurfaceViewportManager::UpdateModalFocus(ISurfaceInputTarget* ModalTarget)
+{
+    if (ModalTarget && ContainsInputTarget(ModalTarget))
+    {
+        if (!ActiveModalTarget)
+            FocusBeforeModal = FocusedTarget;
+        ActiveModalTarget = ModalTarget;
+        if (FocusedTarget != ModalTarget)
+            SetFocusedTarget(ModalTarget);
+        if (!ContainsInputTarget(ModalTarget))
+            ActiveModalTarget = nullptr;
+        return;
+    }
+
+    if (!ActiveModalTarget)
+        return;
+
+    ISurfaceInputTarget* PreviousModal = ActiveModalTarget;
+    ISurfaceInputTarget* RestoreTarget = FocusBeforeModal;
+    ActiveModalTarget = nullptr;
+    FocusBeforeModal = nullptr;
+
+    if (FocusedTarget == PreviousModal || !FocusedTarget)
+        SetFocusedTarget(ContainsInputTarget(RestoreTarget) ? RestoreTarget : nullptr);
+}
+
 bool FSurfaceViewportManager::CaptureFocusedTarget()
 {
     return FocusedTarget && CapturePointer(*FocusedTarget);
@@ -253,6 +283,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     if (bFocusLost)
     {
         ISurfaceInputTarget* ModalTarget = FindModalTarget();
+        UpdateModalFocus(ModalTarget);
         if (HoveredTarget && HoveredTarget != FocusedTarget
             && HoveredTarget != ModalTarget && HoveredTarget->IsInputTargetValid())
             HoveredTarget->OnSurfaceInput(Event, FIntPoint());
@@ -271,6 +302,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     if (Event.Type == EApplicationEventType::WindowFocusChanged && Event.bFocused)
     {
         ISurfaceInputTarget* ModalTarget = FindModalTarget();
+        UpdateModalFocus(ModalTarget);
         ISurfaceInputTarget* Target = ModalTarget ? ModalTarget : FocusedTarget;
         if (Target && Target->IsInputTargetValid())
             Target->OnSurfaceInput(Event, FIntPoint());
@@ -290,13 +322,11 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     // Modal targets supersede native capture. Surface requests the window to
     // leave relative-mouse mode after this event has been delivered to the modal.
     ISurfaceInputTarget* ModalTarget = FindModalTarget();
+    UpdateModalFocus(ModalTarget);
     if (ModalTarget && CapturedTarget && CapturedTarget != ModalTarget)
     {
         CapturedTarget = nullptr;
         bCaptureReleaseRequested = true;
-        SetFocusedTarget(ModalTarget);
-        if (!ContainsInputTarget(ModalTarget))
-            ModalTarget = nullptr;
     }
 
     // Native capture owns the entire input stream, including keyboard/text,
