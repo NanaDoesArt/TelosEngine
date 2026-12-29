@@ -95,6 +95,8 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
             static_cast<int32_t>(Event.MouseX * PixelDensity),
             static_cast<int32_t>(Event.MouseY * PixelDensity));
         Input->RouteSurfaceInput(Event, PointerPoint, Window->IsPointerCaptured());
+        if (Window->IsPointerCaptured() && Input->ConsumePointerCaptureReleaseRequest())
+            Window->SetPointerCapture(false);
     }
 
     // Escape releases native relative mode after the capture owner receives it.
