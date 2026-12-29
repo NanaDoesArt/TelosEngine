@@ -34,6 +34,7 @@ public:
     bool CaptureFocusedTarget();
     bool CapturePointer(ISurfaceInputTarget& Target);
     void ReleasePointerCapture(ISurfaceInputTarget* Target = nullptr);
+    bool ConsumePointerCaptureReleaseRequest();
     void ResizeViewports(const FIntPoint& NewSurfaceSize);
     void SetCoordinateSpace(const FIntPoint& PhysicalSize, const FIntPoint& LogicalSize);
 
