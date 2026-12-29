@@ -2332,7 +2332,7 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     }
 
     TELOS_LOG(LogCore, Info,
-        "[RenderTest/Surface] Loaded the project UI document and its /Project texture. "
+        "[RenderTest/Surface] Loaded the project UI document. "
         "Move the pointer over the right-hand tile to exercise Surface input routing.");
     return true;
 }

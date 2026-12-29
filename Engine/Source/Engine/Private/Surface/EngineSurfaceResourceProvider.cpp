@@ -26,9 +26,17 @@ namespace
             return false;
 
         constexpr std::string_view ProjectPrefix = "/Project/";
+        constexpr std::string_view RelativeProjectPrefix = "Project/";
         if (OutPath.compare(0, ProjectPrefix.size(), ProjectPrefix) == 0)
         {
             OutPath.erase(0, ProjectPrefix.size());
+        }
+        else if (OutPath.compare(0, RelativeProjectPrefix.size(), RelativeProjectPrefix) == 0)
+        {
+            // RmlUi normalizes absolute resource URLs before calling its file and
+            // render interfaces, so "/Project/..." arrives here as "Project/...".
+            // Accept both forms and map them to the mounted /Project package root.
+            OutPath.erase(0, RelativeProjectPrefix.size());
         }
         else
         {

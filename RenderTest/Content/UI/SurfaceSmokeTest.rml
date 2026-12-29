@@ -4,7 +4,7 @@
     <link type="text/rcss" href="/Project/UI/SurfaceSmokeTest.rcss" />
 </head>
 <body>
-    <div id="surface-panel" style="position: absolute; left: 24px; top: 24px; width: 332px; height: 176px; background-color: #111a28; border: 2px solid #536780; border-radius: 10px;">
+    <div id="surface-panel" style="position: absolute; left: 24px; top: 24px; width: 332px; height: 176px; background-color: #111a28; border-width: 2px; border-style: solid; border-color: #536780; border-radius: 10px;">
         <div id="top-rail"></div>
         <img id="texture-swatch" src="/Project/RenderTest/Textures/NeutralGray" />
         <div id="interaction-target"></div>
