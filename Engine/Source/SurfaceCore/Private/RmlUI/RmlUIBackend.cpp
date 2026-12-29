@@ -127,9 +127,8 @@ class FSurfaceDocumentImpl : public ISurfaceDocument
 public:
     FSurfaceDocumentImpl(
         FRmlUISurfaceRuntimeBackend& InManager,
-        FSurfaceContextImpl& InContext,
         Rml::ElementDocument* InDocument)
-        : Manager(InManager), Context(&InContext), Document(InDocument)
+        : Manager(InManager), Document(InDocument)
     {
     }
 
@@ -157,7 +156,6 @@ public:
 
 private:
     FRmlUISurfaceRuntimeBackend& Manager;
-    FSurfaceContextImpl* Context = nullptr;
     Rml::ElementDocument* Document = nullptr;
 };
 
@@ -286,7 +284,7 @@ public:
             return nullptr;
 
         Documents.emplace_back(
-            std::make_unique<FSurfaceDocumentImpl>(Manager, *this, Document));
+            std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
         return Documents.back().get();
     }
 
