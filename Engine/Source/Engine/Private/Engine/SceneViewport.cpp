@@ -427,12 +427,13 @@ bool FSceneViewport::OnSurfaceInput(
     const FApplicationEvent& Event,
     const FIntPoint& LocalPoint)
 {
-    // Notify viewport listeners, but do not consume input just because a listener
-    // exists. The viewport manager currently tracks focus here; gameplay input
-    // (including relative mouse motion and Escape in WPlayerController) must still
-    // receive events that were not consumed by the higher-priority Surface UI.
+    // Surface selected this viewport as the recipient after its content layer
+    // declined the event. Forward into the associated World here; World and gameplay
+    // code never subscribe to the platform event stream independently.
     OnInput.Broadcast(Event, LocalPoint);
-    return false;
+    if (RWorld* World = GetWorld())
+        World->DispatchInputEvent(Event);
+    return true;
 }
 
 void FSceneViewport::ClampRectToTarget()
