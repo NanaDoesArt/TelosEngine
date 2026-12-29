@@ -29,7 +29,8 @@ public:
         if (!SurfaceContext)
         {
             TELOS_LOG(LogCore, Warning,
-                "[Surface] Failed to create the content context for window {}.", WindowId);
+                "[Surface] Failed to create the content context for window {} (logical size {}x{}).",
+                WindowId, LogicalSize.X, LogicalSize.Y);
             return;
         }
         Compositor->AddLayer(this);
@@ -181,6 +182,14 @@ bool SurfaceWindow::CreateRenderObjects(
         RenderTarget.Reset();
         return false;
     }
+
+    // AddWindow may have used the requested client size because a newly-created,
+    // hidden native window can report a zero framebuffer. Publish the validated
+    // dimensions passed to this method before resolving the logical game/content
+    // sizes; otherwise GetContentResolution() can incorrectly return (0, 0) and
+    // SurfaceCore will reject the initial context.
+    LastFramebufferWidth = static_cast<int32>(Width);
+    LastFramebufferHeight = static_cast<int32>(Height);
 
     RenderTarget->SetClearColor(FLinearColor(0.055f, 0.065f, 0.085f, 1.0f));
     Compositor = TUniquePtr<FSurfaceCompositor>(new FSurfaceCompositor());
