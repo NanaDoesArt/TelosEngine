@@ -149,7 +149,8 @@ ISurfaceContext* SurfaceWindow::GetSurfaceContext() const
 }
 
 bool SurfaceWindow::CreateRenderObjects(
-    FRenderDevice& Device, uint32_t Width, uint32_t Height, FSurfaceRuntime* UIManager)
+    FRenderDevice& Device, uint32_t Width, uint32_t Height,
+    FSurfaceRuntime* Runtime, ISurfaceRenderer* Renderer)
 {
     DestroyRenderObjects();
     if (Width == 0 || Height == 0 || !GetNativeWindowHandle().IsValid())
@@ -184,10 +185,11 @@ bool SurfaceWindow::CreateRenderObjects(
         FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
     ViewportManager->ResizeViewports(GameSize);
 
-    if (UIManager && UIManager->IsInitialized())
+    if (Runtime && Runtime->IsInitialized() && Renderer && Renderer->IsInitialized())
     {
         ContentLayer = TUniquePtr<FSurfaceContentLayer>(
-            new FSurfaceContentLayer(*Compositor, *UIManager, GetWindowId(), GetContentResolution(), ContentScale));
+            new FSurfaceContentLayer(
+                *Compositor, *Runtime, *Renderer, GetWindowId(), GetContentResolution(), ContentScale));
         if (!ContentLayer->IsValid())
             ContentLayer.Reset();
     }
