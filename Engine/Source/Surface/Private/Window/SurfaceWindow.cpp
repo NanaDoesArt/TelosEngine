@@ -237,15 +237,43 @@ bool SurfaceWindow::SetPointerCapture(bool bCapture)
         return false;
     }
 
-    const bool bSuccess = NativeWindow->SetRelativeMouseMode(bCapture);
-    if (ViewportManager)
+    if (!bCapture)
     {
-        if (bCapture && bSuccess)
-            ViewportManager->CaptureFocusedTarget();
-        else if (!bCapture)
+        const bool bSuccess = NativeWindow->SetRelativeMouseMode(false);
+        if (ViewportManager)
             ViewportManager->ReleasePointerCapture();
+        return bSuccess;
     }
-    return bSuccess;
+
+    if (!ViewportManager || !ViewportManager->CaptureFocusedTarget())
+        return false;
+    if (!NativeWindow->SetRelativeMouseMode(true))
+    {
+        ViewportManager->ReleasePointerCapture();
+        return false;
+    }
+    return true;
+}
+
+bool SurfaceWindow::SetPointerCapture(ISurfaceInputTarget& Owner, bool bCapture)
+{
+    if (!ViewportManager || !NativeWindow)
+        return false;
+
+    if (!bCapture)
+    {
+        ViewportManager->ReleasePointerCapture(&Owner);
+        return NativeWindow->SetRelativeMouseMode(false);
+    }
+
+    if (!ViewportManager->CapturePointer(Owner))
+        return false;
+    if (!NativeWindow->SetRelativeMouseMode(true))
+    {
+        ViewportManager->ReleasePointerCapture(&Owner);
+        return false;
+    }
+    return true;
 }
 
 bool SurfaceWindow::IsPointerCaptured() const
