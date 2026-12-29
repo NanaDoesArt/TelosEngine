@@ -29,6 +29,7 @@ public:
     ISurfaceViewport* FindViewportAt(const FIntPoint& SurfacePoint) const;
     bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint, bool bPointerCaptured = false);
     ISurfaceInputTarget* GetFocusedInputTarget() const { return FocusedTarget; }
+    ISurfaceInputTarget* GetCapturedInputTarget() const { return CapturedTarget; }
     void ClearInputFocus();
     bool CaptureFocusedTarget();
     bool CapturePointer(ISurfaceInputTarget& Target);
