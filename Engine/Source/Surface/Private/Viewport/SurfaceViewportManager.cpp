@@ -273,6 +273,9 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     bool bPointerCaptured)
 {
     const FIntPoint Point = ToLogicalPoint(SurfacePoint);
+    // Dispatch against a stable candidate snapshot. Callbacks may unregister
+    // other targets; membership is revalidated before every dereference.
+    const TArray<ISurfaceInputTarget*> Targets = InputTargets;
     auto GetLocalPoint = [&Point](const ISurfaceInputTarget& Target)
     {
         const FIntRect Rect = Target.GetInputRect();
@@ -280,10 +283,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     };
     auto FindModalTarget = [this, &GetLocalPoint, &Event]() -> ISurfaceInputTarget*
     {
-        for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+        for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
         {
-            ISurfaceInputTarget* Candidate = InputTargets[Index];
-            if (Candidate && Candidate->IsInputTargetValid()
+            ISurfaceInputTarget* Candidate = Targets[Index];
+            if (Candidate && ContainsInputTarget(Candidate) && Candidate->IsInputTargetValid()
                 && Candidate->GetInputPolicy(Event, GetLocalPoint(*Candidate))
                     == ESurfaceInputPolicy::Modal)
             {
@@ -369,10 +372,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     {
         if (!ModalTarget)
         {
-            for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+            for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
             {
-                ISurfaceInputTarget* Candidate = InputTargets[Index];
-                if (Candidate && Candidate->IsInputTargetValid()
+                ISurfaceInputTarget* Candidate = Targets[Index];
+                if (Candidate && ContainsInputTarget(Candidate) && Candidate->IsInputTargetValid()
                     && Candidate->HasInputKeyboardFocus())
                 {
                     SetFocusedTarget(Candidate);
@@ -418,10 +421,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     }
 
     bool bRouted = false;
-    for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+    for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
     {
-        ISurfaceInputTarget* Target = InputTargets[Index];
-        if (!Target || !Target->IsInputTargetValid())
+        ISurfaceInputTarget* Target = Targets[Index];
+        if (!Target || !ContainsInputTarget(Target) || !Target->IsInputTargetValid()
             continue;
 
         const FIntRect Rect = Target->GetInputRect();
