@@ -161,6 +161,12 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             continue;
 
         SurfaceWindow* Window = Entry.Window;
+        if (Window && Window->IsPointerCaptured() && Window->GetViewportManager()
+            && Entry.SurfaceLayer.IsValid()
+            && Window->GetViewportManager()->GetCapturedInputTarget() == Entry.SurfaceLayer.Get())
+        {
+            Window->SetPointerCapture(false);
+        }
         if (Window && Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
@@ -201,6 +207,12 @@ void FSceneViewportManager::DestroyAllViewports()
     CurrentPreparedFrame.Reset();
     for (FViewportEntry& Entry : Entries)
     {
+        if (Entry.Window && Entry.Window->IsPointerCaptured() && Entry.Window->GetViewportManager()
+            && Entry.SurfaceLayer.IsValid()
+            && Entry.Window->GetViewportManager()->GetCapturedInputTarget() == Entry.SurfaceLayer.Get())
+        {
+            Entry.Window->SetPointerCapture(false);
+        }
         if (Entry.Window && Entry.Window->GetViewportManager() && Entry.SurfaceLayer.IsValid())
             Entry.Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
