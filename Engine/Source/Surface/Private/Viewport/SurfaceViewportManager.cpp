@@ -337,7 +337,8 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
         const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
         const ESurfaceInputPolicy UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
-        if (Policy == ESurfaceInputPolicy::Modal
+        if (Policy == ESurfaceInputPolicy::Handle
+            || Policy == ESurfaceInputPolicy::Modal
             || UpdatedPolicy == ESurfaceInputPolicy::Handle
             || UpdatedPolicy == ESurfaceInputPolicy::Block
             || UpdatedPolicy == ESurfaceInputPolicy::Modal
