@@ -259,15 +259,11 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         return true;
     }
 
-    if (!bPointerCaptured)
-    {
-        CapturedTarget = nullptr;
-        bCaptureReleaseRequested = false;
-    }
-    else if (!CapturedTarget && !bCaptureReleaseRequested)
-    {
+    // Target capture is explicit Surface state. Native relative mode can
+    // establish a default owner, but losing that mode does not silently revoke
+    // a target's capture; SurfaceWindow releases it explicitly.
+    if (bPointerCaptured && !CapturedTarget && !bCaptureReleaseRequested)
         CapturedTarget = FocusedTarget;
-    }
 
     const bool bKeyboardEvent = Event.IsKeyboard()
         || Event.Type == EApplicationEventType::TextInput
