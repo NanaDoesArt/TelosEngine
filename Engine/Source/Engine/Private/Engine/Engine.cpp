@@ -3,6 +3,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/PrimitiveMeshLibrary.h"
 #include "Engine/WorldPackage.h"
+#include "Surface/EngineSurfaceResourceProvider.h"
 #include "Object/ObjectSerialization.h"
 #include "Serialization.h"
 #include "GameFramework/GameInstance.h"
@@ -10,6 +11,7 @@
 
 #include "Application/SurfaceApplication.h"
 #include "Application/ApplicationEvent.h"
+#include "SurfaceCore.h"
 #include "Core.h"
 #include "Config/ConfigSystem.h"
 #include "AssetManager.h"
@@ -549,22 +551,47 @@ void REngine::Init()
     // begin resolving authored assets. Config owns project-root discovery, so
     // this works for source-project and staged executable layouts alike.
     const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
-    if (!ProjectDirectory.IsEmpty()
-        && !FAssetManager::Get().IsPackageMounted(FAssetManager::ProjectContentPackagePath))
+    if (!ProjectDirectory.IsEmpty())
     {
         const FString ContentDirectory =
             FPaths::Combine(ProjectDirectory, FString("Content"));
-        FString AssetMountError;
-        if (FAssetManager::Get().MountPackage(
-                FAssetManager::ProjectContentPackagePath, ContentDirectory, &AssetMountError))
+
+        if (!FAssetManager::Get().IsPackageMounted(FAssetManager::ProjectContentPackagePath))
         {
-            bOwnsProjectContentPackageMount = true;
+            FString AssetMountError;
+            if (FAssetManager::Get().MountPackage(
+                    FAssetManager::ProjectContentPackagePath, ContentDirectory, &AssetMountError))
+            {
+                bOwnsProjectContentPackageMount = true;
+            }
+            else
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[Engine] Could not mount project content at '{}': {}",
+                    ContentDirectory.CStr(), AssetMountError.CStr());
+            }
+        }
+
+        SurfaceResourceProvider =
+            MakeUnique<FEngineSurfaceResourceProvider>(ContentDirectory);
+        if (SurfaceResourceProvider && SurfaceResourceProvider->IsValid())
+        {
+            if (FSurfaceRuntime* Runtime = FSurfaceApplication::Get().GetSurfaceRuntime())
+            {
+                Runtime->SetResourceProvider(SurfaceResourceProvider.Get());
+            }
+            else
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[Engine] The Surface content runtime is unavailable; project UI resources cannot be loaded.");
+            }
         }
         else
         {
+            SurfaceResourceProvider.Reset();
             TELOS_LOG(LogCore, Warning,
-                "[Engine] Could not mount project content at '{}': {}",
-                ContentDirectory.CStr(), AssetMountError.CStr());
+                "[Engine] Could not initialize the project Surface resource provider for '{}'.",
+                ContentDirectory.CStr());
         }
     }
 
@@ -726,6 +753,8 @@ void REngine::Shutdown()
     }
 
     FSurfaceApplication::Destroy();
+    // The Surface runtime drops its provider reference during shutdown.
+    SurfaceResourceProvider.Reset();
 
     ReleaseStaticMeshAssetResources();
     if (PrimitiveMeshes)

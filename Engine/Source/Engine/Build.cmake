@@ -15,6 +15,7 @@ set(PUBLIC_DEPENDENCY_MODULES
 
 set(PRIVATE_DEPENDENCY_MODULES
         Engine::Config
+        Engine::SurfaceCore
         Engine::Renderer
         Engine::Shaders
 )

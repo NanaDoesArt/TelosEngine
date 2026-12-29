@@ -23,6 +23,7 @@ class RGameInstance;
 class IShaderProgramFactory;
 class FRendererSceneManager;
 class FSceneViewportManager;
+class FEngineSurfaceResourceProvider;
 class RTexture2D;
 class RStaticMesh;
 struct FPrimitiveComponentRenderData;
@@ -189,6 +190,7 @@ private:
     TArray<TSharedObjectPtr<RAsset>> InitializedTextureAssets;
     TArray<TSharedObjectPtr<RAsset>> InitializedStaticMeshAssets;
     TUniquePtr<FPrimitiveMeshLibrary> PrimitiveMeshes;
+    TUniquePtr<FEngineSurfaceResourceProvider> SurfaceResourceProvider;
     bool bOwnsProjectContentPackageMount = false;
     bool bHasStarted = false;
 };
