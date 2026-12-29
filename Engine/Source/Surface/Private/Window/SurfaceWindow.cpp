@@ -71,7 +71,8 @@ public:
             return SurfaceContext->HasKeyboardFocus()
                 ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::PassThrough;
         if (Event.IsMouse())
-            return ESurfaceInputPolicy::Observe;
+            return SurfaceContext->IsPointerOverContent()
+                ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
         return ESurfaceInputPolicy::PassThrough;
     }
     bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint&) override
