@@ -179,6 +179,18 @@ ISurfaceContext* SurfaceWindow::GetSurfaceContext() const
     return ContentLayer ? ContentLayer->GetContext() : nullptr;
 }
 
+bool SurfaceWindow::IsPointerOverContent() const
+{
+    const ISurfaceContext* Context = GetSurfaceContext();
+    return Context && Context->IsPointerOverContent();
+}
+
+bool SurfaceWindow::HasSurfaceKeyboardFocus() const
+{
+    const ISurfaceContext* Context = GetSurfaceContext();
+    return Context && Context->HasKeyboardFocus();
+}
+
 bool SurfaceWindow::SetPointerCapture(bool bCapture)
 {
     return NativeWindow && NativeWindow->SetRelativeMouseMode(bCapture);
