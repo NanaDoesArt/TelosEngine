@@ -2,6 +2,7 @@
 
 #include "SurfaceAPI.h"
 #include "Application/ApplicationEvent.h"
+#include "Input/SurfaceInputTarget.h"
 #include "Containers/String.h"
 #include "Math/Color.h"
 #include "Math/IntPoint.h"
@@ -21,17 +22,24 @@ struct FSurfaceViewportDefinition
     int32_t SortOrder = 10;
 };
 
-class Surface_API ISurfaceViewport : public ISurfaceRenderLayer
+class Surface_API ISurfaceViewport : public ISurfaceRenderLayer, public ISurfaceInputTarget
 {
 public:
     ~ISurfaceViewport() override = default;
 
     virtual const FSurfaceViewportDefinition& GetViewportDefinition() const = 0;
     virtual FIntRect GetViewportRect() const = 0;
+    bool IsInputTargetValid() const override { return IsViewportValid(); }
+    FIntRect GetInputRect() const override { return GetViewportRect(); }
+    int32_t GetInputPriority() const override { return GetSortOrder(); }
+    ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent&, const FIntPoint&) const override
+    {
+        return ESurfaceInputPolicy::Handle;
+    }
     virtual bool IsViewportValid() const = 0;
     virtual void OnSurfaceResized(const FIntPoint& NewSurfaceSize) = 0;
     virtual bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) = 0;
-    virtual void OnSurfaceFocusChanged(bool bFocused) { (void)bFocused; }
+    void OnSurfaceFocusChanged(bool bFocused) override { (void)bFocused; }
 };
 
 class Surface_API FSurfaceViewport : public ISurfaceViewport
