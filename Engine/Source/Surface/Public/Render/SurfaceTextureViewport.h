@@ -40,12 +40,10 @@ public:
     FIntRect GetViewportRect() const override { return Definition.Rect; }
     bool IsViewportValid() const override;
     void OnSurfaceResized(const FIntPoint& NewSurfaceSize) override;
-    bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override
-    {
-        (void)Event;
-        (void)LocalPoint;
-        return false;
-    }
+    bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override;
+
+    DECLARE_EVENT_TwoParams(FSurfaceTextureViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);
+    FOnInput OnInput;
 
     void SetRect(const FIntRect& InRect) { Definition.Rect = InRect; }
     FTexture* GetTexture() const { return Texture; }
