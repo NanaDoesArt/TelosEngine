@@ -15,11 +15,11 @@
 #include <vector>
 #include <utility>
 
+class FSurfaceRuntimeImpl;
+class FSurfaceContextImpl;
+
 namespace
 {
-    class FSurfaceRuntimeImpl;
-    class FSurfaceContextImpl;
-
     Rml::Input::KeyIdentifier ToRmlKey(ESurfaceKey Key)
     {
         const uint16_t Value = static_cast<uint16_t>(Key);
