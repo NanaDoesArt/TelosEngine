@@ -15,7 +15,7 @@ enum class ESurfaceInputPolicy : uint8_t
     Observe,     // Dispatch first; continue unless consumed or policy changes to exclusive.
     Handle,      // This target exclusively owns events within its bounds.
     Block,       // Consume without dispatching to this or lower targets.
-    Modal        // This target owns input even outside bounds; active pointer capture is higher priority.
+    Modal        // This target owns input even outside bounds and supersedes active pointer capture.
 };
 
 class Surface_API ISurfaceInputTarget
