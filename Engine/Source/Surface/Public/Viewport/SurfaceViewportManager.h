@@ -26,7 +26,6 @@ public:
 
     bool ContainsViewport(const ISurfaceViewport* Viewport) const;
     const TArray<ISurfaceViewport*>& GetViewports() const { return Viewports; }
-    ISurfaceViewport* FindViewportAt(const FIntPoint& SurfacePoint) const;
     bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint, bool bPointerCaptured = false);
     ISurfaceInputTarget* GetFocusedInputTarget() const { return FocusedTarget; }
     ISurfaceInputTarget* GetCapturedInputTarget() const { return CapturedTarget; }
