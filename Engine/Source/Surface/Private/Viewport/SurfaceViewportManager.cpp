@@ -200,7 +200,8 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused;
     if (bFocusLost)
     {
-        if (HoveredTarget && HoveredTarget->IsInputTargetValid())
+        if (HoveredTarget && HoveredTarget != FocusedTarget
+            && HoveredTarget->IsInputTargetValid())
             HoveredTarget->OnSurfaceInput(Event, FIntPoint());
         HoveredTarget = nullptr;
         if (FocusedTarget && FocusedTarget->IsInputTargetValid())
@@ -300,10 +301,11 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
     if (Event.Type == EApplicationEventType::MouseLeft)
     {
-        if (HoveredTarget && HoveredTarget->IsInputTargetValid())
-            HoveredTarget->OnSurfaceInput(Event, GetLocalPoint(*HoveredTarget));
+        ISurfaceInputTarget* LeaveTarget = ModalTarget ? ModalTarget : HoveredTarget;
+        if (LeaveTarget && LeaveTarget->IsInputTargetValid())
+            LeaveTarget->OnSurfaceInput(Event, GetLocalPoint(*LeaveTarget));
         HoveredTarget = nullptr;
-        return true;
+        return LeaveTarget != nullptr;
     }
 
     bool bRouted = false;
