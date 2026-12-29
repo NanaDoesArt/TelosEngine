@@ -103,6 +103,8 @@ ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& Surfa
 
 void FSurfaceViewportManager::ClearInputFocus()
 {
+    if (FocusedViewport)
+        FocusedViewport->OnSurfaceFocusChanged(false);
     FocusedViewport = nullptr;
 }
 
@@ -114,7 +116,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
     {
         if (FocusedViewport)
+        {
             FocusedViewport->OnSurfaceInput(Event, FIntPoint());
+            FocusedViewport->OnSurfaceFocusChanged(false);
+        }
         FocusedViewport = nullptr;
         return true;
     }
@@ -138,8 +143,14 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     else if (Event.IsMouse())
     {
         Target = bPointerCaptured ? FocusedViewport : FindViewportAt(SurfacePoint);
-        if (Event.Type == EApplicationEventType::MouseButtonDown)
+        if (Event.Type == EApplicationEventType::MouseButtonDown && FocusedViewport != Target)
+        {
+            if (FocusedViewport)
+                FocusedViewport->OnSurfaceFocusChanged(false);
             FocusedViewport = Target;
+            if (FocusedViewport)
+                FocusedViewport->OnSurfaceFocusChanged(true);
+        }
     }
     else
     {
