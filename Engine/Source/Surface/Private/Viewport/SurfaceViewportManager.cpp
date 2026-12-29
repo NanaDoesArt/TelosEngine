@@ -99,6 +99,8 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
             SetFocusedTarget(nullptr);
         if (CapturedTarget == &Target)
             CapturedTarget = nullptr;
+        if (HoveredTarget == &Target)
+            HoveredTarget = nullptr;
         InputTargets.RemoveAt(Index);
         return true;
     }
@@ -198,6 +200,9 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused;
     if (bFocusLost)
     {
+        if (HoveredTarget && HoveredTarget->IsInputTargetValid())
+            HoveredTarget->OnSurfaceInput(Event, FIntPoint());
+        HoveredTarget = nullptr;
         if (FocusedTarget && FocusedTarget->IsInputTargetValid())
             FocusedTarget->OnSurfaceInput(Event, FIntPoint());
         SetFocusedTarget(nullptr);
@@ -293,6 +298,14 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     if (!Event.IsMouse())
         return false;
 
+    if (Event.Type == EApplicationEventType::MouseLeft)
+    {
+        if (HoveredTarget && HoveredTarget->IsInputTargetValid())
+            HoveredTarget->OnSurfaceInput(Event, GetLocalPoint(*HoveredTarget));
+        HoveredTarget = nullptr;
+        return true;
+    }
+
     bool bRouted = false;
     for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
     {
@@ -327,14 +340,19 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             || bHandled)
         {
             bRouted = true;
+            HoveredTarget = Target;
             break;
         }
         // Observe targets receive the event to update hover/gesture state, but
         // allow lower targets to handle it when they decline ownership.
     }
 
-    if (!bRouted && Event.Type == EApplicationEventType::MouseButtonDown)
-        SetFocusedTarget(nullptr);
+    if (!bRouted)
+    {
+        HoveredTarget = nullptr;
+        if (Event.Type == EApplicationEventType::MouseButtonDown)
+            SetFocusedTarget(nullptr);
+    }
 
     return bRouted;
 }
