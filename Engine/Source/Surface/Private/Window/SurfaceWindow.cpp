@@ -75,6 +75,11 @@ public:
     {
         return InputCallback ? InputCallback(Event) : false;
     }
+    void OnSurfaceFocusChanged(bool bFocused) override
+    {
+        if (!bFocused && SurfaceContext)
+            SurfaceContext->ClearKeyboardFocus();
+    }
     ISurfaceContext* GetContext() const { return SurfaceContext; }
     const char* GetLayerName() const override { return "SurfaceContent"; }
     int32_t GetSortOrder() const override { return 10000; }
