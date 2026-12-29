@@ -260,11 +260,11 @@ bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
 
         WindowManager->UnregisterWindow(*Window);
 
-        ISurfaceInputHandler* Handler = Window->GetInputHandler();
+        ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
         if (Handler)
         {
             Handler->OnSurfaceWindowDestroyed(*Window);
-            Window->SetInputHandler(nullptr);
+            Window->SetWindowHandler(nullptr);
         }
 
         Window->DestroyRenderObjects();
@@ -368,7 +368,7 @@ void FSurfaceApplication::Tick()
             Window->LastFramebufferWidth = FramebufferWidth;
             Window->LastFramebufferHeight = FramebufferHeight;
 
-            ISurfaceInputHandler* Handler = Window->GetInputHandler();
+            ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
             if (Handler)
             {
                 Handler->OnSurfaceResize(
@@ -379,9 +379,8 @@ void FSurfaceApplication::Tick()
         }
     }
 
-    // Every platform event is routed within Surface. Content may decline an event
-    // and allow the configured viewport/input handler to receive it, but no event
-    // escapes this ownership boundary into Engine or World dispatch.
+    // Every platform event is routed through the Surface input-target registry.
+    // No platform event is forwarded to Engine or World outside its selected target.
     {
         auto RenderStateLock = LockRenderState();
         for (const FApplicationEvent& Event : NewEvents)
