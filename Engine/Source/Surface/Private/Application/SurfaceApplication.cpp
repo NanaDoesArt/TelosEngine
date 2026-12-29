@@ -112,11 +112,11 @@ void FSurfaceApplication::Shutdown()
     {
         TSharedRef<SurfaceWindow> Window = Windows[Windows.Num() - 1];
 
-        ISurfaceInputHandler* Handler = Window->GetInputHandler();
+        ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
         if (Handler)
         {
             Handler->OnSurfaceWindowDestroyed(*Window);
-            Window->SetInputHandler(nullptr);
+            Window->SetWindowHandler(nullptr);
         }
 
         if (WindowManager)
