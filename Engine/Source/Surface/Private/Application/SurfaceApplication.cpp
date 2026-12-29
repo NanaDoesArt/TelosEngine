@@ -5,7 +5,7 @@
 #include "Application/Application.h"
 #include "Input/SurfaceInputHandler.h"
 #include "Logging/Log.h"
-#include "SurfaceRenderer/SurfaceRenderer.h"
+#include "SurfaceRenderer.h"
 #include "Window/SurfaceWindowManager.h"
 #include "SurfaceCore.h"
 #include "RenderCore/ShaderProgramFactory.h"

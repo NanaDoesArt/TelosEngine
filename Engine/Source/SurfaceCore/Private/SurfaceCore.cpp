@@ -3,7 +3,7 @@
 #include "Core.h"
 #include "Modules/ModuleInterface.h"
 
-class FSurfaceCoreModule final : public IModuleInterface
+class FSurfaceCoreModule : public IModuleInterface
 {
 public:
     bool StartupModule() override
