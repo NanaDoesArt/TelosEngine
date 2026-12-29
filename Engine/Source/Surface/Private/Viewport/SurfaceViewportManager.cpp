@@ -166,6 +166,14 @@ void FSurfaceViewportManager::SetHoveredTarget(ISurfaceInputTarget* Target)
         HoveredTarget->OnSurfaceHoverChanged(true);
 }
 
+bool FSurfaceViewportManager::ContainsInputTarget(const ISurfaceInputTarget* Target) const
+{
+    for (const ISurfaceInputTarget* Existing : InputTargets)
+        if (Existing == Target)
+            return true;
+    return false;
+}
+
 bool FSurfaceViewportManager::CaptureFocusedTarget()
 {
     return FocusedTarget && CapturePointer(*FocusedTarget);
@@ -371,17 +379,34 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         if (Event.Type == EApplicationEventType::MouseButtonDown)
             SetFocusedTarget(Target);
 
+        if (Policy == ESurfaceInputPolicy::Handle || Policy == ESurfaceInputPolicy::Modal)
+        {
+            SetHoveredTarget(Target);
+            if (ContainsInputTarget(Target))
+                Target->OnSurfaceInput(Event, LocalPoint);
+            bRouted = true;
+            break;
+        }
+
         const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
+        if (!ContainsInputTarget(Target))
+        {
+            if (bHandled)
+            {
+                bRouted = true;
+                break;
+            }
+            continue;
+        }
+
         const ESurfaceInputPolicy UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
-        if (Policy == ESurfaceInputPolicy::Handle
-            || Policy == ESurfaceInputPolicy::Modal
-            || UpdatedPolicy == ESurfaceInputPolicy::Handle
+        if (UpdatedPolicy == ESurfaceInputPolicy::Handle
             || UpdatedPolicy == ESurfaceInputPolicy::Block
             || UpdatedPolicy == ESurfaceInputPolicy::Modal
             || bHandled)
         {
-            bRouted = true;
             SetHoveredTarget(Target);
+            bRouted = true;
             break;
         }
         // Observe targets receive the event to refresh hover/gesture state, then
