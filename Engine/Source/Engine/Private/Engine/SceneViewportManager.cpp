@@ -99,8 +99,8 @@ TSharedPtr<FSceneViewport> FSceneViewportManager::CreateViewport(
     });
     Viewports.Add(Viewport);
 
-    if (!Window.GetInputHandler())
-        Window.SetInputHandler(this);
+    if (!Window.GetWindowHandler())
+        Window.SetWindowHandler(this);
 
     TELOS_LOG(LogCore, Info,
         "[Engine] Created offscreen scene viewport {}x{} for window '{}'.",
@@ -275,15 +275,6 @@ void FSceneViewportManager::RenderPrepared(
     }
 }
 
-bool FSceneViewportManager::OnSurfaceInput(
-    const FApplicationEvent& Event,
-    SurfaceWindow& Window)
-{
-    (void)Event;
-    (void)Window;
-    // Input selection, focus, and capture routing are owned by Surface.
-    return false;
-}
 
 void FSceneViewportManager::OnSurfaceResize(
     SurfaceWindow& Window,
