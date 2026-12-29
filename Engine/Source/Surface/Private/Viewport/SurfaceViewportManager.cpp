@@ -259,7 +259,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         if (FocusedTarget && FocusedTarget != ModalTarget
             && FocusedTarget->IsInputTargetValid())
             FocusedTarget->OnSurfaceInput(Event, FIntPoint());
-        if (ModalTarget)
+        if (ModalTarget && ContainsInputTarget(ModalTarget))
             ModalTarget->OnSurfaceInput(Event, FIntPoint());
         SetHoveredTarget(nullptr);
         SetFocusedTarget(nullptr);
@@ -295,6 +295,8 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         CapturedTarget = nullptr;
         bCaptureReleaseRequested = true;
         SetFocusedTarget(ModalTarget);
+        if (!ContainsInputTarget(ModalTarget))
+            ModalTarget = nullptr;
     }
 
     // Native capture owns the entire input stream, including keyboard/text,
@@ -347,7 +349,11 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             return true;
 
         if (ModalTarget)
+        {
             SetFocusedTarget(ModalTarget);
+            if (!ContainsInputTarget(ModalTarget))
+                return true;
+        }
         const bool bHandled = Target->OnSurfaceInput(Event, LocalPoint);
         return Policy != ESurfaceInputPolicy::Observe || bHandled;
     }
