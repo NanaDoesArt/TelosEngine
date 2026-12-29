@@ -219,7 +219,7 @@ endforeach()
 list(APPEND SOURCE_FILES "${MODULE_REFLECTION_CPP}")
 
 # Target Runtime Registration
-add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES} ${PRIVATE_HEADER_FILES})
+add_library(${UNIQUE_TARGET_NAME} SHARED ${SOURCE_FILES} ${HEADER_FILES})
 
 # The workspace-level reflection prebuild target generates this source before compilation.
 target_compile_definitions(${UNIQUE_TARGET_NAME} PRIVATE

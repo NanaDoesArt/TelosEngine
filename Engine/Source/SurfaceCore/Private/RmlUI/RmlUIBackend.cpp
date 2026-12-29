@@ -122,7 +122,7 @@ namespace
     }
 }
 
-class FSurfaceDocumentImpl final : public ISurfaceDocument
+class FSurfaceDocumentImpl : public ISurfaceDocument
 {
 public:
     FSurfaceDocumentImpl(
@@ -149,7 +149,7 @@ private:
     Rml::ElementDocument* Document = nullptr;
 };
 
-class FRmlUISurfaceRuntimeBackend final : public ISurfaceRuntimeBackend
+class FRmlUISurfaceRuntimeBackend : public ISurfaceRuntimeBackend
 {
 public:
     ~FRmlUISurfaceRuntimeBackend() override;
@@ -224,7 +224,7 @@ public:
         return bBuilt;
     }
 
-    std::recursive_mutex Mutex;
+    mutable std::recursive_mutex Mutex;
     FRmlUISystemInterface SystemInterface;
     FRmlUIFileInterface FileInterface;
     FRmlUIRenderInterface Renderer;
@@ -243,7 +243,7 @@ private:
 
 FRmlUISurfaceRuntimeBackend* FRmlUISurfaceRuntimeBackend::GActiveManager = nullptr;
 
-class FSurfaceContextImpl final : public ISurfaceContext
+class FSurfaceContextImpl : public ISurfaceContext
 {
 public:
     FSurfaceContextImpl(
@@ -510,7 +510,7 @@ void FRmlUISurfaceRuntimeBackend::Shutdown()
 
         TELOS_LOG(LogCore, Warning,
             "[SurfaceCore] RmlUi refused to remove context '{}'; it will be released by Rml::Shutdown().",
-            Contexts.back()->GetName());
+            Contexts.back()->GetName().CStr());
         Contexts.back()->InvalidateDocuments();
         Contexts.back()->Context = nullptr;
         Contexts.pop_back();

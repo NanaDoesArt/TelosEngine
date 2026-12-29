@@ -11,7 +11,7 @@
 #include <vector>
 #include <utility>
 
-struct FRmlUIRenderInterface::FImpl final : Rml::RenderInterface
+struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
 {
     ISurfaceResourceProvider* ResourceProvider = nullptr;
     FSurfaceDrawList* CurrentDrawList = nullptr;

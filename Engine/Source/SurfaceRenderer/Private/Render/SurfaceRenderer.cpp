@@ -74,7 +74,7 @@ float4 PSMain(FragmentInput input) : SV_Target0
 )";
 }
 
-class FSurfaceRenderer final : public ISurfaceRenderer
+class FSurfaceRenderer : public ISurfaceRenderer
 {
 public:
     FSurfaceRenderer(FRenderDevice& InDevice, IShaderProgramFactory& InShaderPrograms)

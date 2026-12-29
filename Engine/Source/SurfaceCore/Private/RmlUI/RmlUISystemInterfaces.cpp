@@ -2,31 +2,23 @@
 
 #include "Core.h"
 #include "Content/SurfaceResourceProvider.h"
+#include "Misc/FileSystem.h"
+#include "HAL/PlatformTime.h"
 
 #include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 
 namespace
 {
-    const std::chrono::steady_clock::time_point GStartTime = std::chrono::steady_clock::now();
-
     struct FRmlUIFile
     {
-        FILE* Stream = nullptr;
-        TArray<uint8_t> Memory;
+        TArray<uint8_t> Contents;
         size_t Position = 0;
-
-        ~FRmlUIFile()
-        {
-            if (Stream)
-                std::fclose(Stream);
-        }
     };
 
     FRmlUIFile* ToFile(Rml::FileHandle Handle)
@@ -35,13 +27,19 @@ namespace
     }
 }
 
-struct FRmlUISystemInterface::FImpl final : Rml::SystemInterface
+struct FRmlUISystemInterface::FImpl : Rml::SystemInterface
 {
+    FImpl()
+        : StartTime(FPlatformTime::Seconds())
+    {
+    }
+
     double GetElapsedTime() override
     {
-        const auto Elapsed = std::chrono::steady_clock::now() - GStartTime;
-        return std::chrono::duration<double>(Elapsed).count();
+        return FPlatformTime::Seconds() - StartTime;
     }
+
+    double StartTime = 0.0;
 
     bool LogMessage(Rml::Log::Type Type, const Rml::String& Message) override
     {
@@ -55,7 +53,7 @@ struct FRmlUISystemInterface::FImpl final : Rml::SystemInterface
             TELOS_LOG(LogCore, Warning, "[RmlUi] {}", Message.c_str());
             break;
         case Rml::Log::LT_DEBUG:
-            TELOS_LOG(LogCore, Debug, "[RmlUi] {}", Message.c_str());
+            TELOS_LOG(LogCore, Trace, "[RmlUi] {}", Message.c_str());
             break;
         case Rml::Log::LT_ALWAYS:
         case Rml::Log::LT_INFO:
@@ -67,27 +65,26 @@ struct FRmlUISystemInterface::FImpl final : Rml::SystemInterface
     }
 };
 
-struct FRmlUIFileInterface::FImpl final : Rml::FileInterface
+struct FRmlUIFileInterface::FImpl : Rml::FileInterface
 {
     ISurfaceResourceProvider* ResourceProvider = nullptr;
 
     Rml::FileHandle Open(const Rml::String& Path) override
     {
         std::unique_ptr<FRmlUIFile> File = std::make_unique<FRmlUIFile>();
-        if (ResourceProvider
-            && ResourceProvider->LoadFile(FString(Path.c_str()), File->Memory))
+        const FString FilePath(Path.c_str());
+
+        if (!ResourceProvider
+            || !ResourceProvider->LoadFile(FilePath, File->Contents))
         {
-            return reinterpret_cast<Rml::FileHandle>(File.release());
+            uint64_t FileSize = 0;
+            if (!FFileSystem::GetFileSize(FilePath, FileSize)
+                || !FFileSystem::ReadFile(FilePath, File->Contents, FileSize))
+            {
+                return Rml::FileHandle{};
+            }
         }
 
-#if defined(_WIN32)
-        if (fopen_s(&File->Stream, Path.c_str(), "rb") != 0)
-            return nullptr;
-#else
-        File->Stream = std::fopen(Path.c_str(), "rb");
-        if (!File->Stream)
-            return nullptr;
-#endif
         return reinterpret_cast<Rml::FileHandle>(File.release());
     }
 
@@ -102,15 +99,12 @@ struct FRmlUIFileInterface::FImpl final : Rml::FileInterface
         if (!File || !Buffer || Size == 0)
             return 0;
 
-        if (File->Stream)
-            return std::fread(Buffer, 1, Size, File->Stream);
-
-        const size_t Length = static_cast<size_t>(File->Memory.Num());
+        const size_t Length = static_cast<size_t>(File->Contents.Num());
         if (File->Position >= Length)
             return 0;
 
         const size_t Count = std::min(Size, Length - File->Position);
-        std::memcpy(Buffer, File->Memory.GetData() + File->Position, Count);
+        std::memcpy(Buffer, File->Contents.GetData() + File->Position, Count);
         File->Position += Count;
         return Count;
     }
@@ -121,21 +115,21 @@ struct FRmlUIFileInterface::FImpl final : Rml::FileInterface
         if (!File)
             return false;
 
-        if (File->Stream)
-            return std::fseek(File->Stream, Offset, Origin) == 0;
-
         int64_t Base = 0;
         switch (Origin)
         {
         case SEEK_SET: Base = 0; break;
         case SEEK_CUR: Base = static_cast<int64_t>(File->Position); break;
-        case SEEK_END: Base = static_cast<int64_t>(File->Memory.Num()); break;
+        case SEEK_END: Base = static_cast<int64_t>(File->Contents.Num()); break;
         default: return false;
         }
 
         const int64_t NewPosition = Base + static_cast<int64_t>(Offset);
-        if (NewPosition < 0 || NewPosition > static_cast<int64_t>(File->Memory.Num()))
+        if (NewPosition < 0
+            || NewPosition > static_cast<int64_t>(File->Contents.Num()))
+        {
             return false;
+        }
 
         File->Position = static_cast<size_t>(NewPosition);
         return true;
@@ -144,12 +138,7 @@ struct FRmlUIFileInterface::FImpl final : Rml::FileInterface
     size_t Tell(Rml::FileHandle Handle) override
     {
         FRmlUIFile* File = ToFile(Handle);
-        if (!File)
-            return 0;
-        if (!File->Stream)
-            return File->Position;
-        const long Position = std::ftell(File->Stream);
-        return Position < 0 ? 0 : static_cast<size_t>(Position);
+        return File ? File->Position : 0;
     }
 };
 
@@ -157,15 +146,26 @@ FRmlUISystemInterface::FRmlUISystemInterface()
     : Impl(std::make_unique<FImpl>())
 {
 }
+
 FRmlUISystemInterface::~FRmlUISystemInterface() = default;
-void* FRmlUISystemInterface::GetInterface() const { return Impl.get(); }
+
+void* FRmlUISystemInterface::GetInterface() const
+{
+    return Impl.get();
+}
 
 FRmlUIFileInterface::FRmlUIFileInterface()
     : Impl(std::make_unique<FImpl>())
 {
 }
+
 FRmlUIFileInterface::~FRmlUIFileInterface() = default;
-void* FRmlUIFileInterface::GetInterface() const { return Impl.get(); }
+
+void* FRmlUIFileInterface::GetInterface() const
+{
+    return Impl.get();
+}
+
 void FRmlUIFileInterface::SetResourceProvider(ISurfaceResourceProvider* Provider)
 {
     if (Impl)
