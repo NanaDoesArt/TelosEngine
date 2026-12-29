@@ -97,10 +97,14 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         return true;
     }
 
+    const bool bKeyboardEvent = Event.IsKeyboard()
+        || Event.Type == EApplicationEventType::TextInput
+        || Event.Type == EApplicationEventType::TextEditing;
+
     // Pointer capture is exclusive: the captured target owns the complete
-    // pointer/keyboard stream until it releases capture or the window loses focus.
+    // pointer/keyboard/text stream until it releases capture or the window loses focus.
     const bool bCapturedInput = Window->IsPointerCaptured()
-        && (Event.IsMouse() || Event.IsKeyboard());
+        && (Event.IsMouse() || bKeyboardEvent);
 
     // UI hit testing and UI event dispatch happen together in SurfaceCore. The
     // context updates its hover target before dispatching button/wheel events;
@@ -108,9 +112,6 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     // This prevents the underlying scene viewport from receiving clicks through
     // visually interactive UI while still allowing clicks outside UI to reach it.
     const bool bHasUiKeyboardFocus = Window->HasSurfaceKeyboardFocus();
-    const bool bKeyboardEvent = Event.IsKeyboard()
-        || Event.Type == EApplicationEventType::TextInput
-        || Event.Type == EApplicationEventType::TextEditing;
     const bool bContentProcessed = !bCapturedInput
         && Window->ProcessSurfaceInput(Event);
     const bool bPointerOverContent = Event.IsMouse()
