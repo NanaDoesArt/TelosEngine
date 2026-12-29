@@ -103,7 +103,7 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
             bCaptureReleaseRequested = true;
         }
         if (HoveredTarget == &Target)
-            HoveredTarget = nullptr;
+            SetHoveredTarget(nullptr);
         InputTargets.RemoveAt(Index);
         return true;
     }
@@ -165,6 +165,19 @@ void FSurfaceViewportManager::SetFocusedTarget(ISurfaceInputTarget* Target)
 void FSurfaceViewportManager::ClearInputFocus()
 {
     SetFocusedTarget(nullptr);
+}
+
+void FSurfaceViewportManager::SetHoveredTarget(ISurfaceInputTarget* Target)
+{
+    if (HoveredTarget == Target)
+        return;
+
+    if (HoveredTarget)
+        HoveredTarget->OnSurfaceHoverChanged(false);
+
+    HoveredTarget = Target && Target->IsInputTargetValid() ? Target : nullptr;
+    if (HoveredTarget)
+        HoveredTarget->OnSurfaceHoverChanged(true);
 }
 
 bool FSurfaceViewportManager::CaptureFocusedTarget()
@@ -244,7 +257,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             FocusedTarget->OnSurfaceInput(Event, FIntPoint());
         if (ModalTarget)
             ModalTarget->OnSurfaceInput(Event, FIntPoint());
-        HoveredTarget = nullptr;
+        SetHoveredTarget(nullptr);
         SetFocusedTarget(nullptr);
         CapturedTarget = nullptr;
         bCaptureReleaseRequested = false;
@@ -298,7 +311,9 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             const FIntPoint LocalPoint = GetLocalPoint(*CapturedTarget);
             CapturedTarget->OnSurfaceInput(Event, LocalPoint);
             if (Event.Type == EApplicationEventType::MouseLeft)
-                HoveredTarget = nullptr;
+                SetHoveredTarget(nullptr);
+            else
+                SetHoveredTarget(CapturedTarget);
             return true;
         }
     }
@@ -347,7 +362,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         ISurfaceInputTarget* LeaveTarget = ModalTarget ? ModalTarget : HoveredTarget;
         if (LeaveTarget && LeaveTarget->IsInputTargetValid())
             LeaveTarget->OnSurfaceInput(Event, GetLocalPoint(*LeaveTarget));
-        HoveredTarget = nullptr;
+        SetHoveredTarget(nullptr);
         return LeaveTarget != nullptr;
     }
 
@@ -386,7 +401,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             || bHandled)
         {
             bRouted = true;
-            HoveredTarget = Target;
+            SetHoveredTarget(Target);
             break;
         }
         // Observe targets receive the event to refresh hover/gesture state, then
@@ -395,7 +410,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
     if (!bRouted)
     {
-        HoveredTarget = nullptr;
+        SetHoveredTarget(nullptr);
         if (Event.Type == EApplicationEventType::MouseButtonDown)
             SetFocusedTarget(nullptr);
     }
