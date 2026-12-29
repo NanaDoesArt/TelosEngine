@@ -135,8 +135,6 @@ void FSurfaceApplication::Shutdown()
         Windows.RemoveAt(Windows.Num() - 1);
     }
 
-    PendingEvents.Empty();
-
     WindowManager.Reset();
 
     // Window content contexts are removed before the runtime; GPU draw-list resources
@@ -302,6 +300,12 @@ SurfaceWindow* FSurfaceApplication::FindWindow(FWindowId Id) const
     return nullptr;
 }
 
+bool FSurfaceApplication::SetPointerCapture(FWindowId WindowId, bool bCapture)
+{
+    SurfaceWindow* Window = FindWindow(WindowId);
+    return Window && Window->SetPointerCapture(bCapture);
+}
+
 ISurfaceRenderer* FSurfaceApplication::GetSurfaceRenderer() const
 {
     return SurfaceRenderer.Get();
@@ -375,16 +379,14 @@ void FSurfaceApplication::Tick()
         }
     }
 
-    // Dispatch Surface content first, then the configured Surface/game input handler. Only
-    // unconsumed events escape to Engine::OnApplicationEvent.
+    // Every platform event is routed within Surface. Content may decline an event
+    // and allow the configured viewport/input handler to receive it, but no event
+    // escapes this ownership boundary into Engine or World dispatch.
     {
         auto RenderStateLock = LockRenderState();
-        for (FApplicationEvent& Event : NewEvents)
-        {
-            const bool bConsumed = WindowManager && WindowManager->RouteEvent(Event);
-            if (!bConsumed)
-                PendingEvents.Add(eastl::move(Event));
-        }
+        for (const FApplicationEvent& Event : NewEvents)
+            if (WindowManager)
+                WindowManager->RouteEvent(Event);
     }
 }
 
@@ -458,14 +460,4 @@ void FSurfaceApplication::Render(float DeltaSeconds)
 bool FSurfaceApplication::IsExitRequested() const
 {
     return bInitialized && FApplication::Get().IsExitRequested();
-}
-
-void FSurfaceApplication::DrainEvents(TArray<FApplicationEvent>& OutEvents)
-{
-    for (FApplicationEvent& Event : PendingEvents)
-    {
-        OutEvents.Add(eastl::move(Event));
-    }
-
-    PendingEvents.Empty();
 }
