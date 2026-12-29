@@ -172,8 +172,8 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
                 break;
             }
         }
-        if (Window && !bHasOtherViewportsForWindow && Window->GetInputHandler() == this)
-            Window->SetInputHandler(nullptr);
+        if (Window && !bHasOtherViewportsForWindow && Window->GetWindowHandler() == this)
+            Window->SetWindowHandler(nullptr);
 
         Viewport.Destroy();
         Entries.RemoveAt(Index);
@@ -203,8 +203,8 @@ void FSceneViewportManager::DestroyAllViewports()
             Entry.Window->GetViewportManager()->RemoveViewport(*Entry.SurfaceLayer.Get());
         Entry.SurfaceLayer.Reset();
 
-        if (Entry.Window && Entry.Window->GetInputHandler() == this)
-            Entry.Window->SetInputHandler(nullptr);
+        if (Entry.Window && Entry.Window->GetWindowHandler() == this)
+            Entry.Window->SetWindowHandler(nullptr);
 
         Entry.Viewport->Destroy();
     }
