@@ -34,4 +34,5 @@ public:
         const FApplicationEvent& Event,
         const FIntPoint& LocalPoint) = 0;
     virtual void OnSurfaceFocusChanged(bool bFocused) { (void)bFocused; }
+    virtual void OnSurfaceHoverChanged(bool bHovered) { (void)bHovered; }
 };
