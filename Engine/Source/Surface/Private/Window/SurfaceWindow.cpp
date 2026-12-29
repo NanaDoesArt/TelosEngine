@@ -133,6 +133,11 @@ private:
     FIntPoint LogicalSize;
 };
 
+SurfaceWindow::SurfaceWindow(const FSurfaceWindowDefinition& InDefinition)
+    : Definition(InDefinition)
+{
+}
+
 SurfaceWindow::~SurfaceWindow()
 {
     DestroyRenderObjects();

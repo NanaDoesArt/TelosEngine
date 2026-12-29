@@ -36,8 +36,7 @@ struct FSurfaceWindowDefinition
 class Surface_API SurfaceWindow : public SurfaceCompoundWidget
 {
 public:
-    explicit SurfaceWindow(const FSurfaceWindowDefinition& InDefinition = FSurfaceWindowDefinition())
-        : Definition(InDefinition) {}
+    explicit SurfaceWindow(const FSurfaceWindowDefinition& InDefinition = FSurfaceWindowDefinition());
     ~SurfaceWindow() override;
 
     const FString& GetTitle() const { return Definition.Title; }
