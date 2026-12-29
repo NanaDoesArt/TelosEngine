@@ -11,6 +11,8 @@ set(PUBLIC_DEPENDENCY_MODULES
 set(PRIVATE_DEPENDENCY_MODULES
     Engine::Config
     Engine::RHI
+    Engine::Surface
+    Engine::SurfaceCore
 )
 
 set(PUBLIC_THIRD_PARTY_DEPENDENCIES

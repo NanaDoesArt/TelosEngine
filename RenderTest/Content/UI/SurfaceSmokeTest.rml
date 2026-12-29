@@ -1,0 +1,14 @@
+<rml>
+<head>
+    <title>Surface Content Smoke Test</title>
+    <link type="text/rcss" href="/Project/UI/SurfaceSmokeTest.rcss" />
+</head>
+<body>
+    <div id="surface-panel">
+        <div id="top-rail"></div>
+        <img id="texture-swatch" src="/Project/RenderTest/Textures/NeutralGray" />
+        <div id="interaction-target"></div>
+        <div id="lower-rail"></div>
+    </div>
+</body>
+</rml>

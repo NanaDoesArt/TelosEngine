@@ -1,0 +1,65 @@
+body {
+    width: 100%;
+    height: 100%;
+    margin: 0px;
+    padding: 0px;
+    background-color: transparent;
+}
+
+#surface-panel {
+    position: absolute;
+    left: 24px;
+    top: 24px;
+    width: 332px;
+    height: 176px;
+    background-color: #111a28;
+    border: 2px solid #536780;
+    border-radius: 10px;
+}
+
+#top-rail {
+    position: absolute;
+    left: 18px;
+    top: 18px;
+    width: 296px;
+    height: 6px;
+    background-color: #76c5d2;
+}
+
+#texture-swatch {
+    position: absolute;
+    left: 20px;
+    top: 48px;
+    width: 72px;
+    height: 72px;
+    border: 2px solid #7188a2;
+}
+
+#interaction-target {
+    position: absolute;
+    left: 124px;
+    top: 48px;
+    width: 184px;
+    height: 72px;
+    background-color: #263d58;
+    border: 2px solid #526e8d;
+    border-radius: 8px;
+}
+
+#interaction-target:hover {
+    background-color: #36778a;
+    border-color: #a0e2eb;
+}
+
+#interaction-target:active {
+    background-color: #875477;
+}
+
+#lower-rail {
+    position: absolute;
+    left: 18px;
+    top: 144px;
+    width: 296px;
+    height: 8px;
+    background-color: #354960;
+}

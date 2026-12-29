@@ -48,6 +48,7 @@ private:
     RPROPERTY(Config)
     bool SingleMeshTriangleBenchmark = true;
 
+    bool InitializeSurfaceSmokeTest();
     bool InitializeLightingCubeScene();
     bool InitializeTestAssets();
     bool InitializeRenderTests();

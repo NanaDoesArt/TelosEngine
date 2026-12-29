@@ -17,6 +17,10 @@
 #include "RHI/Primitives.h"
 #include "Logging/Log.h"
 #include "Math/Math.h"
+#include "Application/SurfaceApplication.h"
+#include "Window/SurfaceWindow.h"
+#include "Content/SurfaceContext.h"
+#include "Content/SurfaceDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -2233,6 +2237,14 @@ void RRenderTestEngine::Init()
             TELOS_LOG(LogCore, Error,
                 "[RenderTest] Failed to initialize the isolated lighting-cube scene.");
             RequestExit(1);
+            return;
+        }
+
+        if (!InitializeSurfaceSmokeTest())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest] Failed to initialize the Surface content smoke test.");
+            RequestExit(1);
         }
         return;
     }
@@ -2246,6 +2258,14 @@ void RRenderTestEngine::Init()
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest] Failed to load authored assets or create the render-test reference scene.");
+        RequestExit(1);
+        return;
+    }
+
+    if (!InitializeSurfaceSmokeTest())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest] Failed to initialize the Surface content smoke test.");
         RequestExit(1);
         return;
     }
@@ -2273,6 +2293,48 @@ void RRenderTestEngine::Init()
             "[RenderTest] Single-mesh benchmark active; visual/resource stress suites are disabled.");
     }
     bRenderTestsInitialized = true;
+}
+
+bool RRenderTestEngine::InitializeSurfaceSmokeTest()
+{
+    FSurfaceApplication& Application = FSurfaceApplication::Get();
+    const TArray<TSharedRef<SurfaceWindow>>& Windows = Application.GetWindows();
+    if (Windows.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] No Surface window is available for the content test.");
+        return false;
+    }
+
+    ISurfaceContext* Context = Windows[0]->GetSurfaceContext();
+    if (!Context)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] The main window has no SurfaceCore content context.");
+        return false;
+    }
+
+    ISurfaceDocument* Document =
+        Context->LoadDocument(FString("/Project/UI/SurfaceSmokeTest.rml"));
+    if (!Document || !Document->IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not load /Project/UI/SurfaceSmokeTest.rml.");
+        return false;
+    }
+
+    Document->Show();
+    if (!Document->IsVisible())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] The Surface smoke-test document did not become visible.");
+        return false;
+    }
+
+    TELOS_LOG(LogCore, Info,
+        "[RenderTest/Surface] Loaded the project UI document and its /Project texture. "
+        "Move the pointer over the right-hand tile to exercise Surface input routing.");
+    return true;
 }
 
 bool RRenderTestEngine::InitializeLightingCubeScene()
