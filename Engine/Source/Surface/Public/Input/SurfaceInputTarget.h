@@ -26,6 +26,7 @@ public:
     virtual bool IsInputTargetValid() const = 0;
     virtual FIntRect GetInputRect() const = 0;
     virtual int32_t GetInputPriority() const = 0;
+    virtual bool HasInputKeyboardFocus() const { return false; }
     virtual ESurfaceInputPolicy GetInputPolicy(
         const FApplicationEvent& Event,
         const FIntPoint& LocalPoint) const = 0;
