@@ -1,0 +1,34 @@
+#pragma once
+
+#include "SurfaceAPI.h"
+#include "Application/ApplicationEvent.h"
+#include "Math/IntPoint.h"
+#include "Math/IntRect.h"
+
+// Input policy is independent of visual composition. Targets are queried from
+// highest priority to lowest priority; a pass-through target never owns input.
+enum class ESurfaceInputPolicy : uint8_t
+{
+    PassThrough,
+    Observe,
+    Handle,
+    Block,
+    Modal
+};
+
+class Surface_API ISurfaceInputTarget
+{
+public:
+    virtual ~ISurfaceInputTarget() = default;
+
+    virtual bool IsInputTargetValid() const = 0;
+    virtual FIntRect GetInputRect() const = 0;
+    virtual int32_t GetInputPriority() const = 0;
+    virtual ESurfaceInputPolicy GetInputPolicy(
+        const FApplicationEvent& Event,
+        const FIntPoint& LocalPoint) const = 0;
+    virtual bool OnSurfaceInput(
+        const FApplicationEvent& Event,
+        const FIntPoint& LocalPoint) = 0;
+    virtual void OnSurfaceFocusChanged(bool bFocused) { (void)bFocused; }
+};
