@@ -30,6 +30,7 @@ public:
     // True while a UI control owns keyboard focus. Surface uses this to keep
     // keyboard/text events from leaking into the underlying scene target.
     virtual bool HasKeyboardFocus() const { return false; }
+    virtual void ClearKeyboardFocus() {}
     // True while a modal document is visible; Surface routes all input exclusively to this context.
     virtual bool IsModal() const { return false; }
     virtual const FString& GetName() const = 0;
