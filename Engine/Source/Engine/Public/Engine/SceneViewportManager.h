@@ -51,11 +51,6 @@ public:
     void OnSurfaceResize(SurfaceWindow& Window, uint32_t Width, uint32_t Height) override;
     void OnSurfaceWindowDestroyed(SurfaceWindow& Window) override;
 
-    void HandleViewportInput(
-        FSceneViewport& Viewport,
-        const FApplicationEvent& Event,
-        const FIntPoint& LocalPoint);
-
     FSceneViewport* GetViewportUnderPoint(
         SurfaceWindow& Window,
         float WindowX,
@@ -82,9 +77,6 @@ private:
         TSharedRef<FSceneViewport> Viewport;
         TUniquePtr<FSurfaceTextureViewport> SurfaceLayer;
         SurfaceWindow* Window = nullptr;
-        FDelegateHandle InputHandle;
-        FDelegateHandle SurfaceInputHandle;
-        FDelegateHandle SurfaceFocusHandle;
     };
 
     TArray<FViewportEntry> Entries;
