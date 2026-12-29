@@ -41,6 +41,7 @@ public:
 private:
     int32_t FindInsertIndex(int32_t SortOrder) const;
     void SetFocusedTarget(ISurfaceInputTarget* Target);
+    void SetHoveredTarget(ISurfaceInputTarget* Target);
     FIntPoint ToLogicalPoint(const FIntPoint& SurfacePoint) const;
 
     FSurfaceCompositor& Compositor;
