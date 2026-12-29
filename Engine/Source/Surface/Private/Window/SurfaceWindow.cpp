@@ -221,7 +221,22 @@ bool SurfaceWindow::HasSurfaceKeyboardFocus() const
 
 bool SurfaceWindow::SetPointerCapture(bool bCapture)
 {
-    return NativeWindow && NativeWindow->SetRelativeMouseMode(bCapture);
+    if (!NativeWindow)
+    {
+        if (!bCapture && ViewportManager)
+            ViewportManager->ReleasePointerCapture();
+        return false;
+    }
+
+    const bool bSuccess = NativeWindow->SetRelativeMouseMode(bCapture);
+    if (ViewportManager)
+    {
+        if (bCapture && bSuccess)
+            ViewportManager->CaptureFocusedTarget();
+        else if (!bCapture)
+            ViewportManager->ReleasePointerCapture();
+    }
+    return bSuccess;
 }
 
 bool SurfaceWindow::IsPointerCaptured() const
