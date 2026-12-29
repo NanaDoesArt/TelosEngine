@@ -256,6 +256,19 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
     if (bKeyboardEvent)
     {
+        if (!ModalTarget)
+        {
+            for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+            {
+                ISurfaceInputTarget* Candidate = InputTargets[Index];
+                if (Candidate && Candidate->IsInputTargetValid()
+                    && Candidate->HasInputKeyboardFocus())
+                {
+                    SetFocusedTarget(Candidate);
+                    break;
+                }
+            }
+        }
         ISurfaceInputTarget* Target = ModalTarget ? ModalTarget : FocusedTarget;
         if (!Target || !Target->IsInputTargetValid())
             return false;
