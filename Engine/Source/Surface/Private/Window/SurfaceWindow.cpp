@@ -56,6 +56,10 @@ public:
     bool IsInputTargetValid() const override { return IsValid(); }
     FIntRect GetInputRect() const override { return FIntRect(0, 0, InputSize.X, InputSize.Y); }
     int32_t GetInputPriority() const override { return 10000; }
+    bool HasInputKeyboardFocus() const override
+    {
+        return SurfaceContext && SurfaceContext->HasKeyboardFocus();
+    }
     ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent& Event, const FIntPoint&) const override
     {
         if (!SurfaceContext)
