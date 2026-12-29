@@ -52,6 +52,7 @@ public:
     }
 
     bool IsValid() const { return SurfaceContext != nullptr; }
+    void SetInputSize(const FIntPoint& Size) { InputSize = Size; }
     bool IsInputTargetValid() const override { return IsValid(); }
     FIntRect GetInputRect() const override { return FIntRect(0, 0, InputSize.X, InputSize.Y); }
     int32_t GetInputPriority() const override { return 10000; }
@@ -329,7 +330,10 @@ bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
         FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
     ViewportManager->ResizeViewports(GameSize);
     if (ContentLayer)
+    {
         ContentLayer->Resize(GetContentResolution(), ContentScale);
+        ContentLayer->SetInputSize(GetGameResolution());
+    }
     return true;
 }
 
