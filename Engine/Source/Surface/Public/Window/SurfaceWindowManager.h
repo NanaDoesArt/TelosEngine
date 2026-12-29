@@ -10,9 +10,9 @@ class SurfaceWindow;
 // Application-level Surface window registry and input router.
 //
 // It owns no windows and performs no rendering. It maps an event's FWindowId to the
-// Surface window, tracks the focused window, and hands the event to that window's
-// input handler. Per-window viewport hit-testing belongs to FSurfaceViewportManager;
-// scene-specific policy belongs to FSceneViewportManager.
+// Surface window and tracks the focused window. Per-window hit testing, target
+// priority, pass-through/block/modal policy, focus, and capture are owned by
+// FSurfaceViewportManager; Engine registers scene viewports as ordinary targets.
 // ==============================================================================
 class Surface_API FSurfaceWindowManager
 {
