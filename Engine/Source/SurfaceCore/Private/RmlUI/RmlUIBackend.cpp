@@ -177,6 +177,9 @@ public:
             Rml::SetRenderInterface(nullptr);
             Rml::SetFileInterface(nullptr);
             Rml::SetSystemInterface(nullptr);
+            ResourceProvider = nullptr;
+            Renderer.SetResourceProvider(nullptr);
+            FileInterface.SetResourceProvider(nullptr);
             TELOS_LOG(LogCore, Error, "[SurfaceCore] RmlUi initialization failed.");
             return false;
         }
@@ -495,6 +498,9 @@ void FRmlUISurfaceRuntimeBackend::Shutdown()
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     if (!bInitialized)
     {
+        ResourceProvider = nullptr;
+        Renderer.SetResourceProvider(nullptr);
+        FileInterface.SetResourceProvider(nullptr);
         return;
     }
 
