@@ -1,6 +1,13 @@
 #pragma once
 
 #include "SurfaceRendererAPI.h"
+#include "SurfaceCore.h"
+#include "Templates/SmartPointer.h"
 
-// Module-wide public header, and the module's precompiled header.
-// Add module-wide includes here; put classes in their own headers.
+class FRenderDevice;
+class IShaderProgramFactory;
+
+// Creates the active RenderCore-backed implementation of the SurfaceCore renderer contract.
+SurfaceRenderer_API TUniquePtr<ISurfaceRenderer> CreateSurfaceRenderer(
+    FRenderDevice& Device,
+    IShaderProgramFactory& ShaderPrograms);

@@ -11,12 +11,12 @@
 #include "Widget/SurfaceCompoundWidget.h"
 
 class FSurfaceApplication;
-class FSurfaceRenderer;
+class ISurfaceRenderer;
 class FSurfaceWindowManager;
-class FSurfaceUIRenderLayer;
+class FSurfaceContentLayer;
 class FRenderDevice;
-class FUIManager;
-class IUIContext;
+class FSurfaceRuntime;
+class ISurfaceContext;
 class ISurfaceInputHandler;
 
 struct FSurfaceWindowDefinition
@@ -24,9 +24,9 @@ struct FSurfaceWindowDefinition
     FString Title = "Surface Window";
     FVector2D ClientSize = FVector2D(1280.0f, 720.0f);
     FIntPoint GameResolution = FIntPoint(0, 0);
-    // UI uses a separate coordinate space. Zero selects native drawable
+    // Surface content uses a separate coordinate space. Zero selects native drawable
     // resolution instead of inheriting a potentially low-resolution scene size.
-    FIntPoint UIResolution = FIntPoint(0, 0);
+    FIntPoint ContentResolution = FIntPoint(0, 0);
     bool bVSync = false;
     ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear;
     bool bResizable = true;
@@ -53,10 +53,10 @@ public:
         GetFramebufferSize(Width, Height);
         return FIntPoint(Width, Height);
     }
-    FIntPoint GetUIResolution() const
+    FIntPoint GetContentResolution() const
     {
-        if (Definition.UIResolution.X > 0 && Definition.UIResolution.Y > 0)
-            return Definition.UIResolution;
+        if (Definition.ContentResolution.X > 0 && Definition.ContentResolution.Y > 0)
+            return Definition.ContentResolution;
         if (LastFramebufferWidth > 0 && LastFramebufferHeight > 0)
             return FIntPoint(LastFramebufferWidth, LastFramebufferHeight);
         int32 Width = 0;
@@ -88,7 +88,7 @@ public:
     FSurfaceCompositor* GetCompositor() const { return Compositor.Get(); }
     FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
     FRenderDevice* GetRenderDevice() const;
-    IUIContext* GetUIContext() const;
+    ISurfaceContext* GetSurfaceContext() const;
 
     void SetInputHandler(ISurfaceInputHandler* InHandler) { InputHandler = InHandler; }
     ISurfaceInputHandler* GetInputHandler() const { return InputHandler; }
@@ -100,7 +100,6 @@ public:
 
 private:
     friend class FSurfaceApplication;
-    friend class FSurfaceRenderer;
     friend class FSurfaceWindowManager;
 
     FWindowDefinition MakeNativeDefinition() const
@@ -117,11 +116,11 @@ private:
     void AttachNativeWindow(FWindow* InWindow) { NativeWindow = InWindow; }
     void DetachNativeWindow() { NativeWindow = nullptr; }
 
-    bool CreateRenderObjects(FRenderDevice& Device, uint32_t Width, uint32_t Height, FUIManager* UIManager);
+    bool CreateRenderObjects(FRenderDevice& Device, uint32_t Width, uint32_t Height, FSurfaceRuntime* Runtime, ISurfaceRenderer* Renderer);
     void DestroyRenderObjects();
     bool ResizeRenderObjects(uint32_t Width, uint32_t Height);
-    bool ProcessUIInput(const FApplicationEvent& Event);
-    void UpdateUI();
+    bool ProcessSurfaceInput(const FApplicationEvent& Event);
+    void UpdateContent();
 
     FSurfaceWindowDefinition Definition;
     FWindow* NativeWindow = nullptr;
@@ -132,7 +131,7 @@ private:
     TUniquePtr<FSurfaceRenderTarget> RenderTarget;
     TUniquePtr<FSurfaceCompositor> Compositor;
     TUniquePtr<FSurfaceViewportManager> ViewportManager;
-    TUniquePtr<FSurfaceUIRenderLayer> UILayer;
+    TUniquePtr<FSurfaceContentLayer> ContentLayer;
     ISurfaceInputHandler* InputHandler = nullptr;
 };
 
@@ -145,7 +144,7 @@ public:
     TSurfaceBuilder& Title(const FString& InTitle) { Definition.Title = InTitle; return *this; }
     TSurfaceBuilder& ClientSize(const FVector2D& InSize) { Definition.ClientSize = InSize; return *this; }
     TSurfaceBuilder& GameResolution(const FIntPoint& InSize) { Definition.GameResolution = InSize; return *this; }
-    TSurfaceBuilder& UIResolution(const FIntPoint& InSize) { Definition.UIResolution = InSize; return *this; }
+    TSurfaceBuilder& ContentResolution(const FIntPoint& InSize) { Definition.ContentResolution = InSize; return *this; }
     TSurfaceBuilder& VSync(bool bEnabled) { Definition.bVSync = bEnabled; return *this; }
     TSurfaceBuilder& UpscalingFilter(ERenderUpscalingFilter Filter) { Definition.UpscalingFilter = Filter; return *this; }
     TSurfaceBuilder& Resizable(bool bEnabled) { Definition.bResizable = bEnabled; return *this; }

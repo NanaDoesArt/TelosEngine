@@ -1,0 +1,37 @@
+#pragma once
+
+#include "SurfaceCoreAPI.h"
+#include "Input/SurfaceInputEvent.h"
+#include "Math/IntPoint.h"
+#include "Containers/String.h"
+#include "Rendering/SurfaceDrawList.h"
+
+class ISurfaceDocument;
+
+class SurfaceCore_API ISurfaceContext
+{
+public:
+    virtual ~ISurfaceContext() = default;
+
+    virtual ISurfaceDocument* LoadDocument(const FString& Path) = 0;
+    virtual ISurfaceDocument* LoadDocumentFromMemory(
+        const FString& Markup,
+        const FString& SourceName = FString("[memory document]")) = 0;
+
+    virtual void Resize(const FIntPoint& Size, float DensityScale = 1.0f) = 0;
+    virtual bool ProcessInputEvent(const FSurfaceInputEvent& Event) = 0;
+    virtual bool Update() = 0;
+
+    // Builds CPU-side render data. Implementations must not issue GPU commands.
+    virtual bool BuildDrawList(FSurfaceDrawList& OutDrawList) = 0;
+
+    virtual bool IsPointerOverContent() const = 0;
+    virtual const FString& GetName() const = 0;
+};
+
+struct FSurfaceContextDesc
+{
+    FString Name = "SurfaceContext";
+    FIntPoint Size = FIntPoint(1280, 720);
+    float DensityScale = 1.0f;
+};

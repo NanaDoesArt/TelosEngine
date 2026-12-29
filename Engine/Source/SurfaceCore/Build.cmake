@@ -4,8 +4,6 @@ set(MODULE_PACKAGE_PATH "/Engine/SurfaceCore")
 
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
-        Engine::Application
-        Engine::RenderCore
 )
 
 set(PRIVATE_DEPENDENCY_MODULES

@@ -6,56 +6,71 @@
 
 #include <cstdio>
 
-class FSurfaceUIRenderLayer final : public ISurfaceRenderLayer
+class FSurfaceContentLayer final : public ISurfaceRenderLayer
 {
 public:
-    FSurfaceUIRenderLayer(FSurfaceCompositor& InCompositor, FUIManager& InUIManager,
-        FWindowId WindowId, const FIntPoint& InLogicalSize, float DensityScale)
-        : Compositor(&InCompositor), UIManager(&InUIManager), LogicalSize(InLogicalSize)
+    FSurfaceContentLayer(
+        FSurfaceCompositor& InCompositor,
+        FSurfaceRuntime& InRuntime,
+        ISurfaceRenderer& InRenderer,
+        FWindowId WindowId,
+        const FIntPoint& InLogicalSize,
+        float DensityScale)
+        : Compositor(&InCompositor), Runtime(&InRuntime), Renderer(&InRenderer),
+          LogicalSize(InLogicalSize)
     {
         char ContextName[48]{};
         std::snprintf(ContextName, sizeof(ContextName), "SurfaceWindow_%u", WindowId);
-        FUIContextDesc Desc;
+        FSurfaceContextDesc Desc;
         Desc.Name = ContextName;
         Desc.Size = LogicalSize;
         Desc.DensityScale = DensityScale;
-        UIContext = UIManager->CreateContext(Desc);
-        if (!UIContext)
+        SurfaceContext = Runtime->CreateContext(Desc);
+        if (!SurfaceContext)
         {
-            TELOS_LOG(LogCore, Warning, "[Surface] Failed to create the UI context for window {}.", WindowId);
+            TELOS_LOG(LogCore, Warning,
+                "[Surface] Failed to create the content context for window {}.", WindowId);
             return;
         }
         Compositor->AddLayer(this);
     }
 
-    ~FSurfaceUIRenderLayer() override
+    ~FSurfaceContentLayer() override
     {
         if (Compositor)
             Compositor->RemoveLayer(this);
-        if (UIManager && UIContext)
-            UIManager->DestroyContext(*UIContext);
-        UIContext = nullptr;
+        if (Runtime && SurfaceContext)
+            Runtime->DestroyContext(*SurfaceContext);
+        SurfaceContext = nullptr;
+        Runtime = nullptr;
+        Renderer = nullptr;
         Compositor = nullptr;
-        UIManager = nullptr;
     }
 
-    bool IsValid() const { return UIContext != nullptr; }
-    IUIContext* GetContext() const { return UIContext; }
-    const char* GetLayerName() const override { return "SurfaceUI"; }
+    bool IsValid() const { return SurfaceContext != nullptr; }
+    ISurfaceContext* GetContext() const { return SurfaceContext; }
+    const char* GetLayerName() const override { return "SurfaceContent"; }
     int32_t GetSortOrder() const override { return 10000; }
     void Render(FSurfaceRenderContext& Context) override { (void)Context; }
 
-    bool AddToRenderGraph(FRDGBuilder& Graph, FSurfaceRenderContext& Context,
-        FRDGTextureRef Output, bool bFinalLayer, bool bClearBeforeDraw) override
+    bool AddToRenderGraph(
+        FRDGBuilder& Graph,
+        FSurfaceRenderContext& Context,
+        FRDGTextureRef Output,
+        bool bFinalLayer,
+        bool bClearBeforeDraw) override
     {
         (void)bClearBeforeDraw;
-        if (!UIContext || !Output || LogicalSize.X <= 0 || LogicalSize.Y <= 0)
+        if (!SurfaceContext || !Renderer || !Renderer->IsInitialized()
+            || !Output || LogicalSize.X <= 0 || LogicalSize.Y <= 0)
+        {
             return false;
+        }
 
         const FIntRect PhysicalRect = Context.Target.GetRect();
         const FIntPoint ContextLogicalSize = LogicalSize;
         FRDGPassDesc PassDesc;
-        PassDesc.Name = "SurfaceUI";
+        PassDesc.Name = "SurfaceContent";
         PassDesc.Type = ERDGPassType::Graphics;
         FRDGTextureAccess& OutputAccess = PassDesc.Textures.Emplace();
         OutputAccess.Texture = Output;
@@ -64,15 +79,27 @@ public:
         PassDesc.Execute.BindLambda(
             [this, Output, PhysicalRect, ContextLogicalSize, bFinalLayer](FRDGPassContext& PassContext)
             {
+                FSurfaceDrawList DrawList;
+                if (!SurfaceContext || !Renderer
+                    || !SurfaceContext->BuildDrawList(DrawList))
+                {
+                    return false;
+                }
+
                 FRenderPass* Pass = PassContext.BeginRenderPass(Output, PhysicalRect, false);
                 if (!Pass)
                     return false;
-                const FUIRenderContext UIRenderContext{*Pass, ContextLogicalSize, PhysicalRect};
-                if (!UIContext || !UIContext->Render(UIRenderContext))
+
+                FSurfaceRendererContext RendererContext;
+                RendererContext.NativeCommandContext = Pass;
+                RendererContext.LogicalSize = ContextLogicalSize;
+                RendererContext.PhysicalRect = PhysicalRect;
+                if (!Renderer->Render(DrawList, RendererContext))
                 {
                     PassContext.AbortRenderPass();
                     return false;
                 }
+
                 return PassContext.EndRenderPass(bFinalLayer);
             });
         return Graph.AddPass(PassDesc);
@@ -83,23 +110,26 @@ public:
         if (InLogicalSize.X <= 0 || InLogicalSize.Y <= 0)
             return;
         LogicalSize = InLogicalSize;
-        if (UIContext)
-            UIContext->Resize(LogicalSize, DensityScale);
+        if (SurfaceContext)
+            SurfaceContext->Resize(LogicalSize, DensityScale);
     }
-    bool ProcessInputEvent(const FApplicationEvent& Event)
+
+    bool ProcessInputEvent(const FSurfaceInputEvent& Event)
     {
-        return UIContext && UIContext->ProcessInputEvent(Event);
+        return SurfaceContext && SurfaceContext->ProcessInputEvent(Event);
     }
+
     void Update()
     {
-        if (UIContext)
-            UIContext->Update();
+        if (SurfaceContext)
+            SurfaceContext->Update();
     }
 
 private:
     FSurfaceCompositor* Compositor = nullptr;
-    FUIManager* UIManager = nullptr;
-    IUIContext* UIContext = nullptr;
+    FSurfaceRuntime* Runtime = nullptr;
+    ISurfaceRenderer* Renderer = nullptr;
+    ISurfaceContext* SurfaceContext = nullptr;
     FIntPoint LogicalSize;
 };
 
@@ -113,13 +143,13 @@ FRenderDevice* SurfaceWindow::GetRenderDevice() const
     return RenderTarget ? RenderTarget->GetResource().GetRenderDevice() : nullptr;
 }
 
-IUIContext* SurfaceWindow::GetUIContext() const
+ISurfaceContext* SurfaceWindow::GetSurfaceContext() const
 {
-    return UILayer ? UILayer->GetContext() : nullptr;
+    return ContentLayer ? ContentLayer->GetContext() : nullptr;
 }
 
 bool SurfaceWindow::CreateRenderObjects(
-    FRenderDevice& Device, uint32_t Width, uint32_t Height, FUIManager* UIManager)
+    FRenderDevice& Device, uint32_t Width, uint32_t Height, FSurfaceRuntime* UIManager)
 {
     DestroyRenderObjects();
     if (Width == 0 || Height == 0 || !GetNativeWindowHandle().IsValid())
@@ -156,17 +186,17 @@ bool SurfaceWindow::CreateRenderObjects(
 
     if (UIManager && UIManager->IsInitialized())
     {
-        UILayer = TUniquePtr<FSurfaceUIRenderLayer>(
-            new FSurfaceUIRenderLayer(*Compositor, *UIManager, GetWindowId(), GetUIResolution(), ContentScale));
-        if (!UILayer->IsValid())
-            UILayer.Reset();
+        ContentLayer = TUniquePtr<FSurfaceContentLayer>(
+            new FSurfaceContentLayer(*Compositor, *UIManager, GetWindowId(), GetContentResolution(), ContentScale));
+        if (!ContentLayer->IsValid())
+            ContentLayer.Reset();
     }
     return true;
 }
 
 void SurfaceWindow::DestroyRenderObjects()
 {
-    UILayer.Reset();
+    ContentLayer.Reset();
     ViewportManager.Reset();
     Compositor.Reset();
     RenderTarget.Reset();
@@ -187,26 +217,79 @@ bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
     ViewportManager->SetCoordinateSpace(
         FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
     ViewportManager->ResizeViewports(GameSize);
-    if (UILayer)
-        UILayer->Resize(GetUIResolution(), ContentScale);
+    if (ContentLayer)
+        ContentLayer->Resize(GetContentResolution(), ContentScale);
     return true;
 }
 
-bool SurfaceWindow::ProcessUIInput(const FApplicationEvent& Event)
+bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
 {
-    if (!UILayer)
+    if (!ContentLayer)
         return false;
 
     if (Event.Type == EApplicationEventType::WindowScaleChanged && Event.ContentScale > 0.0f)
     {
         ContentScale = Event.ContentScale;
-        UILayer->Resize(GetUIResolution(), ContentScale);
+        ContentLayer->Resize(GetContentResolution(), ContentScale);
     }
 
-    FApplicationEvent UIEvent = Event;
+    FSurfaceInputEvent SurfaceEvent;
+    SurfaceEvent.Modifiers = static_cast<ESurfaceInputModifier>(Event.Modifiers);
+    SurfaceEvent.Key = static_cast<ESurfaceKey>(Event.Key);
+    SurfaceEvent.PhysicalKey = static_cast<ESurfaceKey>(Event.PhysicalKey);
+    SurfaceEvent.Button = static_cast<ESurfaceMouseButton>(Event.Button);
+    SurfaceEvent.bRepeat = Event.bRepeat;
+    SurfaceEvent.bFocused = Event.bFocused;
+    SurfaceEvent.Text = Event.Text;
+    SurfaceEvent.TextStart = Event.TextStart;
+    SurfaceEvent.TextLength = Event.TextLength;
+    SurfaceEvent.X = Event.MouseX;
+    SurfaceEvent.Y = Event.MouseY;
+    SurfaceEvent.DeltaX = Event.DeltaX;
+    SurfaceEvent.DeltaY = Event.DeltaY;
+    SurfaceEvent.WheelX = Event.WheelX;
+    SurfaceEvent.WheelY = Event.WheelY;
+    SurfaceEvent.ClickCount = Event.ClickCount;
+
+    switch (Event.Type)
+    {
+    case EApplicationEventType::KeyDown:
+        SurfaceEvent.Type = ESurfaceInputEventType::KeyDown;
+        break;
+    case EApplicationEventType::KeyUp:
+        SurfaceEvent.Type = ESurfaceInputEventType::KeyUp;
+        break;
+    case EApplicationEventType::TextInput:
+        SurfaceEvent.Type = ESurfaceInputEventType::TextInput;
+        break;
+    case EApplicationEventType::TextEditing:
+        SurfaceEvent.Type = ESurfaceInputEventType::TextEditing;
+        break;
+    case EApplicationEventType::MouseMove:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerMove;
+        break;
+    case EApplicationEventType::MouseButtonDown:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerButtonDown;
+        break;
+    case EApplicationEventType::MouseButtonUp:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerButtonUp;
+        break;
+    case EApplicationEventType::MouseWheel:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerWheel;
+        break;
+    case EApplicationEventType::MouseLeft:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerLeave;
+        break;
+    case EApplicationEventType::WindowFocusChanged:
+        SurfaceEvent.Type = ESurfaceInputEventType::FocusChanged;
+        break;
+    default:
+        return false;
+    }
+
     if (Event.IsMouse())
     {
-        const FIntPoint LogicalSize = GetUIResolution();
+        const FIntPoint LogicalSize = GetContentResolution();
         const int32 PhysicalWidth = LastFramebufferWidth > 0 ? LastFramebufferWidth : LogicalSize.X;
         const int32 PhysicalHeight = LastFramebufferHeight > 0 ? LastFramebufferHeight : LogicalSize.Y;
         const float Density = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
@@ -214,17 +297,18 @@ bool SurfaceWindow::ProcessUIInput(const FApplicationEvent& Event)
         {
             const float ScaleX = static_cast<float>(LogicalSize.X) / PhysicalWidth;
             const float ScaleY = static_cast<float>(LogicalSize.Y) / PhysicalHeight;
-            UIEvent.MouseX = Event.MouseX * Density * ScaleX;
-            UIEvent.MouseY = Event.MouseY * Density * ScaleY;
-            UIEvent.DeltaX = Event.DeltaX * Density * ScaleX;
-            UIEvent.DeltaY = Event.DeltaY * Density * ScaleY;
+            SurfaceEvent.X *= Density * ScaleX;
+            SurfaceEvent.Y *= Density * ScaleY;
+            SurfaceEvent.DeltaX *= Density * ScaleX;
+            SurfaceEvent.DeltaY *= Density * ScaleY;
         }
     }
-    return UILayer->ProcessInputEvent(UIEvent);
+
+    return ContentLayer->ProcessInputEvent(SurfaceEvent);
 }
 
-void SurfaceWindow::UpdateUI()
+void SurfaceWindow::UpdateContent()
 {
-    if (UILayer)
-        UILayer->Update();
+    if (ContentLayer)
+        ContentLayer->Update();
 }

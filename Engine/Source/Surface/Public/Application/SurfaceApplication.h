@@ -9,10 +9,10 @@
 #include <functional>
 #include <mutex>
 
-class FSurfaceRenderer;
+class ISurfaceRenderer;
+class FSurfaceRuntime;
 class FSurfaceWindowManager;
 class FRenderDevice;
-class FUIManager;
 class IShaderProgramFactory;
 
 class Surface_API FSurfaceApplication
@@ -27,23 +27,18 @@ public:
     FSurfaceApplication(FSurfaceApplication&&) = delete;
     FSurfaceApplication& operator=(FSurfaceApplication&&) = delete;
 
-    // Engine supplies the RenderCore device; Surface borrows it for window targets.
+    // Engine supplies the shared RenderCore device; Surface owns window targets and presentation.
     void Initialize(FRenderDevice* InDevice, IShaderProgramFactory* ShaderPrograms);
     void Shutdown();
 
-    // Pumps platform events, updates render-target sizes, and routes input.
     void Tick();
-
-    // Advance document/layout state after gameplay ticks and before frame submission.
     void Update();
 
-    // Execute scene rendering and Surface composition as one serialized render-state
-    // operation. The callback runs immediately before the window compositor.
+    // Runs scene rendering followed by Surface composition under one render-state lock.
     void RenderFrame(
         float DeltaSeconds,
         const std::function<void()>& BeforeSurfaceRender,
         double* OutSurfaceRenderMs = nullptr);
-    // Renders all registered windows inside a serialized render-state operation.
     void Render(float DeltaSeconds);
 
     using FRenderStateLock = std::unique_lock<std::recursive_mutex>;
@@ -59,10 +54,10 @@ public:
     const TArray<TSharedRef<SurfaceWindow>>& GetWindows() const { return Windows; }
     void DrainEvents(TArray<FApplicationEvent>& OutEvents);
 
-    FSurfaceRenderer* GetSurfaceRenderer() const;
+    ISurfaceRenderer* GetSurfaceRenderer() const;
+    FSurfaceRuntime* GetSurfaceRuntime() const;
     FSurfaceWindowManager* GetWindowManager() const;
     FRenderDevice* GetRenderDevice() const;
-    FUIManager* GetUIManager() const;
 
     bool IsInitialized() const { return bInitialized; }
     bool IsExitRequested() const;
@@ -74,9 +69,10 @@ private:
     std::recursive_mutex RenderStateMutex;
     TArray<TSharedRef<SurfaceWindow>> Windows;
     TArray<FApplicationEvent> PendingEvents;
-    TUniquePtr<FSurfaceRenderer> SurfaceRenderer;
+    FRenderDevice* Device = nullptr; // Borrowed from Engine.
+    TUniquePtr<ISurfaceRenderer> SurfaceRenderer;
     TUniquePtr<FSurfaceWindowManager> WindowManager;
-    TUniquePtr<FUIManager> UIManager;
+    TUniquePtr<FSurfaceRuntime> SurfaceRuntime;
     bool bInitialized = false;
     bool bPreviousAutoExitOnWindowClose = true;
 };

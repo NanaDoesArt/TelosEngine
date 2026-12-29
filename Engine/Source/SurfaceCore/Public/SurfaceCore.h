@@ -2,8 +2,10 @@
 
 #include "SurfaceCoreAPI.h"
 
-#include "UI/UIDocument.h"
-#include "UI/UIContext.h"
-#include "UI/UIManager.h"
-#include "UI/UIRenderContext.h"
-#include "UI/UIResourceProvider.h"
+#include "Input/SurfaceInputEvent.h"
+#include "Rendering/SurfaceDrawList.h"
+#include "Rendering/SurfaceRenderer.h"
+#include "Content/SurfaceDocument.h"
+#include "Content/SurfaceContext.h"
+#include "Content/SurfaceResourceProvider.h"
+#include "Content/SurfaceRuntime.h"

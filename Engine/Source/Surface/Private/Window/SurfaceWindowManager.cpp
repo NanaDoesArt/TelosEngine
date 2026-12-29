@@ -78,9 +78,9 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         }
     }
 
-    // The UI is the topmost input layer. A consumed event must not reach
+    // Surface content is the topmost input layer. A consumed event must not reach
     // viewport/gameplay handlers or REngine::OnApplicationEvent.
-    if (Window->ProcessUIInput(Event))
+    if (Window->ProcessSurfaceInput(Event))
         return true;
 
     ISurfaceInputHandler* Handler = Window->GetInputHandler();

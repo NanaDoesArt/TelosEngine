@@ -1,10 +1,11 @@
-#include "UI/UIManager.h"
+#include "Content/SurfaceRuntime.h"
 
 #include "Core.h"
+#include "Rendering/SurfaceDrawList.h"
 #include "RmlUI/RmlUISystemInterfaces.h"
 #include "RmlUI/RmlUIRenderInterface.h"
-#include "UI/UIDocument.h"
-#include "UI/UIResourceProvider.h"
+#include "Content/SurfaceDocument.h"
+#include "Content/SurfaceResourceProvider.h"
 
 #include <RmlUi/Core.h>
 
@@ -12,120 +13,121 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <utility>
 
 namespace
 {
-    class FUIManagerImpl;
-    class FUIContextImpl;
+    class FSurfaceRuntimeImpl;
+    class FSurfaceContextImpl;
 
-    Rml::Input::KeyIdentifier ToRmlKey(EKey Key)
+    Rml::Input::KeyIdentifier ToRmlKey(ESurfaceKey Key)
     {
         const uint16_t Value = static_cast<uint16_t>(Key);
-        const uint16_t FirstLetter = static_cast<uint16_t>(EKey::A);
-        const uint16_t FirstDigit = static_cast<uint16_t>(EKey::Num0);
-        const uint16_t FirstFunction = static_cast<uint16_t>(EKey::F1);
-        const uint16_t FirstNumpad = static_cast<uint16_t>(EKey::Numpad0);
+        const uint16_t FirstLetter = static_cast<uint16_t>(ESurfaceKey::A);
+        const uint16_t FirstDigit = static_cast<uint16_t>(ESurfaceKey::Num0);
+        const uint16_t FirstFunction = static_cast<uint16_t>(ESurfaceKey::F1);
+        const uint16_t FirstNumpad = static_cast<uint16_t>(ESurfaceKey::Numpad0);
 
-        if (Value >= FirstLetter && Value <= static_cast<uint16_t>(EKey::Z))
+        if (Value >= FirstLetter && Value <= static_cast<uint16_t>(ESurfaceKey::Z))
             return static_cast<Rml::Input::KeyIdentifier>(
                 static_cast<uint16_t>(Rml::Input::KI_A) + Value - FirstLetter);
-        if (Value >= FirstDigit && Value <= static_cast<uint16_t>(EKey::Num9))
+        if (Value >= FirstDigit && Value <= static_cast<uint16_t>(ESurfaceKey::Num9))
             return static_cast<Rml::Input::KeyIdentifier>(
                 static_cast<uint16_t>(Rml::Input::KI_0) + Value - FirstDigit);
-        if (Value >= FirstFunction && Value <= static_cast<uint16_t>(EKey::F12))
+        if (Value >= FirstFunction && Value <= static_cast<uint16_t>(ESurfaceKey::F12))
             return static_cast<Rml::Input::KeyIdentifier>(
                 static_cast<uint16_t>(Rml::Input::KI_F1) + Value - FirstFunction);
-        if (Value >= FirstNumpad && Value <= static_cast<uint16_t>(EKey::Numpad9))
+        if (Value >= FirstNumpad && Value <= static_cast<uint16_t>(ESurfaceKey::Numpad9))
             return static_cast<Rml::Input::KeyIdentifier>(
                 static_cast<uint16_t>(Rml::Input::KI_NUMPAD0) + Value - FirstNumpad);
 
         switch (Key)
         {
-        case EKey::Space: return Rml::Input::KI_SPACE;
-        case EKey::Minus: return Rml::Input::KI_OEM_MINUS;
-        case EKey::Equals: return Rml::Input::KI_OEM_PLUS;
-        case EKey::LeftBracket: return Rml::Input::KI_OEM_4;
-        case EKey::RightBracket: return Rml::Input::KI_OEM_6;
-        case EKey::Backslash: return Rml::Input::KI_OEM_5;
-        case EKey::Semicolon: return Rml::Input::KI_OEM_1;
-        case EKey::Apostrophe: return Rml::Input::KI_OEM_7;
-        case EKey::Grave: return Rml::Input::KI_OEM_3;
-        case EKey::Comma: return Rml::Input::KI_OEM_COMMA;
-        case EKey::Period: return Rml::Input::KI_OEM_PERIOD;
-        case EKey::Slash: return Rml::Input::KI_OEM_2;
-        case EKey::Backspace: return Rml::Input::KI_BACK;
-        case EKey::Tab: return Rml::Input::KI_TAB;
-        case EKey::Enter: return Rml::Input::KI_RETURN;
-        case EKey::Escape: return Rml::Input::KI_ESCAPE;
-        case EKey::PageUp: return Rml::Input::KI_PRIOR;
-        case EKey::PageDown: return Rml::Input::KI_NEXT;
-        case EKey::End: return Rml::Input::KI_END;
-        case EKey::Home: return Rml::Input::KI_HOME;
-        case EKey::Left: return Rml::Input::KI_LEFT;
-        case EKey::Up: return Rml::Input::KI_UP;
-        case EKey::Right: return Rml::Input::KI_RIGHT;
-        case EKey::Down: return Rml::Input::KI_DOWN;
-        case EKey::Insert: return Rml::Input::KI_INSERT;
-        case EKey::Delete: return Rml::Input::KI_DELETE;
-        case EKey::Pause: return Rml::Input::KI_PAUSE;
-        case EKey::CapsLock: return Rml::Input::KI_CAPITAL;
-        case EKey::NumLock: return Rml::Input::KI_NUMLOCK;
-        case EKey::ScrollLock: return Rml::Input::KI_SCROLL;
-        case EKey::PrintScreen: return Rml::Input::KI_SNAPSHOT;
-        case EKey::Menu: return Rml::Input::KI_APPS;
-        case EKey::LeftShift: return Rml::Input::KI_LSHIFT;
-        case EKey::RightShift: return Rml::Input::KI_RSHIFT;
-        case EKey::LeftControl: return Rml::Input::KI_LCONTROL;
-        case EKey::RightControl: return Rml::Input::KI_RCONTROL;
-        case EKey::LeftAlt: return Rml::Input::KI_LMENU;
-        case EKey::RightAlt: return Rml::Input::KI_RMENU;
-        case EKey::LeftSuper: return Rml::Input::KI_LWIN;
-        case EKey::RightSuper: return Rml::Input::KI_RWIN;
-        case EKey::NumpadDivide: return Rml::Input::KI_DIVIDE;
-        case EKey::NumpadMultiply: return Rml::Input::KI_MULTIPLY;
-        case EKey::NumpadMinus: return Rml::Input::KI_SUBTRACT;
-        case EKey::NumpadPlus: return Rml::Input::KI_ADD;
-        case EKey::NumpadEnter: return Rml::Input::KI_NUMPADENTER;
-        case EKey::NumpadPeriod: return Rml::Input::KI_DECIMAL;
+        case ESurfaceKey::Space: return Rml::Input::KI_SPACE;
+        case ESurfaceKey::Minus: return Rml::Input::KI_OEM_MINUS;
+        case ESurfaceKey::Equals: return Rml::Input::KI_OEM_PLUS;
+        case ESurfaceKey::LeftBracket: return Rml::Input::KI_OEM_4;
+        case ESurfaceKey::RightBracket: return Rml::Input::KI_OEM_6;
+        case ESurfaceKey::Backslash: return Rml::Input::KI_OEM_5;
+        case ESurfaceKey::Semicolon: return Rml::Input::KI_OEM_1;
+        case ESurfaceKey::Apostrophe: return Rml::Input::KI_OEM_7;
+        case ESurfaceKey::Grave: return Rml::Input::KI_OEM_3;
+        case ESurfaceKey::Comma: return Rml::Input::KI_OEM_COMMA;
+        case ESurfaceKey::Period: return Rml::Input::KI_OEM_PERIOD;
+        case ESurfaceKey::Slash: return Rml::Input::KI_OEM_2;
+        case ESurfaceKey::Backspace: return Rml::Input::KI_BACK;
+        case ESurfaceKey::Tab: return Rml::Input::KI_TAB;
+        case ESurfaceKey::Enter: return Rml::Input::KI_RETURN;
+        case ESurfaceKey::Escape: return Rml::Input::KI_ESCAPE;
+        case ESurfaceKey::PageUp: return Rml::Input::KI_PRIOR;
+        case ESurfaceKey::PageDown: return Rml::Input::KI_NEXT;
+        case ESurfaceKey::End: return Rml::Input::KI_END;
+        case ESurfaceKey::Home: return Rml::Input::KI_HOME;
+        case ESurfaceKey::Left: return Rml::Input::KI_LEFT;
+        case ESurfaceKey::Up: return Rml::Input::KI_UP;
+        case ESurfaceKey::Right: return Rml::Input::KI_RIGHT;
+        case ESurfaceKey::Down: return Rml::Input::KI_DOWN;
+        case ESurfaceKey::Insert: return Rml::Input::KI_INSERT;
+        case ESurfaceKey::Delete: return Rml::Input::KI_DELETE;
+        case ESurfaceKey::Pause: return Rml::Input::KI_PAUSE;
+        case ESurfaceKey::CapsLock: return Rml::Input::KI_CAPITAL;
+        case ESurfaceKey::NumLock: return Rml::Input::KI_NUMLOCK;
+        case ESurfaceKey::ScrollLock: return Rml::Input::KI_SCROLL;
+        case ESurfaceKey::PrintScreen: return Rml::Input::KI_SNAPSHOT;
+        case ESurfaceKey::Menu: return Rml::Input::KI_APPS;
+        case ESurfaceKey::LeftShift: return Rml::Input::KI_LSHIFT;
+        case ESurfaceKey::RightShift: return Rml::Input::KI_RSHIFT;
+        case ESurfaceKey::LeftControl: return Rml::Input::KI_LCONTROL;
+        case ESurfaceKey::RightControl: return Rml::Input::KI_RCONTROL;
+        case ESurfaceKey::LeftAlt: return Rml::Input::KI_LMENU;
+        case ESurfaceKey::RightAlt: return Rml::Input::KI_RMENU;
+        case ESurfaceKey::LeftSuper: return Rml::Input::KI_LWIN;
+        case ESurfaceKey::RightSuper: return Rml::Input::KI_RWIN;
+        case ESurfaceKey::NumpadDivide: return Rml::Input::KI_DIVIDE;
+        case ESurfaceKey::NumpadMultiply: return Rml::Input::KI_MULTIPLY;
+        case ESurfaceKey::NumpadMinus: return Rml::Input::KI_SUBTRACT;
+        case ESurfaceKey::NumpadPlus: return Rml::Input::KI_ADD;
+        case ESurfaceKey::NumpadEnter: return Rml::Input::KI_NUMPADENTER;
+        case ESurfaceKey::NumpadPeriod: return Rml::Input::KI_DECIMAL;
         default: return Rml::Input::KI_UNKNOWN;
         }
     }
 
-    int ToRmlModifiers(EKeyModifier Modifiers)
+    int ToRmlModifiers(ESurfaceInputModifier Modifiers)
     {
         int Result = 0;
-        if (HasModifier(Modifiers, EKeyModifier::Control))
+        if (HasSurfaceModifier(Modifiers, ESurfaceInputModifier::Control))
             Result |= Rml::Input::KM_CTRL;
-        if (HasModifier(Modifiers, EKeyModifier::Shift))
+        if (HasSurfaceModifier(Modifiers, ESurfaceInputModifier::Shift))
             Result |= Rml::Input::KM_SHIFT;
-        if (HasModifier(Modifiers, EKeyModifier::Alt))
+        if (HasSurfaceModifier(Modifiers, ESurfaceInputModifier::Alt))
             Result |= Rml::Input::KM_ALT;
-        if (HasModifier(Modifiers, EKeyModifier::Super))
+        if (HasSurfaceModifier(Modifiers, ESurfaceInputModifier::Super))
             Result |= Rml::Input::KM_META;
-        if (HasModifier(Modifiers, EKeyModifier::CapsLock))
+        if (HasSurfaceModifier(Modifiers, ESurfaceInputModifier::CapsLock))
             Result |= Rml::Input::KM_CAPSLOCK;
-        if (HasModifier(Modifiers, EKeyModifier::NumLock))
+        if (HasSurfaceModifier(Modifiers, ESurfaceInputModifier::NumLock))
             Result |= Rml::Input::KM_NUMLOCK;
         return Result;
     }
 
-    int ToRmlMouseButton(EMouseButton Button)
+    int ToRmlMouseButton(ESurfaceMouseButton Button)
     {
         switch (Button)
         {
-        case EMouseButton::Left: return 0;
-        case EMouseButton::Right: return 1;
-        case EMouseButton::Middle: return 2;
+        case ESurfaceMouseButton::Left: return 0;
+        case ESurfaceMouseButton::Right: return 1;
+        case ESurfaceMouseButton::Middle: return 2;
         default: return -1;
         }
     }
 }
 
-class FUIDocumentImpl final : public IUIDocument
+class FSurfaceDocumentImpl final : public ISurfaceDocument
 {
 public:
-    FUIDocumentImpl(
-        FUIManagerImpl& InManager,
+    FSurfaceDocumentImpl(
+        FSurfaceRuntimeImpl& InManager,
         Rml::ElementDocument* InDocument)
         : Manager(InManager), Document(InDocument)
     {
@@ -144,16 +146,16 @@ public:
     }
 
 private:
-    FUIManagerImpl& Manager;
+    FSurfaceRuntimeImpl& Manager;
     Rml::ElementDocument* Document = nullptr;
 };
 
-class FUIManagerImpl
+class FSurfaceRuntimeImpl
 {
 public:
-    ~FUIManagerImpl();
+    ~FSurfaceRuntimeImpl();
 
-    bool Initialize(FRenderDevice& InDevice, IShaderProgramFactory& ShaderPrograms)
+    bool Initialize()
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
         if (bInitialized)
@@ -161,31 +163,20 @@ public:
         if (GActiveManager && GActiveManager != this)
         {
             TELOS_LOG(LogCore, Error,
-                "[SurfaceCore] RmlUi is process-global; another FUIManager already owns its runtime.");
-            return false;
-        }
-        if (!InDevice.IsInitialized())
-            return false;
-
-        Device = &InDevice;
-        if (!Renderer.Initialize(InDevice, ShaderPrograms))
-        {
-            Device = nullptr;
+                "[SurfaceCore] RmlUi is process-global; another SurfaceCore runtime already owns it.");
             return false;
         }
 
         Renderer.SetResourceProvider(ResourceProvider);
         FileInterface.SetResourceProvider(ResourceProvider);
-        Rml::SetSystemInterface(&SystemInterface);
-        Rml::SetFileInterface(&FileInterface);
-        Rml::SetRenderInterface(&Renderer);
+        Rml::SetSystemInterface(static_cast<Rml::SystemInterface*>(SystemInterface.GetInterface()));
+        Rml::SetFileInterface(static_cast<Rml::FileInterface*>(FileInterface.GetInterface()));
+        Rml::SetRenderInterface(static_cast<Rml::RenderInterface*>(Renderer.GetInterface()));
         if (!Rml::Initialise())
         {
             Rml::SetRenderInterface(nullptr);
             Rml::SetFileInterface(nullptr);
             Rml::SetSystemInterface(nullptr);
-            Renderer.Shutdown();
-            Device = nullptr;
             TELOS_LOG(LogCore, Error, "[SurfaceCore] RmlUi initialization failed.");
             return false;
         }
@@ -203,10 +194,10 @@ public:
         return bInitialized;
     }
 
-    IUIContext* CreateContext(const FUIContextDesc& Desc);
-    bool DestroyContext(IUIContext& Context);
+    ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc);
+    bool DestroyContext(ISurfaceContext& Context);
 
-    void SetResourceProvider(IUIResourceProvider* Provider)
+    void SetResourceProvider(ISurfaceResourceProvider* Provider)
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
         ResourceProvider = Provider;
@@ -221,14 +212,14 @@ public:
             && Rml::LoadFontFace(Path.CStr(), bFallback);
     }
 
-    bool RenderContext(Rml::Context& Context, const FUIRenderContext& RenderContext)
+    bool BuildDrawList(Rml::Context& Context, FSurfaceDrawList& DrawList)
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
-        if (!bInitialized || !Renderer.BeginRender(RenderContext))
+        if (!bInitialized || !Renderer.BeginDrawList(DrawList))
             return false;
-        const bool bRendered = Context.Render();
-        Renderer.EndRender();
-        return bRendered;
+        const bool bBuilt = Context.Render();
+        Renderer.EndDrawList();
+        return bBuilt;
     }
 
     std::recursive_mutex Mutex;
@@ -237,32 +228,31 @@ public:
     FRmlUIRenderInterface Renderer;
 
 private:
-    friend class FUIContextImpl;
-    friend class FUIDocumentImpl;
+    friend class FSurfaceContextImpl;
+    friend class FSurfaceDocumentImpl;
 
-    bool DestroyContextUnlocked(FUIContextImpl& Context);
+    bool DestroyContextUnlocked(FSurfaceContextImpl& Context);
 
-    FRenderDevice* Device = nullptr;
-    IUIResourceProvider* ResourceProvider = nullptr;
-    std::vector<std::unique_ptr<FUIContextImpl>> Contexts;
+    ISurfaceResourceProvider* ResourceProvider = nullptr;
+    std::vector<std::unique_ptr<FSurfaceContextImpl>> Contexts;
     bool bInitialized = false;
-    static FUIManagerImpl* GActiveManager;
+    static FSurfaceRuntimeImpl* GActiveManager;
 };
 
-FUIManagerImpl* FUIManagerImpl::GActiveManager = nullptr;
+FSurfaceRuntimeImpl* FSurfaceRuntimeImpl::GActiveManager = nullptr;
 
-class FUIContextImpl final : public IUIContext
+class FSurfaceContextImpl final : public ISurfaceContext
 {
 public:
-    FUIContextImpl(
-        FUIManagerImpl& InManager,
+    FSurfaceContextImpl(
+        FSurfaceRuntimeImpl& InManager,
         Rml::Context& InContext,
         const FString& InName)
         : Manager(InManager), Context(&InContext), Name(InName)
     {
     }
 
-    ~FUIContextImpl() override
+    ~FSurfaceContextImpl() override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         InvalidateDocuments();
@@ -271,7 +261,7 @@ public:
         Context = nullptr;
     }
 
-    IUIDocument* LoadDocument(const FString& Path) override
+    ISurfaceDocument* LoadDocument(const FString& Path) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         if (!Context || Path.IsEmpty())
@@ -282,11 +272,11 @@ public:
             return nullptr;
 
         Documents.emplace_back(
-            std::make_unique<FUIDocumentImpl>(Manager, Document));
+            std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
         return Documents.back().get();
     }
 
-    IUIDocument* LoadDocumentFromMemory(
+    ISurfaceDocument* LoadDocumentFromMemory(
         const FString& Markup,
         const FString& SourceName) override
     {
@@ -300,7 +290,7 @@ public:
             return nullptr;
 
         Documents.emplace_back(
-            std::make_unique<FUIDocumentImpl>(Manager, Document));
+            std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
         return Documents.back().get();
     }
 
@@ -314,7 +304,7 @@ public:
             DensityScale > 0.0f ? DensityScale : 1.0f);
     }
 
-    bool ProcessInputEvent(const FApplicationEvent& Event) override
+    bool ProcessInputEvent(const FSurfaceInputEvent& Event) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         if (!Context)
@@ -323,51 +313,51 @@ public:
         const int Modifiers = ToRmlModifiers(Event.Modifiers);
         switch (Event.Type)
         {
-        case EApplicationEventType::KeyDown:
+        case ESurfaceInputEventType::KeyDown:
         {
             const Rml::Input::KeyIdentifier Key = ToRmlKey(Event.Key);
             return Key != Rml::Input::KI_UNKNOWN
                 && !Context->ProcessKeyDown(Key, Modifiers);
         }
-        case EApplicationEventType::KeyUp:
+        case ESurfaceInputEventType::KeyUp:
         {
             const Rml::Input::KeyIdentifier Key = ToRmlKey(Event.Key);
             return Key != Rml::Input::KI_UNKNOWN
                 && !Context->ProcessKeyUp(Key, Modifiers);
         }
-        case EApplicationEventType::TextInput:
+        case ESurfaceInputEventType::TextInput:
             return !Event.Text.IsEmpty()
                 && !Context->ProcessTextInput(Rml::String(Event.Text.CStr()));
-        case EApplicationEventType::TextEditing:
+        case ESurfaceInputEventType::TextEditing:
             // RmlUi receives committed UTF-8 through ProcessTextInput. Keep IME
             // composition from leaking into gameplay while a UI element owns focus.
             return Context->GetFocusElement() != nullptr;
-        case EApplicationEventType::MouseMove:
+        case ESurfaceInputEventType::PointerMove:
             return !Context->ProcessMouseMove(
-                static_cast<int>(Event.MouseX),
-                static_cast<int>(Event.MouseY),
+                static_cast<int>(Event.X),
+                static_cast<int>(Event.Y),
                 Modifiers);
-        case EApplicationEventType::MouseButtonDown:
-        case EApplicationEventType::MouseButtonUp:
+        case ESurfaceInputEventType::PointerButtonDown:
+        case ESurfaceInputEventType::PointerButtonUp:
         {
             const bool bMoveNotConsumed = Context->ProcessMouseMove(
-                static_cast<int>(Event.MouseX),
-                static_cast<int>(Event.MouseY),
+                static_cast<int>(Event.X),
+                static_cast<int>(Event.Y),
                 Modifiers);
             const int Button = ToRmlMouseButton(Event.Button);
             if (Button < 0)
                 return !bMoveNotConsumed;
 
-            const bool bButtonNotConsumed = Event.Type == EApplicationEventType::MouseButtonDown
+            const bool bButtonNotConsumed = Event.Type == ESurfaceInputEventType::PointerButtonDown
                 ? Context->ProcessMouseButtonDown(Button, Modifiers)
                 : Context->ProcessMouseButtonUp(Button, Modifiers);
             return !bMoveNotConsumed || !bButtonNotConsumed;
         }
-        case EApplicationEventType::MouseWheel:
+        case ESurfaceInputEventType::PointerWheel:
         {
             const bool bMoveNotConsumed = Context->ProcessMouseMove(
-                static_cast<int>(Event.MouseX),
-                static_cast<int>(Event.MouseY),
+                static_cast<int>(Event.X),
+                static_cast<int>(Event.Y),
                 Modifiers);
             // Application's positive Y means wheel-up; RmlUi's positive Y means down.
             const bool bWheelNotConsumed = Context->ProcessMouseWheel(
@@ -375,9 +365,9 @@ public:
                 Modifiers);
             return !bMoveNotConsumed || !bWheelNotConsumed;
         }
-        case EApplicationEventType::MouseLeft:
+        case ESurfaceInputEventType::PointerLeave:
             return !Context->ProcessMouseLeave();
-        case EApplicationEventType::WindowFocusChanged:
+        case ESurfaceInputEventType::FocusChanged:
             if (!Event.bFocused)
                 Context->ProcessMouseLeave();
             return false;
@@ -392,15 +382,15 @@ public:
         return Context && Context->Update();
     }
 
-    bool Render(const FUIRenderContext& RenderContext) override
+    bool BuildDrawList(FSurfaceDrawList& DrawList) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         if (!Context)
             return false;
-        return Manager.RenderContext(*Context, RenderContext);
+        return Manager.BuildDrawList(*Context, DrawList);
     }
 
-    bool IsPointerOverUI() const override
+    bool IsPointerOverContent() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         return Context && Context->GetHoverElement() != nullptr;
@@ -409,55 +399,55 @@ public:
     const FString& GetName() const override { return Name; }
 
 private:
-    friend class FUIManagerImpl;
-    friend class FUIDocumentImpl;
+    friend class FSurfaceRuntimeImpl;
+    friend class FSurfaceDocumentImpl;
 
     void InvalidateDocuments()
     {
-        for (const std::unique_ptr<FUIDocumentImpl>& Document : Documents)
+        for (const std::unique_ptr<FSurfaceDocumentImpl>& Document : Documents)
             if (Document)
                 Document->Invalidate();
     }
 
-    FUIManagerImpl& Manager;
+    FSurfaceRuntimeImpl& Manager;
     Rml::Context* Context = nullptr;
     FString Name;
-    std::vector<std::unique_ptr<FUIDocumentImpl>> Documents;
+    std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
 };
 
-bool FUIDocumentImpl::IsValid() const
+bool FSurfaceDocumentImpl::IsValid() const
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return Document != nullptr;
 }
 
-bool FUIDocumentImpl::IsVisible() const
+bool FSurfaceDocumentImpl::IsVisible() const
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return Document && Document->IsVisible();
 }
 
-FString FUIDocumentImpl::GetTitle() const
+FString FSurfaceDocumentImpl::GetTitle() const
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return Document ? FString(Document->GetTitle().c_str()) : FString();
 }
 
-void FUIDocumentImpl::Show(bool bModal)
+void FSurfaceDocumentImpl::Show(bool bModal)
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     if (Document)
         Document->Show(bModal ? Rml::ModalFlag::Modal : Rml::ModalFlag::None);
 }
 
-void FUIDocumentImpl::Hide()
+void FSurfaceDocumentImpl::Hide()
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     if (Document)
         Document->Hide();
 }
 
-void FUIDocumentImpl::Close()
+void FSurfaceDocumentImpl::Close()
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     if (!Document)
@@ -466,7 +456,7 @@ void FUIDocumentImpl::Close()
     Document = nullptr;
 }
 
-IUIContext* FUIManagerImpl::CreateContext(const FUIContextDesc& Desc)
+ISurfaceContext* FSurfaceRuntimeImpl::CreateContext(const FSurfaceContextDesc& Desc)
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     if (!bInitialized || Desc.Name.IsEmpty()
@@ -475,14 +465,14 @@ IUIContext* FUIManagerImpl::CreateContext(const FUIContextDesc& Desc)
         return nullptr;
     }
 
-    for (const std::unique_ptr<FUIContextImpl>& Existing : Contexts)
+    for (const std::unique_ptr<FSurfaceContextImpl>& Existing : Contexts)
         if (Existing && Existing->Name == Desc.Name)
             return nullptr;
 
     Rml::Context* Context = Rml::CreateContext(
         Desc.Name.CStr(),
         Rml::Vector2i(Desc.Size.X, Desc.Size.Y),
-        &Renderer,
+        static_cast<Rml::RenderInterface*>(Renderer.GetInterface()),
         Rml::GetTextInputHandler());
     if (!Context)
         return nullptr;
@@ -491,27 +481,22 @@ IUIContext* FUIManagerImpl::CreateContext(const FUIContextDesc& Desc)
         Desc.DensityScale > 0.0f ? Desc.DensityScale : 1.0f);
 
     Contexts.emplace_back(
-        std::make_unique<FUIContextImpl>(*this, *Context, Desc.Name));
+        std::make_unique<FSurfaceContextImpl>(*this, *Context, Desc.Name));
     return Contexts.back().get();
 }
 
-FUIManagerImpl::~FUIManagerImpl()
+FSurfaceRuntimeImpl::~FSurfaceRuntimeImpl()
 {
     Shutdown();
 }
 
-void FUIManagerImpl::Shutdown()
+void FSurfaceRuntimeImpl::Shutdown()
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     if (!bInitialized)
     {
-        Renderer.Shutdown();
         return;
     }
-
-    // Retire graphics submissions before RmlUi releases compiled geometry and textures.
-    if (Device && Device->IsInitialized())
-        Device->WaitIdle();
 
     while (!Contexts.empty())
     {
@@ -532,16 +517,16 @@ void FUIManagerImpl::Shutdown()
     Rml::SetFileInterface(nullptr);
     Rml::SetSystemInterface(nullptr);
 
-    Renderer.Shutdown();
     if (GActiveManager == this)
         GActiveManager = nullptr;
 
     ResourceProvider = nullptr;
-    Device = nullptr;
+    Renderer.SetResourceProvider(nullptr);
+    FileInterface.SetResourceProvider(nullptr);
     bInitialized = false;
 }
 
-bool FUIManagerImpl::DestroyContextUnlocked(FUIContextImpl& Context)
+bool FSurfaceRuntimeImpl::DestroyContextUnlocked(FSurfaceContextImpl& Context)
 {
     for (auto It = Contexts.begin(); It != Contexts.end(); ++It)
     {
@@ -561,58 +546,56 @@ bool FUIManagerImpl::DestroyContextUnlocked(FUIContextImpl& Context)
     return false;
 }
 
-bool FUIManagerImpl::DestroyContext(IUIContext& Context)
+bool FSurfaceRuntimeImpl::DestroyContext(ISurfaceContext& Context)
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
-    FUIContextImpl* Implementation = dynamic_cast<FUIContextImpl*>(&Context);
+    FSurfaceContextImpl* Implementation = dynamic_cast<FSurfaceContextImpl*>(&Context);
     return Implementation && DestroyContextUnlocked(*Implementation);
 }
 
-FUIManager::FUIManager()
-    : Impl(new FUIManagerImpl())
+FSurfaceRuntime::FSurfaceRuntime()
+    : Impl(new FSurfaceRuntimeImpl())
 {
 }
 
-FUIManager::~FUIManager()
+FSurfaceRuntime::~FSurfaceRuntime()
 {
     Shutdown();
 }
 
-bool FUIManager::Initialize(
-    FRenderDevice& Device,
-    IShaderProgramFactory& ShaderPrograms)
+bool FSurfaceRuntime::Initialize()
 {
-    return Impl && Impl->Initialize(Device, ShaderPrograms);
+    return Impl && Impl->Initialize();
 }
 
-void FUIManager::Shutdown()
+void FSurfaceRuntime::Shutdown()
 {
     if (Impl)
         Impl->Shutdown();
 }
 
-bool FUIManager::IsInitialized() const
+bool FSurfaceRuntime::IsInitialized() const
 {
     return Impl && Impl->IsInitialized();
 }
 
-IUIContext* FUIManager::CreateContext(const FUIContextDesc& Desc)
+ISurfaceContext* FSurfaceRuntime::CreateContext(const FSurfaceContextDesc& Desc)
 {
     return Impl ? Impl->CreateContext(Desc) : nullptr;
 }
 
-bool FUIManager::DestroyContext(IUIContext& Context)
+bool FSurfaceRuntime::DestroyContext(ISurfaceContext& Context)
 {
     return Impl && Impl->DestroyContext(Context);
 }
 
-void FUIManager::SetResourceProvider(IUIResourceProvider* Provider)
+void FSurfaceRuntime::SetResourceProvider(ISurfaceResourceProvider* Provider)
 {
     if (Impl)
         Impl->SetResourceProvider(Provider);
 }
 
-bool FUIManager::LoadFontFace(const FString& Path, bool bFallback)
+bool FSurfaceRuntime::LoadFontFace(const FString& Path, bool bFallback)
 {
     return Impl && Impl->LoadFontFace(Path, bFallback);
 }

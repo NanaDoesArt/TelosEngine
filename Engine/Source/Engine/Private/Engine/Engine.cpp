@@ -806,7 +806,7 @@ void REngine::Tick(const FFrameTime& FrameTime)
     for (RWorld* World : Worlds)
         World->Tick(DeltaSeconds);
 
-    // UI data/layout observes state produced by this frame's world ticks.
+    // Surface content observes state produced by this frame's world ticks.
     Application.Update();
     const double GameplayTickMs = bCollectRenderStats
         ? ElapsedMilliseconds(StageStartSeconds) : 0.0;

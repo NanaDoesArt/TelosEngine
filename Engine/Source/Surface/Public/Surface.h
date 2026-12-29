@@ -9,7 +9,6 @@
 #include "Application/SurfaceApplication.h"
 #include "Input/SurfaceInputHandler.h"
 #include "Render/SurfaceRenderTarget.h"
-#include "Render/SurfaceRenderer.h"
 #include "Render/SurfaceCompositor.h"
 #include "Render/SurfaceTextureViewport.h"
 #include "Viewport/SurfaceViewport.h"

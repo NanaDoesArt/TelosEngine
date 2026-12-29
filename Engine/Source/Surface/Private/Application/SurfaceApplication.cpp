@@ -1,10 +1,11 @@
 #include "Application/SurfaceApplication.h"
 #include "HAL/PlatformTime.h"
+#include "Async/ThreadContext.h"
 
 #include "Application/Application.h"
 #include "Input/SurfaceInputHandler.h"
 #include "Logging/Log.h"
-#include "Render/SurfaceRenderer.h"
+#include "SurfaceRenderer/SurfaceRenderer.h"
 #include "Window/SurfaceWindowManager.h"
 #include "SurfaceCore.h"
 #include "RenderCore/ShaderProgramFactory.h"
@@ -61,30 +62,30 @@ void FSurfaceApplication::Initialize(FRenderDevice* InDevice, IShaderProgramFact
     bPreviousAutoExitOnWindowClose = Application.GetAutoExitOnWindowClose();
     Application.SetAutoExitOnWindowClose(false);
 
-    SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(
-        new FSurfaceRenderer(InDevice));
+    Device = InDevice;
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
 
-    if (InDevice && InDevice->IsInitialized() && ShaderPrograms)
+    SurfaceRuntime = TUniquePtr<FSurfaceRuntime>(new FSurfaceRuntime());
+    if (!SurfaceRuntime->Initialize())
     {
-        UIManager = TUniquePtr<FUIManager>(new FUIManager());
-        if (!UIManager->Initialize(*InDevice, *ShaderPrograms))
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] SurfaceCore could not initialize its content runtime; content contexts will be unavailable.");
+        SurfaceRuntime.Reset();
+    }
+
+    if (Device && Device->IsInitialized() && ShaderPrograms)
+    {
+        SurfaceRenderer = CreateSurfaceRenderer(*Device, *ShaderPrograms);
+        if (!SurfaceRenderer)
         {
             TELOS_LOG(LogCore, Warning,
-                "[Surface] SurfaceCore could not initialize RmlUi; windows will render without UI.");
-            UIManager.Reset();
+                "[Surface] The concrete Surface renderer could not be initialized; windows will render without Surface content.");
         }
     }
     else
     {
         TELOS_LOG(LogCore, Warning,
-            "[Surface] RmlUi is unavailable because the RenderCore device or shader provider is missing.");
-    }
-
-    if (!SurfaceRenderer->Initialize())
-    {
-        TELOS_LOG(LogCore, Warning,
-            "[Surface] Compositor initialization failed; window creation will fail.");
+            "[Surface] SurfaceRenderer is unavailable because the RenderCore device or shader provider is missing.");
     }
 
     bInitialized = true;
@@ -111,10 +112,7 @@ void FSurfaceApplication::Shutdown()
             WindowManager->UnregisterWindow(*Window);
         }
 
-        if (SurfaceRenderer)
-        {
-            SurfaceRenderer->ShutdownWindow(*Window);
-        }
+        Window->DestroyRenderObjects();
 
         if (Window->NativeWindow)
         {
@@ -129,12 +127,14 @@ void FSurfaceApplication::Shutdown()
 
     WindowManager.Reset();
 
-    // All window-owned contexts have been removed with their windows.
-    if (UIManager)
-        UIManager->Shutdown();
-    UIManager.Reset();
+    // Window content contexts are removed before the runtime; GPU draw-list resources
+    // are retired by the renderer after all windows have been destroyed.
+    if (SurfaceRuntime)
+        SurfaceRuntime->Shutdown();
+    SurfaceRuntime.Reset();
 
     SurfaceRenderer.Reset();
+    Device = nullptr;
 
     if (bInitialized)
     {
@@ -197,11 +197,13 @@ bool FSurfaceApplication::AddWindow(
         FramebufferHeight = static_cast<int32>(Definition.ClientSize.Y);
     }
 
-    if (!SurfaceRenderer || !SurfaceRenderer->InitializeWindow(
-            *Window,
+    if (!Device || !Device->IsInitialized()
+        || !Window->CreateRenderObjects(
+            *Device,
             static_cast<uint32_t>(FramebufferWidth),
             static_cast<uint32_t>(FramebufferHeight),
-            UIManager.Get()))
+            SurfaceRuntime.Get(),
+            SurfaceRenderer.Get()))
     {
         TELOS_LOG(LogCore, Error, "[Surface] Failed to create the window's render target.");
         FApplication::Get().DestroyWindow(NativeWindow);
@@ -241,10 +243,7 @@ bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
             Window->SetInputHandler(nullptr);
         }
 
-        if (SurfaceRenderer)
-        {
-            SurfaceRenderer->ShutdownWindow(*Window);
-        }
+        Window->DestroyRenderObjects();
 
         if (Window->NativeWindow)
         {
@@ -277,9 +276,14 @@ SurfaceWindow* FSurfaceApplication::FindWindow(FWindowId Id) const
     return nullptr;
 }
 
-FSurfaceRenderer* FSurfaceApplication::GetSurfaceRenderer() const
+ISurfaceRenderer* FSurfaceApplication::GetSurfaceRenderer() const
 {
     return SurfaceRenderer.Get();
+}
+
+FSurfaceRuntime* FSurfaceApplication::GetSurfaceRuntime() const
+{
+    return SurfaceRuntime.Get();
 }
 
 FSurfaceWindowManager* FSurfaceApplication::GetWindowManager() const
@@ -289,12 +293,7 @@ FSurfaceWindowManager* FSurfaceApplication::GetWindowManager() const
 
 FRenderDevice* FSurfaceApplication::GetRenderDevice() const
 {
-    return SurfaceRenderer ? SurfaceRenderer->GetRenderDevice() : nullptr;
-}
-
-FUIManager* FSurfaceApplication::GetUIManager() const
-{
-    return UIManager.Get();
+    return Device;
 }
 
 void FSurfaceApplication::Tick()
@@ -350,7 +349,7 @@ void FSurfaceApplication::Tick()
         }
     }
 
-    // Dispatch UI first, then the configured Surface/game input handler. Only
+    // Dispatch Surface content first, then the configured Surface/game input handler. Only
     // unconsumed events escape to Engine::OnApplicationEvent.
     {
         auto RenderStateLock = LockRenderState();
@@ -365,14 +364,14 @@ void FSurfaceApplication::Tick()
 
 void FSurfaceApplication::Update()
 {
-    if (!bInitialized || !UIManager || !UIManager->IsInitialized())
+    if (!bInitialized)
         return;
 
     auto RenderStateLock = LockRenderState();
     // Called after World::Tick so data-bound documents observe this frame's
     // gameplay state. RenderFrame owns the same lock on the Render Thread.
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
-        Window->UpdateUI();
+        Window->UpdateContent();
 }
 
 void FSurfaceApplication::RenderFrame(
@@ -380,6 +379,7 @@ void FSurfaceApplication::RenderFrame(
     const std::function<void()>& BeforeSurfaceRender,
     double* OutSurfaceRenderMs)
 {
+    FThreadContext::CheckRenderThread("FSurfaceApplication::RenderFrame");
     auto RenderStateLock = LockRenderState();
     if (OutSurfaceRenderMs)
         *OutSurfaceRenderMs = 0.0;
@@ -389,14 +389,33 @@ void FSurfaceApplication::RenderFrame(
     if (BeforeSurfaceRender)
         BeforeSurfaceRender();
 
-    if (!bInitialized || !SurfaceRenderer || !SurfaceRenderer->IsInitialized())
+    if (!bInitialized || !Device || !Device->IsInitialized())
         return;
 
     const double SurfaceStartSeconds =
         OutSurfaceRenderMs ? FPlatformTime::Seconds() : 0.0;
 
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
-        SurfaceRenderer->RenderWindow(*Window, DeltaSeconds);
+    {
+        FSurfaceRenderTarget* Target = Window->GetRenderTarget();
+        FSurfaceCompositor* Compositor = Window->GetCompositor();
+        if (!Target || !Target->IsValid() || !Compositor)
+            continue;
+
+        FRenderTargetResource& Resource = Target->GetResource();
+        FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window->GetGameResolution() };
+        Context.BackgroundColor = Target->GetClearColor();
+
+        if (!Resource.BeginFrame())
+            continue;
+
+        Compositor->Render(Context);
+        if (Resource.IsFrameActive() && !Resource.EndFrame())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Surface] Failed to complete and present the window frame.");
+        }
+    }
 
     if (OutSurfaceRenderMs)
     {

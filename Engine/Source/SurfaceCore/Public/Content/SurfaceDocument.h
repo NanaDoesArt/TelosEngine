@@ -3,12 +3,12 @@
 #include "SurfaceCoreAPI.h"
 #include "Containers/String.h"
 
-// A document is owned by its IUIContext. Its handle becomes invalid when the
-// document is closed or the context is destroyed.
-class SurfaceCore_API IUIDocument
+// A document belongs to a Surface context. Its handle becomes invalid when
+// closed or when its owning context is destroyed.
+class SurfaceCore_API ISurfaceDocument
 {
 public:
-    virtual ~IUIDocument() = default;
+    virtual ~ISurfaceDocument() = default;
 
     virtual bool IsValid() const = 0;
     virtual bool IsVisible() const = 0;
