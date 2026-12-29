@@ -67,9 +67,6 @@ void FSurfaceViewportManager::RemoveAllViewports()
 
 void FSurfaceViewportManager::AddInputTarget(ISurfaceInputTarget& Target)
 {
-    if (&Target == nullptr)
-        return;
-
     for (ISurfaceInputTarget* Existing : InputTargets)
         if (Existing == &Target)
             return;
@@ -125,7 +122,7 @@ ISurfaceViewport* FSurfaceViewportManager::FindViewportAt(const FIntPoint& Surfa
     const FIntPoint Point = ToLogicalPoint(SurfacePoint);
     for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
     {
-        ISurfaceViewport* Viewport = dynamic_cast<ISurfaceViewport*>(InputTargets[Index]);
+        ISurfaceViewport* Viewport = Viewports.IsValidIndex(Index) ? Viewports[Index] : nullptr;
         if (!Viewport || !Viewport->IsInputTargetValid())
             continue;
 
