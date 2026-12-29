@@ -58,7 +58,10 @@ public:
 
     SurfaceWindow* FindWindow(FWindowId Id) const;
     const TArray<TSharedRef<SurfaceWindow>>& GetWindows() const { return Windows; }
-    void DrainEvents(TArray<FApplicationEvent>& OutEvents);
+
+    // Pointer capture is requested by routed input recipients, but native pointer
+    // state remains owned and applied by Surface.
+    bool SetPointerCapture(FWindowId WindowId, bool bCapture);
 
     ISurfaceRenderer* GetSurfaceRenderer() const;
     FSurfaceRuntime* GetSurfaceRuntime() const;
@@ -74,7 +77,6 @@ private:
 
     std::recursive_mutex RenderStateMutex;
     TArray<TSharedRef<SurfaceWindow>> Windows;
-    TArray<FApplicationEvent> PendingEvents;
     FRenderDevice* Device = nullptr; // Borrowed from Engine.
     TUniquePtr<ISurfaceRenderer> SurfaceRenderer;
     FRenderThreadExecutor ExecuteOnRenderThread;
