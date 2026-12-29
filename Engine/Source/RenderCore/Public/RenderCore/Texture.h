@@ -63,6 +63,7 @@ public:
     IRHITexture* GetRHITexture() const { return ExternalTexture ? ExternalTexture : OwnedTexture.Get(); }
     IRHITextureView* GetRHITextureView() const { return TextureView.Get(); }
     IRHISampler* GetRHISampler() const { return Sampler.Get(); }
+    bool SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc);
 
 protected:
     void InitRHI() override {}
@@ -70,7 +71,6 @@ protected:
 
 private:
     friend class FSurfaceTextureViewport;
-    bool SetSampler(FRenderDevice& Device, const FRHISamplerDesc& InDesc);
 
     FTextureDesc Desc;
     IRHITexture* ExternalTexture = nullptr;

@@ -6,6 +6,8 @@
 #include "Logging/Log.h"
 #include "Render/SurfaceRenderer.h"
 #include "Window/SurfaceWindowManager.h"
+#include "SurfaceCore.h"
+#include "RenderCore/ShaderProgramFactory.h"
 
 #include <cassert>
 
@@ -48,7 +50,7 @@ FSurfaceApplication::~FSurfaceApplication()
     Shutdown();
 }
 
-void FSurfaceApplication::Initialize(FRenderDevice* InDevice)
+void FSurfaceApplication::Initialize(FRenderDevice* InDevice, IShaderProgramFactory* ShaderPrograms)
 {
     if (bInitialized)
     {
@@ -62,6 +64,22 @@ void FSurfaceApplication::Initialize(FRenderDevice* InDevice)
     SurfaceRenderer = TUniquePtr<FSurfaceRenderer>(
         new FSurfaceRenderer(InDevice));
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
+
+    if (InDevice && InDevice->IsInitialized() && ShaderPrograms)
+    {
+        UIManager = TUniquePtr<FUIManager>(new FUIManager());
+        if (!UIManager->Initialize(*InDevice, *ShaderPrograms))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[Surface] SurfaceCore could not initialize RmlUi; windows will render without UI.");
+            UIManager.Reset();
+        }
+    }
+    else
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] RmlUi is unavailable because the RenderCore device or shader provider is missing.");
+    }
 
     if (!SurfaceRenderer->Initialize())
     {
@@ -110,6 +128,12 @@ void FSurfaceApplication::Shutdown()
     PendingEvents.Empty();
 
     WindowManager.Reset();
+
+    // All window-owned contexts have been removed with their windows.
+    if (UIManager)
+        UIManager->Shutdown();
+    UIManager.Reset();
+
     SurfaceRenderer.Reset();
 
     if (bInitialized)
@@ -176,7 +200,8 @@ bool FSurfaceApplication::AddWindow(
     if (!SurfaceRenderer || !SurfaceRenderer->InitializeWindow(
             *Window,
             static_cast<uint32_t>(FramebufferWidth),
-            static_cast<uint32_t>(FramebufferHeight)))
+            static_cast<uint32_t>(FramebufferHeight),
+            UIManager.Get()))
     {
         TELOS_LOG(LogCore, Error, "[Surface] Failed to create the window's render target.");
         FApplication::Get().DestroyWindow(NativeWindow);
@@ -267,6 +292,11 @@ FRenderDevice* FSurfaceApplication::GetRenderDevice() const
     return SurfaceRenderer ? SurfaceRenderer->GetRenderDevice() : nullptr;
 }
 
+FUIManager* FSurfaceApplication::GetUIManager() const
+{
+    return UIManager.Get();
+}
+
 void FSurfaceApplication::Tick()
 {
     if (!bInitialized)
@@ -276,7 +306,8 @@ void FSurfaceApplication::Tick()
 
     FApplication& Application = FApplication::Get();
     Application.PumpEvents();
-    Application.DrainEvents(PendingEvents);
+    TArray<FApplicationEvent> NewEvents;
+    Application.DrainEvents(NewEvents);
 
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
     {
@@ -319,14 +350,29 @@ void FSurfaceApplication::Tick()
         }
     }
 
-    if (WindowManager)
+    // Dispatch UI first, then the configured Surface/game input handler. Only
+    // unconsumed events escape to Engine::OnApplicationEvent.
     {
-        for (const FApplicationEvent& Event : PendingEvents)
+        auto RenderStateLock = LockRenderState();
+        for (FApplicationEvent& Event : NewEvents)
         {
-            WindowManager->RouteEvent(Event);
+            const bool bConsumed = WindowManager && WindowManager->RouteEvent(Event);
+            if (!bConsumed)
+                PendingEvents.Add(eastl::move(Event));
         }
     }
+}
 
+void FSurfaceApplication::Update()
+{
+    if (!bInitialized || !UIManager || !UIManager->IsInitialized())
+        return;
+
+    auto RenderStateLock = LockRenderState();
+    // Called after World::Tick so data-bound documents observe this frame's
+    // gameplay state. RenderFrame owns the same lock on the Render Thread.
+    for (const TSharedRef<SurfaceWindow>& Window : Windows)
+        Window->UpdateUI();
 }
 
 void FSurfaceApplication::RenderFrame(

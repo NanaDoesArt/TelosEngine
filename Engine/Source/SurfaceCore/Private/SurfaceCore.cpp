@@ -1,17 +1,20 @@
-#include "Core.h"
+#include "SurfaceCore.h"
 
-class FSurfaceCoreModule : public IModuleInterface
+#include "Core.h"
+#include "Modules/ModuleInterface.h"
+
+class FSurfaceCoreModule final : public IModuleInterface
 {
 public:
     bool StartupModule() override
     {
-        TELOS_LOG(LogCore, Verbose, "[Engine_SurfaceCore] Module started!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_SurfaceCore] Module started.");
         return true;
     }
 
     void ShutdownModule() override
     {
-        TELOS_LOG(LogCore, Verbose, "[Engine_SurfaceCore] Module shutting down!");
+        TELOS_LOG(LogCore, Verbose, "[Engine_SurfaceCore] Module shutting down.");
     }
 };
 

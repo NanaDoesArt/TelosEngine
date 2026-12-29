@@ -542,7 +542,7 @@ void REngine::Init()
     if (!ShaderProgramFactory)
         TELOS_LOG(LogCore, Error, "[Engine] No shader-program provider is registered.");
 
-    FSurfaceApplication::Get().Initialize(RenderDevice.Get());
+    FSurfaceApplication::Get().Initialize(RenderDevice.Get(), ShaderProgramFactory)
     SceneViewportManager = MakeShared<FSceneViewportManager>();
 
     // Mount the project's content package before worlds and game systems
@@ -805,6 +805,9 @@ void REngine::Tick(const FFrameTime& FrameTime)
             Worlds.Add(Context.World);
     for (RWorld* World : Worlds)
         World->Tick(DeltaSeconds);
+
+    // UI data/layout observes state produced by this frame's world ticks.
+    Application.Update();
     const double GameplayTickMs = bCollectRenderStats
         ? ElapsedMilliseconds(StageStartSeconds) : 0.0;
 

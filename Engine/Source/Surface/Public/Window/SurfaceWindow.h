@@ -12,22 +12,23 @@
 
 class FSurfaceApplication;
 class FSurfaceRenderer;
+class FSurfaceWindowManager;
+class FSurfaceUIRenderLayer;
 class FRenderDevice;
+class FUIManager;
+class IUIContext;
 class ISurfaceInputHandler;
 
 struct FSurfaceWindowDefinition
 {
     FString Title = "Surface Window";
     FVector2D ClientSize = FVector2D(1280.0f, 720.0f);
-    // Zero selects the drawable size. A non-zero value defines the game's
-    // logical render resolution independently of native window dimensions.
     FIntPoint GameResolution = FIntPoint(0, 0);
+    // UI uses a separate coordinate space. Zero selects native drawable
+    // resolution instead of inheriting a potentially low-resolution scene size.
+    FIntPoint UIResolution = FIntPoint(0, 0);
     bool bVSync = false;
     ERenderUpscalingFilter UpscalingFilter = ERenderUpscalingFilter::Bilinear;
-
-    // The current Application backend exposes resizability as its only portable window
-    // capability hint. Maximize/minimize button policies are platform-specific and are not
-    // represented here until the backend can implement them consistently.
     bool bResizable = true;
     bool bInitiallyVisible = true;
 };
@@ -36,10 +37,7 @@ class Surface_API SurfaceWindow : public SurfaceCompoundWidget
 {
 public:
     explicit SurfaceWindow(const FSurfaceWindowDefinition& InDefinition = FSurfaceWindowDefinition())
-        : Definition(InDefinition)
-    {
-    }
-
+        : Definition(InDefinition) {}
     ~SurfaceWindow() override;
 
     const FString& GetTitle() const { return Definition.Title; }
@@ -50,7 +48,17 @@ public:
             return Definition.GameResolution;
         if (LastFramebufferWidth > 0 && LastFramebufferHeight > 0)
             return FIntPoint(LastFramebufferWidth, LastFramebufferHeight);
-
+        int32 Width = 0;
+        int32 Height = 0;
+        GetFramebufferSize(Width, Height);
+        return FIntPoint(Width, Height);
+    }
+    FIntPoint GetUIResolution() const
+    {
+        if (Definition.UIResolution.X > 0 && Definition.UIResolution.Y > 0)
+            return Definition.UIResolution;
+        if (LastFramebufferWidth > 0 && LastFramebufferHeight > 0)
+            return FIntPoint(LastFramebufferWidth, LastFramebufferHeight);
         int32 Width = 0;
         int32 Height = 0;
         GetFramebufferSize(Width, Height);
@@ -65,7 +73,6 @@ public:
         return NativeWindow ? NativeWindow->GetNativeWindowHandle() : FNativeWindowHandle{};
     }
 
-    // Drawable size in pixels: the coordinate space of the window render target.
     void GetFramebufferSize(int32& OutWidth, int32& OutHeight) const
     {
         if (NativeWindow)
@@ -73,17 +80,15 @@ public:
             NativeWindow->GetFramebufferSize(OutWidth, OutHeight);
             return;
         }
-
         OutWidth = static_cast<int32>(Definition.ClientSize.X);
         OutHeight = static_cast<int32>(Definition.ClientSize.Y);
     }
 
-    // The render target Surface owns for this window. Engine wraps it in its
-    // game-thread-facing FRenderTarget; Surface code uses it directly.
     FSurfaceRenderTarget* GetRenderTarget() const { return RenderTarget.Get(); }
     FSurfaceCompositor* GetCompositor() const { return Compositor.Get(); }
     FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
     FRenderDevice* GetRenderDevice() const;
+    IUIContext* GetUIContext() const;
 
     void SetInputHandler(ISurfaceInputHandler* InHandler) { InputHandler = InHandler; }
     ISurfaceInputHandler* GetInputHandler() const { return InputHandler; }
@@ -96,6 +101,7 @@ public:
 private:
     friend class FSurfaceApplication;
     friend class FSurfaceRenderer;
+    friend class FSurfaceWindowManager;
 
     FWindowDefinition MakeNativeDefinition() const
     {
@@ -111,18 +117,22 @@ private:
     void AttachNativeWindow(FWindow* InWindow) { NativeWindow = InWindow; }
     void DetachNativeWindow() { NativeWindow = nullptr; }
 
-    bool CreateRenderObjects(FRenderDevice& Device, uint32_t Width, uint32_t Height);
+    bool CreateRenderObjects(FRenderDevice& Device, uint32_t Width, uint32_t Height, FUIManager* UIManager);
     void DestroyRenderObjects();
     bool ResizeRenderObjects(uint32_t Width, uint32_t Height);
+    bool ProcessUIInput(const FApplicationEvent& Event);
+    void UpdateUI();
 
     FSurfaceWindowDefinition Definition;
-    FWindow* NativeWindow = nullptr; // FApplication owns the native FWindow.
+    FWindow* NativeWindow = nullptr;
     int32 LastFramebufferWidth = 0;
     int32 LastFramebufferHeight = 0;
+    float ContentScale = 1.0f;
 
     TUniquePtr<FSurfaceRenderTarget> RenderTarget;
     TUniquePtr<FSurfaceCompositor> Compositor;
     TUniquePtr<FSurfaceViewportManager> ViewportManager;
+    TUniquePtr<FSurfaceUIRenderLayer> UILayer;
     ISurfaceInputHandler* InputHandler = nullptr;
 };
 
@@ -131,62 +141,17 @@ class TSurfaceBuilder
 {
     static_assert(std::is_same_v<TSurface, SurfaceWindow>,
         "The current Surface builder supports SurfaceWindow; other widget types can be added when their construction contracts are defined.");
-
 public:
-    TSurfaceBuilder& Title(const FString& InTitle)
-    {
-        Definition.Title = InTitle;
-        return *this;
-    }
-
-    TSurfaceBuilder& ClientSize(const FVector2D& InSize)
-    {
-        Definition.ClientSize = InSize;
-        return *this;
-    }
-
-    TSurfaceBuilder& GameResolution(const FIntPoint& InSize)
-    {
-        Definition.GameResolution = InSize;
-        return *this;
-    }
-
-    TSurfaceBuilder& VSync(bool bEnabled)
-    {
-        Definition.bVSync = bEnabled;
-        return *this;
-    }
-
-    TSurfaceBuilder& UpscalingFilter(ERenderUpscalingFilter Filter)
-    {
-        Definition.UpscalingFilter = Filter;
-        return *this;
-    }
-
-    TSurfaceBuilder& Resizable(bool bEnabled)
-    {
-        Definition.bResizable = bEnabled;
-        return *this;
-    }
-
-    TSurfaceBuilder& InitiallyVisible(bool bVisible)
-    {
-        Definition.bInitiallyVisible = bVisible;
-        return *this;
-    }
-
-    TSharedRef<TSurface> Build() const
-    {
-        return MakeSharedRef<TSurface, ModuleId>(Definition);
-    }
-
-    // Allows the concise form:
-    // TSharedRef<SurfaceWindow> Window = NewSurface(SurfaceWindow).Title(...);
-    operator TSharedRef<TSurface>() const
-    {
-        return Build();
-    }
-
+    TSurfaceBuilder& Title(const FString& InTitle) { Definition.Title = InTitle; return *this; }
+    TSurfaceBuilder& ClientSize(const FVector2D& InSize) { Definition.ClientSize = InSize; return *this; }
+    TSurfaceBuilder& GameResolution(const FIntPoint& InSize) { Definition.GameResolution = InSize; return *this; }
+    TSurfaceBuilder& UIResolution(const FIntPoint& InSize) { Definition.UIResolution = InSize; return *this; }
+    TSurfaceBuilder& VSync(bool bEnabled) { Definition.bVSync = bEnabled; return *this; }
+    TSurfaceBuilder& UpscalingFilter(ERenderUpscalingFilter Filter) { Definition.UpscalingFilter = Filter; return *this; }
+    TSurfaceBuilder& Resizable(bool bEnabled) { Definition.bResizable = bEnabled; return *this; }
+    TSurfaceBuilder& InitiallyVisible(bool bVisible) { Definition.bInitiallyVisible = bVisible; return *this; }
+    TSharedRef<TSurface> Build() const { return MakeSharedRef<TSurface, ModuleId>(Definition); }
+    operator TSharedRef<TSurface>() const { return Build(); }
 private:
     FSurfaceWindowDefinition Definition;
 };
@@ -197,7 +162,4 @@ TSurfaceBuilder<TSurface, ModuleId> NewSurfaceBuilder()
     return TSurfaceBuilder<TSurface, ModuleId>();
 }
 
-// Type-token syntax is intentionally a macro because C++ cannot deduce a template
-// argument from an untyped type name in a function argument:
-// NewSurface(SurfaceWindow).Title(...);
 #define NewSurface(Type) NewSurfaceBuilder<Type>()

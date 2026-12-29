@@ -2,5 +2,8 @@
 
 #include "SurfaceCoreAPI.h"
 
-// Module-wide public header, and the module's precompiled header.
-// Add module-wide includes here; put classes in their own headers.
+#include "UI/UIDocument.h"
+#include "UI/UIContext.h"
+#include "UI/UIManager.h"
+#include "UI/UIRenderContext.h"
+#include "UI/UIResourceProvider.h"

@@ -48,6 +48,7 @@ public:
     FRenderPass& operator=(const FRenderPass&) = delete;
 
     bool IsValid() const;
+    bool IsRecording() const { return bRecording; }
     FRenderDevice* GetRenderDevice() const;
     bool Begin(
         FRenderTargetResource& Target,
@@ -56,6 +57,8 @@ public:
         bool bGraphManagedDepthTransitions = false);
     void SetClearColor(const FLinearColor& Color);
     void Clear();
+    // Changes the active pass scissor in target pixel coordinates.
+    bool SetScissor(const FIntRect& Rect);
     bool PrepareResourceBarrier(IRHIResource& Resource,
         ERHIResourceState Before, ERHIResourceState After);
     // Validates a batch before appending any barriers, so a failed preparation
