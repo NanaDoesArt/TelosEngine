@@ -19,7 +19,7 @@ class IShaderProgramFactory;
 
 struct FPreparedSceneFrame;
 
-class Engine_API FSceneViewportManager final : public ISurfaceInputHandler
+class Engine_API FSceneViewportManager final : public ISurfaceWindowHandler
 {
 public:
     FSceneViewportManager();
@@ -47,7 +47,6 @@ public:
     bool DestroyViewport(FSceneViewport& Viewport);
     void DestroyAllViewports();
 
-    bool OnSurfaceInput(const FApplicationEvent& Event, SurfaceWindow& Window) override;
     void OnSurfaceResize(SurfaceWindow& Window, uint32_t Width, uint32_t Height) override;
     void OnSurfaceWindowDestroyed(SurfaceWindow& Window) override;
 
