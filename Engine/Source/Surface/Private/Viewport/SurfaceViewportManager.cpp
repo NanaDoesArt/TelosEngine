@@ -98,7 +98,10 @@ bool FSurfaceViewportManager::RemoveInputTarget(ISurfaceInputTarget& Target)
         if (FocusedTarget == &Target)
             SetFocusedTarget(nullptr);
         if (CapturedTarget == &Target)
+        {
             CapturedTarget = nullptr;
+            bCaptureReleaseRequested = true;
+        }
         if (HoveredTarget == &Target)
             HoveredTarget = nullptr;
         InputTargets.RemoveAt(Index);
@@ -182,13 +185,24 @@ bool FSurfaceViewportManager::CapturePointer(ISurfaceInputTarget& Target)
 
     SetFocusedTarget(&Target);
     CapturedTarget = &Target;
+    bCaptureReleaseRequested = false;
     return true;
 }
 
 void FSurfaceViewportManager::ReleasePointerCapture(ISurfaceInputTarget* Target)
 {
     if (!Target || CapturedTarget == Target)
+    {
         CapturedTarget = nullptr;
+        bCaptureReleaseRequested = false;
+    }
+}
+
+bool FSurfaceViewportManager::ConsumePointerCaptureReleaseRequest()
+{
+    const bool bRequested = bCaptureReleaseRequested;
+    bCaptureReleaseRequested = false;
+    return bRequested;
 }
 
 bool FSurfaceViewportManager::RouteSurfaceInput(
@@ -233,6 +247,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         HoveredTarget = nullptr;
         SetFocusedTarget(nullptr);
         CapturedTarget = nullptr;
+        bCaptureReleaseRequested = false;
         return true;
     }
 
@@ -246,22 +261,37 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     }
 
     if (!bPointerCaptured)
+    {
         CapturedTarget = nullptr;
-    else if (!CapturedTarget)
+        bCaptureReleaseRequested = false;
+    }
+    else if (!CapturedTarget && !bCaptureReleaseRequested)
+    {
         CapturedTarget = FocusedTarget;
+    }
 
     const bool bKeyboardEvent = Event.IsKeyboard()
         || Event.Type == EApplicationEventType::TextInput
         || Event.Type == EApplicationEventType::TextEditing;
 
+    // Modal targets supersede native capture. Surface requests the window to
+    // leave relative-mouse mode after this event has been delivered to the modal.
+    ISurfaceInputTarget* ModalTarget = FindModalTarget();
+    if (ModalTarget && CapturedTarget && CapturedTarget != ModalTarget)
+    {
+        CapturedTarget = nullptr;
+        bCaptureReleaseRequested = true;
+        SetFocusedTarget(ModalTarget);
+    }
+
     // Native capture owns the entire input stream, including keyboard/text,
-    // until release. The target identity is retained independently of native
-    // relative-mouse mode.
+    // until release, unless a modal target supersedes it.
     if (CapturedTarget && (Event.IsMouse() || bKeyboardEvent))
     {
         if (!CapturedTarget->IsInputTargetValid())
         {
             CapturedTarget = nullptr;
+            bCaptureReleaseRequested = true;
         }
         else
         {
@@ -272,10 +302,6 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             return true;
         }
     }
-
-    // A modal target is globally exclusive and takes precedence over ordinary
-    // focus and pointer hit testing.
-    ISurfaceInputTarget* ModalTarget = FindModalTarget();
 
     if (bKeyboardEvent)
     {
