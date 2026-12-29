@@ -196,16 +196,41 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     const FIntPoint& SurfacePoint,
     bool bPointerCaptured)
 {
+    const FIntPoint Point = ToLogicalPoint(SurfacePoint);
+    auto GetLocalPoint = [&Point](const ISurfaceInputTarget& Target)
+    {
+        const FIntRect Rect = Target.GetInputRect();
+        return FIntPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
+    };
+    auto FindModalTarget = [this, &GetLocalPoint, &Event]() -> ISurfaceInputTarget*
+    {
+        for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
+        {
+            ISurfaceInputTarget* Candidate = InputTargets[Index];
+            if (Candidate && Candidate->IsInputTargetValid()
+                && Candidate->GetInputPolicy(Event, GetLocalPoint(*Candidate))
+                    == ESurfaceInputPolicy::Modal)
+            {
+                return Candidate;
+            }
+        }
+        return nullptr;
+    };
+
     const bool bFocusLost =
         Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused;
     if (bFocusLost)
     {
+        ISurfaceInputTarget* ModalTarget = FindModalTarget();
         if (HoveredTarget && HoveredTarget != FocusedTarget
-            && HoveredTarget->IsInputTargetValid())
+            && HoveredTarget != ModalTarget && HoveredTarget->IsInputTargetValid())
             HoveredTarget->OnSurfaceInput(Event, FIntPoint());
-        HoveredTarget = nullptr;
-        if (FocusedTarget && FocusedTarget->IsInputTargetValid())
+        if (FocusedTarget && FocusedTarget != ModalTarget
+            && FocusedTarget->IsInputTargetValid())
             FocusedTarget->OnSurfaceInput(Event, FIntPoint());
+        if (ModalTarget)
+            ModalTarget->OnSurfaceInput(Event, FIntPoint());
+        HoveredTarget = nullptr;
         SetFocusedTarget(nullptr);
         CapturedTarget = nullptr;
         return true;
@@ -213,8 +238,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
     if (Event.Type == EApplicationEventType::WindowFocusChanged && Event.bFocused)
     {
-        if (FocusedTarget && FocusedTarget->IsInputTargetValid())
-            FocusedTarget->OnSurfaceInput(Event, FIntPoint());
+        ISurfaceInputTarget* ModalTarget = FindModalTarget();
+        ISurfaceInputTarget* Target = ModalTarget ? ModalTarget : FocusedTarget;
+        if (Target && Target->IsInputTargetValid())
+            Target->OnSurfaceInput(Event, FIntPoint());
         return true;
     }
 
@@ -223,16 +250,9 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     else if (!CapturedTarget)
         CapturedTarget = FocusedTarget;
 
-    const FIntPoint Point = ToLogicalPoint(SurfacePoint);
     const bool bKeyboardEvent = Event.IsKeyboard()
         || Event.Type == EApplicationEventType::TextInput
         || Event.Type == EApplicationEventType::TextEditing;
-
-    auto GetLocalPoint = [&Point](const ISurfaceInputTarget& Target)
-    {
-        const FIntRect Rect = Target.GetInputRect();
-        return FIntPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
-    };
 
     // Native capture owns the entire input stream, including keyboard/text,
     // until release. The target identity is retained independently of native
@@ -255,19 +275,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
 
     // A modal target is globally exclusive and takes precedence over ordinary
     // focus and pointer hit testing.
-    ISurfaceInputTarget* ModalTarget = nullptr;
-    for (int32_t Index = InputTargets.Num() - 1; Index >= 0; --Index)
-    {
-        ISurfaceInputTarget* Candidate = InputTargets[Index];
-        if (!Candidate || !Candidate->IsInputTargetValid())
-            continue;
-        const FIntPoint LocalPoint = GetLocalPoint(*Candidate);
-        if (Candidate->GetInputPolicy(Event, LocalPoint) == ESurfaceInputPolicy::Modal)
-        {
-            ModalTarget = Candidate;
-            break;
-        }
-    }
+    ISurfaceInputTarget* ModalTarget = FindModalTarget();
 
     if (bKeyboardEvent)
     {
@@ -355,7 +363,7 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
             HoveredTarget = Target;
             break;
         }
-        // Observe targets receive the event to update hover/gesture state, but
+        // Observe targets receive the event to refresh hover/gesture state, then
         // allow lower targets to handle it when they decline ownership.
     }
 
