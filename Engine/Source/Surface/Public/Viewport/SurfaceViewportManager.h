@@ -30,6 +30,9 @@ public:
     bool RouteSurfaceInput(const FApplicationEvent& Event, const FIntPoint& SurfacePoint, bool bPointerCaptured = false);
     ISurfaceInputTarget* GetFocusedInputTarget() const { return FocusedTarget; }
     void ClearInputFocus();
+    bool CaptureFocusedTarget();
+    bool CapturePointer(ISurfaceInputTarget& Target);
+    void ReleasePointerCapture(ISurfaceInputTarget* Target = nullptr);
     void ResizeViewports(const FIntPoint& NewSurfaceSize);
     void SetCoordinateSpace(const FIntPoint& PhysicalSize, const FIntPoint& LogicalSize);
 
