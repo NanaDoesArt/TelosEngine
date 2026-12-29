@@ -62,8 +62,12 @@ void WPlayerController::ProcessInputEvent(const FApplicationEvent& Event)
     if (InputWindowId != InvalidWindowId && Event.WindowId != InputWindowId) return;
     if (Event.Type == EApplicationEventType::WindowFocusChanged)
     {
-        if (!Event.bFocused) { PressedKeys.Empty(); SetMouseCapture(false); }
-        else if (ControlledUnit && bWantsMouseCapture) SetMouseCapture(true);
+        if (!Event.bFocused)
+        {
+            PressedKeys.Empty();
+            bWantsMouseCapture = false;
+            SetMouseCapture(false);
+        }
         return;
     }
     if (Event.Type == EApplicationEventType::KeyDown)
