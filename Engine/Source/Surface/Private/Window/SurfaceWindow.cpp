@@ -348,6 +348,8 @@ bool SurfaceWindow::CreateRenderObjects(
 
 void SurfaceWindow::DestroyRenderObjects()
 {
+    if (IsPointerCaptured())
+        SetPointerCapture(false);
     if (ViewportManager && ContentLayer)
         ViewportManager->RemoveInputTarget(*ContentLayer.Get());
     ContentLayer.Reset();
