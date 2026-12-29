@@ -84,6 +84,7 @@ private:
         SurfaceWindow* Window = nullptr;
         FDelegateHandle InputHandle;
         FDelegateHandle SurfaceInputHandle;
+        FDelegateHandle SurfaceFocusHandle;
     };
 
     TArray<FViewportEntry> Entries;
