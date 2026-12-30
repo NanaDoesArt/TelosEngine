@@ -360,7 +360,11 @@ void FSurfaceApplication::Tick()
             {
                 ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
                 if (Handler && !Handler->OnSurfaceWindowCloseRequested(*Window))
+                {
+                    if (Window->NativeWindow)
+                        Window->NativeWindow->CancelCloseRequest();
                     continue;
+                }
 
                 const bool bWasLastWindow = Windows.Num() == 1;
                 for (const TSharedRef<SurfaceWindow>& Candidate : Windows)
