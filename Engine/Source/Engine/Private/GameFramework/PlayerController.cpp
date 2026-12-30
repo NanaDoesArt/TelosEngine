@@ -1,4 +1,5 @@
 #include "GameFramework/PlayerController.h"
+#include "Core.h"
 #include "GameFramework/Player.h"
 #include "GameFramework/PlayerUnit.h"
 #include "Application/SurfaceApplication.h"
@@ -50,6 +51,10 @@ void WPlayerController::SetMouseCapture(bool bCapture)
 {
     bMouseCaptured = InputWindowId != InvalidWindowId
         && FSurfaceApplication::Get().SetPointerCapture(InputWindowId, bCapture);
+    if (bCapture)
+        TELOS_LOG(LogCore, Info,
+            "[ControllerInputTrace] Capture requested controller={} window={} result={} hasUnit={}",
+            GetUniqueID(), InputWindowId, bMouseCaptured, ControlledUnit != nullptr);
 }
 
 bool WPlayerController::IsKeyDown(EKey Key) const
@@ -59,6 +64,10 @@ bool WPlayerController::IsKeyDown(EKey Key) const
 
 void WPlayerController::ProcessInputEvent(const FApplicationEvent& Event)
 {
+    if (Event.Type == EApplicationEventType::MouseButtonDown)
+        TELOS_LOG(LogCore, Info,
+            "[ControllerInputTrace] Controller {} received click eventWindow={} inputWindow={} hasUnit={}",
+            GetUniqueID(), Event.WindowId, InputWindowId, ControlledUnit != nullptr);
     if (InputWindowId != InvalidWindowId && Event.WindowId != InputWindowId) return;
     if (Event.Type == EApplicationEventType::WindowFocusChanged)
     {
