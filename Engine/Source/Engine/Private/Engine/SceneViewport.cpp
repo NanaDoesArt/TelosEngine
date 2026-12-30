@@ -430,6 +430,10 @@ bool FSceneViewport::OnSurfaceInput(
     // Surface selected this viewport as the recipient after its content layer
     // declined the event. Forward into the associated World here; World and gameplay
     // code never subscribe to the platform event stream independently.
+    if (Event.Type == EApplicationEventType::MouseButtonDown)
+        TELOS_LOG(LogCore, Info,
+            "[SceneInputTrace] Viewport received click window={} local=({}, {}) world={}",
+            Event.WindowId, LocalPoint.X, LocalPoint.Y, GetWorld() != nullptr);
     OnInput.Broadcast(Event, LocalPoint);
     if (RWorld* World = GetWorld())
         World->DispatchInputEvent(Event);
