@@ -345,61 +345,63 @@ void FSurfaceApplication::Tick()
         // viewport manager and native handle, so no later event from the same batch may be
         // dispatched to that window.
         for (const FApplicationEvent& Event : NewEvents)
-    {
-        if (Event.Type == EApplicationEventType::QuitRequested)
         {
-            Application.RequestExit();
-            continue;
-        }
-
-        SurfaceWindow* Window = FindWindow(Event.WindowId);
-        if (!Window)
-            continue;
-
-        if (Event.Type == EApplicationEventType::WindowCloseRequested)
-        {
-            ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
-            if (Handler && !Handler->OnSurfaceWindowCloseRequested(*Window))
-                continue;
-
-            const bool bWasLastWindow = Windows.Num() == 1;
-            for (const TSharedRef<SurfaceWindow>& Candidate : Windows)
+            if (Event.Type == EApplicationEventType::QuitRequested)
             {
-                if (Candidate.Get() != Window)
-                    continue;
-
-                // Keep an owning reference while DestroyWindow removes the registry entry.
-                TSharedRef<SurfaceWindow> WindowToDestroy = Candidate;
-                DestroyWindow(WindowToDestroy);
-                break;
+                Application.RequestExit();
+                continue;
             }
 
-            if (bWasLastWindow && bPreviousAutoExitOnWindowClose)
-                Application.RequestExit();
-            continue;
-        }
+            SurfaceWindow* Window = FindWindow(Event.WindowId);
+            if (!Window)
+                continue;
 
-        if (Event.Type == EApplicationEventType::WindowMinimized)
-        {
-            Window->bMinimized = true;
-            Window->SetPointerCapture(false);
-            continue;
-        }
+            if (Event.Type == EApplicationEventType::WindowCloseRequested)
+            {
+                ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
+                if (Handler && !Handler->OnSurfaceWindowCloseRequested(*Window))
+                    continue;
 
-        if (Event.Type == EApplicationEventType::WindowRestored)
-        {
-            Window->bMinimized = false;
-            // The normal framebuffer-size reconciliation below recreates the
-            // render target and notifies viewport owners when dimensions changed.
-            continue;
-        }
+                const bool bWasLastWindow = Windows.Num() == 1;
+                for (const TSharedRef<SurfaceWindow>& Candidate : Windows)
+                {
+                    if (Candidate.Get() != Window)
+                        continue;
 
-        if (Event.Type == EApplicationEventType::WindowResized
-            || Event.Type == EApplicationEventType::WindowScaleChanged)
-        {
-            Window->bMinimized = false;
+                    // Keep an owning reference while DestroyWindow removes the registry entry.
+                    TSharedRef<SurfaceWindow> WindowToDestroy = Candidate;
+                    DestroyWindow(WindowToDestroy);
+                    break;
+                }
+
+                if (bWasLastWindow && bPreviousAutoExitOnWindowClose)
+                    Application.RequestExit();
+                continue;
+            }
+
+            if (Event.Type == EApplicationEventType::WindowMinimized)
+            {
+                Window->bMinimized = true;
+                Window->SetPointerCapture(false);
+                continue;
+            }
+
+            if (Event.Type == EApplicationEventType::WindowRestored)
+            {
+                Window->bMinimized = false;
+                // Force swap-chain/target reconciliation even when the restored
+                // drawable dimensions match the dimensions from before minimization.
+                Window->LastFramebufferWidth = 0;
+                Window->LastFramebufferHeight = 0;
+                continue;
+            }
+
+            if (Event.Type == EApplicationEventType::WindowResized
+                || Event.Type == EApplicationEventType::WindowScaleChanged)
+            {
+                Window->bMinimized = false;
+            }
         }
-    }
     }
 
     // Reconcile native drawable sizes after lifecycle events. Minimized windows report
