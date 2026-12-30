@@ -1,6 +1,6 @@
 # Surface draw-list renderer implementation. The public contract lives in SurfaceCore.
+# This backend owns no reflected types or RObject package.
 set(LOADING_PHASE "PreDefault")
-set(MODULE_PACKAGE_PATH "/Engine/SurfaceRenderer")
 
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::SurfaceCore
