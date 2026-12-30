@@ -1,6 +1,6 @@
-# SurfaceCore exposes engine-facing surface-content contracts. RmlUi itself stays private.
+# SurfaceCore exposes backend-independent surface-content contracts.
+# It deliberately does not register an RObject package or depend on RObject.
 set(LOADING_PHASE "PreDefault")
-set(MODULE_PACKAGE_PATH "/Engine/SurfaceCore")
 
 set(PUBLIC_DEPENDENCY_MODULES
         Engine::Core
