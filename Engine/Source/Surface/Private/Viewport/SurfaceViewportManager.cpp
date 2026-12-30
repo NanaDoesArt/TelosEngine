@@ -1,5 +1,7 @@
 #include "Viewport/SurfaceViewportManager.h"
 
+#include "Core.h"
+
 #include "Render/SurfaceCompositor.h"
 #include "Viewport/SurfaceViewport.h"
 
@@ -276,6 +278,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
     // Dispatch against a stable candidate snapshot. Callbacks may unregister
     // other targets; membership is revalidated before every dereference.
     const TArray<ISurfaceInputTarget*> Targets = InputTargets;
+    if (Event.Type == EApplicationEventType::MouseButtonDown)
+        TELOS_LOG(LogCore, Info,
+            "[Surface/InputTrace] Click logical=({}, {}) targets={} captured={}",
+            Point.X, Point.Y, Targets.Num(), CapturedTarget != nullptr);
     auto GetLocalPoint = [&Point](const ISurfaceInputTarget& Target)
     {
         const FIntRect Rect = Target.GetInputRect();
@@ -431,6 +437,11 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         const FIntPoint LocalPoint = GetLocalPoint(*Target);
         const ESurfaceInputPolicy Policy = Target->GetInputPolicy(Event, LocalPoint);
         const bool bInside = Rect.Contains(Point);
+        if (Event.Type == EApplicationEventType::MouseButtonDown)
+            TELOS_LOG(LogCore, Info,
+                "[Surface/InputTrace] Candidate priority={} rect=({},{}-{},{}), inside={}, policy={}",
+                Target->GetInputPriority(), Rect.Min.X, Rect.Min.Y, Rect.Max.X, Rect.Max.Y,
+                bInside, static_cast<uint32_t>(Policy));
         if (Policy != ESurfaceInputPolicy::Modal && !bInside)
             continue;
         if (Policy == ESurfaceInputPolicy::PassThrough)
@@ -466,6 +477,10 @@ bool FSurfaceViewportManager::RouteSurfaceInput(
         // Re-query policy after dispatch so empty UI space can pass through
         // while actual controls claim the event.
         const ESurfaceInputPolicy UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
+        if (Event.Type == EApplicationEventType::MouseButtonDown)
+            TELOS_LOG(LogCore, Info,
+                "[Surface/InputTrace] Observe target priority={} updated policy={}",
+                Target->GetInputPriority(), static_cast<uint32_t>(UpdatedPolicy));
         if (UpdatedPolicy == ESurfaceInputPolicy::Handle
             || UpdatedPolicy == ESurfaceInputPolicy::Block
             || UpdatedPolicy == ESurfaceInputPolicy::Modal)
