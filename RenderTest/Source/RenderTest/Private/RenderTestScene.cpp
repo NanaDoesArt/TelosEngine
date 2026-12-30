@@ -4,6 +4,8 @@
 #include "GameFramework/Components/CameraComponent.h"
 #include "GameFramework/Components/LightComponent.h"
 #include "GameFramework/Components/StaticMeshComponent.h"
+#include "GameFramework/GameInstance.h"
+#include "GameFramework/Player.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerUnit.h"
 #include "Engine/StaticMesh.h"
@@ -25,8 +27,16 @@ bool CreateRenderTestScene(
         return false;
 
     WCameraComponent* Camera = PlayerUnit->CreateComponent<WCameraComponent>();
-    WPlayerController* PlayerController = World.SpawnObject<WPlayerController>();
-    if (!Camera || !PlayerController)
+    RGameInstance* GameInstance = World.GetGameInstance();
+    if (!Camera || !GameInstance)
+        return false;
+
+    RPlayer* Player = GameInstance->GetPlayers().IsEmpty()
+        ? GameInstance->CreatePlayer()
+        : GameInstance->GetPlayers()[0];
+    WPlayerController* PlayerController =
+        Player ? Player->InitializePlayerController(&World) : nullptr;
+    if (!PlayerController)
         return false;
 
     PlayerController->Possess(PlayerUnit);
@@ -104,7 +114,15 @@ namespace
         PlayerUnit->SetWorldRotation(FRotator3f(-13.0f, 0.0f, 0.0f));
 
         WCameraComponent* Camera = PlayerUnit->CreateComponent<WCameraComponent>();
-        WPlayerController* PlayerController = World.SpawnObject<WPlayerController>();
+        RGameInstance* GameInstance = World.GetGameInstance();
+        if (!Camera || !GameInstance)
+            return false;
+
+        RPlayer* Player = GameInstance->GetPlayers().IsEmpty()
+            ? GameInstance->CreatePlayer()
+            : GameInstance->GetPlayers()[0];
+        WPlayerController* PlayerController =
+            Player ? Player->InitializePlayerController(&World) : nullptr;
         if (!Camera || !PlayerController)
             return false;
 
