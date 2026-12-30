@@ -361,18 +361,16 @@ void FSurfaceApplication::Tick()
                 continue;
 
             const bool bWasLastWindow = Windows.Num() == 1;
-            TSharedRef<SurfaceWindow> WindowToDestroy;
             for (const TSharedRef<SurfaceWindow>& Candidate : Windows)
             {
-                if (Candidate.Get() == Window)
-                {
-                    WindowToDestroy = Candidate;
-                    break;
-                }
-            }
+                if (Candidate.Get() != Window)
+                    continue;
 
-            if (WindowToDestroy.IsValid())
+                // Keep an owning reference while DestroyWindow removes the registry entry.
+                TSharedRef<SurfaceWindow> WindowToDestroy = Candidate;
                 DestroyWindow(WindowToDestroy);
+                break;
+            }
 
             if (bWasLastWindow && bPreviousAutoExitOnWindowClose)
                 Application.RequestExit();
