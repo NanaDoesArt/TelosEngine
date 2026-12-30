@@ -4,9 +4,11 @@ body {
     margin: 0px;
     padding: 0px;
     background-color: transparent;
+    pointer-events: none;
 }
 
 #surface-panel {
+    pointer-events: auto;
     position: absolute;
     left: 24px;
     top: 24px;
