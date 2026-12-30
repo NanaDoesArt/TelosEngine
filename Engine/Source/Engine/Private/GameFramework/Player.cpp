@@ -37,6 +37,12 @@ void RPlayer::TickSubsystems(float DeltaSeconds)
 WPlayerController* RPlayer::InitializePlayerController(
     RWorld* World, const FClassInfo* ControllerClass)
 {
+    if (!World || World->GetGameInstance() != GetTypedOuter<RGameInstance>())
+        return nullptr;
+
+    if (PlayerController && PlayerController->GetWorld() == World)
+        return PlayerController;
+
     return SpawnPlayerController(World, ControllerClass);
 }
 
