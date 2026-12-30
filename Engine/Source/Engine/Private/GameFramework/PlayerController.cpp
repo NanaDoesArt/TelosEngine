@@ -1,5 +1,4 @@
 #include "GameFramework/PlayerController.h"
-#include "Core.h"
 #include "GameFramework/Player.h"
 #include "GameFramework/PlayerUnit.h"
 #include "Application/SurfaceApplication.h"
@@ -49,12 +48,11 @@ void WPlayerController::SetInputWindowId(FWindowId InWindowId)
 
 void WPlayerController::SetMouseCapture(bool bCapture)
 {
-    bMouseCaptured = InputWindowId != InvalidWindowId
+    const bool bCaptureRequestSucceeded = InputWindowId != InvalidWindowId
         && FSurfaceApplication::Get().SetPointerCapture(InputWindowId, bCapture);
-    if (bCapture)
-        TELOS_LOG(LogCore, Info,
-            "[ControllerInputTrace] Capture requested controller={} window={} result={} hasUnit={}",
-            GetUniqueID(), InputWindowId, bMouseCaptured, ControlledUnit != nullptr);
+    // SetPointerCapture returns operation success for both enable and release.
+    // Only an enabled, successful request means the controller owns mouse input.
+    bMouseCaptured = bCapture && bCaptureRequestSucceeded;
 }
 
 bool WPlayerController::IsKeyDown(EKey Key) const
@@ -64,10 +62,6 @@ bool WPlayerController::IsKeyDown(EKey Key) const
 
 void WPlayerController::ProcessInputEvent(const FApplicationEvent& Event)
 {
-    if (Event.Type == EApplicationEventType::MouseButtonDown)
-        TELOS_LOG(LogCore, Info,
-            "[ControllerInputTrace] Controller {} received click eventWindow={} inputWindow={} hasUnit={}",
-            GetUniqueID(), Event.WindowId, InputWindowId, ControlledUnit != nullptr);
     if (InputWindowId != InvalidWindowId && Event.WindowId != InputWindowId) return;
     if (Event.Type == EApplicationEventType::WindowFocusChanged)
     {
