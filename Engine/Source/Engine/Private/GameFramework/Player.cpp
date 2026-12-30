@@ -34,6 +34,12 @@ void RPlayer::TickSubsystems(float DeltaSeconds)
     Subsystems.Tick(DeltaSeconds);
 }
 
+WPlayerController* RPlayer::InitializePlayerController(
+    RWorld* World, const FClassInfo* ControllerClass)
+{
+    return SpawnPlayerController(World, ControllerClass);
+}
+
 WPlayerController* RPlayer::SpawnPlayerController(
     RWorld* World, const FClassInfo* ControllerClass)
 {
