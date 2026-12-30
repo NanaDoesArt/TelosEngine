@@ -370,6 +370,11 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
     if (bIsShuttingDown)
         return;
 
+    if (Event.Type == EApplicationEventType::MouseButtonDown)
+        TELOS_LOG(LogCore, Info,
+            "[WorldInputTrace] World {} dispatch click window={} worldObjects={}",
+            GetUniqueID(), Event.WindowId, WorldObjectIds.Num());
+
     TArray<uint64_t> ObjectIds;
     ObjectIds.Reserve(WorldObjectIds.Num());
     for (uint64_t ObjectId : WorldObjectIds)
@@ -380,7 +385,13 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
             if (WPlayerController* Controller =
                     Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId));
                 Controller && Controller->GetWorld() == this)
+            {
+                if (Event.Type == EApplicationEventType::MouseButtonDown)
+                    TELOS_LOG(LogCore, Info,
+                        "[WorldInputTrace] Dispatching click to controller {}",
+                        Controller->GetUniqueID());
                 Controller->ProcessInputEvent(Event);
+            }
 }
 
 WCamera* RWorld::GetActiveCamera() const
