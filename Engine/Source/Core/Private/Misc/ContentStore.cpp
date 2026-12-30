@@ -232,14 +232,9 @@ bool FContentStore::Initialize(const FString& InContentRoot, FString* OutError)
     if (!FFileSystem::Exists(InContentRoot, bExists, OutError))
         return SetError(OutError, "Could not inspect the project content directory.");
     if (!bExists)
-    {
-        if (!FFileSystem::CreateDirectoryTree(InContentRoot, OutError))
-            return SetError(OutError, "Could not create the project content directory.");
-    }
-    else if (!FFileSystem::IsDirectory(InContentRoot))
-    {
+        return SetError(OutError, "The project content directory does not exist.");
+    if (!FFileSystem::IsDirectory(InContentRoot))
         return SetError(OutError, "The project content root is not a directory.");
-    }
 
     FString CanonicalRoot;
     if (!FFileSystem::GetCanonicalPath(InContentRoot, CanonicalRoot, OutError))
@@ -251,6 +246,15 @@ bool FContentStore::Initialize(const FString& InContentRoot, FString* OutError)
 
     if (bHasManifest)
     {
+        const FString DescriptorPath = FPaths::Combine(
+            CanonicalRoot, FString(ContentPackageDescriptorFileName));
+        if (!FFileSystem::IsRegularFile(DescriptorPath))
+        {
+            Impl->Reset();
+            return SetError(OutError,
+                "Packaged content is missing its .tpackage descriptor.");
+        }
+
         FContentManifestData Manifest;
         if (!FContentManifest::LoadFromFile(ManifestPath, Manifest, OutError))
         {

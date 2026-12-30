@@ -15,6 +15,7 @@
 #include "Core.h"
 #include "Config/ConfigSystem.h"
 #include "AssetManager.h"
+#include "Misc/ContentStore.h"
 #include "Misc/Paths.h"
 #include "HAL/PlatformTime.h"
 
@@ -503,6 +504,30 @@ void REngine::Serialize(FArchive& Ar)
 
 void REngine::Init()
 {
+    const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
+    if (ProjectDirectory.IsEmpty())
+    {
+        TELOS_LOG(LogCore, Error, "[Engine] The project directory is not configured.");
+        RequestExit();
+        return;
+    }
+
+    const FString ContentDirectory =
+        FPaths::Combine(ProjectDirectory, FString("Content"));
+    FString ContentError;
+    if (!FContentStore::Get().Initialize(ContentDirectory, &ContentError))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Engine] Could not initialize project content at '{}': {}",
+            ContentDirectory.CStr(), ContentError.CStr());
+        RequestExit();
+        return;
+    }
+    TELOS_LOG(LogCore, Info,
+        "[Engine] Project content mode: {} ('{}').",
+        FContentStore::Get().IsPackaged() ? "Packaged" : "Development",
+        ContentDirectory.CStr());
+
     RenderThread = MakeUnique<FRenderThread>();
     if (!RenderThread->Start())
     {
@@ -561,12 +586,7 @@ void REngine::Init()
     // Mount the project's content package before worlds and game systems
     // begin resolving authored assets. Config owns project-root discovery, so
     // this works for source-project and staged executable layouts alike.
-    const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
-    if (!ProjectDirectory.IsEmpty())
     {
-        const FString ContentDirectory =
-            FPaths::Combine(ProjectDirectory, FString("Content"));
-
         if (!FAssetManager::Get().IsPackageMounted(FAssetManager::ProjectContentPackagePath))
         {
             FString AssetMountError;
@@ -801,6 +821,7 @@ void REngine::Shutdown()
     }
     RendererScenes.Reset();
     ShaderProgramFactory = nullptr;
+    FContentStore::Get().Shutdown();
 }
 
 void REngine::Tick(const FFrameTime& FrameTime)

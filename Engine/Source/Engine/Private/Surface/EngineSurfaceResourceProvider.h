@@ -13,7 +13,6 @@ public:
     bool LoadTexture(const FString& Source, FSurfaceTextureData& OutTexture) override;
 
 private:
-    bool ResolveContentFilePath(const FString& Source, FString& OutPath) const;
     bool ResolveProjectAssetPath(const FString& Source, FString& OutPath) const;
 
     FString ContentDirectory;

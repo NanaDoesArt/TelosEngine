@@ -5,6 +5,7 @@
 #include "Object/ObjectSerialization.h"
 #include "Object/ObjectVisitation.h"
 #include "Serialization.h"
+#include "Misc/ContentStore.h"
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 
@@ -112,6 +113,12 @@ namespace
         return Result;
     }
 
+    FString MakeAssetContentPath(const FString& RelativePath)
+    {
+        return FString((std::string(RelativePath.CStr(),
+            static_cast<std::size_t>(RelativePath.Len())) + ".tasset").c_str());
+    }
+
     void CollectOwnedObjectTree(RObject* Root, std::vector<RObject*>& OutObjects)
     {
         if (!Root)
@@ -181,13 +188,31 @@ bool FAssetManager::MountPackage(
             return SetError(OutError, "Mounted content package namespaces must not overlap.");
     }
 
-    if (!FFileSystem::CreateDirectoryTree(Directory, OutError) ||
-        !FFileSystem::IsDirectory(Directory))
-        return SetError(OutError, "The package mount directory could not be created or accessed.");
+    const FContentStore& ContentStore = FContentStore::Get();
+    const bool bStorePackaged = ContentStore.IsInitialized() && ContentStore.IsPackaged();
 
     FString CanonicalDirectory;
-    if (!FFileSystem::GetCanonicalPath(Directory, CanonicalDirectory, OutError))
-        return SetError(OutError, "The package mount directory could not be normalized.");
+    if (bStorePackaged)
+    {
+        // Packaged content is immutable and already installed. Never create the
+        // content directory or its package descriptor at runtime.
+        if (!FFileSystem::IsDirectory(Directory) ||
+            !FFileSystem::GetCanonicalPath(Directory, CanonicalDirectory, OutError))
+            return SetError(OutError, "The packaged content directory does not exist or is inaccessible.");
+        if (CanonicalDirectory != ContentStore.GetContentRoot())
+            return SetError(OutError, "Packaged runtime content must be mounted from the packaged content store.");
+    }
+    else
+    {
+        if (!FFileSystem::CreateDirectoryTree(Directory, OutError) ||
+            !FFileSystem::IsDirectory(Directory))
+            return SetError(OutError, "The package mount directory could not be created or accessed.");
+
+        if (!FFileSystem::GetCanonicalPath(Directory, CanonicalDirectory, OutError))
+            return SetError(OutError, "The package mount directory could not be normalized.");
+    }
+    const bool bUsesContentStore = ContentStore.IsInitialized()
+        && CanonicalDirectory == ContentStore.GetContentRoot();
 
     // Content packages are separate RPackage roots. They must not borrow the
     // module package for the code that happens to implement a given asset type.
@@ -207,6 +232,11 @@ bool FAssetManager::MountPackage(
     {
         Registry.DestroyContentPackage(Package);
         return SetError(OutError, "Could not inspect the package descriptor.");
+    }
+    if (bStorePackaged && !bDescriptorExists)
+    {
+        Registry.DestroyContentPackage(Package);
+        return SetError(OutError, "Packaged content is missing its .tpackage descriptor.");
     }
     if (bDescriptorExists)
     {
@@ -259,7 +289,8 @@ bool FAssetManager::MountPackage(
     }
 
     const FString CanonicalDirectoryString = CanonicalDirectory;
-    if (!AssetRegistry.ScanPackage(PackagePath, CanonicalDirectoryString, OutError))
+    if (!AssetRegistry.ScanPackage(
+            PackagePath, CanonicalDirectoryString, bUsesContentStore, OutError))
     {
         // A failed mount must not leave behind a descriptor that makes a later
         // attempt look like an already-initialized package.
@@ -272,6 +303,7 @@ bool FAssetManager::MountPackage(
     FMountedPackage Mount;
     Mount.Package = Package;
     Mount.Directory = CanonicalDirectoryString;
+    Mount.bUsesContentStore = bUsesContentStore;
     MountedPackages.Add(PackagePath, std::move(Mount));
 
     TELOS_LOG(LogCore, Info,
@@ -351,11 +383,16 @@ bool FAssetManager::RefreshPackage(const FString& PackagePath, FString* OutError
     if (!Mount || !IsPackageMounted(PackagePath))
         return SetError(OutError, "The requested content package is not mounted.");
 
+    if (FContentStore::Get().IsPackaged()
+        && Mount->bUsesContentStore)
+        return SetError(OutError, "Packaged content is immutable; packages cannot be refreshed.");
+
     RPackage* Package = Mount->Package.Get();
     if (HasAssetsInPackage(Package))
         return SetError(OutError, "Refresh requires the package's loaded assets to be unloaded first.");
 
-    return AssetRegistry.ScanPackage(PackagePath, Mount->Directory, OutError);
+    return AssetRegistry.ScanPackage(
+        PackagePath, Mount->Directory, Mount->bUsesContentStore, OutError);
 }
 
 RAsset* FAssetManager::CreateAsset(
@@ -366,6 +403,12 @@ RAsset* FAssetManager::CreateAsset(
     ClearError(OutError);
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::CreateAsset");
+
+    if (FContentStore::Get().IsPackaged())
+    {
+        SetError(OutError, "Packaged content is immutable; assets cannot be created.");
+        return nullptr;
+    }
 
     if (!IsValidVirtualPath(AssetPath))
     {
@@ -423,17 +466,30 @@ RAsset* FAssetManager::CreateAsset(
         return nullptr;
     }
 
-    const FString FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
-    if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, FilePath, OutError))
-    {
-        SetError(OutError, "The asset destination path escapes the package or traverses a symbolic link.");
-        return nullptr;
-    }
+    FString FilePath;
     bool bFileExists = false;
-    if (!FFileSystem::Exists(FilePath, bFileExists, OutError))
+    if (Mount->bUsesContentStore)
     {
-        SetError(OutError, "Could not inspect the requested asset file path.");
-        return nullptr;
+        FilePath = MakeAssetContentPath(RelativePath);
+        if (!FContentStore::Get().Exists(FilePath, bFileExists))
+        {
+            SetError(OutError, "Could not inspect the requested asset file path.");
+            return nullptr;
+        }
+    }
+    else
+    {
+        FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+        if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, FilePath, OutError))
+        {
+            SetError(OutError, "The asset destination path escapes the package or traverses a symbolic link.");
+            return nullptr;
+        }
+        if (!FFileSystem::Exists(FilePath, bFileExists, OutError))
+        {
+            SetError(OutError, "Could not inspect the requested asset file path.");
+            return nullptr;
+        }
     }
     if (bFileExists)
     {
@@ -461,6 +517,9 @@ bool FAssetManager::SaveAsset(RAsset* Asset, FString* OutError)
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::SaveAsset");
 
+    if (FContentStore::Get().IsPackaged())
+        return SetError(OutError, "Packaged content is immutable; assets cannot be saved.");
+
     if (!Asset || !Registry.IsRegisteredInstance(Asset))
         return SetError(OutError, "Cannot save a null or unregistered asset.");
 
@@ -478,6 +537,9 @@ bool FAssetManager::SaveAsset(
     ClearError(OutError);
     FObjectRegistry& Registry = FObjectRegistry::Get();
     Registry.CheckGameThread("FAssetManager::SaveAsset");
+
+    if (FContentStore::Get().IsPackaged())
+        return SetError(OutError, "Packaged content is immutable; assets cannot be saved.");
 
     if (!Asset || !Registry.IsRegisteredInstance(Asset))
         return SetError(OutError, "Cannot save a null or unregistered asset.");
@@ -520,13 +582,25 @@ bool FAssetManager::SaveAsset(
     if (PreviousPath.IsEmpty() && AssetRegistry.FindAssetData(AssetPath))
         return SetError(OutError, "An asset is already registered at this path; load it before saving.");
 
-    const FString FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
-    if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, FilePath, OutError))
-        return SetError(OutError, "The asset destination path escapes the package or traverses a symbolic link.");
+    FString FilePath;
+    bool bUseContentStore = Mount->bUsesContentStore;
+    if (bUseContentStore)
+    {
+        FilePath = MakeAssetContentPath(RelativePath);
+    }
+    else
+    {
+        FilePath = MakeAssetFilePath(Mount->Directory, RelativePath);
+        if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, FilePath, OutError))
+            return SetError(OutError, "The asset destination path escapes the package or traverses a symbolic link.");
+    }
     if (PreviousPath.IsEmpty())
     {
         bool bFileExists = false;
-        if (!FFileSystem::Exists(FilePath, bFileExists, OutError))
+        const bool bInspected = bUseContentStore
+            ? FContentStore::Get().Exists(FilePath, bFileExists)
+            : FFileSystem::Exists(FilePath, bFileExists, OutError);
+        if (!bInspected)
             return SetError(OutError, "Could not inspect the destination asset file.");
         if (bFileExists)
             return SetError(OutError, "An asset file already exists at this path; load it before saving.");
@@ -551,7 +625,10 @@ bool FAssetManager::SaveAsset(
         return SetError(OutError, "Object graph serialization failed while saving the asset.");
     }
 
-    if (!WriteAssetFile(FilePath, Bytes, OutError))
+    const bool bSaved = bUseContentStore
+        ? FContentStore::Get().WriteFile(FilePath, Bytes, OutError)
+        : WriteAssetFile(FilePath, Bytes, OutError);
+    if (!bSaved)
     {
         Asset->SetAssetPath(PreviousPath);
         return false;
@@ -642,22 +719,36 @@ RAsset* FAssetManager::LoadAsset(
         return nullptr;
     }
 
-    if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, AssetData->FilePath, OutError))
-    {
-        SetError(OutError, "The registered asset path escapes the package or traverses a symbolic link.");
-        return nullptr;
-    }
-
     TArray<uint8_t> Bytes;
     uint64_t FileSize = 0;
-    if (!FFileSystem::GetFileSize(AssetData->FilePath, FileSize, OutError) ||
-        FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
-        FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize) ||
-        !FFileSystem::ReadFile(AssetData->FilePath, Bytes,
-            AssetFileFormat::MaximumAssetFileBytes, OutError))
+    if (Mount->bUsesContentStore)
     {
-        SetError(OutError, "The asset file is missing, unreadable, empty, or exceeds the supported size limit.");
-        return nullptr;
+        if (!FContentStore::Get().GetFileSize(AssetData->FilePath, FileSize) ||
+            FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
+            FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize) ||
+            !FContentStore::Get().ReadFile(AssetData->FilePath, Bytes,
+                AssetFileFormat::MaximumAssetFileBytes, OutError))
+        {
+            SetError(OutError, "The asset file is missing, unreadable, empty, or exceeds the supported size limit.");
+            return nullptr;
+        }
+    }
+    else
+    {
+        if (!FFileSystem::ValidatePathWithinDirectory(Mount->Directory, AssetData->FilePath, OutError))
+        {
+            SetError(OutError, "The registered asset path escapes the package or traverses a symbolic link.");
+            return nullptr;
+        }
+        if (!FFileSystem::GetFileSize(AssetData->FilePath, FileSize, OutError) ||
+            FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes ||
+            FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize) ||
+            !FFileSystem::ReadFile(AssetData->FilePath, Bytes,
+                AssetFileFormat::MaximumAssetFileBytes, OutError))
+        {
+            SetError(OutError, "The asset file is missing, unreadable, empty, or exceeds the supported size limit.");
+            return nullptr;
+        }
     }
 
     FMemoryReader Archive(Bytes);

@@ -949,16 +949,14 @@ namespace
         Reflection.Parameters.Add(Parameter);
     }
 
-    bool ReadShaderReflection(
-        const FString& ReflectionPath,
+    bool ReadShaderReflectionBytes(
+        const TArray<uint8_t>& ReflectionBytes,
         EShaderStage Stage,
         const FString& EntryPoint,
         const FShaderBindingShifts& Shifts,
         FShaderStageReflection& OutReflection)
     {
-        TArray<uint8_t> ReflectionBytes;
-        if (!FFileSystem::ReadFile(
-                ReflectionPath, ReflectionBytes, 64ull * 1024ull * 1024ull))
+        if (ReflectionBytes.IsEmpty())
             return false;
         const std::string ReflectionText(
             reinterpret_cast<const char*>(ReflectionBytes.GetData()),
@@ -1211,6 +1209,21 @@ namespace
             }
         }
         return true;
+    }
+
+    bool ReadShaderReflection(
+        const FString& ReflectionPath,
+        EShaderStage Stage,
+        const FString& EntryPoint,
+        const FShaderBindingShifts& Shifts,
+        FShaderStageReflection& OutReflection)
+    {
+        TArray<uint8_t> ReflectionBytes;
+        if (!FFileSystem::ReadFile(
+                ReflectionPath, ReflectionBytes, 64ull * 1024ull * 1024ull))
+            return false;
+        return ReadShaderReflectionBytes(
+            ReflectionBytes, Stage, EntryPoint, Shifts, OutReflection);
     }
 
     const char* GetHostToolDirectory()

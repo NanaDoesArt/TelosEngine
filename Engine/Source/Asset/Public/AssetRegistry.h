@@ -28,6 +28,7 @@ private:
     bool ScanPackage(
         const FString& PackagePath,
         const FString& Directory,
+        bool bUseContentStore = false,
         FString* OutError = nullptr);
     bool RegisterAssetData(const FAssetData& AssetData, FString* OutError = nullptr);
     void UnregisterPackage(const FString& PackagePath);

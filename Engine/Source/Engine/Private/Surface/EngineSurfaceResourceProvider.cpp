@@ -3,6 +3,7 @@
 #include "AssetManager.h"
 #include "Async/ThreadContext.h"
 #include "Engine/Texture2D.h"
+#include "Misc/ContentStore.h"
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 
@@ -74,32 +75,20 @@ namespace
 FEngineSurfaceResourceProvider::FEngineSurfaceResourceProvider(
     const FString& InContentDirectory)
 {
-    if (!InContentDirectory.IsEmpty()
-        && FFileSystem::GetCanonicalPath(InContentDirectory, ContentDirectory))
+    const FContentStore& Store = FContentStore::Get();
+    if (!Store.IsInitialized())
+        return;
+    if (InContentDirectory.IsEmpty())
     {
-        bValid = FFileSystem::IsDirectory(ContentDirectory);
+        bValid = true;
+        return;
     }
-}
-
-bool FEngineSurfaceResourceProvider::ResolveContentFilePath(
-    const FString& Source,
-    FString& OutPath) const
-{
-    OutPath.Empty();
-    if (!bValid)
-        return false;
-
-    std::string RelativePath;
-    if (!NormalizePackageRelativePath(Source, RelativePath))
-        return false;
-
-    const FString Candidate = FPaths::Combine(
-        ContentDirectory, FString(RelativePath.c_str()));
-    if (!FFileSystem::ValidatePathWithinDirectory(ContentDirectory, Candidate))
-        return false;
-
-    OutPath = Candidate;
-    return true;
+    FString CanonicalDirectory;
+    if (FFileSystem::GetCanonicalPath(InContentDirectory, CanonicalDirectory)
+        && CanonicalDirectory == Store.GetContentRoot())
+    {
+        bValid = true;
+    }
 }
 
 bool FEngineSurfaceResourceProvider::ResolveProjectAssetPath(
@@ -123,13 +112,17 @@ bool FEngineSurfaceResourceProvider::LoadFile(
     TArray<uint8_t>& OutData)
 {
     OutData.Empty();
-
-    FString FilePath;
-    if (!ResolveContentFilePath(Source, FilePath))
+    if (!bValid)
         return false;
 
+    std::string RelativePath;
+    if (!NormalizePackageRelativePath(Source, RelativePath))
+        return false;
+
+    FContentStore& Store = FContentStore::Get();
+    const FString VirtualPath(RelativePath.c_str());
     uint64_t FileSize = 0;
-    if (!FFileSystem::GetFileSize(FilePath, FileSize)
+    if (!Store.GetFileSize(VirtualPath, FileSize)
         || FileSize == 0
         || FileSize > MaxSurfaceFileBytes
         || FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
@@ -137,7 +130,7 @@ bool FEngineSurfaceResourceProvider::LoadFile(
         return false;
     }
 
-    return FFileSystem::ReadFile(FilePath, OutData, MaxSurfaceFileBytes);
+    return Store.ReadFile(VirtualPath, OutData, MaxSurfaceFileBytes);
 }
 
 bool FEngineSurfaceResourceProvider::LoadTexture(

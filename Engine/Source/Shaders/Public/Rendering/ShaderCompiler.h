@@ -201,6 +201,11 @@ struct FShaderCompileDesc
     // Optional explicit sidecar paths used by cooked shader catalogs.
     FString ReflectionPath;
     FString DependencyFilePath;
+    // Optional preloaded cooked artifacts (used by packaged content where
+    // shader binaries and reflection live inside immutable .tpak archives).
+    // When non-empty these bytes take precedence over OutputPath/ReflectionPath.
+    TArray<uint8_t> BinaryBytes;
+    TArray<uint8_t> ReflectionBytes;
 
     // Optional override. When empty, the engine resolves its checked-in BuildTools
     // distribution for the current host platform.
@@ -310,6 +315,17 @@ public:
     static bool LoadCompiledStage(
         const FString& OutputPath,
         const FString& ReflectionPath,
+        const FString& DependencyFilePath,
+        EShaderStage Stage,
+        const FString& EntryPoint,
+        const FShaderBindingShifts& BindingShifts,
+        FShaderStageInterface* OutInterface,
+        FShaderStageReflection* OutReflection);
+    // In-memory variant used when cooked artifacts are supplied directly
+    // (for example preloaded from a packaged content archive).
+    static bool LoadCompiledStage(
+        const TArray<uint8_t>& BinaryBytes,
+        const TArray<uint8_t>& ReflectionBytes,
         const FString& DependencyFilePath,
         EShaderStage Stage,
         const FString& EntryPoint,

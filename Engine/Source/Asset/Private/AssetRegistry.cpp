@@ -5,6 +5,7 @@
 #include "Logging/Log.h"
 #include "Object/ObjectRegistry.h"
 #include "Serialization.h"
+#include "Misc/ContentStore.h"
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 
@@ -142,6 +143,7 @@ void FAssetRegistry::UnregisterPackage(const FString& PackagePath)
 bool FAssetRegistry::ScanPackage(
     const FString& PackagePath,
     const FString& Directory,
+    bool bUseContentStore,
     FString* OutError)
 {
     if (OutError)
@@ -150,13 +152,25 @@ bool FAssetRegistry::ScanPackage(
     if (!IsValidRegistryPath(PackagePath) || Directory.IsEmpty())
         return SetError(OutError, "The package path or directory is invalid.");
 
+    const FContentStore* Store = bUseContentStore ? &FContentStore::Get() : nullptr;
+    if (Store && !Store->IsInitialized())
+        return SetError(OutError, "The content store is not initialized.");
+
     FString CanonicalRoot;
-    if (!FFileSystem::GetCanonicalPath(Directory, CanonicalRoot, OutError) ||
-        !FFileSystem::IsDirectory(CanonicalRoot))
-        return SetError(OutError, "The asset package directory is not accessible.");
+    if (!bUseContentStore)
+    {
+        if (!FFileSystem::GetCanonicalPath(Directory, CanonicalRoot, OutError) ||
+            !FFileSystem::IsDirectory(CanonicalRoot))
+            return SetError(OutError, "The asset package directory is not accessible.");
+    }
 
     TArray<FString> RelativeFiles;
-    if (!FFileSystem::EnumerateFilesRecursively(
+    if (bUseContentStore)
+    {
+        if (!Store->Enumerate(RelativeFiles, FString(".tasset"), FString(), OutError))
+            return SetError(OutError, "Could not completely enumerate the asset package.");
+    }
+    else if (!FFileSystem::EnumerateFilesRecursively(
             CanonicalRoot, FString(".tasset"), RelativeFiles, OutError))
         return SetError(OutError, "Could not completely enumerate the asset package.");
 
@@ -164,15 +178,23 @@ bool FAssetRegistry::ScanPackage(
     for (const FString& RelativeFile : RelativeFiles)
     {
         uint64_t FileSize = 0;
-        const FString FullPath = FPaths::Combine(CanonicalRoot, RelativeFile);
-        if (!FFileSystem::GetFileSize(FullPath, FileSize, OutError) ||
+        const FString FullPath = bUseContentStore
+            ? RelativeFile
+            : FPaths::Combine(CanonicalRoot, RelativeFile);
+        const bool bInspectedSize = bUseContentStore
+            ? Store->GetFileSize(FullPath, FileSize)
+            : FFileSystem::GetFileSize(FullPath, FileSize, OutError);
+        if (!bInspectedSize ||
             FileSize == 0 || FileSize > AssetFileFormat::MaximumAssetFileBytes)
             return SetError(OutError, "An asset file is empty, inaccessible, or exceeds the supported size limit.");
 
         // Only the bounded envelope prefix is needed to build the metadata index.
         // Do not deserialize the object graph or read a potentially multi-gigabyte payload.
         TArray<uint8_t> HeaderBytes;
-        if (!FFileSystem::ReadFilePrefix(FullPath, HeaderBytes, 256ull * 1024ull, OutError))
+        const bool bReadPrefix = bUseContentStore
+            ? Store->ReadFilePrefix(FullPath, HeaderBytes, 256ull * 1024ull, OutError)
+            : FFileSystem::ReadFilePrefix(FullPath, HeaderBytes, 256ull * 1024ull, OutError);
+        if (!bReadPrefix)
             return SetError(OutError, "Could not read the asset file header.");
 
         FMemoryReader Archive(HeaderBytes);
@@ -206,6 +228,9 @@ bool FAssetRegistry::ScanPackage(
         Data.AssetPath = AssetPath;
         Data.PackagePath = PackagePath;
         Data.ClassPath = ClassPath;
+        // Filesystem packages store absolute paths for diagnostics and loading;
+        // content-store packages keep a content-root-relative virtual path so the
+        // same index works for loose Development files and immutable Packaged archives.
         Data.FilePath = FullPath;
         if (DiscoveredAssets.Contains(AssetPath))
             return SetError(OutError, "The package contains duplicate asset paths.");

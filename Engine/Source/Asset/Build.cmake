@@ -3,6 +3,7 @@ set(LOADING_PHASE "PreDefault")
 set(MODULE_LIFETIME_POLICY "Resident")
 
 set(PUBLIC_DEPENDENCY_MODULES
+    Engine::Core
     Engine::RObject
     Engine::Serialization
 )

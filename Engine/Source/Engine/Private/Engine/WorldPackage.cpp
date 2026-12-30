@@ -5,6 +5,7 @@
 #include "Config/ConfigSystem.h"
 #include "AssetManager.h"
 #include "Core.h"
+#include "Misc/ContentStore.h"
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 #include "Object/ObjectSerialization.h"
@@ -67,10 +68,9 @@ namespace
             !bNumberedCom && !bNumberedLpt;
     }
 
-    bool ResolveWorldPackageFile(
+    bool ResolveWorldContentPath(
         const FString& PackagePath,
-        FString& OutContentDirectory,
-        FString& OutFilePath,
+        FString& OutVirtualPath,
         FString* OutError)
     {
         const std::string_view Path(
@@ -85,13 +85,8 @@ namespace
 
         const std::string_view Relative =
             Path.substr(ProjectPackageRoot.size() + 1);
-        FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
-        if (ProjectDirectory.IsEmpty())
-            return SetError(OutError, "The project directory is not configured.");
 
-        OutContentDirectory = FPaths::Combine(ProjectDirectory, FString("Content"));
-        FString FilePath = OutContentDirectory;
-
+        std::string VirtualPath;
         std::size_t SegmentStart = 0;
         for (std::size_t Index = 0; Index <= Relative.size(); ++Index)
         {
@@ -104,18 +99,14 @@ namespace
                 return SetError(OutError,
                     "The world package path contains an invalid path segment.");
 
-            FString Part(std::string(Segment).c_str());
-            FilePath = FPaths::Combine(FilePath, Part);
+            if (!VirtualPath.empty())
+                VirtualPath.push_back('/');
+            VirtualPath.append(Segment.data(), Segment.size());
             SegmentStart = Index + 1;
         }
 
-        FilePath += ".tmap";
-        if (!FFileSystem::ValidatePathWithinDirectory(
-                OutContentDirectory, FilePath, OutError))
-            return SetError(OutError,
-                "The world package file path escapes Content or traverses a symbolic link.");
-
-        OutFilePath = FilePath;
+        VirtualPath += ".tmap";
+        OutVirtualPath = FString(VirtualPath.c_str());
         return true;
     }
 
@@ -160,18 +151,15 @@ bool FWorldPackageManager::SaveWorld(
         return SetError(OutError,
             "PIE and Preview worlds cannot be saved as authored map packages.");
 
-    FString ContentDirectory;
-    FString FilePath;
-    if (!ResolveWorldPackageFile(
-            PackagePath, ContentDirectory, FilePath, OutError))
-        return false;
+    FContentStore& Store = FContentStore::Get();
+    if (!Store.IsInitialized())
+        return SetError(OutError, "The content store is not initialized.");
+    if (Store.IsPackaged())
+        return SetError(OutError, "Packaged content is immutable; world packages cannot be saved.");
 
-    if (!FFileSystem::CreateDirectoryTree(
-            FPaths::GetDirectoryName(FilePath), OutError) ||
-        !FFileSystem::ValidatePathWithinDirectory(
-            ContentDirectory, FilePath, OutError))
-        return SetError(OutError,
-            "The world package destination directory could not be prepared safely.");
+    FString VirtualPath;
+    if (!ResolveWorldContentPath(PackagePath, VirtualPath, OutError))
+        return false;
 
     TArray<uint8_t> Bytes;
     FMemoryWriter Archive(Bytes);
@@ -193,11 +181,11 @@ bool FWorldPackageManager::SaveWorld(
         return SetError(OutError,
             "The serialized world package is empty or exceeds the supported size limit.");
 
-    if (!FFileSystem::WriteFileAtomically(FilePath, Bytes, OutError))
+    if (!Store.WriteFile(VirtualPath, Bytes, OutError))
         return SetError(OutError, "The world package could not be written atomically.");
 
     TELOS_LOG(LogCore, Info, "[WorldPackage] Saved '{}' to '{}'.",
-        PackagePath.CStr(), FilePath.CStr());
+        PackagePath.CStr(), VirtualPath.CStr());
     return true;
 }
 
@@ -222,22 +210,23 @@ RWorld* FWorldPackageManager::LoadWorld(
         }
     }
 
-    FString ContentDirectory;
-    FString FilePath;
-    if (!ResolveWorldPackageFile(
-            PackagePath, ContentDirectory, FilePath, OutError))
+    FContentStore& Store = FContentStore::Get();
+    if (!Store.IsInitialized())
+    {
+        SetError(OutError, "The content store is not initialized.");
         return nullptr;
+    }
 
-    if (!FFileSystem::ValidatePathWithinDirectory(
-            ContentDirectory, FilePath, OutError))
+    FString VirtualPath;
+    if (!ResolveWorldContentPath(PackagePath, VirtualPath, OutError))
         return nullptr;
 
     uint64_t FileSize = 0;
     TArray<uint8_t> Bytes;
-    if (!FFileSystem::GetFileSize(FilePath, FileSize, OutError) ||
+    if (!Store.GetFileSize(VirtualPath, FileSize) ||
         FileSize == 0 || FileSize > MaximumWorldPackageBytes ||
-        !FFileSystem::ReadFile(
-            FilePath, Bytes, MaximumWorldPackageBytes, OutError))
+        !Store.ReadFile(
+            VirtualPath, Bytes, MaximumWorldPackageBytes, OutError))
     {
         SetError(OutError,
             "The world package is missing, unreadable, empty, or exceeds the supported size limit.");
@@ -298,6 +287,6 @@ RWorld* FWorldPackageManager::LoadWorld(
     }
 
     TELOS_LOG(LogCore, Info, "[WorldPackage] Loaded '{}' from '{}'.",
-        PackagePath.CStr(), FilePath.CStr());
+        PackagePath.CStr(), VirtualPath.CStr());
     return World;
 }

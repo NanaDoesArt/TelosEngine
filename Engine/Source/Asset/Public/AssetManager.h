@@ -125,6 +125,7 @@ private:
     {
         TWeakObjectPtr<RPackage> Package;
         FString Directory;
+        bool bUsesContentStore = false;
     };
 
     const FMountedPackage* FindMountForAssetPath(
