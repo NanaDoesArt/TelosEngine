@@ -339,10 +339,12 @@ void FSurfaceApplication::Tick()
     TArray<FApplicationEvent> NewEvents;
     Application.DrainEvents(NewEvents);
 
-    // Apply lifecycle events before input routing. Closing a window can invalidate its
-    // viewport manager and native handle, so no later event from the same batch may be
-    // dispatched to that window.
-    for (const FApplicationEvent& Event : NewEvents)
+    {
+        auto RenderStateLock = LockRenderState();
+        // Apply lifecycle events before input routing. Closing a window can invalidate its
+        // viewport manager and native handle, so no later event from the same batch may be
+        // dispatched to that window.
+        for (const FApplicationEvent& Event : NewEvents)
     {
         if (Event.Type == EApplicationEventType::QuitRequested)
         {
@@ -397,6 +399,7 @@ void FSurfaceApplication::Tick()
         {
             Window->bMinimized = false;
         }
+    }
     }
 
     // Reconcile native drawable sizes after lifecycle events. Minimized windows report
