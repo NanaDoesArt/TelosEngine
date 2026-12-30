@@ -402,11 +402,6 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
             Controller && Controller->GetWorld() == this)
             PlayerControllerIds.Add(Controller->GetUniqueID());
 
-    if (Event.Type == EApplicationEventType::MouseButtonDown)
-        TELOS_LOG(LogCore, Info,
-            "[WorldInputTrace] World {} dispatch click window={} players={} controllers={}",
-            GetUniqueID(), Event.WindowId, Players.Num(), PlayerControllerIds.Num());
-
     for (uint64_t ControllerId : PlayerControllerIds)
     {
         WPlayerController* Controller =
@@ -417,10 +412,6 @@ void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
             || Player->GetPlayerController() != Controller)
             continue;
 
-        if (Event.Type == EApplicationEventType::MouseButtonDown)
-            TELOS_LOG(LogCore, Info,
-                "[WorldInputTrace] Dispatching click to player controller {}",
-                Controller->GetUniqueID());
         Controller->ProcessInputEvent(Event);
     }
 }
