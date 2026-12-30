@@ -1,5 +1,4 @@
 #include "Window/SurfaceWindowManager.h"
-#include "Core.h"
 
 #include "Window/SurfaceWindow.h"
 
@@ -61,10 +60,6 @@ SurfaceWindow* FSurfaceWindowManager::GetFocusedWindow() const
 bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
 {
     SurfaceWindow* Window = FindWindow(Event.WindowId);
-    if (Event.Type == EApplicationEventType::MouseButtonDown)
-        TELOS_LOG(LogCore, Info,
-            "[SurfaceWindowTrace] Click eventWindow={} windowFound={}",
-            Event.WindowId, Window != nullptr);
     if (!Window)
         return true;
 
