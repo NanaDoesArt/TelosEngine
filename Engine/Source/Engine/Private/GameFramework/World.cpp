@@ -361,37 +361,68 @@ void RWorld::Tick(float DeltaSeconds)
         }
     }
 
+    // Player controllers are transient session objects, not persistent WorldObjects.
+    // Tick the controllers owned by this World's GameInstance separately.
+    if (GameInstance)
+    {
+        TArray<uint64_t> PlayerControllerIds;
+        const TArray<RPlayer*>& Players = GameInstance->GetPlayers();
+        PlayerControllerIds.Reserve(Players.Num());
+        for (RPlayer* Player : Players)
+            if (WPlayerController* Controller = Player ? Player->GetPlayerController() : nullptr;
+                Controller && Controller->GetWorld() == this)
+                PlayerControllerIds.Add(Controller->GetUniqueID());
+
+        for (uint64_t ControllerId : PlayerControllerIds)
+        {
+            WPlayerController* Controller =
+                Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ControllerId));
+            RPlayer* Player = Controller ? Controller->GetPlayer() : nullptr;
+            if (Controller && Controller->GetWorld() == this && Player
+                && Player->GetTypedOuter<RGameInstance>() == GameInstance
+                && Player->GetPlayerController() == Controller)
+                Controller->Tick(DeltaSeconds);
+        }
+    }
+
     // Primitive registration and render-state changes are propagated by component
     // lifecycle callbacks and setters. No discovery pass is required during Tick.
 }
 
 void RWorld::DispatchInputEvent(const FApplicationEvent& Event)
 {
-    if (bIsShuttingDown)
+    if (bIsShuttingDown || !GameInstance)
         return;
+
+    const TArray<RPlayer*>& Players = GameInstance->GetPlayers();
+    TArray<uint64_t> PlayerControllerIds;
+    PlayerControllerIds.Reserve(Players.Num());
+    for (RPlayer* Player : Players)
+        if (WPlayerController* Controller = Player ? Player->GetPlayerController() : nullptr;
+            Controller && Controller->GetWorld() == this)
+            PlayerControllerIds.Add(Controller->GetUniqueID());
 
     if (Event.Type == EApplicationEventType::MouseButtonDown)
         TELOS_LOG(LogCore, Info,
-            "[WorldInputTrace] World {} dispatch click window={} worldObjects={}",
-            GetUniqueID(), Event.WindowId, WorldObjectIds.Num());
+            "[WorldInputTrace] World {} dispatch click window={} players={} controllers={}",
+            GetUniqueID(), Event.WindowId, Players.Num(), PlayerControllerIds.Num());
 
-    TArray<uint64_t> ObjectIds;
-    ObjectIds.Reserve(WorldObjectIds.Num());
-    for (uint64_t ObjectId : WorldObjectIds)
-        ObjectIds.Add(ObjectId);
+    for (uint64_t ControllerId : PlayerControllerIds)
+    {
+        WPlayerController* Controller =
+            Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ControllerId));
+        RPlayer* Player = Controller ? Controller->GetPlayer() : nullptr;
+        if (!Controller || Controller->GetWorld() != this || !Player
+            || Player->GetTypedOuter<RGameInstance>() != GameInstance
+            || Player->GetPlayerController() != Controller)
+            continue;
 
-    for (uint64_t ObjectId : ObjectIds)
-        if (WorldObjectIndices.Contains(ObjectId))
-            if (WPlayerController* Controller =
-                    Cast<WPlayerController>(FObjectRegistry::Get().FindInstance(ObjectId));
-                Controller && Controller->GetWorld() == this)
-            {
-                if (Event.Type == EApplicationEventType::MouseButtonDown)
-                    TELOS_LOG(LogCore, Info,
-                        "[WorldInputTrace] Dispatching click to controller {}",
-                        Controller->GetUniqueID());
-                Controller->ProcessInputEvent(Event);
-            }
+        if (Event.Type == EApplicationEventType::MouseButtonDown)
+            TELOS_LOG(LogCore, Info,
+                "[WorldInputTrace] Dispatching click to player controller {}",
+                Controller->GetUniqueID());
+        Controller->ProcessInputEvent(Event);
+    }
 }
 
 WCamera* RWorld::GetActiveCamera() const
