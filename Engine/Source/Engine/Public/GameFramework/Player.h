@@ -25,6 +25,10 @@ public:
     bool Possess(WPlayerUnit* Unit);
     WPlayerController* GetPlayerController() const { return PlayerController; }
 
+    // Explicit controller setup for worlds that do not use a WGameRule.
+    WPlayerController* InitializePlayerController(
+        RWorld* World, const FClassInfo* ControllerClass = nullptr);
+
     template <typename TSubsystem>
     TSubsystem* GetSubsystem() const { return Subsystems.Get<TSubsystem>(); }
 
