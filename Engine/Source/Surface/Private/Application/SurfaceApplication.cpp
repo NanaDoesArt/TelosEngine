@@ -357,31 +357,7 @@ void FSurfaceApplication::Tick()
                 continue;
 
             if (Event.Type == EApplicationEventType::WindowCloseRequested)
-            {
-                ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
-                if (Handler && !Handler->OnSurfaceWindowCloseRequested(*Window))
-                {
-                    if (Window->NativeWindow)
-                        Window->NativeWindow->CancelCloseRequest();
-                    continue;
-                }
-
-                const bool bWasLastWindow = Windows.Num() == 1;
-                for (const TSharedRef<SurfaceWindow>& Candidate : Windows)
-                {
-                    if (Candidate.Get() != Window)
-                        continue;
-
-                    // Keep an owning reference while DestroyWindow removes the registry entry.
-                    TSharedRef<SurfaceWindow> WindowToDestroy = Candidate;
-                    DestroyWindow(WindowToDestroy);
-                    break;
-                }
-
-                if (bWasLastWindow && bPreviousAutoExitOnWindowClose)
-                    Application.RequestExit();
-                continue;
-            }
+                continue; // Process the native close state once, below.
 
             if (Event.Type == EApplicationEventType::WindowMinimized)
             {
@@ -405,6 +381,31 @@ void FSurfaceApplication::Tick()
             {
                 Window->bMinimized = false;
             }
+        }
+    }
+
+    // FWindow::RequestClose() and native close-button events both set ShouldClose().
+    // Polling that state here gives them identical policy and avoids processing a native
+    // close event twice.
+    {
+        auto RenderStateLock = LockRenderState();
+        for (int32 Index = Windows.Num() - 1; Index >= 0; --Index)
+        {
+            TSharedRef<SurfaceWindow> Window = Windows[Index];
+            if (!Window->NativeWindow || !Window->NativeWindow->ShouldClose())
+                continue;
+
+            ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
+            if (Handler && !Handler->OnSurfaceWindowCloseRequested(*Window))
+            {
+                Window->NativeWindow->CancelCloseRequest();
+                continue;
+            }
+
+            const bool bWasLastWindow = Windows.Num() == 1;
+            DestroyWindow(Window);
+            if (bWasLastWindow && bPreviousAutoExitOnWindowClose)
+                Application.RequestExit();
         }
     }
 
