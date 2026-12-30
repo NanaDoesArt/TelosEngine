@@ -123,7 +123,7 @@ namespace
             : GameInstance->GetPlayers()[0];
         WPlayerController* PlayerController =
             Player ? Player->InitializePlayerController(&World) : nullptr;
-        if (!Camera || !PlayerController)
+        if (!PlayerController)
             return false;
 
         PlayerController->Possess(PlayerUnit);
