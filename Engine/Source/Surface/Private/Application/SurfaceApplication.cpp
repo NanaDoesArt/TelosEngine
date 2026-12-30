@@ -211,6 +211,7 @@ bool FSurfaceApplication::AddWindow(
     }
 
     Window->AttachNativeWindow(NativeWindow);
+    Window->bMinimized = false;
 
     int32 FramebufferWidth = 0;
     int32 FramebufferHeight = 0;
@@ -338,12 +339,74 @@ void FSurfaceApplication::Tick()
     TArray<FApplicationEvent> NewEvents;
     Application.DrainEvents(NewEvents);
 
-    for (const TSharedRef<SurfaceWindow>& Window : Windows)
+    // Apply lifecycle events before input routing. Closing a window can invalidate its
+    // viewport manager and native handle, so no later event from the same batch may be
+    // dispatched to that window.
+    for (const FApplicationEvent& Event : NewEvents)
     {
-        if (!Window->NativeWindow)
+        if (Event.Type == EApplicationEventType::QuitRequested)
         {
+            Application.RequestExit();
             continue;
         }
+
+        SurfaceWindow* Window = FindWindow(Event.WindowId);
+        if (!Window)
+            continue;
+
+        if (Event.Type == EApplicationEventType::WindowCloseRequested)
+        {
+            ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
+            if (Handler && !Handler->OnSurfaceWindowCloseRequested(*Window))
+                continue;
+
+            const bool bWasLastWindow = Windows.Num() == 1;
+            TSharedRef<SurfaceWindow> WindowToDestroy;
+            for (const TSharedRef<SurfaceWindow>& Candidate : Windows)
+            {
+                if (Candidate.Get() == Window)
+                {
+                    WindowToDestroy = Candidate;
+                    break;
+                }
+            }
+
+            if (WindowToDestroy.IsValid())
+                DestroyWindow(WindowToDestroy);
+
+            if (bWasLastWindow && bPreviousAutoExitOnWindowClose)
+                Application.RequestExit();
+            continue;
+        }
+
+        if (Event.Type == EApplicationEventType::WindowMinimized)
+        {
+            Window->bMinimized = true;
+            Window->SetPointerCapture(false);
+            continue;
+        }
+
+        if (Event.Type == EApplicationEventType::WindowRestored)
+        {
+            Window->bMinimized = false;
+            // The normal framebuffer-size reconciliation below recreates the
+            // render target and notifies viewport owners when dimensions changed.
+            continue;
+        }
+
+        if (Event.Type == EApplicationEventType::WindowResized
+            || Event.Type == EApplicationEventType::WindowScaleChanged)
+        {
+            Window->bMinimized = false;
+        }
+    }
+
+    // Reconcile native drawable sizes after lifecycle events. Minimized windows report
+    // zero-sized framebuffers and are intentionally left untouched until restored.
+    for (const TSharedRef<SurfaceWindow>& Window : Windows)
+    {
+        if (!Window->NativeWindow || Window->bMinimized)
+            continue;
 
         int32 FramebufferWidth = 0;
         int32 FramebufferHeight = 0;
@@ -356,15 +419,11 @@ void FSurfaceApplication::Tick()
             continue;
         }
 
-        // Only a real resize takes the render-state lock. Normal event pumping and
-        // gameplay can continue while the previous frame is being rendered.
         auto RenderStateLock = LockRenderState();
         if (Window->ResizeRenderObjects(
                 static_cast<uint32_t>(FramebufferWidth),
                 static_cast<uint32_t>(FramebufferHeight)))
         {
-            // Publish the applied dimensions before notifying viewport layers; their
-            // GameResolution query must observe the same size as the resized targets.
             Window->LastFramebufferWidth = FramebufferWidth;
             Window->LastFramebufferHeight = FramebufferHeight;
 
@@ -379,13 +438,20 @@ void FSurfaceApplication::Tick()
         }
     }
 
-    // Every platform event is routed through the Surface input-target registry.
-    // No platform event is forwarded to Engine or World outside its selected target.
+    // Route ordinary input only after lifecycle handling. Events for a window closed
+    // earlier in this batch are ignored because it is no longer registered.
     {
         auto RenderStateLock = LockRenderState();
         for (const FApplicationEvent& Event : NewEvents)
+        {
+            if (Event.Type == EApplicationEventType::WindowCloseRequested
+                || Event.Type == EApplicationEventType::WindowMinimized
+                || Event.Type == EApplicationEventType::WindowRestored
+                || Event.Type == EApplicationEventType::QuitRequested)
+                continue;
             if (WindowManager)
                 WindowManager->RouteEvent(Event);
+        }
     }
 }
 
@@ -398,7 +464,8 @@ void FSurfaceApplication::Update()
     // Called after World::Tick so data-bound documents observe this frame's
     // gameplay state. RenderFrame owns the same lock on the Render Thread.
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
-        Window->UpdateContent();
+        if (!Window->bMinimized)
+            Window->UpdateContent();
 }
 
 void FSurfaceApplication::RenderFrame(
@@ -424,6 +491,9 @@ void FSurfaceApplication::RenderFrame(
 
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
     {
+        if (Window->bMinimized)
+            continue;
+
         FSurfaceRenderTarget* Target = Window->GetRenderTarget();
         FSurfaceCompositor* Compositor = Window->GetCompositor();
         if (!Target || !Target->IsValid() || !Compositor)
