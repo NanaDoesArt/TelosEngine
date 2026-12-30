@@ -25,7 +25,8 @@ public:
     bool Possess(WPlayerUnit* Unit);
     WPlayerController* GetPlayerController() const { return PlayerController; }
 
-    // Explicit controller setup for worlds that do not use a WGameRule.
+    // Ensure this player has a controller in the supplied World, including
+    // standalone worlds that do not use a WGameRule.
     WPlayerController* InitializePlayerController(
         RWorld* World, const FClassInfo* ControllerClass = nullptr);
 
