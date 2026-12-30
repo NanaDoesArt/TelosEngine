@@ -8,7 +8,6 @@
 #include "Render/SurfaceCompositor.h"
 #include "Templates/SmartPointer.h"
 #include "Viewport/SurfaceViewportManager.h"
-#include "Widget/SurfaceCompoundWidget.h"
 
 class FSurfaceApplication;
 class ISurfaceRenderer;
@@ -33,11 +32,11 @@ struct FSurfaceWindowDefinition
     bool bInitiallyVisible = true;
 };
 
-class Surface_API SurfaceWindow : public SurfaceCompoundWidget
+class Surface_API SurfaceWindow
 {
 public:
     explicit SurfaceWindow(const FSurfaceWindowDefinition& InDefinition = FSurfaceWindowDefinition());
-    ~SurfaceWindow() override;
+    ~SurfaceWindow();
 
     const FString& GetTitle() const { return Definition.Title; }
     FVector2D GetClientSize() const { return Definition.ClientSize; }
@@ -143,7 +142,7 @@ template <typename TSurface, uint64_t ModuleId = TELOS_CURRENT_MODULE_ID>
 class TSurfaceBuilder
 {
     static_assert(std::is_same_v<TSurface, SurfaceWindow>,
-        "The current Surface builder supports SurfaceWindow; other widget types can be added when their construction contracts are defined.");
+        "The current Surface builder supports SurfaceWindow; other window types can be added when their construction contracts are defined.");
 public:
     TSurfaceBuilder& Title(const FString& InTitle) { Definition.Title = InTitle; return *this; }
     TSurfaceBuilder& ClientSize(const FVector2D& InSize) { Definition.ClientSize = InSize; return *this; }
