@@ -410,13 +410,10 @@ public:
     bool IsPointerOverContent() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-        Rml::Element* HoverElement = Context ? Context->GetHoverElement() : nullptr;
-        if (!HoverElement || HoverElement == Context->GetRootElement())
-            return false;
-        for (const std::unique_ptr<FSurfaceDocumentImpl>& Document : Documents)
-            if (Document && Document->IsDocumentRoot(HoverElement))
-                return false;
-        return true;
+        // Use RmlUi's interaction test rather than treating every hovered
+        // descendant as content. A full-window body may be transparent and
+        // should pass input through when its RCSS pointer-events is disabled.
+        return Context && Context->IsMouseInteracting();
     }
 
     bool HasKeyboardFocus() const override
