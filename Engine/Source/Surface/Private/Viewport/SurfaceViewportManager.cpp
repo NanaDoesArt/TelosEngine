@@ -1,7 +1,5 @@
 #include "Viewport/SurfaceViewportManager.h"
 
-#include "Core.h"
-
 #include "Render/SurfaceCompositor.h"
 #include "Viewport/SurfaceViewport.h"
 
