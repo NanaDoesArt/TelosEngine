@@ -1014,6 +1014,11 @@ namespace
             Error = "A Surface document requires one <body> element.";
             return false;
         }
+        if ((Head && !Head->Attributes.empty()) || !Body->Attributes.empty())
+        {
+            Error = "<head> and <body> do not accept attributes in the Surface XML profile.";
+            return false;
+        }
 
         OutMarkup = "<rml><head>";
         if (Head)
@@ -1033,6 +1038,11 @@ namespace
 
                 if (Child.Name == "title")
                 {
+                    if (!Child.Attributes.empty())
+                    {
+                        Error = "<title> does not accept attributes in the Surface XML profile.";
+                        return false;
+                    }
                     if (bHasTitle)
                     {
                         Error = "A Surface document can contain only one <title>.";
