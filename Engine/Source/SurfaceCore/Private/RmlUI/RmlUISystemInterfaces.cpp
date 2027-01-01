@@ -2,6 +2,7 @@
 
 #include "Core.h"
 #include "Content/SurfaceResourceProvider.h"
+#include "Content/SurfacePlatformServices.h"
 #include "Misc/FileSystem.h"
 #include "HAL/PlatformTime.h"
 
