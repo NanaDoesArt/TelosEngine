@@ -18,11 +18,19 @@ namespace
 {
     ESurfaceCursor ToSurfaceCursor(const Rml::String& CursorName)
     {
-        if (CursorName == "text")
+        // RmlUi also emits these names while its middle-button autoscroll mode
+        // is active. Surface has one all-direction movement cursor for them.
+        if (CursorName.rfind("rmlui-scroll-", 0) == 0)
+            return ESurfaceCursor::Move;
+
+        if (CursorName == "text" || CursorName == "vertical-text")
             return ESurfaceCursor::Text;
-        if (CursorName == "pointer")
+        if (CursorName == "pointer" || CursorName == "copy"
+            || CursorName == "alias" || CursorName == "grab"
+            || CursorName == "grabbing")
             return ESurfaceCursor::Pointer;
-        if (CursorName == "cross" || CursorName == "crosshair")
+        if (CursorName == "cross" || CursorName == "crosshair"
+            || CursorName == "cell")
             return ESurfaceCursor::Crosshair;
         if (CursorName == "move")
             return ESurfaceCursor::Move;
@@ -42,7 +50,8 @@ namespace
             return ESurfaceCursor::ResizeDiagonalNWSE;
         if (CursorName == "wait" || CursorName == "progress")
             return ESurfaceCursor::Wait;
-        if (CursorName == "not-allowed" || CursorName == "unavailable")
+        if (CursorName == "not-allowed" || CursorName == "unavailable"
+            || CursorName == "no-drop")
             return ESurfaceCursor::NotAllowed;
         return ESurfaceCursor::Default;
     }
