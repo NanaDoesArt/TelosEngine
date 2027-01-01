@@ -6,6 +6,8 @@
 #include "RmlUI/RmlUIRenderInterface.h"
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceElement.h"
+#include "Markup/SurfaceMarkupFrontend.h"
+#include "Misc/FileSystem.h"
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -474,6 +476,22 @@ public:
         return bBuilt;
     }
 
+    bool LoadFile(const FString& Path, TArray<uint8_t>& OutData)
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Mutex);
+        OutData.Empty();
+        if (Path.IsEmpty())
+            return false;
+
+        // A host resource provider is authoritative. Filesystem fallback is only
+        // available to standalone development runtimes without an installed provider.
+        if (ResourceProvider)
+            return ResourceProvider->LoadFile(Path, OutData);
+
+        constexpr uint64_t MaxSurfaceDocumentBytes = 64ull * 1024ull * 1024ull;
+        return FFileSystem::ReadFile(Path, OutData, MaxSurfaceDocumentBytes);
+    }
+
     mutable std::recursive_mutex Mutex;
     FRmlUISystemInterface SystemInterface;
     FRmlUITextInputHandler TextInputHandler;
@@ -521,9 +539,47 @@ public:
         if (!Context || Path.IsEmpty())
             return nullptr;
 
-        Rml::ElementDocument* Document = Context->LoadDocument(Path.CStr());
-        if (!Document)
+        if (!SurfaceMarkupFrontend::IsXmlDocumentPath(Path))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Document '{}' does not use the Surface XML '.xml' format.",
+                Path.CStr());
             return nullptr;
+        }
+
+        TArray<uint8_t> SourceBytes;
+        if (!Manager.LoadFile(Path, SourceBytes) || SourceBytes.IsEmpty())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Could not read Surface XML document '{}'.",
+                Path.CStr());
+            return nullptr;
+        }
+
+        const std::string XmlSource(
+            reinterpret_cast<const char*>(SourceBytes.GetData()),
+            static_cast<std::size_t>(SourceBytes.Num()));
+        if (XmlSource.find('\0') != std::string::npos)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Surface XML document '{}' contains a null byte.",
+                Path.CStr());
+            return nullptr;
+        }
+
+        FString BackendMarkup;
+        if (!PrepareBackendMarkup(FString(XmlSource.c_str()), Path, BackendMarkup))
+            return nullptr;
+
+        Rml::ElementDocument* Document =
+            Context->LoadDocumentFromMemory(BackendMarkup.CStr(), Path.CStr());
+        if (!Document)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] The translated document '{}' could not be loaded by the content backend.",
+                Path.CStr());
+            return nullptr;
+        }
 
         Documents.emplace_back(
             std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
@@ -531,17 +587,26 @@ public:
     }
 
     ISurfaceDocument* LoadDocumentFromMemory(
-        const FString& Markup,
+        const FString& Xml,
         const FString& SourceName) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-        if (!Context || Markup.IsEmpty())
+        if (!Context || Xml.IsEmpty())
+            return nullptr;
+
+        FString BackendMarkup;
+        if (!PrepareBackendMarkup(Xml, SourceName, BackendMarkup))
             return nullptr;
 
         Rml::ElementDocument* Document =
-            Context->LoadDocumentFromMemory(Markup.CStr(), SourceName.CStr());
+            Context->LoadDocumentFromMemory(BackendMarkup.CStr(), SourceName.CStr());
         if (!Document)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] The translated in-memory document '{}' could not be loaded by the content backend.",
+                SourceName.CStr());
             return nullptr;
+        }
 
         Documents.emplace_back(
             std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
@@ -690,6 +755,66 @@ public:
     const FString& GetName() const override { return Name; }
 
 private:
+    bool PrepareBackendMarkup(
+        const FString& Xml,
+        const FString& SourceName,
+        FString& OutBackendMarkup)
+    {
+        TArray<FString> StylesheetReferences;
+        FString Error;
+        if (!SurfaceMarkupFrontend::TranslateXmlDocument(
+                Xml, OutBackendMarkup, StylesheetReferences, Error))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Invalid Surface XML document '{}': {}",
+                SourceName.CStr(), Error.CStr());
+            return false;
+        }
+
+        for (const FString& Reference : StylesheetReferences)
+        {
+            FString ResolvedPath;
+            if (!SurfaceMarkupFrontend::ResolveStylesheetPath(
+                    SourceName, Reference, ResolvedPath))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceCore] Stylesheet reference '{}' in '{}' is not a valid project-relative path.",
+                    Reference.CStr(), SourceName.CStr());
+                return false;
+            }
+
+            TArray<uint8_t> CssBytes;
+            if (!Manager.LoadFile(ResolvedPath, CssBytes) || CssBytes.IsEmpty())
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceCore] Could not read stylesheet '{}' referenced by '{}'.",
+                    ResolvedPath.CStr(), SourceName.CStr());
+                return false;
+            }
+
+            const std::string CssSource(
+                reinterpret_cast<const char*>(CssBytes.GetData()),
+                static_cast<std::size_t>(CssBytes.Num()));
+            if (CssSource.find('\0') != std::string::npos)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceCore] Stylesheet '{}' contains a null byte.",
+                    ResolvedPath.CStr());
+                return false;
+            }
+
+            if (!SurfaceMarkupFrontend::ValidateCssStylesheet(
+                    FString(CssSource.c_str()), Error))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceCore] Invalid Surface CSS stylesheet '{}': {}",
+                    ResolvedPath.CStr(), Error.CStr());
+                return false;
+            }
+        }
+        return true;
+    }
+
     friend class FRmlUISurfaceRuntimeBackend;
     friend class FSurfaceDocumentImpl;
 

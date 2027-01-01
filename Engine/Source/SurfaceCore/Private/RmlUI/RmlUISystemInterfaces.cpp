@@ -5,6 +5,7 @@
 #include "Content/SurfaceResourceProvider.h"
 #include "Content/SurfacePlatformServices.h"
 #include "Misc/FileSystem.h"
+#include "Markup/SurfaceMarkupFrontend.h"
 #include "HAL/PlatformTime.h"
 
 #include <RmlUi/Core/FileInterface.h>
@@ -283,6 +284,25 @@ struct FRmlUIFileInterface::FImpl : Rml::FileInterface
             if (!FFileSystem::GetFileSize(FilePath, FileSize)
                 || !FFileSystem::ReadFile(FilePath, File->Contents, FileSize))
             {
+                return Rml::FileHandle{};
+            }
+        }
+
+        if (SurfaceMarkupFrontend::IsCssStylesheetPath(FilePath))
+        {
+            const std::string CssSource(
+                reinterpret_cast<const char*>(File->Contents.GetData()),
+                static_cast<std::size_t>(File->Contents.Num()));
+            FString Error;
+            const bool bHasNullByte = CssSource.find('\0') != std::string::npos;
+            if (bHasNullByte
+                || !SurfaceMarkupFrontend::ValidateCssStylesheet(
+                    FString(CssSource.c_str()), Error))
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceCore] Rejected CSS resource '{}': {}",
+                    FilePath.CStr(),
+                    bHasNullByte ? "stylesheet contains a null byte." : Error.CStr());
                 return Rml::FileHandle{};
             }
         }

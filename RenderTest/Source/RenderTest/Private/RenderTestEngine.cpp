@@ -2257,8 +2257,39 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         return false;
     }
 
+    ISurfaceDocument* UnsupportedMarkup =
+        Context->LoadDocument(FString("/Project/UI/SurfaceUnsupportedMarkup.xml"));
+    if (UnsupportedMarkup)
+    {
+        UnsupportedMarkup->Close();
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Unsupported markup was accepted by the Surface XML profile.");
+        return false;
+    }
+
+    ISurfaceDocument* UnsupportedStyle =
+        Context->LoadDocument(FString("/Project/UI/SurfaceUnsupportedStyle.xml"));
+    if (UnsupportedStyle)
+    {
+        UnsupportedStyle->Close();
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Unsupported CSS was accepted by the Surface CSS profile.");
+        return false;
+    }
+
+    ISurfaceDocument* MalformedXml = Context->LoadDocumentFromMemory(
+        FString("<surface><body></surface>"),
+        FString("SurfaceMalformedSmokeTest.xml"));
+    if (MalformedXml)
+    {
+        MalformedXml->Close();
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Malformed XML was accepted by the Surface frontend.");
+        return false;
+    }
+
     ISurfaceDocument* Document =
-        Context->LoadDocument(FString("/Project/UI/SurfaceSmokeTest.rml"));
+        Context->LoadDocument(FString("/Project/UI/SurfaceSmokeTest.xml"));
     if (!Document || !Document->IsValid())
     {
         TELOS_LOG(LogCore, Error,

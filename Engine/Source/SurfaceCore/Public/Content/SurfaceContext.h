@@ -13,9 +13,10 @@ class SurfaceCore_API ISurfaceContext
 public:
     virtual ~ISurfaceContext() = default;
 
+    // Loads a document written in the backend-neutral Surface XML profile (.xml).
     virtual ISurfaceDocument* LoadDocument(const FString& Path) = 0;
     virtual ISurfaceDocument* LoadDocumentFromMemory(
-        const FString& Markup,
+        const FString& Xml,
         const FString& SourceName = FString("[memory document]")) = 0;
 
     virtual void Resize(const FIntPoint& Size, float DensityScale = 1.0f) = 0;

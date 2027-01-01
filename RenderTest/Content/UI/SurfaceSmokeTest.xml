@@ -1,0 +1,14 @@
+<surface>
+    <head>
+        <title>Surface Content Smoke Test</title>
+        <style src="SurfaceSmokeTest.css" />
+    </head>
+    <body>
+        <div id="surface-panel">
+            <div id="top-rail" />
+            <img id="texture-swatch" src="/Project/RenderTest/Textures/NeutralGray" alt="Neutral gray texture swatch" />
+            <div id="interaction-target" />
+            <div id="lower-rail" />
+        </div>
+    </body>
+</surface>
