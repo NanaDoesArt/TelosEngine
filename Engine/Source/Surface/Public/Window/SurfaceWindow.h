@@ -105,6 +105,7 @@ public:
 private:
     friend class FSurfaceApplication;
     friend class FSurfaceWindowManager;
+    friend class FSurfaceApplicationSystemProvider;
 
     FWindowDefinition MakeNativeDefinition() const
     {
