@@ -45,6 +45,8 @@ private:
     ISurfaceInputTarget* ActiveModalTarget = nullptr;
     ISurfaceInputTarget* FocusBeforeModal = nullptr;
     bool bCaptureReleaseRequested = false;
+    uint64_t FocusChangeSerial = 0;
+    uint64_t HoverChangeSerial = 0;
     FIntPoint PhysicalSize;
     FIntPoint LogicalSize;
 };

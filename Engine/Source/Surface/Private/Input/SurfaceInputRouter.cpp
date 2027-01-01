@@ -70,6 +70,9 @@ FIntPoint FSurfaceInputRouter::ToLogicalPoint(const FIntPoint& SurfacePoint) con
 
 void FSurfaceInputRouter::SetFocusedTarget(ISurfaceInputTarget* Target)
 {
+    // Focus callbacks may synchronously request another focus transition.
+    // The most recent request wins; an outer transition must not overwrite it.
+    const uint64_t ChangeSerial = ++FocusChangeSerial;
     if (FocusedTarget == Target)
         return;
 
@@ -77,6 +80,9 @@ void FSurfaceInputRouter::SetFocusedTarget(ISurfaceInputTarget* Target)
     FocusedTarget = nullptr;
     if (Previous)
         Previous->OnSurfaceFocusChanged(false);
+
+    if (FocusChangeSerial != ChangeSerial)
+        return;
 
     if (Target && ContainsInputTarget(Target) && Target->IsInputTargetValid())
     {
@@ -100,6 +106,9 @@ void FSurfaceInputRouter::ClearInputFocus()
 
 void FSurfaceInputRouter::SetHoveredTarget(ISurfaceInputTarget* Target)
 {
+    // Hover callbacks can also re-enter routing (for example by removing a
+    // layer). Do not let the older transition restore a stale hovered target.
+    const uint64_t ChangeSerial = ++HoverChangeSerial;
     if (HoveredTarget == Target)
         return;
 
@@ -107,6 +116,9 @@ void FSurfaceInputRouter::SetHoveredTarget(ISurfaceInputTarget* Target)
     HoveredTarget = nullptr;
     if (Previous)
         Previous->OnSurfaceHoverChanged(false);
+
+    if (HoverChangeSerial != ChangeSerial)
+        return;
 
     if (Target && ContainsInputTarget(Target) && Target->IsInputTargetValid())
     {

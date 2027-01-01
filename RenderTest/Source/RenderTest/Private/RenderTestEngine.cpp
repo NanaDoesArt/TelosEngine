@@ -23,6 +23,7 @@
 #include "Content/SurfaceContext.h"
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceElement.h"
+#include "Input/SurfaceInputRouter.h"
 
 #include <algorithm>
 #include <array>
@@ -30,12 +31,87 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <chrono>
 #include <memory>
 
 namespace
 {
+    class FSurfaceInputRouterTestTarget final : public ISurfaceInputTarget
+    {
+    public:
+        bool IsInputTargetValid() const override { return true; }
+        FIntRect GetInputRect() const override { return FIntRect(0, 0, 100, 100); }
+        int32_t GetInputPriority() const override { return 0; }
+        ESurfaceInputPolicy GetInputPolicy(
+            const FApplicationEvent&, const FIntPoint&) const override
+        {
+            return ESurfaceInputPolicy::Handle;
+        }
+        bool OnSurfaceInput(const FApplicationEvent&, const FIntPoint&) override
+        {
+            return false;
+        }
+        void OnSurfaceFocusChanged(bool bFocused) override
+        {
+            if (FocusChanged)
+                FocusChanged(bFocused);
+        }
+
+        std::function<void(bool)> FocusChanged;
+    };
+
+    bool ValidateSurfaceInputRouterReentrancy()
+    {
+        FSurfaceInputRouter Router;
+        FSurfaceInputRouterTestTarget First;
+        FSurfaceInputRouterTestTarget Requested;
+        FSurfaceInputRouterTestTarget Reentrant;
+        int32_t FirstFocusGained = 0;
+        int32_t FirstFocusLost = 0;
+        int32_t RequestedFocusGained = 0;
+        int32_t ReentrantFocusGained = 0;
+
+        First.FocusChanged = [&](bool bFocused)
+        {
+            if (bFocused)
+                ++FirstFocusGained;
+            else
+            {
+                ++FirstFocusLost;
+                Router.FocusInputTarget(Reentrant);
+            }
+        };
+        Requested.FocusChanged = [&](bool bFocused)
+        {
+            if (bFocused)
+                ++RequestedFocusGained;
+        };
+        Reentrant.FocusChanged = [&](bool bFocused)
+        {
+            if (bFocused)
+                ++ReentrantFocusGained;
+        };
+
+        Router.AddInputTarget(First);
+        Router.AddInputTarget(Requested);
+        Router.AddInputTarget(Reentrant);
+
+        if (!Router.FocusInputTarget(First))
+            return false;
+
+        // The first target redirects focus while handling its focus-loss
+        // callback. The re-entrant choice must not be overwritten by the
+        // original request after that callback returns.
+        Router.FocusInputTarget(Requested);
+        return Router.GetFocusedInputTarget() == &Reentrant
+            && FirstFocusGained == 1
+            && FirstFocusLost == 1
+            && RequestedFocusGained == 0
+            && ReentrantFocusGained == 1;
+    }
+
     struct FRenderTestVertex
     {
         float Position[3];
@@ -2240,6 +2316,13 @@ void RRenderTestEngine::Init()
 
 bool RRenderTestEngine::InitializeSurfaceSmokeTest()
 {
+    if (!ValidateSurfaceInputRouterReentrancy())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Re-entrant input-target focus changes did not preserve the latest focus request.");
+        return false;
+    }
+
     FSurfaceApplication& Application = FSurfaceApplication::Get();
     const TArray<TSharedRef<SurfaceWindow>>& Windows = Application.GetWindows();
     if (Windows.IsEmpty())
