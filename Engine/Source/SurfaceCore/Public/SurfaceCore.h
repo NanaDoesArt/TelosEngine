@@ -8,4 +8,5 @@
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceContext.h"
 #include "Content/SurfaceResourceProvider.h"
+#include "Content/SurfacePlatformServices.h"
 #include "Content/SurfaceRuntime.h"
