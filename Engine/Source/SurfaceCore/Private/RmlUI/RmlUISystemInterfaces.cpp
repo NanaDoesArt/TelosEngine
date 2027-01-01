@@ -1,13 +1,17 @@
 #include "RmlUI/RmlUISystemInterfaces.h"
 
 #include "Core.h"
+#include "Containers/String.h"
 #include "Content/SurfaceResourceProvider.h"
 #include "Content/SurfacePlatformServices.h"
 #include "Misc/FileSystem.h"
 #include "HAL/PlatformTime.h"
 
 #include <RmlUi/Core/FileInterface.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/SystemInterface.h>
+#include <RmlUi/Core/TextInputContext.h>
+#include <RmlUi/Core/TextInputHandler.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -146,6 +150,116 @@ struct FRmlUISystemInterface::FImpl : Rml::SystemInterface
     }
 };
 
+struct FRmlUITextInputHandler::FImpl : Rml::TextInputHandler
+{
+    void OnActivate(Rml::TextInputContext* InputContext) override
+    {
+        ActiveContext = InputContext;
+        ResetComposition();
+    }
+
+    void OnDeactivate(Rml::TextInputContext* InputContext) override
+    {
+        if (ActiveContext != InputContext)
+            return;
+
+        ClearComposition(true);
+        ActiveContext = nullptr;
+    }
+
+    void OnDestroy(Rml::TextInputContext* InputContext) override
+    {
+        if (ActiveContext == InputContext)
+        {
+            ActiveContext = nullptr;
+            ResetComposition();
+        }
+    }
+
+    bool ProcessTextEditing(const FString& InText, int32_t SelectionStart, int32_t SelectionLength)
+    {
+        if (!ActiveContext)
+            return false;
+
+        const Rml::String Text(InText.CStr());
+        if (Text.empty())
+        {
+            ClearComposition(true);
+            return true;
+        }
+
+        if (!bHasComposition)
+        {
+            ActiveContext->GetSelectionRange(CompositionStart, CompositionEnd);
+            bHasComposition = true;
+        }
+
+        // Replace the previous preedit range, then mark the new range for visual
+        // composition feedback. RmlUi text positions count UTF-8 code points.
+        ActiveContext->SetText(Text, CompositionStart, CompositionEnd);
+        const int32_t CompositionLength = static_cast<int32_t>(
+            Rml::StringUtilities::LengthUTF8(Text));
+        CompositionEnd = CompositionStart + CompositionLength;
+        ActiveContext->SetCompositionRange(CompositionStart, CompositionEnd);
+
+        // SDL reports the caret and selected range inside the preedit string.
+        // Clamp defensively because IME implementations can omit these values.
+        if (SelectionStart >= 0)
+        {
+            const int32_t Start = std::min(SelectionStart, CompositionLength);
+            const int32_t Length = std::max(0, SelectionLength);
+            const int32_t End = std::min(Start + Length, CompositionLength);
+            ActiveContext->SetSelectionRange(
+                CompositionStart + Start,
+                CompositionStart + End);
+        }
+        else
+        {
+            ActiveContext->SetCursorPosition(CompositionEnd);
+        }
+
+        return true;
+    }
+
+    bool CommitText(const FString& InText)
+    {
+        if (!ActiveContext || !bHasComposition)
+            return false;
+
+        const Rml::String Text(InText.CStr());
+        ActiveContext->SetCompositionRange(CompositionStart, CompositionEnd);
+        ActiveContext->CommitComposition(Text);
+        ActiveContext->SetCursorPosition(
+            CompositionStart + static_cast<int32_t>(Rml::StringUtilities::LengthUTF8(Text)));
+        ActiveContext->SetCompositionRange(0, 0);
+        ResetComposition();
+        return true;
+    }
+
+    void ClearComposition(bool bRemovePreedit)
+    {
+        if (ActiveContext && bHasComposition)
+        {
+            if (bRemovePreedit)
+                ActiveContext->SetText(Rml::String(), CompositionStart, CompositionEnd);
+            ActiveContext->SetCompositionRange(0, 0);
+        }
+        ResetComposition();
+    }
+
+    void ResetComposition()
+    {
+        CompositionStart = 0;
+        CompositionEnd = 0;
+        bHasComposition = false;
+    }
+
+    Rml::TextInputContext* ActiveContext = nullptr;
+    int32_t CompositionStart = 0;
+    int32_t CompositionEnd = 0;
+    bool bHasComposition = false;
+};
+
 struct FRmlUIFileInterface::FImpl : Rml::FileInterface
 {
     ISurfaceResourceProvider* ResourceProvider = nullptr;
@@ -257,4 +371,29 @@ void FRmlUIFileInterface::SetResourceProvider(ISurfaceResourceProvider* Provider
 {
     if (Impl)
         Impl->ResourceProvider = Provider;
+}
+
+FRmlUITextInputHandler::FRmlUITextInputHandler()
+    : Impl(std::make_unique<FImpl>())
+{
+}
+
+FRmlUITextInputHandler::~FRmlUITextInputHandler() = default;
+
+void* FRmlUITextInputHandler::GetHandler() const
+{
+    return Impl.get();
+}
+
+bool FRmlUITextInputHandler::ProcessTextEditing(
+    const FString& Text,
+    int32_t SelectionStart,
+    int32_t SelectionLength)
+{
+    return Impl && Impl->ProcessTextEditing(Text, SelectionStart, SelectionLength);
+}
+
+bool FRmlUITextInputHandler::CommitText(const FString& Text)
+{
+    return Impl && Impl->CommitText(Text);
 }
