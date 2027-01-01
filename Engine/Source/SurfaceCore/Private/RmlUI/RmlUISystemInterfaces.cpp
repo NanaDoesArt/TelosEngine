@@ -15,6 +15,37 @@
 
 namespace
 {
+    ESurfaceCursor ToSurfaceCursor(const Rml::String& CursorName)
+    {
+        if (CursorName == "text")
+            return ESurfaceCursor::Text;
+        if (CursorName == "pointer")
+            return ESurfaceCursor::Pointer;
+        if (CursorName == "cross" || CursorName == "crosshair")
+            return ESurfaceCursor::Crosshair;
+        if (CursorName == "move")
+            return ESurfaceCursor::Move;
+        if (CursorName == "resize" || CursorName == "all-scroll")
+            return ESurfaceCursor::ResizeAll;
+        if (CursorName == "ew-resize" || CursorName == "col-resize"
+            || CursorName == "e-resize" || CursorName == "w-resize")
+            return ESurfaceCursor::ResizeHorizontal;
+        if (CursorName == "ns-resize" || CursorName == "row-resize"
+            || CursorName == "n-resize" || CursorName == "s-resize")
+            return ESurfaceCursor::ResizeVertical;
+        if (CursorName == "nesw-resize" || CursorName == "ne-resize"
+            || CursorName == "sw-resize")
+            return ESurfaceCursor::ResizeDiagonalNESW;
+        if (CursorName == "nwse-resize" || CursorName == "nw-resize"
+            || CursorName == "se-resize")
+            return ESurfaceCursor::ResizeDiagonalNWSE;
+        if (CursorName == "wait" || CursorName == "progress")
+            return ESurfaceCursor::Wait;
+        if (CursorName == "not-allowed" || CursorName == "unavailable")
+            return ESurfaceCursor::NotAllowed;
+        return ESurfaceCursor::Default;
+    }
+
     struct FRmlUIFile
     {
         TArray<uint8_t> Contents;
@@ -39,6 +70,46 @@ struct FRmlUISystemInterface::FImpl : Rml::SystemInterface
         return FPlatformTime::Seconds() - StartTime;
     }
 
+    void SetMouseCursor(const Rml::String& CursorName) override
+    {
+        if (PlatformServices)
+            PlatformServices->SetCursor(ToSurfaceCursor(CursorName));
+    }
+
+    void SetClipboardText(const Rml::String& Text) override
+    {
+        if (PlatformServices)
+            PlatformServices->SetClipboardText(FString(Text.c_str()));
+    }
+
+    void GetClipboardText(Rml::String& Text) override
+    {
+        Text.clear();
+        if (PlatformServices)
+        {
+            const FString ClipboardText = PlatformServices->GetClipboardText();
+            Text.assign(ClipboardText.CStr());
+        }
+    }
+
+    void ActivateKeyboard(Rml::Vector2f CaretPosition, float LineHeight) override
+    {
+        if (PlatformServices)
+            PlatformServices->ActivateTextInput(CaretPosition.x, CaretPosition.y, LineHeight);
+    }
+
+    void DeactivateKeyboard() override
+    {
+        if (PlatformServices)
+            PlatformServices->DeactivateTextInput();
+    }
+
+    void SetPlatformServices(ISurfacePlatformServices* Services)
+    {
+        PlatformServices = Services;
+    }
+
+    ISurfacePlatformServices* PlatformServices = nullptr;
     double StartTime = 0.0;
 
     bool LogMessage(Rml::Log::Type Type, const Rml::String& Message) override
@@ -152,6 +223,12 @@ FRmlUISystemInterface::~FRmlUISystemInterface() = default;
 void* FRmlUISystemInterface::GetInterface() const
 {
     return Impl.get();
+}
+
+void FRmlUISystemInterface::SetPlatformServices(ISurfacePlatformServices* Services)
+{
+    if (Impl)
+        Impl->SetPlatformServices(Services);
 }
 
 FRmlUIFileInterface::FRmlUIFileInterface()
