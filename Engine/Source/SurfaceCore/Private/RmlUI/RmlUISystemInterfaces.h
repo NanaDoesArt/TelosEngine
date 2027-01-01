@@ -3,6 +3,7 @@
 #include <memory>
 
 class ISurfaceResourceProvider;
+class ISurfacePlatformServices;
 
 // Opaque adapters for RmlUi system and file interfaces. No RmlUi declarations
 // escape these wrappers or their private implementation files.
@@ -12,6 +13,7 @@ public:
     FRmlUISystemInterface();
     ~FRmlUISystemInterface();
     void* GetInterface() const;
+    void SetPlatformServices(ISurfacePlatformServices* Services);
 
 private:
     struct FImpl;
