@@ -193,6 +193,8 @@ public:
             ResourceProvider = nullptr;
             Renderer.SetResourceProvider(nullptr);
             FileInterface.SetResourceProvider(nullptr);
+            PlatformServices = nullptr;
+            SystemInterface.SetPlatformServices(nullptr);
             TELOS_LOG(LogCore, Error, "[SurfaceCore] RmlUi initialization failed.");
             return false;
         }
