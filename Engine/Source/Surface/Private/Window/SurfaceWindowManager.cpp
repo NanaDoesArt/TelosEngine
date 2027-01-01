@@ -1,6 +1,7 @@
 #include "Window/SurfaceWindowManager.h"
 
 #include "Window/SurfaceWindow.h"
+#include "Input/SurfaceInputRouter.h"
 
 void FSurfaceWindowManager::RegisterWindow(SurfaceWindow& Window)
 {
@@ -118,7 +119,7 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         && Event.Type == EApplicationEventType::KeyDown
         && RoutedKey == EKey::Escape;
 
-    FSurfaceViewportManager* Input = Window->GetViewportManager();
+    FSurfaceInputRouter* Input = Window->GetInputRouter();
     if (Input)
     {
         const float PixelDensity = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;

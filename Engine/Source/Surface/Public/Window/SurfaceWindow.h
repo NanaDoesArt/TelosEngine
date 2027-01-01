@@ -12,6 +12,7 @@
 class FSurfaceApplication;
 class ISurfaceRenderer;
 class FSurfaceWindowManager;
+class FSurfaceInputRouter;
 class FSurfaceContentLayer;
 class FRenderDevice;
 class FSurfaceRuntime;
@@ -86,6 +87,7 @@ public:
     FSurfaceRenderTarget* GetRenderTarget() const { return RenderTarget.Get(); }
     FSurfaceCompositor* GetCompositor() const { return Compositor.Get(); }
     FSurfaceViewportManager* GetViewportManager() const { return ViewportManager.Get(); }
+    FSurfaceInputRouter* GetInputRouter() const { return InputRouter.Get(); }
     FRenderDevice* GetRenderDevice() const;
     ISurfaceContext* GetSurfaceContext() const;
 
@@ -137,6 +139,7 @@ private:
     TUniquePtr<FSurfaceRenderTarget> RenderTarget;
     TUniquePtr<FSurfaceCompositor> Compositor;
     TUniquePtr<FSurfaceViewportManager> ViewportManager;
+    TUniquePtr<FSurfaceInputRouter> InputRouter;
     TUniquePtr<FSurfaceContentLayer> ContentLayer;
     ISurfaceWindowHandler* WindowHandler = nullptr;
 };

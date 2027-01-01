@@ -1,6 +1,7 @@
 #include "Window/SurfaceWindow.h"
 
 #include "Core.h"
+#include "Input/SurfaceInputRouter.h"
 #include "RenderCore/RenderGraphResources.h"
 #include "SurfaceCore.h"
 
@@ -221,7 +222,7 @@ bool SurfaceWindow::SetPointerCapture(bool bCapture)
     if (!NativeWindow)
     {
         if (!bCapture && ViewportManager)
-            ViewportManager->ReleasePointerCapture();
+            InputRouter->ReleasePointerCapture();
         return false;
     }
 
@@ -229,15 +230,15 @@ bool SurfaceWindow::SetPointerCapture(bool bCapture)
     {
         const bool bSuccess = NativeWindow->SetRelativeMouseMode(false);
         if (ViewportManager)
-            ViewportManager->ReleasePointerCapture();
+            InputRouter->ReleasePointerCapture();
         return bSuccess;
     }
 
-    if (!ViewportManager || !ViewportManager->CaptureFocusedTarget())
+    if (!ViewportManager || !InputRouter->CaptureFocusedTarget())
         return false;
     if (!NativeWindow->SetRelativeMouseMode(true))
     {
-        ViewportManager->ReleasePointerCapture();
+        InputRouter->ReleasePointerCapture();
         return false;
     }
     return true;
@@ -250,17 +251,17 @@ bool SurfaceWindow::SetPointerCapture(ISurfaceInputTarget& Owner, bool bCapture)
 
     if (!bCapture)
     {
-        if (ViewportManager->GetCapturedInputTarget() != &Owner)
+        if (InputRouter->GetCapturedInputTarget() != &Owner)
             return false;
-        ViewportManager->ReleasePointerCapture(&Owner);
+        InputRouter->ReleasePointerCapture(&Owner);
         return NativeWindow ? NativeWindow->SetRelativeMouseMode(false) : true;
     }
 
-    if (!NativeWindow || !ViewportManager->CapturePointer(Owner))
+    if (!NativeWindow || !InputRouter->CapturePointer(Owner))
         return false;
     if (!NativeWindow->SetRelativeMouseMode(true))
     {
-        ViewportManager->ReleasePointerCapture(&Owner);
+        InputRouter->ReleasePointerCapture(&Owner);
         return false;
     }
     return true;
@@ -310,10 +311,12 @@ bool SurfaceWindow::CreateRenderObjects(
 
     RenderTarget->SetClearColor(FLinearColor(0.055f, 0.065f, 0.085f, 1.0f));
     Compositor = TUniquePtr<FSurfaceCompositor>(new FSurfaceCompositor());
-    ViewportManager = TUniquePtr<FSurfaceViewportManager>(new FSurfaceViewportManager(*Compositor));
+    InputRouter = TUniquePtr<FSurfaceInputRouter>(new FSurfaceInputRouter());
     const FIntPoint GameSize = GetGameResolution();
-    ViewportManager->SetCoordinateSpace(
+    InputRouter->SetCoordinateSpace(
         FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
+    ViewportManager = TUniquePtr<FSurfaceViewportManager>(
+        new FSurfaceViewportManager(*Compositor, *InputRouter));
     ViewportManager->ResizeViewports(GameSize);
 
     const bool bRuntimeReady = Runtime && Runtime->IsInitialized();
@@ -334,7 +337,7 @@ bool SurfaceWindow::CreateRenderObjects(
         }
         else
         {
-            ViewportManager->AddInputTarget(*ContentLayer.Get());
+            InputRouter->AddInputTarget(*ContentLayer.Get());
         }
     }
     else
@@ -350,10 +353,11 @@ void SurfaceWindow::DestroyRenderObjects()
 {
     if (IsPointerCaptured())
         SetPointerCapture(false);
-    if (ViewportManager && ContentLayer)
-        ViewportManager->RemoveInputTarget(*ContentLayer.Get());
+    if (InputRouter && ContentLayer)
+        InputRouter->RemoveInputTarget(*ContentLayer.Get());
     ContentLayer.Reset();
     ViewportManager.Reset();
+    InputRouter.Reset();
     Compositor.Reset();
     RenderTarget.Reset();
     WindowHandler = nullptr;
@@ -370,7 +374,7 @@ bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
     LastFramebufferHeight = static_cast<int32>(Height);
 
     const FIntPoint GameSize = GetGameResolution();
-    ViewportManager->SetCoordinateSpace(
+    InputRouter->SetCoordinateSpace(
         FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
     ViewportManager->ResizeViewports(GameSize);
     if (ContentLayer)
