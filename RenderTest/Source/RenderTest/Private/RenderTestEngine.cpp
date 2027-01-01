@@ -22,6 +22,7 @@
 #include "Window/SurfaceWindow.h"
 #include "Content/SurfaceContext.h"
 #include "Content/SurfaceDocument.h"
+#include "Content/SurfaceElement.h"
 
 #include <algorithm>
 #include <array>
@@ -2269,6 +2270,52 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest/Surface] The Surface smoke-test document did not become visible.");
+        return false;
+    }
+
+    // Exercise the backend-neutral DOM contract without changing the visible composition.
+    ISurfaceElement* Panel = Document->GetElementById(FString("surface-panel"));
+    ISurfaceElement* Probe = Document->CreateElement(FString("div"));
+    if (!Panel || !Probe)
+        return false;
+
+    Probe->SetAttribute(FString("id"), FString("surface-contract-probe"));
+    Probe->SetAttribute(FString("style"), FString("display: none;"));
+    Probe->SetTextContent(FString("Surface DOM contract"));
+    if (!Panel->AppendChild(*Probe)
+        || Document->GetElementById(FString("surface-contract-probe")) != Probe
+        || Probe->GetParentElement() != Panel
+        || Probe->GetTextContent() != FString("Surface DOM contract"))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Surface element creation, attachment or text-content validation failed.");
+        return false;
+    }
+
+    ISurfaceElement* Prefix = Document->CreateTextNode(FString("Prefix: "));
+    if (!Prefix || !Probe->InsertChild(*Prefix, 0)
+        || Probe->GetTextContent() != FString("Prefix: Surface DOM contract"))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Surface text-node insertion validation failed.");
+        return false;
+    }
+
+    const FSurfaceEventSubscriptionId Subscription = Probe->AddEventListener(
+        FString("click"),
+        [](FSurfaceEvent&) {});
+    if (Subscription == InvalidSurfaceEventSubscriptionId
+        || !Probe->RemoveEventListener(Subscription))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Surface event subscription validation failed.");
+        return false;
+    }
+
+    if (!Panel->RemoveChild(*Probe) || Probe->IsValid())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Surface element removal did not invalidate its handle.");
         return false;
     }
 

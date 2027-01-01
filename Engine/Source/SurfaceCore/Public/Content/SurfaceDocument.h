@@ -18,6 +18,9 @@ public:
     virtual FString GetTitle() const = 0;
 
     virtual ISurfaceElement* GetRootElement() = 0;
+    // Creates detached nodes owned by this document until attached or closed.
+    virtual ISurfaceElement* CreateElement(const FString& TagName) = 0;
+    virtual ISurfaceElement* CreateTextNode(const FString& Text) = 0;
     virtual ISurfaceElement* GetElementById(const FString& Id) = 0;
     virtual ISurfaceElement* QuerySelector(const FString& Selector) = 0;
     virtual void QuerySelectorAll(

@@ -9,6 +9,7 @@
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi/Core/TextInputHandler.h>
 #include <RmlUi/Core/Event.h>
@@ -180,6 +181,8 @@ public:
     bool IsValid() const override;
     FString GetId() const override;
     FString GetTagName() const override;
+    FString GetTextContent() const override;
+    void SetTextContent(const FString& Text) override;
     bool HasAttribute(const FString& Name) const override;
     FString GetAttribute(const FString& Name) const override;
     void SetAttribute(const FString& Name, const FString& Value) override;
@@ -201,6 +204,9 @@ public:
     void QuerySelectorAll(
         const FString& Selector,
         TArray<ISurfaceElement*>& OutElements) override;
+    bool AppendChild(ISurfaceElement& Child) override;
+    bool InsertChild(ISurfaceElement& Child, int32 Index) override;
+    bool RemoveChild(ISurfaceElement& Child) override;
     ISurfaceElement* GetParentElement() override;
     int32 GetChildCount() const override;
     ISurfaceElement* GetChild(int32 Index) override;
@@ -227,6 +233,8 @@ public:
     bool IsVisible() const override;
     FString GetTitle() const override;
     ISurfaceElement* GetRootElement() override;
+    ISurfaceElement* CreateElement(const FString& TagName) override;
+    ISurfaceElement* CreateTextNode(const FString& Text) override;
     ISurfaceElement* GetElementById(const FString& Id) override;
     ISurfaceElement* QuerySelector(const FString& Selector) override;
     void QuerySelectorAll(
@@ -239,12 +247,38 @@ public:
     void Invalidate()
     {
         DetachEventListeners();
+        DetachedElements.clear();
         Document = nullptr;
     }
 
     bool IsDocumentRoot(const Rml::Element* Element) const
     {
         return Document == Element;
+    }
+
+    Rml::ElementPtr CreateNativeTextNode(const FString& Text)
+    {
+        return Document ? Document->CreateTextNode(Text.CStr()) : Rml::ElementPtr();
+    }
+
+    Rml::ElementPtr DetachElement(Rml::Element* Element)
+    {
+        if (!Element || IsDocumentRoot(Element))
+            return {};
+
+        if (Rml::Element* Parent = Element->GetParentNode())
+            return Parent->RemoveChild(Element);
+
+        for (auto It = DetachedElements.begin(); It != DetachedElements.end(); ++It)
+        {
+            if (It->get() != Element)
+                continue;
+
+            Rml::ElementPtr OwnedElement = std::move(*It);
+            DetachedElements.erase(It);
+            return OwnedElement;
+        }
+        return {};
     }
 
     bool IsModal() const
@@ -333,6 +367,7 @@ private:
     FRmlUISurfaceRuntimeBackend& Manager;
     Rml::ElementDocument* Document = nullptr;
     std::vector<std::unique_ptr<FSurfaceElementImpl>> ElementHandles;
+    std::vector<Rml::ElementPtr> DetachedElements;
     std::vector<std::shared_ptr<FSurfaceEventListenerImpl>> EventListeners;
     FSurfaceEventSubscriptionId NextEventSubscriptionId = 1;
 };
@@ -685,6 +720,68 @@ FString FSurfaceElementImpl::GetTagName() const
     return Element ? FString(Element->GetTagName().c_str()) : FString();
 }
 
+namespace
+{
+    void AppendTextContent(Rml::Element& Element, Rml::String& OutText)
+    {
+        if (Rml::ElementText* TextElement = dynamic_cast<Rml::ElementText*>(&Element))
+        {
+            OutText += TextElement->GetText();
+            return;
+        }
+
+        const int ChildCount = Element.GetNumChildren();
+        for (int Index = 0; Index < ChildCount; ++Index)
+        {
+            if (Rml::Element* Child = Element.GetChild(Index))
+                AppendTextContent(*Child, OutText);
+        }
+    }
+}
+
+FString FSurfaceElementImpl::GetTextContent() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element)
+        return FString();
+
+    Rml::String Text;
+    AppendTextContent(*Element.get(), Text);
+    return FString(Text.c_str());
+}
+
+void FSurfaceElementImpl::SetTextContent(const FString& Text)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element)
+        return;
+
+    if (Rml::ElementText* TextElement = dynamic_cast<Rml::ElementText*>(Element.get()))
+    {
+        TextElement->SetText(Text.CStr());
+        return;
+    }
+
+    Rml::ElementPtr NewTextNode;
+    if (!Text.IsEmpty())
+    {
+        NewTextNode = OwnerDocument.CreateNativeTextNode(Text);
+        if (!NewTextNode)
+            return;
+    }
+
+    while (Element->GetNumChildren() > 0)
+    {
+        Rml::Element* Child = Element->GetChild(0);
+        Rml::ElementPtr RemovedChild = Element->RemoveChild(Child);
+        if (!RemovedChild)
+            break;
+    }
+
+    if (NewTextNode)
+        Element->AppendChild(std::move(NewTextNode));
+}
+
 bool FSurfaceElementImpl::HasAttribute(const FString& Name) const
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
@@ -854,6 +951,100 @@ void FSurfaceElementImpl::QuerySelectorAll(
             OutElements.Add(Handle);
 }
 
+bool FSurfaceElementImpl::AppendChild(ISurfaceElement& Child)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element || Element->GetTagName() == "#text")
+        return false;
+
+    FSurfaceElementImpl* ChildImpl = dynamic_cast<FSurfaceElementImpl*>(&Child);
+    if (!ChildImpl || &ChildImpl->OwnerDocument != &OwnerDocument)
+        return false;
+
+    Rml::Element* NativeChild = ChildImpl->Element.get();
+    if (!NativeChild || OwnerDocument.IsDocumentRoot(NativeChild))
+        return false;
+
+    for (Rml::Element* Ancestor = Element.get(); Ancestor; Ancestor = Ancestor->GetParentNode())
+        if (Ancestor == NativeChild)
+            return false;
+
+    Rml::ElementPtr OwnedChild = OwnerDocument.DetachElement(NativeChild);
+    if (!OwnedChild)
+        return false;
+
+    return Element->AppendChild(std::move(OwnedChild)) == NativeChild;
+}
+
+bool FSurfaceElementImpl::InsertChild(ISurfaceElement& Child, int32 Index)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element || Element->GetTagName() == "#text")
+        return false;
+
+    FSurfaceElementImpl* ChildImpl = dynamic_cast<FSurfaceElementImpl*>(&Child);
+    if (!ChildImpl || &ChildImpl->OwnerDocument != &OwnerDocument)
+        return false;
+
+    Rml::Element* NativeChild = ChildImpl->Element.get();
+    if (!NativeChild || OwnerDocument.IsDocumentRoot(NativeChild))
+        return false;
+
+    int32 ChildCount = Element->GetNumChildren();
+    if (Index < 0 || Index > ChildCount)
+        return false;
+
+    for (Rml::Element* Ancestor = Element.get(); Ancestor; Ancestor = Ancestor->GetParentNode())
+        if (Ancestor == NativeChild)
+            return false;
+
+    // Preserve the requested final index when moving a node forward within this
+    // same parent: removing its old position shifts the insertion point left.
+    if (NativeChild->GetParentNode() == Element.get())
+    {
+        for (int32 OldIndex = 0; OldIndex < ChildCount; ++OldIndex)
+        {
+            if (Element->GetChild(OldIndex) == NativeChild)
+            {
+                if (OldIndex < Index)
+                    --Index;
+                break;
+            }
+        }
+    }
+
+    Rml::ElementPtr OwnedChild = OwnerDocument.DetachElement(NativeChild);
+    if (!OwnedChild)
+        return false;
+
+    ChildCount = Element->GetNumChildren();
+    if (Index < 0 || Index > ChildCount)
+        return false;
+    if (Index == ChildCount)
+        return Element->AppendChild(std::move(OwnedChild)) == NativeChild;
+
+    Rml::Element* Adjacent = Element->GetChild(Index);
+    return Element->InsertBefore(std::move(OwnedChild), Adjacent) == NativeChild;
+}
+
+bool FSurfaceElementImpl::RemoveChild(ISurfaceElement& Child)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element)
+        return false;
+
+    FSurfaceElementImpl* ChildImpl = dynamic_cast<FSurfaceElementImpl*>(&Child);
+    if (!ChildImpl || &ChildImpl->OwnerDocument != &OwnerDocument)
+        return false;
+
+    Rml::Element* NativeChild = ChildImpl->Element.get();
+    if (!NativeChild || NativeChild->GetParentNode() != Element.get())
+        return false;
+
+    Rml::ElementPtr RemovedChild = Element->RemoveChild(NativeChild);
+    return static_cast<bool>(RemovedChild);
+}
+
 ISurfaceElement* FSurfaceElementImpl::GetParentElement()
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
@@ -884,6 +1075,36 @@ ISurfaceElement* FSurfaceDocumentImpl::GetRootElement()
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return WrapElement(Document);
+}
+
+ISurfaceElement* FSurfaceDocumentImpl::CreateElement(const FString& TagName)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Document || TagName.IsEmpty())
+        return nullptr;
+
+    Rml::ElementPtr NewElement = Document->CreateElement(TagName.CStr());
+    if (!NewElement)
+        return nullptr;
+
+    Rml::Element* NativeElement = NewElement.get();
+    DetachedElements.emplace_back(std::move(NewElement));
+    return WrapElement(NativeElement);
+}
+
+ISurfaceElement* FSurfaceDocumentImpl::CreateTextNode(const FString& Text)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Document)
+        return nullptr;
+
+    Rml::ElementPtr NewElement = Document->CreateTextNode(Text.CStr());
+    if (!NewElement)
+        return nullptr;
+
+    Rml::Element* NativeElement = NewElement.get();
+    DetachedElements.emplace_back(std::move(NewElement));
+    return WrapElement(NativeElement);
 }
 
 ISurfaceElement* FSurfaceDocumentImpl::GetElementById(const FString& Id)
@@ -946,6 +1167,7 @@ void FSurfaceDocumentImpl::Close()
     if (!Document)
         return;
     DetachEventListeners();
+    DetachedElements.clear();
     Document->Close();
     Document = nullptr;
 }

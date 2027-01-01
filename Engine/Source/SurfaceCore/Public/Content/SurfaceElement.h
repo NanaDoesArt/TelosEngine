@@ -36,6 +36,11 @@ public:
     virtual FString GetId() const = 0;
     virtual FString GetTagName() const = 0;
 
+    // Returns the concatenated text descendants, excluding markup.
+    virtual FString GetTextContent() const = 0;
+    // Replaces all children with one text node (or clears them for empty text).
+    virtual void SetTextContent(const FString& Text) = 0;
+
     virtual bool HasAttribute(const FString& Name) const = 0;
     virtual FString GetAttribute(const FString& Name) const = 0;
     virtual void SetAttribute(const FString& Name, const FString& Value) = 0;
@@ -61,6 +66,12 @@ public:
     virtual void QuerySelectorAll(
         const FString& Selector,
         TArray<ISurfaceElement*>& OutElements) = 0;
+
+    // Children are reparented within the same document; their handles remain valid.
+    virtual bool AppendChild(ISurfaceElement& Child) = 0;
+    virtual bool InsertChild(ISurfaceElement& Child, int32_t Index) = 0;
+    // Removes and destroys a direct child; its non-owning handle becomes invalid.
+    virtual bool RemoveChild(ISurfaceElement& Child) = 0;
 
     virtual ISurfaceElement* GetParentElement() = 0;
     virtual int32_t GetChildCount() const = 0;
