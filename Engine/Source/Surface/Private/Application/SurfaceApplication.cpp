@@ -178,7 +178,7 @@ void FSurfaceApplication::Initialize(
     Device = InDevice;
     ExecuteOnRenderThread = InExecuteOnRenderThread;
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
-    PlatformServices = TUniquePtr<FSurfaceApplicationSystemProvider>(
+    PlatformServices = TUniquePtr<ISurfacePlatformServices>(
         new FSurfaceApplicationSystemProvider(*WindowManager));
 
     SurfaceRuntime = TUniquePtr<FSurfaceRuntime>(new FSurfaceRuntime());
