@@ -238,7 +238,7 @@ namespace
         case ECursorType::Pointer: return SDL_SYSTEM_CURSOR_POINTER;
         case ECursorType::Crosshair: return SDL_SYSTEM_CURSOR_CROSSHAIR;
         case ECursorType::Move: return SDL_SYSTEM_CURSOR_MOVE;
-        case ECursorType::ResizeAll: return SDL_SYSTEM_CURSOR_SIZEALL;
+        case ECursorType::ResizeAll: return SDL_SYSTEM_CURSOR_MOVE;
         case ECursorType::ResizeHorizontal: return SDL_SYSTEM_CURSOR_EW_RESIZE;
         case ECursorType::ResizeVertical: return SDL_SYSTEM_CURSOR_NS_RESIZE;
         case ECursorType::ResizeDiagonalNESW: return SDL_SYSTEM_CURSOR_NESW_RESIZE;
