@@ -4,6 +4,7 @@
 #include "Application/ApplicationEvent.h"
 #include "Containers/Array.h"
 #include "Templates/SmartPointer.h"
+#include "Content/SurfacePlatformServices.h"
 #include "Window/SurfaceWindow.h"
 
 #include <functional>
@@ -12,7 +13,6 @@
 class ISurfaceRenderer;
 class FSurfaceRuntime;
 class FSurfaceWindowManager;
-class FSurfaceApplicationSystemProvider;
 class FRenderDevice;
 class IShaderProgramFactory;
 
@@ -82,7 +82,7 @@ private:
     TUniquePtr<ISurfaceRenderer> SurfaceRenderer;
     FRenderThreadExecutor ExecuteOnRenderThread;
     TUniquePtr<FSurfaceWindowManager> WindowManager;
-    TUniquePtr<FSurfaceApplicationSystemProvider> PlatformServices;
+    TUniquePtr<ISurfacePlatformServices> PlatformServices;
     TUniquePtr<FSurfaceRuntime> SurfaceRuntime;
     bool bInitialized = false;
     bool bPreviousAutoExitOnWindowClose = true;

@@ -811,7 +811,7 @@ FSurfaceEventSubscriptionId FSurfaceElementImpl::AddEventListener(
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return Element
-        ? OwnerDocument.AddEventListener(*Element, EventType, eastl::move(Callback), bCapture)
+        ? OwnerDocument.AddEventListener(*Element.get(), EventType, eastl::move(Callback), bCapture)
         : InvalidSurfaceEventSubscriptionId;
 }
 

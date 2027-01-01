@@ -233,7 +233,7 @@ void FSurfaceApplication::Shutdown()
         }
 
         if (PlatformServices)
-            PlatformServices->DeactivateForWindow(*Window);
+            static_cast<FSurfaceApplicationSystemProvider*>(PlatformServices.Get())->DeactivateForWindow(*Window);
         if (WindowManager)
         {
             WindowManager->UnregisterWindow(*Window);
@@ -375,7 +375,7 @@ bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
         }
 
         if (PlatformServices)
-            PlatformServices->DeactivateForWindow(*Window);
+            static_cast<FSurfaceApplicationSystemProvider*>(PlatformServices.Get())->DeactivateForWindow(*Window);
         WindowManager->UnregisterWindow(*Window);
 
         ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
