@@ -2,6 +2,7 @@
 
 #include "Content/SurfaceContext.h"
 #include "Content/SurfaceResourceProvider.h"
+#include "Content/SurfacePlatformServices.h"
 #include "Templates/SmartPointer.h"
 
 // Private provider contract behind FSurfaceRuntime. This interface is deliberately
@@ -20,6 +21,7 @@ public:
     virtual bool DestroyContext(ISurfaceContext& Context) = 0;
 
     virtual void SetResourceProvider(ISurfaceResourceProvider* Provider) = 0;
+    virtual void SetPlatformServices(ISurfacePlatformServices* Services) = 0;
     virtual bool LoadFontFace(const FString& Path, bool bFallback) = 0;
 };
 
