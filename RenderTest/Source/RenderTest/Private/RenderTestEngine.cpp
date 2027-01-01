@@ -24,6 +24,9 @@
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceElement.h"
 #include "Input/SurfaceInputRouter.h"
+#include "Viewport/SurfaceViewport.h"
+#include "Viewport/SurfaceViewportManager.h"
+#include "Render/SurfaceCompositor.h"
 
 #include <algorithm>
 #include <array>
@@ -110,6 +113,95 @@ namespace
             && FirstFocusLost == 1
             && RequestedFocusGained == 0
             && ReentrantFocusGained == 1;
+    }
+
+    class FSurfaceViewportManagerTestViewport final : public ISurfaceViewport
+    {
+    public:
+        const FSurfaceViewportDefinition& GetViewportDefinition() const override
+        {
+            return Definition;
+        }
+        FIntRect GetViewportRect() const override { return Definition.Rect; }
+        bool IsViewportValid() const override { return true; }
+        void OnSurfaceResized(const FIntPoint&) override
+        {
+            ++ResizeCount;
+            if (OnResize)
+                OnResize();
+        }
+        bool OnSurfaceInput(const FApplicationEvent&, const FIntPoint&) override
+        {
+            return false;
+        }
+        const char* GetLayerName() const override { return "ViewportManagerRegression"; }
+        int32_t GetSortOrder() const override { return Definition.SortOrder; }
+        void Render(FSurfaceRenderContext&) override {}
+        bool AddToRenderGraph(
+            FRDGBuilder&, FSurfaceRenderContext&, FRDGTextureRef, bool, bool) override
+        {
+            return true;
+        }
+
+        FSurfaceViewportDefinition Definition;
+        std::function<void()> OnResize;
+        int32_t ResizeCount = 0;
+    };
+
+    bool ValidateSurfaceViewportManagerReentrancy()
+    {
+        {
+            FSurfaceCompositor Compositor;
+            FSurfaceInputRouter InputRouter;
+            FSurfaceViewportManager Manager(Compositor, InputRouter);
+            Manager.ResizeViewports(FIntPoint(640, 480));
+
+            FSurfaceViewportManagerTestViewport Viewport;
+            Viewport.OnResize = [&Manager, &Viewport]()
+            {
+                Manager.RemoveViewport(Viewport);
+            };
+            Manager.AddViewport(Viewport);
+
+            // The initial resize callback removes the just-added viewport. It
+            // must not be re-added to the other two registries after returning.
+            if (Manager.ContainsViewport(&Viewport)
+                || Compositor.GetNumLayers() != 0
+                || InputRouter.FocusInputTarget(Viewport))
+            {
+                return false;
+            }
+        }
+
+        {
+            FSurfaceCompositor Compositor;
+            FSurfaceInputRouter InputRouter;
+            FSurfaceViewportManager Manager(Compositor, InputRouter);
+            Manager.ResizeViewports(FIntPoint(640, 480));
+
+            FSurfaceViewportManagerTestViewport First;
+            FSurfaceViewportManagerTestViewport Second;
+            Manager.AddViewport(First);
+            Manager.AddViewport(Second);
+            const int32_t SecondResizeCount = Second.ResizeCount;
+
+            First.OnResize = [&Manager, &First]()
+            {
+                Manager.RemoveViewport(First);
+            };
+            Manager.ResizeViewports(FIntPoint(800, 600));
+
+            // Removing the first entry must not cause the next live viewport
+            // to be skipped by the resize iteration.
+            if (Manager.ContainsViewport(&First)
+                || !Manager.ContainsViewport(&Second)
+                || Second.ResizeCount != SecondResizeCount + 1)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     struct FRenderTestVertex
@@ -2320,6 +2412,13 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest/Surface] Re-entrant input-target focus changes did not preserve the latest focus request.");
+        return false;
+    }
+
+    if (!ValidateSurfaceViewportManagerReentrancy())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Viewport registration or resize callbacks corrupted manager membership.");
         return false;
     }
 

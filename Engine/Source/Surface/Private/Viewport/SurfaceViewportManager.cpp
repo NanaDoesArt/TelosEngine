@@ -28,11 +28,14 @@ void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
         Viewports[Index] = Viewports[Index - 1];
     Viewports[InsertIndex] = &Viewport;
 
-    if (LogicalSize.X > 0 && LogicalSize.Y > 0)
-        Viewport.OnSurfaceResized(LogicalSize);
-
+    // Publish all memberships before notifying the viewport. Resize callbacks
+    // may synchronously remove this viewport; removal must see it registered in
+    // composition and input routing as well as in this manager.
     Compositor.AddLayer(&Viewport);
     InputRouter.AddInputTarget(Viewport);
+
+    if (LogicalSize.X > 0 && LogicalSize.Y > 0)
+        Viewport.OnSurfaceResized(LogicalSize);
 }
 
 bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
@@ -78,9 +81,15 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
 void FSurfaceViewportManager::ResizeViewports(const FIntPoint& NewSurfaceSize)
 {
     LogicalSize = NewSurfaceSize;
-    for (ISurfaceViewport* Viewport : Viewports)
-        if (Viewport)
+
+    // Resize callbacks can add or remove viewports. Iterate a stable snapshot
+    // and revalidate membership before dereferencing each non-owning pointer.
+    const TArray<ISurfaceViewport*> ViewportSnapshot = Viewports;
+    for (ISurfaceViewport* Viewport : ViewportSnapshot)
+    {
+        if (Viewport && ContainsViewport(Viewport) && Viewport->IsViewportValid())
             Viewport->OnSurfaceResized(NewSurfaceSize);
+    }
 }
 
 int32_t FSurfaceViewportManager::FindInsertIndex(int32_t SortOrder) const
