@@ -56,19 +56,6 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
     return false;
 }
 
-bool FSurfaceInputRouter::ContainsViewport(const ISurfaceViewport* Viewport) const
-{
-    for (const ISurfaceViewport* Existing : Viewports)
-    {
-        if (Existing == Viewport)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 
 FIntPoint FSurfaceInputRouter::ToLogicalPoint(const FIntPoint& SurfacePoint) const
 {

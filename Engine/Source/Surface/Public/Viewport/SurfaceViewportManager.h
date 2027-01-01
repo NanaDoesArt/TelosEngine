@@ -35,4 +35,5 @@ private:
     FSurfaceCompositor& Compositor;
     FSurfaceInputRouter& InputRouter;
     TArray<ISurfaceViewport*> Viewports;
+    FIntPoint LogicalSize;
 };

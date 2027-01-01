@@ -28,6 +28,9 @@ void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
         Viewports[Index] = Viewports[Index - 1];
     Viewports[InsertIndex] = &Viewport;
 
+    if (LogicalSize.X > 0 && LogicalSize.Y > 0)
+        Viewport.OnSurfaceResized(LogicalSize);
+
     Compositor.AddLayer(&Viewport);
     InputRouter.AddInputTarget(Viewport);
 }
@@ -39,11 +42,12 @@ bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
         if (Viewports[Index] != &Viewport)
             continue;
 
-        // Remove routing before composition membership so focus/hover callbacks
-        // cannot observe a viewport that is already being torn down.
-        InputRouter.RemoveInputTarget(Viewport);
-        Compositor.RemoveLayer(&Viewport);
+        // Remove composition membership before routing callbacks. A focus/hover
+        // callback may re-enter viewport teardown, so it must no longer find
+        // this viewport registered.
         Viewports.RemoveAt(Index);
+        Compositor.RemoveLayer(&Viewport);
+        InputRouter.RemoveInputTarget(Viewport);
         return true;
     }
     return false;
@@ -73,6 +77,7 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
 
 void FSurfaceViewportManager::ResizeViewports(const FIntPoint& NewSurfaceSize)
 {
+    LogicalSize = NewSurfaceSize;
     for (ISurfaceViewport* Viewport : Viewports)
         if (Viewport)
             Viewport->OnSurfaceResized(NewSurfaceSize);

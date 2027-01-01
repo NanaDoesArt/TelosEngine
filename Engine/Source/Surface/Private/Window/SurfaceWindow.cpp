@@ -221,7 +221,7 @@ bool SurfaceWindow::SetPointerCapture(bool bCapture)
 {
     if (!NativeWindow)
     {
-        if (!bCapture && ViewportManager)
+        if (!bCapture && InputRouter)
             InputRouter->ReleasePointerCapture();
         return false;
     }
@@ -229,12 +229,12 @@ bool SurfaceWindow::SetPointerCapture(bool bCapture)
     if (!bCapture)
     {
         const bool bSuccess = NativeWindow->SetRelativeMouseMode(false);
-        if (ViewportManager)
+        if (InputRouter)
             InputRouter->ReleasePointerCapture();
         return bSuccess;
     }
 
-    if (!ViewportManager || !InputRouter->CaptureFocusedTarget())
+    if (!InputRouter || !InputRouter->CaptureFocusedTarget())
         return false;
     if (!NativeWindow->SetRelativeMouseMode(true))
     {
@@ -246,7 +246,7 @@ bool SurfaceWindow::SetPointerCapture(bool bCapture)
 
 bool SurfaceWindow::SetPointerCapture(ISurfaceInputTarget& Owner, bool bCapture)
 {
-    if (!ViewportManager)
+    if (!InputRouter)
         return false;
 
     if (!bCapture)
