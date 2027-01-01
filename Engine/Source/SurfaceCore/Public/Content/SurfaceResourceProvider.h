@@ -14,8 +14,9 @@ struct FSurfaceTextureData
 };
 
 // Host asset bridge. Implementations may resolve package paths and decode raster
-// resources to premultiplied RGBA8. Returning false from LoadFile allows the
-// runtime's filesystem fallback to be used.
+// resources to premultiplied RGBA8. When a provider is installed, it is authoritative:
+// a failed lookup is not retried through the process filesystem. The runtime only uses
+// its development filesystem fallback when no provider has been installed.
 class SurfaceCore_API ISurfaceResourceProvider
 {
 public:
