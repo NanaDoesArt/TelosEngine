@@ -998,28 +998,21 @@ bool FSurfaceElementImpl::InsertChild(ISurfaceElement& Child, int32 Index)
         if (Ancestor == NativeChild)
             return false;
 
-    // Preserve the requested final index when moving a node forward within this
-    // same parent: removing its old position shifts the insertion point left.
-    if (NativeChild->GetParentNode() == Element.get())
-    {
-        for (int32 OldIndex = 0; OldIndex < ChildCount; ++OldIndex)
-        {
-            if (Element->GetChild(OldIndex) == NativeChild)
-            {
-                if (OldIndex < Index)
-                    --Index;
-                break;
-            }
-        }
-    }
-
+    const bool bMovingWithinParent = NativeChild->GetParentNode() == Element.get();
     Rml::ElementPtr OwnedChild = OwnerDocument.DetachElement(NativeChild);
     if (!OwnedChild)
         return false;
 
     ChildCount = Element->GetNumChildren();
-    if (Index < 0 || Index > ChildCount)
-        return false;
+    // A same-parent move can reduce the maximum insertion position by one.
+    // Interpret Index as the final child position, so moving to the end clamps
+    // to the last valid position after the existing child has been detached.
+    if (Index > ChildCount)
+    {
+        if (!bMovingWithinParent)
+            return false;
+        Index = ChildCount;
+    }
     if (Index == ChildCount)
         return Element->AppendChild(std::move(OwnedChild)) == NativeChild;
 

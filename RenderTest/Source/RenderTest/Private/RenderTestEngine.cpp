@@ -2294,10 +2294,12 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
 
     ISurfaceElement* Prefix = Document->CreateTextNode(FString("Prefix: "));
     if (!Prefix || !Probe->InsertChild(*Prefix, 0)
-        || Probe->GetTextContent() != FString("Prefix: Surface DOM contract"))
+        || Probe->GetTextContent() != FString("Prefix: Surface DOM contract")
+        || !Probe->InsertChild(*Prefix, 1)
+        || Probe->GetTextContent() != FString("Surface DOM contractPrefix: "))
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] Surface text-node insertion validation failed.");
+            "[RenderTest/Surface] Surface text-node insertion or reordering validation failed.");
         return false;
     }
 
