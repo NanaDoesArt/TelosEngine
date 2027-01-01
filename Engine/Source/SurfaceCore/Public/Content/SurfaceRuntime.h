@@ -28,6 +28,8 @@ public:
     ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc);
     bool DestroyContext(ISurfaceContext& Context);
 
+    // Install before creating contexts; the borrowed provider cannot be replaced
+    // while any context is alive.
     void SetResourceProvider(ISurfaceResourceProvider* Provider);
     void SetPlatformServices(ISurfacePlatformServices* Services);
     bool LoadFontFace(const FString& Path, bool bFallback = false);

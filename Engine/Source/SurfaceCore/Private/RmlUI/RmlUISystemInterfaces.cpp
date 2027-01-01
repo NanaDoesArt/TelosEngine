@@ -268,24 +268,62 @@ struct FRmlUIFileInterface::FImpl : Rml::FileInterface
 
     Rml::FileHandle Open(const Rml::String& Path) override
     {
+        constexpr uint64_t MaxSurfaceResourceBytes = 64ull * 1024ull * 1024ull;
         std::unique_ptr<FRmlUIFile> File = std::make_unique<FRmlUIFile>();
         const FString FilePath(Path.c_str());
 
         if (ResourceProvider)
         {
             // An installed provider owns the namespace and its validation policy.
-            // Never retry a rejected/missing package path against the host filesystem.
+            // Never retry a rejected package path against the host filesystem.
             if (!ResourceProvider->LoadFile(FilePath, File->Contents))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SurfaceCore] Resource provider rejected or could not read '{}'.",
+                    FilePath.CStr());
                 return Rml::FileHandle{};
+            }
         }
         else
         {
             uint64_t FileSize = 0;
-            if (!FFileSystem::GetFileSize(FilePath, FileSize)
-                || !FFileSystem::ReadFile(FilePath, File->Contents, FileSize))
+            if (!FFileSystem::GetFileSize(FilePath, FileSize))
             {
+                TELOS_LOG(LogCore, Warning,
+                    "[SurfaceCore] Could not resolve resource '{}'.",
+                    FilePath.CStr());
                 return Rml::FileHandle{};
             }
+            if (FileSize > MaxSurfaceResourceBytes)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceCore] Resource '{}' exceeds the 64 MiB Surface resource limit.",
+                    FilePath.CStr());
+                return Rml::FileHandle{};
+            }
+            if (!FFileSystem::ReadFile(FilePath, File->Contents, MaxSurfaceResourceBytes))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SurfaceCore] Could not read resource '{}'.",
+                    FilePath.CStr());
+                return Rml::FileHandle{};
+            }
+        }
+
+        if (File->Contents.IsEmpty())
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[SurfaceCore] Resource '{}' is empty.",
+                FilePath.CStr());
+            return Rml::FileHandle{};
+        }
+        if (static_cast<uint64_t>(File->Contents.Num()) > MaxSurfaceResourceBytes)
+        {
+            File->Contents.Empty();
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Resource '{}' exceeds the 64 MiB Surface resource limit.",
+                FilePath.CStr());
+            return Rml::FileHandle{};
         }
 
         if (SurfaceMarkupFrontend::IsCssStylesheetPath(FilePath))
@@ -293,8 +331,8 @@ struct FRmlUIFileInterface::FImpl : Rml::FileInterface
             const std::string CssSource(
                 reinterpret_cast<const char*>(File->Contents.GetData()),
                 static_cast<std::size_t>(File->Contents.Num()));
-            FString Error;
             const bool bHasNullByte = CssSource.find('\0') != std::string::npos;
+            FString Error;
             if (bHasNullByte
                 || !SurfaceMarkupFrontend::ValidateCssStylesheet(
                     FString(CssSource.c_str()), Error))

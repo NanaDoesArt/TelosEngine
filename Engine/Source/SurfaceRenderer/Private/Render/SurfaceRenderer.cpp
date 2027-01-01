@@ -124,7 +124,8 @@ public:
         const FSurfaceDrawList& DrawList,
         const FSurfaceRendererContext& Context) override
     {
-        FThreadContext::CheckRenderThread("FSurfaceRenderer::Render");
+        if (!FThreadContext::CheckRenderThread("FSurfaceRenderer::Render"))
+            return false;
         FRenderPass* Pass = static_cast<FRenderPass*>(Context.NativeCommandContext);
         const FIntPoint& LogicalSize = Context.LogicalSize;
         const FIntRect& PhysicalRect = Context.PhysicalRect;
@@ -177,14 +178,24 @@ public:
         {
             const auto GeometryIt = Geometries.find(Command.Geometry);
             if (GeometryIt == Geometries.end() || !GeometryIt->second)
+            {
+                TELOS_LOG(LogCore, Error,
+                    "[SurfaceRenderer] Draw command references missing geometry handle {}.",
+                    Command.Geometry);
                 return false;
+            }
 
             TSharedPtr<FTexture> Texture = WhiteTexture;
             if (Command.Texture != 0)
             {
                 const auto TextureIt = Textures.find(Command.Texture);
                 if (TextureIt == Textures.end() || !TextureIt->second)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[SurfaceRenderer] Draw command references missing texture handle {}.",
+                        Command.Texture);
                     return false;
+                }
                 Texture = TextureIt->second;
             }
 
@@ -242,6 +253,9 @@ private:
             || Source.Vertices.Num() > std::numeric_limits<uint32_t>::max() / sizeof(FSurfaceVertex)
             || Source.Indices.Num() > std::numeric_limits<uint32_t>::max() / sizeof(uint32_t))
         {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Rejected invalid geometry payload (handle={}, vertices={}, indices={}).",
+                Source.Handle, Source.Vertices.Num(), Source.Indices.Num());
             return false;
         }
 
@@ -267,14 +281,24 @@ private:
             static_cast<uint16_t>(offsetof(FSurfaceVertex, UV))
         };
         if (!Geometry->Vertices->Create(*Device, VertexDesc, Source.Vertices.GetData()))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Failed to upload vertex data for geometry handle {}.",
+                Source.Handle);
             return false;
+        }
 
         FRenderIndexBufferDesc IndexDesc;
         IndexDesc.Size = static_cast<uint32_t>(Source.Indices.Num() * sizeof(uint32_t));
         IndexDesc.DebugName = "SurfaceDrawListIndices";
         IndexDesc.b32BitIndices = true;
         if (!Geometry->Indices->Create(*Device, IndexDesc, Source.Indices.GetData()))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Failed to upload index data for geometry handle {}.",
+                Source.Handle);
             return false;
+        }
 
         Geometry->IndexCount = static_cast<uint32_t>(Source.Indices.Num());
         Geometries.emplace(Source.Handle, std::move(Geometry));
@@ -289,6 +313,9 @@ private:
             || Source.Size.X > std::numeric_limits<uint16_t>::max()
             || Source.Size.Y > std::numeric_limits<uint16_t>::max())
         {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Rejected invalid texture payload (handle={}, size={}x{}).",
+                Source.Handle, Source.Size.X, Source.Size.Y);
             return false;
         }
 
@@ -297,6 +324,9 @@ private:
         if (ExpectedSize != static_cast<uint64_t>(Source.Pixels.Num())
             || ExpectedSize > std::numeric_limits<uint32_t>::max())
         {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Texture handle {} has an invalid RGBA8 payload size.",
+                Source.Handle);
             return false;
         }
 
@@ -313,6 +343,9 @@ private:
                 Source.Pixels.GetData(),
                 static_cast<uint32_t>(ExpectedSize)))
         {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Failed to create or upload texture handle {} ({}x{}).",
+                Source.Handle, Source.Size.X, Source.Size.Y);
             return false;
         }
 
@@ -324,7 +357,12 @@ private:
         Sampler.AddressV = ERHIAddressMode::ClampToEdge;
         Sampler.AddressW = ERHIAddressMode::ClampToEdge;
         if (!Texture->SetSampler(*Device, Sampler))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceRenderer] Failed to configure the sampler for texture handle {}.",
+                Source.Handle);
             return false;
+        }
 
         Textures.emplace(Source.Handle, Texture);
         return true;

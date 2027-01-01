@@ -1,6 +1,7 @@
 #include "RmlUI/RmlUIRenderInterface.h"
 
 #include "Content/SurfaceResourceProvider.h"
+#include "Core.h"
 
 #include <RmlUi/Core/RenderInterface.h>
 
@@ -128,30 +129,63 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
 
     Rml::TextureHandle LoadTexture(Rml::Vector2i& Dimensions, const Rml::String& Source) override
     {
+        const FString SourcePath(Source.c_str());
         if (!ResourceProvider)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Cannot load image '{}': no Surface resource provider is installed.",
+                SourcePath.CStr());
             return 0;
+        }
 
         FSurfaceTextureData Loaded;
-        if (!ResourceProvider->LoadTexture(FString(Source.c_str()), Loaded)
-            || Loaded.Size.X <= 0 || Loaded.Size.Y <= 0)
+        if (!ResourceProvider->LoadTexture(SourcePath, Loaded))
         {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Resource provider failed to decode image '{}'.",
+                SourcePath.CStr());
+            return 0;
+        }
+
+        if (Loaded.Size.X <= 0 || Loaded.Size.Y <= 0
+            || Loaded.Size.X > std::numeric_limits<uint16_t>::max()
+            || Loaded.Size.Y > std::numeric_limits<uint16_t>::max())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Image '{}' has unsupported dimensions {}x{}.",
+                SourcePath.CStr(), Loaded.Size.X, Loaded.Size.Y);
             return 0;
         }
 
         const uint64_t ExpectedSize =
             static_cast<uint64_t>(Loaded.Size.X) * static_cast<uint64_t>(Loaded.Size.Y) * 4u;
-        if (ExpectedSize != static_cast<uint64_t>(Loaded.Pixels.Num()))
+        if (ExpectedSize != static_cast<uint64_t>(Loaded.Pixels.Num())
+            || ExpectedSize > std::numeric_limits<uint32_t>::max())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Image '{}' returned {} pixel bytes for {}x{} RGBA8 data.",
+                SourcePath.CStr(), Loaded.Pixels.Num(), Loaded.Size.X, Loaded.Size.Y);
             return 0;
+        }
 
         FSurfaceTextureResource Texture;
         Texture.Handle = NextTextureHandle++;
         if (Texture.Handle == 0)
+        {
+            TELOS_LOG(LogCore, Error, "[SurfaceCore] Texture handle space was exhausted.");
             return 0;
+        }
         Texture.Size = Loaded.Size;
         Texture.Pixels = std::move(Loaded.Pixels);
 
         const Rml::TextureHandle Handle = static_cast<Rml::TextureHandle>(Texture.Handle);
-        Textures.emplace(Handle, std::move(Texture));
+        if (!Handle || !Textures.emplace(Handle, std::move(Texture)).second)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Could not register image resource '{}'.",
+                SourcePath.CStr());
+            return 0;
+        }
         Dimensions = Rml::Vector2i(Loaded.Size.X, Loaded.Size.Y);
         return Handle;
     }

@@ -447,6 +447,14 @@ public:
     void SetResourceProvider(ISurfaceResourceProvider* Provider) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
+        if (ResourceProvider == Provider)
+            return;
+        if (!Contexts.empty())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] The resource provider cannot be replaced while content contexts are alive. Install it before creating windows or contexts.");
+            return;
+        }
         ResourceProvider = Provider;
         Renderer.SetResourceProvider(Provider);
         FileInterface.SetResourceProvider(Provider);
@@ -462,8 +470,16 @@ public:
     bool LoadFontFace(const FString& Path, bool bFallback) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
-        return bInitialized && !Path.IsEmpty()
-            && Rml::LoadFontFace(Path.CStr(), bFallback);
+        if (!bInitialized || Path.IsEmpty())
+            return false;
+        if (!Rml::LoadFontFace(Path.CStr(), bFallback))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Failed to load font face '{}'. Check the installed resource provider and font path.",
+                Path.CStr());
+            return false;
+        }
+        return true;
     }
 
     bool BuildDrawList(Rml::Context& Context, FSurfaceDrawList& DrawList)
@@ -485,11 +501,34 @@ public:
 
         // A host resource provider is authoritative. Filesystem fallback is only
         // available to standalone development runtimes without an installed provider.
+        constexpr uint64_t MaxSurfaceResourceBytes = 64ull * 1024ull * 1024ull;
         if (ResourceProvider)
-            return ResourceProvider->LoadFile(Path, OutData);
+        {
+            if (!ResourceProvider->LoadFile(Path, OutData))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SurfaceCore] Resource provider could not read '{}'.",
+                    Path.CStr());
+                return false;
+            }
+        }
+        else if (!FFileSystem::ReadFile(Path, OutData, MaxSurfaceResourceBytes))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[SurfaceCore] Development filesystem could not read '{}'.",
+                Path.CStr());
+            return false;
+        }
 
-        constexpr uint64_t MaxSurfaceDocumentBytes = 64ull * 1024ull * 1024ull;
-        return FFileSystem::ReadFile(Path, OutData, MaxSurfaceDocumentBytes);
+        if (static_cast<uint64_t>(OutData.Num()) > MaxSurfaceResourceBytes)
+        {
+            OutData.Empty();
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Resource '{}' exceeds the 64 MiB Surface resource limit.",
+                Path.CStr());
+            return false;
+        }
+        return true;
     }
 
     mutable std::recursive_mutex Mutex;

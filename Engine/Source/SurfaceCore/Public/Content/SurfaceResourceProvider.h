@@ -14,9 +14,11 @@ struct FSurfaceTextureData
 };
 
 // Host asset bridge. Implementations may resolve package paths and decode raster
-// resources to premultiplied RGBA8. When a provider is installed, it is authoritative:
-// a failed lookup is not retried through the process filesystem. The runtime only uses
-// its development filesystem fallback when no provider has been installed.
+// resources to premultiplied RGBA8. File loads are limited to 64 MiB by SurfaceCore.
+// When a provider is installed, it is authoritative: a failed lookup is not retried
+// through the process filesystem. The runtime only uses its development filesystem
+// fallback when no provider has been installed. The provider is borrowed and must
+// remain alive until all SurfaceCore contexts have been destroyed.
 class SurfaceCore_API ISurfaceResourceProvider
 {
 public:
