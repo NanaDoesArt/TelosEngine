@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SurfaceCoreAPI.h"
+#include "SurfaceCoreLimits.h"
 
 #include "Input/SurfaceInputEvent.h"
 #include "Rendering/SurfaceDrawList.h"

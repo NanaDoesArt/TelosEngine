@@ -3,11 +3,13 @@
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
 #include "Math/IntRect.h"
+#include "SurfaceCoreLimits.h"
 
 #include <cstdint>
 
 // CPU-side geometry owned by SurfaceCore. Vertex colors and texture pixels use
-// premultiplied alpha and RGBA8 respectively.
+// premultiplied alpha and RGBA8 respectively. Texture payloads are bounded by
+// SurfaceMaxTextureDataBytes.
 struct FSurfaceVertex
 {
     float Position[2] = {};

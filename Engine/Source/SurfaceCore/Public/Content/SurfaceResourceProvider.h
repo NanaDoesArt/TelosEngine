@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Math/IntPoint.h"
+#include "SurfaceCoreLimits.h"
 
 #include <cstdint>
 

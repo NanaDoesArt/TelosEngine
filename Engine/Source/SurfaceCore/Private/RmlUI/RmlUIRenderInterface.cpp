@@ -160,6 +160,7 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
         const uint64_t ExpectedSize =
             static_cast<uint64_t>(Loaded.Size.X) * static_cast<uint64_t>(Loaded.Size.Y) * 4u;
         if (ExpectedSize != static_cast<uint64_t>(Loaded.Pixels.Num())
+            || ExpectedSize > SurfaceMaxTextureDataBytes
             || ExpectedSize > std::numeric_limits<uint32_t>::max())
         {
             TELOS_LOG(LogCore, Error,
@@ -194,14 +195,28 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
         Rml::Span<const Rml::byte> Source,
         Rml::Vector2i SourceDimensions) override
     {
-        if (SourceDimensions.x <= 0 || SourceDimensions.y <= 0)
+        if (SourceDimensions.x <= 0 || SourceDimensions.y <= 0
+            || SourceDimensions.x > std::numeric_limits<uint16_t>::max()
+            || SourceDimensions.y > std::numeric_limits<uint16_t>::max())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Rejected generated texture with unsupported dimensions {}x{}.",
+                SourceDimensions.x, SourceDimensions.y);
             return 0;
+        }
 
         const uint64_t ExpectedSize =
             static_cast<uint64_t>(SourceDimensions.x)
             * static_cast<uint64_t>(SourceDimensions.y) * 4u;
-        if (ExpectedSize != Source.size())
+        if (ExpectedSize != Source.size()
+            || ExpectedSize > SurfaceMaxTextureDataBytes
+            || ExpectedSize > std::numeric_limits<uint32_t>::max())
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Rejected generated texture with {} source bytes for {}x{} RGBA8 data.",
+                Source.size(), SourceDimensions.x, SourceDimensions.y);
             return 0;
+        }
 
         FSurfaceTextureResource Texture;
         Texture.Handle = NextTextureHandle++;
@@ -212,7 +227,12 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
             Texture.Pixels.Add(static_cast<uint8_t>(Source[Index]));
 
         const Rml::TextureHandle Handle = static_cast<Rml::TextureHandle>(Texture.Handle);
-        Textures.emplace(Handle, std::move(Texture));
+        if (!Handle || !Textures.emplace(Handle, std::move(Texture)).second)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[SurfaceCore] Could not register generated texture resource.");
+            return 0;
+        }
         return Handle;
     }
 

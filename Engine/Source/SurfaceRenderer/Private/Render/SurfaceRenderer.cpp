@@ -338,6 +338,7 @@ private:
         const uint64_t ExpectedSize =
             static_cast<uint64_t>(Source.Size.X) * Source.Size.Y * 4u;
         if (ExpectedSize != static_cast<uint64_t>(Source.Pixels.Num())
+            || ExpectedSize > SurfaceMaxTextureDataBytes
             || ExpectedSize > std::numeric_limits<uint32_t>::max())
         {
             TELOS_LOG(LogCore, Error,

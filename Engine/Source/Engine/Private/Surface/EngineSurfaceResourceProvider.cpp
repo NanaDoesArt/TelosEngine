@@ -6,6 +6,7 @@
 #include "Misc/ContentStore.h"
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
+#include "SurfaceCoreLimits.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -176,6 +177,7 @@ bool FEngineSurfaceResourceProvider::LoadTexture(
         static_cast<uint64_t>(Width) * Height * 4u;
     const TArray<uint8_t>& SourcePixels = Texture->GetSourcePixels();
     if (PixelByteCount != static_cast<uint64_t>(SourcePixels.Num())
+        || PixelByteCount > SurfaceMaxTextureDataBytes
         || PixelByteCount > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
     {
         return false;
