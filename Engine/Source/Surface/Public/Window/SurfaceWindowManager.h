@@ -22,6 +22,7 @@ public:
 
     SurfaceWindow* FindWindow(FWindowId Id) const;
     SurfaceWindow* GetFocusedWindow() const;
+    SurfaceWindow* GetPointerWindow() const;
 
     const TArray<SurfaceWindow*>& GetWindows() const { return Windows; }
 
@@ -32,4 +33,5 @@ public:
 private:
     TArray<SurfaceWindow*> Windows;
     FWindowId FocusedWindowId = InvalidWindowId;
+    FWindowId PointerWindowId = InvalidWindowId;
 };
