@@ -2293,7 +2293,7 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     if (!Document || !Document->IsValid())
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] Could not load /Project/UI/SurfaceSmokeTest.rml.");
+            "[RenderTest/Surface] Could not load /Project/UI/SurfaceSmokeTest.xml.");
         return false;
     }
 

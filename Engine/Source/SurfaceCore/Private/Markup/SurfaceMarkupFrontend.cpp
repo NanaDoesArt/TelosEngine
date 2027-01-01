@@ -599,9 +599,43 @@ namespace
         }
 
         bool bExpectingSimpleSelector = true;
+        bool bWhitespaceBeforeCombinator = false;
+        bool bExplicitCombinatorPending = false;
         for (std::size_t Index = 0; Index < Clean.size(); ++Index)
         {
             const char Character = Clean[Index];
+            if (std::isspace(static_cast<unsigned char>(Character)))
+            {
+                if (!bExpectingSimpleSelector)
+                {
+                    bExpectingSimpleSelector = true;
+                    bWhitespaceBeforeCombinator = true;
+                }
+                continue;
+            }
+
+            if (Character == '>' || Character == '+' || Character == '~')
+            {
+                if (bExpectingSimpleSelector && !bWhitespaceBeforeCombinator)
+                {
+                    Error = "CSS selector contains an unexpected combinator.";
+                    return false;
+                }
+                if (bExplicitCombinatorPending)
+                {
+                    Error = "CSS selector contains consecutive combinators.";
+                    return false;
+                }
+                bExpectingSimpleSelector = true;
+                bWhitespaceBeforeCombinator = false;
+                bExplicitCombinatorPending = true;
+                continue;
+            }
+
+            if (bExplicitCombinatorPending)
+                bExplicitCombinatorPending = false;
+            bWhitespaceBeforeCombinator = false;
+
             if (std::isalnum(static_cast<unsigned char>(Character))
                 || Character == '_' || Character == '-')
             {
@@ -649,23 +683,11 @@ namespace
                 continue;
             }
 
-            if (Character == ' ' || Character == '>' || Character == '+'
-                || Character == '~')
-            {
-                if (bExpectingSimpleSelector)
-                {
-                    Error = "CSS selector contains an unexpected combinator.";
-                    return false;
-                }
-                bExpectingSimpleSelector = true;
-                continue;
-            }
-
             Error = "CSS selector contains unsupported syntax.";
             return false;
         }
 
-        if (bExpectingSimpleSelector)
+        if (bExpectingSimpleSelector || bExplicitCombinatorPending)
         {
             Error = "CSS selector cannot end with a combinator.";
             return false;
