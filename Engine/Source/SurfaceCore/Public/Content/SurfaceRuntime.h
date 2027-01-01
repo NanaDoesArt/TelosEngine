@@ -5,6 +5,7 @@
 #include "Templates/SmartPointer.h"
 
 class ISurfaceResourceProvider;
+class ISurfacePlatformServices;
 class FSurfaceRuntimeImpl;
 
 // Owns the provider-backed content runtime. The selected implementation is private
@@ -28,6 +29,7 @@ public:
     bool DestroyContext(ISurfaceContext& Context);
 
     void SetResourceProvider(ISurfaceResourceProvider* Provider);
+    void SetPlatformServices(ISurfacePlatformServices* Services);
     bool LoadFontFace(const FString& Path, bool bFallback = false);
 
 private:
