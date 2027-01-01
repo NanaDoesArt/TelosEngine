@@ -32,6 +32,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <chrono>
+#include <memory>
 
 namespace
 {
@@ -2310,14 +2311,27 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         || !Probe->RemoveEventListener(Subscription))
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] Surface event subscription validation failed.");
+            "[RenderTest/Surface] Surface event subscription removal validation failed.");
         return false;
     }
 
-    if (!Panel->RemoveChild(*Probe) || Probe->IsValid())
+    std::shared_ptr<int> CapturedState = std::make_shared<int>(1);
+    std::weak_ptr<int> WeakCapturedState = CapturedState;
+    const FSurfaceEventSubscriptionId DetachSubscription = Probe->AddEventListener(
+        FString("change"),
+        [CapturedState](FSurfaceEvent&) {});
+    CapturedState.reset();
+    if (DetachSubscription == InvalidSurfaceEventSubscriptionId)
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] Surface element removal did not invalidate its handle.");
+            "[RenderTest/Surface] Surface event subscription attachment validation failed.");
+        return false;
+    }
+
+    if (!Panel->RemoveChild(*Probe) || Probe->IsValid() || !WeakCapturedState.expired())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Surface element removal did not invalidate its handle and release event state.");
         return false;
     }
 

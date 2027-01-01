@@ -145,6 +145,7 @@ public:
         bool bInCapture);
 
     void ProcessEvent(Rml::Event& Event) override;
+    void OnAttach(Rml::Element* Element) override;
     void OnDetach(Rml::Element* Element) override;
 
     void Deactivate()
@@ -152,8 +153,6 @@ public:
         bActive = false;
         Callback = {};
     }
-
-    void MarkAttached() { bAttached = true; }
 
     Rml::Element* GetTargetElement() const { return Target.get(); }
     const Rml::String& GetEventType() const { return EventType; }
@@ -304,7 +303,6 @@ public:
         auto Listener = std::make_shared<FSurfaceEventListenerImpl>(
             *this, Element, SubscriptionId, EventType, eastl::move(Callback), bCapture);
         Element.AddEventListener(EventType.CStr(), Listener.get(), bCapture);
-        Listener->MarkAttached();
         EventListeners.emplace_back(eastl::move(Listener));
         return SubscriptionId;
     }
@@ -896,6 +894,12 @@ void FSurfaceEventListenerImpl::ProcessEvent(Rml::Event& Event)
         Event.StopImmediatePropagation();
     else if (SurfaceEvent.bStopPropagation)
         Event.StopPropagation();
+}
+
+void FSurfaceEventListenerImpl::OnAttach(Rml::Element* Element)
+{
+    if (Target.get() == Element)
+        bAttached = true;
 }
 
 void FSurfaceEventListenerImpl::OnDetach(Rml::Element* Element)
