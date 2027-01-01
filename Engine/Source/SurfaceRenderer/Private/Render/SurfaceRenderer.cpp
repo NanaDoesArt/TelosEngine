@@ -135,10 +135,7 @@ public:
             return false;
         }
 
-        for (uint64_t Handle : DrawList.ReleasedGeometries)
-            Geometries.erase(Handle);
-        for (uint64_t Handle : DrawList.ReleasedTextures)
-            Textures.erase(Handle);
+        ReleaseCachedResources(DrawList);
 
         for (const FSurfaceGeometry& Geometry : DrawList.Geometries)
             if (!EnsureGeometry(Geometry))
@@ -237,7 +234,26 @@ public:
         return true;
     }
 
+    bool ReleaseResources(const FSurfaceDrawList& ReleasedResources) override
+    {
+        if (!FThreadContext::CheckRenderThread("FSurfaceRenderer::ReleaseResources"))
+            return false;
+        if (!IsInitialized())
+            return false;
+
+        ReleaseCachedResources(ReleasedResources);
+        return true;
+    }
+
 private:
+    void ReleaseCachedResources(const FSurfaceDrawList& ReleasedResources)
+    {
+        for (uint64_t Handle : ReleasedResources.ReleasedGeometries)
+            Geometries.erase(Handle);
+        for (uint64_t Handle : ReleasedResources.ReleasedTextures)
+            Textures.erase(Handle);
+    }
+
     struct FCompiledGeometry
     {
         TSharedPtr<FVertexBuffer> Vertices;

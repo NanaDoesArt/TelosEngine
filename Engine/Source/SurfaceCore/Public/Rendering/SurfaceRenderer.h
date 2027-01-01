@@ -21,4 +21,8 @@ public:
     virtual bool Render(
         const FSurfaceDrawList& DrawList,
         const FSurfaceRendererContext& Context) = 0;
+
+    // Releases resources collected after documents or contexts were destroyed.
+    // This operation has no render-pass dependency but must run on the renderer thread.
+    virtual bool ReleaseResources(const FSurfaceDrawList& ReleasedResources) = 0;
 };

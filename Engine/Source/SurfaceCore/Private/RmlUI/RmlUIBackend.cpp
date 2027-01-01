@@ -492,6 +492,18 @@ public:
         return bBuilt;
     }
 
+    bool CollectReleasedResources(FSurfaceDrawList& OutReleasedResources) override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Mutex);
+        OutReleasedResources.Reset();
+        if (!bInitialized)
+            return false;
+
+        Renderer.CollectReleasedResources(OutReleasedResources);
+        return !OutReleasedResources.ReleasedGeometries.IsEmpty()
+            || !OutReleasedResources.ReleasedTextures.IsEmpty();
+    }
+
     bool LoadFile(const FString& Path, TArray<uint8_t>& OutData)
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);

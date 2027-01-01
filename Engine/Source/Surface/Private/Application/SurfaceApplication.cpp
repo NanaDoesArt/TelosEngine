@@ -8,6 +8,7 @@
 #include "Render/SurfaceRenderer.h"
 #include "Window/SurfaceWindowManager.h"
 #include "SurfaceCore.h"
+#include "Rendering/SurfaceDrawList.h"
 #include "Content/SurfacePlatformServices.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
@@ -603,7 +604,8 @@ void FSurfaceApplication::RenderFrame(
     const std::function<void()>& BeforeSurfaceRender,
     double* OutSurfaceRenderMs)
 {
-    FThreadContext::CheckRenderThread("FSurfaceApplication::RenderFrame");
+    if (!FThreadContext::CheckRenderThread("FSurfaceApplication::RenderFrame"))
+        return;
     auto RenderStateLock = LockRenderState();
     if (OutSurfaceRenderMs)
         *OutSurfaceRenderMs = 0.0;
@@ -618,6 +620,21 @@ void FSurfaceApplication::RenderFrame(
 
     const double SurfaceStartSeconds =
         OutSurfaceRenderMs ? FPlatformTime::Seconds() : 0.0;
+
+    // Context destruction can retire draw resources without another content
+    // context producing a draw list. Drain those handles independently of any
+    // window pass so the renderer releases its GPU cache even when no Surface
+    // document remains alive.
+    if (SurfaceRuntime && SurfaceRenderer && SurfaceRenderer->IsInitialized())
+    {
+        FSurfaceDrawList ReleasedResources;
+        if (SurfaceRuntime->CollectReleasedResources(ReleasedResources)
+            && !SurfaceRenderer->ReleaseResources(ReleasedResources))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Surface] Failed to retire released Surface GPU resources on the Render Thread.");
+        }
+    }
 
     for (const TSharedRef<SurfaceWindow>& Window : Windows)
     {
