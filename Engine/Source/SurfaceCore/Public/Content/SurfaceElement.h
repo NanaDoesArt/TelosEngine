@@ -4,6 +4,8 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 
+#include <cstdint>
+
 class ISurfaceElement;
 
 // Non-owning handle to an element in a Surface document. Handles remain allocated
@@ -39,6 +41,6 @@ public:
         TArray<ISurfaceElement*>& OutElements) = 0;
 
     virtual ISurfaceElement* GetParentElement() = 0;
-    virtual int32 GetChildCount() const = 0;
-    virtual ISurfaceElement* GetChild(int32 Index) = 0;
+    virtual int32_t GetChildCount() const = 0;
+    virtual ISurfaceElement* GetChild(int32_t Index) = 0;
 };
