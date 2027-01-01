@@ -93,6 +93,7 @@ enum class ECursorType : uint8_t
     Pointer,              // the hand over a clickable thing
     Crosshair,
     Move,
+    ResizeAll,
     ResizeHorizontal,
     ResizeVertical,
     ResizeDiagonalNESW,
