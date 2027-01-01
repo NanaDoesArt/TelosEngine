@@ -139,6 +139,8 @@ bool FEngineSurfaceResourceProvider::LoadTexture(
 {
     OutTexture.Size = FIntPoint();
     OutTexture.Pixels.Empty();
+    if (!bValid)
+        return false;
 
     // AssetManager and its object graph are Game-Thread owned. RmlUi requests
     // textures while documents/resources are loaded, not while draw packets are emitted.
