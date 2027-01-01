@@ -479,7 +479,12 @@ void FSurfaceApplication::Tick()
             if (Event.Type == EApplicationEventType::WindowMinimized)
             {
                 Window->bMinimized = true;
-                Window->SetPointerCapture(false);
+                // Minimization is a focus-loss boundary even on platforms that
+                // do not emit a separate native focus-lost event.
+                if (WindowManager)
+                    WindowManager->ClearWindowFocus(*Window);
+                else
+                    Window->SetPointerCapture(false);
                 continue;
             }
 

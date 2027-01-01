@@ -24,14 +24,22 @@ void FSurfaceWindowManager::UnregisterWindow(SurfaceWindow& Window)
             continue;
         }
 
-        if (FocusedWindowId == Window.GetWindowId())
-            FocusedWindowId = InvalidWindowId;
-        if (PointerWindowId == Window.GetWindowId())
-            PointerWindowId = InvalidWindowId;
-
+        ClearWindowFocus(Window);
         Windows.RemoveAt(Index);
         return;
     }
+}
+
+void FSurfaceWindowManager::ClearWindowFocus(SurfaceWindow& Window)
+{
+    if (FindWindow(Window.GetWindowId()) != &Window)
+        return;
+
+    FApplicationEvent Event;
+    Event.Type = EApplicationEventType::WindowFocusChanged;
+    Event.WindowId = Window.GetWindowId();
+    Event.bFocused = false;
+    RouteEvent(Event);
 }
 
 SurfaceWindow* FSurfaceWindowManager::FindWindow(FWindowId Id) const
@@ -76,12 +84,26 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     {
         if (Event.bFocused)
         {
+            // Some window managers deliver focus-gained without a matching
+            // focus-lost event for the previous window. Enforce one active
+            // Surface focus owner and synthesize the missing transition.
+            if (FocusedWindowId != InvalidWindowId
+                && FocusedWindowId != Event.WindowId)
+            {
+                SurfaceWindow* PreviousWindow = FindWindow(FocusedWindowId);
+                if (PreviousWindow)
+                    ClearWindowFocus(*PreviousWindow);
+                else
+                    FocusedWindowId = InvalidWindowId;
+            }
+
             FocusedWindowId = Event.WindowId;
         }
         else
         {
-            if (FocusedWindowId == Event.WindowId)
-                FocusedWindowId = InvalidWindowId;
+            // Keep the old window as the active routing context until the input
+            // target receives focus loss. RmlUi may reset the global cursor while
+            // processing that event; clear the ids after dispatch below.
             Window->SetPointerCapture(false);
         }
     }
@@ -111,6 +133,14 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     // Escape releases native relative mode after the capture owner receives it.
     if (bReleaseCapture)
         Window->SetPointerCapture(false);
+
+    if (Event.Type == EApplicationEventType::WindowFocusChanged && !Event.bFocused)
+    {
+        if (FocusedWindowId == Event.WindowId)
+            FocusedWindowId = InvalidWindowId;
+        if (PointerWindowId == Event.WindowId)
+            PointerWindowId = InvalidWindowId;
+    }
 
     if (bPointerLeftWindow && PointerWindowId == Event.WindowId)
         PointerWindowId = InvalidWindowId;

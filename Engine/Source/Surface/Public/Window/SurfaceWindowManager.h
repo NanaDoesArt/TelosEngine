@@ -20,6 +20,11 @@ public:
     void RegisterWindow(SurfaceWindow& Window);
     void UnregisterWindow(SurfaceWindow& Window);
 
+    // Synthesizes the focus-loss transition before a window becomes unavailable
+    // (for example, when minimized or destroyed). The per-window input target
+    // retains its logical focus, but releases transient hover/capture state.
+    void ClearWindowFocus(SurfaceWindow& Window);
+
     SurfaceWindow* FindWindow(FWindowId Id) const;
     SurfaceWindow* GetFocusedWindow() const;
     SurfaceWindow* GetPointerWindow() const;
