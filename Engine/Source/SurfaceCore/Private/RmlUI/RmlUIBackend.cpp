@@ -7,6 +7,7 @@
 #include "Content/SurfaceDocument.h"
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/TextInputHandler.h>
 
 #include <algorithm>
 #include <memory>
