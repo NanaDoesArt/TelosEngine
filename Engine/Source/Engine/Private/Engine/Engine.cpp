@@ -605,8 +605,11 @@ void REngine::Init()
 
         SurfaceResourceProvider =
             MakeUnique<FEngineSurfaceResourceProvider>(ContentDirectory);
-        if (SurfaceResourceProvider && SurfaceResourceProvider->IsValid())
+        if (SurfaceResourceProvider)
         {
+            // Keep the provider installed even when its content mount is invalid.
+            // Its failed lookups must not enable SurfaceCore's standalone filesystem
+            // fallback and bypass the project's resource namespace.
             if (FSurfaceRuntime* Runtime = FSurfaceApplication::Get().GetSurfaceRuntime())
             {
                 Runtime->SetResourceProvider(SurfaceResourceProvider.Get());
@@ -616,13 +619,13 @@ void REngine::Init()
                 TELOS_LOG(LogCore, Warning,
                     "[Engine] The Surface content runtime is unavailable; project UI resources cannot be loaded.");
             }
-        }
-        else
-        {
-            SurfaceResourceProvider.Reset();
-            TELOS_LOG(LogCore, Warning,
-                "[Engine] Could not initialize the project Surface resource provider for '{}'.",
-                ContentDirectory.CStr());
+
+            if (!SurfaceResourceProvider->IsValid())
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[Engine] Could not initialize the project Surface resource provider for '{}'; Surface resources will be unavailable.",
+                    ContentDirectory.CStr());
+            }
         }
     }
 
