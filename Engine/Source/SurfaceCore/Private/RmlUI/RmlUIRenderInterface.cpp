@@ -277,12 +277,21 @@ void FRmlUIRenderInterface::EndDrawList()
     if (!Impl || !Impl->CurrentDrawList)
         return;
 
+    FSurfaceDrawList* DrawList = Impl->CurrentDrawList;
+    Impl->CurrentDrawList = nullptr;
+    CollectReleasedResources(*DrawList);
+}
+
+void FRmlUIRenderInterface::CollectReleasedResources(FSurfaceDrawList& DrawList)
+{
+    if (!Impl || Impl->CurrentDrawList)
+        return;
+
     for (uint64_t Handle : Impl->ReleasedGeometryHandles)
-        Impl->CurrentDrawList->ReleasedGeometries.Add(Handle);
+        DrawList.ReleasedGeometries.Add(Handle);
     for (uint64_t Handle : Impl->ReleasedTextureHandles)
-        Impl->CurrentDrawList->ReleasedTextures.Add(Handle);
+        DrawList.ReleasedTextures.Add(Handle);
 
     Impl->ReleasedGeometryHandles.clear();
     Impl->ReleasedTextureHandles.clear();
-    Impl->CurrentDrawList = nullptr;
 }

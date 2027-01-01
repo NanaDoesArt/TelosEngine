@@ -19,6 +19,7 @@ public:
 
     virtual ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc) = 0;
     virtual bool DestroyContext(ISurfaceContext& Context) = 0;
+    virtual bool CollectReleasedResources(FSurfaceDrawList& OutReleasedResources) = 0;
 
     virtual void SetResourceProvider(ISurfaceResourceProvider* Provider) = 0;
     virtual void SetPlatformServices(ISurfacePlatformServices* Services) = 0;

@@ -21,6 +21,7 @@ public:
     void SetResourceProvider(ISurfaceResourceProvider* Provider);
     bool BeginDrawList(FSurfaceDrawList& DrawList);
     void EndDrawList();
+    void CollectReleasedResources(FSurfaceDrawList& DrawList);
 
 private:
     struct FImpl;

@@ -36,6 +36,12 @@ public:
         return Backend && Backend->DestroyContext(Context);
     }
 
+    bool CollectReleasedResources(FSurfaceDrawList& OutReleasedResources)
+    {
+        OutReleasedResources.Reset();
+        return Backend && Backend->CollectReleasedResources(OutReleasedResources);
+    }
+
     void SetResourceProvider(ISurfaceResourceProvider* Provider)
     {
         if (Backend)
@@ -91,6 +97,12 @@ ISurfaceContext* FSurfaceRuntime::CreateContext(const FSurfaceContextDesc& Desc)
 bool FSurfaceRuntime::DestroyContext(ISurfaceContext& Context)
 {
     return Impl && Impl->DestroyContext(Context);
+}
+
+bool FSurfaceRuntime::CollectReleasedResources(FSurfaceDrawList& OutReleasedResources)
+{
+    OutReleasedResources.Reset();
+    return Impl && Impl->CollectReleasedResources(OutReleasedResources);
 }
 
 void FSurfaceRuntime::SetResourceProvider(ISurfaceResourceProvider* Provider)

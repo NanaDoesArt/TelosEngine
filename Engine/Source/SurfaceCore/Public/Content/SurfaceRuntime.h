@@ -28,6 +28,10 @@ public:
     ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc);
     bool DestroyContext(ISurfaceContext& Context);
 
+    // Drains GPU resource handles retired by destroyed documents or contexts.
+    // Call during frame rendering so the renderer can release them on its owning thread.
+    bool CollectReleasedResources(FSurfaceDrawList& OutReleasedResources);
+
     // Install before creating contexts; the borrowed provider cannot be replaced
     // while any context is alive.
     void SetResourceProvider(ISurfaceResourceProvider* Provider);
