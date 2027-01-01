@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Containers/String.h"
+
 #include <memory>
 
 class ISurfaceResourceProvider;
