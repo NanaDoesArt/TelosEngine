@@ -227,10 +227,11 @@ struct FRmlUITextInputHandler::FImpl : Rml::TextInputHandler
             return false;
 
         const Rml::String Text(InText.CStr());
+        const int32_t CommitStart = CompositionStart;
         ActiveContext->SetCompositionRange(CompositionStart, CompositionEnd);
         ActiveContext->CommitComposition(Text);
         ActiveContext->SetCursorPosition(
-            CompositionStart + static_cast<int32_t>(Rml::StringUtilities::LengthUTF8(Text)));
+            CommitStart + static_cast<int32_t>(Rml::StringUtilities::LengthUTF8(Text)));
         ActiveContext->SetCompositionRange(0, 0);
         ResetComposition();
         return true;
