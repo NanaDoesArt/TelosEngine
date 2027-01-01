@@ -12,6 +12,7 @@
 class ISurfaceRenderer;
 class FSurfaceRuntime;
 class FSurfaceWindowManager;
+class FSurfaceApplicationSystemProvider;
 class FRenderDevice;
 class IShaderProgramFactory;
 
@@ -81,6 +82,7 @@ private:
     TUniquePtr<ISurfaceRenderer> SurfaceRenderer;
     FRenderThreadExecutor ExecuteOnRenderThread;
     TUniquePtr<FSurfaceWindowManager> WindowManager;
+    TUniquePtr<FSurfaceApplicationSystemProvider> PlatformServices;
     TUniquePtr<FSurfaceRuntime> SurfaceRuntime;
     bool bInitialized = false;
     bool bPreviousAutoExitOnWindowClose = true;
