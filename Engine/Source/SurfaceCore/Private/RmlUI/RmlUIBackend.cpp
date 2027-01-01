@@ -5,8 +5,11 @@
 #include "RmlUI/RmlUISystemInterfaces.h"
 #include "RmlUI/RmlUIRenderInterface.h"
 #include "Content/SurfaceDocument.h"
+#include "Content/SurfaceElement.h"
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi/Core/TextInputHandler.h>
 
 #include <algorithm>
@@ -123,6 +126,47 @@ namespace
     }
 }
 
+class FSurfaceDocumentImpl;
+
+class FSurfaceElementImpl : public ISurfaceElement
+{
+public:
+    FSurfaceElementImpl(
+        FRmlUISurfaceRuntimeBackend& InManager,
+        FSurfaceDocumentImpl& InOwnerDocument,
+        Rml::Element& InElement);
+
+    bool IsValid() const override;
+    FString GetId() const override;
+    FString GetTagName() const override;
+    bool HasAttribute(const FString& Name) const override;
+    FString GetAttribute(const FString& Name) const override;
+    void SetAttribute(const FString& Name, const FString& Value) override;
+    void RemoveAttribute(const FString& Name) override;
+    FString GetClassNames() const override;
+    void SetClassNames(const FString& Names) override;
+    void SetClass(const FString& Name, bool bEnabled) override;
+    bool IsClassSet(const FString& Name) const override;
+    void SetPseudoClass(const FString& Name, bool bEnabled) override;
+    bool Focus(bool bFocusVisible) override;
+    void Blur() override;
+    ISurfaceElement* GetElementById(const FString& Id) override;
+    ISurfaceElement* QuerySelector(const FString& Selector) override;
+    void QuerySelectorAll(
+        const FString& Selector,
+        TArray<ISurfaceElement*>& OutElements) override;
+    ISurfaceElement* GetParentElement() override;
+    int32 GetChildCount() const override;
+    ISurfaceElement* GetChild(int32 Index) override;
+
+    Rml::Element* GetNativeElement() const { return Element.get(); }
+
+private:
+    FRmlUISurfaceRuntimeBackend& Manager;
+    FSurfaceDocumentImpl& OwnerDocument;
+    Rml::ObserverPtr<Rml::Element> Element;
+};
+
 class FSurfaceDocumentImpl : public ISurfaceDocument
 {
 public:
@@ -136,6 +180,12 @@ public:
     bool IsValid() const override;
     bool IsVisible() const override;
     FString GetTitle() const override;
+    ISurfaceElement* GetRootElement() override;
+    ISurfaceElement* GetElementById(const FString& Id) override;
+    ISurfaceElement* QuerySelector(const FString& Selector) override;
+    void QuerySelectorAll(
+        const FString& Selector,
+        TArray<ISurfaceElement*>& OutElements) override;
     void Show(bool bModal) override;
     void Hide() override;
     void Close() override;
@@ -155,9 +205,24 @@ public:
         return Document && Document->IsModal();
     }
 
+    ISurfaceElement* WrapElement(Rml::Element* Element)
+    {
+        if (!Element)
+            return nullptr;
+
+        for (const std::unique_ptr<FSurfaceElementImpl>& Handle : ElementHandles)
+            if (Handle && Handle->GetNativeElement() == Element)
+                return Handle.get();
+
+        ElementHandles.emplace_back(
+            std::make_unique<FSurfaceElementImpl>(Manager, *this, *Element));
+        return ElementHandles.back().get();
+    }
+
 private:
     FRmlUISurfaceRuntimeBackend& Manager;
     Rml::ElementDocument* Document = nullptr;
+    std::vector<std::unique_ptr<FSurfaceElementImpl>> ElementHandles;
 };
 
 class FRmlUISurfaceRuntimeBackend : public ISurfaceRuntimeBackend
@@ -480,10 +545,202 @@ private:
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
 };
 
+FSurfaceElementImpl::FSurfaceElementImpl(
+    FRmlUISurfaceRuntimeBackend& InManager,
+    FSurfaceDocumentImpl& InOwnerDocument,
+    Rml::Element& InElement)
+    : Manager(InManager)
+    , OwnerDocument(InOwnerDocument)
+    , Element(InElement.GetObserverPtr())
+{
+}
+
+bool FSurfaceElementImpl::IsValid() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return OwnerDocument.IsValid() && Element.get() != nullptr;
+}
+
+FString FSurfaceElementImpl::GetId() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element ? FString(Element->GetId().c_str()) : FString();
+}
+
+FString FSurfaceElementImpl::GetTagName() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element ? FString(Element->GetTagName().c_str()) : FString();
+}
+
+bool FSurfaceElementImpl::HasAttribute(const FString& Name) const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element && Element->HasAttribute(Name.CStr());
+}
+
+FString FSurfaceElementImpl::GetAttribute(const FString& Name) const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element
+        ? FString(Element->GetAttribute(Name.CStr(), Rml::String()).c_str())
+        : FString();
+}
+
+void FSurfaceElementImpl::SetAttribute(
+    const FString& Name,
+    const FString& Value)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element)
+        Element->SetAttribute(Name.CStr(), Value.CStr());
+}
+
+void FSurfaceElementImpl::RemoveAttribute(const FString& Name)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element)
+        Element->RemoveAttribute(Name.CStr());
+}
+
+FString FSurfaceElementImpl::GetClassNames() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element ? FString(Element->GetClassNames().c_str()) : FString();
+}
+
+void FSurfaceElementImpl::SetClassNames(const FString& Names)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element)
+        Element->SetClassNames(Names.CStr());
+}
+
+void FSurfaceElementImpl::SetClass(const FString& Name, bool bEnabled)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element)
+        Element->SetClass(Name.CStr(), bEnabled);
+}
+
+bool FSurfaceElementImpl::IsClassSet(const FString& Name) const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element && Element->IsClassSet(Name.CStr());
+}
+
+void FSurfaceElementImpl::SetPseudoClass(
+    const FString& Name,
+    bool bEnabled)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element)
+        Element->SetPseudoClass(Name.CStr(), bEnabled);
+}
+
+bool FSurfaceElementImpl::Focus(bool bFocusVisible)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element && Element->Focus(bFocusVisible);
+}
+
+void FSurfaceElementImpl::Blur()
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element)
+        Element->Blur();
+}
+
+ISurfaceElement* FSurfaceElementImpl::GetElementById(const FString& Id)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    Rml::Element* NativeElement = Element
+        ? Element->GetElementById(Id.CStr()) : nullptr;
+    return OwnerDocument.WrapElement(NativeElement);
+}
+
+ISurfaceElement* FSurfaceElementImpl::QuerySelector(const FString& Selector)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    Rml::Element* NativeElement = Element
+        ? Element->QuerySelector(Selector.CStr()) : nullptr;
+    return OwnerDocument.WrapElement(NativeElement);
+}
+
+void FSurfaceElementImpl::QuerySelectorAll(
+    const FString& Selector,
+    TArray<ISurfaceElement*>& OutElements)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    OutElements.Empty();
+    if (!Element || Selector.IsEmpty())
+        return;
+
+    Rml::ElementList NativeElements;
+    Element->QuerySelectorAll(NativeElements, Selector.CStr());
+    for (Rml::Element* NativeElement : NativeElements)
+        if (ISurfaceElement* Handle = OwnerDocument.WrapElement(NativeElement))
+            OutElements.Add(Handle);
+}
+
+ISurfaceElement* FSurfaceElementImpl::GetParentElement()
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return OwnerDocument.WrapElement(Element ? Element->GetParentNode() : nullptr);
+}
+
+int32 FSurfaceElementImpl::GetChildCount() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element ? Element->GetNumChildren() : 0;
+}
+
+ISurfaceElement* FSurfaceElementImpl::GetChild(int32 Index)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element || Index < 0 || Index >= Element->GetNumChildren())
+        return nullptr;
+    return OwnerDocument.WrapElement(Element->GetChild(Index));
+}
+
 bool FSurfaceDocumentImpl::IsValid() const
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return Document != nullptr;
+}
+
+ISurfaceElement* FSurfaceDocumentImpl::GetRootElement()
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return WrapElement(Document);
+}
+
+ISurfaceElement* FSurfaceDocumentImpl::GetElementById(const FString& Id)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return WrapElement(Document ? Document->GetElementById(Id.CStr()) : nullptr);
+}
+
+ISurfaceElement* FSurfaceDocumentImpl::QuerySelector(const FString& Selector)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return WrapElement(Document ? Document->QuerySelector(Selector.CStr()) : nullptr);
+}
+
+void FSurfaceDocumentImpl::QuerySelectorAll(
+    const FString& Selector,
+    TArray<ISurfaceElement*>& OutElements)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    OutElements.Empty();
+    if (!Document || Selector.IsEmpty())
+        return;
+
+    Rml::ElementList NativeElements;
+    Document->QuerySelectorAll(NativeElements, Selector.CStr());
+    for (Rml::Element* NativeElement : NativeElements)
+        if (ISurfaceElement* Handle = WrapElement(NativeElement))
+            OutElements.Add(Handle);
 }
 
 bool FSurfaceDocumentImpl::IsVisible() const
