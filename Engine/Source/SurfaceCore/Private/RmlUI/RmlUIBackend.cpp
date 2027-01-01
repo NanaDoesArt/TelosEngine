@@ -570,8 +570,10 @@ public:
     FSurfaceContextImpl(
         FRmlUISurfaceRuntimeBackend& InManager,
         Rml::Context& InContext,
-        const FString& InName)
-        : Manager(InManager), Context(&InContext), Name(InName)
+        const FString& InName,
+        const FSurfaceCoordinateSpace& InCoordinateSpace)
+        : Manager(InManager), Context(&InContext), Name(InName),
+          CoordinateSpace(InCoordinateSpace)
     {
     }
 
@@ -664,14 +666,21 @@ public:
         return Documents.back().get();
     }
 
-    void Resize(const FIntPoint& Size, float DensityScale) override
+    void Resize(const FSurfaceCoordinateSpace& InCoordinateSpace) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-        if (!Context || Size.X <= 0 || Size.Y <= 0)
+        if (!Context || !InCoordinateSpace.IsValid())
             return;
-        Context->SetDimensions(Rml::Vector2i(Size.X, Size.Y));
-        Context->SetDensityIndependentPixelRatio(
-            DensityScale > 0.0f ? DensityScale : 1.0f);
+        CoordinateSpace = InCoordinateSpace;
+        Context->SetDimensions(Rml::Vector2i(
+            CoordinateSpace.LogicalSize.X, CoordinateSpace.LogicalSize.Y));
+        Context->SetDensityIndependentPixelRatio(CoordinateSpace.DensityScale);
+    }
+
+    FSurfaceCoordinateSpace GetCoordinateSpace() const override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+        return CoordinateSpace;
     }
 
     bool ProcessInputEvent(const FSurfaceInputEvent& Event) override
@@ -918,6 +927,7 @@ private:
     FRmlUISurfaceRuntimeBackend& Manager;
     Rml::Context* Context = nullptr;
     FString Name;
+    FSurfaceCoordinateSpace CoordinateSpace;
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
     std::vector<Rml::Input::KeyIdentifier> PressedKeys;
     std::vector<int> PressedMouseButtons;
@@ -1416,7 +1426,7 @@ ISurfaceContext* FRmlUISurfaceRuntimeBackend::CreateContext(const FSurfaceContex
 {
     std::lock_guard<std::recursive_mutex> Lock(Mutex);
     if (!bInitialized || Desc.Name.IsEmpty()
-        || Desc.Size.X <= 0 || Desc.Size.Y <= 0)
+        || !Desc.CoordinateSpace.IsValid())
     {
         return nullptr;
     }
@@ -1427,17 +1437,16 @@ ISurfaceContext* FRmlUISurfaceRuntimeBackend::CreateContext(const FSurfaceContex
 
     Rml::Context* Context = Rml::CreateContext(
         Desc.Name.CStr(),
-        Rml::Vector2i(Desc.Size.X, Desc.Size.Y),
+        Rml::Vector2i(Desc.CoordinateSpace.LogicalSize.X, Desc.CoordinateSpace.LogicalSize.Y),
         static_cast<Rml::RenderInterface*>(Renderer.GetInterface()),
         Rml::GetTextInputHandler());
     if (!Context)
         return nullptr;
 
-    Context->SetDensityIndependentPixelRatio(
-        Desc.DensityScale > 0.0f ? Desc.DensityScale : 1.0f);
+    Context->SetDensityIndependentPixelRatio(Desc.CoordinateSpace.DensityScale);
 
-    Contexts.emplace_back(
-        std::make_unique<FSurfaceContextImpl>(*this, *Context, Desc.Name));
+    Contexts.emplace_back(std::make_unique<FSurfaceContextImpl>(
+        *this, *Context, Desc.Name, Desc.CoordinateSpace));
     return Contexts.back().get();
 }
 

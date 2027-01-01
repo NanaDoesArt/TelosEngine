@@ -3,6 +3,7 @@
 #include "SurfaceCoreAPI.h"
 #include "Input/SurfaceInputEvent.h"
 #include "Math/IntPoint.h"
+#include "Content/SurfaceCoordinateSpace.h"
 #include "Containers/String.h"
 #include "Rendering/SurfaceDrawList.h"
 
@@ -19,7 +20,8 @@ public:
         const FString& Xml,
         const FString& SourceName = FString("[memory document]")) = 0;
 
-    virtual void Resize(const FIntPoint& Size, float DensityScale = 1.0f) = 0;
+    virtual void Resize(const FSurfaceCoordinateSpace& CoordinateSpace) = 0;
+    virtual FSurfaceCoordinateSpace GetCoordinateSpace() const = 0;
     virtual bool ProcessInputEvent(const FSurfaceInputEvent& Event) = 0;
     virtual bool Update() = 0;
 
@@ -40,6 +42,5 @@ public:
 struct FSurfaceContextDesc
 {
     FString Name = "SurfaceContext";
-    FIntPoint Size = FIntPoint(1280, 720);
-    float DensityScale = 1.0f;
+    FSurfaceCoordinateSpace CoordinateSpace;
 };
