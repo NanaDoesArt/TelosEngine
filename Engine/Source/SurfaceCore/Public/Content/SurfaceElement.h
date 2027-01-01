@@ -5,8 +5,24 @@
 #include "Containers/String.h"
 
 #include <cstdint>
+#include <functional>
 
 class ISurfaceElement;
+
+struct FSurfaceEvent
+{
+    FString Type;
+    ISurfaceElement* TargetElement = nullptr;
+    ISurfaceElement* CurrentElement = nullptr;
+
+    // Set these from the callback to interrupt subsequent event propagation.
+    bool bStopPropagation = false;
+    bool bStopImmediatePropagation = false;
+};
+
+using FSurfaceEventCallback = std::function<void(FSurfaceEvent&)>;
+using FSurfaceEventSubscriptionId = uint64_t;
+constexpr FSurfaceEventSubscriptionId InvalidSurfaceEventSubscriptionId = 0;
 
 // Non-owning handle to an element in a Surface document. Handles remain allocated
 // until their owning document/context is destroyed; IsValid() becomes false when
@@ -33,6 +49,12 @@ public:
 
     virtual bool Focus(bool bFocusVisible = false) = 0;
     virtual void Blur() = 0;
+
+    virtual FSurfaceEventSubscriptionId AddEventListener(
+        const FString& EventType,
+        FSurfaceEventCallback Callback,
+        bool bCapture = false) = 0;
+    virtual bool RemoveEventListener(FSurfaceEventSubscriptionId SubscriptionId) = 0;
 
     virtual ISurfaceElement* GetElementById(const FString& Id) = 0;
     virtual ISurfaceElement* QuerySelector(const FString& Selector) = 0;
