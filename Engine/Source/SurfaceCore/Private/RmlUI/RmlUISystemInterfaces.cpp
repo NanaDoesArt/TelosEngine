@@ -270,8 +270,14 @@ struct FRmlUIFileInterface::FImpl : Rml::FileInterface
         std::unique_ptr<FRmlUIFile> File = std::make_unique<FRmlUIFile>();
         const FString FilePath(Path.c_str());
 
-        if (!ResourceProvider
-            || !ResourceProvider->LoadFile(FilePath, File->Contents))
+        if (ResourceProvider)
+        {
+            // An installed provider owns the namespace and its validation policy.
+            // Never retry a rejected/missing package path against the host filesystem.
+            if (!ResourceProvider->LoadFile(FilePath, File->Contents))
+                return Rml::FileHandle{};
+        }
+        else
         {
             uint64_t FileSize = 0;
             if (!FFileSystem::GetFileSize(FilePath, FileSize)
