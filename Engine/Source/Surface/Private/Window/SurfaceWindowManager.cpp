@@ -25,9 +25,9 @@ void FSurfaceWindowManager::UnregisterWindow(SurfaceWindow& Window)
         }
 
         if (FocusedWindowId == Window.GetWindowId())
-        {
             FocusedWindowId = InvalidWindowId;
-        }
+        if (PointerWindowId == Window.GetWindowId())
+            PointerWindowId = InvalidWindowId;
 
         Windows.RemoveAt(Index);
         return;
@@ -57,11 +57,20 @@ SurfaceWindow* FSurfaceWindowManager::GetFocusedWindow() const
     return FindWindow(FocusedWindowId);
 }
 
+SurfaceWindow* FSurfaceWindowManager::GetPointerWindow() const
+{
+    return FindWindow(PointerWindowId);
+}
+
 bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
 {
     SurfaceWindow* Window = FindWindow(Event.WindowId);
     if (!Window)
         return true;
+
+    const bool bPointerLeftWindow = Event.Type == EApplicationEventType::MouseLeft;
+    if (Event.IsMouse() && !bPointerLeftWindow)
+        PointerWindowId = Event.WindowId;
 
     if (Event.Type == EApplicationEventType::WindowFocusChanged)
     {
@@ -102,6 +111,9 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     // Escape releases native relative mode after the capture owner receives it.
     if (bReleaseCapture)
         Window->SetPointerCapture(false);
+
+    if (bPointerLeftWindow && PointerWindowId == Event.WindowId)
+        PointerWindowId = InvalidWindowId;
 
     return true;
 }
