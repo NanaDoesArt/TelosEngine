@@ -11,6 +11,8 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi/Core/TextInputHandler.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/EventListener.h>
 
 #include <algorithm>
 #include <memory>
@@ -128,6 +130,45 @@ namespace
 
 class FSurfaceDocumentImpl;
 
+class FSurfaceEventListenerImpl final
+    : public Rml::EventListener
+    , public std::enable_shared_from_this<FSurfaceEventListenerImpl>
+{
+public:
+    FSurfaceEventListenerImpl(
+        FSurfaceDocumentImpl& InOwnerDocument,
+        Rml::Element& InTarget,
+        FSurfaceEventSubscriptionId InSubscriptionId,
+        const FString& InEventType,
+        FSurfaceEventCallback InCallback,
+        bool bInCapture);
+
+    void ProcessEvent(Rml::Event& Event) override;
+    void OnDetach(Rml::Element* Element) override;
+
+    void Deactivate()
+    {
+        bActive = false;
+        Callback = {};
+    }
+
+    Rml::Element* GetTargetElement() const { return Target.get(); }
+    const Rml::String& GetEventType() const { return EventType; }
+    FSurfaceEventSubscriptionId GetSubscriptionId() const { return SubscriptionId; }
+    bool IsCapture() const { return bCapture; }
+    bool IsAttached() const { return bAttached; }
+
+private:
+    FSurfaceDocumentImpl& OwnerDocument;
+    Rml::ObserverPtr<Rml::Element> Target;
+    FSurfaceEventSubscriptionId SubscriptionId = InvalidSurfaceEventSubscriptionId;
+    Rml::String EventType;
+    FSurfaceEventCallback Callback;
+    bool bCapture = false;
+    bool bActive = true;
+    bool bAttached = false;
+};
+
 class FSurfaceElementImpl : public ISurfaceElement
 {
 public:
@@ -150,6 +191,11 @@ public:
     void SetPseudoClass(const FString& Name, bool bEnabled) override;
     bool Focus(bool bFocusVisible) override;
     void Blur() override;
+    FSurfaceEventSubscriptionId AddEventListener(
+        const FString& EventType,
+        FSurfaceEventCallback Callback,
+        bool bCapture) override;
+    bool RemoveEventListener(FSurfaceEventSubscriptionId SubscriptionId) override;
     ISurfaceElement* GetElementById(const FString& Id) override;
     ISurfaceElement* QuerySelector(const FString& Selector) override;
     void QuerySelectorAll(
@@ -192,6 +238,7 @@ public:
 
     void Invalidate()
     {
+        DetachEventListeners();
         Document = nullptr;
     }
 
@@ -203,6 +250,69 @@ public:
     bool IsModal() const
     {
         return Document && Document->IsModal();
+    }
+
+    FSurfaceEventSubscriptionId AddEventListener(
+        Rml::Element& Element,
+        const FString& EventType,
+        FSurfaceEventCallback Callback,
+        bool bCapture)
+    {
+        if (!Document || EventType.IsEmpty() || !Callback)
+            return InvalidSurfaceEventSubscriptionId;
+
+        FSurfaceEventSubscriptionId SubscriptionId = NextEventSubscriptionId++;
+        if (SubscriptionId == InvalidSurfaceEventSubscriptionId)
+            SubscriptionId = NextEventSubscriptionId++;
+
+        auto Listener = std::make_shared<FSurfaceEventListenerImpl>(
+            *this, Element, SubscriptionId, EventType, eastl::move(Callback), bCapture);
+        Element.AddEventListener(EventType.CStr(), Listener.get(), bCapture);
+        EventListeners.emplace_back(eastl::move(Listener));
+        return SubscriptionId;
+    }
+
+    bool RemoveEventListener(FSurfaceEventSubscriptionId SubscriptionId)
+    {
+        for (auto It = EventListeners.begin(); It != EventListeners.end(); ++It)
+        {
+            const std::shared_ptr<FSurfaceEventListenerImpl>& Listener = *It;
+            if (!Listener || Listener->GetSubscriptionId() != SubscriptionId)
+                continue;
+
+            if (Rml::Element* Target = Listener->GetTargetElement())
+            {
+                if (Listener->IsAttached())
+                {
+                    Target->RemoveEventListener(
+                        Listener->GetEventType(), Listener.get(), Listener->IsCapture());
+                }
+            }
+            Listener->Deactivate();
+            EventListeners.erase(It);
+            return true;
+        }
+        return false;
+    }
+
+    void DetachEventListeners()
+    {
+        for (const std::shared_ptr<FSurfaceEventListenerImpl>& Listener : EventListeners)
+        {
+            if (!Listener)
+                continue;
+
+            if (Rml::Element* Target = Listener->GetTargetElement())
+            {
+                if (Listener->IsAttached())
+                {
+                    Target->RemoveEventListener(
+                        Listener->GetEventType(), Listener.get(), Listener->IsCapture());
+                }
+            }
+            Listener->Deactivate();
+        }
+        EventListeners.clear();
     }
 
     ISurfaceElement* WrapElement(Rml::Element* Element)
@@ -223,6 +333,8 @@ private:
     FRmlUISurfaceRuntimeBackend& Manager;
     Rml::ElementDocument* Document = nullptr;
     std::vector<std::unique_ptr<FSurfaceElementImpl>> ElementHandles;
+    std::vector<std::shared_ptr<FSurfaceEventListenerImpl>> EventListeners;
+    FSurfaceEventSubscriptionId NextEventSubscriptionId = 1;
 };
 
 class FRmlUISurfaceRuntimeBackend : public ISurfaceRuntimeBackend
@@ -651,6 +763,65 @@ void FSurfaceElementImpl::Blur()
         Element->Blur();
 }
 
+FSurfaceEventListenerImpl::FSurfaceEventListenerImpl(
+    FSurfaceDocumentImpl& InOwnerDocument,
+    Rml::Element& InTarget,
+    FSurfaceEventSubscriptionId InSubscriptionId,
+    const FString& InEventType,
+    FSurfaceEventCallback InCallback,
+    bool bInCapture)
+    : OwnerDocument(InOwnerDocument)
+    , Target(InTarget.GetObserverPtr())
+    , SubscriptionId(InSubscriptionId)
+    , EventType(InEventType.CStr())
+    , Callback(eastl::move(InCallback))
+    , bCapture(bInCapture)
+{
+}
+
+void FSurfaceEventListenerImpl::ProcessEvent(Rml::Event& Event)
+{
+    // Keep the listener alive if its callback unsubscribes itself.
+    const std::shared_ptr<FSurfaceEventListenerImpl> KeepAlive = shared_from_this();
+    if (!bActive || !Callback)
+        return;
+
+    FSurfaceEvent SurfaceEvent;
+    SurfaceEvent.Type = FString(Event.GetType().c_str());
+    SurfaceEvent.TargetElement = OwnerDocument.WrapElement(Event.GetTargetElement());
+    SurfaceEvent.CurrentElement = OwnerDocument.WrapElement(Event.GetCurrentElement());
+    Callback(SurfaceEvent);
+
+    if (SurfaceEvent.bStopImmediatePropagation)
+        Event.StopImmediatePropagation();
+    else if (SurfaceEvent.bStopPropagation)
+        Event.StopPropagation();
+}
+
+void FSurfaceEventListenerImpl::OnDetach(Rml::Element* Element)
+{
+    if (Target.get() == Element)
+        bAttached = false;
+}
+
+FSurfaceEventSubscriptionId FSurfaceElementImpl::AddEventListener(
+    const FString& EventType,
+    FSurfaceEventCallback Callback,
+    bool bCapture)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element
+        ? OwnerDocument.AddEventListener(*Element, EventType, eastl::move(Callback), bCapture)
+        : InvalidSurfaceEventSubscriptionId;
+}
+
+bool FSurfaceElementImpl::RemoveEventListener(
+    FSurfaceEventSubscriptionId SubscriptionId)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return OwnerDocument.RemoveEventListener(SubscriptionId);
+}
+
 ISurfaceElement* FSurfaceElementImpl::GetElementById(const FString& Id)
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
@@ -774,6 +945,7 @@ void FSurfaceDocumentImpl::Close()
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     if (!Document)
         return;
+    DetachEventListeners();
     Document->Close();
     Document = nullptr;
 }
