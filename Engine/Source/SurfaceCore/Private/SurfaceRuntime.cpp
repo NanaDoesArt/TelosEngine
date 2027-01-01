@@ -42,6 +42,12 @@ public:
             Backend->SetResourceProvider(Provider);
     }
 
+    void SetPlatformServices(ISurfacePlatformServices* Services)
+    {
+        if (Backend)
+            Backend->SetPlatformServices(Services);
+    }
+
     bool LoadFontFace(const FString& Path, bool bFallback)
     {
         return Backend && Backend->LoadFontFace(Path, bFallback);
@@ -91,6 +97,12 @@ void FSurfaceRuntime::SetResourceProvider(ISurfaceResourceProvider* Provider)
 {
     if (Impl)
         Impl->SetResourceProvider(Provider);
+}
+
+void FSurfaceRuntime::SetPlatformServices(ISurfacePlatformServices* Services)
+{
+    if (Impl)
+        Impl->SetPlatformServices(Services);
 }
 
 bool FSurfaceRuntime::LoadFontFace(const FString& Path, bool bFallback)
