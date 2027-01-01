@@ -65,6 +65,7 @@ public:
     const FSurfaceWindowDefinition& GetDefinition() const { return Definition; }
 
     bool IsAttached() const { return NativeWindow != nullptr; }
+    bool IsMinimized() const { return bMinimized; }
     FWindowId GetWindowId() const { return NativeWindow ? NativeWindow->GetId() : InvalidWindowId; }
     FNativeWindowHandle GetNativeWindowHandle() const
     {
@@ -130,6 +131,7 @@ private:
     int32 LastFramebufferWidth = 0;
     int32 LastFramebufferHeight = 0;
     float ContentScale = 1.0f;
+    bool bMinimized = false;
 
     TUniquePtr<FSurfaceRenderTarget> RenderTarget;
     TUniquePtr<FSurfaceCompositor> Compositor;

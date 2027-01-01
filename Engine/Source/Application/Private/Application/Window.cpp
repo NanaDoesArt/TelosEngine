@@ -116,6 +116,14 @@ void FWindow::RequestClose()
     }
 }
 
+void FWindow::CancelCloseRequest()
+{
+    if (PlatformWindow)
+    {
+        PlatformWindow->CancelCloseRequest();
+    }
+}
+
 bool FWindow::SetRelativeMouseMode(bool bEnabled)
 {
     return PlatformWindow && PlatformWindow->SetRelativeMouseMode(bEnabled);

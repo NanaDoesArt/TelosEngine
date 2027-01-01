@@ -450,6 +450,11 @@ namespace
             bShouldClose = true;
         }
 
+        void CancelCloseRequest() override
+        {
+            bShouldClose = false;
+        }
+
         bool SetRelativeMouseMode(bool bEnabled) override
         {
             if (!Window || bHeadless) return false;

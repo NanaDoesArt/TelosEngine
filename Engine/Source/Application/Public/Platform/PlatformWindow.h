@@ -54,6 +54,7 @@ public:
 
     virtual bool ShouldClose() const = 0;
     virtual void RequestClose() = 0;
+    virtual void CancelCloseRequest() = 0;
 
     virtual bool SetRelativeMouseMode(bool bEnabled) = 0;
     virtual bool IsRelativeMouseMode() const = 0;

@@ -91,6 +91,7 @@ public:
     // Asks the OS to close this window, exactly as clicking its close button would. The frame
     // that is running finishes; the close arrives as a WindowCloseRequested event.
     void RequestClose();
+    void CancelCloseRequest();
 
     // Captures the pointer and provides relative motion deltas until disabled.
     bool SetRelativeMouseMode(bool bEnabled);
