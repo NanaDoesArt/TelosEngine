@@ -6,6 +6,7 @@
 #include "Rendering/SurfaceDrawList.h"
 #include "Rendering/SurfaceRenderer.h"
 #include "Content/SurfaceDocument.h"
+#include "Content/SurfaceElement.h"
 #include "Content/SurfaceContext.h"
 #include "Content/SurfaceResourceProvider.h"
 #include "Content/SurfacePlatformServices.h"
