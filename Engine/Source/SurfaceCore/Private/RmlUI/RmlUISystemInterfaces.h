@@ -32,3 +32,18 @@ private:
     struct FImpl;
     std::unique_ptr<FImpl> Impl;
 };
+
+class FRmlUITextInputHandler
+{
+public:
+    FRmlUITextInputHandler();
+    ~FRmlUITextInputHandler();
+    void* GetHandler() const;
+
+    bool ProcessTextEditing(const FString& Text, int32_t SelectionStart, int32_t SelectionLength);
+    bool CommitText(const FString& Text);
+
+private:
+    struct FImpl;
+    std::unique_ptr<FImpl> Impl;
+};
