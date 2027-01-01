@@ -59,7 +59,10 @@ public:
             break;
         }
 
-        FApplication::Get().SetCursor(NativeCursor);
+        // RmlUi exposes one process-global system interface. Only the context under
+        // the pointer should be allowed to change the process cursor.
+        if (WindowManager.GetPointerWindow() || WindowManager.GetFocusedWindow())
+            FApplication::Get().SetCursor(NativeCursor);
     }
 
     void ActivateTextInput(float CaretX, float CaretY, float LineHeight) override
