@@ -1,6 +1,8 @@
 #include "Render/SurfaceTextureViewport.h"
 
+#include "Config/ConfigSystem.h"
 #include "Core.h"
+#include "Misc/Paths.h"
 
 #include <cstddef>
 
@@ -11,88 +13,6 @@ namespace
         float Position[2];
         float UV[2];
     };
-
-    // Keep stage modules separate so fragment-only resources are not reflected
-    // as vertex-stage bindings merely because both entry points share one source.
-    constexpr const char* SurfaceTextureVertexShader = R"(
-struct VertexInput
-{
-    float2 Position : POSITION;
-    float2 UV : TEXCOORD0;
-};
-
-struct VertexOutput
-{
-    float4 Position : SV_Position;
-    float2 UV : TEXCOORD0;
-};
-
-[shader("vertex")]
-VertexOutput VSMain(VertexInput input)
-{
-    VertexOutput output;
-    output.Position = float4(input.Position, 0.0, 1.0);
-    output.UV = input.UV;
-    return output;
-}
-)";
-
-    constexpr const char* SurfaceTextureFragmentShader = R"(
-Texture2D<float4> u_sceneTexture;
-SamplerState u_sceneSampler;
-
-struct FragmentInput
-{
-    float4 Position : SV_Position;
-    float2 UV : TEXCOORD0;
-};
-
-float Luma(float3 Color)
-{
-    return dot(Color, float3(0.299, 0.587, 0.114));
-}
-
-[shader("fragment")]
-float4 PSMain(FragmentInput input) : SV_Target0
-{
-    float4 Center = u_sceneTexture.Sample(u_sceneSampler, input.UV);
-#if defined(SURFACE_ENABLE_FXAA)
-    uint TextureWidth = 0;
-    uint TextureHeight = 0;
-    u_sceneTexture.GetDimensions(TextureWidth, TextureHeight);
-    float2 Texel = 1.0 / float2(TextureWidth, TextureHeight);
-    float3 RGBNW = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(-1.0, -1.0)).rgb;
-    float3 RGBNE = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(1.0, -1.0)).rgb;
-    float3 RGBSW = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(-1.0, 1.0)).rgb;
-    float3 RGBSE = u_sceneTexture.Sample(u_sceneSampler, input.UV + Texel * float2(1.0, 1.0)).rgb;
-    float LumaNW = Luma(RGBNW);
-    float LumaNE = Luma(RGBNE);
-    float LumaSW = Luma(RGBSW);
-    float LumaSE = Luma(RGBSE);
-    float LumaM = Luma(Center.rgb);
-    float LumaMin = min(LumaM, min(min(LumaNW, LumaNE), min(LumaSW, LumaSE)));
-    float LumaMax = max(LumaM, max(max(LumaNW, LumaNE), max(LumaSW, LumaSE)));
-    float2 Direction;
-    Direction.x = -((LumaNW + LumaNE) - (LumaSW + LumaSE));
-    Direction.y = ((LumaNW + LumaSW) - (LumaNE + LumaSE));
-    float DirectionReduce = max((LumaNW + LumaNE + LumaSW + LumaSE) * 0.0625, 1.0 / 128.0);
-    float ReciprocalDirectionMin = 1.0 / (min(abs(Direction.x), abs(Direction.y)) + DirectionReduce);
-    Direction = clamp(Direction * ReciprocalDirectionMin,
-        float2(-8.0, -8.0), float2(8.0, 8.0)) * Texel;
-    float3 RGBa = 0.5 * (
-        u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * (1.0 / 3.0 - 0.5)).rgb
-        + u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * (2.0 / 3.0 - 0.5)).rgb);
-    float3 RGBb = RGBa * 0.5 + 0.25 * (
-        u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * -0.5).rgb
-        + u_sceneTexture.Sample(u_sceneSampler, input.UV + Direction * 0.5).rgb);
-    float LumaB = Luma(RGBb);
-    float3 Result = (LumaB < LumaMin || LumaB > LumaMax) ? RGBa : RGBb;
-    return float4(Result, Center.a);
-#else
-    return Center;
-#endif
-}
-)";
 }
 
 FSurfaceTextureViewport::~FSurfaceTextureViewport()
@@ -156,12 +76,23 @@ bool FSurfaceTextureViewport::Create(
     }
 
     FShaderProgramSourceDesc ShaderDesc;
-    ShaderDesc.VertexSource = SurfaceTextureVertexShader;
-    ShaderDesc.FragmentSource = SurfaceTextureFragmentShader;
-    if (UpscalingFilter == ERenderUpscalingFilter::FXAA)
-        ShaderDesc.Definitions.Add("SURFACE_ENABLE_FXAA=1");
+    const FString EngineDirectory = FConfigSystem::Get().GetEngineDirectory();
+    if (!EngineDirectory.IsEmpty())
+    {
+        const FString ShaderDirectory = FPaths::Combine(
+            FPaths::Combine(EngineDirectory, FString("Content")),
+            FString("Shaders"));
+        const FString ShaderPath = FPaths::Combine(
+            ShaderDirectory, FString("Surface/SurfaceTextureComposite.slang"));
+        ShaderDesc.VertexSourcePath = ShaderPath;
+        ShaderDesc.FragmentSourcePath = ShaderPath;
+        ShaderDesc.WorkingDirectory = EngineDirectory;
+        ShaderDesc.IncludeDirectories.Add(ShaderDirectory);
+    }
+    ShaderDesc.ShaderSourceIdentity = "Engine/Surface/SurfaceTextureComposite.slang";
     ShaderDesc.VertexEntryPoint = "VSMain";
-    ShaderDesc.FragmentEntryPoint = "PSMain";
+    ShaderDesc.FragmentEntryPoint = UpscalingFilter == ERenderUpscalingFilter::FXAA
+        ? FString("PSMainFXAA") : FString("PSMain");
     ShaderDesc.DebugName = "SurfaceTextureComposite";
     DrawItem.Program = MakeShared<FShaderProgram>();
     if (!ShaderPrograms.CreateProgram(Device, ShaderDesc, *DrawItem.Program))

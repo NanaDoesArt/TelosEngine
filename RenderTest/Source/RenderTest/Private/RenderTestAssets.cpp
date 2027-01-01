@@ -3,6 +3,7 @@
 #include "AssetManager.h"
 #include "Materials/Material.h"
 #include "Materials/Shader.h"
+#include "Misc/ContentStore.h"
 
 #include <array>
 #include <cstddef>
@@ -101,6 +102,17 @@ namespace
         FAssetManager& Manager = FAssetManager::Get();
         if (Manager.GetAssetRegistry().FindAssetData(AssetPath))
             return Manager.LoadAsset<TAsset>(AssetPath, OutError);
+
+        if (FContentStore::Get().IsPackaged())
+        {
+            if (OutError)
+            {
+                *OutError = FString("Packaged content is missing required asset '");
+                OutError->Append(AssetPath);
+                OutError->Append("'; runtime asset creation is disabled in packaged mode.");
+            }
+            return nullptr;
+        }
 
         TAsset* Asset = Manager.CreateAsset<TAsset>(AssetPath, OutError);
         if (!Asset)

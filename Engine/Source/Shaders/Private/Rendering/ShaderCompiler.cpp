@@ -2013,6 +2013,55 @@ bool FShaderCompiler::LoadCompiledStage(
     return true;
 }
 
+bool FShaderCompiler::LoadCompiledStage(
+    const TArray<uint8_t>& BinaryBytes,
+    const TArray<uint8_t>& ReflectionBytes,
+    const FString& DependencyFilePath,
+    EShaderStage Stage,
+    const FString& EntryPoint,
+    const FShaderBindingShifts& BindingShifts,
+    FShaderStageInterface* OutInterface,
+    FShaderStageReflection* OutReflection)
+{
+    if (BinaryBytes.IsEmpty() || ReflectionBytes.IsEmpty() || EntryPoint.IsEmpty()
+        || (Stage != EShaderStage::Vertex
+            && Stage != EShaderStage::Fragment
+            && Stage != EShaderStage::Compute))
+    {
+        TELOS_LOG(LogCore, Error, "[Shaders] Invalid in-memory cooked shader-stage description.");
+        return false;
+    }
+
+    FShaderStageReflection Reflection;
+    if (!ReadShaderReflectionBytes(
+            ReflectionBytes, Stage, EntryPoint, BindingShifts, Reflection))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[Shaders] Could not reconstruct reflection for cooked {} entry '{}'.",
+            GetStageName(Stage), EntryPoint.CStr());
+        return false;
+    }
+
+    if (!DependencyFilePath.IsEmpty()
+        && FFileSystem::IsRegularFile(DependencyFilePath))
+    {
+        if (!ReadSlangDependencies(
+                DependencyFilePath, Reflection.Dependencies))
+        {
+            TELOS_LOG(LogCore, Error,
+                "[Shaders] Cooked dependency metadata is malformed: '{}'.",
+                DependencyFilePath.CStr());
+            return false;
+        }
+    }
+
+    if (OutInterface)
+        *OutInterface = Reflection.Interface;
+    if (OutReflection)
+        *OutReflection = eastl::move(Reflection);
+    return true;
+}
+
 bool FShaderCompiler::CompileProgramToTarget(
     const FShaderCompileDesc& VertexDesc,
     const FShaderCompileDesc& FragmentDesc,

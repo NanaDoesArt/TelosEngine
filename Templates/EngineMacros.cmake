@@ -622,7 +622,10 @@ function(telos_orchestrate_workspace)
     telos_resolve_module_lifetime_policies()
     foreach(PROJ IN LISTS RUNTIME_PROJECTS)
         telos_package_project("${PROJ}")
-        telos_generate_project_shader_cooking(
+    endforeach()
+    telos_generate_engine_shader_cooking()
+    foreach(PROJ IN LISTS RUNTIME_PROJECTS)
+        telos_generate_project_content_packaging(
             "${PROJ}" "${CMAKE_SOURCE_DIR}/Build/Binaries/$<CONFIG>/${PROJ}")
     endforeach()
     telos_finalize_build_tool_dependencies()

@@ -22,8 +22,14 @@ namespace
         std::string SourceIdentityPrefix;
         std::string ProjectRoot;
         std::string OutputRoot;
+        std::string CookedOutput;
         std::string DependencyFile;
         std::string StampFile;
+        std::string ProjectName;
+        std::string SourceContent;
+        std::string PackagePath = "/Project";
+        std::string EngineCooked;
+        bool bPackage = false;
         std::vector<std::string> Backends;
         std::vector<std::string> IncludeDirectories;
         std::vector<std::string> Definitions;
@@ -35,12 +41,21 @@ namespace
             << "Telos ShaderCooker\n"
             << "Discover and cook every Slang shader entry point in a project.\n\n"
             << "Required:\n"
-            << "  --source-root <Project/Content/Shaders>\n"
             << "  --project-root <Project>\n"
             << "  --output-root <Build/Binaries/Config/Project>\n"
+            << "  --cooked-output <Intermediate/.../Shaders>\n"
             << "  --depfile <shader-cook.d>\n"
             << "  --stamp <shader-cook.stamp>\n"
             << "  --backend <Vulkan|Direct3D11|Direct3D12|Metal|OpenGL> (repeatable)\n\n"
+            << "Cook-only input:\n"
+            << "  --source-root <Project/Content/Shaders>\n\n"
+            << "Packaging mode:\n"
+            << "  --package\n"
+            << "  --source-root <Project/Content/Shaders> (optional; missing means no project shaders)\n"
+            << "  --source-content <Project/Content>\n"
+            << "  --project-name <Project>\n"
+            << "  --package-path </Project> (default /Project)\n"
+            << "  --engine-cooked <shared Engine cooked shader staging directory>\n\n"
             << "Optional:\n"
             << "  --source-prefix <identity/path>\n"
             << "Optional (repeatable):\n"
@@ -69,13 +84,24 @@ namespace
                 return false;
             }
 
+            if (Argument == "--package")
+            {
+                OutOptions.bPackage = true;
+                continue;
+            }
+
             std::string* Destination = nullptr;
             if (Argument == "--source-root") Destination = &OutOptions.SourceRoot;
             else if (Argument == "--source-prefix") Destination = &OutOptions.SourceIdentityPrefix;
             else if (Argument == "--project-root") Destination = &OutOptions.ProjectRoot;
             else if (Argument == "--output-root") Destination = &OutOptions.OutputRoot;
+            else if (Argument == "--cooked-output") Destination = &OutOptions.CookedOutput;
             else if (Argument == "--depfile") Destination = &OutOptions.DependencyFile;
             else if (Argument == "--stamp") Destination = &OutOptions.StampFile;
+            else if (Argument == "--project-name") Destination = &OutOptions.ProjectName;
+            else if (Argument == "--source-content") Destination = &OutOptions.SourceContent;
+            else if (Argument == "--package-path") Destination = &OutOptions.PackagePath;
+            else if (Argument == "--engine-cooked") Destination = &OutOptions.EngineCooked;
             else if (Argument == "--backend")
             {
                 std::string Value;
@@ -122,9 +148,14 @@ namespace
             }
         }
 
-        if (OutOptions.SourceRoot.empty() || OutOptions.ProjectRoot.empty()
-            || OutOptions.OutputRoot.empty() || OutOptions.DependencyFile.empty()
-            || OutOptions.StampFile.empty() || OutOptions.Backends.empty())
+        const bool bMissingCookInputs = !OutOptions.bPackage && OutOptions.SourceRoot.empty();
+        const bool bMissingPackageInputs = OutOptions.bPackage
+            && (OutOptions.SourceContent.empty() || OutOptions.ProjectName.empty()
+                || OutOptions.PackagePath.empty());
+        if (bMissingCookInputs || bMissingPackageInputs || OutOptions.ProjectRoot.empty()
+            || OutOptions.OutputRoot.empty() || OutOptions.CookedOutput.empty()
+            || OutOptions.DependencyFile.empty() || OutOptions.StampFile.empty()
+            || OutOptions.Backends.empty())
         {
             std::cerr << "Missing required project shader-cooking arguments.\n";
             PrintUsage();
@@ -178,8 +209,14 @@ int main(int argc, char** argv)
     Desc.SourceIdentityPrefix = FString(Options.SourceIdentityPrefix.c_str());
     Desc.ProjectDirectory = FString(Options.ProjectRoot.c_str());
     Desc.OutputDirectory = FString(Options.OutputRoot.c_str());
+    Desc.CookedShaderDirectory = FString(Options.CookedOutput.c_str());
     Desc.DependencyFilePath = FString(Options.DependencyFile.c_str());
     Desc.StampFilePath = FString(Options.StampFile.c_str());
+    Desc.bPackage = Options.bPackage;
+    Desc.SourceContentDirectory = FString(Options.SourceContent.c_str());
+    Desc.ProjectName = FString(Options.ProjectName.c_str());
+    Desc.PackagePath = FString(Options.PackagePath.c_str());
+    Desc.EngineCookedShaderDirectory = FString(Options.EngineCooked.c_str());
 
     for (const std::string& BackendName : Options.Backends)
     {

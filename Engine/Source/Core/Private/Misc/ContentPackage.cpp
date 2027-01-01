@@ -479,9 +479,6 @@ bool FContentPackageBuilder::Build(
     // Preserve the package's persistent identity from authoritative source
     // content, else from an existing staged package, else emit a stable one.
     FString PersistentID;
-    const FString SourceDescriptorPath = FPaths::Combine(
-        FPaths::Combine(SourceContentDirectory, FString("")),
-        FString(ContentPackageDescriptorFileName));
     const FString OutputDescriptorPath = FPaths::Combine(
         OutputContentDirectory, FString(ContentPackageDescriptorFileName));
     const FString SourceDescriptor = SourceContentDirectory.IsEmpty()
@@ -503,17 +500,19 @@ bool FContentPackageBuilder::Build(
     }
     if (PersistentID.IsEmpty() && FFileSystem::IsRegularFile(OutputDescriptorPath))
     {
+        // The staged descriptor is a generated build artifact. If it is stale or
+        // from an older descriptor format, fall back to a deterministic identity
+        // instead of failing the packaging step.
         FString OutputID;
         bool bPresent = false;
-        if (!ReadPackageDescriptorFile(
-                OutputDescriptorPath, PackagePath, OutputID, bPresent, OutError))
-            return false;
-        if (bPresent)
+        FString IgnoredError;
+        if (ReadPackageDescriptorFile(
+                OutputDescriptorPath, PackagePath, OutputID, bPresent, &IgnoredError)
+            && bPresent)
             PersistentID = OutputID;
     }
     if (PersistentID.IsEmpty())
         PersistentID = GeneratePersistentID(ProjectName, PackagePath);
-    (void)SourceDescriptorPath;
 
     if (FFileSystem::IsDirectory(OutputContentDirectory))
     {

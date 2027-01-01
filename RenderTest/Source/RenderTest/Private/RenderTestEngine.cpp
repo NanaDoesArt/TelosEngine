@@ -7,6 +7,7 @@
 #include "Engine/SceneViewport.h"
 #include "Engine/SceneViewportManager.h"
 #include "Config/ConfigSystem.h"
+#include "Misc/ContentStore.h"
 #include "Misc/FileSystem.h"
 #include "Misc/Paths.h"
 #include "GameFramework/World.h"
@@ -33,63 +34,6 @@
 
 namespace
 {
-    bool ResetGeneratedRenderTestAssets(FString* OutError)
-    {
-        if (OutError)
-            OutError->Empty();
-
-        const FString ProjectDirectory = FConfigSystem::Get().GetProjectDirectory();
-        if (ProjectDirectory.IsEmpty())
-        {
-            if (OutError)
-                *OutError = FString("The project directory is unavailable.");
-            return false;
-        }
-
-        const FString ContentDirectory =
-            FPaths::Combine(ProjectDirectory, FString("Content"));
-        if (!FFileSystem::IsDirectory(ContentDirectory))
-            return true;
-
-        const FString TestAssetDirectory =
-            FPaths::Combine(ContentDirectory, FString("RenderTest"));
-        int32_t RemovedAssetCount = 0;
-        if (FFileSystem::IsDirectory(TestAssetDirectory))
-        {
-            TArray<FString> RelativeAssetFiles;
-            if (!FFileSystem::EnumerateFilesRecursively(
-                    TestAssetDirectory, FString(".tasset"), RelativeAssetFiles, OutError))
-                return false;
-
-            for (const FString& RelativeFile : RelativeAssetFiles)
-            {
-                const FString AssetFile =
-                    FPaths::Combine(TestAssetDirectory, RelativeFile);
-                if (!FFileSystem::ValidatePathWithinDirectory(
-                        ContentDirectory, AssetFile, OutError) ||
-                    !FFileSystem::RemoveFile(AssetFile, OutError))
-                    return false;
-                ++RemovedAssetCount;
-            }
-        }
-
-        const FString PackageDescriptor =
-            FPaths::Combine(ContentDirectory, FString(".tpackage"));
-        bool bDescriptorExists = false;
-        if (!FFileSystem::Exists(PackageDescriptor, bDescriptorExists, OutError))
-            return false;
-        if (bDescriptorExists &&
-            (!FFileSystem::ValidatePathWithinDirectory(
-                 ContentDirectory, PackageDescriptor, OutError) ||
-             !FFileSystem::RemoveFile(PackageDescriptor, OutError)))
-            return false;
-
-        TELOS_LOG(LogCore, Info,
-            "[RenderTest/Assets] Reset {} generated asset file(s) and the test package descriptor.",
-            RemovedAssetCount);
-        return true;
-    }
-
     struct FRenderTestVertex
     {
         float Position[3];
@@ -2169,6 +2113,13 @@ RRenderTestEngine::~RRenderTestEngine() = default;
 
 bool RRenderTestEngine::RunVisualTests()
 {
+    if (FContentStore::Get().IsPackaged())
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest/Visual] Skipping inline-source visual shader fixtures in packaged mode.");
+        return true;
+    }
+
     FRenderDevice* Device = GetRenderDevice();
     IShaderProgramFactory* Factory = GetShaderProgramFactory();
     if (!Device || !Device->IsInitialized() || !Factory)
@@ -2217,16 +2168,6 @@ bool RRenderTestEngine::RunVisualTests()
 
 void RRenderTestEngine::Init()
 {
-    FString ContentResetError;
-    if (!ResetGeneratedRenderTestAssets(&ContentResetError))
-    {
-        TELOS_LOG(LogCore, Error,
-            "[RenderTest/Assets] Could not reset generated test content before mounting: {}",
-            ContentResetError.CStr());
-        RequestExit(1);
-        return;
-    }
-
     RDefaultEngine::Init();
     TELOS_LOG(LogCore, Verbose, "[TRACE] init: RDefaultEngine::Init done");
 
@@ -2470,6 +2411,13 @@ bool RRenderTestEngine::InitializeRenderTests()
 
 bool RRenderTestEngine::RunShaderValidationTests()
 {
+    if (FContentStore::Get().IsPackaged())
+    {
+        TELOS_LOG(LogCore, Info,
+            "[RenderTest/ShaderValidation] Skipping inline-source shader validation tests in packaged mode.");
+        return true;
+    }
+
     FRenderDevice* Device = GetRenderDevice();
     IShaderProgramFactory* Factory = GetShaderProgramFactory();
     if (!Device || !Factory)

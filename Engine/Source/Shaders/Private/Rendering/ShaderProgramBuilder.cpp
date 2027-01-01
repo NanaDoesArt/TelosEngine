@@ -771,13 +771,65 @@ namespace
         return true;
     }
 
-    bool ReadCompiledShader(const FString& OutputPath, TArray<uint8_t>& OutBinary)
+    bool HasInMemoryCookedArtifacts(const FShaderCompileDesc& Desc)
     {
-        if (OutputPath.IsEmpty())
+        return !Desc.BinaryBytes.IsEmpty() || !Desc.ReflectionBytes.IsEmpty();
+    }
+
+    bool HasUsableCookedStage(const FShaderCompileDesc& Desc)
+    {
+        if (HasInMemoryCookedArtifacts(Desc))
+            return !Desc.BinaryBytes.IsEmpty() && !Desc.ReflectionBytes.IsEmpty();
+        return !Desc.OutputPath.IsEmpty();
+    }
+
+    bool LoadCookedStage(
+        const FShaderCompileDesc& Desc,
+        EShaderStage Stage,
+        FShaderStageInterface* OutInterface,
+        FShaderStageReflection* OutReflection)
+    {
+        if (HasInMemoryCookedArtifacts(Desc))
+        {
+            return FShaderCompiler::LoadCompiledStage(
+                Desc.BinaryBytes,
+                Desc.ReflectionBytes,
+                Desc.DependencyFilePath,
+                Stage,
+                Desc.EntryPoint,
+                Desc.BindingShifts,
+                OutInterface,
+                OutReflection);
+        }
+
+        const FString ReflectionPath = Desc.ReflectionPath.IsEmpty()
+            ? FString((std::string(Desc.OutputPath.CStr())
+                + ".reflection.json").c_str())
+            : Desc.ReflectionPath;
+        return FShaderCompiler::LoadCompiledStage(
+            Desc.OutputPath,
+            ReflectionPath,
+            Desc.DependencyFilePath,
+            Stage,
+            Desc.EntryPoint,
+            Desc.BindingShifts,
+            OutInterface,
+            OutReflection);
+    }
+
+    bool ReadCompiledShader(const FShaderCompileDesc& Desc, TArray<uint8_t>& OutBinary)
+    {
+        OutBinary.Empty();
+        if (!Desc.BinaryBytes.IsEmpty())
+        {
+            OutBinary = Desc.BinaryBytes;
+            return !OutBinary.IsEmpty();
+        }
+        if (Desc.OutputPath.IsEmpty())
             return false;
 
         if (!FFileSystem::ReadFile(
-                OutputPath, OutBinary,
+                Desc.OutputPath, OutBinary,
                 static_cast<uint64_t>(TArray<uint8_t>::MaxSize)))
             return false;
         return !OutBinary.IsEmpty();
@@ -891,8 +943,10 @@ namespace
         bool bUseCooked)
     {
         if (Desc.ComputeShader.Stage != EShaderStage::Compute
-            || Desc.ComputeShader.OutputPath.IsEmpty()
-            || (!bUseCooked && !Desc.ComputeShader.IsValid()))
+            || (!bUseCooked
+                ? (Desc.ComputeShader.OutputPath.IsEmpty()
+                    || !Desc.ComputeShader.IsValid())
+                : !HasUsableCookedStage(Desc.ComputeShader)))
         {
             return false;
         }
@@ -908,16 +962,9 @@ namespace
 
         FShaderStageReflection Reflection;
         const bool bStageLoaded = bUseCooked
-            ? FShaderCompiler::LoadCompiledStage(
-                EffectiveDesc.ComputeShader.OutputPath,
-                EffectiveDesc.ComputeShader.ReflectionPath.IsEmpty()
-                    ? FString((std::string(EffectiveDesc.ComputeShader.OutputPath.CStr())
-                        + ".reflection.json").c_str())
-                    : EffectiveDesc.ComputeShader.ReflectionPath,
-                EffectiveDesc.ComputeShader.DependencyFilePath,
+            ? LoadCookedStage(
+                EffectiveDesc.ComputeShader,
                 EShaderStage::Compute,
-                EffectiveDesc.ComputeShader.EntryPoint,
-                EffectiveDesc.ComputeShader.BindingShifts,
                 nullptr, &Reflection)
             : FShaderCompiler::CompileComputeToTarget(
                 EffectiveDesc.ComputeShader, &Reflection);
@@ -931,7 +978,7 @@ namespace
             return false;
 
         TArray<uint8_t> ComputeBinary;
-        if (!ReadCompiledShader(EffectiveDesc.ComputeShader.OutputPath, ComputeBinary))
+        if (!ReadCompiledShader(EffectiveDesc.ComputeShader, ComputeBinary))
             return false;
         TArray<FShaderCombinedSampler> CombinedSamplers;
         if (!LowerSpirvToOpenGL(
@@ -971,13 +1018,18 @@ static bool CreateProgramInternal(
     if (Desc.IsCompute())
         return CompileComputeProgram(Device, Desc, OutProgram, bUseCooked);
 
-    if (Desc.VertexShader.OutputPath.IsEmpty()
-        || Desc.FragmentShader.OutputPath.IsEmpty()
-        || (!bUseCooked
-            && (!Desc.VertexShader.IsValid() || !Desc.FragmentShader.IsValid()))
+    if ((!bUseCooked
+            ? (Desc.VertexShader.OutputPath.IsEmpty()
+                || Desc.FragmentShader.OutputPath.IsEmpty()
+                || !Desc.VertexShader.IsValid()
+                || !Desc.FragmentShader.IsValid())
+            : (!HasUsableCookedStage(Desc.VertexShader)
+                || !HasUsableCookedStage(Desc.FragmentShader)))
         || Desc.VertexShader.Stage != EShaderStage::Vertex
         || Desc.FragmentShader.Stage != EShaderStage::Fragment
-        || Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath)
+        || (!HasInMemoryCookedArtifacts(Desc.VertexShader)
+            && !HasInMemoryCookedArtifacts(Desc.FragmentShader)
+            && Desc.VertexShader.OutputPath == Desc.FragmentShader.OutputPath))
     {
         TELOS_LOG(LogCore, Error,
             "[Shaders] E_SHADER_PROGRAM_DESCRIPTION_INVALID: '{}': graphics programs require valid vertex and pixel stages with distinct output paths.",
@@ -1010,27 +1062,13 @@ static bool CreateProgramInternal(
     FShaderOutputCleanup Cleanup{
         EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader, !bUseCooked};
     const bool bStagesReady = bUseCooked
-        ? FShaderCompiler::LoadCompiledStage(
-            EffectiveDesc.VertexShader.OutputPath,
-            EffectiveDesc.VertexShader.ReflectionPath.IsEmpty()
-                ? FString((std::string(EffectiveDesc.VertexShader.OutputPath.CStr())
-                    + ".reflection.json").c_str())
-                : EffectiveDesc.VertexShader.ReflectionPath,
-            EffectiveDesc.VertexShader.DependencyFilePath,
+        ? LoadCookedStage(
+            EffectiveDesc.VertexShader,
             EShaderStage::Vertex,
-            EffectiveDesc.VertexShader.EntryPoint,
-            EffectiveDesc.VertexShader.BindingShifts,
             &VertexInterface, &VertexReflection)
-            && FShaderCompiler::LoadCompiledStage(
-                EffectiveDesc.FragmentShader.OutputPath,
-                EffectiveDesc.FragmentShader.ReflectionPath.IsEmpty()
-                    ? FString((std::string(EffectiveDesc.FragmentShader.OutputPath.CStr())
-                        + ".reflection.json").c_str())
-                    : EffectiveDesc.FragmentShader.ReflectionPath,
-                EffectiveDesc.FragmentShader.DependencyFilePath,
+            && LoadCookedStage(
+                EffectiveDesc.FragmentShader,
                 EShaderStage::Fragment,
-                EffectiveDesc.FragmentShader.EntryPoint,
-                EffectiveDesc.FragmentShader.BindingShifts,
                 &FragmentInterface, &FragmentReflection)
         : FShaderCompiler::CompileProgramToTarget(
             EffectiveDesc.VertexShader, EffectiveDesc.FragmentShader,
@@ -1075,8 +1113,8 @@ static bool CreateProgramInternal(
 
     TArray<uint8_t> VertexBinary;
     TArray<uint8_t> FragmentBinary;
-    if (!ReadCompiledShader(EffectiveDesc.VertexShader.OutputPath, VertexBinary)
-        || !ReadCompiledShader(EffectiveDesc.FragmentShader.OutputPath, FragmentBinary))
+    if (!ReadCompiledShader(EffectiveDesc.VertexShader, VertexBinary)
+        || !ReadCompiledShader(EffectiveDesc.FragmentShader, FragmentBinary))
     {
         return false;
     }
