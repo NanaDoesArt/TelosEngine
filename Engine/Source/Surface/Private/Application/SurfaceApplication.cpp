@@ -8,14 +8,121 @@
 #include "Render/SurfaceRenderer.h"
 #include "Window/SurfaceWindowManager.h"
 #include "SurfaceCore.h"
+#include "Content/SurfacePlatformServices.h"
 #include "RenderCore/ShaderProgramFactory.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 
 namespace
 {
     FSurfaceApplication* GSurfaceApplication = nullptr;
 }
+
+class FSurfaceApplicationSystemProvider final : public ISurfacePlatformServices
+{
+public:
+    explicit FSurfaceApplicationSystemProvider(FSurfaceWindowManager& InWindowManager)
+        : WindowManager(InWindowManager)
+    {
+    }
+
+    FString GetClipboardText() override
+    {
+        return FApplication::Get().GetClipboardText();
+    }
+
+    void SetClipboardText(const FString& Text) override
+    {
+        FApplication::Get().SetClipboardText(Text);
+    }
+
+    void SetCursor(ESurfaceCursor Cursor) override
+    {
+        ECursorType NativeCursor = ECursorType::Default;
+        switch (Cursor)
+        {
+        case ESurfaceCursor::Text: NativeCursor = ECursorType::Text; break;
+        case ESurfaceCursor::Pointer: NativeCursor = ECursorType::Pointer; break;
+        case ESurfaceCursor::Crosshair: NativeCursor = ECursorType::Crosshair; break;
+        case ESurfaceCursor::Move: NativeCursor = ECursorType::Move; break;
+        case ESurfaceCursor::ResizeAll: NativeCursor = ECursorType::ResizeAll; break;
+        case ESurfaceCursor::ResizeHorizontal: NativeCursor = ECursorType::ResizeHorizontal; break;
+        case ESurfaceCursor::ResizeVertical: NativeCursor = ECursorType::ResizeVertical; break;
+        case ESurfaceCursor::ResizeDiagonalNESW: NativeCursor = ECursorType::ResizeDiagonalNESW; break;
+        case ESurfaceCursor::ResizeDiagonalNWSE: NativeCursor = ECursorType::ResizeDiagonalNWSE; break;
+        case ESurfaceCursor::Wait: NativeCursor = ECursorType::Wait; break;
+        case ESurfaceCursor::NotAllowed: NativeCursor = ECursorType::NotAllowed; break;
+        case ESurfaceCursor::Default:
+        default:
+            break;
+        }
+
+        FApplication::Get().SetCursor(NativeCursor);
+    }
+
+    void ActivateTextInput(float CaretX, float CaretY, float LineHeight) override
+    {
+        SurfaceWindow* Window = WindowManager.GetFocusedWindow();
+        if (!Window || !Window->NativeWindow)
+        {
+            DeactivateTextInput();
+            return;
+        }
+
+        const FWindowId WindowId = Window->NativeWindow->GetId();
+        if (ActiveTextInputWindowId != InvalidWindowId
+            && ActiveTextInputWindowId != WindowId)
+        {
+            DeactivateTextInput();
+        }
+
+        int32 WindowWidth = 0;
+        int32 WindowHeight = 0;
+        Window->NativeWindow->GetSize(WindowWidth, WindowHeight);
+        const FIntPoint ContentSize = Window->GetContentResolution();
+
+        const float ScaleX = ContentSize.X > 0 && WindowWidth > 0
+            ? static_cast<float>(WindowWidth) / static_cast<float>(ContentSize.X)
+            : 1.0f;
+        const float ScaleY = ContentSize.Y > 0 && WindowHeight > 0
+            ? static_cast<float>(WindowHeight) / static_cast<float>(ContentSize.Y)
+            : 1.0f;
+
+        const int32 AreaX = static_cast<int32>(std::floor(CaretX * ScaleX));
+        const int32 AreaY = static_cast<int32>(std::floor(CaretY * ScaleY));
+        const int32 AreaHeight = std::max(
+            1,
+            static_cast<int32>(std::ceil(std::max(1.0f, LineHeight) * ScaleY)));
+
+        Window->NativeWindow->SetTextInputArea(AreaX, AreaY, 1, AreaHeight, 0);
+        Window->NativeWindow->SetTextInputActive(true);
+        ActiveTextInputWindowId = WindowId;
+    }
+
+    void DeactivateTextInput() override
+    {
+        if (ActiveTextInputWindowId == InvalidWindowId)
+            return;
+
+        SurfaceWindow* Window = WindowManager.FindWindow(ActiveTextInputWindowId);
+        if (Window && Window->NativeWindow)
+            Window->NativeWindow->SetTextInputActive(false);
+
+        ActiveTextInputWindowId = InvalidWindowId;
+    }
+
+    void DeactivateForWindow(SurfaceWindow& Window)
+    {
+        if (ActiveTextInputWindowId == Window.GetWindowId())
+            DeactivateTextInput();
+    }
+
+private:
+    FSurfaceWindowManager& WindowManager;
+    FWindowId ActiveTextInputWindowId = InvalidWindowId;
+};
 
 void FSurfaceApplication::Create()
 {
@@ -68,8 +175,11 @@ void FSurfaceApplication::Initialize(
     Device = InDevice;
     ExecuteOnRenderThread = InExecuteOnRenderThread;
     WindowManager = TUniquePtr<FSurfaceWindowManager>(new FSurfaceWindowManager());
+    PlatformServices = TUniquePtr<FSurfaceApplicationSystemProvider>(
+        new FSurfaceApplicationSystemProvider(*WindowManager));
 
     SurfaceRuntime = TUniquePtr<FSurfaceRuntime>(new FSurfaceRuntime());
+    SurfaceRuntime->SetPlatformServices(PlatformServices.Get());
     if (!SurfaceRuntime->Initialize())
     {
         TELOS_LOG(LogCore, Warning,
@@ -119,6 +229,8 @@ void FSurfaceApplication::Shutdown()
             Window->SetWindowHandler(nullptr);
         }
 
+        if (PlatformServices)
+            PlatformServices->DeactivateForWindow(*Window);
         if (WindowManager)
         {
             WindowManager->UnregisterWindow(*Window);
@@ -135,13 +247,13 @@ void FSurfaceApplication::Shutdown()
         Windows.RemoveAt(Windows.Num() - 1);
     }
 
-    WindowManager.Reset();
-
-    // Window content contexts are removed before the runtime; GPU draw-list resources
-    // are retired by the renderer after all windows have been destroyed.
+    // Keep the manager and its platform-services adapter alive while the runtime
+    // releases its contexts; focus teardown may still call DeactivateKeyboard().
     if (SurfaceRuntime)
         SurfaceRuntime->Shutdown();
     SurfaceRuntime.Reset();
+    PlatformServices.Reset();
+    WindowManager.Reset();
 
     if (SurfaceRenderer)
     {
@@ -259,6 +371,8 @@ bool FSurfaceApplication::DestroyWindow(const TSharedRef<SurfaceWindow>& Window)
             continue;
         }
 
+        if (PlatformServices)
+            PlatformServices->DeactivateForWindow(*Window);
         WindowManager->UnregisterWindow(*Window);
 
         ISurfaceWindowHandler* Handler = Window->GetWindowHandler();
