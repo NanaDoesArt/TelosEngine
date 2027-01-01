@@ -2311,6 +2311,74 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     if (!Panel || !Probe)
         return false;
 
+    // Focus loss must release every key held by the content context, even
+    // though the focused DOM element itself remains focused for reactivation.
+    ISurfaceElement* InputProbe = Document->CreateElement(FString("input"));
+    if (!InputProbe)
+        return false;
+    InputProbe->SetAttribute(FString("type"), FString("text"));
+    InputProbe->SetAttribute(
+        FString("style"),
+        FString("position: absolute; left: -1000px; top: -1000px; width: 1px; height: 1px;"));
+    if (!Panel->AppendChild(*InputProbe) || !InputProbe->Focus(false))
+    {
+        if (InputProbe->IsValid())
+            Panel->RemoveChild(*InputProbe);
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not focus the transient input-state probe.");
+        return false;
+    }
+
+    int32_t KeyDownCount = 0;
+    int32_t KeyUpCount = 0;
+    const FSurfaceEventSubscriptionId KeyDownSubscription = InputProbe->AddEventListener(
+        FString("keydown"),
+        [&KeyDownCount](FSurfaceEvent&) { ++KeyDownCount; });
+    const FSurfaceEventSubscriptionId KeyUpSubscription = InputProbe->AddEventListener(
+        FString("keyup"),
+        [&KeyUpCount](FSurfaceEvent&) { ++KeyUpCount; });
+    if (KeyDownSubscription == InvalidSurfaceEventSubscriptionId
+        || KeyUpSubscription == InvalidSurfaceEventSubscriptionId)
+    {
+        if (KeyDownSubscription != InvalidSurfaceEventSubscriptionId)
+            InputProbe->RemoveEventListener(KeyDownSubscription);
+        if (KeyUpSubscription != InvalidSurfaceEventSubscriptionId)
+            InputProbe->RemoveEventListener(KeyUpSubscription);
+        Panel->RemoveChild(*InputProbe);
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not attach transient input-state event probes.");
+        return false;
+    }
+
+    FSurfaceInputEvent ProbeKeyDown;
+    ProbeKeyDown.Type = ESurfaceInputEventType::KeyDown;
+    ProbeKeyDown.Key = ESurfaceKey::A;
+    Context->ProcessInputEvent(ProbeKeyDown);
+
+    FSurfaceInputEvent ProbeFocusLost;
+    ProbeFocusLost.Type = ESurfaceInputEventType::FocusChanged;
+    ProbeFocusLost.bFocused = false;
+    Context->ProcessInputEvent(ProbeFocusLost);
+
+    const bool bWindowFocusReleasedKey =
+        KeyDownCount == 1 && KeyUpCount == 1;
+
+    Context->ProcessInputEvent(ProbeKeyDown);
+    Context->ClearKeyboardFocus();
+    const bool bTargetFocusReleasedKey =
+        KeyDownCount == 2 && KeyUpCount == 2;
+
+    InputProbe->RemoveEventListener(KeyDownSubscription);
+    InputProbe->RemoveEventListener(KeyUpSubscription);
+    Panel->RemoveChild(*InputProbe);
+    if (!bWindowFocusReleasedKey || !bTargetFocusReleasedKey)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] A focus transition left a pressed key active in the content context (window loss={}, target loss={}).",
+            bWindowFocusReleasedKey, bTargetFocusReleasedKey);
+        return false;
+    }
+
     Probe->SetAttribute(FString("id"), FString("surface-contract-probe"));
     Probe->SetAttribute(FString("style"), FString("display: none;"));
     Probe->SetTextContent(FString("Surface DOM contract"));

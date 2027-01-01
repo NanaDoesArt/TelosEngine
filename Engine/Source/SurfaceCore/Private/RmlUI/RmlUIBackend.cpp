@@ -686,14 +686,23 @@ public:
         case ESurfaceInputEventType::KeyDown:
         {
             const Rml::Input::KeyIdentifier Key = ToRmlKey(Event.Key);
-            return Key != Rml::Input::KI_UNKNOWN
-                && !Context->ProcessKeyDown(Key, Modifiers);
+            if (Key == Rml::Input::KI_UNKNOWN)
+                return false;
+
+            if (std::find(PressedKeys.begin(), PressedKeys.end(), Key) == PressedKeys.end())
+                PressedKeys.emplace_back(Key);
+            return !Context->ProcessKeyDown(Key, Modifiers);
         }
         case ESurfaceInputEventType::KeyUp:
         {
             const Rml::Input::KeyIdentifier Key = ToRmlKey(Event.Key);
-            return Key != Rml::Input::KI_UNKNOWN
-                && !Context->ProcessKeyUp(Key, Modifiers);
+            if (Key == Rml::Input::KI_UNKNOWN)
+                return false;
+
+            const auto PressedKey = std::find(PressedKeys.begin(), PressedKeys.end(), Key);
+            if (PressedKey != PressedKeys.end())
+                PressedKeys.erase(PressedKey);
+            return !Context->ProcessKeyUp(Key, Modifiers);
         }
         case ESurfaceInputEventType::TextInput:
             if (Manager.TextInputHandler.CommitText(Event.Text))
@@ -722,10 +731,21 @@ public:
             if (Button < 0)
                 return false;
 
-            const bool bButtonNotConsumed = Event.Type == ESurfaceInputEventType::PointerButtonDown
-                ? Context->ProcessMouseButtonDown(Button, Modifiers)
-                : Context->ProcessMouseButtonUp(Button, Modifiers);
-            return !bButtonNotConsumed;
+            if (Event.Type == ESurfaceInputEventType::PointerButtonDown)
+            {
+                if (std::find(PressedMouseButtons.begin(), PressedMouseButtons.end(), Button)
+                    == PressedMouseButtons.end())
+                {
+                    PressedMouseButtons.emplace_back(Button);
+                }
+                return !Context->ProcessMouseButtonDown(Button, Modifiers);
+            }
+
+            const auto PressedButton = std::find(
+                PressedMouseButtons.begin(), PressedMouseButtons.end(), Button);
+            if (PressedButton != PressedMouseButtons.end())
+                PressedMouseButtons.erase(PressedButton);
+            return !Context->ProcessMouseButtonUp(Button, Modifiers);
         }
         case ESurfaceInputEventType::PointerWheel:
         {
@@ -745,7 +765,10 @@ public:
             return !Context->ProcessMouseLeave();
         case ESurfaceInputEventType::FocusChanged:
             if (!Event.bFocused)
+            {
+                ReleasePressedInputState();
                 Context->ProcessMouseLeave();
+            }
             return false;
         default:
             return false;
@@ -798,6 +821,7 @@ public:
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
         if (Context)
         {
+            ReleasePressedInputState();
             if (Rml::Element* FocusElement = Context->GetFocusElement())
                 FocusElement->Blur();
         }
@@ -806,6 +830,21 @@ public:
     const FString& GetName() const override { return Name; }
 
 private:
+    void ReleasePressedInputState()
+    {
+        // Clear the tracked state before dispatching synthetic releases. A
+        // release callback may re-enter the context or change focus.
+        std::vector<int> MouseButtons = std::move(PressedMouseButtons);
+        std::vector<Rml::Input::KeyIdentifier> Keys = std::move(PressedKeys);
+        PressedMouseButtons.clear();
+        PressedKeys.clear();
+
+        for (auto It = MouseButtons.rbegin(); It != MouseButtons.rend(); ++It)
+            Context->ProcessMouseButtonUp(*It, 0);
+        for (auto It = Keys.rbegin(); It != Keys.rend(); ++It)
+            Context->ProcessKeyUp(*It, 0);
+    }
+
     bool PrepareBackendMarkup(
         const FString& Xml,
         const FString& SourceName,
@@ -880,6 +919,8 @@ private:
     Rml::Context* Context = nullptr;
     FString Name;
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
+    std::vector<Rml::Input::KeyIdentifier> PressedKeys;
+    std::vector<int> PressedMouseButtons;
 };
 
 FSurfaceElementImpl::FSurfaceElementImpl(
