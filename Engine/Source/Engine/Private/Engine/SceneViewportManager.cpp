@@ -5,6 +5,7 @@
 #include "Engine/SceneViewport.h"
 #include "Engine/SceneViewportRenderData.h"
 #include "Application/SurfaceApplication.h"
+#include "Input/SurfaceInputRouter.h"
 #include "GameFramework/World.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "Render/SurfaceTextureViewport.h"
@@ -161,9 +162,10 @@ bool FSceneViewportManager::DestroyViewport(FSceneViewport& Viewport)
             continue;
 
         SurfaceWindow* Window = Entry.Window;
-        if (Window && Window->IsPointerCaptured() && Window->GetViewportManager()
+        FSurfaceInputRouter* InputRouter = Window ? Window->GetInputRouter() : nullptr;
+        if (Window && Window->IsPointerCaptured() && InputRouter
             && Entry.SurfaceLayer.IsValid()
-            && Window->GetViewportManager()->GetCapturedInputTarget() == Entry.SurfaceLayer.Get())
+            && InputRouter->GetCapturedInputTarget() == Entry.SurfaceLayer.Get())
         {
             Window->SetPointerCapture(false);
         }
@@ -207,9 +209,11 @@ void FSceneViewportManager::DestroyAllViewports()
     CurrentPreparedFrame.Reset();
     for (FViewportEntry& Entry : Entries)
     {
-        if (Entry.Window && Entry.Window->IsPointerCaptured() && Entry.Window->GetViewportManager()
+        FSurfaceInputRouter* InputRouter = Entry.Window
+            ? Entry.Window->GetInputRouter() : nullptr;
+        if (Entry.Window && Entry.Window->IsPointerCaptured() && InputRouter
             && Entry.SurfaceLayer.IsValid()
-            && Entry.Window->GetViewportManager()->GetCapturedInputTarget() == Entry.SurfaceLayer.Get())
+            && InputRouter->GetCapturedInputTarget() == Entry.SurfaceLayer.Get())
         {
             Entry.Window->SetPointerCapture(false);
         }
