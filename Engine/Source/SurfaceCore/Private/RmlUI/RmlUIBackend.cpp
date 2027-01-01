@@ -350,6 +350,19 @@ public:
         EventListeners.clear();
     }
 
+    void PruneDetachedEventListeners()
+    {
+        EventListeners.erase(
+            std::remove_if(
+                EventListeners.begin(),
+                EventListeners.end(),
+                [](const std::shared_ptr<FSurfaceEventListenerImpl>& Listener)
+                {
+                    return !Listener || !Listener->IsAttached();
+                }),
+            EventListeners.end());
+    }
+
     ISurfaceElement* WrapElement(Rml::Element* Element)
     {
         if (!Element)
@@ -778,6 +791,7 @@ void FSurfaceElementImpl::SetTextContent(const FString& Text)
         if (!RemovedChild)
             break;
     }
+    OwnerDocument.PruneDetachedEventListeners();
 
     if (NewTextNode)
         Element->AppendChild(std::move(NewTextNode));
@@ -881,14 +895,15 @@ void FSurfaceEventListenerImpl::ProcessEvent(Rml::Event& Event)
 {
     // Keep the listener alive if its callback unsubscribes itself.
     const std::shared_ptr<FSurfaceEventListenerImpl> KeepAlive = shared_from_this();
-    if (!bActive || !Callback)
+    const FSurfaceEventCallback CallbackToInvoke = Callback;
+    if (!bActive || !CallbackToInvoke)
         return;
 
     FSurfaceEvent SurfaceEvent;
     SurfaceEvent.Type = FString(Event.GetType().c_str());
     SurfaceEvent.TargetElement = OwnerDocument.WrapElement(Event.GetTargetElement());
     SurfaceEvent.CurrentElement = OwnerDocument.WrapElement(Event.GetCurrentElement());
-    Callback(SurfaceEvent);
+    CallbackToInvoke(SurfaceEvent);
 
     if (SurfaceEvent.bStopImmediatePropagation)
         Event.StopImmediatePropagation();
@@ -1045,7 +1060,12 @@ bool FSurfaceElementImpl::RemoveChild(ISurfaceElement& Child)
         return false;
 
     Rml::ElementPtr RemovedChild = Element->RemoveChild(NativeChild);
-    return static_cast<bool>(RemovedChild);
+    if (!RemovedChild)
+        return false;
+
+    RemovedChild.reset();
+    OwnerDocument.PruneDetachedEventListeners();
+    return true;
 }
 
 ISurfaceElement* FSurfaceElementImpl::GetParentElement()
