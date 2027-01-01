@@ -178,6 +178,7 @@ public:
 
         Renderer.SetResourceProvider(ResourceProvider);
         FileInterface.SetResourceProvider(ResourceProvider);
+        SystemInterface.SetPlatformServices(PlatformServices);
         Rml::SetSystemInterface(static_cast<Rml::SystemInterface*>(SystemInterface.GetInterface()));
         Rml::SetFileInterface(static_cast<Rml::FileInterface*>(FileInterface.GetInterface()));
         Rml::SetRenderInterface(static_cast<Rml::RenderInterface*>(Renderer.GetInterface()));
@@ -217,6 +218,13 @@ public:
         FileInterface.SetResourceProvider(Provider);
     }
 
+    void SetPlatformServices(ISurfacePlatformServices* Services) override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Mutex);
+        PlatformServices = Services;
+        SystemInterface.SetPlatformServices(Services);
+    }
+
     bool LoadFontFace(const FString& Path, bool bFallback) override
     {
         std::lock_guard<std::recursive_mutex> Lock(Mutex);
@@ -246,6 +254,7 @@ private:
     bool DestroyContextUnlocked(FSurfaceContextImpl& Context);
 
     ISurfaceResourceProvider* ResourceProvider = nullptr;
+    ISurfacePlatformServices* PlatformServices = nullptr;
     std::vector<std::unique_ptr<FSurfaceContextImpl>> Contexts;
     bool bInitialized = false;
     static FRmlUISurfaceRuntimeBackend* GActiveManager;
@@ -546,6 +555,8 @@ void FRmlUISurfaceRuntimeBackend::Shutdown()
         ResourceProvider = nullptr;
         Renderer.SetResourceProvider(nullptr);
         FileInterface.SetResourceProvider(nullptr);
+        PlatformServices = nullptr;
+        SystemInterface.SetPlatformServices(nullptr);
         return;
     }
 
@@ -574,6 +585,8 @@ void FRmlUISurfaceRuntimeBackend::Shutdown()
     ResourceProvider = nullptr;
     Renderer.SetResourceProvider(nullptr);
     FileInterface.SetResourceProvider(nullptr);
+    PlatformServices = nullptr;
+    SystemInterface.SetPlatformServices(nullptr);
     bInitialized = false;
 }
 
