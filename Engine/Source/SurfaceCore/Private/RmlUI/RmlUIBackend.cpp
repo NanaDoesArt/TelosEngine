@@ -179,6 +179,8 @@ public:
         Renderer.SetResourceProvider(ResourceProvider);
         FileInterface.SetResourceProvider(ResourceProvider);
         SystemInterface.SetPlatformServices(PlatformServices);
+        Rml::SetTextInputHandler(
+            static_cast<Rml::TextInputHandler*>(TextInputHandler.GetHandler()));
         Rml::SetSystemInterface(static_cast<Rml::SystemInterface*>(SystemInterface.GetInterface()));
         Rml::SetFileInterface(static_cast<Rml::FileInterface*>(FileInterface.GetInterface()));
         Rml::SetRenderInterface(static_cast<Rml::RenderInterface*>(Renderer.GetInterface()));
@@ -187,6 +189,7 @@ public:
             Rml::SetRenderInterface(nullptr);
             Rml::SetFileInterface(nullptr);
             Rml::SetSystemInterface(nullptr);
+            Rml::SetTextInputHandler(nullptr);
             ResourceProvider = nullptr;
             Renderer.SetResourceProvider(nullptr);
             FileInterface.SetResourceProvider(nullptr);
@@ -244,6 +247,7 @@ public:
 
     mutable std::recursive_mutex Mutex;
     FRmlUISystemInterface SystemInterface;
+    FRmlUITextInputHandler TextInputHandler;
     FRmlUIFileInterface FileInterface;
     FRmlUIRenderInterface Renderer;
 
@@ -347,12 +351,13 @@ public:
                 && !Context->ProcessKeyUp(Key, Modifiers);
         }
         case ESurfaceInputEventType::TextInput:
+            if (Manager.TextInputHandler.CommitText(Event.Text))
+                return true;
             return !Event.Text.IsEmpty()
                 && !Context->ProcessTextInput(Rml::String(Event.Text.CStr()));
         case ESurfaceInputEventType::TextEditing:
-            // RmlUi receives committed UTF-8 through ProcessTextInput. Keep IME
-            // composition from leaking into gameplay while a UI element owns focus.
-            return Context->GetFocusElement() != nullptr;
+            return Manager.TextInputHandler.ProcessTextEditing(
+                Event.Text, Event.TextStart, Event.TextLength);
         case ESurfaceInputEventType::PointerMove:
             return !Context->ProcessMouseMove(
                 static_cast<int>(Event.X),
@@ -578,6 +583,7 @@ void FRmlUISurfaceRuntimeBackend::Shutdown()
     Rml::SetRenderInterface(nullptr);
     Rml::SetFileInterface(nullptr);
     Rml::SetSystemInterface(nullptr);
+    Rml::SetTextInputHandler(nullptr);
 
     if (GActiveManager == this)
         GActiveManager = nullptr;
