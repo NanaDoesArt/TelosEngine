@@ -68,7 +68,7 @@ public:
     {
         return SurfaceContext && SurfaceContext->HasKeyboardFocus();
     }
-    ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent& Event, const FIntPoint& LocalPoint) const override
+    ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent& Event, const FIntPoint&) const override
     {
         if (!SurfaceContext)
             return ESurfaceInputPolicy::PassThrough;
@@ -83,13 +83,15 @@ public:
                 ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
         if (Event.IsNonMousePointer())
         {
-            if (!InputCoordinateSpace.IsValid())
-                return ESurfaceInputPolicy::Observe;
-            const FVector2f PhysicalPoint = InputCoordinateSpace.LogicalToPhysical(
-                FVector2f(static_cast<float>(LocalPoint.X),
-                    static_cast<float>(LocalPoint.Y)));
             const FSurfaceCoordinateSpace ContentSpace = SurfaceContext->GetCoordinateSpace();
-            const FVector2f ContentPoint = ContentSpace.PhysicalToLogical(PhysicalPoint);
+            if (!InputCoordinateSpace.IsValid() || !ContentSpace.IsValid())
+                return ESurfaceInputPolicy::Observe;
+
+            // Match ProcessSurfaceInput exactly: preserve the platform's
+            // fractional window coordinates through density and content scaling.
+            const float Density = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
+            const FVector2f ContentPoint = ContentSpace.PhysicalToLogical(
+                FVector2f(Event.PointerX * Density, Event.PointerY * Density));
             return SurfaceContext->IsPointerOverContentAt(ContentPoint)
                 ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
         }
