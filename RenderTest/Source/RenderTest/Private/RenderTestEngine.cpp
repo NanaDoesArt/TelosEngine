@@ -573,11 +573,65 @@ namespace
             && SendPointer(ESurfaceInputEventType::PointerCancel,
                 ESurfacePointerType::Pen, 440, 7, CenterX, CenterY, 0.0f, false);
 
+        // Exercise the backend's real scroll-container lookup and drag handling
+        // with a temporary overlay. It is removed before the first rendered frame.
+        ISurfaceElement* Panel = Document.GetElementById(FString("surface-panel"));
+        ISurfaceElement* ScrollProbe = Document.CreateElement(FString("div"));
+        ISurfaceElement* ScrollContent = Document.CreateElement(FString("div"));
+        bool bTouchScroll = Panel && ScrollProbe && ScrollContent;
+        if (bTouchScroll)
+        {
+            bTouchScroll =
+                ScrollProbe->SetStyleProperty(FString("position"), FString("absolute"))
+                && ScrollProbe->SetStyleProperty(FString("left"), FString("124px"))
+                && ScrollProbe->SetStyleProperty(FString("top"), FString("48px"))
+                && ScrollProbe->SetStyleProperty(FString("width"), FString("184px"))
+                && ScrollProbe->SetStyleProperty(FString("height"), FString("72px"))
+                && ScrollProbe->SetStyleProperty(FString("overflow-y"), FString("scroll"))
+                && ScrollContent->SetStyleProperty(FString("width"), FString("160px"))
+                && ScrollContent->SetStyleProperty(FString("height"), FString("240px"))
+                && Panel->AppendChild(*ScrollProbe)
+                && ScrollProbe->AppendChild(*ScrollContent)
+                && Context.Update();
+        }
+
+        if (bTouchScroll)
+        {
+            const FSurfaceElementLayout ScrollLayout = ScrollProbe->GetLayout();
+            const FSurfaceElementLayout ContentLayout = ScrollContent->GetLayout();
+            bTouchScroll = ScrollLayout.bHasLayout && ScrollLayout.ClientSize.Y > 0.0f
+                && ScrollLayout.ScrollExtent.Y > ScrollLayout.ClientSize.Y
+                && ContentLayout.bHasLayout;
+            if (bTouchScroll)
+            {
+                const float ScrollX =
+                    ContentLayout.AbsolutePosition.X + ContentLayout.ClientSize.X * 0.5f;
+                const float ScrollY =
+                    ContentLayout.AbsolutePosition.Y + ContentLayout.ClientSize.Y * 0.5f;
+                const bool bScrollSequence =
+                    SendPointer(ESurfaceInputEventType::PointerButtonDown,
+                        ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY, 0.5f, true)
+                    && SendPointer(ESurfaceInputEventType::PointerMove,
+                        ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY - 24.0f, 0.5f, true)
+                    && SendPointer(ESurfaceInputEventType::PointerButtonUp,
+                        ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY - 24.0f, 0.0f, false);
+                const bool bScrollUpdated = Context.Update();
+                bTouchScroll = bScrollSequence && bScrollUpdated
+                    && ScrollProbe->GetLayout().ScrollPosition.Y > 0.0f;
+            }
+        }
+
+        if (Panel && ScrollProbe && ScrollProbe->IsValid())
+        {
+            Panel->RemoveChild(*ScrollProbe);
+            Context.Update();
+        }
+
         for (FSurfaceEventSubscriptionId Id : Subscriptions)
             Target->RemoveEventListener(Id);
 
         const bool bValid = bTouchSequence && bPenSequence
-            && bConcurrentTouchSequence && bPenCancellation
+            && bConcurrentTouchSequence && bPenCancellation && bTouchScroll
             && bMetadataValid && bTouchPrimaryValid
             && bFirstConcurrentTouchPrimary && bSecondConcurrentTouchSecondary
             && bPenMetadataValid
@@ -594,10 +648,10 @@ namespace
         {
             TELOS_LOG(LogCore, Error,
                 "[RenderTest/Surface] Native pointer interaction failed "
-                "(touch={}, pen={}, multi-touch={}, cancel={}, metadata={}, "
+                "(touch={}, pen={}, multi-touch={}, cancel={}, scroll={}, metadata={}, "
                 "down={}, move={}, up={}, cancel-events={}, enter={}, leave={}, click={}, mouse-events={}, capture-move={}, capture-up={}).",
                 bTouchSequence, bPenSequence, bConcurrentTouchSequence, bPenCancellation,
-                bMetadataValid, PointerDownCount, PointerMoveCount, PointerUpCount,
+                bTouchScroll, bMetadataValid, PointerDownCount, PointerMoveCount, PointerUpCount,
                 PointerCancelCount, PointerEnterCount, PointerLeaveCount, ClickCount,
                 MouseEventCount, bCapturedMoveDelivered, bCapturedReleaseDelivered);
         }
