@@ -317,10 +317,21 @@ namespace
             7, EApplicationEventType::PointerMove,
             EPointerDeviceType::Pen, 201, 0,
             200.0f, 100.0f);
-        if (!MultiPointerRouter.RouteSurfaceInput(PenHover, FVector2f(60.0f, 60.0f))
-            || !MultiPointerRouter.RouteSurfaceInput(PenOutside, FVector2f(200.0f, 100.0f))
+        const bool bPenHoverRouted = MultiPointerRouter.RouteSurfaceInput(
+            PenHover, FVector2f(60.0f, 60.0f));
+        const bool bPenOutsideRouted = MultiPointerRouter.RouteSurfaceInput(
+            PenOutside, FVector2f(200.0f, 100.0f));
+        // The outside move is not owned by any input target, so routing returns
+        // false. It must still clear the previous hover owner synchronously.
+        if (!bPenHoverRouted
+            || bPenOutsideRouted
             || PenTarget.PointerHoverGained != 2
-            || PenTarget.PointerHoverLost != 2)
+            || PenTarget.PointerHoverLost != 2
+            || PenTarget.LastPointerHoverEvent.Type != EApplicationEventType::PointerMove
+            || PenTarget.LastPointerHoverEvent.PointerDeviceId != 201
+            || PenTarget.LastPointerHoverEvent.PointerId != 0
+            || PenTarget.LastPointerHoverEvent.PointerX != 200.0f
+            || PenTarget.LastPointerHoverEvent.PointerY != 100.0f)
         {
             return Fail("pen hover cleanup after leaving all targets");
         }
