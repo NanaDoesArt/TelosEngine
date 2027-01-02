@@ -897,6 +897,7 @@ private:
         ESurfacePointerType Type = ESurfacePointerType::Touch;
         uint64_t DeviceId = 0;
         uint64_t PointerId = 0;
+        uint64_t Generation = 0;
         uint64_t PressedButtons = 0;
         bool bPrimary = true;
         bool bGestureMoved = false;
@@ -939,6 +940,7 @@ private:
         State.Type = Event.PointerType;
         State.DeviceId = Event.PointerDeviceId;
         State.PointerId = Event.PointerId;
+        State.Generation = NextPointerStateGeneration++;
         State.bPrimary = !bHasPrimary;
         State.LastPosition = Rml::Vector2f(Event.X, Event.Y);
         State.DownPosition = State.LastPosition;
@@ -1058,6 +1060,8 @@ private:
         int32_t Index = FindPointerState(Event);
         if (Index < 0)
             return;
+        const uint64_t Generation =
+            NonMousePointers[static_cast<std::size_t>(Index)].Generation;
 
         Rml::ObserverPtr<Rml::Element> Previous =
             NonMousePointers[static_cast<std::size_t>(Index)].HoverElement;
@@ -1083,6 +1087,7 @@ private:
 
         Index = FindPointerState(Event);
         if (Index < 0
+            || NonMousePointers[static_cast<std::size_t>(Index)].Generation != Generation
             || NonMousePointers[static_cast<std::size_t>(Index)].HoverElement != Next
             || !Next.get())
         {
@@ -1092,17 +1097,30 @@ private:
         DispatchPointerEvent(Next.get(), "pointerover", Event, Buttons, bPrimary);
         Index = FindPointerState(Event);
         if (Index >= 0
+            && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
             && NonMousePointers[static_cast<std::size_t>(Index)].HoverElement == Next)
         {
             DispatchPointerEvent(Next.get(), "pointerenter", Event, Buttons, bPrimary, false);
         }
     }
 
-    void RemovePointerState(const FSurfaceInputEvent& Event)
+    void RemovePointerStateIfIdle(
+        const FSurfaceInputEvent& Event,
+        uint64_t Generation)
     {
         const int32_t Index = FindPointerState(Event);
-        if (Index >= 0)
+        if (Index < 0)
+            return;
+
+        const FNonMousePointerState& State =
+            NonMousePointers[static_cast<std::size_t>(Index)];
+        if (State.Generation == Generation
+            && State.PressedButtons == 0
+            && !State.CapturedElement.get()
+            && !State.HoverElement.get())
+        {
             NonMousePointers.erase(NonMousePointers.begin() + Index);
+        }
     }
 
     bool ProcessNonMousePointerEvent(const FSurfaceInputEvent& Event)
@@ -1487,6 +1505,7 @@ private:
     std::vector<Rml::Input::KeyIdentifier> PressedKeys;
     std::vector<int> PressedMouseButtons;
     std::vector<FNonMousePointerState> NonMousePointers;
+    uint64_t NextPointerStateGeneration = 1;
 };
 
 FSurfaceElementImpl::FSurfaceElementImpl(
