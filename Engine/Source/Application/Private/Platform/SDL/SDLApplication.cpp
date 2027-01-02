@@ -267,6 +267,7 @@ namespace
         , Id(InId)
         , SDLId(InSDLWindowId)
         , bHeadless(bInHeadless)
+        , bResizable(Definition.bResizable)
         {
             Width = Definition.Width;
             Height = Definition.Height;
@@ -387,6 +388,166 @@ namespace
             {
                 SDL_SetWindowTitle(Window, Title ? Title : "");
             }
+        }
+
+        bool SetSize(int32 NewWidth, int32 NewHeight) override
+        {
+            if (NewWidth <= 0 || NewHeight <= 0)
+                return false;
+
+            if (!Window)
+            {
+                if (!bHeadless)
+                    return false;
+                Width = NewWidth;
+                Height = NewHeight;
+                FramebufferWidth = NewWidth;
+                FramebufferHeight = NewHeight;
+                return true;
+            }
+
+            if (!SDL_SetWindowSize(Window, NewWidth, NewHeight))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SDL] Failed to request window size {}x{}: {}",
+                    NewWidth, NewHeight, SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool GetPosition(int32& OutX, int32& OutY) const override
+        {
+            OutX = PositionX;
+            OutY = PositionY;
+            return Window ? SDL_GetWindowPosition(Window, &OutX, &OutY) : bHeadless;
+        }
+
+        bool SetPosition(int32 X, int32 Y) override
+        {
+            if (!Window)
+            {
+                if (!bHeadless)
+                    return false;
+                PositionX = X;
+                PositionY = Y;
+                return true;
+            }
+
+            if (!SDL_SetWindowPosition(Window, X, Y))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SDL] Failed to request window position {},{}: {}",
+                    X, Y, SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool SetResizable(bool bInResizable) override
+        {
+            if (!Window)
+            {
+                if (!bHeadless)
+                    return false;
+                bResizable = bInResizable;
+                return true;
+            }
+
+            if (!SDL_SetWindowResizable(Window, bInResizable))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SDL] Failed to change window resizability: {}", SDL_GetError());
+                return false;
+            }
+            bResizable = bInResizable;
+            return true;
+        }
+
+        bool Focus() override
+        {
+            if (!Window)
+                return false;
+            if (!SDL_RaiseWindow(Window))
+            {
+                TELOS_LOG(LogCore, Warning,
+                    "[SDL] Failed to raise/focus window: {}", SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool Minimize() override
+        {
+            if (!Window || !SDL_MinimizeWindow(Window))
+            {
+                if (Window)
+                    TELOS_LOG(LogCore, Warning,
+                        "[SDL] Failed to minimize window: {}", SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool Maximize() override
+        {
+            if (!Window || !SDL_MaximizeWindow(Window))
+            {
+                if (Window)
+                    TELOS_LOG(LogCore, Warning,
+                        "[SDL] Failed to maximize window: {}", SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool Restore() override
+        {
+            if (!Window || !SDL_RestoreWindow(Window))
+            {
+                if (Window)
+                    TELOS_LOG(LogCore, Warning,
+                        "[SDL] Failed to restore window: {}", SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool IsFocused() const override
+        {
+            return Window
+                && (SDL_GetWindowFlags(Window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+        }
+
+        bool IsMinimized() const override
+        {
+            return Window
+                && (SDL_GetWindowFlags(Window) & SDL_WINDOW_MINIMIZED) != 0;
+        }
+
+        bool IsMaximized() const override
+        {
+            return Window
+                && (SDL_GetWindowFlags(Window) & SDL_WINDOW_MAXIMIZED) != 0;
+        }
+
+        bool SetFullscreen(bool bFullscreen) override
+        {
+            if (!Window || !SDL_SetWindowFullscreen(Window, bFullscreen))
+            {
+                if (Window)
+                    TELOS_LOG(LogCore, Warning,
+                        "[SDL] Failed to {} fullscreen mode: {}",
+                        bFullscreen ? "enter" : "leave", SDL_GetError());
+                return false;
+            }
+            return true;
+        }
+
+        bool IsFullscreen() const override
+        {
+            return Window
+                && (SDL_GetWindowFlags(Window) & SDL_WINDOW_FULLSCREEN) != 0;
         }
 
         void GetSize(int32& OutWidth, int32& OutHeight) const override
@@ -566,9 +727,12 @@ namespace
         int32 Height = 0;
         int32 FramebufferWidth = 0;
         int32 FramebufferHeight = 0;
+        int32 PositionX = 0;
+        int32 PositionY = 0;
 
         bool bHeadless = false;
         bool bVisible = false;
+        bool bResizable = true;
         bool bShouldClose = false;
         bool bTextInputActive = false;
     };
