@@ -583,6 +583,7 @@ namespace
         bool bScrollLayoutValid = false;
         bool bScrollListenersValid = false;
         FSurfaceElementLayout ScrollProbeLayout;
+        FSurfaceElementLayout ScrollContentLayout;
         int32_t ScrollProbeDownEvents = 0;
         int32_t ScrollProbeMoveEvents = 0;
         int32_t ScrollProbeUpEvents = 0;
@@ -600,12 +601,21 @@ namespace
                 && ScrollProbe->SetStyleProperty(FString("pointer-events"), FString("auto"))
                 && ScrollProbe->SetStyleProperty(FString("background-color"), FString("#263d58"))
                 && ScrollProbe->SetStyleProperty(FString("z-index"), FString("1000"))
+                && ScrollContent->SetStyleProperty(FString("display"), FString("block"))
                 && ScrollContent->SetStyleProperty(FString("width"), FString("160px"))
                 && ScrollContent->SetStyleProperty(FString("height"), FString("240px"))
+                && ScrollContent->SetStyleProperty(
+                    FString("background-color"), FString("#354960"))
                 && Panel->AppendChild(*ScrollProbe)
                 && ScrollProbe->AppendChild(*ScrollContent)
                 && Context.Update();
+            if (bScrollStyleSetup)
+                ScrollContent->SetTextContent(
+                    FString("Surface touch scroll probe content"));
             bTouchScroll = bScrollStyleSetup;
+            if (bTouchScroll)
+                bTouchScroll = ScrollProbe->AppendChild(*ScrollContent)
+                    && Context.Update();
         }
 
         FSurfaceEventCallback RecordScrollProbeEvent = [&](FSurfaceEvent& Event)
@@ -643,11 +653,11 @@ namespace
                 && ScrollEventSubscription != InvalidSurfaceEventSubscriptionId;
 
             ScrollProbeLayout = ScrollProbe->GetLayout();
-            const FSurfaceElementLayout ContentLayout = ScrollContent->GetLayout();
+            ScrollContentLayout = ScrollContent->GetLayout();
             bScrollLayoutValid = ScrollProbeLayout.bHasLayout
                 && ScrollProbeLayout.ClientSize.Y > 0.0f
                 && ScrollProbeLayout.ScrollExtent.Y > ScrollProbeLayout.ClientSize.Y
-                && ContentLayout.bHasLayout;
+                && ScrollContentLayout.bHasLayout;
             bTouchScroll = bScrollListenersValid && bScrollLayoutValid;
             if (bTouchScroll)
             {
@@ -699,10 +709,13 @@ namespace
         {
             TELOS_LOG(LogCore, Error,
                 "[RenderTest/Surface] Touch-scroll probe setup failed "
-                "(elements={}, styles={}, listeners={}, layout={}, client={}, extent={}).",
+                "(elements={}, styles={}, listeners={}, probe-layout={}, content-layout={}, "
+                "client={}, extent={}, content-size={}x{}).",
                 Panel != nullptr && ScrollProbe != nullptr && ScrollContent != nullptr,
-                bScrollStyleSetup, bScrollListenersValid, bScrollLayoutValid,
-                ScrollProbeLayout.ClientSize.Y, ScrollProbeLayout.ScrollExtent.Y);
+                bScrollStyleSetup, bScrollListenersValid,
+                ScrollProbeLayout.bHasLayout, ScrollContentLayout.bHasLayout,
+                ScrollProbeLayout.ClientSize.Y, ScrollProbeLayout.ScrollExtent.Y,
+                ScrollContentLayout.BorderSize.X, ScrollContentLayout.BorderSize.Y);
         }
 
         if (ScrollProbe && ScrollProbe->IsValid())
