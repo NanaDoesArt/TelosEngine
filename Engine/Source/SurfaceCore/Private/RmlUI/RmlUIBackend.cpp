@@ -1159,18 +1159,9 @@ private:
             FSurfaceInputEvent CancelEvent = Event;
             CancelEvent.bPointerInContact = false;
 
-            // A proximity-only pen hover has no active contact to cancel.
+            // Release the old contact before callbacks so a re-entrant down
+            // with the same device/pointer identity starts a new contact generation.
             if (State.PressedButtons != 0)
-            {
-                DispatchPointerEvent(
-                    Recipient.get(), "pointercancel", CancelEvent,
-                    State.PressedButtons, State.bPrimary);
-            }
-
-            Index = FindPointerState(Event);
-            if (Index >= 0
-                && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
-                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration)
             {
                 FNonMousePointerState& Current =
                     NonMousePointers[static_cast<std::size_t>(Index)];
@@ -1178,13 +1169,20 @@ private:
                 Current.CapturedElement = nullptr;
                 Current.PressedElement = nullptr;
                 Current.ScrollContainer = nullptr;
+                Current.bGestureMoved = false;
+
+                DispatchPointerEvent(
+                    Recipient.get(), "pointercancel", CancelEvent,
+                    State.PressedButtons, State.bPrimary);
             }
 
             RefreshPointerActiveClass(Pressed.get());
             Index = FindPointerState(Event);
             if (Index >= 0
                 && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
-                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration)
+                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
+                && NonMousePointers[static_cast<std::size_t>(Index)].LastEvent.Type
+                    == ESurfaceInputEventType::PointerCancel)
             {
                 SetPointerHoverElement(CancelEvent, nullptr);
             }
