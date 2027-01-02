@@ -299,6 +299,24 @@ namespace
         {
             return false;
         }
+
+        // A hovering pen leaving every target must release that target's hover
+        // state without requiring a separate platform proximity event.
+        const FApplicationEvent PenHover = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerMove,
+            EPointerDeviceType::Pen, 201, 0,
+            60.0f, 60.0f);
+        const FApplicationEvent PenOutside = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerMove,
+            EPointerDeviceType::Pen, 201, 0,
+            200.0f, 100.0f);
+        if (!MultiPointerRouter.RouteSurfaceInput(PenHover, FVector2f(60.0f, 60.0f))
+            || !MultiPointerRouter.RouteSurfaceInput(PenOutside, FVector2f(200.0f, 100.0f))
+            || PenTarget.PointerHoverGained != 2
+            || PenTarget.PointerHoverLost != 2)
+        {
+            return false;
+        }
         return true;
     }
 

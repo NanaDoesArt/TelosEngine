@@ -701,13 +701,16 @@ bool FSurfaceInputRouter::RouteNonMousePointer(
                 && NonMousePointers[PointerIndex].CapturedTarget == Captured)
             {
                 NonMousePointers[PointerIndex].CapturedTarget = nullptr;
-                if (NonMousePointers[PointerIndex].Device == EPointerDeviceType::Touch)
-                {
-                    SetPointerHoveredTarget(Event, nullptr);
-                    PointerIndex = FindNonMousePointerState(Event);
-                    if (PointerIndex >= 0)
-                        NonMousePointers.RemoveAt(PointerIndex);
-                }
+            }
+
+            if (NonMousePointers[PointerIndex].Device == EPointerDeviceType::Touch
+                && NonMousePointers[PointerIndex].PressedButtons == 0
+                && !NonMousePointers[PointerIndex].CapturedTarget)
+            {
+                SetPointerHoveredTarget(Event, nullptr);
+                PointerIndex = FindNonMousePointerState(Event);
+                if (PointerIndex >= 0)
+                    NonMousePointers.RemoveAt(PointerIndex);
             }
         }
         return bHandled || Event.Type == EApplicationEventType::PointerMove
