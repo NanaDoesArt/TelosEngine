@@ -1002,6 +1002,7 @@ private:
 
     Rml::Dictionary MakePointerEventParameters(
         const FSurfaceInputEvent& Event,
+        const char* EventName,
         uint64_t Buttons,
         bool bPrimary) const
     {
@@ -1011,9 +1012,8 @@ private:
             Event.PointerType == ESurfacePointerType::Touch ? "touch" : "pen");
         Parameters["pointer_device_id"] = Event.PointerDeviceId;
         Parameters["pointer_id"] = Event.PointerId;
-        Parameters["button"] =
-            (Event.Type == ESurfaceInputEventType::PointerButtonDown
-                || Event.Type == ESurfaceInputEventType::PointerButtonUp)
+        const std::string Type(EventName);
+        Parameters["button"] = (Type == "pointerdown" || Type == "pointerup")
             ? static_cast<int>(Event.PointerButton) : -1;
         Parameters["buttons"] = Buttons;
         Parameters["x"] = Event.X;
@@ -1050,7 +1050,7 @@ private:
             return false;
 
         const Rml::Dictionary Parameters =
-            MakePointerEventParameters(Event, Buttons, bPrimary);
+            MakePointerEventParameters(Event, EventName, Buttons, bPrimary);
         Target->DispatchEvent(EventName, Parameters, true, bBubbles);
         return true;
     }
