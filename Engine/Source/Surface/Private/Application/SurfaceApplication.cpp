@@ -76,37 +76,66 @@ public:
             return;
         }
 
-        const FWindowId WindowId = Window->NativeWindow->GetId();
-        if (ActiveTextInputWindowId != InvalidWindowId
-            && ActiveTextInputWindowId != WindowId)
-        {
-            DeactivateTextInput();
-        }
+        const FWindowId WindowId = Window->GetWindowId();
+        if (bTextInputRequested && RequestedTextInputWindowId != WindowId)
+            StopNativeTextInput();
 
-        int32 WindowWidth = 0;
-        int32 WindowHeight = 0;
-        Window->NativeWindow->GetSize(WindowWidth, WindowHeight);
-        const FIntPoint ContentSize = Window->GetContentResolution();
-
-        const float ScaleX = ContentSize.X > 0 && WindowWidth > 0
-            ? static_cast<float>(WindowWidth) / static_cast<float>(ContentSize.X)
-            : 1.0f;
-        const float ScaleY = ContentSize.Y > 0 && WindowHeight > 0
-            ? static_cast<float>(WindowHeight) / static_cast<float>(ContentSize.Y)
-            : 1.0f;
-
-        const int32 AreaX = static_cast<int32>(std::floor(CaretX * ScaleX));
-        const int32 AreaY = static_cast<int32>(std::floor(CaretY * ScaleY));
-        const int32 AreaHeight = std::max(
-            1,
-            static_cast<int32>(std::ceil(std::max(1.0f, LineHeight) * ScaleY)));
-
-        Window->NativeWindow->SetTextInputArea(AreaX, AreaY, 1, AreaHeight, 0);
-        Window->NativeWindow->SetTextInputActive(true);
-        ActiveTextInputWindowId = WindowId;
+        RequestedTextInputWindowId = WindowId;
+        RequestedCaretX = CaretX;
+        RequestedCaretY = CaretY;
+        RequestedLineHeight = LineHeight;
+        bTextInputRequested = true;
+        bTextInputSuspended = false;
+        ApplyTextInputArea(*Window);
     }
 
     void DeactivateTextInput() override
+    {
+        bTextInputRequested = false;
+        bTextInputSuspended = false;
+        RequestedTextInputWindowId = InvalidWindowId;
+        StopNativeTextInput();
+    }
+
+    // Native focus loss suspends the platform IME but preserves the RmlUi
+    // text-input context and caret request. A real element blur calls
+    // DeactivateTextInput() and clears that request instead.
+    void SuspendTextInputForWindow(SurfaceWindow& Window)
+    {
+        if (!bTextInputRequested
+            || RequestedTextInputWindowId != Window.GetWindowId())
+        {
+            return;
+        }
+
+        bTextInputSuspended = true;
+        StopNativeTextInput();
+    }
+
+    void ResumeTextInputForWindow(SurfaceWindow& Window)
+    {
+        if (!bTextInputRequested || !bTextInputSuspended
+            || RequestedTextInputWindowId != Window.GetWindowId()
+            || WindowManager.GetFocusedWindow() != &Window
+            || !Window.NativeWindow)
+        {
+            return;
+        }
+
+        ApplyTextInputArea(Window);
+    }
+
+    void DeactivateForWindow(SurfaceWindow& Window)
+    {
+        if (RequestedTextInputWindowId == Window.GetWindowId()
+            || ActiveTextInputWindowId == Window.GetWindowId())
+        {
+            DeactivateTextInput();
+        }
+    }
+
+private:
+    void StopNativeTextInput()
     {
         if (ActiveTextInputWindowId == InvalidWindowId)
             return;
@@ -118,15 +147,55 @@ public:
         ActiveTextInputWindowId = InvalidWindowId;
     }
 
-    void DeactivateForWindow(SurfaceWindow& Window)
+    void ApplyTextInputArea(SurfaceWindow& Window)
     {
-        if (ActiveTextInputWindowId == Window.GetWindowId())
-            DeactivateTextInput();
+        if (!bTextInputRequested || !Window.NativeWindow
+            || WindowManager.GetFocusedWindow() != &Window)
+        {
+            bTextInputSuspended = true;
+            StopNativeTextInput();
+            return;
+        }
+
+        const FWindowId WindowId = Window.GetWindowId();
+        if (ActiveTextInputWindowId != InvalidWindowId
+            && ActiveTextInputWindowId != WindowId)
+        {
+            StopNativeTextInput();
+        }
+
+        int32 WindowWidth = 0;
+        int32 WindowHeight = 0;
+        Window.NativeWindow->GetSize(WindowWidth, WindowHeight);
+        const FIntPoint ContentSize = Window.GetContentResolution();
+
+        const float ScaleX = ContentSize.X > 0 && WindowWidth > 0
+            ? static_cast<float>(WindowWidth) / static_cast<float>(ContentSize.X)
+            : 1.0f;
+        const float ScaleY = ContentSize.Y > 0 && WindowHeight > 0
+            ? static_cast<float>(WindowHeight) / static_cast<float>(ContentSize.Y)
+            : 1.0f;
+
+        const int32 AreaX = static_cast<int32>(std::floor(RequestedCaretX * ScaleX));
+        const int32 AreaY = static_cast<int32>(std::floor(RequestedCaretY * ScaleY));
+        const int32 AreaHeight = std::max(
+            1,
+            static_cast<int32>(std::ceil(std::max(1.0f, RequestedLineHeight) * ScaleY)));
+
+        Window.NativeWindow->SetTextInputArea(AreaX, AreaY, 1, AreaHeight, 0);
+        Window.NativeWindow->SetTextInputActive(true);
+        ActiveTextInputWindowId = WindowId;
+        bTextInputSuspended = false;
     }
 
-private:
     FSurfaceWindowManager& WindowManager;
     FWindowId ActiveTextInputWindowId = InvalidWindowId;
+    FWindowId RequestedTextInputWindowId = InvalidWindowId;
+    float RequestedCaretX = 0.0f;
+    float RequestedCaretY = 0.0f;
+    float RequestedLineHeight = 1.0f;
+    bool bTextInputRequested = false;
+    bool bTextInputSuspended = false;
 };
 
 void FSurfaceApplication::Create()
@@ -487,6 +556,9 @@ void FSurfaceApplication::Tick()
                     WindowManager->ClearWindowFocus(*Window);
                 else
                     Window->SetPointerCapture(false);
+                if (PlatformServices)
+                    static_cast<FSurfaceApplicationSystemProvider*>(PlatformServices.Get())
+                        ->SuspendTextInputForWindow(*Window);
                 continue;
             }
 
@@ -581,8 +653,30 @@ void FSurfaceApplication::Tick()
                 || Event.Type == EApplicationEventType::WindowRestored
                 || Event.Type == EApplicationEventType::QuitRequested)
                 continue;
-            if (WindowManager)
-                WindowManager->RouteEvent(Event);
+            if (!WindowManager)
+                continue;
+
+            FSurfaceApplicationSystemProvider* SystemProvider = PlatformServices
+                ? static_cast<FSurfaceApplicationSystemProvider*>(PlatformServices.Get())
+                : nullptr;
+
+            if (Event.Type == EApplicationEventType::WindowFocusChanged
+                && Event.bFocused && SystemProvider)
+            {
+                SurfaceWindow* PreviousFocusedWindow = WindowManager->GetFocusedWindow();
+                if (PreviousFocusedWindow && PreviousFocusedWindow != Window)
+                    SystemProvider->SuspendTextInputForWindow(*PreviousFocusedWindow);
+            }
+
+            WindowManager->RouteEvent(Event);
+
+            if (SystemProvider && Event.Type == EApplicationEventType::WindowFocusChanged)
+            {
+                if (Event.bFocused)
+                    SystemProvider->ResumeTextInputForWindow(*Window);
+                else
+                    SystemProvider->SuspendTextInputForWindow(*Window);
+            }
         }
     }
 }
