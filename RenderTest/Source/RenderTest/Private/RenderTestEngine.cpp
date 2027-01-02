@@ -604,10 +604,12 @@ namespace
                 && ContentLayout.bHasLayout;
             if (bTouchScroll)
             {
+                // Start within the scroll viewport, not halfway down its
+                // taller content. The content midpoint can be outside the hit area.
                 const float ScrollX =
-                    ContentLayout.AbsolutePosition.X + ContentLayout.ClientSize.X * 0.5f;
+                    ScrollLayout.AbsolutePosition.X + ScrollLayout.ClientSize.X * 0.5f;
                 const float ScrollY =
-                    ContentLayout.AbsolutePosition.Y + ContentLayout.ClientSize.Y * 0.5f;
+                    ScrollLayout.AbsolutePosition.Y + ScrollLayout.ClientSize.Y * 0.5f;
                 const bool bScrollSequence =
                     SendPointer(ESurfaceInputEventType::PointerButtonDown,
                         ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY, 0.5f, true)
