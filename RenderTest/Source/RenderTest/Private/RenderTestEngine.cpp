@@ -366,6 +366,7 @@ namespace
         int32_t PointerEnterCount = 0;
         int32_t PointerLeaveCount = 0;
         int32_t ClickCount = 0;
+        int32_t MouseEventCount = 0;
         bool bMetadataValid = true;
         bool bTouchPrimaryValid = false;
         bool bFirstConcurrentTouchPrimary = false;
@@ -374,6 +375,18 @@ namespace
 
         const auto RecordPointerEvent = [&](FSurfaceEvent& Event)
         {
+            if (Event.Type == FString("mousemove")
+                || Event.Type == FString("mousedown")
+                || Event.Type == FString("mouseup")
+                || Event.Type == FString("mouseover")
+                || Event.Type == FString("mouseout")
+                || Event.Type == FString("mouseenter")
+                || Event.Type == FString("mouseleave"))
+            {
+                ++MouseEventCount;
+                return;
+            }
+
             if (!Event.bHasPointerData)
             {
                 bMetadataValid = false;
@@ -442,7 +455,9 @@ namespace
 
         const char* EventNames[] = {
             "pointerdown", "pointermove", "pointerup", "pointercancel",
-            "pointerenter", "pointerleave", "click"
+            "pointerenter", "pointerleave", "click",
+            "mousemove", "mousedown", "mouseup",
+            "mouseover", "mouseout", "mouseenter", "mouseleave"
         };
         std::vector<FSurfaceEventSubscriptionId> Subscriptions;
         for (const char* EventName : EventNames)
@@ -554,16 +569,18 @@ namespace
             && PointerCancelCount == 1
             && PointerEnterCount >= 4
             && PointerLeaveCount >= 4
-            && ClickCount == 3;
+            && ClickCount == 3
+            && MouseEventCount == 0;
         if (!bValid)
         {
             TELOS_LOG(LogCore, Error,
                 "[RenderTest/Surface] Native pointer interaction failed "
                 "(touch={}, pen={}, multi-touch={}, cancel={}, metadata={}, "
-                "down={}, move={}, up={}, cancel-events={}, enter={}, leave={}, click={}).",
+                "down={}, move={}, up={}, cancel-events={}, enter={}, leave={}, click={}, mouse-events={}).",
                 bTouchSequence, bPenSequence, bConcurrentTouchSequence, bPenCancellation,
                 bMetadataValid, PointerDownCount, PointerMoveCount, PointerUpCount,
-                PointerCancelCount, PointerEnterCount, PointerLeaveCount, ClickCount);
+                PointerCancelCount, PointerEnterCount, PointerLeaveCount, ClickCount,
+                MouseEventCount);
         }
         return bValid;
     }
