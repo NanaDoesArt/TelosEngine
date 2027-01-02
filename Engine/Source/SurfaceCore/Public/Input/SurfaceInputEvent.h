@@ -95,7 +95,7 @@ struct FSurfaceInputEvent
     ESurfacePointerType PointerType = ESurfacePointerType::Mouse;
     uint64_t PointerDeviceId = 0;
     uint64_t PointerId = 0;
-    uint32_t PointerButton = 0;
+    uint32_t PointerButton = 0; // zero-based button slot; 0 is primary/contact
     float Pressure = 0.0f;
     float TiltX = 0.0f;
     float TiltY = 0.0f;

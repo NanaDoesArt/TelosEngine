@@ -108,7 +108,7 @@ struct FApplicationEvent
     EPointerDeviceType PointerDevice = EPointerDeviceType::Mouse;
     uint64_t PointerDeviceId = 0;
     uint64_t PointerId = 0;
-    uint32_t PointerButton = 0;
+    uint32_t PointerButton = 0; // zero-based button slot; 0 is primary/contact
     float PointerX = 0.0f;
     float PointerY = 0.0f;
     float PointerDeltaX = 0.0f;

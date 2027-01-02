@@ -1185,7 +1185,9 @@ namespace
                     Event.pbutton.down
                         ? EApplicationEventType::PointerButtonDown
                         : EApplicationEventType::PointerButtonUp,
-                    Event.pbutton.button, OutEvents);
+                    Event.pbutton.button > 0
+                        ? static_cast<uint32_t>(Event.pbutton.button - 1) : 0,
+                    OutEvents);
                 break;
             }
 
