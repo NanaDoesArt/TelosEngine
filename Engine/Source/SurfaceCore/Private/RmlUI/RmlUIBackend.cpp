@@ -2039,6 +2039,50 @@ void FSurfaceEventListenerImpl::ProcessEvent(Rml::Event& Event)
         SurfaceEvent.Pointer.bInContact = Event.GetParameter<bool>("is_in_contact", false);
         SurfaceEvent.Pointer.bEraser = Event.GetParameter<bool>("is_eraser", false);
     }
+
+    const bool bKeyboardEvent = SurfaceEvent.Type == FString("keydown")
+        || SurfaceEvent.Type == FString("keyup")
+        || SurfaceEvent.Type == FString("textinput");
+    if (bKeyboardEvent)
+    {
+        SurfaceEvent.bHasKeyboardData = true;
+        SurfaceEvent.Keyboard.Key = FromRmlKey(static_cast<Rml::Input::KeyIdentifier>(
+            Event.GetParameter<int>("key_identifier",
+                static_cast<int>(Rml::Input::KI_UNKNOWN))));
+        SurfaceEvent.Keyboard.Modifiers = FromRmlModifiers(Event);
+
+        const Rml::String Text =
+            Event.GetParameter<Rml::String>("text", Rml::String());
+        SurfaceEvent.Keyboard.Text = FString(Text.c_str());
+
+        // The active Surface input event carries information that RmlUi's
+        // generic key event parameters intentionally omit (physical key and
+        // native key-repeat state). The scope is re-entrant across callbacks.
+        if (const FSurfaceInputEvent* InputEvent = OwnerDocument.GetCurrentInputEvent())
+        {
+            const bool bMatchingKeyEvent =
+                (SurfaceEvent.Type == FString("keydown")
+                    && InputEvent->Type == ESurfaceInputEventType::KeyDown)
+                || (SurfaceEvent.Type == FString("keyup")
+                    && InputEvent->Type == ESurfaceInputEventType::KeyUp);
+            if (bMatchingKeyEvent)
+            {
+                SurfaceEvent.Keyboard.Key = InputEvent->Key;
+                SurfaceEvent.Keyboard.PhysicalKey = InputEvent->PhysicalKey;
+                SurfaceEvent.Keyboard.Modifiers = InputEvent->Modifiers;
+                SurfaceEvent.Keyboard.bRepeat = InputEvent->bRepeat;
+            }
+            else if (SurfaceEvent.Type == FString("textinput")
+                && InputEvent->Type == ESurfaceInputEventType::TextInput)
+            {
+                SurfaceEvent.Keyboard.Text = InputEvent->Text;
+                SurfaceEvent.Keyboard.TextStart = InputEvent->TextStart;
+                SurfaceEvent.Keyboard.TextLength = InputEvent->TextLength;
+            }
+        }
+    }
+    SurfaceEvent.bFocusVisible = Event.GetParameter<bool>("focus_visible", false);
+
     CallbackToInvoke(SurfaceEvent);
 
     if (SurfaceEvent.bStopImmediatePropagation)
