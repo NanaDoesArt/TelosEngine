@@ -6,6 +6,8 @@
 #include "SurfaceCore.h"
 
 #include <cstdio>
+#include <cmath>
+#include <limits>
 #include <functional>
 
 class FSurfaceContentLayer final : public ISurfaceRenderLayer, public ISurfaceInputTarget
@@ -226,6 +228,99 @@ SurfaceWindow::SurfaceWindow(const FSurfaceWindowDefinition& InDefinition)
 SurfaceWindow::~SurfaceWindow()
 {
     DestroyRenderObjects();
+}
+
+void SurfaceWindow::SetTitle(const FString& Title)
+{
+    Definition.Title = Title;
+    if (NativeWindow)
+        NativeWindow->SetTitle(Title);
+}
+
+bool SurfaceWindow::SetClientSize(const FVector2D& Size)
+{
+    if (!std::isfinite(Size.X) || !std::isfinite(Size.Y)
+        || Size.X <= 0.0f || Size.Y <= 0.0f
+        || Size.X > static_cast<float>(std::numeric_limits<int32>::max())
+        || Size.Y > static_cast<float>(std::numeric_limits<int32>::max()))
+    {
+        return false;
+    }
+
+    const int32 Width = static_cast<int32>(std::lround(Size.X));
+    const int32 Height = static_cast<int32>(std::lround(Size.Y));
+    if (Width <= 0 || Height <= 0)
+        return false;
+
+    if (NativeWindow && !NativeWindow->SetSize(Width, Height))
+        return false;
+
+    Definition.ClientSize = FVector2D(
+        static_cast<float>(Width), static_cast<float>(Height));
+    return true;
+}
+
+FIntPoint SurfaceWindow::GetPosition() const
+{
+    int32 X = 0;
+    int32 Y = 0;
+    if (NativeWindow)
+        NativeWindow->GetPosition(X, Y);
+    return FIntPoint(X, Y);
+}
+
+bool SurfaceWindow::SetPosition(const FIntPoint& Position)
+{
+    return NativeWindow && NativeWindow->SetPosition(Position.X, Position.Y);
+}
+
+bool SurfaceWindow::SetResizable(bool bResizable)
+{
+    if (NativeWindow && !NativeWindow->SetResizable(bResizable))
+        return false;
+
+    Definition.bResizable = bResizable;
+    return true;
+}
+
+bool SurfaceWindow::Focus()
+{
+    return NativeWindow && NativeWindow->Focus();
+}
+
+bool SurfaceWindow::Minimize()
+{
+    return NativeWindow && NativeWindow->Minimize();
+}
+
+bool SurfaceWindow::Maximize()
+{
+    return NativeWindow && NativeWindow->Maximize();
+}
+
+bool SurfaceWindow::Restore()
+{
+    return NativeWindow && NativeWindow->Restore();
+}
+
+bool SurfaceWindow::IsFocused() const
+{
+    return NativeWindow && NativeWindow->IsFocused();
+}
+
+bool SurfaceWindow::IsMaximized() const
+{
+    return NativeWindow && NativeWindow->IsMaximized();
+}
+
+bool SurfaceWindow::SetFullscreen(bool bFullscreen)
+{
+    return NativeWindow && NativeWindow->SetFullscreen(bFullscreen);
+}
+
+bool SurfaceWindow::IsFullscreen() const
+{
+    return NativeWindow && NativeWindow->IsFullscreen();
 }
 
 FSurfaceCoordinateSpace SurfaceWindow::GetGameCoordinateSpace() const
