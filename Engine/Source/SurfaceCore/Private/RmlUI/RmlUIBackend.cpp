@@ -791,6 +791,13 @@ public:
             return nullptr;
         }
 
+        if (!Document->SetProperty("font-family", "\"JetBrains Mono\""))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[SurfaceCore] Could not apply the default JetBrains Mono font to document '{}'.",
+                Path.CStr());
+        }
+
         Documents.emplace_back(
             std::make_unique<FSurfaceDocumentImpl>(Manager, Document));
         return Documents.back().get();
@@ -816,6 +823,13 @@ public:
                 "[SurfaceCore] The translated in-memory document '{}' could not be loaded by the content backend.",
                 SourceName.CStr());
             return nullptr;
+        }
+
+        if (!Document->SetProperty("font-family", "\"JetBrains Mono\""))
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[SurfaceCore] Could not apply the default JetBrains Mono font to in-memory document '{}'.",
+                SourceName.CStr());
         }
 
         Documents.emplace_back(

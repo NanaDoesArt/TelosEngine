@@ -1,6 +1,7 @@
 #include "Surface/EngineSurfaceResourceProvider.h"
 
 #include "AssetManager.h"
+#include "Config/ConfigSystem.h"
 #include "Async/ThreadContext.h"
 #include "Engine/Texture2D.h"
 #include "Misc/ContentStore.h"
@@ -19,6 +20,37 @@ namespace
 {
     constexpr uint64_t MaxSurfaceFileBytes = 64ull * 1024ull * 1024ull;
     constexpr uint32_t MaxSurfaceTextureDimension = std::numeric_limits<uint16_t>::max();
+
+
+    bool NormalizeEngineContentPath(const FString& Source, std::string& OutPath)
+    {
+        OutPath.assign(Source.CStr(), static_cast<std::size_t>(Source.Len()));
+        std::replace(OutPath.begin(), OutPath.end(), '\\\\', '/');
+        constexpr std::string_view AbsolutePrefix = "/Engine/";
+        constexpr std::string_view RelativePrefix = "Engine/";
+        if (OutPath.compare(0, AbsolutePrefix.size(), AbsolutePrefix) == 0)
+            OutPath.erase(0, AbsolutePrefix.size());
+        else if (OutPath.compare(0, RelativePrefix.size(), RelativePrefix) == 0)
+            OutPath.erase(0, RelativePrefix.size());
+        else
+            return false;
+
+        if (OutPath.empty() || OutPath.find(':') != std::string::npos)
+            return false;
+
+        std::size_t SegmentStart = 0;
+        for (std::size_t Index = 0; Index <= OutPath.size(); ++Index)
+        {
+            if (Index != OutPath.size() && OutPath[Index] != '/')
+                continue;
+            const std::string_view Segment(
+                OutPath.data() + SegmentStart, Index - SegmentStart);
+            if (Segment.empty() || Segment == "." || Segment == "..")
+                return false;
+            SegmentStart = Index + 1;
+        }
+        return true;
+    }
 
     bool NormalizePackageRelativePath(const FString& Source, std::string& OutPath)
     {
@@ -116,6 +148,34 @@ bool FEngineSurfaceResourceProvider::LoadFile(
     if (!bValid)
         return false;
 
+    std::string EngineRelativePath;
+    if (NormalizeEngineContentPath(Source, EngineRelativePath))
+    {
+        const FString EngineDirectory = FConfigSystem::Get().GetEngineDirectory();
+        if (EngineDirectory.IsEmpty())
+            return false;
+
+        const FString EngineContentDirectory = FPaths::Combine(
+            EngineDirectory, FString("Content"));
+        const FString AbsolutePath = FPaths::Combine(
+            EngineContentDirectory, FString(EngineRelativePath.c_str()));
+        if (!FFileSystem::ValidatePathWithinDirectory(
+                EngineContentDirectory, AbsolutePath, nullptr))
+        {
+            return false;
+        }
+
+        uint64_t FileSize = 0;
+        if (!FFileSystem::GetFileSize(AbsolutePath, FileSize)
+            || FileSize == 0
+            || FileSize > MaxSurfaceFileBytes
+            || FileSize > static_cast<uint64_t>(TArray<uint8_t>::MaxSize))
+        {
+            return false;
+        }
+        return FFileSystem::ReadFile(AbsolutePath, OutData, MaxSurfaceFileBytes);
+    }
+
     std::string RelativePath;
     if (!NormalizePackageRelativePath(Source, RelativePath))
         return false;
@@ -140,6 +200,7 @@ bool FEngineSurfaceResourceProvider::LoadTexture(
 {
     OutTexture.Size = FIntPoint();
     OutTexture.Pixels.Empty();
+    OutTexture.Sampling = ESurfaceTextureSampling::Linear;
     if (!bValid)
         return false;
 

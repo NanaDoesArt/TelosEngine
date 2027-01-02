@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
 #include "Math/IntRect.h"
+#include "Rendering/SurfaceTextureSampling.h"
 #include "SurfaceCoreLimits.h"
 
 #include <cstdint>
@@ -29,6 +30,7 @@ struct FSurfaceTextureResource
     uint64_t Handle = 0;
     FIntPoint Size;
     TArray<uint8_t> Pixels;
+    ESurfaceTextureSampling Sampling = ESurfaceTextureSampling::Linear;
 };
 
 struct FSurfaceDrawCommand

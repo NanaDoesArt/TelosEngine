@@ -104,6 +104,7 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
                 Entry.Handle = Texture.Handle;
                 Entry.Size = Texture.Size;
                 Entry.Pixels = Texture.Pixels;
+                Entry.Sampling = Texture.Sampling;
             }
         }
 
@@ -178,6 +179,7 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
         }
         Texture.Size = Loaded.Size;
         Texture.Pixels = std::move(Loaded.Pixels);
+        Texture.Sampling = Loaded.Sampling;
 
         const Rml::TextureHandle Handle = static_cast<Rml::TextureHandle>(Texture.Handle);
         if (!Handle || !Textures.emplace(Handle, std::move(Texture)).second)
@@ -223,6 +225,8 @@ struct FRmlUIRenderInterface::FImpl : Rml::RenderInterface
         if (Texture.Handle == 0)
             return 0;
         Texture.Size = FIntPoint(SourceDimensions.x, SourceDimensions.y);
+        // RmlUi-generated glyph atlases contain antialiased coverage.
+        Texture.Sampling = ESurfaceTextureSampling::Linear;
         for (size_t Index = 0; Index < Source.size(); ++Index)
             Texture.Pixels.Add(static_cast<uint8_t>(Source[Index]));
 

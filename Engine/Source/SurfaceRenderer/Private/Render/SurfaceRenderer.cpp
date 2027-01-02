@@ -366,9 +366,12 @@ private:
             return false;
         }
 
+        const ERHIFilter TextureFilter =
+            Source.Sampling == ESurfaceTextureSampling::Nearest
+                ? ERHIFilter::Nearest : ERHIFilter::Linear;
         FRHISamplerDesc Sampler;
-        Sampler.MinFilter = ERHIFilter::Linear;
-        Sampler.MagFilter = ERHIFilter::Linear;
+        Sampler.MinFilter = TextureFilter;
+        Sampler.MagFilter = TextureFilter;
         Sampler.MipFilter = ERHIFilter::Nearest;
         Sampler.AddressU = ERHIAddressMode::ClampToEdge;
         Sampler.AddressV = ERHIAddressMode::ClampToEdge;

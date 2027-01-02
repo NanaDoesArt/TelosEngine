@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Math/IntPoint.h"
+#include "Rendering/SurfaceTextureSampling.h"
 #include "SurfaceCoreLimits.h"
 
 #include <cstdint>
@@ -12,6 +13,7 @@ struct FSurfaceTextureData
 {
     FIntPoint Size;
     TArray<uint8_t> Pixels;
+    ESurfaceTextureSampling Sampling = ESurfaceTextureSampling::Linear;
 };
 
 // Host asset bridge. Implementations may resolve package paths and decode raster

@@ -626,6 +626,23 @@ void REngine::Init()
                     "[Engine] Could not initialize the project Surface resource provider for '{}'; Surface resources will be unavailable.",
                     ContentDirectory.CStr());
             }
+            else if (FSurfaceRuntime* Runtime = FSurfaceApplication::Get().GetSurfaceRuntime())
+            {
+                const bool bLoadedRegular = Runtime->LoadFontFace(
+                    "/Engine/Fonts/JetBrainsMono/JetBrainsMono-Regular.ttf");
+                const bool bLoadedBold = Runtime->LoadFontFace(
+                    "/Engine/Fonts/JetBrainsMono/JetBrainsMono-Bold.ttf");
+                if (!bLoadedRegular || !bLoadedBold)
+                {
+                    TELOS_LOG(LogCore, Warning,
+                        "[Engine] JetBrains Mono could not be fully loaded; Surface documents may need to provide another font.");
+                }
+                else
+                {
+                    TELOS_LOG(LogCore, Info,
+                        "[Engine] Loaded the bundled JetBrains Mono UI font family.");
+                }
+            }
         }
     }
 

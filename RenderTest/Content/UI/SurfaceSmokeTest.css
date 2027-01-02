@@ -29,6 +29,22 @@ body {
     background-color: #76c5d2;
 }
 
+#surface-font-probe {
+    position: absolute;
+    left: 18px;
+    top: 29px;
+    width: 296px;
+    height: 14px;
+    color: #dce8f5;
+    font-size: 11px;
+    line-height: 12px;
+    font-weight: 400;
+}
+
+#surface-font-bold-probe {
+    font-weight: 700;
+}
+
 #texture-swatch {
     position: absolute;
     left: 20px;
