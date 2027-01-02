@@ -487,7 +487,7 @@ namespace
             "opacity", "overflow", "overflow-x", "overflow-y",
             "padding", "padding-bottom", "padding-left", "padding-right",
             "padding-top", "pointer-events", "position", "right",
-            "text-align", "text-decoration", "text-transform",
+            "tab-index", "text-align", "text-decoration", "text-transform",
             "top", "transform", "transition", "vertical-align",
             "visibility", "white-space", "width", "word-break", "z-index"
         };
@@ -756,6 +756,13 @@ namespace
         for (const auto& Attribute : Node.Attributes)
         {
             const std::string& Name = Attribute.first;
+            if (Name == "tabindex"
+                && Attribute.second != "0" && Attribute.second != "-1"
+                && Attribute.second != "auto" && Attribute.second != "none")
+            {
+                Error = "The 'tabindex' attribute supports only 0/auto (sequential focus) and -1/none (programmatic focus only). Positive custom tab orders are not supported.";
+                return false;
+            }
             const bool bGlobal = Contains(GetGlobalAttributes(), Name);
             const bool bDataOrAria =
                 Name.rfind("data-", 0) == 0 || Name.rfind("aria-", 0) == 0;
@@ -815,10 +822,29 @@ namespace
         }
 
         OutMarkup += "<" + Node.Name;
+        const std::string* ExistingStyle = FindAttribute(Node, "style");
+        std::string TranslatedStyle = ExistingStyle ? *ExistingStyle : std::string();
         for (const auto& Attribute : Node.Attributes)
         {
+            if (Attribute.first == "style")
+                continue;
+            if (Attribute.first == "tabindex")
+            {
+                if (!TranslatedStyle.empty() && TranslatedStyle.back() != ';')
+                    TranslatedStyle += ';';
+                TranslatedStyle += "tab-index:";
+                TranslatedStyle += (Attribute.second == "0" || Attribute.second == "auto")
+                    ? "auto;" : "none;";
+                continue;
+            }
             OutMarkup += " " + Attribute.first + "=\"";
             EscapeMarkup(Attribute.second, OutMarkup, true);
+            OutMarkup += "\"";
+        }
+        if (!TranslatedStyle.empty())
+        {
+            OutMarkup += " style=\"";
+            EscapeMarkup(TranslatedStyle, OutMarkup, true);
             OutMarkup += "\"";
         }
         if (bVoidElement)
