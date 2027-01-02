@@ -3,6 +3,7 @@
 #include "RenderTestAssets.h"
 
 #include "Core.h"
+#include "Application/Application.h"
 #include "Engine/Engine.h"
 #include "Engine/SceneViewport.h"
 #include "Engine/SceneViewportManager.h"
@@ -3363,6 +3364,44 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     const bool bTargetFocusReleasedKey =
         KeyDownCount == 4 && KeyUpCount == 3;
 
+    // Clipboard operations are performed by RmlUi's text-input widget through
+    // SurfaceCore's system interface and the active Surface platform service.
+    const FString PreviousClipboard = FApplication::Get().GetClipboardText();
+    InputProbe->SetAttribute(FString("value"), FString("Surface clipboard seed"));
+    bool bClipboardValid = InputProbe->Focus(false);
+    const auto SendClipboardShortcut = [&Context](ESurfaceKey Key, bool bDown)
+    {
+        FSurfaceInputEvent Event;
+        Event.Type = bDown
+            ? ESurfaceInputEventType::KeyDown
+            : ESurfaceInputEventType::KeyUp;
+        Event.Key = Key;
+        Event.Modifiers = ESurfaceInputModifier::Control;
+        return Context->ProcessInputEvent(Event);
+    };
+    if (bClipboardValid)
+    {
+        SendClipboardShortcut(ESurfaceKey::A, true);
+        SendClipboardShortcut(ESurfaceKey::A, false);
+        SendClipboardShortcut(ESurfaceKey::C, true);
+        SendClipboardShortcut(ESurfaceKey::C, false);
+        const FString CopiedText = FApplication::Get().GetClipboardText();
+        const bool bClipboardCopyValid =
+            CopiedText == FString("Surface clipboard seed");
+
+        FApplication::Get().SetClipboardText(FString("Surface paste seed"));
+        SendClipboardShortcut(ESurfaceKey::A, true);
+        SendClipboardShortcut(ESurfaceKey::A, false);
+        SendClipboardShortcut(ESurfaceKey::V, true);
+        SendClipboardShortcut(ESurfaceKey::V, false);
+        const bool bClipboardPasteValid =
+            InputProbe->GetAttribute(FString("value")) == FString("Surface paste seed");
+        bClipboardValid = bClipboardCopyValid && bClipboardPasteValid;
+    }
+
+    // Restore the host clipboard even when the Surface shortcut path fails.
+    FApplication::Get().SetClipboardText(PreviousClipboard);
+
     InputProbe->RemoveEventListener(KeyDownSubscription);
     InputProbe->RemoveEventListener(KeyUpSubscription);
     InputProbe->RemoveEventListener(TextInputSubscription);
@@ -3373,17 +3412,18 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     const bool bImeValid = bImePreeditProcessed && bImeCommitProcessed
         && bImeCancelPreeditProcessed && bImeCancelProcessed;
     if (!bWindowFocusReleasedKey || !bTargetFocusReleasedKey
-        || !bKeyboardTextValid || !bImeValid)
+        || !bKeyboardTextValid || !bImeValid || !bClipboardValid)
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest/Surface] Keyboard/text input regression failed "
             "(window-focus-release={}, target-focus-release={}, key-metadata={}, "
             "repeat={}, key-up-metadata={}, text={}, IME-preedit={}, IME-commit={}, "
-            "IME-cancel-preedit={}, IME-cancel={}, key-down={}, key-up={}, text-input={}).",
+            "IME-cancel-preedit={}, IME-cancel={}, clipboard={}, key-down={}, "
+            "key-up={}, text-input={}).",
             bWindowFocusReleasedKey, bTargetFocusReleasedKey,
             bInitialKeyMetadataValid, bRepeatMetadataValid, bKeyUpMetadataValid,
             bKeyboardTextValid, bImePreeditProcessed, bImeCommitProcessed,
-            bImeCancelPreeditProcessed, bImeCancelProcessed,
+            bImeCancelPreeditProcessed, bImeCancelProcessed, bClipboardValid,
             KeyDownCount, KeyUpCount, TextInputCount);
         return false;
     }
