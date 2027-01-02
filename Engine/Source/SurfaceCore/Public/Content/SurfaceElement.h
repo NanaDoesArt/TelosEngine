@@ -66,6 +66,17 @@ struct FSurfacePointerEventData
     bool bEraser = false;
 };
 
+struct FSurfaceKeyboardEventData
+{
+    ESurfaceKey Key = ESurfaceKey::Unknown;
+    ESurfaceKey PhysicalKey = ESurfaceKey::Unknown;
+    ESurfaceInputModifier Modifiers = ESurfaceInputModifier::None;
+    FString Text;
+    int32_t TextStart = 0;
+    int32_t TextLength = 0;
+    bool bRepeat = false;
+};
+
 struct FSurfaceEvent
 {
     FString Type;
@@ -73,6 +84,9 @@ struct FSurfaceEvent
     ISurfaceElement* CurrentElement = nullptr;
     bool bHasPointerData = false;
     FSurfacePointerEventData Pointer;
+    bool bHasKeyboardData = false;
+    FSurfaceKeyboardEventData Keyboard;
+    bool bFocusVisible = false;
 
     // Set these from the callback to interrupt subsequent event propagation.
     bool bStopPropagation = false;
