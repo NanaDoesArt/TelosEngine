@@ -30,6 +30,13 @@ public:
     virtual bool BuildDrawList(FSurfaceDrawList& OutDrawList) = 0;
 
     virtual bool IsPointerOverContent() const = 0;
+    // Tests a non-mouse pointer position in this context's logical coordinates.
+    // Backends that do not expose element hit-testing may retain the legacy query.
+    virtual bool IsPointerOverContentAt(const FVector2f& LogicalPosition) const
+    {
+        (void)LogicalPosition;
+        return IsPointerOverContent();
+    }
 
     // True while a UI control owns keyboard focus. Surface uses this to keep
     // keyboard/text events from leaking into the underlying scene target.
