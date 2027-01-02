@@ -2603,6 +2603,36 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     Probe->SetAttribute(FString("id"), FString("surface-contract-probe"));
     Probe->SetAttribute(FString("style"), FString("display: none;"));
     Probe->SetTextContent(FString("Surface DOM contract"));
+    ISurfaceElement* LayoutProbe = Document->CreateElement(FString("div"));
+    if (!LayoutProbe
+        || !LayoutProbe->SetStyleProperty(FString("position"), FString("absolute"))
+        || !LayoutProbe->SetStyleProperty(FString("left"), FString("12px"))
+        || !LayoutProbe->SetStyleProperty(FString("top"), FString("14px"))
+        || !LayoutProbe->SetStyleProperty(FString("width"), FString("120px"))
+        || !LayoutProbe->SetStyleProperty(FString("height"), FString("60px"))
+        || !Panel->AppendChild(*LayoutProbe)
+        || !Context->Update())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not create or update the transient element layout probe.");
+        return false;
+    }
+
+    const FSurfaceElementLayout Layout = LayoutProbe->GetLayout();
+    if (!Layout.bHasLayout || !Layout.bVisible
+        || Layout.BorderSize.X <= 0.0f || Layout.BorderSize.Y <= 0.0f
+        || Layout.ClientSize.X <= 0.0f || Layout.ClientSize.Y <= 0.0f
+        || !LayoutProbe->IsPointInside(
+            FVector2f(Layout.AbsolutePosition.X + 1.0f, Layout.AbsolutePosition.Y + 1.0f)))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Surface element layout, visibility or hit-test data was invalid.");
+        return false;
+    }
+    Panel->RemoveChild(*LayoutProbe);
+    if (LayoutProbe->IsValid())
+        return false;
+
     if (!Panel->AppendChild(*Probe)
         || Document->GetElementById(FString("surface-contract-probe")) != Probe
         || Probe->GetParentElement() != Panel

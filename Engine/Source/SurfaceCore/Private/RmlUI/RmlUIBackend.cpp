@@ -184,6 +184,11 @@ public:
     bool IsValid() const override;
     FString GetId() const override;
     FString GetTagName() const override;
+    FSurfaceElementLayout GetLayout() const override;
+    bool IsPointInside(const FVector2f& ContextPoint) const override;
+    bool SetStyleProperty(const FString& Name, const FString& Value) override;
+    void RemoveStyleProperty(const FString& Name) override;
+    void SetScrollPosition(const FVector2f& Position) override;
     FString GetTextContent() const override;
     void SetTextContent(const FString& Text) override;
     bool HasAttribute(const FString& Name) const override;
@@ -959,6 +964,60 @@ FString FSurfaceElementImpl::GetTagName() const
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
     return Element ? FString(Element->GetTagName().c_str()) : FString();
+}
+
+FSurfaceElementLayout FSurfaceElementImpl::GetLayout() const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    FSurfaceElementLayout Result;
+    Rml::Element* NativeElement = Element.get();
+    if (!NativeElement)
+        return Result;
+
+    Result.AbsolutePosition = FVector2f(
+        NativeElement->GetAbsoluteLeft(), NativeElement->GetAbsoluteTop());
+    Result.BorderSize = FVector2f(
+        NativeElement->GetOffsetWidth(), NativeElement->GetOffsetHeight());
+    Result.ClientSize = FVector2f(
+        NativeElement->GetClientWidth(), NativeElement->GetClientHeight());
+    Result.ScrollPosition = FVector2f(
+        NativeElement->GetScrollLeft(), NativeElement->GetScrollTop());
+    Result.ScrollExtent = FVector2f(
+        NativeElement->GetScrollWidth(), NativeElement->GetScrollHeight());
+    Result.bHasLayout = NativeElement->GetNumBoxes() > 0;
+    Result.bVisible = NativeElement->IsVisible(true);
+    return Result;
+}
+
+bool FSurfaceElementImpl::IsPointInside(const FVector2f& ContextPoint) const
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element && Element->IsPointWithinElement(
+        Rml::Vector2f(ContextPoint.X, ContextPoint.Y));
+}
+
+bool FSurfaceElementImpl::SetStyleProperty(
+    const FString& Name,
+    const FString& Value)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    return Element && !Name.IsEmpty() && Element->SetProperty(Name.CStr(), Value.CStr());
+}
+
+void FSurfaceElementImpl::RemoveStyleProperty(const FString& Name)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (Element && !Name.IsEmpty())
+        Element->RemoveProperty(Name.CStr());
+}
+
+void FSurfaceElementImpl::SetScrollPosition(const FVector2f& Position)
+{
+    std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+    if (!Element)
+        return;
+    Element->SetScrollLeft(Position.X);
+    Element->SetScrollTop(Position.Y);
 }
 
 namespace

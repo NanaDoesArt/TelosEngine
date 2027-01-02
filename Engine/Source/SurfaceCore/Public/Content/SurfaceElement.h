@@ -3,11 +3,25 @@
 #include "SurfaceCoreAPI.h"
 #include "Containers/Array.h"
 #include "Containers/String.h"
+#include "Math/Vector2D.h"
 
 #include <cstdint>
 #include <functional>
 
 class ISurfaceElement;
+
+// Resolved element geometry in the owning context's logical coordinate space.
+// BorderSize excludes margins; ClientSize excludes borders and scrollbars.
+struct FSurfaceElementLayout
+{
+    FVector2f AbsolutePosition;
+    FVector2f BorderSize;
+    FVector2f ClientSize;
+    FVector2f ScrollPosition;
+    FVector2f ScrollExtent;
+    bool bHasLayout = false;
+    bool bVisible = false;
+};
 
 struct FSurfaceEvent
 {
@@ -35,6 +49,15 @@ public:
     virtual bool IsValid() const = 0;
     virtual FString GetId() const = 0;
     virtual FString GetTagName() const = 0;
+
+    // Returns current resolved geometry. Call after the owning context Update().
+    virtual FSurfaceElementLayout GetLayout() const = 0;
+    virtual bool IsPointInside(const FVector2f& ContextPoint) const = 0;
+
+    // Direct style overrides, independent of the serialized style attribute.
+    virtual bool SetStyleProperty(const FString& Name, const FString& Value) = 0;
+    virtual void RemoveStyleProperty(const FString& Name) = 0;
+    virtual void SetScrollPosition(const FVector2f& Position) = 0;
 
     // Returns the concatenated text descendants, excluding markup.
     virtual FString GetTextContent() const = 0;
