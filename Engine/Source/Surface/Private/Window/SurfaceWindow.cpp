@@ -241,8 +241,8 @@ bool SurfaceWindow::SetClientSize(const FVector2D& Size)
 {
     if (!std::isfinite(Size.X) || !std::isfinite(Size.Y)
         || Size.X <= 0.0f || Size.Y <= 0.0f
-        || Size.X > static_cast<float>(std::numeric_limits<int32>::max())
-        || Size.Y > static_cast<float>(std::numeric_limits<int32>::max()))
+        || static_cast<double>(Size.X) > static_cast<double>(std::numeric_limits<int32>::max())
+        || static_cast<double>(Size.Y) > static_cast<double>(std::numeric_limits<int32>::max()))
     {
         return false;
     }
