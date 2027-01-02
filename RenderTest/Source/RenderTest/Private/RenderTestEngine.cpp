@@ -3627,6 +3627,109 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         return false;
     }
 
+    // The weak-handle contract also covers whole-document close and whole-context
+    // destruction. These must detach callbacks before their native elements disappear.
+    ISurfaceDocument* CloseProbeDocument = Context->LoadDocumentFromMemory(
+        FString("<surface><body><div id=\"document-close-probe\" /></body></surface>"),
+        FString("[Surface document-close lifetime probe]"));
+    ISurfaceElement* CloseProbeElement = CloseProbeDocument
+        ? CloseProbeDocument->GetElementById(FString("document-close-probe"))
+        : nullptr;
+    if (!CloseProbeDocument || !CloseProbeDocument->IsValid() || !CloseProbeElement)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not create the document-close lifetime probe.");
+        return false;
+    }
+
+    const FSurfaceElementHandle CloseProbeHandle = CloseProbeElement->GetHandle();
+    std::shared_ptr<int> CloseCapturedState = std::make_shared<int>(1);
+    std::weak_ptr<int> WeakCloseCapturedState = CloseCapturedState;
+    const FSurfaceEventSubscriptionId CloseProbeSubscription = CloseProbeElement->AddEventListener(
+        FString("change"),
+        [CloseCapturedState](FSurfaceEvent&) {});
+    CloseCapturedState.reset();
+    if (!CloseProbeHandle.IsValid()
+        || CloseProbeSubscription == InvalidSurfaceEventSubscriptionId)
+    {
+        CloseProbeDocument->Close();
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not attach the document-close lifetime probe.");
+        return false;
+    }
+
+    CloseProbeDocument->Close();
+    const bool bDocumentCloseInvalidated =
+        !CloseProbeDocument->IsValid()
+        && CloseProbeDocument->GetElementById(FString("document-close-probe")) == nullptr
+        && !CloseProbeHandle.IsValid()
+        && CloseProbeHandle.Get() == nullptr
+        && WeakCloseCapturedState.expired();
+    if (!bDocumentCloseInvalidated)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Closing a document did not invalidate its element handles and release event state.");
+        return false;
+    }
+
+    FSurfaceRuntime* Runtime = FSurfaceApplication::Get().GetSurfaceRuntime();
+    FSurfaceContextDesc LifetimeContextDesc;
+    LifetimeContextDesc.Name = FString("SurfaceLifetimeProbeContext");
+    LifetimeContextDesc.CoordinateSpace = Context->GetCoordinateSpace();
+    ISurfaceContext* LifetimeContext =
+        Runtime ? Runtime->CreateContext(LifetimeContextDesc) : nullptr;
+    if (!LifetimeContext)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not create the context-destruction lifetime probe.");
+        return false;
+    }
+
+    ISurfaceDocument* ContextProbeDocument = LifetimeContext->LoadDocumentFromMemory(
+        FString("<surface><body><div id=\"context-destroy-probe\" /></body></surface>"),
+        FString("[Surface context-destroy lifetime probe]"));
+    ISurfaceElement* ContextProbeElement = ContextProbeDocument
+        ? ContextProbeDocument->GetElementById(FString("context-destroy-probe"))
+        : nullptr;
+    if (!ContextProbeDocument || !ContextProbeDocument->IsValid() || !ContextProbeElement)
+    {
+        Runtime->DestroyContext(*LifetimeContext);
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not create the context-destruction document probe.");
+        return false;
+    }
+
+    const FSurfaceElementHandle ContextProbeHandle = ContextProbeElement->GetHandle();
+    std::shared_ptr<int> ContextCapturedState = std::make_shared<int>(1);
+    std::weak_ptr<int> WeakContextCapturedState = ContextCapturedState;
+    const FSurfaceEventSubscriptionId ContextProbeSubscription =
+        ContextProbeElement->AddEventListener(
+            FString("change"),
+            [ContextCapturedState](FSurfaceEvent&) {});
+    ContextCapturedState.reset();
+    if (!ContextProbeHandle.IsValid()
+        || ContextProbeSubscription == InvalidSurfaceEventSubscriptionId)
+    {
+        Runtime->DestroyContext(*LifetimeContext);
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Could not attach the context-destruction lifetime probe.");
+        return false;
+    }
+
+    const bool bContextDestroyed = Runtime->DestroyContext(*LifetimeContext);
+    const bool bContextDestroyInvalidated =
+        bContextDestroyed
+        && !ContextProbeHandle.IsValid()
+        && ContextProbeHandle.Get() == nullptr
+        && WeakContextCapturedState.expired();
+    if (!bContextDestroyInvalidated)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Destroying a context did not invalidate its element handles and release event state (destroyed={}, handle-valid={}, callback-retained={}).",
+            bContextDestroyed, ContextProbeHandle.IsValid(), !WeakContextCapturedState.expired());
+        return false;
+    }
+
     TELOS_LOG(LogCore, Info,
         "[RenderTest/Surface] Loaded the project UI document. "
         "Move the pointer over the right-hand tile to exercise Surface input routing.");
