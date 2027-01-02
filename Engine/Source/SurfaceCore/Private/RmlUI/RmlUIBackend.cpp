@@ -1399,6 +1399,17 @@ private:
             const ESurfacePointerType PointerType =
                 NonMousePointers[static_cast<std::size_t>(Index)].Type;
 
+            // Release element capture before invoking pointerup callbacks. A
+            // re-entrant new down with the same identity must capture its own
+            // hit element rather than inheriting this completed contact.
+            if (bLastButtonReleased)
+            {
+                NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedElement = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].ScrollContainer = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].bGestureMoved = false;
+            }
+
             const bool bHandled = DispatchPointerEvent(
                 Target.get(), "pointerup", Event, Buttons, bPrimary);
 
@@ -1406,8 +1417,7 @@ private:
             if (bClickEligible && Pressed.get() && Index >= 0
                 && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
                 && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
-                && NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons == 0
-                && NonMousePointers[static_cast<std::size_t>(Index)].PressedElement == Pressed)
+                && NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons == 0)
             {
                 DispatchPointerEvent(Pressed.get(), "click", Event, Buttons, bPrimary);
             }
@@ -1418,17 +1428,14 @@ private:
                 && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
                 && NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons == 0)
             {
-                NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement = nullptr;
-                NonMousePointers[static_cast<std::size_t>(Index)].PressedElement = nullptr;
-                NonMousePointers[static_cast<std::size_t>(Index)].ScrollContainer = nullptr;
-                NonMousePointers[static_cast<std::size_t>(Index)].bGestureMoved = false;
                 RefreshPointerActiveClass(Pressed.get());
 
                 if (PointerType == ESurfacePointerType::Touch)
                 {
                     Index = FindPointerState(Event);
                     if (Index >= 0
-                        && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation)
+                        && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                        && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration)
                     {
                         SetPointerHoverElement(Event, nullptr);
                     }
