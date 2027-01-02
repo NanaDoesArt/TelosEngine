@@ -722,6 +722,11 @@ namespace
                 return;
             }
 
+            const SDL_WindowID SDLId = SDLWindow->GetSDLWindowId();
+            for (int32 Index = PenStates.Num() - 1; Index >= 0; --Index)
+                if (PenStates[Index].SDLWindowId == SDLId)
+                    PenStates.RemoveAt(Index);
+
             delete SDLWindow;
         }
 
@@ -803,6 +808,7 @@ namespace
         struct FSDLPenState
         {
             SDL_PenID Id = 0;
+            SDL_WindowID SDLWindowId = 0;
             float X = 0.0f;
             float Y = 0.0f;
             float Pressure = 0.0f;
@@ -1127,6 +1133,7 @@ namespace
                 if (!Window) break;
 
                 FSDLPenState& State = FindOrAddPenState(Event.pmotion.which);
+                State.SDLWindowId = Event.pmotion.windowID;
                 State.X = Event.pmotion.x;
                 State.Y = Event.pmotion.y;
                 State.bInContact = (Event.pmotion.pen_state & SDL_PEN_INPUT_DOWN) != 0;
@@ -1144,6 +1151,7 @@ namespace
                 if (!Window) break;
 
                 FSDLPenState& State = FindOrAddPenState(Event.ptouch.which);
+                State.SDLWindowId = Event.ptouch.windowID;
                 State.X = Event.ptouch.x;
                 State.Y = Event.ptouch.y;
                 State.bInContact = Event.ptouch.down;
@@ -1165,6 +1173,7 @@ namespace
                 if (!Window) break;
 
                 FSDLPenState& State = FindOrAddPenState(Event.pbutton.which);
+                State.SDLWindowId = Event.pbutton.windowID;
                 State.X = Event.pbutton.x;
                 State.Y = Event.pbutton.y;
                 State.bInContact = (Event.pbutton.pen_state & SDL_PEN_INPUT_DOWN) != 0;
@@ -1184,6 +1193,7 @@ namespace
                 if (!Window) break;
 
                 FSDLPenState& State = FindOrAddPenState(Event.paxis.which);
+                State.SDLWindowId = Event.paxis.windowID;
                 State.X = Event.paxis.x;
                 State.Y = Event.paxis.y;
                 State.bInContact = (Event.paxis.pen_state & SDL_PEN_INPUT_DOWN) != 0;
@@ -1213,29 +1223,40 @@ namespace
 
             case SDL_EVENT_PEN_PROXIMITY_OUT:
             {
-                FSDLWindow* Window = FindSDLWindow(Event.pproximity.windowID);
-                if (!Window) break;
-
                 for (int32 Index = 0; Index < PenStates.Num(); ++Index)
                 {
                     if (PenStates[Index].Id != Event.pproximity.which)
                         continue;
 
-                    FSDLPenState State = PenStates[Index];
-                    AddPenPointerEvent(
-                        State, *Window,
-                        State.bInContact
-                            ? EApplicationEventType::PointerCancel
-                            : EApplicationEventType::PointerLeave,
-                        0, OutEvents);
+                    const FSDLPenState State = PenStates[Index];
+                    const SDL_WindowID SDLId = Event.pproximity.windowID != 0
+                        ? Event.pproximity.windowID : State.SDLWindowId;
+                    FSDLWindow* Window = FindSDLWindow(SDLId);
+                    if (Window)
+                    {
+                        FSDLPenState LeaveState = State;
+                        LeaveState.SDLWindowId = SDLId;
+                        AddPenPointerEvent(
+                            LeaveState, *Window,
+                            State.bInContact
+                                ? EApplicationEventType::PointerCancel
+                                : EApplicationEventType::PointerLeave,
+                            0, OutEvents);
+                    }
+                    // Remove the ID even when the owning native window has already
+                    // gone away. A proximity-out event can omit windowID entirely.
                     PenStates.RemoveAt(Index);
                     break;
                 }
                 break;
             }
 
-            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_MOTION:            case SDL_EVENT_MOUSE_MOTION:
             {
+                if (Event.motion.which == SDL_TOUCH_MOUSEID
+                    || Event.motion.which == SDL_PEN_MOUSEID)
+                    break;
+
                 FSDLWindow* Window = FindSDLWindow(Event.motion.windowID);
                 if (!Window) break;
 
@@ -1252,6 +1273,10 @@ namespace
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
             {
+                if (Event.button.which == SDL_TOUCH_MOUSEID
+                    || Event.button.which == SDL_PEN_MOUSEID)
+                    break;
+
                 FSDLWindow* Window = FindSDLWindow(Event.button.windowID);
                 if (!Window) break;
 
@@ -1271,6 +1296,10 @@ namespace
 
             case SDL_EVENT_MOUSE_WHEEL:
             {
+                if (Event.wheel.which == SDL_TOUCH_MOUSEID
+                    || Event.wheel.which == SDL_PEN_MOUSEID)
+                    break;
+
                 float X = Event.wheel.x;
                 float Y = Event.wheel.y;
 

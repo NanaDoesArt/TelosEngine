@@ -29,8 +29,6 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
         if (InputTargets[Index] != &Target)
             continue;
 
-        // Unregister first so focus/hover callbacks can safely trigger teardown
-        // without recursively trying to remove the same target.
         InputTargets.RemoveAt(Index);
         if (FocusedTarget == &Target)
             SetFocusedTarget(nullptr);
@@ -41,6 +39,8 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
         }
         if (HoveredTarget == &Target)
             SetHoveredTarget(nullptr);
+
+        TArray<FApplicationEvent> PointerLeaveEvents;
         for (int32_t PointerIndex = NonMousePointers.Num() - 1;
             PointerIndex >= 0; --PointerIndex)
         {
@@ -52,7 +52,8 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
                 FApplicationEvent LeaveEvent = Pointer.LastEvent;
                 LeaveEvent.Type = EApplicationEventType::PointerLeave;
                 Pointer.HoveredTarget = nullptr;
-                Target.OnSurfacePointerHoverChanged(LeaveEvent, false);
+                ++Pointer.HoverChangeSerial;
+                PointerLeaveEvents.Add(LeaveEvent);
             }
             if (!Pointer.CapturedTarget && !Pointer.HoveredTarget
                 && Pointer.PressedButtons == 0)
@@ -60,6 +61,7 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
                 NonMousePointers.RemoveAt(PointerIndex);
             }
         }
+
         if (FocusBeforeModal == &Target)
             FocusBeforeModal = nullptr;
         if (ActiveModalTarget == &Target)
@@ -70,13 +72,16 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
             if (!FocusedTarget)
                 SetFocusedTarget(ContainsInputTarget(RestoreTarget) ? RestoreTarget : nullptr);
         }
+
+        for (const FApplicationEvent& LeaveEvent : PointerLeaveEvents)
+            Target.OnSurfacePointerHoverChanged(LeaveEvent, false);
         return true;
     }
     return false;
 }
 
 
-FIntPoint FSurfaceInputRouter::ToLogicalPoint(const FVector2f& SurfacePoint) const
+FIntPoint FSurfaceInputRouter::ToLogicalPointFIntPoint FSurfaceInputRouter::ToLogicalPoint(const FVector2f& SurfacePoint) const
 {
     const FVector2f LogicalPoint = CoordinateSpace.PhysicalToLogical(SurfacePoint);
     return FIntPoint(
@@ -124,7 +129,9 @@ void FSurfaceInputRouter::SetPointerHoveredTarget(
     const FApplicationEvent& PointerEvent,
     ISurfaceInputTarget* Target)
 {
-    int32_t Index = FindOrAddNonMousePointerState(PointerEvent);
+    int32_t Index = FindNonMousePointerState(PointerEvent);
+    if (Index < 0)
+        return;
     uint64_t ChangeSerial = ++NonMousePointers[Index].HoverChangeSerial;
     if (NonMousePointers[Index].HoveredTarget == Target)
         return;
@@ -588,6 +595,223 @@ bool FSurfaceInputRouter::RouteNonMousePointer(
         const FIntRect Rect = Target.GetInputRect();
         return FIntPoint(Point.X - Rect.Min.X, Point.Y - Rect.Min.Y);
     };
+
+    ISurfaceInputTarget* ModalTarget = nullptr;
+    for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
+    {
+        ISurfaceInputTarget* Candidate = Targets[Index];
+        if (Candidate && ContainsInputTarget(Candidate) && Candidate->IsInputTargetValid()
+            && Candidate->GetInputPolicy(Event, GetLocalPoint(*Candidate))
+                == ESurfaceInputPolicy::Modal)
+        {
+            ModalTarget = Candidate;
+            break;
+        }
+    }
+    UpdateModalFocus(ModalTarget);
+
+    PointerIndex = FindNonMousePointerState(Event);
+    if (PointerIndex < 0)
+        return false;
+
+    if (ModalTarget && NonMousePointers[PointerIndex].CapturedTarget != ModalTarget)
+        NonMousePointers[PointerIndex].CapturedTarget = nullptr;
+
+    if (Event.Type == EApplicationEventType::PointerButtonDown
+        && Event.PointerButton < 64)
+    {
+        NonMousePointers[PointerIndex].PressedButtons |=
+            (uint64_t(1) << Event.PointerButton);
+    }
+
+    const bool bCancelled = Event.Type == EApplicationEventType::PointerCancel;
+    const bool bLeaving = Event.Type == EApplicationEventType::PointerLeave;
+    if (bCancelled || bLeaving)
+    {
+        ISurfaceInputTarget* Recipient = ModalTarget
+            ? ModalTarget
+            : (NonMousePointers[PointerIndex].CapturedTarget
+                ? NonMousePointers[PointerIndex].CapturedTarget
+                : NonMousePointers[PointerIndex].HoveredTarget);
+        const bool bHadRecipient = Recipient != nullptr;
+        bool bHandled = false;
+        if (Recipient && ContainsInputTarget(Recipient) && Recipient->IsInputTargetValid())
+            bHandled = Recipient->OnSurfaceInput(Event, GetLocalPoint(*Recipient));
+
+        PointerIndex = FindNonMousePointerState(Event);
+        if (PointerIndex >= 0 && bCancelled)
+        {
+            NonMousePointers[PointerIndex].CapturedTarget = nullptr;
+            NonMousePointers[PointerIndex].PressedButtons = 0;
+        }
+        SetPointerHoveredTarget(Event, nullptr);
+
+        PointerIndex = FindNonMousePointerState(Event);
+        if (PointerIndex >= 0)
+        {
+            const FNonMousePointerState& State = NonMousePointers[PointerIndex];
+            if (!State.CapturedTarget && !State.HoveredTarget && State.PressedButtons == 0)
+                NonMousePointers.RemoveAt(PointerIndex);
+        }
+        return bHandled || bHadRecipient;
+    }
+
+    PointerIndex = FindNonMousePointerState(Event);
+    if (PointerIndex < 0)
+        return false;
+
+    ISurfaceInputTarget* Captured = NonMousePointers[PointerIndex].CapturedTarget;
+    if (Captured && (!ContainsInputTarget(Captured) || !Captured->IsInputTargetValid()))
+    {
+        NonMousePointers[PointerIndex].CapturedTarget = nullptr;
+        Captured = nullptr;
+    }
+
+    if (Captured)
+    {
+        SetPointerHoveredTarget(Event, Captured);
+
+        // Hover callbacks may synchronously unregister the capture owner.
+        PointerIndex = FindNonMousePointerState(Event);
+        if (PointerIndex < 0)
+            return false;
+        if (!ContainsInputTarget(Captured) || !Captured->IsInputTargetValid())
+        {
+            NonMousePointers[PointerIndex].CapturedTarget = nullptr;
+            Captured = nullptr;
+        }
+    }
+
+    if (Captured)
+    {
+        const FIntPoint LocalPoint = GetLocalPoint(*Captured);
+        const bool bHandled = Captured->OnSurfaceInput(Event, LocalPoint);
+
+        PointerIndex = FindNonMousePointerState(Event);
+        if (PointerIndex >= 0)
+        {
+            if (Event.Type == EApplicationEventType::PointerButtonUp
+                && Event.PointerButton < 64)
+            {
+                NonMousePointers[PointerIndex].PressedButtons &=
+                    ~(uint64_t(1) << Event.PointerButton);
+            }
+
+            if (NonMousePointers[PointerIndex].PressedButtons == 0
+                && NonMousePointers[PointerIndex].CapturedTarget == Captured)
+            {
+                NonMousePointers[PointerIndex].CapturedTarget = nullptr;
+                if (NonMousePointers[PointerIndex].Device == EPointerDeviceType::Touch)
+                {
+                    SetPointerHoveredTarget(Event, nullptr);
+                    PointerIndex = FindNonMousePointerState(Event);
+                    if (PointerIndex >= 0)
+                        NonMousePointers.RemoveAt(PointerIndex);
+                }
+            }
+        }
+        return bHandled || Event.Type == EApplicationEventType::PointerMove
+            || Event.Type == EApplicationEventType::PointerButtonDown
+            || Event.Type == EApplicationEventType::PointerButtonUp;
+    }
+
+    bool bRouted = false;
+    for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
+    {
+        ISurfaceInputTarget* Target = Targets[Index];
+        if (!Target || !ContainsInputTarget(Target) || !Target->IsInputTargetValid())
+            continue;
+
+        const FIntRect Rect = Target->GetInputRect();
+        const FIntPoint LocalPoint = GetLocalPoint(*Target);
+        const ESurfaceInputPolicy Policy = Target->GetInputPolicy(Event, LocalPoint);
+        const bool bInside = Rect.Contains(Point);
+        if (Policy != ESurfaceInputPolicy::Modal && !bInside)
+            continue;
+        if (Policy == ESurfaceInputPolicy::PassThrough)
+            continue;
+        if (Policy == ESurfaceInputPolicy::Block)
+        {
+            SetPointerHoveredTarget(Event, nullptr);
+            if (Event.Type == EApplicationEventType::PointerButtonDown)
+                SetFocusedTarget(nullptr);
+            return true;
+        }
+
+        ESurfaceInputPolicy UpdatedPolicy = Policy;
+        if (Policy == ESurfaceInputPolicy::Observe)
+        {
+            Target->OnSurfaceInput(Event, LocalPoint);
+            if (!ContainsInputTarget(Target) || !Target->IsInputTargetValid())
+                continue;
+            UpdatedPolicy = Target->GetInputPolicy(Event, LocalPoint);
+        }
+
+        if (UpdatedPolicy == ESurfaceInputPolicy::Block)
+        {
+            SetPointerHoveredTarget(Event, nullptr);
+            if (Event.Type == EApplicationEventType::PointerButtonDown)
+                SetFocusedTarget(nullptr);
+            return true;
+        }
+
+        const bool bOwnsPointer = UpdatedPolicy == ESurfaceInputPolicy::Handle
+            || UpdatedPolicy == ESurfaceInputPolicy::Modal;
+        if (!bOwnsPointer)
+            continue;
+
+        SetPointerHoveredTarget(Event, Target);
+        PointerIndex = FindNonMousePointerState(Event);
+        if (PointerIndex < 0 || !ContainsInputTarget(Target) || !Target->IsInputTargetValid())
+            return false;
+
+        if (Event.Type == EApplicationEventType::PointerButtonDown)
+            SetFocusedTarget(Target);
+        if (!ContainsInputTarget(Target) || !Target->IsInputTargetValid())
+            return true;
+
+        if (Policy != ESurfaceInputPolicy::Observe)
+            Target->OnSurfaceInput(Event, LocalPoint);
+
+        PointerIndex = FindNonMousePointerState(Event);
+        if (PointerIndex >= 0 && Event.Type == EApplicationEventType::PointerButtonDown
+            && ContainsInputTarget(Target) && Target->IsInputTargetValid())
+        {
+            NonMousePointers[PointerIndex].CapturedTarget = Target;
+        }
+
+        bRouted = true;
+        break;
+    }
+
+    PointerIndex = FindNonMousePointerState(Event);
+    if (PointerIndex >= 0 && Event.Type == EApplicationEventType::PointerButtonUp
+        && Event.PointerButton < 64)
+    {
+        NonMousePointers[PointerIndex].PressedButtons &=
+            ~(uint64_t(1) << Event.PointerButton);
+    }
+
+    if (!bRouted)
+    {
+        SetPointerHoveredTarget(Event, nullptr);
+        if (Event.Type == EApplicationEventType::PointerButtonDown)
+            SetFocusedTarget(nullptr);
+    }
+
+    PointerIndex = FindNonMousePointerState(Event);
+    if (PointerIndex >= 0)
+    {
+        const FNonMousePointerState& State = NonMousePointers[PointerIndex];
+        if (State.PressedButtons == 0 && !State.CapturedTarget
+            && State.Device == EPointerDeviceType::Touch)
+        {
+            NonMousePointers.RemoveAt(PointerIndex);
+        }
+    }
+    return bRouted;
+}
+};
 
     ISurfaceInputTarget* ModalTarget = nullptr;
     for (int32_t Index = Targets.Num() - 1; Index >= 0; --Index)
