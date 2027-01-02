@@ -133,6 +133,109 @@ namespace
         default: return -1;
         }
     }
+
+    ESurfaceKey FromRmlKey(Rml::Input::KeyIdentifier Key)
+    {
+        const uint16_t Value = static_cast<uint16_t>(Key);
+        const uint16_t FirstLetter = static_cast<uint16_t>(Rml::Input::KI_A);
+        const uint16_t FirstDigit = static_cast<uint16_t>(Rml::Input::KI_0);
+        const uint16_t FirstFunction = static_cast<uint16_t>(Rml::Input::KI_F1);
+        const uint16_t FirstNumpad = static_cast<uint16_t>(Rml::Input::KI_NUMPAD0);
+
+        if (Value >= FirstLetter
+            && Value <= static_cast<uint16_t>(Rml::Input::KI_Z))
+        {
+            return static_cast<ESurfaceKey>(
+                static_cast<uint16_t>(ESurfaceKey::A) + Value - FirstLetter);
+        }
+        if (Value >= FirstDigit
+            && Value <= static_cast<uint16_t>(Rml::Input::KI_9))
+        {
+            return static_cast<ESurfaceKey>(
+                static_cast<uint16_t>(ESurfaceKey::Num0) + Value - FirstDigit);
+        }
+        if (Value >= FirstFunction
+            && Value <= static_cast<uint16_t>(Rml::Input::KI_F12))
+        {
+            return static_cast<ESurfaceKey>(
+                static_cast<uint16_t>(ESurfaceKey::F1) + Value - FirstFunction);
+        }
+        if (Value >= FirstNumpad
+            && Value <= static_cast<uint16_t>(Rml::Input::KI_NUMPAD9))
+        {
+            return static_cast<ESurfaceKey>(
+                static_cast<uint16_t>(ESurfaceKey::Numpad0) + Value - FirstNumpad);
+        }
+
+        switch (Key)
+        {
+        case Rml::Input::KI_ESCAPE: return ESurfaceKey::Escape;
+        case Rml::Input::KI_RETURN: return ESurfaceKey::Enter;
+        case Rml::Input::KI_TAB: return ESurfaceKey::Tab;
+        case Rml::Input::KI_SPACE: return ESurfaceKey::Space;
+        case Rml::Input::KI_BACK: return ESurfaceKey::Backspace;
+        case Rml::Input::KI_DELETE: return ESurfaceKey::Delete;
+        case Rml::Input::KI_INSERT: return ESurfaceKey::Insert;
+        case Rml::Input::KI_HOME: return ESurfaceKey::Home;
+        case Rml::Input::KI_END: return ESurfaceKey::End;
+        case Rml::Input::KI_PRIOR: return ESurfaceKey::PageUp;
+        case Rml::Input::KI_NEXT: return ESurfaceKey::PageDown;
+        case Rml::Input::KI_LEFT: return ESurfaceKey::Left;
+        case Rml::Input::KI_RIGHT: return ESurfaceKey::Right;
+        case Rml::Input::KI_UP: return ESurfaceKey::Up;
+        case Rml::Input::KI_DOWN: return ESurfaceKey::Down;
+        case Rml::Input::KI_LSHIFT: return ESurfaceKey::LeftShift;
+        case Rml::Input::KI_RSHIFT: return ESurfaceKey::RightShift;
+        case Rml::Input::KI_LCONTROL: return ESurfaceKey::LeftControl;
+        case Rml::Input::KI_RCONTROL: return ESurfaceKey::RightControl;
+        case Rml::Input::KI_LMENU: return ESurfaceKey::LeftAlt;
+        case Rml::Input::KI_RMENU: return ESurfaceKey::RightAlt;
+        case Rml::Input::KI_LWIN: return ESurfaceKey::LeftSuper;
+        case Rml::Input::KI_RWIN: return ESurfaceKey::RightSuper;
+        case Rml::Input::KI_CAPITAL: return ESurfaceKey::CapsLock;
+        case Rml::Input::KI_NUMLOCK: return ESurfaceKey::NumLock;
+        case Rml::Input::KI_SCROLL: return ESurfaceKey::ScrollLock;
+        case Rml::Input::KI_SNAPSHOT: return ESurfaceKey::PrintScreen;
+        case Rml::Input::KI_PAUSE: return ESurfaceKey::Pause;
+        case Rml::Input::KI_APPS: return ESurfaceKey::Menu;
+        case Rml::Input::KI_OEM_MINUS: return ESurfaceKey::Minus;
+        case Rml::Input::KI_OEM_PLUS: return ESurfaceKey::Equals;
+        case Rml::Input::KI_OEM_4: return ESurfaceKey::LeftBracket;
+        case Rml::Input::KI_OEM_6: return ESurfaceKey::RightBracket;
+        case Rml::Input::KI_OEM_5: return ESurfaceKey::Backslash;
+        case Rml::Input::KI_OEM_1: return ESurfaceKey::Semicolon;
+        case Rml::Input::KI_OEM_7: return ESurfaceKey::Apostrophe;
+        case Rml::Input::KI_OEM_3: return ESurfaceKey::Grave;
+        case Rml::Input::KI_OEM_COMMA: return ESurfaceKey::Comma;
+        case Rml::Input::KI_OEM_PERIOD: return ESurfaceKey::Period;
+        case Rml::Input::KI_OEM_2: return ESurfaceKey::Slash;
+        case Rml::Input::KI_DIVIDE: return ESurfaceKey::NumpadDivide;
+        case Rml::Input::KI_MULTIPLY: return ESurfaceKey::NumpadMultiply;
+        case Rml::Input::KI_SUBTRACT: return ESurfaceKey::NumpadMinus;
+        case Rml::Input::KI_ADD: return ESurfaceKey::NumpadPlus;
+        case Rml::Input::KI_NUMPADENTER: return ESurfaceKey::NumpadEnter;
+        case Rml::Input::KI_DECIMAL: return ESurfaceKey::NumpadPeriod;
+        default: return ESurfaceKey::Unknown;
+        }
+    }
+
+    ESurfaceInputModifier FromRmlModifiers(const Rml::Event& Event)
+    {
+        ESurfaceInputModifier Result = ESurfaceInputModifier::None;
+        if (Event.GetParameter<int>("shift_key", 0))
+            Result = Result | ESurfaceInputModifier::Shift;
+        if (Event.GetParameter<int>("ctrl_key", 0))
+            Result = Result | ESurfaceInputModifier::Control;
+        if (Event.GetParameter<int>("alt_key", 0))
+            Result = Result | ESurfaceInputModifier::Alt;
+        if (Event.GetParameter<int>("meta_key", 0))
+            Result = Result | ESurfaceInputModifier::Super;
+        if (Event.GetParameter<int>("caps_lock_key", 0))
+            Result = Result | ESurfaceInputModifier::CapsLock;
+        if (Event.GetParameter<int>("num_lock_key", 0))
+            Result = Result | ESurfaceInputModifier::NumLock;
+        return Result;
+    }
 }
 
 class FSurfaceDocumentImpl;
@@ -259,6 +362,7 @@ public:
     void Show(bool bModal) override;
     void Hide() override;
     void Close() override;
+    const FSurfaceInputEvent* GetCurrentInputEvent() const;
 
     void Invalidate()
     {
@@ -454,6 +558,18 @@ public:
         return bInitialized;
     }
 
+    const FSurfaceInputEvent* GetCurrentInputEvent() const
+    {
+        return CurrentInputEvent;
+    }
+
+    const FSurfaceInputEvent* SetCurrentInputEvent(const FSurfaceInputEvent* Event)
+    {
+        const FSurfaceInputEvent* Previous = CurrentInputEvent;
+        CurrentInputEvent = Event;
+        return Previous;
+    }
+
     ISurfaceContext* CreateContext(const FSurfaceContextDesc& Desc) override;
     bool DestroyContext(ISurfaceContext& Context) override;
 
@@ -571,11 +687,38 @@ private:
     ISurfaceResourceProvider* ResourceProvider = nullptr;
     ISurfacePlatformServices* PlatformServices = nullptr;
     std::vector<std::unique_ptr<FSurfaceContextImpl>> Contexts;
+    const FSurfaceInputEvent* CurrentInputEvent = nullptr;
     bool bInitialized = false;
     static FRmlUISurfaceRuntimeBackend* GActiveManager;
 };
 
 FRmlUISurfaceRuntimeBackend* FRmlUISurfaceRuntimeBackend::GActiveManager = nullptr;
+
+const FSurfaceInputEvent* FSurfaceDocumentImpl::GetCurrentInputEvent() const
+{
+    return Manager.GetCurrentInputEvent();
+}
+
+class FScopedSurfaceInputEvent
+{
+public:
+    FScopedSurfaceInputEvent(
+        FRmlUISurfaceRuntimeBackend& InManager,
+        const FSurfaceInputEvent& Event)
+        : Manager(InManager)
+        , PreviousInputEvent(Manager.SetCurrentInputEvent(&Event))
+    {
+    }
+
+    ~FScopedSurfaceInputEvent()
+    {
+        Manager.SetCurrentInputEvent(PreviousInputEvent);
+    }
+
+private:
+    FRmlUISurfaceRuntimeBackend& Manager;
+    const FSurfaceInputEvent* PreviousInputEvent = nullptr;
+};
 
 class FSurfaceContextImpl : public ISurfaceContext
 {
@@ -712,6 +855,7 @@ public:
         if (bNonMousePointerEvent && Event.PointerType != ESurfacePointerType::Mouse)
             return ProcessNonMousePointerEvent(Event);
 
+        FScopedSurfaceInputEvent ActiveInputEvent(Manager, Event);
         const int Modifiers = ToRmlModifiers(Event.Modifiers);
         switch (Event.Type)
         {
