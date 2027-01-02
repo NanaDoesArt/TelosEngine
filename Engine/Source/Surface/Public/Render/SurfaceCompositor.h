@@ -53,6 +53,11 @@ public:
     void Render(FSurfaceRenderContext& Context);
 
 private:
+    bool HasOpaqueFullscreenBase(
+        const FSurfaceRenderContext& Context,
+        const TArray<ISurfaceRenderLayer*>& LayerSnapshot) const;
+
     TArray<ISurfaceRenderLayer*> Layers;
+    bool bRendering = false;
     FRDGBuilder RenderGraph;
 };

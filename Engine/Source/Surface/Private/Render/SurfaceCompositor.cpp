@@ -52,16 +52,68 @@ bool FSurfaceCompositor::ContainsLayer(const ISurfaceRenderLayer* Layer) const
 
 bool FSurfaceCompositor::HasOpaqueFullscreenBase(const FSurfaceRenderContext& Context) const
 {
-    return !Layers.IsEmpty() && Layers[0]
-        && Layers[0]->CoversSurfaceOpaque(Context);
+    const TArray<ISurfaceRenderLayer*> LayerSnapshot = Layers;
+    return HasOpaqueFullscreenBase(Context, LayerSnapshot);
+}
+
+bool FSurfaceCompositor::HasOpaqueFullscreenBase(
+    const FSurfaceRenderContext& Context,
+    const TArray<ISurfaceRenderLayer*>& LayerSnapshot) const
+{
+    // Coverage queries are virtual callbacks too. A layer may unregister itself
+    // while answering; continue to the next still-registered snapshot entry.
+    for (ISurfaceRenderLayer* Layer : LayerSnapshot)
+    {
+        if (!Layer || !ContainsLayer(Layer))
+            continue;
+
+        const bool bCoversSurface = Layer->CoversSurfaceOpaque(Context);
+        if (ContainsLayer(Layer))
+            return bCoversSurface;
+    }
+    return false;
 }
 
 void FSurfaceCompositor::Render(FSurfaceRenderContext& Context)
 {
+    if (bRendering)
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[Surface] Ignored a re-entrant compositor Render call.");
+        return;
+    }
+
+    struct FRenderingGuard
+    {
+        bool& bRendering;
+        explicit FRenderingGuard(bool& InFlag) : bRendering(InFlag) { bRendering = true; }
+        ~FRenderingGuard() { bRendering = false; }
+    } RenderingGuard(bRendering);
+
     FRenderDevice* Device = Context.Target.GetRenderDevice();
     if (!Device || !Device->IsInitialized())
         return;
 
+    // Layer callbacks may add or remove composition members. Render only the
+    // ordered membership captured at frame start, checking live registration
+    // before every dereference. Additions therefore begin on the next frame.
+    const TArray<ISurfaceRenderLayer*> LayerSnapshot = Layers;
+    const bool bSkipBackgroundClear =
+        HasOpaqueFullscreenBase(Context, LayerSnapshot);
+
+    int32_t FirstLayerIndex = -1;
+    int32_t LastLayerIndex = -1;
+    for (int32_t Index = 0; Index < LayerSnapshot.Num(); ++Index)
+    {
+        ISurfaceRenderLayer* Layer = LayerSnapshot[Index];
+        if (!Layer || !ContainsLayer(Layer))
+            continue;
+        if (FirstLayerIndex < 0)
+            FirstLayerIndex = Index;
+        LastLayerIndex = Index;
+    }
+
+    const bool bHasLayers = LastLayerIndex >= 0;
     RenderGraph.ReleaseAll();
     FRDGTextureRef Output = RenderGraph.RegisterExternalRenderTarget(Context.Target);
     if (!Output)
@@ -71,13 +123,6 @@ void FSurfaceCompositor::Render(FSurfaceRenderContext& Context)
         return;
     }
 
-    int32_t LastLayerIndex = -1;
-    for (int32_t Index = 0; Index < Layers.Num(); ++Index)
-        if (Layers[Index])
-            LastLayerIndex = Index;
-
-    const bool bHasLayers = LastLayerIndex >= 0;
-    const bool bSkipBackgroundClear = HasOpaqueFullscreenBase(Context);
     if (!bSkipBackgroundClear || !bHasLayers)
     {
         FRDGPassDesc ClearPass;
@@ -107,20 +152,33 @@ void FSurfaceCompositor::Render(FSurfaceRenderContext& Context)
         }
     }
 
-    for (int32_t Index = 0; Index < Layers.Num(); ++Index)
+    for (int32_t Index = 0; Index < LayerSnapshot.Num(); ++Index)
     {
-        ISurfaceRenderLayer* Layer = Layers[Index];
-        if (!Layer)
+        ISurfaceRenderLayer* Layer = LayerSnapshot[Index];
+        if (!Layer || !ContainsLayer(Layer))
             continue;
 
-        const bool bFinalLayer = Index == LastLayerIndex;
-        const bool bClearBeforeDraw = bSkipBackgroundClear && Index == 0;
+        bool bHasLaterLayer = false;
+        for (int32_t LaterIndex = Index + 1;
+             LaterIndex < LayerSnapshot.Num(); ++LaterIndex)
+        {
+            ISurfaceRenderLayer* LaterLayer = LayerSnapshot[LaterIndex];
+            if (LaterLayer && ContainsLayer(LaterLayer))
+            {
+                bHasLaterLayer = true;
+                break;
+            }
+        }
+        const bool bFinalLayer = !bHasLaterLayer;
+        const bool bClearBeforeDraw = bSkipBackgroundClear && Index == FirstLayerIndex;
+        const FString LayerName(Layer->GetLayerName());
+
         if (!Layer->AddToRenderGraph(
             RenderGraph, Context, Output, bFinalLayer, bClearBeforeDraw))
         {
             TELOS_LOG(LogCore, Warning,
                 "[Surface] Layer '{}' failed to append its RDG composition pass.",
-                Layer->GetLayerName());
+                LayerName.CStr());
             RenderGraph.ReleaseAll();
             return;
         }
