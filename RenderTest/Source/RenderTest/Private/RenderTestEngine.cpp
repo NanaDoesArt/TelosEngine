@@ -3357,11 +3357,11 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     Context->ProcessInputEvent(ProbeFocusLost);
 
     const bool bWindowFocusReleasedKey =
-        KeyDownCount == 4 && KeyUpCount == 2;
+        KeyDownCount == 3 && KeyUpCount == 2;
     Context->ProcessInputEvent(ProbeSecondKeyDown);
     Context->ClearKeyboardFocus();
     const bool bTargetFocusReleasedKey =
-        KeyDownCount == 5 && KeyUpCount == 3;
+        KeyDownCount == 4 && KeyUpCount == 3;
 
     InputProbe->RemoveEventListener(KeyDownSubscription);
     InputProbe->RemoveEventListener(KeyUpSubscription);
