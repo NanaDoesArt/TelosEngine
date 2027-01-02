@@ -1136,9 +1136,13 @@ private:
             Rml::ObserverPtr<Rml::Element> Pressed = State.PressedElement;
             FSurfaceInputEvent CancelEvent = Event;
             CancelEvent.bPointerInContact = false;
-            DispatchPointerEvent(
-                Recipient.get(), "pointercancel", CancelEvent,
-                State.PressedButtons, State.bPrimary);
+            // A proximity-only pen hover has no active contact to cancel.
+            if (State.PressedButtons != 0)
+            {
+                DispatchPointerEvent(
+                    Recipient.get(), "pointercancel", CancelEvent,
+                    State.PressedButtons, State.bPrimary);
+            }
 
             Index = FindPointerState(Event);
             if (Index >= 0)
@@ -1369,9 +1373,12 @@ private:
                 ? State.CapturedElement.get()
                 : (State.PressedElement.get()
                     ? State.PressedElement.get() : State.HoverElement.get());
-            DispatchPointerEvent(
-                Recipient, "pointercancel", CancelEvent,
-                State.PressedButtons, State.bPrimary);
+            if (State.PressedButtons != 0)
+            {
+                DispatchPointerEvent(
+                    Recipient, "pointercancel", CancelEvent,
+                    State.PressedButtons, State.bPrimary);
+            }
 
             if (Rml::Element* Pressed = State.PressedElement.get())
                 RefreshPointerActiveClass(Pressed);
