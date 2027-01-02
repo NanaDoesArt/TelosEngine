@@ -3,6 +3,7 @@
 #include "SurfaceCoreAPI.h"
 #include "Input/SurfaceInputEvent.h"
 #include "Math/IntPoint.h"
+#include "Math/Vector2D.h"
 #include "Content/SurfaceCoordinateSpace.h"
 #include "Containers/String.h"
 #include "Rendering/SurfaceDrawList.h"
