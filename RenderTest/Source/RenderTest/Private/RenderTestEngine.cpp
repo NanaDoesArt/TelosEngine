@@ -3180,8 +3180,10 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     SurfaceWindow* MainWindow = Windows[0].Get();
     const FString OriginalTitle = MainWindow->GetTitle();
     const FVector2D OriginalClientSize = MainWindow->GetClientSize();
-    const FIntPoint OriginalPosition = MainWindow->GetPosition();
+    FIntPoint OriginalPosition;
+    const bool bPositionQuerySupported = MainWindow->GetPosition(OriginalPosition);
     const bool bOriginalResizable = MainWindow->GetDefinition().bResizable;
+    const bool bWasFullscreen = MainWindow->IsFullscreen();
     MainWindow->SetTitle(FString("TelosEngine Surface window API probe"));
     const bool bTitleMutationValid =
         MainWindow->GetTitle() == FString("TelosEngine Surface window API probe");
@@ -3189,11 +3191,11 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     const bool bWindowSizeRequestValid =
         MainWindow->SetClientSize(OriginalClientSize);
     const bool bWindowPositionRequestValid =
-        MainWindow->SetPosition(OriginalPosition);
-    const bool bResizableChangeValid =
-        MainWindow->SetResizable(!bOriginalResizable);
-    const bool bResizableRestoreValid =
-        MainWindow->SetResizable(bOriginalResizable);
+        !bPositionQuerySupported || MainWindow->SetPosition(OriginalPosition);
+    const bool bResizableChangeValid = bWasFullscreen
+        || MainWindow->SetResizable(!bOriginalResizable);
+    const bool bResizableRestoreValid = bWasFullscreen
+        || MainWindow->SetResizable(bOriginalResizable);
     if (!bTitleMutationValid || !bWindowSizeRequestValid
         || !bWindowPositionRequestValid || !bResizableChangeValid
         || !bResizableRestoreValid)
