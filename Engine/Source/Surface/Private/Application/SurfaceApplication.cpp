@@ -647,7 +647,7 @@ void FSurfaceApplication::RenderFrame(
             continue;
 
         FRenderTargetResource& Resource = Target->GetResource();
-        FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window->GetGameResolution() };
+        FSurfaceRenderContext Context{ Resource, DeltaSeconds, Window->GetGameCoordinateSpace() };
         Context.BackgroundColor = Target->GetClearColor();
 
         if (!Resource.BeginFrame())

@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
 #include "Math/Color.h"
+#include "Content/SurfaceCoordinateSpace.h"
 #include "RenderCore/RenderGraphResources.h"
 
 class FRenderTargetResource;
@@ -13,7 +14,7 @@ struct FSurfaceRenderContext
 {
     FRenderTargetResource& Target;
     float DeltaSeconds = 0.0f;
-    FIntPoint LogicalSize;
+    FSurfaceCoordinateSpace CoordinateSpace;
     FLinearColor BackgroundColor{ 0.055f, 0.065f, 0.085f, 1.0f };
     bool bIsFinalLayer = false;
 };

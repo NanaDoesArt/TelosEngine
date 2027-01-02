@@ -77,10 +77,10 @@ bool FSurfaceViewport::AddToRenderGraph(
         return false;
 
     FIntRect PhysicalRect = Definition.Rect;
-    if (Context.LogicalSize.X > 0 && Context.LogicalSize.Y > 0)
+    if (Context.CoordinateSpace.LogicalSize.X > 0 && Context.CoordinateSpace.LogicalSize.Y > 0)
     {
-        const float ScaleX = static_cast<float>(Target->GetWidth()) / Context.LogicalSize.X;
-        const float ScaleY = static_cast<float>(Target->GetHeight()) / Context.LogicalSize.Y;
+        const float ScaleX = static_cast<float>(Target->GetWidth()) / Context.CoordinateSpace.LogicalSize.X;
+        const float ScaleY = static_cast<float>(Target->GetHeight()) / Context.CoordinateSpace.LogicalSize.Y;
         PhysicalRect = FIntRect(
             static_cast<int32_t>(Definition.Rect.Min.X * ScaleX),
             static_cast<int32_t>(Definition.Rect.Min.Y * ScaleY),
@@ -142,10 +142,10 @@ bool FSurfaceViewport::BeginSurfacePass(const FSurfaceRenderContext& Context)
     }
 
     FIntRect PhysicalRect = Definition.Rect;
-    if (Context.LogicalSize.X > 0 && Context.LogicalSize.Y > 0)
+    if (Context.CoordinateSpace.LogicalSize.X > 0 && Context.CoordinateSpace.LogicalSize.Y > 0)
     {
-        const float ScaleX = static_cast<float>(Target->GetWidth()) / Context.LogicalSize.X;
-        const float ScaleY = static_cast<float>(Target->GetHeight()) / Context.LogicalSize.Y;
+        const float ScaleX = static_cast<float>(Target->GetWidth()) / Context.CoordinateSpace.LogicalSize.X;
+        const float ScaleY = static_cast<float>(Target->GetHeight()) / Context.CoordinateSpace.LogicalSize.Y;
         PhysicalRect = FIntRect(
             static_cast<int32_t>(Definition.Rect.Min.X * ScaleX),
             static_cast<int32_t>(Definition.Rect.Min.Y * ScaleY),

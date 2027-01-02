@@ -21,6 +21,7 @@
 #include "Application/SurfaceApplication.h"
 #include "Window/SurfaceWindow.h"
 #include "Content/SurfaceContext.h"
+#include "Content/SurfaceCoordinateSpace.h"
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceElement.h"
 #include "Input/SurfaceInputRouter.h"
@@ -64,6 +65,37 @@ namespace
 
         std::function<void(bool)> FocusChanged;
     };
+
+    bool ValidateSurfaceCoordinateSpace()
+    {
+        FSurfaceCoordinateSpace CoordinateSpace;
+        CoordinateSpace.PhysicalSize = FIntPoint(1920, 1080);
+        CoordinateSpace.LogicalSize = FIntPoint(960, 540);
+        CoordinateSpace.DensityScale = 1.5f;
+
+        const FIntPoint LogicalPoint =
+            CoordinateSpace.PhysicalToLogical(FIntPoint(1920, 1080));
+        const FIntPoint PhysicalPoint =
+            CoordinateSpace.LogicalToPhysical(FIntPoint(480, 270));
+        const FVector2f LogicalSubpixel =
+            CoordinateSpace.PhysicalToLogical(FVector2f(961.0f, 541.0f));
+        const FIntRect PhysicalRect =
+            CoordinateSpace.LogicalToPhysical(FIntRect(10, 20, 110, 220));
+
+        if (!CoordinateSpace.IsValid()
+            || LogicalPoint.X != 960 || LogicalPoint.Y != 540
+            || PhysicalPoint.X != 960 || PhysicalPoint.Y != 540
+            || std::abs(LogicalSubpixel.X - 480.5f) > 0.001f
+            || std::abs(LogicalSubpixel.Y - 270.5f) > 0.001f
+            || PhysicalRect.Min.X != 20 || PhysicalRect.Min.Y != 40
+            || PhysicalRect.Max.X != 220 || PhysicalRect.Max.Y != 440)
+        {
+            return false;
+        }
+
+        CoordinateSpace.DensityScale = 0.0f;
+        return !CoordinateSpace.IsValid();
+    }
 
     bool ValidateSurfaceInputRouterReentrancy()
     {
@@ -2408,6 +2440,13 @@ void RRenderTestEngine::Init()
 
 bool RRenderTestEngine::InitializeSurfaceSmokeTest()
 {
+    if (!ValidateSurfaceCoordinateSpace())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Physical/logical coordinate conversion returned an invalid result.");
+        return false;
+    }
+
     if (!ValidateSurfaceInputRouterReentrancy())
     {
         TELOS_LOG(LogCore, Error,
