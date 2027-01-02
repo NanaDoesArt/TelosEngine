@@ -39,6 +39,7 @@
 #include <initializer_list>
 #include <chrono>
 #include <memory>
+#include <vector>
 
 namespace
 {
@@ -336,6 +337,232 @@ namespace
             return Fail("pen hover cleanup after leaving all targets");
         }
         return true;
+    }
+
+    bool ValidateSurfaceCorePointerInteraction(
+        ISurfaceContext& Context,
+        ISurfaceDocument& Document)
+    {
+        ISurfaceElement* Target = Document.GetElementById(FString("interaction-target"));
+        if (!Target || !Context.Update())
+            return false;
+
+        const FSurfaceElementLayout Layout = Target->GetLayout();
+        if (!Layout.bHasLayout || !Layout.bVisible
+            || Layout.BorderSize.X <= 32.0f || Layout.BorderSize.Y <= 32.0f)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Surface] The pointer interaction target has no usable layout.");
+            return false;
+        }
+
+        const float CenterX = Layout.AbsolutePosition.X + Layout.BorderSize.X * 0.5f;
+        const float CenterY = Layout.AbsolutePosition.Y + Layout.BorderSize.Y * 0.5f;
+        const float OutsideX = Layout.AbsolutePosition.X + Layout.BorderSize.X + 8.0f;
+        int32_t PointerDownCount = 0;
+        int32_t PointerMoveCount = 0;
+        int32_t PointerUpCount = 0;
+        int32_t PointerCancelCount = 0;
+        int32_t PointerEnterCount = 0;
+        int32_t PointerLeaveCount = 0;
+        int32_t ClickCount = 0;
+        bool bMetadataValid = true;
+        bool bTouchPrimaryValid = false;
+        bool bFirstConcurrentTouchPrimary = false;
+        bool bSecondConcurrentTouchSecondary = false;
+        bool bPenMetadataValid = false;
+
+        const auto RecordPointerEvent = [&](FSurfaceEvent& Event)
+        {
+            if (!Event.bHasPointerData)
+            {
+                bMetadataValid = false;
+                return;
+            }
+
+            if (Event.Type == FString("pointerdown"))
+            {
+                ++PointerDownCount;
+                if (Event.Pointer.Type == ESurfacePointerType::Touch
+                    && Event.Pointer.DeviceId == 410)
+                {
+                    bTouchPrimaryValid = Event.Pointer.bPrimary
+                        && Event.Pointer.PointerId == 1
+                        && std::abs(Event.Pointer.Pressure - 0.5f) < 0.001f;
+                }
+                if (Event.Pointer.Type == ESurfacePointerType::Touch
+                    && Event.Pointer.DeviceId == 430
+                    && Event.Pointer.PointerId == 1)
+                {
+                    bFirstConcurrentTouchPrimary = Event.Pointer.bPrimary;
+                }
+                if (Event.Pointer.Type == ESurfacePointerType::Touch
+                    && Event.Pointer.DeviceId == 430
+                    && Event.Pointer.PointerId == 2)
+                {
+                    bSecondConcurrentTouchSecondary = !Event.Pointer.bPrimary;
+                }
+                if (Event.Pointer.Type == ESurfacePointerType::Pen
+                    && Event.Pointer.DeviceId == 420)
+                {
+                    bPenMetadataValid =
+                        Event.Pointer.PointerId == 0
+                        && std::abs(Event.Pointer.Pressure - 0.65f) < 0.001f
+                        && std::abs(Event.Pointer.TiltX - 15.0f) < 0.001f
+                        && std::abs(Event.Pointer.TiltY + 8.0f) < 0.001f
+                        && std::abs(Event.Pointer.Rotation - 12.0f) < 0.001f
+                        && Event.Pointer.bInContact;
+                }
+            }
+            else if (Event.Type == FString("pointermove"))
+            {
+                ++PointerMoveCount;
+            }
+            else if (Event.Type == FString("pointerup"))
+            {
+                ++PointerUpCount;
+            }
+            else if (Event.Type == FString("pointercancel"))
+            {
+                ++PointerCancelCount;
+            }
+            else if (Event.Type == FString("pointerenter"))
+            {
+                ++PointerEnterCount;
+            }
+            else if (Event.Type == FString("pointerleave"))
+            {
+                ++PointerLeaveCount;
+            }
+            else if (Event.Type == FString("click"))
+            {
+                ++ClickCount;
+            }
+        };
+
+        const char* EventNames[] = {
+            "pointerdown", "pointermove", "pointerup", "pointercancel",
+            "pointerenter", "pointerleave", "click"
+        };
+        std::vector<FSurfaceEventSubscriptionId> Subscriptions;
+        for (const char* EventName : EventNames)
+        {
+            const FSurfaceEventSubscriptionId Id = Target->AddEventListener(
+                FString(EventName), RecordPointerEvent);
+            if (Id == InvalidSurfaceEventSubscriptionId)
+            {
+                for (FSurfaceEventSubscriptionId Existing : Subscriptions)
+                    Target->RemoveEventListener(Existing);
+                return false;
+            }
+            Subscriptions.emplace_back(Id);
+        }
+
+        const auto SendPointer = [&Context](
+            ESurfaceInputEventType Type,
+            ESurfacePointerType PointerType,
+            uint64_t DeviceId,
+            uint64_t PointerId,
+            float X,
+            float Y,
+            float Pressure,
+            bool bInContact,
+            uint32_t Button = 0,
+            float TiltX = 0.0f,
+            float TiltY = 0.0f,
+            float Rotation = 0.0f)
+        {
+            FSurfaceInputEvent Event;
+            Event.Type = Type;
+            Event.PointerType = PointerType;
+            Event.PointerDeviceId = DeviceId;
+            Event.PointerId = PointerId;
+            Event.PointerButton = Button;
+            Event.X = X;
+            Event.Y = Y;
+            Event.Pressure = Pressure;
+            Event.TiltX = TiltX;
+            Event.TiltY = TiltY;
+            Event.Rotation = Rotation;
+            Event.bPointerInContact = bInContact;
+            return Context.ProcessInputEvent(Event);
+        };
+
+        // A tap is a native Surface touch sequence: it produces pointer events
+        // and one click, without sending a mouse move or mouse-button event.
+        const bool bTouchSequence =
+            SendPointer(ESurfaceInputEventType::PointerButtonDown,
+                ESurfacePointerType::Touch, 410, 1, CenterX, CenterY, 0.5f, true)
+            && SendPointer(ESurfaceInputEventType::PointerMove,
+                ESurfacePointerType::Touch, 410, 1, CenterX + 2.0f, CenterY + 1.0f, 0.4f, true)
+            && SendPointer(ESurfaceInputEventType::PointerButtonUp,
+                ESurfacePointerType::Touch, 410, 1, CenterX + 2.0f, CenterY + 1.0f, 0.0f, false);
+
+        // A pen can hover independently of contact and retains its own pressure,
+        // tilt, rotation, device identity, and pointer identity.
+        const bool bPenSequence =
+            SendPointer(ESurfaceInputEventType::PointerMove,
+                ESurfacePointerType::Pen, 420, 0, CenterX, CenterY, 0.25f, false,
+                0, 10.0f, -4.0f, 6.0f)
+            && SendPointer(ESurfaceInputEventType::PointerButtonDown,
+                ESurfacePointerType::Pen, 420, 0, CenterX, CenterY, 0.65f, true,
+                0, 15.0f, -8.0f, 12.0f)
+            && SendPointer(ESurfaceInputEventType::PointerButtonUp,
+                ESurfacePointerType::Pen, 420, 0, CenterX, CenterY, 0.0f, false,
+                0, 15.0f, -8.0f, 12.0f)
+            && SendPointer(ESurfaceInputEventType::PointerLeave,
+                ESurfacePointerType::Pen, 420, 0, CenterX, CenterY, 0.0f, false);
+
+        // Two contacts share one device but retain independent capture and
+        // primary-pointer state. Moving the first contact off-target must not
+        // turn its eventual release into a click.
+        const bool bConcurrentTouchSequence =
+            SendPointer(ESurfaceInputEventType::PointerButtonDown,
+                ESurfacePointerType::Touch, 430, 1, CenterX, CenterY, 0.55f, true)
+            && SendPointer(ESurfaceInputEventType::PointerButtonDown,
+                ESurfacePointerType::Touch, 430, 2, CenterX, CenterY, 0.6f, true)
+            && SendPointer(ESurfaceInputEventType::PointerMove,
+                ESurfacePointerType::Touch, 430, 1, OutsideX, CenterY, 0.5f, true)
+            && SendPointer(ESurfaceInputEventType::PointerMove,
+                ESurfacePointerType::Touch, 430, 2, CenterX + 1.0f, CenterY + 1.0f, 0.5f, true)
+            && SendPointer(ESurfaceInputEventType::PointerButtonUp,
+                ESurfacePointerType::Touch, 430, 1, OutsideX, CenterY, 0.0f, false)
+            && SendPointer(ESurfaceInputEventType::PointerButtonUp,
+                ESurfacePointerType::Touch, 430, 2, CenterX + 1.0f, CenterY + 1.0f, 0.0f, false);
+
+        // Cancellation must release the active state but never generate click.
+        const bool bPenCancellation =
+            SendPointer(ESurfaceInputEventType::PointerButtonDown,
+                ESurfacePointerType::Pen, 440, 7, CenterX, CenterY, 0.7f, true)
+            && SendPointer(ESurfaceInputEventType::PointerCancel,
+                ESurfacePointerType::Pen, 440, 7, CenterX, CenterY, 0.0f, false);
+
+        for (FSurfaceEventSubscriptionId Id : Subscriptions)
+            Target->RemoveEventListener(Id);
+
+        const bool bValid = bTouchSequence && bPenSequence
+            && bConcurrentTouchSequence && bPenCancellation
+            && bMetadataValid && bTouchPrimaryValid
+            && bFirstConcurrentTouchPrimary && bSecondConcurrentTouchSecondary
+            && bPenMetadataValid
+            && PointerDownCount == 5
+            && PointerMoveCount >= 5
+            && PointerUpCount == 4
+            && PointerCancelCount == 1
+            && PointerEnterCount >= 4
+            && PointerLeaveCount >= 4
+            && ClickCount == 3;
+        if (!bValid)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Surface] Native pointer interaction failed "
+                "(touch={}, pen={}, multi-touch={}, cancel={}, metadata={}, "
+                "down={}, move={}, up={}, cancel-events={}, enter={}, leave={}, click={}).",
+                bTouchSequence, bPenSequence, bConcurrentTouchSequence, bPenCancellation,
+                bMetadataValid, PointerDownCount, PointerMoveCount, PointerUpCount,
+                PointerCancelCount, PointerEnterCount, PointerLeaveCount, ClickCount);
+        }
+        return bValid;
     }
 
     bool ValidateSurfaceInputRouterReentrancy()
