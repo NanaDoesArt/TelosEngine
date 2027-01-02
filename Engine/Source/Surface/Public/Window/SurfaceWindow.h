@@ -41,7 +41,34 @@ public:
     ~SurfaceWindow();
 
     const FString& GetTitle() const { return Definition.Title; }
-    FVector2D GetClientSize() const { return Definition.ClientSize; }
+    FVector2D GetClientSize() const
+    {
+        if (NativeWindow)
+        {
+            int32 Width = 0;
+            int32 Height = 0;
+            NativeWindow->GetSize(Width, Height);
+            return FVector2D(static_cast<float>(Width), static_cast<float>(Height));
+        }
+        return Definition.ClientSize;
+    }
+
+    // Runtime window management. Calls that change native state must be made
+    // on the Application/window-owning thread. OS requests can complete later;
+    // the window getters and regular Application events report the applied state.
+    void SetTitle(const FString& Title);
+    bool SetClientSize(const FVector2D& Size);
+    FIntPoint GetPosition() const;
+    bool SetPosition(const FIntPoint& Position);
+    bool SetResizable(bool bResizable);
+    bool Focus();
+    bool Minimize();
+    bool Maximize();
+    bool Restore();
+    bool IsFocused() const;
+    bool IsMaximized() const;
+    bool SetFullscreen(bool bFullscreen);
+    bool IsFullscreen() const;
     FIntPoint GetGameResolution() const
     {
         if (Definition.GameResolution.X > 0 && Definition.GameResolution.Y > 0)
