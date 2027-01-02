@@ -3243,6 +3243,7 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     bool bInitialKeyMetadataValid = false;
     bool bRepeatMetadataValid = false;
     bool bKeyUpMetadataValid = false;
+    bool bSyntheticKeyUpMetadataValid = false;
     bool bTextMetadataValid = false;
     const ESurfaceInputModifier ExpectedKeyModifiers =
         ESurfaceInputModifier::Control | ESurfaceInputModifier::Shift;
@@ -3277,6 +3278,14 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
                 && !Event.Keyboard.bRepeat)
             {
                 bKeyUpMetadataValid = true;
+            }
+            if (Event.bHasKeyboardData
+                && Event.Keyboard.Key == ESurfaceKey::B
+                && Event.Keyboard.PhysicalKey == ESurfaceKey::E
+                && Event.Keyboard.Modifiers == ESurfaceInputModifier::None
+                && !Event.Keyboard.bRepeat)
+            {
+                bSyntheticKeyUpMetadataValid = true;
             }
         }, true);
     const FSurfaceEventSubscriptionId TextInputSubscription = Panel->AddEventListener(
@@ -3360,6 +3369,7 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     FSurfaceInputEvent ProbeSecondKeyDown;
     ProbeSecondKeyDown.Type = ESurfaceInputEventType::KeyDown;
     ProbeSecondKeyDown.Key = ESurfaceKey::B;
+    ProbeSecondKeyDown.PhysicalKey = ESurfaceKey::E;
     Context->ProcessInputEvent(ProbeSecondKeyDown);
     Context->ProcessInputEvent(ProbeFocusLost);
 
@@ -3414,6 +3424,7 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     Panel->RemoveChild(*InputProbe);
     const bool bKeyboardTextValid = bInitialKeyMetadataValid
         && bRepeatMetadataValid && bKeyUpMetadataValid
+        && bSyntheticKeyUpMetadataValid
         && TextInputCount == 1 && bTextMetadataValid;
     const bool bImeValid = bImePreeditProcessed && bImeCommitProcessed
         && bImeCancelPreeditProcessed && bImeCancelProcessed;
@@ -3423,12 +3434,13 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         TELOS_LOG(LogCore, Error,
             "[RenderTest/Surface] Keyboard/text input regression failed "
             "(window-focus-release={}, target-focus-release={}, key-metadata={}, "
-            "repeat={}, key-up-metadata={}, text={}, IME-preedit={}, IME-commit={}, "
-            "IME-cancel-preedit={}, IME-cancel={}, clipboard={}, key-down={}, "
-            "key-up={}, text-input={}).",
+            "repeat={}, key-up-metadata={}, synthetic-key-up={}, text={}, "
+            "IME-preedit={}, IME-commit={}, IME-cancel-preedit={}, IME-cancel={}, "
+            "clipboard={}, key-down={}, key-up={}, text-input={}).",
             bWindowFocusReleasedKey, bTargetFocusReleasedKey,
             bInitialKeyMetadataValid, bRepeatMetadataValid, bKeyUpMetadataValid,
-            bKeyboardTextValid, bImePreeditProcessed, bImeCommitProcessed,
+            bSyntheticKeyUpMetadataValid, bKeyboardTextValid,
+            bImePreeditProcessed, bImeCommitProcessed,
             bImeCancelPreeditProcessed, bImeCancelProcessed, bClipboardValid,
             KeyDownCount, KeyUpCount, TextInputCount);
         return false;
