@@ -1126,22 +1126,31 @@ private:
 
         if (Event.Type == ESurfaceInputEventType::PointerCancel)
         {
-            FNonMousePointerState State =
+            const FNonMousePointerState State =
                 NonMousePointers[static_cast<std::size_t>(Index)];
-            Rml::Element* Recipient = State.CapturedElement.get()
-                ? State.CapturedElement.get()
+            Rml::ObserverPtr<Rml::Element> Recipient = State.CapturedElement.get()
+                ? State.CapturedElement
                 : (State.PressedElement.get()
-                    ? State.PressedElement.get() : State.HoverElement.get());
+                    ? State.PressedElement : State.HoverElement);
+            Rml::ObserverPtr<Rml::Element> Pressed = State.PressedElement;
             FSurfaceInputEvent CancelEvent = Event;
             CancelEvent.bPointerInContact = false;
             DispatchPointerEvent(
-                Recipient, "pointercancel", CancelEvent,
+                Recipient.get(), "pointercancel", CancelEvent,
                 State.PressedButtons, State.bPrimary);
-            if (Rml::Element* Pressed = State.PressedElement.get())
-                RefreshPointerActiveClass(Pressed);
+
+            Index = FindPointerState(Event);
+            if (Index >= 0)
+            {
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons = 0;
+                NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedElement = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].ScrollContainer = nullptr;
+            }
+            RefreshPointerActiveClass(Pressed.get());
             SetPointerHoverElement(CancelEvent, nullptr);
             RemovePointerState(Event);
-            return Recipient != nullptr;
+            return Recipient.get() != nullptr;
         }
 
         if (Event.Type == ESurfaceInputEventType::PointerLeave)
@@ -1263,7 +1272,6 @@ private:
 
             State.LastPosition = Position;
             State.LastEvent = Event;
-            State.bPointerInContact = Event.bPointerInContact;
             Rml::Element* Target = State.CapturedElement.get()
                 ? State.CapturedElement.get() : HitElement;
             const uint64_t Buttons = State.PressedButtons;
@@ -1278,10 +1286,12 @@ private:
             if (Index < 0)
                 return false;
 
-            Rml::Element* Target = NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement.get()
-                ? NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement.get()
-                : HitElement;
-            Rml::Element* Pressed = NonMousePointers[static_cast<std::size_t>(Index)].PressedElement.get();
+            Rml::ObserverPtr<Rml::Element> Target =
+                NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement.get()
+                ? NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement
+                : (HitElement ? HitElement->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>());
+            Rml::ObserverPtr<Rml::Element> Pressed =
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedElement;
             if (Event.PointerButton < 64)
             {
                 NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons &=
@@ -1295,24 +1305,31 @@ private:
             const bool bLastButtonReleased = Buttons == 0;
             const bool bClickEligible =
                 bLastButtonReleased && Event.PointerButton == 0
-                && Pressed && Pressed == HitElement
+                && Pressed.get() && Pressed.get() == HitElement
                 && !NonMousePointers[static_cast<std::size_t>(Index)].bGestureMoved;
+            const ESurfacePointerType PointerType =
+                NonMousePointers[static_cast<std::size_t>(Index)].Type;
 
             const bool bHandled = DispatchPointerEvent(
-                Target, "pointerup", Event, Buttons, bPrimary);
-            if (bClickEligible)
-                DispatchPointerEvent(Pressed, "click", Event, Buttons, bPrimary);
+                Target.get(), "pointerup", Event, Buttons, bPrimary);
 
-            if (bLastButtonReleased)
+            Index = FindPointerState(Event);
+            if (bClickEligible && Pressed.get() && Index >= 0
+                && NonMousePointers[static_cast<std::size_t>(Index)].PressedElement == Pressed)
             {
-                RefreshPointerActiveClass(Pressed);
+                DispatchPointerEvent(Pressed.get(), "click", Event, Buttons, bPrimary);
+            }
+
+            Index = FindPointerState(Event);
+            if (bLastButtonReleased && Index >= 0)
+            {
                 NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement = nullptr;
                 NonMousePointers[static_cast<std::size_t>(Index)].PressedElement = nullptr;
                 NonMousePointers[static_cast<std::size_t>(Index)].ScrollContainer = nullptr;
                 NonMousePointers[static_cast<std::size_t>(Index)].bGestureMoved = false;
+                RefreshPointerActiveClass(Pressed.get());
 
-                if (NonMousePointers[static_cast<std::size_t>(Index)].Type
-                    == ESurfacePointerType::Touch)
+                if (PointerType == ESurfacePointerType::Touch)
                 {
                     SetPointerHoverElement(Event, nullptr);
                     RemovePointerState(Event);
