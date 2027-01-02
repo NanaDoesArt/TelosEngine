@@ -6,6 +6,7 @@
 #include "RmlUI/RmlUIRenderInterface.h"
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceElement.h"
+#include "Content/SurfaceElementHandlePrivate.h"
 #include "Markup/SurfaceMarkupFrontend.h"
 #include "Misc/FileSystem.h"
 
@@ -181,7 +182,10 @@ public:
         FSurfaceDocumentImpl& InOwnerDocument,
         Rml::Element& InElement);
 
+    ~FSurfaceElementImpl() override;
+
     bool IsValid() const override;
+    FSurfaceElementHandle GetHandle() const override;
     FString GetId() const override;
     FString GetTagName() const override;
     FSurfaceElementLayout GetLayout() const override;
@@ -225,6 +229,7 @@ private:
     FRmlUISurfaceRuntimeBackend& Manager;
     FSurfaceDocumentImpl& OwnerDocument;
     Rml::ObserverPtr<Rml::Element> Element;
+    std::shared_ptr<FSurfaceElementHandleState> HandleState;
 };
 
 class FSurfaceDocumentImpl : public ISurfaceDocument
@@ -945,7 +950,20 @@ FSurfaceElementImpl::FSurfaceElementImpl(
     : Manager(InManager)
     , OwnerDocument(InOwnerDocument)
     , Element(InElement.GetObserverPtr())
+    , HandleState(std::make_shared<FSurfaceElementHandleState>())
 {
+    HandleState->Element = this;
+}
+
+FSurfaceElementImpl::~FSurfaceElementImpl()
+{
+    if (HandleState)
+        HandleState->Element = nullptr;
+}
+
+FSurfaceElementHandle FSurfaceElementImpl::GetHandle() const
+{
+    return FSurfaceElementHandle(HandleState);
 }
 
 bool FSurfaceElementImpl::IsValid() const

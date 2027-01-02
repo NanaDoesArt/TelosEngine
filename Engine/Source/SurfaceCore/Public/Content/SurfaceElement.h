@@ -7,8 +7,32 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 class ISurfaceElement;
+class FSurfaceElementImpl;
+struct FSurfaceElementHandleState;
+
+// A weak reference to a document element. It never keeps the document alive
+// and becomes invalid when the element is removed, its document closes, or its
+// owning content context is destroyed.
+class SurfaceCore_API FSurfaceElementHandle
+{
+public:
+    FSurfaceElementHandle() = default;
+
+    bool IsValid() const;
+    ISurfaceElement* Get() const;
+    explicit operator bool() const { return IsValid(); }
+
+private:
+    explicit FSurfaceElementHandle(
+        const std::shared_ptr<FSurfaceElementHandleState>& InState);
+
+    std::weak_ptr<FSurfaceElementHandleState> State;
+
+    friend class FSurfaceElementImpl;
+};
 
 // Resolved element geometry in the owning context's logical coordinate space.
 // BorderSize excludes margins; ClientSize excludes borders and scrollbars.
@@ -47,6 +71,7 @@ public:
     virtual ~ISurfaceElement() = default;
 
     virtual bool IsValid() const = 0;
+    virtual FSurfaceElementHandle GetHandle() const = 0;
     virtual FString GetId() const = 0;
     virtual FString GetTagName() const = 0;
 

@@ -2532,6 +2532,14 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     if (!Panel || !Probe)
         return false;
 
+    const FSurfaceElementHandle ProbeHandle = Probe->GetHandle();
+    if (!ProbeHandle.IsValid() || ProbeHandle.Get() != Probe)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] A live element did not produce a valid weak handle.");
+        return false;
+    }
+
     // Focus loss must release every key held by the content context, even
     // though the focused DOM element itself remains focused for reactivation.
     ISurfaceElement* InputProbe = Document->CreateElement(FString("input"));
@@ -2678,10 +2686,12 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         return false;
     }
 
-    if (!Panel->RemoveChild(*Probe) || Probe->IsValid() || !WeakCapturedState.expired())
+    if (!Panel->RemoveChild(*Probe) || Probe->IsValid()
+        || ProbeHandle.IsValid() || ProbeHandle.Get() != nullptr
+        || !WeakCapturedState.expired())
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] Surface element removal did not invalidate its handle and release event state.");
+            "[RenderTest/Surface] Surface element removal did not invalidate its handles and release event state.");
         return false;
     }
 
