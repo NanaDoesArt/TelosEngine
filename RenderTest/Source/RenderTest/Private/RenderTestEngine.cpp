@@ -603,11 +603,14 @@ namespace
                 && ScrollProbe->SetStyleProperty(FString("z-index"), FString("1000"))
                 && ScrollContent->SetStyleProperty(FString("width"), FString("160px"))
                 && ScrollContent->SetStyleProperty(FString("height"), FString("240px"))
-                && ScrollContent->SetAttribute(
-                    FString("src"), FString("/Project/RenderTest/Textures/NeutralGray"))
-                && ScrollContent->SetAttribute(
-                    FString("alt"), FString("Touch scroll test content"))
                 && Panel->AppendChild(*ScrollProbe);
+            if (bScrollStyleSetup)
+            {
+                ScrollContent->SetAttribute(
+                    FString("src"), FString("/Project/RenderTest/Textures/NeutralGray"));
+                ScrollContent->SetAttribute(
+                    FString("alt"), FString("Touch scroll test content"));
+            }
             // Use an image element as replaced content so the scroll extent is
             // real without introducing an unstyled text node or font dependency.
             bTouchScroll = bScrollStyleSetup;
