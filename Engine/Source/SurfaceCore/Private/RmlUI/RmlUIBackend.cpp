@@ -1954,7 +1954,6 @@ void FSurfaceElementImpl::SetAttribute(
     if (!Element)
         return;
 
-    Element->SetAttribute(Name.CStr(), Value.CStr());
     if (Name == FString("tabindex"))
     {
         const bool bSequentialFocus = Value == FString("0")
@@ -1966,13 +1965,16 @@ void FSurfaceElementImpl::SetAttribute(
             TELOS_LOG(LogCore, Warning,
                 "[SurfaceCore] Unsupported tabindex value '{}'. Use 0/auto or -1/none.",
                 Value.CStr());
-            Element->SetProperty("tab-index", "none");
             return;
         }
 
+        Element->SetAttribute(Name.CStr(), Value.CStr());
         Element->SetProperty(
             "tab-index", bSequentialFocus ? "auto" : "none");
+        return;
     }
+
+    Element->SetAttribute(Name.CStr(), Value.CStr());
 }
 
 void FSurfaceElementImpl::RemoveAttribute(const FString& Name)
@@ -1982,7 +1984,7 @@ void FSurfaceElementImpl::RemoveAttribute(const FString& Name)
         return;
 
     if (Name == FString("tabindex"))
-        Element->SetProperty("tab-index", "none");
+        Element->RemoveProperty("tab-index");
     Element->RemoveAttribute(Name.CStr());
 }
 
