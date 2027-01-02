@@ -3246,25 +3246,29 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     bool bTextMetadataValid = false;
     const ESurfaceInputModifier ExpectedKeyModifiers =
         ESurfaceInputModifier::Control | ESurfaceInputModifier::Shift;
-    const FSurfaceEventSubscriptionId KeyDownSubscription = InputProbe->AddEventListener(
+    const FSurfaceEventSubscriptionId KeyDownSubscription = Panel->AddEventListener(
         FString("keydown"),
         [&](FSurfaceEvent& Event)
         {
+            if (Event.TargetElement != InputProbe)
+                return;
             ++KeyDownCount;
             if (!Event.bHasKeyboardData)
                 return;
             const bool bExpectedKey = Event.Keyboard.Key == ESurfaceKey::A
                 && Event.Keyboard.PhysicalKey == ESurfaceKey::E
                 && Event.Keyboard.Modifiers == ExpectedKeyModifiers;
-            if (!Event.Keyboard.bRepeat)
-                bInitialKeyMetadataValid = bExpectedKey;
-            else
-                bRepeatMetadataValid = bExpectedKey;
-        });
-    const FSurfaceEventSubscriptionId KeyUpSubscription = InputProbe->AddEventListener(
+            if (bExpectedKey && !Event.Keyboard.bRepeat)
+                bInitialKeyMetadataValid = true;
+            else if (bExpectedKey && Event.Keyboard.bRepeat)
+                bRepeatMetadataValid = true;
+        }, true);
+    const FSurfaceEventSubscriptionId KeyUpSubscription = Panel->AddEventListener(
         FString("keyup"),
         [&](FSurfaceEvent& Event)
         {
+            if (Event.TargetElement != InputProbe)
+                return;
             ++KeyUpCount;
             if (Event.bHasKeyboardData
                 && Event.Keyboard.Key == ESurfaceKey::A
@@ -3274,25 +3278,27 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
             {
                 bKeyUpMetadataValid = true;
             }
-        });
-    const FSurfaceEventSubscriptionId TextInputSubscription = InputProbe->AddEventListener(
+        }, true);
+    const FSurfaceEventSubscriptionId TextInputSubscription = Panel->AddEventListener(
         FString("textinput"),
         [&](FSurfaceEvent& Event)
         {
+            if (Event.TargetElement != InputProbe)
+                return;
             ++TextInputCount;
             bTextMetadataValid = Event.bHasKeyboardData
                 && Event.Keyboard.Text == FString("Surface text");
-        });
+        }, true);
     if (KeyDownSubscription == InvalidSurfaceEventSubscriptionId
         || KeyUpSubscription == InvalidSurfaceEventSubscriptionId
         || TextInputSubscription == InvalidSurfaceEventSubscriptionId)
     {
         if (KeyDownSubscription != InvalidSurfaceEventSubscriptionId)
-            InputProbe->RemoveEventListener(KeyDownSubscription);
+            Panel->RemoveEventListener(KeyDownSubscription);
         if (KeyUpSubscription != InvalidSurfaceEventSubscriptionId)
-            InputProbe->RemoveEventListener(KeyUpSubscription);
+            Panel->RemoveEventListener(KeyUpSubscription);
         if (TextInputSubscription != InvalidSurfaceEventSubscriptionId)
-            InputProbe->RemoveEventListener(TextInputSubscription);
+            Panel->RemoveEventListener(TextInputSubscription);
         Panel->RemoveChild(*InputProbe);
         TELOS_LOG(LogCore, Error,
             "[RenderTest/Surface] Could not attach transient keyboard/text event probes.");
@@ -3402,9 +3408,9 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     // Restore the host clipboard even when the Surface shortcut path fails.
     FApplication::Get().SetClipboardText(PreviousClipboard);
 
-    InputProbe->RemoveEventListener(KeyDownSubscription);
-    InputProbe->RemoveEventListener(KeyUpSubscription);
-    InputProbe->RemoveEventListener(TextInputSubscription);
+    Panel->RemoveEventListener(KeyDownSubscription);
+    Panel->RemoveEventListener(KeyUpSubscription);
+    Panel->RemoveEventListener(TextInputSubscription);
     Panel->RemoveChild(*InputProbe);
     const bool bKeyboardTextValid = bInitialKeyMetadataValid
         && bRepeatMetadataValid && bKeyUpMetadataValid
