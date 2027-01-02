@@ -50,6 +50,74 @@ void FWindow::SetTitle(const FString& Title)
     Definition.Title = Title;
 }
 
+bool FWindow::SetSize(int32 Width, int32 Height)
+{
+    return PlatformWindow && Width > 0 && Height > 0
+        && PlatformWindow->SetSize(Width, Height);
+}
+
+bool FWindow::GetPosition(int32& OutX, int32& OutY) const
+{
+    OutX = 0;
+    OutY = 0;
+    return PlatformWindow && PlatformWindow->GetPosition(OutX, OutY);
+}
+
+bool FWindow::SetPosition(int32 X, int32 Y)
+{
+    return PlatformWindow && PlatformWindow->SetPosition(X, Y);
+}
+
+bool FWindow::SetResizable(bool bResizable)
+{
+    return PlatformWindow && PlatformWindow->SetResizable(bResizable);
+}
+
+bool FWindow::Focus()
+{
+    return PlatformWindow && PlatformWindow->Focus();
+}
+
+bool FWindow::Minimize()
+{
+    return PlatformWindow && PlatformWindow->Minimize();
+}
+
+bool FWindow::Maximize()
+{
+    return PlatformWindow && PlatformWindow->Maximize();
+}
+
+bool FWindow::Restore()
+{
+    return PlatformWindow && PlatformWindow->Restore();
+}
+
+bool FWindow::IsFocused() const
+{
+    return PlatformWindow && PlatformWindow->IsFocused();
+}
+
+bool FWindow::IsMinimized() const
+{
+    return PlatformWindow && PlatformWindow->IsMinimized();
+}
+
+bool FWindow::IsMaximized() const
+{
+    return PlatformWindow && PlatformWindow->IsMaximized();
+}
+
+bool FWindow::SetFullscreen(bool bFullscreen)
+{
+    return PlatformWindow && PlatformWindow->SetFullscreen(bFullscreen);
+}
+
+bool FWindow::IsFullscreen() const
+{
+    return PlatformWindow && PlatformWindow->IsFullscreen();
+}
+
 void FWindow::GetSize(int32& OutWidth, int32& OutHeight) const
 {
     OutWidth = 0;
