@@ -3458,24 +3458,22 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
 
     // Tab navigation must advance and reverse within the document, and keyboard
     // focus must request the :focus-visible state on the destination controls.
-    ISurfaceElement* FirstTabButton = Document->CreateElement(FString("button"));
+    ISurfaceElement* FirstTabButton =
+        Document->GetElementById(FString("surface-tab-markup-probe"));
     ISurfaceElement* SecondTabButton = Document->CreateElement(FString("button"));
     if (!FirstTabButton || !SecondTabButton)
         return false;
-    const auto ConfigureTabButton = [](ISurfaceElement& Button, const FString& Left)
-    {
-        Button.SetAttribute(FString("type"), FString("button"));
-        Button.SetAttribute(FString("tabindex"), FString("0"));
-        return Button.SetStyleProperty(FString("position"), FString("absolute"))
-            && Button.SetStyleProperty(FString("left"), Left)
-            && Button.SetStyleProperty(FString("top"), FString("-1000px"))
-            && Button.SetStyleProperty(FString("width"), FString("24px"))
-            && Button.SetStyleProperty(FString("height"), FString("24px"));
-    };
-    bool bTabButtonsConfigured =
-        ConfigureTabButton(*FirstTabButton, FString("-1000px"))
-        && ConfigureTabButton(*SecondTabButton, FString("-960px"))
-        && Panel->AppendChild(*FirstTabButton)
+
+    // The first control gets its tab order from XML translation. The second
+    // receives the same semantics through the runtime DOM attribute setter.
+    SecondTabButton->SetAttribute(FString("type"), FString("button"));
+    SecondTabButton->SetAttribute(FString("tabindex"), FString("0"));
+    const bool bTabButtonsConfigured =
+        SecondTabButton->SetStyleProperty(FString("position"), FString("absolute"))
+        && SecondTabButton->SetStyleProperty(FString("left"), FString("-960px"))
+        && SecondTabButton->SetStyleProperty(FString("top"), FString("-1000px"))
+        && SecondTabButton->SetStyleProperty(FString("width"), FString("24px"))
+        && SecondTabButton->SetStyleProperty(FString("height"), FString("24px"))
         && Panel->AppendChild(*SecondTabButton)
         && Context->Update();
     int32_t FirstFocusCount = 0;
