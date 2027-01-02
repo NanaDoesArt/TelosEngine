@@ -1951,15 +1951,39 @@ void FSurfaceElementImpl::SetAttribute(
     const FString& Value)
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-    if (Element)
-        Element->SetAttribute(Name.CStr(), Value.CStr());
+    if (!Element)
+        return;
+
+    Element->SetAttribute(Name.CStr(), Value.CStr());
+    if (Name == FString("tabindex"))
+    {
+        const bool bSequentialFocus = Value == FString("0")
+            || Value == FString("auto");
+        const bool bProgrammaticFocusOnly = Value == FString("-1")
+            || Value == FString("none");
+        if (!bSequentialFocus && !bProgrammaticFocusOnly)
+        {
+            TELOS_LOG(LogCore, Warning,
+                "[SurfaceCore] Unsupported tabindex value '{}'. Use 0/auto or -1/none.",
+                Value.CStr());
+            Element->SetProperty("tab-index", "none");
+            return;
+        }
+
+        Element->SetProperty(
+            "tab-index", bSequentialFocus ? "auto" : "none");
+    }
 }
 
 void FSurfaceElementImpl::RemoveAttribute(const FString& Name)
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-    if (Element)
-        Element->RemoveAttribute(Name.CStr());
+    if (!Element)
+        return;
+
+    if (Name == FString("tabindex"))
+        Element->SetProperty("tab-index", "none");
+    Element->RemoveAttribute(Name.CStr());
 }
 
 FString FSurfaceElementImpl::GetClassNames() const
