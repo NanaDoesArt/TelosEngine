@@ -290,6 +290,15 @@ namespace
             return SDLId;
         }
 
+        bool GetMousePosition(float& OutX, float& OutY) const
+        {
+            if (!Window || SDL_GetMouseFocus() != Window)
+                return false;
+
+            SDL_GetMouseState(&OutX, &OutY);
+            return true;
+        }
+
         void* GetNativeHandle() const override
         {
             return Window;
@@ -960,6 +969,8 @@ namespace
                     : EApplicationEventType::MouseLeft;
                 Output.WindowId = Window->GetId();
                 Output.PixelDensity = Window->GetPixelDensity();
+                if (Output.Type == EApplicationEventType::MouseEntered)
+                    Window->GetMousePosition(Output.MouseX, Output.MouseY);
                 OutEvents.Add(Output);
                 break;
             }
