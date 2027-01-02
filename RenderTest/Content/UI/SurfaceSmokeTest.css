@@ -61,6 +61,14 @@ body {
     background-color: #875477;
 }
 
+#surface-tab-markup-probe {
+    position: absolute;
+    left: -1000px;
+    top: -1000px;
+    width: 24px;
+    height: 24px;
+}
+
 #lower-rail {
     position: absolute;
     left: 18px;
