@@ -19,6 +19,7 @@
 #include <RmlUi/Core/EventListener.h>
 
 #include <algorithm>
+#include <string>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -1778,7 +1779,7 @@ void FSurfaceEventListenerImpl::ProcessEvent(Rml::Event& Event)
             ? ESurfacePointerType::Touch : ESurfacePointerType::Pen;
         SurfaceEvent.Pointer.DeviceId = Event.GetParameter<uint64_t>("pointer_device_id", 0);
         SurfaceEvent.Pointer.PointerId = Event.GetParameter<uint64_t>("pointer_id", 0);
-        SurfaceEvent.Pointer.Button = Event.GetParameter<uint32_t>("button", 0);
+        SurfaceEvent.Pointer.Button = Event.GetParameter<int32_t>("button", -1);
         SurfaceEvent.Pointer.Buttons = Event.GetParameter<uint64_t>("buttons", 0);
         SurfaceEvent.Pointer.Position = FVector2f(
             Event.GetParameter<float>("x", 0.0f),
