@@ -6,6 +6,8 @@
 #include "Logging/Log.h"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_pen.h>
+#include <SDL3/SDL_touch.h>
 
 #include <cstdint>
 
