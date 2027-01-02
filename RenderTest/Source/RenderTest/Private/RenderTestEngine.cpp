@@ -579,6 +579,11 @@ namespace
         ISurfaceElement* ScrollProbe = Document.CreateElement(FString("div"));
         ISurfaceElement* ScrollContent = Document.CreateElement(FString("div"));
         bool bTouchScroll = Panel && ScrollProbe && ScrollContent;
+        int32_t ScrollProbeDownEvents = 0;
+        int32_t ScrollProbeMoveEvents = 0;
+        int32_t ScrollProbeUpEvents = 0;
+        int32_t ScrollProbeScrollEvents = 0;
+        int32_t ScrollProbeChildTargets = 0;
         if (bTouchScroll)
         {
             bTouchScroll =
@@ -587,7 +592,10 @@ namespace
                 && ScrollProbe->SetStyleProperty(FString("top"), FString("48px"))
                 && ScrollProbe->SetStyleProperty(FString("width"), FString("184px"))
                 && ScrollProbe->SetStyleProperty(FString("height"), FString("72px"))
-                && ScrollProbe->SetStyleProperty(FString("overflow-y"), FString("scroll"))
+                && ScrollProbe->SetStyleProperty(FString("overflow"), FString("scroll"))
+                && ScrollProbe->SetStyleProperty(FString("pointer-events"), FString("auto"))
+                && ScrollProbe->SetStyleProperty(FString("background-color"), FString("#263d58"))
+                && ScrollProbe->SetStyleProperty(FString("z-index"), FString("1000"))
                 && ScrollContent->SetStyleProperty(FString("width"), FString("160px"))
                 && ScrollContent->SetStyleProperty(FString("height"), FString("240px"))
                 && Panel->AppendChild(*ScrollProbe)
@@ -595,32 +603,102 @@ namespace
                 && Context.Update();
         }
 
+        FSurfaceEventCallback RecordScrollProbeEvent = [&](FSurfaceEvent& Event)
+        {
+            if (Event.TargetElement == ScrollContent)
+                ++ScrollProbeChildTargets;
+            if (Event.Type == FString("pointerdown"))
+                ++ScrollProbeDownEvents;
+            else if (Event.Type == FString("pointermove"))
+                ++ScrollProbeMoveEvents;
+            else if (Event.Type == FString("pointerup"))
+                ++ScrollProbeUpEvents;
+            else if (Event.Type == FString("scroll"))
+                ++ScrollProbeScrollEvents;
+        };
+        FSurfaceEventSubscriptionId ScrollDownSubscription = InvalidSurfaceEventSubscriptionId;
+        FSurfaceEventSubscriptionId ScrollMoveSubscription = InvalidSurfaceEventSubscriptionId;
+        FSurfaceEventSubscriptionId ScrollUpSubscription = InvalidSurfaceEventSubscriptionId;
+        FSurfaceEventSubscriptionId ScrollEventSubscription = InvalidSurfaceEventSubscriptionId;
+
         if (bTouchScroll)
         {
+            ScrollDownSubscription = ScrollProbe->AddEventListener(
+                FString("pointerdown"), RecordScrollProbeEvent);
+            ScrollMoveSubscription = ScrollProbe->AddEventListener(
+                FString("pointermove"), RecordScrollProbeEvent);
+            ScrollUpSubscription = ScrollProbe->AddEventListener(
+                FString("pointerup"), RecordScrollProbeEvent);
+            ScrollEventSubscription = ScrollProbe->AddEventListener(
+                FString("scroll"), RecordScrollProbeEvent);
+            const bool bScrollListenersValid =
+                ScrollDownSubscription != InvalidSurfaceEventSubscriptionId
+                && ScrollMoveSubscription != InvalidSurfaceEventSubscriptionId
+                && ScrollUpSubscription != InvalidSurfaceEventSubscriptionId
+                && ScrollEventSubscription != InvalidSurfaceEventSubscriptionId;
+
             const FSurfaceElementLayout ScrollLayout = ScrollProbe->GetLayout();
             const FSurfaceElementLayout ContentLayout = ScrollContent->GetLayout();
-            bTouchScroll = ScrollLayout.bHasLayout && ScrollLayout.ClientSize.Y > 0.0f
+            bTouchScroll = bScrollListenersValid
+                && ScrollLayout.bHasLayout && ScrollLayout.ClientSize.Y > 0.0f
                 && ScrollLayout.ScrollExtent.Y > ScrollLayout.ClientSize.Y
                 && ContentLayout.bHasLayout;
             if (bTouchScroll)
             {
-                // Start within the scroll viewport, not halfway down its
-                // taller content. The content midpoint can be outside the hit area.
                 const float ScrollX =
                     ScrollLayout.AbsolutePosition.X + ScrollLayout.ClientSize.X * 0.5f;
                 const float ScrollY =
                     ScrollLayout.AbsolutePosition.Y + ScrollLayout.ClientSize.Y * 0.5f;
-                const bool bScrollSequence =
-                    SendPointer(ESurfaceInputEventType::PointerButtonDown,
-                        ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY, 0.5f, true)
-                    && SendPointer(ESurfaceInputEventType::PointerMove,
-                        ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY - 24.0f, 0.5f, true)
-                    && SendPointer(ESurfaceInputEventType::PointerButtonUp,
-                        ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY - 24.0f, 0.0f, false);
+                const bool bProbeContainsPoint =
+                    ScrollProbe->IsPointInside(FVector2f(ScrollX, ScrollY));
+                const bool bContentContainsPoint =
+                    ScrollContent->IsPointInside(FVector2f(ScrollX, ScrollY));
+
+                // Keep the calls independent so a failed down/move does not hide
+                // which stage of the native pointer sequence was rejected.
+                const bool bScrollDown = SendPointer(
+                    ESurfaceInputEventType::PointerButtonDown,
+                    ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY, 0.5f, true);
+                const float ScrollAfterDown = ScrollProbe->GetLayout().ScrollPosition.Y;
+                const bool bScrollMove = SendPointer(
+                    ESurfaceInputEventType::PointerMove,
+                    ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY - 24.0f, 0.5f, true);
+                const float ScrollAfterMove = ScrollProbe->GetLayout().ScrollPosition.Y;
+                const bool bScrollUp = SendPointer(
+                    ESurfaceInputEventType::PointerButtonUp,
+                    ESurfacePointerType::Touch, 450, 5, ScrollX, ScrollY - 24.0f, 0.0f, false);
                 const bool bScrollUpdated = Context.Update();
-                bTouchScroll = bScrollSequence && bScrollUpdated
-                    && ScrollProbe->GetLayout().ScrollPosition.Y > 0.0f;
+                const FSurfaceElementLayout ScrollResult = ScrollProbe->GetLayout();
+                bTouchScroll = bScrollDown && bScrollMove && bScrollUp && bScrollUpdated
+                    && ScrollResult.ScrollPosition.Y > 0.0f;
+                if (!bTouchScroll)
+                {
+                    TELOS_LOG(LogCore, Error,
+                        "[RenderTest/Surface] Touch-scroll probe diagnostics "
+                        "(inside-probe={}, inside-content={}, down={}, move={}, up={}, "
+                        "probe-events={}/{}/{}, child-targets={}, scroll-events={}, "
+                        "scroll-top={}->{ }->{ }->{ }, extent={}, client={}, point=({},{})).",
+                        bProbeContainsPoint, bContentContainsPoint,
+                        bScrollDown, bScrollMove, bScrollUp,
+                        ScrollProbeDownEvents, ScrollProbeMoveEvents, ScrollProbeUpEvents,
+                        ScrollProbeChildTargets, ScrollProbeScrollEvents,
+                        ScrollLayout.ScrollPosition.Y, ScrollAfterDown, ScrollAfterMove,
+                        ScrollResult.ScrollPosition.Y, ScrollResult.ScrollExtent.Y,
+                        ScrollResult.ClientSize.Y, ScrollX, ScrollY);
+                }
             }
+        }
+
+        if (ScrollProbe && ScrollProbe->IsValid())
+        {
+            if (ScrollDownSubscription != InvalidSurfaceEventSubscriptionId)
+                ScrollProbe->RemoveEventListener(ScrollDownSubscription);
+            if (ScrollMoveSubscription != InvalidSurfaceEventSubscriptionId)
+                ScrollProbe->RemoveEventListener(ScrollMoveSubscription);
+            if (ScrollUpSubscription != InvalidSurfaceEventSubscriptionId)
+                ScrollProbe->RemoveEventListener(ScrollUpSubscription);
+            if (ScrollEventSubscription != InvalidSurfaceEventSubscriptionId)
+                ScrollProbe->RemoveEventListener(ScrollEventSubscription);
         }
 
         if (Panel && ScrollProbe && ScrollProbe->IsValid())
