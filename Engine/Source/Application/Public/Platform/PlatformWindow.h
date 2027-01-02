@@ -35,6 +35,22 @@ public:
 
     virtual void SetTitle(const char* Title) = 0;
 
+    // Runtime window management. Size and position changes are requests: callers
+    // observe the resulting state through the normal window events and getters.
+    virtual bool SetSize(int32 Width, int32 Height) = 0;
+    virtual bool GetPosition(int32& OutX, int32& OutY) const = 0;
+    virtual bool SetPosition(int32 X, int32 Y) = 0;
+    virtual bool SetResizable(bool bResizable) = 0;
+    virtual bool Focus() = 0;
+    virtual bool Minimize() = 0;
+    virtual bool Maximize() = 0;
+    virtual bool Restore() = 0;
+    virtual bool IsFocused() const = 0;
+    virtual bool IsMinimized() const = 0;
+    virtual bool IsMaximized() const = 0;
+    virtual bool SetFullscreen(bool bFullscreen) = 0;
+    virtual bool IsFullscreen() const = 0;
+
     // Window size in screen coordinates: what the title bar and window layout use.
     virtual void GetSize(int32& OutWidth, int32& OutHeight) const = 0;
 
