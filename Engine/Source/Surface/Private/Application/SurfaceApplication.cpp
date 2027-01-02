@@ -653,7 +653,8 @@ void FSurfaceApplication::Tick()
                 || Event.Type == EApplicationEventType::WindowRestored
                 || Event.Type == EApplicationEventType::QuitRequested)
                 continue;
-            if (!WindowManager)
+            SurfaceWindow* Window = FindWindow(Event.WindowId);
+            if (!Window || !WindowManager)
                 continue;
 
             FSurfaceApplicationSystemProvider* SystemProvider = PlatformServices
