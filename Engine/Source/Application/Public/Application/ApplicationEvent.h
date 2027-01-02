@@ -147,7 +147,7 @@ struct FApplicationEvent
         return Event;
     }
 
-    static FApplicationEvent MakeMouseMove(FWindowId Window, float X, float Y, float DeltaX = 0.0f, float DeltaY = 0.0f)
+    static FApplicationEvent MakeMouseMove(FWindowId Window, float X, float Y, float DeltaX = 0.0f, float DeltaY = 0.0f, float PixelDensity = 1.0f)
     {
         FApplicationEvent Event;
         Event.Type = EApplicationEventType::MouseMove;
@@ -156,11 +156,12 @@ struct FApplicationEvent
         Event.MouseY = Y;
         Event.DeltaX = DeltaX;
         Event.DeltaY = DeltaY;
+        Event.PixelDensity = PixelDensity;
         return Event;
     }
 
     static FApplicationEvent MakeMouseButton(
-        FWindowId Window, bool bDown, EMouseButton Button, float X, float Y, int32_t ClickCount = 1)
+        FWindowId Window, bool bDown, EMouseButton Button, float X, float Y, int32_t ClickCount = 1, float PixelDensity = 1.0f)
     {
         FApplicationEvent Event;
         Event.Type = bDown ? EApplicationEventType::MouseButtonDown : EApplicationEventType::MouseButtonUp;
@@ -169,10 +170,11 @@ struct FApplicationEvent
         Event.MouseX = X;
         Event.MouseY = Y;
         Event.ClickCount = ClickCount;
+        Event.PixelDensity = PixelDensity;
         return Event;
     }
 
-    static FApplicationEvent MakeMouseWheel(FWindowId Window, float WheelX, float WheelY, float X = 0.0f, float Y = 0.0f)
+    static FApplicationEvent MakeMouseWheel(FWindowId Window, float WheelX, float WheelY, float X = 0.0f, float Y = 0.0f, float PixelDensity = 1.0f)
     {
         FApplicationEvent Event;
         Event.Type = EApplicationEventType::MouseWheel;
@@ -181,6 +183,7 @@ struct FApplicationEvent
         Event.WheelY = WheelY;
         Event.MouseX = X;
         Event.MouseY = Y;
+        Event.PixelDensity = PixelDensity;
         return Event;
     }
 

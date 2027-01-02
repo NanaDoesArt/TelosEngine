@@ -951,14 +951,15 @@ namespace
             case SDL_EVENT_WINDOW_MOUSE_ENTER:
             case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             {
-                const FWindowId WindowId = GetEngineWindowId(Event.window.windowID);
-                if (WindowId == InvalidWindowId) break;
+                FSDLWindow* Window = FindSDLWindow(Event.window.windowID);
+                if (!Window) break;
 
                 FApplicationEvent Output;
                 Output.Type = Event.type == SDL_EVENT_WINDOW_MOUSE_ENTER
                     ? EApplicationEventType::MouseEntered
                     : EApplicationEventType::MouseLeft;
-                Output.WindowId = WindowId;
+                Output.WindowId = Window->GetId();
+                Output.PixelDensity = Window->GetPixelDensity();
                 OutEvents.Add(Output);
                 break;
             }
@@ -1016,34 +1017,36 @@ namespace
 
             case SDL_EVENT_MOUSE_MOTION:
             {
-                const FWindowId WindowId = GetEngineWindowId(Event.motion.windowID);
-                if (WindowId == InvalidWindowId) break;
+                FSDLWindow* Window = FindSDLWindow(Event.motion.windowID);
+                if (!Window) break;
 
                 OutEvents.Add(FApplicationEvent::MakeMouseMove(
-                    WindowId,
+                    Window->GetId(),
                     Event.motion.x,
                     Event.motion.y,
                     Event.motion.xrel,
-                    Event.motion.yrel));
+                    Event.motion.yrel,
+                    Window->GetPixelDensity()));
                 break;
             }
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
             {
-                const FWindowId WindowId = GetEngineWindowId(Event.button.windowID);
-                if (WindowId == InvalidWindowId) break;
+                FSDLWindow* Window = FindSDLWindow(Event.button.windowID);
+                if (!Window) break;
 
                 const EMouseButton Button = TranslateMouseButton(Event.button.button);
                 if (Button == EMouseButton::Count) break;
 
                 OutEvents.Add(FApplicationEvent::MakeMouseButton(
-                    WindowId,
+                    Window->GetId(),
                     Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN,
                     Button,
                     Event.button.x,
                     Event.button.y,
-                    Event.button.clicks));
+                    Event.button.clicks,
+                    Window->GetPixelDensity()));
                 break;
             }
 
@@ -1058,15 +1061,16 @@ namespace
                     Y = -Y;
                 }
 
-                const FWindowId WindowId = GetEngineWindowId(Event.wheel.windowID);
-                if (WindowId == InvalidWindowId) break;
+                FSDLWindow* Window = FindSDLWindow(Event.wheel.windowID);
+                if (!Window) break;
 
                 OutEvents.Add(FApplicationEvent::MakeMouseWheel(
-                    WindowId,
+                    Window->GetId(),
                     X,
                     Y,
                     Event.wheel.mouse_x,
-                    Event.wheel.mouse_y));
+                    Event.wheel.mouse_y,
+                    Window->GetPixelDensity()));
                 break;
             }
 
