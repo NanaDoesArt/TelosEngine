@@ -3238,51 +3238,239 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
 
     int32_t KeyDownCount = 0;
     int32_t KeyUpCount = 0;
+    int32_t TextInputCount = 0;
+    bool bInitialKeyMetadataValid = false;
+    bool bRepeatMetadataValid = false;
+    bool bKeyUpMetadataValid = false;
+    bool bTextMetadataValid = false;
+    const ESurfaceInputModifier ExpectedKeyModifiers =
+        ESurfaceInputModifier::Control | ESurfaceInputModifier::Shift;
     const FSurfaceEventSubscriptionId KeyDownSubscription = InputProbe->AddEventListener(
         FString("keydown"),
-        [&KeyDownCount](FSurfaceEvent&) { ++KeyDownCount; });
+        [&](FSurfaceEvent& Event)
+        {
+            ++KeyDownCount;
+            if (!Event.bHasKeyboardData)
+                return;
+            const bool bExpectedKey = Event.Keyboard.Key == ESurfaceKey::A
+                && Event.Keyboard.PhysicalKey == ESurfaceKey::E
+                && Event.Keyboard.Modifiers == ExpectedKeyModifiers;
+            if (!Event.Keyboard.bRepeat)
+                bInitialKeyMetadataValid = bExpectedKey;
+            else
+                bRepeatMetadataValid = bExpectedKey;
+        });
     const FSurfaceEventSubscriptionId KeyUpSubscription = InputProbe->AddEventListener(
         FString("keyup"),
-        [&KeyUpCount](FSurfaceEvent&) { ++KeyUpCount; });
+        [&](FSurfaceEvent& Event)
+        {
+            ++KeyUpCount;
+            if (Event.bHasKeyboardData
+                && Event.Keyboard.Key == ESurfaceKey::A
+                && Event.Keyboard.PhysicalKey == ESurfaceKey::E
+                && Event.Keyboard.Modifiers == ExpectedKeyModifiers
+                && !Event.Keyboard.bRepeat)
+            {
+                bKeyUpMetadataValid = true;
+            }
+        });
+    const FSurfaceEventSubscriptionId TextInputSubscription = InputProbe->AddEventListener(
+        FString("textinput"),
+        [&](FSurfaceEvent& Event)
+        {
+            ++TextInputCount;
+            bTextMetadataValid = Event.bHasKeyboardData
+                && Event.Keyboard.Text == FString("Surface text");
+        });
     if (KeyDownSubscription == InvalidSurfaceEventSubscriptionId
-        || KeyUpSubscription == InvalidSurfaceEventSubscriptionId)
+        || KeyUpSubscription == InvalidSurfaceEventSubscriptionId
+        || TextInputSubscription == InvalidSurfaceEventSubscriptionId)
     {
         if (KeyDownSubscription != InvalidSurfaceEventSubscriptionId)
             InputProbe->RemoveEventListener(KeyDownSubscription);
         if (KeyUpSubscription != InvalidSurfaceEventSubscriptionId)
             InputProbe->RemoveEventListener(KeyUpSubscription);
+        if (TextInputSubscription != InvalidSurfaceEventSubscriptionId)
+            InputProbe->RemoveEventListener(TextInputSubscription);
         Panel->RemoveChild(*InputProbe);
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] Could not attach transient input-state event probes.");
+            "[RenderTest/Surface] Could not attach transient keyboard/text event probes.");
         return false;
     }
 
     FSurfaceInputEvent ProbeKeyDown;
     ProbeKeyDown.Type = ESurfaceInputEventType::KeyDown;
     ProbeKeyDown.Key = ESurfaceKey::A;
+    ProbeKeyDown.PhysicalKey = ESurfaceKey::E;
+    ProbeKeyDown.Modifiers = ExpectedKeyModifiers;
     Context->ProcessInputEvent(ProbeKeyDown);
+
+    // Repeated native key-down events must continue reaching focused controls
+    // and retain the platform repeat flag and physical/logical key identities.
+    FSurfaceInputEvent ProbeKeyRepeat = ProbeKeyDown;
+    ProbeKeyRepeat.bRepeat = true;
+    Context->ProcessInputEvent(ProbeKeyRepeat);
+
+    // Exercise preedit update, commit, and cancellation through the same
+    // Surface event path used by the native IME.
+    FSurfaceInputEvent ProbeImePreedit;
+    ProbeImePreedit.Type = ESurfaceInputEventType::TextEditing;
+    ProbeImePreedit.Text = FString("候補");
+    ProbeImePreedit.TextStart = 1;
+    ProbeImePreedit.TextLength = 1;
+    const bool bImePreeditProcessed = Context->ProcessInputEvent(ProbeImePreedit);
+
+    FSurfaceInputEvent ProbeImeCommit;
+    ProbeImeCommit.Type = ESurfaceInputEventType::TextInput;
+    ProbeImeCommit.Text = FString("かな");
+    const bool bImeCommitProcessed = Context->ProcessInputEvent(ProbeImeCommit);
+
+    FSurfaceInputEvent ProbeImeCancelPreedit = ProbeImePreedit;
+    ProbeImeCancelPreedit.Text = FString("кандидат");
+    ProbeImeCancelPreedit.TextStart = 0;
+    ProbeImeCancelPreedit.TextLength = 3;
+    const bool bImeCancelPreeditProcessed =
+        Context->ProcessInputEvent(ProbeImeCancelPreedit);
+    FSurfaceInputEvent ProbeImeCancel;
+    ProbeImeCancel.Type = ESurfaceInputEventType::TextEditing;
+    const bool bImeCancelProcessed = Context->ProcessInputEvent(ProbeImeCancel);
+
+    FSurfaceInputEvent ProbeTextInput;
+    ProbeTextInput.Type = ESurfaceInputEventType::TextInput;
+    ProbeTextInput.Text = FString("Surface text");
+    Context->ProcessInputEvent(ProbeTextInput);
+
+    FSurfaceInputEvent ProbeKeyUp;
+    ProbeKeyUp.Type = ESurfaceInputEventType::KeyUp;
+    ProbeKeyUp.Key = ESurfaceKey::A;
+    ProbeKeyUp.PhysicalKey = ESurfaceKey::E;
+    ProbeKeyUp.Modifiers = ExpectedKeyModifiers;
+    Context->ProcessInputEvent(ProbeKeyUp);
 
     FSurfaceInputEvent ProbeFocusLost;
     ProbeFocusLost.Type = ESurfaceInputEventType::FocusChanged;
     ProbeFocusLost.bFocused = false;
+    FSurfaceInputEvent ProbeSecondKeyDown;
+    ProbeSecondKeyDown.Type = ESurfaceInputEventType::KeyDown;
+    ProbeSecondKeyDown.Key = ESurfaceKey::B;
+    Context->ProcessInputEvent(ProbeSecondKeyDown);
     Context->ProcessInputEvent(ProbeFocusLost);
 
     const bool bWindowFocusReleasedKey =
-        KeyDownCount == 1 && KeyUpCount == 1;
-
-    Context->ProcessInputEvent(ProbeKeyDown);
+        KeyDownCount == 4 && KeyUpCount == 2;
+    Context->ProcessInputEvent(ProbeSecondKeyDown);
     Context->ClearKeyboardFocus();
     const bool bTargetFocusReleasedKey =
-        KeyDownCount == 2 && KeyUpCount == 2;
+        KeyDownCount == 5 && KeyUpCount == 3;
 
     InputProbe->RemoveEventListener(KeyDownSubscription);
     InputProbe->RemoveEventListener(KeyUpSubscription);
+    InputProbe->RemoveEventListener(TextInputSubscription);
     Panel->RemoveChild(*InputProbe);
-    if (!bWindowFocusReleasedKey || !bTargetFocusReleasedKey)
+    const bool bKeyboardTextValid = bInitialKeyMetadataValid
+        && bRepeatMetadataValid && bKeyUpMetadataValid
+        && TextInputCount == 1 && bTextMetadataValid;
+    const bool bImeValid = bImePreeditProcessed && bImeCommitProcessed
+        && bImeCancelPreeditProcessed && bImeCancelProcessed;
+    if (!bWindowFocusReleasedKey || !bTargetFocusReleasedKey
+        || !bKeyboardTextValid || !bImeValid)
     {
         TELOS_LOG(LogCore, Error,
-            "[RenderTest/Surface] A focus transition left a pressed key active in the content context (window loss={}, target loss={}).",
-            bWindowFocusReleasedKey, bTargetFocusReleasedKey);
+            "[RenderTest/Surface] Keyboard/text input regression failed "
+            "(window-focus-release={}, target-focus-release={}, key-metadata={}, "
+            "repeat={}, key-up-metadata={}, text={}, IME-preedit={}, IME-commit={}, "
+            "IME-cancel-preedit={}, IME-cancel={}, key-down={}, key-up={}, text-input={}).",
+            bWindowFocusReleasedKey, bTargetFocusReleasedKey,
+            bInitialKeyMetadataValid, bRepeatMetadataValid, bKeyUpMetadataValid,
+            bKeyboardTextValid, bImePreeditProcessed, bImeCommitProcessed,
+            bImeCancelPreeditProcessed, bImeCancelProcessed,
+            KeyDownCount, KeyUpCount, TextInputCount);
+        return false;
+    }
+
+    // Tab navigation must advance and reverse within the document, and keyboard
+    // focus must request the :focus-visible state on the destination controls.
+    ISurfaceElement* FirstTabButton = Document->CreateElement(FString("button"));
+    ISurfaceElement* SecondTabButton = Document->CreateElement(FString("button"));
+    if (!FirstTabButton || !SecondTabButton)
+        return false;
+    const auto ConfigureTabButton = [](ISurfaceElement& Button, const FString& Left)
+    {
+        Button.SetAttribute(FString("type"), FString("button"));
+        Button.SetAttribute(FString("tabindex"), FString("0"));
+        return Button.SetStyleProperty(FString("position"), FString("absolute"))
+            && Button.SetStyleProperty(FString("left"), Left)
+            && Button.SetStyleProperty(FString("top"), FString("-1000px"))
+            && Button.SetStyleProperty(FString("width"), FString("24px"))
+            && Button.SetStyleProperty(FString("height"), FString("24px"));
+    };
+    bool bTabButtonsConfigured =
+        ConfigureTabButton(*FirstTabButton, FString("-1000px"))
+        && ConfigureTabButton(*SecondTabButton, FString("-960px"))
+        && Panel->AppendChild(*FirstTabButton)
+        && Panel->AppendChild(*SecondTabButton)
+        && Context->Update();
+    int32_t FirstFocusCount = 0;
+    int32_t SecondFocusCount = 0;
+    bool bFirstFocusVisible = false;
+    bool bSecondFocusVisible = false;
+    const FSurfaceEventSubscriptionId FirstFocusSubscription =
+        FirstTabButton->AddEventListener(FString("focus"),
+            [&](FSurfaceEvent& Event)
+            {
+                ++FirstFocusCount;
+                bFirstFocusVisible = Event.bFocusVisible;
+            });
+    const FSurfaceEventSubscriptionId SecondFocusSubscription =
+        SecondTabButton->AddEventListener(FString("focus"),
+            [&](FSurfaceEvent& Event)
+            {
+                ++SecondFocusCount;
+                bSecondFocusVisible = Event.bFocusVisible;
+            });
+    if (FirstFocusSubscription == InvalidSurfaceEventSubscriptionId
+        || SecondFocusSubscription == InvalidSurfaceEventSubscriptionId)
+    {
+        if (FirstFocusSubscription != InvalidSurfaceEventSubscriptionId)
+            FirstTabButton->RemoveEventListener(FirstFocusSubscription);
+        if (SecondFocusSubscription != InvalidSurfaceEventSubscriptionId)
+            SecondTabButton->RemoveEventListener(SecondFocusSubscription);
+        if (FirstTabButton->IsValid())
+            Panel->RemoveChild(*FirstTabButton);
+        if (SecondTabButton->IsValid())
+            Panel->RemoveChild(*SecondTabButton);
+        return false;
+    }
+
+    const bool bInitialTabFocus = bTabButtonsConfigured
+        && FirstTabButton->Focus(true);
+    FSurfaceInputEvent TabForward;
+    TabForward.Type = ESurfaceInputEventType::KeyDown;
+    TabForward.Key = ESurfaceKey::Tab;
+    Context->ProcessInputEvent(TabForward);
+    const bool bTabAdvanced = SecondFocusCount == 1 && bSecondFocusVisible;
+
+    FSurfaceInputEvent TabBackward = TabForward;
+    TabBackward.Modifiers = ESurfaceInputModifier::Shift;
+    Context->ProcessInputEvent(TabBackward);
+    const bool bShiftTabReturned = FirstFocusCount >= 2 && bFirstFocusVisible;
+
+    FirstTabButton->RemoveEventListener(FirstFocusSubscription);
+    SecondTabButton->RemoveEventListener(SecondFocusSubscription);
+    Context->ClearKeyboardFocus();
+    if (FirstTabButton->IsValid())
+        Panel->RemoveChild(*FirstTabButton);
+    if (SecondTabButton->IsValid())
+        Panel->RemoveChild(*SecondTabButton);
+    if (!bInitialTabFocus || !bTabAdvanced || !bShiftTabReturned)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Tab/focus-visible regression failed "
+            "(initial-focus={}, forward={}, reverse={}, first-focus-count={}, "
+            "second-focus-count={}, first-visible={}, second-visible={}).",
+            bInitialTabFocus, bTabAdvanced, bShiftTabReturned,
+            FirstFocusCount, SecondFocusCount,
+            bFirstFocusVisible, bSecondFocusVisible);
         return false;
     }
 
