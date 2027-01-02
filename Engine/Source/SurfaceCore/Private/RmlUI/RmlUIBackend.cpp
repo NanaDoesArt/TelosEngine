@@ -23,6 +23,7 @@
 #include <mutex>
 #include <vector>
 #include <utility>
+#include <cstdint>
 
 class FRmlUISurfaceRuntimeBackend;
 class FSurfaceContextImpl;
@@ -590,6 +591,7 @@ public:
     ~FSurfaceContextImpl() override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+        CancelPointerInputState();
         InvalidateDocuments();
         if (Context && Manager.bInitialized)
             Rml::RemoveContext(Name.CStr());
@@ -699,15 +701,14 @@ public:
         if (!Context)
             return false;
 
-        const bool bPointerEvent =
+        const bool bNonMousePointerEvent =
             Event.Type == ESurfaceInputEventType::PointerMove
             || Event.Type == ESurfaceInputEventType::PointerButtonDown
             || Event.Type == ESurfaceInputEventType::PointerButtonUp
-            || Event.Type == ESurfaceInputEventType::PointerWheel
             || Event.Type == ESurfaceInputEventType::PointerLeave
             || Event.Type == ESurfaceInputEventType::PointerCancel;
-        if (bPointerEvent && Event.PointerType != ESurfacePointerType::Mouse)
-            return false;
+        if (bNonMousePointerEvent && Event.PointerType != ESurfacePointerType::Mouse)
+            return ProcessNonMousePointerEvent(Event);
 
         const int Modifiers = ToRmlModifiers(Event.Modifiers);
         switch (Event.Type)
@@ -742,20 +743,29 @@ public:
             return Manager.TextInputHandler.ProcessTextEditing(
                 Event.Text, Event.TextStart, Event.TextLength);
         case ESurfaceInputEventType::PointerMove:
-            return !Context->ProcessMouseMove(
+        {
+            Rml::Element* PreviousHover = Context->GetHoverElement();
+            const bool bNotConsumed = Context->ProcessMouseMove(
                 static_cast<int>(Event.X),
                 static_cast<int>(Event.Y),
                 Modifiers);
+            RefreshHoverPseudoClasses(PreviousHover);
+            RefreshHoverPseudoClasses(Context->GetHoverElement());
+            return !bNotConsumed;
+        }
         case ESurfaceInputEventType::PointerButtonDown:
         case ESurfaceInputEventType::PointerButtonUp:
         {
             // Update hover state before dispatching the button, but do not let
             // the hover/move result consume a distinct button event. A UI element
             // may react to pointer movement without owning clicks in that region.
+            Rml::Element* PreviousHover = Context->GetHoverElement();
             Context->ProcessMouseMove(
                 static_cast<int>(Event.X),
                 static_cast<int>(Event.Y),
                 Modifiers);
+            RefreshHoverPseudoClasses(PreviousHover);
+            RefreshHoverPseudoClasses(Context->GetHoverElement());
             const int Button = ToRmlMouseButton(Event.Button);
             if (Button < 0)
                 return false;
@@ -780,10 +790,13 @@ public:
         {
             // Keep hover state synchronized, while basing routing solely on
             // whether the wheel event itself was consumed.
+            Rml::Element* PreviousHover = Context->GetHoverElement();
             Context->ProcessMouseMove(
                 static_cast<int>(Event.X),
                 static_cast<int>(Event.Y),
                 Modifiers);
+            RefreshHoverPseudoClasses(PreviousHover);
+            RefreshHoverPseudoClasses(Context->GetHoverElement());
             // Application's positive Y means wheel-up; RmlUi's positive Y means down.
             const bool bWheelNotConsumed = Context->ProcessMouseWheel(
                 Rml::Vector2f(Event.WheelX, -Event.WheelY),
@@ -791,13 +804,23 @@ public:
             return !bWheelNotConsumed;
         }
         case ESurfaceInputEventType::PointerLeave:
-            return !Context->ProcessMouseLeave();
+        {
+            Rml::Element* PreviousHover = Context->GetHoverElement();
+            const bool bNotConsumed = Context->ProcessMouseLeave();
+            RefreshHoverPseudoClasses(PreviousHover);
+            RefreshHoverPseudoClasses(Context->GetHoverElement());
+            return !bNotConsumed;
+        }
         case ESurfaceInputEventType::FocusChanged:
             if (!Event.bFocused)
             {
+                CancelPointerInputState();
                 ReleasePressedInputState();
                 Manager.TextInputHandler.CancelComposition();
+                Rml::Element* PreviousHover = Context->GetHoverElement();
                 Context->ProcessMouseLeave();
+                RefreshHoverPseudoClasses(PreviousHover);
+                RefreshHoverPseudoClasses(Context->GetHoverElement());
             }
             return false;
         default:
@@ -822,10 +845,18 @@ public:
     bool IsPointerOverContent() const override
     {
         std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-        // Use RmlUi's interaction test rather than treating every hovered
-        // descendant as content. A full-window body may be transparent and
-        // should pass input through when its RCSS pointer-events is disabled.
+        // Mouse ownership is still determined by RmlUi's native mouse state.
         return Context && Context->IsMouseInteracting();
+    }
+
+    bool IsPointerOverContentAt(const FVector2f& LogicalPosition) const override
+    {
+        std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
+        if (!Context)
+            return false;
+        Rml::Element* HitElement = Context->GetElementAtPoint(
+            Rml::Vector2f(LogicalPosition.X, LogicalPosition.Y));
+        return HitElement && HitElement != Context->GetRootElement();
     }
 
     bool HasKeyboardFocus() const override
@@ -860,6 +891,473 @@ public:
     const FString& GetName() const override { return Name; }
 
 private:
+    struct FNonMousePointerState
+    {
+        ESurfacePointerType Type = ESurfacePointerType::Touch;
+        uint64_t DeviceId = 0;
+        uint64_t PointerId = 0;
+        uint64_t PressedButtons = 0;
+        bool bPrimary = true;
+        bool bGestureMoved = false;
+        Rml::Vector2f LastPosition{ 0.0f, 0.0f };
+        Rml::Vector2f DownPosition{ 0.0f, 0.0f };
+        Rml::ObserverPtr<Rml::Element> HoverElement;
+        Rml::ObserverPtr<Rml::Element> CapturedElement;
+        Rml::ObserverPtr<Rml::Element> PressedElement;
+        Rml::ObserverPtr<Rml::Element> ScrollContainer;
+        FSurfaceInputEvent LastEvent;
+    };
+
+    int32_t FindPointerState(const FSurfaceInputEvent& Event) const
+    {
+        for (int32_t Index = 0; Index < static_cast<int32_t>(NonMousePointers.size()); ++Index)
+        {
+            const FNonMousePointerState& State = NonMousePointers[static_cast<std::size_t>(Index)];
+            if (State.Type == Event.PointerType
+                && State.DeviceId == Event.PointerDeviceId
+                && State.PointerId == Event.PointerId)
+            {
+                return Index;
+            }
+        }
+        return -1;
+    }
+
+    int32_t FindOrAddPointerState(const FSurfaceInputEvent& Event)
+    {
+        const int32_t Existing = FindPointerState(Event);
+        if (Existing >= 0)
+            return Existing;
+
+        bool bHasPrimary = false;
+        for (const FNonMousePointerState& State : NonMousePointers)
+            if (State.Type == Event.PointerType && State.bPrimary)
+                bHasPrimary = true;
+
+        FNonMousePointerState State;
+        State.Type = Event.PointerType;
+        State.DeviceId = Event.PointerDeviceId;
+        State.PointerId = Event.PointerId;
+        State.bPrimary = !bHasPrimary;
+        State.LastPosition = Rml::Vector2f(Event.X, Event.Y);
+        State.DownPosition = State.LastPosition;
+        State.LastEvent = Event;
+        NonMousePointers.emplace_back(std::move(State));
+        return static_cast<int32_t>(NonMousePointers.size() - 1);
+    }
+
+    static bool IsInElementChain(Rml::Element* Element, Rml::Element* Ancestor)
+    {
+        for (Rml::Element* Current = Element; Current; Current = Current->GetParentNode())
+            if (Current == Ancestor)
+                return true;
+        return false;
+    }
+
+    void RefreshHoverPseudoClasses(Rml::Element* ChangedElement)
+    {
+        if (!Context || !ChangedElement)
+            return;
+
+        Rml::Element* MouseHover = Context->GetHoverElement();
+        for (Rml::Element* Current = ChangedElement; Current; Current = Current->GetParentNode())
+        {
+            bool bHovered = IsInElementChain(MouseHover, Current);
+            if (!bHovered)
+            {
+                for (const FNonMousePointerState& State : NonMousePointers)
+                {
+                    if (IsInElementChain(State.HoverElement.get(), Current))
+                    {
+                        bHovered = true;
+                        break;
+                    }
+                }
+            }
+            Current->SetPseudoClass("hover", bHovered);
+        }
+    }
+
+    void RefreshPointerActiveClass(Rml::Element* Element)
+    {
+        if (!Element)
+            return;
+
+        bool bActive = false;
+        for (const FNonMousePointerState& State : NonMousePointers)
+        {
+            if (State.PressedButtons != 0 && State.PressedElement.get() == Element)
+            {
+                bActive = true;
+                break;
+            }
+        }
+        Element->SetClass("surface-pointer-active", bActive);
+    }
+
+    Rml::Dictionary MakePointerEventParameters(
+        const FSurfaceInputEvent& Event,
+        uint64_t Buttons,
+        bool bPrimary) const
+    {
+        Rml::Dictionary Parameters;
+        Parameters["has_pointer_data"] = true;
+        Parameters["pointer_type"] = Rml::String(
+            Event.PointerType == ESurfacePointerType::Touch ? "touch" : "pen");
+        Parameters["pointer_device_id"] = Event.PointerDeviceId;
+        Parameters["pointer_id"] = Event.PointerId;
+        Parameters["button"] =
+            (Event.Type == ESurfaceInputEventType::PointerButtonDown
+                || Event.Type == ESurfaceInputEventType::PointerButtonUp)
+            ? static_cast<int>(Event.PointerButton) : -1;
+        Parameters["buttons"] = Buttons;
+        Parameters["x"] = Event.X;
+        Parameters["y"] = Event.Y;
+        Parameters["delta_x"] = Event.DeltaX;
+        Parameters["delta_y"] = Event.DeltaY;
+        Parameters["pressure"] = Event.Pressure;
+        Parameters["tilt_x"] = Event.TiltX;
+        Parameters["tilt_y"] = Event.TiltY;
+        Parameters["rotation"] = Event.Rotation;
+        Parameters["is_primary"] = bPrimary;
+        Parameters["is_in_contact"] = Event.bPointerInContact;
+        Parameters["is_eraser"] = Event.bPointerEraser;
+        Parameters["shift_key"] =
+            HasSurfaceModifier(Event.Modifiers, ESurfaceInputModifier::Shift);
+        Parameters["ctrl_key"] =
+            HasSurfaceModifier(Event.Modifiers, ESurfaceInputModifier::Control);
+        Parameters["alt_key"] =
+            HasSurfaceModifier(Event.Modifiers, ESurfaceInputModifier::Alt);
+        Parameters["meta_key"] =
+            HasSurfaceModifier(Event.Modifiers, ESurfaceInputModifier::Super);
+        return Parameters;
+    }
+
+    bool DispatchPointerEvent(
+        Rml::Element* Target,
+        const char* EventName,
+        const FSurfaceInputEvent& Event,
+        uint64_t Buttons,
+        bool bPrimary,
+        bool bBubbles = true)
+    {
+        if (!Target)
+            return false;
+
+        const Rml::Dictionary Parameters =
+            MakePointerEventParameters(Event, Buttons, bPrimary);
+        Target->DispatchEvent(EventName, Parameters, true, bBubbles);
+        return true;
+    }
+
+    void SetPointerHoverElement(
+        const FSurfaceInputEvent& Event,
+        Rml::Element* NewElement)
+    {
+        int32_t Index = FindPointerState(Event);
+        if (Index < 0)
+            return;
+
+        Rml::ObserverPtr<Rml::Element> Previous =
+            NonMousePointers[static_cast<std::size_t>(Index)].HoverElement;
+        Rml::ObserverPtr<Rml::Element> Next =
+            NewElement ? NewElement->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+        if (Previous == Next)
+            return;
+
+        NonMousePointers[static_cast<std::size_t>(Index)].HoverElement = Next;
+        const uint64_t Buttons =
+            NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons;
+        const bool bPrimary =
+            NonMousePointers[static_cast<std::size_t>(Index)].bPrimary;
+
+        RefreshHoverPseudoClasses(Previous.get());
+        RefreshHoverPseudoClasses(Next.get());
+
+        if (Rml::Element* PreviousElement = Previous.get())
+        {
+            DispatchPointerEvent(PreviousElement, "pointerout", Event, Buttons, bPrimary);
+            DispatchPointerEvent(PreviousElement, "pointerleave", Event, Buttons, bPrimary, false);
+        }
+
+        Index = FindPointerState(Event);
+        if (Index < 0
+            || NonMousePointers[static_cast<std::size_t>(Index)].HoverElement != Next
+            || !Next.get())
+        {
+            return;
+        }
+
+        DispatchPointerEvent(Next.get(), "pointerover", Event, Buttons, bPrimary);
+        Index = FindPointerState(Event);
+        if (Index >= 0
+            && NonMousePointers[static_cast<std::size_t>(Index)].HoverElement == Next)
+        {
+            DispatchPointerEvent(Next.get(), "pointerenter", Event, Buttons, bPrimary, false);
+        }
+    }
+
+    void RemovePointerState(const FSurfaceInputEvent& Event)
+    {
+        const int32_t Index = FindPointerState(Event);
+        if (Index >= 0)
+            NonMousePointers.erase(NonMousePointers.begin() + Index);
+    }
+
+    bool ProcessNonMousePointerEvent(const FSurfaceInputEvent& Event)
+    {
+        int32_t Index = FindPointerState(Event);
+        const bool bMove = Event.Type == ESurfaceInputEventType::PointerMove;
+        const bool bDown = Event.Type == ESurfaceInputEventType::PointerButtonDown;
+
+        if (Index < 0)
+        {
+            if (bDown || (bMove && Event.PointerType == ESurfacePointerType::Pen))
+                Index = FindOrAddPointerState(Event);
+            else
+                return false;
+        }
+
+        NonMousePointers[static_cast<std::size_t>(Index)].LastEvent = Event;
+        const Rml::Vector2f Position(Event.X, Event.Y);
+        Rml::Element* HitElement = Context->GetElementAtPoint(Position);
+        if (HitElement == Context->GetRootElement())
+            HitElement = nullptr;
+
+        if (Event.Type == ESurfaceInputEventType::PointerCancel)
+        {
+            FNonMousePointerState State =
+                NonMousePointers[static_cast<std::size_t>(Index)];
+            Rml::Element* Recipient = State.CapturedElement.get()
+                ? State.CapturedElement.get()
+                : (State.PressedElement.get()
+                    ? State.PressedElement.get() : State.HoverElement.get());
+            FSurfaceInputEvent CancelEvent = Event;
+            CancelEvent.bPointerInContact = false;
+            DispatchPointerEvent(
+                Recipient, "pointercancel", CancelEvent,
+                State.PressedButtons, State.bPrimary);
+            if (Rml::Element* Pressed = State.PressedElement.get())
+                RefreshPointerActiveClass(Pressed);
+            SetPointerHoverElement(CancelEvent, nullptr);
+            RemovePointerState(Event);
+            return Recipient != nullptr;
+        }
+
+        if (Event.Type == ESurfaceInputEventType::PointerLeave)
+        {
+            const FNonMousePointerState State =
+                NonMousePointers[static_cast<std::size_t>(Index)];
+            SetPointerHoverElement(Event, nullptr);
+            Index = FindPointerState(Event);
+            if (Index >= 0
+                && NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons == 0)
+            {
+                RemovePointerState(Event);
+            }
+            return State.HoverElement.get() != nullptr
+                || State.CapturedElement.get() != nullptr;
+        }
+
+        if (bDown)
+        {
+            SetPointerHoverElement(Event, HitElement);
+            Index = FindPointerState(Event);
+            if (Index < 0)
+                return false;
+
+            FNonMousePointerState& State =
+                NonMousePointers[static_cast<std::size_t>(Index)];
+            if (Event.PointerButton >= 64)
+                return false;
+
+            if (State.PressedButtons == 0)
+            {
+                Rml::Element* Pressed = State.CapturedElement.get()
+                    ? State.CapturedElement.get() : HitElement;
+                State.PressedElement = Pressed
+                    ? Pressed->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+                State.CapturedElement = State.PressedElement;
+                State.DownPosition = Position;
+                State.bGestureMoved = false;
+                State.ScrollContainer = nullptr;
+                if (State.Type == ESurfacePointerType::Touch && Pressed)
+                {
+                    if (Rml::Element* ScrollContainer = Pressed->GetClosestScrollableContainer())
+                        State.ScrollContainer = ScrollContainer->GetObserverPtr();
+                }
+            }
+
+            if (!State.CapturedElement.get())
+                return false;
+
+            State.PressedButtons |= (uint64_t(1) << Event.PointerButton);
+            State.LastPosition = Position;
+            State.LastEvent = Event;
+            State.LastEvent.bPointerInContact = true;
+            State.PressedElement = State.PressedElement.get()
+                ? State.PressedElement : State.CapturedElement;
+            State.CapturedElement.get()->SetClass("surface-pointer-active", true);
+
+            Rml::Element* Target = State.CapturedElement.get();
+            const uint64_t Buttons = State.PressedButtons;
+            const bool bPrimary = State.bPrimary;
+
+            const std::string TagName = Target->GetTagName().c_str();
+            if (Target->HasAttribute("tabindex")
+                || TagName == "button" || TagName == "input"
+                || TagName == "textarea" || TagName == "select"
+                || TagName == "a")
+            {
+                Target->Focus(false);
+            }
+
+            return DispatchPointerEvent(
+                Target, "pointerdown", State.LastEvent, Buttons, bPrimary);
+        }
+
+        if (bMove)
+        {
+            const Rml::Vector2f PreviousPosition =
+                NonMousePointers[static_cast<std::size_t>(Index)].LastPosition;
+            SetPointerHoverElement(Event, HitElement);
+            Index = FindPointerState(Event);
+            if (Index < 0)
+                return false;
+
+            FNonMousePointerState& State =
+                NonMousePointers[static_cast<std::size_t>(Index)];
+            const float DeltaX = Event.X - PreviousPosition.x;
+            const float DeltaY = Event.Y - PreviousPosition.y;
+            if (State.Type == ESurfacePointerType::Touch)
+            {
+                if (Rml::Element* Scroll = State.ScrollContainer.get())
+                {
+                    if (DeltaX != 0.0f)
+                        Scroll->SetScrollLeft(Scroll->GetScrollLeft() - DeltaX);
+                    if (DeltaY != 0.0f)
+                        Scroll->SetScrollTop(Scroll->GetScrollTop() - DeltaY);
+                }
+
+                const float ClickThreshold = 10.0f * CoordinateSpace.DensityScale;
+                const float FromDownX = Event.X - State.DownPosition.x;
+                const float FromDownY = Event.Y - State.DownPosition.y;
+                if (FromDownX * FromDownX + FromDownY * FromDownY
+                    >= ClickThreshold * ClickThreshold)
+                {
+                    State.bGestureMoved = true;
+                }
+            }
+            else
+            {
+                const float ClickThreshold = 10.0f * CoordinateSpace.DensityScale;
+                const float FromDownX = Event.X - State.DownPosition.x;
+                const float FromDownY = Event.Y - State.DownPosition.y;
+                if (State.PressedButtons != 0
+                    && FromDownX * FromDownX + FromDownY * FromDownY
+                        >= ClickThreshold * ClickThreshold)
+                {
+                    State.bGestureMoved = true;
+                }
+            }
+
+            State.LastPosition = Position;
+            State.LastEvent = Event;
+            State.bPointerInContact = Event.bPointerInContact;
+            Rml::Element* Target = State.CapturedElement.get()
+                ? State.CapturedElement.get() : HitElement;
+            const uint64_t Buttons = State.PressedButtons;
+            const bool bPrimary = State.bPrimary;
+            return DispatchPointerEvent(Target, "pointermove", Event, Buttons, bPrimary);
+        }
+
+        if (Event.Type == ESurfaceInputEventType::PointerButtonUp)
+        {
+            SetPointerHoverElement(Event, HitElement);
+            Index = FindPointerState(Event);
+            if (Index < 0)
+                return false;
+
+            Rml::Element* Target = NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement.get()
+                ? NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement.get()
+                : HitElement;
+            Rml::Element* Pressed = NonMousePointers[static_cast<std::size_t>(Index)].PressedElement.get();
+            if (Event.PointerButton < 64)
+            {
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons &=
+                    ~(uint64_t(1) << Event.PointerButton);
+            }
+            NonMousePointers[static_cast<std::size_t>(Index)].LastEvent = Event;
+            const uint64_t Buttons =
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons;
+            const bool bPrimary =
+                NonMousePointers[static_cast<std::size_t>(Index)].bPrimary;
+            const bool bLastButtonReleased = Buttons == 0;
+            const bool bClickEligible =
+                bLastButtonReleased && Event.PointerButton == 0
+                && Pressed && Pressed == HitElement
+                && !NonMousePointers[static_cast<std::size_t>(Index)].bGestureMoved;
+
+            const bool bHandled = DispatchPointerEvent(
+                Target, "pointerup", Event, Buttons, bPrimary);
+            if (bClickEligible)
+                DispatchPointerEvent(Pressed, "click", Event, Buttons, bPrimary);
+
+            if (bLastButtonReleased)
+            {
+                RefreshPointerActiveClass(Pressed);
+                NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].PressedElement = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].ScrollContainer = nullptr;
+                NonMousePointers[static_cast<std::size_t>(Index)].bGestureMoved = false;
+
+                if (NonMousePointers[static_cast<std::size_t>(Index)].Type
+                    == ESurfacePointerType::Touch)
+                {
+                    SetPointerHoverElement(Event, nullptr);
+                    RemovePointerState(Event);
+                }
+            }
+            return bHandled;
+        }
+
+        return false;
+    }
+
+    void CancelPointerInputState()
+    {
+        if (NonMousePointers.empty())
+            return;
+
+        std::vector<FNonMousePointerState> States = std::move(NonMousePointers);
+        NonMousePointers.clear();
+        for (const FNonMousePointerState& State : States)
+        {
+            FSurfaceInputEvent CancelEvent = State.LastEvent;
+            CancelEvent.Type = ESurfaceInputEventType::PointerCancel;
+            CancelEvent.bPointerInContact = false;
+            Rml::Element* Recipient = State.CapturedElement.get()
+                ? State.CapturedElement.get()
+                : (State.PressedElement.get()
+                    ? State.PressedElement.get() : State.HoverElement.get());
+            DispatchPointerEvent(
+                Recipient, "pointercancel", CancelEvent,
+                State.PressedButtons, State.bPrimary);
+
+            if (Rml::Element* Pressed = State.PressedElement.get())
+                RefreshPointerActiveClass(Pressed);
+
+            if (Rml::Element* Hovered = State.HoverElement.get())
+            {
+                DispatchPointerEvent(
+                    Hovered, "pointerout", CancelEvent, 0, State.bPrimary);
+                DispatchPointerEvent(
+                    Hovered, "pointerleave", CancelEvent, 0, State.bPrimary, false);
+                RefreshHoverPseudoClasses(Hovered);
+            }
+        }
+    }
+
     void ReleasePressedInputState()
     {
         // Clear the tracked state before dispatching synthetic releases. A
@@ -952,6 +1450,7 @@ private:
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
     std::vector<Rml::Input::KeyIdentifier> PressedKeys;
     std::vector<int> PressedMouseButtons;
+    std::vector<FNonMousePointerState> NonMousePointers;
 };
 
 FSurfaceElementImpl::FSurfaceElementImpl(
@@ -1242,6 +1741,31 @@ void FSurfaceEventListenerImpl::ProcessEvent(Rml::Event& Event)
     SurfaceEvent.Type = FString(Event.GetType().c_str());
     SurfaceEvent.TargetElement = OwnerDocument.WrapElement(Event.GetTargetElement());
     SurfaceEvent.CurrentElement = OwnerDocument.WrapElement(Event.GetCurrentElement());
+    SurfaceEvent.bHasPointerData = Event.GetParameter<bool>("has_pointer_data", false);
+    if (SurfaceEvent.bHasPointerData)
+    {
+        const Rml::String PointerType =
+            Event.GetParameter<Rml::String>("pointer_type", Rml::String());
+        SurfaceEvent.Pointer.Type = std::string(PointerType.c_str()) == "touch"
+            ? ESurfacePointerType::Touch : ESurfacePointerType::Pen;
+        SurfaceEvent.Pointer.DeviceId = Event.GetParameter<uint64_t>("pointer_device_id", 0);
+        SurfaceEvent.Pointer.PointerId = Event.GetParameter<uint64_t>("pointer_id", 0);
+        SurfaceEvent.Pointer.Button = Event.GetParameter<uint32_t>("button", 0);
+        SurfaceEvent.Pointer.Buttons = Event.GetParameter<uint64_t>("buttons", 0);
+        SurfaceEvent.Pointer.Position = FVector2f(
+            Event.GetParameter<float>("x", 0.0f),
+            Event.GetParameter<float>("y", 0.0f));
+        SurfaceEvent.Pointer.Delta = FVector2f(
+            Event.GetParameter<float>("delta_x", 0.0f),
+            Event.GetParameter<float>("delta_y", 0.0f));
+        SurfaceEvent.Pointer.Pressure = Event.GetParameter<float>("pressure", 0.0f);
+        SurfaceEvent.Pointer.TiltX = Event.GetParameter<float>("tilt_x", 0.0f);
+        SurfaceEvent.Pointer.TiltY = Event.GetParameter<float>("tilt_y", 0.0f);
+        SurfaceEvent.Pointer.Rotation = Event.GetParameter<float>("rotation", 0.0f);
+        SurfaceEvent.Pointer.bPrimary = Event.GetParameter<bool>("is_primary", false);
+        SurfaceEvent.Pointer.bInContact = Event.GetParameter<bool>("is_in_contact", false);
+        SurfaceEvent.Pointer.bEraser = Event.GetParameter<bool>("is_eraser", false);
+    }
     CallbackToInvoke(SurfaceEvent);
 
     if (SurfaceEvent.bStopImmediatePropagation)
