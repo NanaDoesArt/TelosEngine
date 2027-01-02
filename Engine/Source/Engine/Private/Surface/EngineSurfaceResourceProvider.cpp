@@ -21,11 +21,10 @@ namespace
     constexpr uint64_t MaxSurfaceFileBytes = 64ull * 1024ull * 1024ull;
     constexpr uint32_t MaxSurfaceTextureDimension = std::numeric_limits<uint16_t>::max();
 
-
     bool NormalizeEngineContentPath(const FString& Source, std::string& OutPath)
     {
         OutPath.assign(Source.CStr(), static_cast<std::size_t>(Source.Len()));
-        std::replace(OutPath.begin(), OutPath.end(), '\\\\', '/');
+        std::replace(OutPath.begin(), OutPath.end(), '\\', '/');
         constexpr std::string_view AbsolutePrefix = "/Engine/";
         constexpr std::string_view RelativePrefix = "Engine/";
         if (OutPath.compare(0, AbsolutePrefix.size(), AbsolutePrefix) == 0)
