@@ -4,6 +4,7 @@
 #include "Application/Window.h"
 #include "Math/Math.h"
 #include "Math/IntPoint.h"
+#include "Content/SurfaceCoordinateSpace.h"
 #include "Render/SurfaceRenderTarget.h"
 #include "Render/SurfaceCompositor.h"
 #include "Templates/SmartPointer.h"
@@ -64,6 +65,8 @@ public:
         return FIntPoint(Width, Height);
     }
     const FSurfaceWindowDefinition& GetDefinition() const { return Definition; }
+    FSurfaceCoordinateSpace GetGameCoordinateSpace() const;
+    FSurfaceCoordinateSpace GetContentCoordinateSpace() const;
 
     bool IsAttached() const { return NativeWindow != nullptr; }
     bool IsMinimized() const { return bMinimized; }

@@ -5,6 +5,7 @@
 #include "Input/SurfaceInputTarget.h"
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
+#include "Content/SurfaceCoordinateSpace.h"
 
 // Owns focus, hover, modal routing, and native-pointer capture for one Surface window.
 // It is deliberately independent from composition order and viewport lifetime.
@@ -29,7 +30,8 @@ public:
     void ReleasePointerCapture(ISurfaceInputTarget* Target = nullptr);
     bool ConsumePointerCaptureReleaseRequest();
 
-    void SetCoordinateSpace(const FIntPoint& PhysicalSize, const FIntPoint& LogicalSize);
+    void SetCoordinateSpace(const FSurfaceCoordinateSpace& InCoordinateSpace);
+    const FSurfaceCoordinateSpace& GetCoordinateSpace() const { return CoordinateSpace; }
 
 private:
     void SetFocusedTarget(ISurfaceInputTarget* Target);
@@ -47,6 +49,5 @@ private:
     bool bCaptureReleaseRequested = false;
     uint64_t FocusChangeSerial = 0;
     uint64_t HoverChangeSerial = 0;
-    FIntPoint PhysicalSize;
-    FIntPoint LogicalSize;
+    FSurfaceCoordinateSpace CoordinateSpace;
 };

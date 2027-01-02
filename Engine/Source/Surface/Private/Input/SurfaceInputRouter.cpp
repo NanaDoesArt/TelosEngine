@@ -59,13 +59,7 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
 
 FIntPoint FSurfaceInputRouter::ToLogicalPoint(const FIntPoint& SurfacePoint) const
 {
-    if (PhysicalSize.X <= 0 || PhysicalSize.Y <= 0
-        || LogicalSize.X <= 0 || LogicalSize.Y <= 0)
-        return SurfacePoint;
-
-    return FIntPoint(
-        SurfacePoint.X * LogicalSize.X / PhysicalSize.X,
-        SurfacePoint.Y * LogicalSize.Y / PhysicalSize.Y);
+    return CoordinateSpace.PhysicalToLogical(SurfacePoint);
 }
 
 void FSurfaceInputRouter::SetFocusedTarget(ISurfaceInputTarget* Target)
@@ -422,10 +416,8 @@ bool FSurfaceInputRouter::RouteSurfaceInput(
 }
 
 void FSurfaceInputRouter::SetCoordinateSpace(
-    const FIntPoint& InPhysicalSize,
-    const FIntPoint& InLogicalSize)
+    const FSurfaceCoordinateSpace& InCoordinateSpace)
 {
-    PhysicalSize = InPhysicalSize;
-    LogicalSize = InLogicalSize;
+    CoordinateSpace = InCoordinateSpace;
 }
 

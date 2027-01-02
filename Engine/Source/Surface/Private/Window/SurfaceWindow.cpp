@@ -16,25 +16,24 @@ public:
         FSurfaceRuntime& InRuntime,
         ISurfaceRenderer& InRenderer,
         FWindowId WindowId,
-        const FIntPoint& InLogicalSize,
-        const FIntPoint& InInputSize,
-        float DensityScale,
+        const FSurfaceCoordinateSpace& InCoordinateSpace,
+        const FSurfaceCoordinateSpace& InInputCoordinateSpace,
         std::function<bool(const FApplicationEvent&)> InInputCallback)
         : Compositor(&InCompositor), Runtime(&InRuntime), Renderer(&InRenderer),
-          LogicalSize(InLogicalSize), InputSize(InInputSize), InputCallback(eastl::move(InInputCallback))
+          CoordinateSpace(InCoordinateSpace), InputCoordinateSpace(InInputCoordinateSpace),
+          InputCallback(eastl::move(InInputCallback))
     {
         char ContextName[48]{};
         std::snprintf(ContextName, sizeof(ContextName), "SurfaceWindow_%u", WindowId);
         FSurfaceContextDesc Desc;
         Desc.Name = ContextName;
-        Desc.Size = LogicalSize;
-        Desc.DensityScale = DensityScale;
+        Desc.CoordinateSpace = CoordinateSpace;
         SurfaceContext = Runtime->CreateContext(Desc);
         if (!SurfaceContext)
         {
             TELOS_LOG(LogCore, Warning,
                 "[Surface] Failed to create the content context for window {} (logical size {}x{}).",
-                WindowId, LogicalSize.X, LogicalSize.Y);
+                WindowId, CoordinateSpace.LogicalSize.X, CoordinateSpace.LogicalSize.Y);
             return;
         }
         Compositor->AddLayer(this);
@@ -53,9 +52,17 @@ public:
     }
 
     bool IsValid() const { return SurfaceContext != nullptr; }
-    void SetInputSize(const FIntPoint& Size) { InputSize = Size; }
+    void SetInputCoordinateSpace(const FSurfaceCoordinateSpace& InCoordinateSpace)
+    {
+        InputCoordinateSpace = InCoordinateSpace;
+    }
+    const FSurfaceCoordinateSpace& GetCoordinateSpace() const { return CoordinateSpace; }
     bool IsInputTargetValid() const override { return IsValid(); }
-    FIntRect GetInputRect() const override { return FIntRect(0, 0, InputSize.X, InputSize.Y); }
+    FIntRect GetInputRect() const override
+    {
+        return FIntRect(0, 0,
+            InputCoordinateSpace.LogicalSize.X, InputCoordinateSpace.LogicalSize.Y);
+    }
     int32_t GetInputPriority() const override { return 10000; }
     bool HasInputKeyboardFocus() const override
     {
@@ -99,13 +106,13 @@ public:
     {
         (void)bClearBeforeDraw;
         if (!SurfaceContext || !Renderer || !Renderer->IsInitialized()
-            || !Output || LogicalSize.X <= 0 || LogicalSize.Y <= 0)
+            || !Output || !CoordinateSpace.IsValid())
         {
             return false;
         }
 
         const FIntRect PhysicalRect = Context.Target.GetRect();
-        const FIntPoint ContextLogicalSize = LogicalSize;
+        const FIntPoint ContextLogicalSize = CoordinateSpace.LogicalSize;
         FRDGPassDesc PassDesc;
         PassDesc.Name = "SurfaceContent";
         PassDesc.Type = ERDGPassType::Graphics;
@@ -166,13 +173,13 @@ public:
         return Graph.AddPass(PassDesc);
     }
 
-    void Resize(const FIntPoint& InLogicalSize, float DensityScale)
+    void Resize(const FSurfaceCoordinateSpace& InCoordinateSpace)
     {
-        if (InLogicalSize.X <= 0 || InLogicalSize.Y <= 0)
+        if (!InCoordinateSpace.IsValid())
             return;
-        LogicalSize = InLogicalSize;
+        CoordinateSpace = InCoordinateSpace;
         if (SurfaceContext)
-            SurfaceContext->Resize(LogicalSize, DensityScale);
+            SurfaceContext->Resize(CoordinateSpace);
     }
 
     bool ProcessInputEvent(const FSurfaceInputEvent& Event)
@@ -191,8 +198,8 @@ private:
     FSurfaceRuntime* Runtime = nullptr;
     ISurfaceRenderer* Renderer = nullptr;
     ISurfaceContext* SurfaceContext = nullptr;
-    FIntPoint LogicalSize;
-    FIntPoint InputSize;
+    FSurfaceCoordinateSpace CoordinateSpace;
+    FSurfaceCoordinateSpace InputCoordinateSpace;
     std::function<bool(const FApplicationEvent&)> InputCallback;
     bool bLoggedFirstDrawList = false;
 };
@@ -205,6 +212,26 @@ SurfaceWindow::SurfaceWindow(const FSurfaceWindowDefinition& InDefinition)
 SurfaceWindow::~SurfaceWindow()
 {
     DestroyRenderObjects();
+}
+
+FSurfaceCoordinateSpace SurfaceWindow::GetGameCoordinateSpace() const
+{
+    int32 Width = LastFramebufferWidth;
+    int32 Height = LastFramebufferHeight;
+    if (Width <= 0 || Height <= 0)
+        GetFramebufferSize(Width, Height);
+    FSurfaceCoordinateSpace Result;
+    Result.PhysicalSize = FIntPoint(Width, Height);
+    Result.LogicalSize = GetGameResolution();
+    Result.DensityScale = ContentScale;
+    return Result;
+}
+
+FSurfaceCoordinateSpace SurfaceWindow::GetContentCoordinateSpace() const
+{
+    FSurfaceCoordinateSpace Result = GetGameCoordinateSpace();
+    Result.LogicalSize = GetContentResolution();
+    return Result;
 }
 
 FRenderDevice* SurfaceWindow::GetRenderDevice() const
@@ -312,12 +339,11 @@ bool SurfaceWindow::CreateRenderObjects(
     RenderTarget->SetClearColor(FLinearColor(0.055f, 0.065f, 0.085f, 1.0f));
     Compositor = TUniquePtr<FSurfaceCompositor>(new FSurfaceCompositor());
     InputRouter = TUniquePtr<FSurfaceInputRouter>(new FSurfaceInputRouter());
-    const FIntPoint GameSize = GetGameResolution();
-    InputRouter->SetCoordinateSpace(
-        FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
+    const FSurfaceCoordinateSpace GameCoordinateSpace = GetGameCoordinateSpace();
+    InputRouter->SetCoordinateSpace(GameCoordinateSpace);
     ViewportManager = TUniquePtr<FSurfaceViewportManager>(
         new FSurfaceViewportManager(*Compositor, *InputRouter));
-    ViewportManager->ResizeViewports(GameSize);
+    ViewportManager->ResizeViewports(GetGameResolution());
 
     const bool bRuntimeReady = Runtime && Runtime->IsInitialized();
     const bool bRendererReady = Renderer && Renderer->IsInitialized();
@@ -326,7 +352,7 @@ bool SurfaceWindow::CreateRenderObjects(
         ContentLayer = TUniquePtr<FSurfaceContentLayer>(
             new FSurfaceContentLayer(
                 *Compositor, *Runtime, *Renderer, GetWindowId(),
-                GetContentResolution(), GetGameResolution(), ContentScale,
+                GetContentCoordinateSpace(), GetGameCoordinateSpace(),
                 [this](const FApplicationEvent& Event) { return ProcessSurfaceInput(Event); }));
         if (!ContentLayer->IsValid())
         {
@@ -373,14 +399,13 @@ bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
     LastFramebufferWidth = static_cast<int32>(Width);
     LastFramebufferHeight = static_cast<int32>(Height);
 
-    const FIntPoint GameSize = GetGameResolution();
-    InputRouter->SetCoordinateSpace(
-        FIntPoint(static_cast<int32>(Width), static_cast<int32>(Height)), GameSize);
-    ViewportManager->ResizeViewports(GameSize);
+    const FSurfaceCoordinateSpace GameCoordinateSpace = GetGameCoordinateSpace();
+    InputRouter->SetCoordinateSpace(GameCoordinateSpace);
+    ViewportManager->ResizeViewports(GameCoordinateSpace.LogicalSize);
     if (ContentLayer)
     {
-        ContentLayer->Resize(GetContentResolution(), ContentScale);
-        ContentLayer->SetInputSize(GetGameResolution());
+        ContentLayer->Resize(GetContentCoordinateSpace());
+        ContentLayer->SetInputCoordinateSpace(GameCoordinateSpace);
     }
     return true;
 }
@@ -393,7 +418,7 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
     if (Event.Type == EApplicationEventType::WindowScaleChanged && Event.ContentScale > 0.0f)
     {
         ContentScale = Event.ContentScale;
-        ContentLayer->Resize(GetContentResolution(), ContentScale);
+        ContentLayer->Resize(GetContentCoordinateSpace());
     }
 
     FSurfaceInputEvent SurfaceEvent;
@@ -453,19 +478,16 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
 
     if (Event.IsMouse())
     {
-        const FIntPoint LogicalSize = GetContentResolution();
-        const int32 PhysicalWidth = LastFramebufferWidth > 0 ? LastFramebufferWidth : LogicalSize.X;
-        const int32 PhysicalHeight = LastFramebufferHeight > 0 ? LastFramebufferHeight : LogicalSize.Y;
         const float Density = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
-        if (PhysicalWidth > 0 && PhysicalHeight > 0)
-        {
-            const float ScaleX = static_cast<float>(LogicalSize.X) / PhysicalWidth;
-            const float ScaleY = static_cast<float>(LogicalSize.Y) / PhysicalHeight;
-            SurfaceEvent.X *= Density * ScaleX;
-            SurfaceEvent.Y *= Density * ScaleY;
-            SurfaceEvent.DeltaX *= Density * ScaleX;
-            SurfaceEvent.DeltaY *= Density * ScaleY;
-        }
+        const FSurfaceCoordinateSpace& CoordinateSpace = ContentLayer->GetCoordinateSpace();
+        const FVector2f LogicalPosition = CoordinateSpace.PhysicalToLogical(
+            FVector2f(Event.MouseX * Density, Event.MouseY * Density));
+        const FVector2f LogicalDelta = CoordinateSpace.PhysicalToLogical(
+            FVector2f(Event.DeltaX * Density, Event.DeltaY * Density));
+        SurfaceEvent.X = LogicalPosition.X;
+        SurfaceEvent.Y = LogicalPosition.Y;
+        SurfaceEvent.DeltaX = LogicalDelta.X;
+        SurfaceEvent.DeltaY = LogicalDelta.Y;
     }
 
     return ContentLayer->ProcessInputEvent(SurfaceEvent);
