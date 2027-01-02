@@ -65,10 +65,17 @@ struct FSurfaceCoordinateSpace
             static_cast<int32_t>(static_cast<int64_t>(Position.Y) * PhysicalSize.Y / LogicalSize.Y));
     }
 
+    FIntRect PhysicalToLogical(const FIntRect& Rect) const
+    {
+        const FIntPoint Min = PhysicalToLogical(Rect.Min);
+        const FIntPoint Max = PhysicalToLogical(Rect.Max);
+        return FIntRect(Min, Max);
+    }
+
     FIntRect LogicalToPhysical(const FIntRect& Rect) const
     {
         const FIntPoint Min = LogicalToPhysical(Rect.Min);
         const FIntPoint Max = LogicalToPhysical(Rect.Max);
-        return FIntRect(Min.X, Min.Y, Max.X, Max.Y);
+        return FIntRect(Min, Max);
     }
 };

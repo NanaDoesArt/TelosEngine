@@ -88,7 +88,16 @@ namespace
             || std::abs(LogicalSubpixel.X - 480.5f) > 0.001f
             || std::abs(LogicalSubpixel.Y - 270.5f) > 0.001f
             || PhysicalRect.Min.X != 20 || PhysicalRect.Min.Y != 40
-            || PhysicalRect.Max.X != 220 || PhysicalRect.Max.Y != 440)
+            || PhysicalRect.Max.X != 240 || PhysicalRect.Max.Y != 480
+            || PhysicalRect.Width() != 220 || PhysicalRect.Height() != 440)
+        {
+            return false;
+        }
+
+        const FIntRect LogicalRect = CoordinateSpace.PhysicalToLogical(PhysicalRect);
+        if (LogicalRect.Min != FIntPoint(10, 20)
+            || LogicalRect.Max != FIntPoint(120, 240)
+            || LogicalRect.Width() != 110 || LogicalRect.Height() != 220)
         {
             return false;
         }
