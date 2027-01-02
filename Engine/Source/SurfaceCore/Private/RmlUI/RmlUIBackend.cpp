@@ -865,8 +865,14 @@ public:
             if (Key == Rml::Input::KI_UNKNOWN)
                 return false;
 
-            if (std::find(PressedKeys.begin(), PressedKeys.end(), Key) == PressedKeys.end())
-                PressedKeys.emplace_back(Key);
+            const auto PressedKey = std::find_if(
+                PressedKeys.begin(), PressedKeys.end(),
+                [Key](const FPressedKeyState& State)
+                {
+                    return State.NativeKey == Key;
+                });
+            if (PressedKey == PressedKeys.end())
+                PressedKeys.push_back({ Key, Event });
             return !Context->ProcessKeyDown(Key, Modifiers);
         }
         case ESurfaceInputEventType::KeyUp:
@@ -875,7 +881,12 @@ public:
             if (Key == Rml::Input::KI_UNKNOWN)
                 return false;
 
-            const auto PressedKey = std::find(PressedKeys.begin(), PressedKeys.end(), Key);
+            const auto PressedKey = std::find_if(
+                PressedKeys.begin(), PressedKeys.end(),
+                [Key](const FPressedKeyState& State)
+                {
+                    return State.NativeKey == Key;
+                });
             if (PressedKey != PressedKeys.end())
                 PressedKeys.erase(PressedKey);
             return !Context->ProcessKeyUp(Key, Modifiers);
@@ -1037,6 +1048,12 @@ public:
     const FString& GetName() const override { return Name; }
 
 private:
+    struct FPressedKeyState
+    {
+        Rml::Input::KeyIdentifier NativeKey = Rml::Input::KI_UNKNOWN;
+        FSurfaceInputEvent SourceEvent;
+    };
+
     struct FNonMousePointerState
     {
         ESurfacePointerType Type = ESurfacePointerType::Touch;
@@ -1635,14 +1652,21 @@ private:
         // Clear the tracked state before dispatching synthetic releases. A
         // release callback may re-enter the context or change focus.
         std::vector<int> MouseButtons = std::move(PressedMouseButtons);
-        std::vector<Rml::Input::KeyIdentifier> Keys = std::move(PressedKeys);
+        std::vector<FPressedKeyState> Keys = std::move(PressedKeys);
         PressedMouseButtons.clear();
         PressedKeys.clear();
 
         for (auto It = MouseButtons.rbegin(); It != MouseButtons.rend(); ++It)
             Context->ProcessMouseButtonUp(*It, 0);
         for (auto It = Keys.rbegin(); It != Keys.rend(); ++It)
-            Context->ProcessKeyUp(*It, 0);
+        {
+            FSurfaceInputEvent ReleaseEvent = It->SourceEvent;
+            ReleaseEvent.Type = ESurfaceInputEventType::KeyUp;
+            ReleaseEvent.Modifiers = ESurfaceInputModifier::None;
+            ReleaseEvent.bRepeat = false;
+            FScopedSurfaceInputEvent ActiveInputEvent(Manager, ReleaseEvent);
+            Context->ProcessKeyUp(It->NativeKey, 0);
+        }
     }
 
     bool PrepareBackendMarkup(
@@ -1720,7 +1744,7 @@ private:
     FString Name;
     FSurfaceCoordinateSpace CoordinateSpace;
     std::vector<std::unique_ptr<FSurfaceDocumentImpl>> Documents;
-    std::vector<Rml::Input::KeyIdentifier> PressedKeys;
+    std::vector<FPressedKeyState> PressedKeys;
     std::vector<int> PressedMouseButtons;
     std::vector<FNonMousePointerState> NonMousePointers;
     uint64_t NextPointerStateGeneration = 1;
