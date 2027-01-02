@@ -3417,6 +3417,7 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
 
     // Restore the host clipboard even when the Surface shortcut path fails.
     FApplication::Get().SetClipboardText(PreviousClipboard);
+    Context->ClearKeyboardFocus();
 
     Panel->RemoveEventListener(KeyDownSubscription);
     Panel->RemoveEventListener(KeyUpSubscription);
