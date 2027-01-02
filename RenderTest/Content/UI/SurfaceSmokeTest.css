@@ -16,7 +16,6 @@ body {
     height: 176px;
     background-color: #111a28;
     border-width: 2px;
-    border-style: solid;
     border-color: #536780;
     border-radius: 10px;
 }
@@ -36,7 +35,8 @@ body {
     top: 48px;
     width: 72px;
     height: 72px;
-    border: 2px solid #7188a2;
+    border-width: 2px;
+    border-color: #7188a2;
 }
 
 #interaction-target {
@@ -46,7 +46,8 @@ body {
     width: 184px;
     height: 72px;
     background-color: #263d58;
-    border: 2px solid #526e8d;
+    border-width: 2px;
+    border-color: #526e8d;
     border-radius: 8px;
 }
 
