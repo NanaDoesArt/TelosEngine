@@ -48,11 +48,31 @@ struct FSurfaceElementLayout
     bool bVisible = false;
 };
 
+struct FSurfacePointerEventData
+{
+    ESurfacePointerType Type = ESurfacePointerType::Mouse;
+    uint64_t DeviceId = 0;
+    uint64_t PointerId = 0;
+    uint32_t Button = 0;
+    uint64_t Buttons = 0;
+    FVector2f Position;
+    FVector2f Delta;
+    float Pressure = 0.0f;
+    float TiltX = 0.0f;
+    float TiltY = 0.0f;
+    float Rotation = 0.0f;
+    bool bPrimary = false;
+    bool bInContact = false;
+    bool bEraser = false;
+};
+
 struct FSurfaceEvent
 {
     FString Type;
     ISurfaceElement* TargetElement = nullptr;
     ISurfaceElement* CurrentElement = nullptr;
+    bool bHasPointerData = false;
+    FSurfacePointerEventData Pointer;
 
     // Set these from the callback to interrupt subsequent event propagation.
     bool bStopPropagation = false;
