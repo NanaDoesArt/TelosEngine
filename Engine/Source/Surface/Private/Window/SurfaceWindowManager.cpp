@@ -4,6 +4,29 @@
 #include "Input/SurfaceInputRouter.h"
 #include "Math/Vector2D.h"
 
+namespace
+{
+    class FScopedWindowInputDispatch
+    {
+    public:
+        FScopedWindowInputDispatch(FWindowId& ActiveWindowId, FWindowId NewWindowId)
+            : ActiveWindowId(ActiveWindowId)
+            , PreviousWindowId(ActiveWindowId)
+        {
+            this->ActiveWindowId = NewWindowId;
+        }
+
+        ~FScopedWindowInputDispatch()
+        {
+            ActiveWindowId = PreviousWindowId;
+        }
+
+    private:
+        FWindowId& ActiveWindowId;
+        FWindowId PreviousWindowId;
+    };
+}
+
 void FSurfaceWindowManager::RegisterWindow(SurfaceWindow& Window)
 {
     for (SurfaceWindow* Existing : Windows)
@@ -81,6 +104,10 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     const bool bPointerLeftWindow = Event.Type == EApplicationEventType::MouseLeft;
     if (Event.IsMouse() && !bPointerLeftWindow)
         PointerWindowId = Event.WindowId;
+
+    // Focus transitions may recursively route an event for another window.
+    // Restore the previous owner when nested dispatch returns.
+    FScopedWindowInputDispatch DispatchScope(DispatchingWindowId, Event.WindowId);
 
     if (Event.Type == EApplicationEventType::WindowFocusChanged)
     {

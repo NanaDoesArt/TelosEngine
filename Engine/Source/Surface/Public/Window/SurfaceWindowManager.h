@@ -29,6 +29,14 @@ public:
     SurfaceWindow* GetFocusedWindow() const;
     SurfaceWindow* GetPointerWindow() const;
 
+    // The process-global cursor may only be changed by the window currently
+    // receiving an input event while it owns the pointer.
+    bool IsDispatchingPointerWindow() const
+    {
+        return DispatchingWindowId != InvalidWindowId
+            && DispatchingWindowId == PointerWindowId;
+    }
+
     const TArray<SurfaceWindow*>& GetWindows() const { return Windows; }
 
     // Routes an event within Surface. Returns true once Surface has taken ownership,
@@ -39,4 +47,5 @@ private:
     TArray<SurfaceWindow*> Windows;
     FWindowId FocusedWindowId = InvalidWindowId;
     FWindowId PointerWindowId = InvalidWindowId;
+    FWindowId DispatchingWindowId = InvalidWindowId;
 };

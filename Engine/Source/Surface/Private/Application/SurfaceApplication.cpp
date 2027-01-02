@@ -60,9 +60,10 @@ public:
             break;
         }
 
-        // RmlUi exposes one process-global system interface. Only the context under
-        // the pointer should be allowed to change the process cursor.
-        if (WindowManager.GetPointerWindow() || WindowManager.GetFocusedWindow())
+        // RmlUi exposes one process-global system interface. A delayed leave or
+        // focus callback from another window must not overwrite the cursor selected
+        // by the window that currently owns the pointer.
+        if (WindowManager.IsDispatchingPointerWindow())
             FApplication::Get().SetCursor(NativeCursor);
     }
 
