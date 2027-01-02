@@ -2,6 +2,7 @@
 
 #include "Window/SurfaceWindow.h"
 #include "Input/SurfaceInputRouter.h"
+#include "Math/Vector2D.h"
 
 void FSurfaceWindowManager::RegisterWindow(SurfaceWindow& Window)
 {
@@ -123,9 +124,9 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     if (Input)
     {
         const float PixelDensity = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
-        const FIntPoint PointerPoint(
-            static_cast<int32_t>(Event.MouseX * PixelDensity),
-            static_cast<int32_t>(Event.MouseY * PixelDensity));
+        const FVector2f PointerPoint(
+            Event.MouseX * PixelDensity,
+            Event.MouseY * PixelDensity);
         Input->RouteSurfaceInput(Event, PointerPoint, Window->IsPointerCaptured());
         if (Window->IsPointerCaptured() && Input->ConsumePointerCaptureReleaseRequest())
             Window->SetPointerCapture(false);

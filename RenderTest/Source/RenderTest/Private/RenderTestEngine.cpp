@@ -46,23 +46,39 @@ namespace
     {
     public:
         bool IsInputTargetValid() const override { return true; }
-        FIntRect GetInputRect() const override { return FIntRect(0, 0, 100, 100); }
+        FIntRect GetInputRect() const override { return InputRect; }
         int32_t GetInputPriority() const override { return 0; }
         ESurfaceInputPolicy GetInputPolicy(
             const FApplicationEvent&, const FIntPoint&) const override
         {
             return ESurfaceInputPolicy::Handle;
         }
-        bool OnSurfaceInput(const FApplicationEvent&, const FIntPoint&) override
+        bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override
         {
-            return false;
+            LastEvent = Event;
+            LastLocalPoint = LocalPoint;
+            ++InputCount;
+            return true;
         }
         void OnSurfaceFocusChanged(bool bFocused) override
         {
             if (FocusChanged)
                 FocusChanged(bFocused);
         }
+        void OnSurfaceHoverChanged(bool bHovered) override
+        {
+            if (bHovered)
+                ++HoverGained;
+            else
+                ++HoverLost;
+        }
 
+        FIntRect InputRect = FIntRect(0, 0, 100, 100);
+        FApplicationEvent LastEvent;
+        FIntPoint LastLocalPoint;
+        int32_t InputCount = 0;
+        int32_t HoverGained = 0;
+        int32_t HoverLost = 0;
         std::function<void(bool)> FocusChanged;
     };
 
@@ -104,6 +120,108 @@ namespace
 
         CoordinateSpace.DensityScale = 0.0f;
         return !CoordinateSpace.IsValid();
+    }
+
+    bool ValidateSurfacePointerRouting()
+    {
+        FSurfaceCoordinateSpace CoordinateSpace;
+        CoordinateSpace.PhysicalSize = FIntPoint(300, 180);
+        CoordinateSpace.LogicalSize = FIntPoint(450, 270);
+        CoordinateSpace.DensityScale = 1.25f;
+        if (!CoordinateSpace.IsValid())
+            return false;
+
+        // Verify the public event helpers preserve the density measured by the
+        // platform adapter. These are window-coordinate positions, not pixels.
+        const FApplicationEvent MouseMove = FApplicationEvent::MakeMouseMove(
+            7, 11.3f, 21.3f, 0.0f, 0.0f, 1.25f);
+        const FApplicationEvent MouseButton = FApplicationEvent::MakeMouseButton(
+            7, true, EMouseButton::Left, 11.3f, 21.3f, 2, 1.25f);
+        const FApplicationEvent MouseWheel = FApplicationEvent::MakeMouseWheel(
+            7, 0.0f, 1.0f, 11.3f, 21.3f, 1.25f);
+        if (MouseMove.PixelDensity != 1.25f
+            || MouseButton.PixelDensity != 1.25f || MouseButton.ClickCount != 2
+            || MouseWheel.PixelDensity != 1.25f)
+        {
+            return false;
+        }
+
+        FSurfaceInputRouter Router;
+        Router.SetCoordinateSpace(CoordinateSpace);
+        FSurfaceInputRouterTestTarget Target;
+        Router.AddInputTarget(Target);
+
+        FApplicationEvent MouseEntered;
+        MouseEntered.Type = EApplicationEventType::MouseEntered;
+        MouseEntered.WindowId = 7;
+        MouseEntered.MouseX = 10.9f;
+        MouseEntered.MouseY = 20.9f;
+        MouseEntered.PixelDensity = 1.25f;
+
+        // Preserve subpixel framebuffer coordinates through the 1.5x logical
+        // scale. Truncating to integer pixels first would hit x=19 instead of
+        // x=20, which can disagree with the SurfaceCore/Rml pointer position.
+        const FVector2f EnterPhysicalPoint(
+            MouseEntered.MouseX * MouseEntered.PixelDensity,
+            MouseEntered.MouseY * MouseEntered.PixelDensity);
+        if (!Router.RouteSurfaceInput(MouseEntered, EnterPhysicalPoint)
+            || Target.InputCount != 1
+            || Target.LastEvent.Type != EApplicationEventType::MouseEntered
+            || Target.LastLocalPoint != FIntPoint(20, 39)
+            || Target.HoverGained != 1
+            || Target.HoverLost != 0)
+        {
+            return false;
+        }
+
+        const FVector2f MovePhysicalPoint(
+            MouseMove.MouseX * MouseMove.PixelDensity,
+            MouseMove.MouseY * MouseMove.PixelDensity);
+        if (!Router.RouteSurfaceInput(MouseMove, MovePhysicalPoint)
+            || Target.InputCount != 2
+            || Target.LastEvent.Type != EApplicationEventType::MouseMove
+            || Target.LastLocalPoint != FIntPoint(21, 39)
+            || Target.HoverGained != 1
+            || Target.HoverLost != 0)
+        {
+            return false;
+        }
+
+        FApplicationEvent MouseLeft;
+        MouseLeft.Type = EApplicationEventType::MouseLeft;
+        MouseLeft.WindowId = 7;
+        if (!Router.RouteSurfaceInput(MouseLeft, FVector2f::ZeroVector)
+            || Target.InputCount != 3
+            || Target.LastEvent.Type != EApplicationEventType::MouseLeft
+            || Target.HoverLost != 1)
+        {
+            return false;
+        }
+
+        // A native capture still receives the leave event, but window focus
+        // loss must revoke that capture and deliver the focus transition.
+        if (!Router.RouteSurfaceInput(MouseEntered, EnterPhysicalPoint)
+            || !Router.CapturePointer(Target)
+            || Router.GetCapturedInputTarget() != &Target
+            || !Router.RouteSurfaceInput(
+                MouseLeft, FVector2f::ZeroVector, true)
+            || Router.GetCapturedInputTarget() != &Target
+            || Target.HoverGained != 2 || Target.HoverLost != 2)
+        {
+            return false;
+        }
+
+        FApplicationEvent FocusLost;
+        FocusLost.Type = EApplicationEventType::WindowFocusChanged;
+        FocusLost.WindowId = 7;
+        FocusLost.bFocused = false;
+        if (!Router.RouteSurfaceInput(FocusLost, FVector2f::ZeroVector, true)
+            || Router.GetCapturedInputTarget() != nullptr
+            || Target.LastEvent.Type != EApplicationEventType::WindowFocusChanged)
+        {
+            return false;
+        }
+        return true;
     }
 
     bool ValidateSurfaceInputRouterReentrancy()
@@ -2477,6 +2595,13 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
     {
         TELOS_LOG(LogCore, Error,
             "[RenderTest/Surface] Physical/logical coordinate conversion returned an invalid result.");
+        return false;
+    }
+
+    if (!ValidateSurfacePointerRouting())
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Pointer density conversion, enter/leave, or capture/focus routing failed.");
         return false;
     }
 

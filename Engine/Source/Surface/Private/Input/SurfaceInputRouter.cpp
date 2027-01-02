@@ -57,9 +57,12 @@ bool FSurfaceInputRouter::RemoveInputTarget(ISurfaceInputTarget& Target)
 }
 
 
-FIntPoint FSurfaceInputRouter::ToLogicalPoint(const FIntPoint& SurfacePoint) const
+FIntPoint FSurfaceInputRouter::ToLogicalPoint(const FVector2f& SurfacePoint) const
 {
-    return CoordinateSpace.PhysicalToLogical(SurfacePoint);
+    const FVector2f LogicalPoint = CoordinateSpace.PhysicalToLogical(SurfacePoint);
+    return FIntPoint(
+        static_cast<int32_t>(LogicalPoint.X),
+        static_cast<int32_t>(LogicalPoint.Y));
 }
 
 void FSurfaceInputRouter::SetFocusedTarget(ISurfaceInputTarget* Target)
@@ -197,6 +200,19 @@ bool FSurfaceInputRouter::ConsumePointerCaptureReleaseRequest()
 bool FSurfaceInputRouter::RouteSurfaceInput(
     const FApplicationEvent& Event,
     const FIntPoint& SurfacePoint,
+    bool bPointerCaptured)
+{
+    return RouteSurfaceInput(
+        Event,
+        FVector2f(
+            static_cast<float>(SurfacePoint.X),
+            static_cast<float>(SurfacePoint.Y)),
+        bPointerCaptured);
+}
+
+bool FSurfaceInputRouter::RouteSurfaceInput(
+    const FApplicationEvent& Event,
+    const FVector2f& SurfacePoint,
     bool bPointerCaptured)
 {
     const FIntPoint Point = ToLogicalPoint(SurfacePoint);
