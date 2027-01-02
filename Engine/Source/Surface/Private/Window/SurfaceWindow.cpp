@@ -260,13 +260,18 @@ bool SurfaceWindow::SetClientSize(const FVector2D& Size)
     return true;
 }
 
+bool SurfaceWindow::GetPosition(FIntPoint& OutPosition) const
+{
+    OutPosition = FIntPoint();
+    return NativeWindow
+        && NativeWindow->GetPosition(OutPosition.X, OutPosition.Y);
+}
+
 FIntPoint SurfaceWindow::GetPosition() const
 {
-    int32 X = 0;
-    int32 Y = 0;
-    if (NativeWindow)
-        NativeWindow->GetPosition(X, Y);
-    return FIntPoint(X, Y);
+    FIntPoint Position;
+    GetPosition(Position);
+    return Position;
 }
 
 bool SurfaceWindow::SetPosition(const FIntPoint& Position)
