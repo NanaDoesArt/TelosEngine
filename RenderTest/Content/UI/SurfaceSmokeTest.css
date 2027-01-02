@@ -57,7 +57,7 @@ body {
 }
 
 #interaction-target:active,
-#interaction-target.surface-pointer-active {
+.surface-pointer-active {
     background-color: #875477;
 }
 
