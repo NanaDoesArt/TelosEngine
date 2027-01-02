@@ -27,6 +27,13 @@ enum class ESurfaceKey : uint16_t
     Count
 };
 
+enum class ESurfacePointerType : uint8_t
+{
+    Mouse,
+    Touch,
+    Pen
+};
+
 enum class ESurfaceMouseButton : uint8_t
 {
     Left,
@@ -73,6 +80,7 @@ enum class ESurfaceInputEventType : uint8_t
     PointerButtonUp,
     PointerWheel,
     PointerLeave,
+    PointerCancel,
     FocusChanged
 };
 
@@ -84,6 +92,16 @@ struct FSurfaceInputEvent
     ESurfaceKey Key = ESurfaceKey::Unknown;
     ESurfaceKey PhysicalKey = ESurfaceKey::Unknown;
     ESurfaceMouseButton Button = ESurfaceMouseButton::Left;
+    ESurfacePointerType PointerType = ESurfacePointerType::Mouse;
+    uint64_t PointerDeviceId = 0;
+    uint64_t PointerId = 0;
+    uint32_t PointerButton = 0;
+    float Pressure = 0.0f;
+    float TiltX = 0.0f;
+    float TiltY = 0.0f;
+    float Rotation = 0.0f;
+    bool bPointerInContact = false;
+    bool bPointerEraser = false;
     bool bRepeat = false;
     bool bFocused = false;
 

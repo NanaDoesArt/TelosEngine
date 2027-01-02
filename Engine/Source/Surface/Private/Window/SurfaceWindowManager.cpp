@@ -102,6 +102,8 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
         return true;
 
     const bool bPointerLeftWindow = Event.Type == EApplicationEventType::MouseLeft;
+    // The OS cursor is still mouse-owned. Pen/touch contacts must not steal
+    // the process-global cursor owner from the actual mouse pointer.
     if (Event.IsMouse() && !bPointerLeftWindow)
         PointerWindowId = Event.WindowId;
 
@@ -151,9 +153,13 @@ bool FSurfaceWindowManager::RouteEvent(const FApplicationEvent& Event)
     if (Input)
     {
         const float PixelDensity = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
+        const float PointerX = Event.IsNonMousePointer()
+            ? Event.PointerX : Event.MouseX;
+        const float PointerY = Event.IsNonMousePointer()
+            ? Event.PointerY : Event.MouseY;
         const FVector2f PointerPoint(
-            Event.MouseX * PixelDensity,
-            Event.MouseY * PixelDensity);
+            PointerX * PixelDensity,
+            PointerY * PixelDensity);
         Input->RouteSurfaceInput(Event, PointerPoint, Window->IsPointerCaptured());
         if (Window->IsPointerCaptured() && Input->ConsumePointerCaptureReleaseRequest())
             Window->SetPointerCapture(false);

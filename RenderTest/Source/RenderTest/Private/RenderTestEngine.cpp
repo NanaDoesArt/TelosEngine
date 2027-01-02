@@ -72,13 +72,25 @@ namespace
             else
                 ++HoverLost;
         }
+        void OnSurfacePointerHoverChanged(
+            const FApplicationEvent& Event, bool bHovered) override
+        {
+            LastPointerHoverEvent = Event;
+            if (bHovered)
+                ++PointerHoverGained;
+            else
+                ++PointerHoverLost;
+        }
 
         FIntRect InputRect = FIntRect(0, 0, 100, 100);
         FApplicationEvent LastEvent;
         FIntPoint LastLocalPoint;
+        FApplicationEvent LastPointerHoverEvent;
         int32_t InputCount = 0;
         int32_t HoverGained = 0;
         int32_t HoverLost = 0;
+        int32_t PointerHoverGained = 0;
+        int32_t PointerHoverLost = 0;
         std::function<void(bool)> FocusChanged;
     };
 
@@ -218,6 +230,72 @@ namespace
         if (!Router.RouteSurfaceInput(FocusLost, FVector2f::ZeroVector, true)
             || Router.GetCapturedInputTarget() != nullptr
             || Target.LastEvent.Type != EApplicationEventType::WindowFocusChanged)
+        {
+            return false;
+        }
+
+        // Two independent contacts may own different targets simultaneously.
+        FSurfaceInputRouter MultiPointerRouter;
+        MultiPointerRouter.SetCoordinateSpace(CoordinateSpace);
+        FSurfaceInputRouterTestTarget TouchTarget;
+        FSurfaceInputRouterTestTarget PenTarget;
+        TouchTarget.InputRect = FIntRect(0, 0, 50, 50);
+        PenTarget.InputRect = FIntRect(50, 50, 150, 150);
+        MultiPointerRouter.AddInputTarget(TouchTarget);
+        MultiPointerRouter.AddInputTarget(PenTarget);
+
+        const FApplicationEvent TouchDown = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerButtonDown,
+            EPointerDeviceType::Touch, 100, 1,
+            10.0f, 10.0f, 0.0f, 0.0f, 0.7f, 0, true);
+        const FApplicationEvent PenDown = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerButtonDown,
+            EPointerDeviceType::Pen, 200, 0,
+            60.0f, 60.0f, 0.0f, 0.0f, 0.45f, 0, true, false, 15.0f, -10.0f);
+        if (!MultiPointerRouter.RouteSurfaceInput(TouchDown, FVector2f(10.0f, 10.0f))
+            || !MultiPointerRouter.RouteSurfaceInput(PenDown, FVector2f(60.0f, 60.0f))
+            || MultiPointerRouter.GetCapturedInputTarget(TouchDown) != &TouchTarget
+            || MultiPointerRouter.GetCapturedInputTarget(PenDown) != &PenTarget
+            || TouchTarget.LastEvent.PointerDeviceId != 100
+            || PenTarget.LastEvent.PointerDevice != EPointerDeviceType::Pen
+            || std::abs(PenTarget.LastEvent.PointerPressure - 0.45f) > 0.001f
+            || PenTarget.LastEvent.PointerTiltX != 15.0f)
+        {
+            return false;
+        }
+
+        const FApplicationEvent TouchMove = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerMove,
+            EPointerDeviceType::Touch, 100, 1,
+            70.0f, 70.0f, 60.0f, 60.0f, 0.7f, 0, true);
+        const FApplicationEvent PenMove = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerMove,
+            EPointerDeviceType::Pen, 200, 0,
+            10.0f, 10.0f, -50.0f, -50.0f, 0.4f, 0, true);
+        if (!MultiPointerRouter.RouteSurfaceInput(TouchMove, FVector2f(70.0f, 70.0f))
+            || !MultiPointerRouter.RouteSurfaceInput(PenMove, FVector2f(10.0f, 10.0f))
+            || TouchTarget.LastEvent.PointerDevice != EPointerDeviceType::Touch
+            || PenTarget.LastEvent.PointerDevice != EPointerDeviceType::Pen)
+        {
+            return false;
+        }
+
+        const FApplicationEvent TouchUp = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerButtonUp,
+            EPointerDeviceType::Touch, 100, 1,
+            70.0f, 70.0f, 0.0f, 0.0f, 0.0f, 0, false);
+        const FApplicationEvent PenCancel = FApplicationEvent::MakePointer(
+            7, EApplicationEventType::PointerCancel,
+            EPointerDeviceType::Pen, 200, 0,
+            10.0f, 10.0f);
+        if (!MultiPointerRouter.RouteSurfaceInput(TouchUp, FVector2f(70.0f, 70.0f))
+            || !MultiPointerRouter.RouteSurfaceInput(PenCancel, FVector2f(10.0f, 10.0f))
+            || MultiPointerRouter.GetCapturedInputTarget(TouchDown) != nullptr
+            || MultiPointerRouter.GetCapturedInputTarget(PenDown) != nullptr
+            || TouchTarget.PointerHoverGained != 1
+            || TouchTarget.PointerHoverLost != 1
+            || PenTarget.PointerHoverGained != 1
+            || PenTarget.PointerHoverLost != 1)
         {
             return false;
         }

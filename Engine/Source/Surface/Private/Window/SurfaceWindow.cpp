@@ -81,6 +81,8 @@ public:
         if (Event.IsMouse())
             return SurfaceContext->IsPointerOverContent()
                 ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
+        if (Event.IsNonMousePointer())
+            return ESurfaceInputPolicy::Observe;
         return ESurfaceInputPolicy::PassThrough;
     }
     bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint&) override
@@ -426,6 +428,18 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
     SurfaceEvent.Key = static_cast<ESurfaceKey>(Event.Key);
     SurfaceEvent.PhysicalKey = static_cast<ESurfaceKey>(Event.PhysicalKey);
     SurfaceEvent.Button = static_cast<ESurfaceMouseButton>(Event.Button);
+    SurfaceEvent.PointerType = Event.IsNonMousePointer()
+        ? static_cast<ESurfacePointerType>(Event.PointerDevice)
+        : ESurfacePointerType::Mouse;
+    SurfaceEvent.PointerDeviceId = Event.PointerDeviceId;
+    SurfaceEvent.PointerId = Event.PointerId;
+    SurfaceEvent.PointerButton = Event.PointerButton;
+    SurfaceEvent.Pressure = Event.PointerPressure;
+    SurfaceEvent.TiltX = Event.PointerTiltX;
+    SurfaceEvent.TiltY = Event.PointerTiltY;
+    SurfaceEvent.Rotation = Event.PointerRotation;
+    SurfaceEvent.bPointerInContact = Event.bPointerInContact;
+    SurfaceEvent.bPointerEraser = Event.bPointerEraser;
     SurfaceEvent.bRepeat = Event.bRepeat;
     SurfaceEvent.bFocused = Event.bFocused;
     SurfaceEvent.Text = Event.Text;
@@ -438,6 +452,14 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
     SurfaceEvent.WheelX = Event.WheelX;
     SurfaceEvent.WheelY = Event.WheelY;
     SurfaceEvent.ClickCount = Event.ClickCount;
+
+    if (Event.IsNonMousePointer())
+    {
+        SurfaceEvent.X = Event.PointerX;
+        SurfaceEvent.Y = Event.PointerY;
+        SurfaceEvent.DeltaX = Event.PointerDeltaX;
+        SurfaceEvent.DeltaY = Event.PointerDeltaY;
+    }
 
     switch (Event.Type)
     {
@@ -467,7 +489,20 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
         SurfaceEvent.Type = ESurfaceInputEventType::PointerWheel;
         break;
     case EApplicationEventType::MouseLeft:
+    case EApplicationEventType::PointerLeave:
         SurfaceEvent.Type = ESurfaceInputEventType::PointerLeave;
+        break;
+    case EApplicationEventType::PointerMove:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerMove;
+        break;
+    case EApplicationEventType::PointerButtonDown:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerButtonDown;
+        break;
+    case EApplicationEventType::PointerButtonUp:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerButtonUp;
+        break;
+    case EApplicationEventType::PointerCancel:
+        SurfaceEvent.Type = ESurfaceInputEventType::PointerCancel;
         break;
     case EApplicationEventType::WindowFocusChanged:
         SurfaceEvent.Type = ESurfaceInputEventType::FocusChanged;
@@ -476,14 +511,18 @@ bool SurfaceWindow::ProcessSurfaceInput(const FApplicationEvent& Event)
         return false;
     }
 
-    if (Event.IsMouse())
+    if (Event.IsPointer())
     {
         const float Density = Event.PixelDensity > 0.0f ? Event.PixelDensity : 1.0f;
         const FSurfaceCoordinateSpace& CoordinateSpace = ContentLayer->GetCoordinateSpace();
+        const float PointerX = Event.IsNonMousePointer() ? Event.PointerX : Event.MouseX;
+        const float PointerY = Event.IsNonMousePointer() ? Event.PointerY : Event.MouseY;
+        const float DeltaX = Event.IsNonMousePointer() ? Event.PointerDeltaX : Event.DeltaX;
+        const float DeltaY = Event.IsNonMousePointer() ? Event.PointerDeltaY : Event.DeltaY;
         const FVector2f LogicalPosition = CoordinateSpace.PhysicalToLogical(
-            FVector2f(Event.MouseX * Density, Event.MouseY * Density));
+            FVector2f(PointerX * Density, PointerY * Density));
         const FVector2f LogicalDelta = CoordinateSpace.PhysicalToLogical(
-            FVector2f(Event.DeltaX * Density, Event.DeltaY * Density));
+            FVector2f(DeltaX * Density, DeltaY * Density));
         SurfaceEvent.X = LogicalPosition.X;
         SurfaceEvent.Y = LogicalPosition.Y;
         SurfaceEvent.DeltaX = LogicalDelta.X;

@@ -699,6 +699,16 @@ public:
         if (!Context)
             return false;
 
+        const bool bPointerEvent =
+            Event.Type == ESurfaceInputEventType::PointerMove
+            || Event.Type == ESurfaceInputEventType::PointerButtonDown
+            || Event.Type == ESurfaceInputEventType::PointerButtonUp
+            || Event.Type == ESurfaceInputEventType::PointerWheel
+            || Event.Type == ESurfaceInputEventType::PointerLeave
+            || Event.Type == ESurfaceInputEventType::PointerCancel;
+        if (bPointerEvent && Event.PointerType != ESurfacePointerType::Mouse)
+            return false;
+
         const int Modifiers = ToRmlModifiers(Event.Modifiers);
         switch (Event.Type)
         {
