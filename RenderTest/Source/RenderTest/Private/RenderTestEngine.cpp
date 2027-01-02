@@ -372,6 +372,8 @@ namespace
         bool bFirstConcurrentTouchPrimary = false;
         bool bSecondConcurrentTouchSecondary = false;
         bool bPenMetadataValid = false;
+        bool bCapturedMoveDelivered = false;
+        bool bCapturedReleaseDelivered = false;
 
         const auto RecordPointerEvent = [&](FSurfaceEvent& Event)
         {
@@ -430,10 +432,26 @@ namespace
             else if (Event.Type == FString("pointermove"))
             {
                 ++PointerMoveCount;
+                if (Event.Pointer.Type == ESurfacePointerType::Touch
+                    && Event.Pointer.DeviceId == 430
+                    && Event.Pointer.PointerId == 1
+                    && std::abs(Event.Pointer.Position.X - OutsideX) < 0.001f
+                    && Event.TargetElement == Target)
+                {
+                    bCapturedMoveDelivered = true;
+                }
             }
             else if (Event.Type == FString("pointerup"))
             {
                 ++PointerUpCount;
+                if (Event.Pointer.Type == ESurfacePointerType::Touch
+                    && Event.Pointer.DeviceId == 430
+                    && Event.Pointer.PointerId == 1
+                    && std::abs(Event.Pointer.Position.X - OutsideX) < 0.001f
+                    && Event.TargetElement == Target)
+                {
+                    bCapturedReleaseDelivered = true;
+                }
             }
             else if (Event.Type == FString("pointercancel"))
             {
@@ -563,6 +581,7 @@ namespace
             && bMetadataValid && bTouchPrimaryValid
             && bFirstConcurrentTouchPrimary && bSecondConcurrentTouchSecondary
             && bPenMetadataValid
+            && bCapturedMoveDelivered && bCapturedReleaseDelivered
             && PointerDownCount == 5
             && PointerMoveCount >= 5
             && PointerUpCount == 4
@@ -576,11 +595,11 @@ namespace
             TELOS_LOG(LogCore, Error,
                 "[RenderTest/Surface] Native pointer interaction failed "
                 "(touch={}, pen={}, multi-touch={}, cancel={}, metadata={}, "
-                "down={}, move={}, up={}, cancel-events={}, enter={}, leave={}, click={}, mouse-events={}).",
+                "down={}, move={}, up={}, cancel-events={}, enter={}, leave={}, click={}, mouse-events={}, capture-move={}, capture-up={}).",
                 bTouchSequence, bPenSequence, bConcurrentTouchSequence, bPenCancellation,
                 bMetadataValid, PointerDownCount, PointerMoveCount, PointerUpCount,
                 PointerCancelCount, PointerEnterCount, PointerLeaveCount, ClickCount,
-                MouseEventCount);
+                MouseEventCount, bCapturedMoveDelivered, bCapturedReleaseDelivered);
         }
         return bValid;
     }
