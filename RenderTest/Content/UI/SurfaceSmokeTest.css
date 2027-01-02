@@ -56,7 +56,8 @@ body {
     border-color: #a0e2eb;
 }
 
-#interaction-target:active {
+#interaction-target:active,
+#interaction-target.surface-pointer-active {
     background-color: #875477;
 }
 
