@@ -25,6 +25,7 @@
 #include "Content/SurfaceCoordinateSpace.h"
 #include "Content/SurfaceDocument.h"
 #include "Content/SurfaceElement.h"
+#include "Content/SurfaceRuntime.h"
 #include "Input/SurfaceInputRouter.h"
 #include "Viewport/SurfaceViewport.h"
 #include "Viewport/SurfaceViewportManager.h"
