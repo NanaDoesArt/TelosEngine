@@ -507,6 +507,9 @@ namespace
             && SendPointer(ESurfaceInputEventType::PointerButtonDown,
                 ESurfacePointerType::Pen, 420, 0, CenterX, CenterY, 0.65f, true,
                 0, 15.0f, -8.0f, 12.0f)
+            && SendPointer(ESurfaceInputEventType::PointerMove,
+                ESurfacePointerType::Pen, 420, 0, CenterX + 1.0f, CenterY + 1.0f, 0.6f, true,
+                0, 15.0f, -8.0f, 12.0f)
             && SendPointer(ESurfaceInputEventType::PointerButtonUp,
                 ESurfacePointerType::Pen, 420, 0, CenterX, CenterY, 0.0f, false,
                 0, 15.0f, -8.0f, 12.0f)
