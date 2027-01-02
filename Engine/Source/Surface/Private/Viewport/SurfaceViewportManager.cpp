@@ -10,6 +10,8 @@ FSurfaceViewportManager::FSurfaceViewportManager(
     : Compositor(InCompositor)
     , InputRouter(InInputRouter)
 {
+    CoordinateSpace.PhysicalSize = FIntPoint();
+    CoordinateSpace.LogicalSize = FIntPoint();
 }
 
 FSurfaceViewportManager::~FSurfaceViewportManager()

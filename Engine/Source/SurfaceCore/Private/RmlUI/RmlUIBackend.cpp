@@ -1019,7 +1019,31 @@ bool FSurfaceElementImpl::SetStyleProperty(
     const FString& Value)
 {
     std::lock_guard<std::recursive_mutex> Lock(Manager.Mutex);
-    return Element && !Name.IsEmpty() && Element->SetProperty(Name.CStr(), Value.CStr());
+    if (!Element || Name.IsEmpty() || Value.IsEmpty())
+        return false;
+
+    // Keep programmatic style updates inside the same allowlisted CSS profile
+    // as parsed XML stylesheets and inline style attributes.
+    const std::string PropertyName(Name.CStr());
+    const std::string PropertyValue(Value.CStr());
+    if (PropertyName.find_first_of(":;{}") != std::string::npos
+        || PropertyValue.find(';') != std::string::npos)
+    {
+        return false;
+    }
+
+    const std::string Declaration = PropertyName + ":" + PropertyValue;
+    FString ValidationError;
+    if (!SurfaceMarkupFrontend::ValidateInlineStyle(
+            FString(Declaration.c_str()), ValidationError))
+    {
+        TELOS_LOG(LogCore, Warning,
+            "[SurfaceCore] Rejected element style property '{}': {}",
+            Name.CStr(), ValidationError.CStr());
+        return false;
+    }
+
+    return Element->SetProperty(Name.CStr(), Value.CStr());
 }
 
 void FSurfaceElementImpl::RemoveStyleProperty(const FString& Name)

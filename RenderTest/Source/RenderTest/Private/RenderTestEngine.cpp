@@ -188,11 +188,19 @@ namespace
             FSurfaceCompositor Compositor;
             FSurfaceInputRouter InputRouter;
             FSurfaceViewportManager Manager(Compositor, InputRouter);
+            if (Manager.HasCoordinateSpace())
+                return false;
             FSurfaceCoordinateSpace InitialCoordinateSpace;
             InitialCoordinateSpace.PhysicalSize = FIntPoint(1280, 960);
             InitialCoordinateSpace.LogicalSize = FIntPoint(640, 480);
             InitialCoordinateSpace.DensityScale = 1.5f;
             Manager.ResizeViewports(InitialCoordinateSpace);
+            if (!Manager.HasCoordinateSpace()
+                || Manager.GetCoordinateSpace().PhysicalSize.X != 1280
+                || Manager.GetCoordinateSpace().DensityScale != 1.5f)
+            {
+                return false;
+            }
 
             FSurfaceViewportManagerTestViewport Viewport;
             Viewport.OnResize = [&Manager, &Viewport]()

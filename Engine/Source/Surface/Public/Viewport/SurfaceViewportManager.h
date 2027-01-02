@@ -30,6 +30,7 @@ public:
     const TArray<ISurfaceViewport*>& GetViewports() const { return Viewports; }
     void ResizeViewports(const FSurfaceCoordinateSpace& CoordinateSpace);
     const FSurfaceCoordinateSpace& GetCoordinateSpace() const { return CoordinateSpace; }
+    bool HasCoordinateSpace() const { return bHasCoordinateSpace; }
 
 private:
     int32_t FindInsertIndex(int32_t SortOrder) const;
