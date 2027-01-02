@@ -547,9 +547,12 @@ void FSurfaceApplication::Tick()
             if (Event.Type == EApplicationEventType::WindowCloseRequested)
                 continue; // Process the native close state once, below.
 
+            ISurfaceWindowHandler* WindowHandler = Window->GetWindowHandler();
             if (Event.Type == EApplicationEventType::WindowMinimized)
             {
                 Window->bMinimized = true;
+                if (WindowHandler)
+                    WindowHandler->OnSurfaceWindowMinimized(*Window);
                 // Minimization is a focus-loss boundary even on platforms that
                 // do not emit a separate native focus-lost event.
                 if (WindowManager)
@@ -562,9 +565,34 @@ void FSurfaceApplication::Tick()
                 continue;
             }
 
+            if (Event.Type == EApplicationEventType::WindowMaximized)
+            {
+                if (WindowHandler)
+                    WindowHandler->OnSurfaceWindowMaximized(*Window);
+                continue;
+            }
+
+            if (Event.Type == EApplicationEventType::WindowMoved)
+            {
+                if (WindowHandler)
+                    WindowHandler->OnSurfaceWindowMoved(
+                        *Window, Event.PositionX, Event.PositionY);
+                continue;
+            }
+
+            if (Event.Type == EApplicationEventType::WindowFullscreenChanged)
+            {
+                if (WindowHandler)
+                    WindowHandler->OnSurfaceWindowFullscreenChanged(
+                        *Window, Event.bFullscreen);
+                continue;
+            }
+
             if (Event.Type == EApplicationEventType::WindowRestored)
             {
                 Window->bMinimized = false;
+                if (WindowHandler)
+                    WindowHandler->OnSurfaceWindowRestored(*Window);
                 // Force swap-chain/target reconciliation even when the restored
                 // drawable dimensions match the dimensions from before minimization.
                 Window->LastFramebufferWidth = 0;
@@ -650,7 +678,10 @@ void FSurfaceApplication::Tick()
         {
             if (Event.Type == EApplicationEventType::WindowCloseRequested
                 || Event.Type == EApplicationEventType::WindowMinimized
+                || Event.Type == EApplicationEventType::WindowMaximized
                 || Event.Type == EApplicationEventType::WindowRestored
+                || Event.Type == EApplicationEventType::WindowMoved
+                || Event.Type == EApplicationEventType::WindowFullscreenChanged
                 || Event.Type == EApplicationEventType::QuitRequested)
                 continue;
             SurfaceWindow* Window = FindWindow(Event.WindowId);
@@ -670,6 +701,12 @@ void FSurfaceApplication::Tick()
             }
 
             WindowManager->RouteEvent(Event);
+
+            if (Event.Type == EApplicationEventType::WindowFocusChanged)
+            {
+                if (ISurfaceWindowHandler* Handler = Window->GetWindowHandler())
+                    Handler->OnSurfaceWindowFocusChanged(*Window, Event.bFocused);
+            }
 
             if (SystemProvider && Event.Type == EApplicationEventType::WindowFocusChanged)
             {
