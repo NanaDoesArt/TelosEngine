@@ -677,7 +677,7 @@ namespace
                         "[RenderTest/Surface] Touch-scroll probe diagnostics "
                         "(inside-probe={}, inside-content={}, down={}, move={}, up={}, "
                         "probe-events={}/{}/{}, child-targets={}, scroll-events={}, "
-                        "scroll-top={}->{ }->{ }->{ }, extent={}, client={}, point=({},{})).",
+                        "scroll-top={}->{}->{}->{}, extent={}, client={}, point=({},{})).",
                         bProbeContainsPoint, bContentContainsPoint,
                         bScrollDown, bScrollMove, bScrollUp,
                         ScrollProbeDownEvents, ScrollProbeMoveEvents, ScrollProbeUpEvents,
