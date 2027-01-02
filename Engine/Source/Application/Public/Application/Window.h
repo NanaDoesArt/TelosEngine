@@ -65,6 +65,24 @@ public:
 
     void SetTitle(const FString& Title);
 
+    // Runtime window management. These operations must be called on the
+    // platform window-owning thread. Size/position/fullscreen/state changes are
+    // asynchronous requests on some window systems; observe events/getters for
+    // the state the OS ultimately applies.
+    bool SetSize(int32 Width, int32 Height);
+    bool GetPosition(int32& OutX, int32& OutY) const;
+    bool SetPosition(int32 X, int32 Y);
+    bool SetResizable(bool bResizable);
+    bool Focus();
+    bool Minimize();
+    bool Maximize();
+    bool Restore();
+    bool IsFocused() const;
+    bool IsMinimized() const;
+    bool IsMaximized() const;
+    bool SetFullscreen(bool bFullscreen);
+    bool IsFullscreen() const;
+
     // Window size in screen coordinates.
     void GetSize(int32& OutWidth, int32& OutHeight) const;
 
