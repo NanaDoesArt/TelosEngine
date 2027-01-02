@@ -82,7 +82,17 @@ public:
             return SurfaceContext->IsPointerOverContent()
                 ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
         if (Event.IsNonMousePointer())
-            return ESurfaceInputPolicy::Observe;
+        {
+            if (!InputCoordinateSpace.IsValid())
+                return ESurfaceInputPolicy::Observe;
+            const FVector2f PhysicalPoint = InputCoordinateSpace.LogicalToPhysical(
+                FVector2f(static_cast<float>(LocalPoint.X),
+                    static_cast<float>(LocalPoint.Y)));
+            const FSurfaceCoordinateSpace ContentSpace = SurfaceContext->GetCoordinateSpace();
+            const FVector2f ContentPoint = ContentSpace.PhysicalToLogical(PhysicalPoint);
+            return SurfaceContext->IsPointerOverContentAt(ContentPoint)
+                ? ESurfaceInputPolicy::Handle : ESurfaceInputPolicy::Observe;
+        }
         return ESurfaceInputPolicy::PassThrough;
     }
     bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint&) override
