@@ -3174,6 +3174,39 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         return false;
     }
 
+    // Exercise the new runtime window controls without changing the user's
+    // lasting window configuration. Size and position are requested at their
+    // existing values; resizability is toggled and restored synchronously.
+    SurfaceWindow* MainWindow = Windows[0].Get();
+    const FString OriginalTitle = MainWindow->GetTitle();
+    const FVector2D OriginalClientSize = MainWindow->GetClientSize();
+    const FIntPoint OriginalPosition = MainWindow->GetPosition();
+    const bool bOriginalResizable = MainWindow->GetDefinition().bResizable;
+    MainWindow->SetTitle(FString("TelosEngine Surface window API probe"));
+    const bool bTitleMutationValid =
+        MainWindow->GetTitle() == FString("TelosEngine Surface window API probe");
+    MainWindow->SetTitle(OriginalTitle);
+    const bool bWindowSizeRequestValid =
+        MainWindow->SetClientSize(OriginalClientSize);
+    const bool bWindowPositionRequestValid =
+        MainWindow->SetPosition(OriginalPosition);
+    const bool bResizableChangeValid =
+        MainWindow->SetResizable(!bOriginalResizable);
+    const bool bResizableRestoreValid =
+        MainWindow->SetResizable(bOriginalResizable);
+    if (!bTitleMutationValid || !bWindowSizeRequestValid
+        || !bWindowPositionRequestValid || !bResizableChangeValid
+        || !bResizableRestoreValid)
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Runtime window-management contract failed "
+            "(title={}, size={}, position={}, resizable-change={}, resizable-restore={}).",
+            bTitleMutationValid, bWindowSizeRequestValid,
+            bWindowPositionRequestValid, bResizableChangeValid,
+            bResizableRestoreValid);
+        return false;
+    }
+
     ISurfaceContext* Context = Windows[0]->GetSurfaceContext();
     if (!Context)
     {
