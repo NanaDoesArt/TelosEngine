@@ -1183,7 +1183,8 @@ private:
             RefreshPointerActiveClass(Pressed.get());
             Index = FindPointerState(Event);
             if (Index >= 0
-                && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation)
+                && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration)
             {
                 SetPointerHoverElement(CancelEvent, nullptr);
             }
@@ -1346,6 +1347,7 @@ private:
                     Index = FindPointerState(Event);
                     if (Index >= 0
                         && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                        && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
                         && std::abs(NonMousePointers[static_cast<std::size_t>(Index)].LastPosition.x - Position.x) < 0.001f
                         && std::abs(NonMousePointers[static_cast<std::size_t>(Index)].LastPosition.y - Position.y) < 0.001f)
                     {
