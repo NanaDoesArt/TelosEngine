@@ -3264,6 +3264,13 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         return false;
     }
 
+    if (!ValidateSurfaceWindowLifecycleNotifications(*MainWindow))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Native window lifecycle notification routing failed.");
+        return false;
+    }
+
     ISurfaceContext* Context = Windows[0]->GetSurfaceContext();
     if (!Context)
     {
