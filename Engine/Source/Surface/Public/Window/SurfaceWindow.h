@@ -58,6 +58,7 @@ public:
     // the window getters and regular Application events report the applied state.
     void SetTitle(const FString& Title);
     bool SetClientSize(const FVector2D& Size);
+    bool GetPosition(FIntPoint& OutPosition) const;
     FIntPoint GetPosition() const;
     bool SetPosition(const FIntPoint& Position);
     bool SetResizable(bool bResizable);
