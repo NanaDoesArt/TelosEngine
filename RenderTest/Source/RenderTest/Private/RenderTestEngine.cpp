@@ -681,11 +681,11 @@ namespace
                 {
                     TELOS_LOG(LogCore, Error,
                         "[RenderTest/Surface] Touch-scroll probe diagnostics "
-                        "(inside-probe={}, inside-content={}, down={}, move={}, up={}, "
+                        "(inside-probe={}, inside-content={}, down={}, move={}, up={}, updated={}, "
                         "probe-events={}/{}/{}, child-targets={}, scroll-events={}, "
                         "scroll-top={}->{}->{}->{}, extent={}, client={}, point=({},{})).",
                         bProbeContainsPoint, bContentContainsPoint,
-                        bScrollDown, bScrollMove, bScrollUp,
+                        bScrollDown, bScrollMove, bScrollUp, bScrollUpdated,
                         ScrollProbeDownEvents, ScrollProbeMoveEvents, ScrollProbeUpEvents,
                         ScrollProbeChildTargets, ScrollProbeScrollEvents,
                         ScrollProbeLayout.ScrollPosition.Y, ScrollAfterDown, ScrollAfterMove,
