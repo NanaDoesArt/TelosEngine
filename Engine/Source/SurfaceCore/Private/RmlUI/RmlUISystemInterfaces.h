@@ -44,6 +44,7 @@ public:
 
     bool ProcessTextEditing(const FString& Text, int32_t SelectionStart, int32_t SelectionLength);
     bool CommitText(const FString& Text);
+    void CancelComposition();
 
 private:
     struct FImpl;

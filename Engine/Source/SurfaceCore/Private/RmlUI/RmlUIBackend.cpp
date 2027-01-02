@@ -786,6 +786,7 @@ public:
             if (!Event.bFocused)
             {
                 ReleasePressedInputState();
+                Manager.TextInputHandler.CancelComposition();
                 Context->ProcessMouseLeave();
             }
             return false;

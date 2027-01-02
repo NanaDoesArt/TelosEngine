@@ -462,3 +462,9 @@ bool FRmlUITextInputHandler::CommitText(const FString& Text)
 {
     return Impl && Impl->CommitText(Text);
 }
+
+void FRmlUITextInputHandler::CancelComposition()
+{
+    if (Impl)
+        Impl->ClearComposition(true);
+}
