@@ -3412,7 +3412,16 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         SendClipboardShortcut(ESurfaceKey::V, false);
         const bool bClipboardPasteValid =
             InputProbe->GetAttribute(FString("value")) == FString("Surface paste seed");
-        bClipboardValid = bClipboardCopyValid && bClipboardPasteValid;
+
+        SendClipboardShortcut(ESurfaceKey::A, true);
+        SendClipboardShortcut(ESurfaceKey::A, false);
+        SendClipboardShortcut(ESurfaceKey::X, true);
+        SendClipboardShortcut(ESurfaceKey::X, false);
+        const bool bClipboardCutValid =
+            InputProbe->GetAttribute(FString("value")).IsEmpty()
+            && FApplication::Get().GetClipboardText() == FString("Surface paste seed");
+        bClipboardValid = bClipboardCopyValid
+            && bClipboardPasteValid && bClipboardCutValid;
     }
 
     // Restore the host clipboard even when the Surface shortcut path fails.
