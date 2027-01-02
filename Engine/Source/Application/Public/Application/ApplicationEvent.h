@@ -30,7 +30,10 @@ enum class EApplicationEventType : uint8_t
     WindowScaleChanged,
     WindowFocusChanged,
     WindowMinimized,
+    WindowMaximized,
     WindowRestored,
+    WindowMoved,
+    WindowFullscreenChanged,
     MouseEntered,
     MouseLeft,
 
@@ -81,6 +84,9 @@ struct FApplicationEvent
 
     // WindowFocusChanged.
     bool bFocused = false;
+    int32_t PositionX = 0;           // WindowMoved, screen coordinates
+    int32_t PositionY = 0;
+    bool bFullscreen = false;        // WindowFullscreenChanged
 
     // KeyDown / KeyUp.
     EKey Key = EKey::Unknown;
@@ -303,6 +309,33 @@ struct FApplicationEvent
         Event.FramebufferHeight = FramebufferHeight;
         Event.PixelDensity = PixelDensity;
         Event.ContentScale = ContentScale;
+        return Event;
+    }
+
+    static FApplicationEvent MakeMoved(FWindowId Window, int32_t X, int32_t Y)
+    {
+        FApplicationEvent Event;
+        Event.Type = EApplicationEventType::WindowMoved;
+        Event.WindowId = Window;
+        Event.PositionX = X;
+        Event.PositionY = Y;
+        return Event;
+    }
+
+    static FApplicationEvent MakeMaximized(FWindowId Window)
+    {
+        FApplicationEvent Event;
+        Event.Type = EApplicationEventType::WindowMaximized;
+        Event.WindowId = Window;
+        return Event;
+    }
+
+    static FApplicationEvent MakeFullscreenChanged(FWindowId Window, bool bFullscreen)
+    {
+        FApplicationEvent Event;
+        Event.Type = EApplicationEventType::WindowFullscreenChanged;
+        Event.WindowId = Window;
+        Event.bFullscreen = bFullscreen;
         return Event;
     }
 
