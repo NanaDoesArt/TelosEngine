@@ -2994,6 +2994,13 @@ bool RRenderTestEngine::InitializeSurfaceSmokeTest()
         return false;
     }
 
+    if (!ValidateSurfaceCorePointerInteraction(*Context, *Document))
+    {
+        TELOS_LOG(LogCore, Error,
+            "[RenderTest/Surface] Native touch/pen interaction regression test failed.");
+        return false;
+    }
+
     // Exercise the backend-neutral DOM contract without changing the visible composition.
     ISurfaceElement* Panel = Document->GetElementById(FString("surface-panel"));
     ISurfaceElement* Probe = Document->CreateElement(FString("div"));
