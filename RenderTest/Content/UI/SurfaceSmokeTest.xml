@@ -8,6 +8,7 @@
             <div id="top-rail" />
             <img id="texture-swatch" src="/Project/RenderTest/Textures/NeutralGray" alt="Neutral gray texture swatch" />
             <div id="interaction-target" />
+            <button id="surface-tab-markup-probe" type="button" tabindex="0" />
             <div id="lower-rail" />
         </div>
     </body>
