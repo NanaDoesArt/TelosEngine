@@ -21,6 +21,7 @@
 #include "Math/Math.h"
 #include "Application/SurfaceApplication.h"
 #include "Window/SurfaceWindow.h"
+#include "Window/SurfaceWindowHandler.h"
 #include "Content/SurfaceContext.h"
 #include "Content/SurfaceCoordinateSpace.h"
 #include "Content/SurfaceDocument.h"
@@ -96,6 +97,60 @@ namespace
         int32_t PointerHoverLost = 0;
         std::function<void(bool)> FocusChanged;
     };
+
+    class FSurfaceWindowLifecycleTestHandler final : public ISurfaceWindowHandler
+    {
+    public:
+        void OnSurfaceWindowMoved(SurfaceWindow&, int32_t X, int32_t Y) override
+        {
+            bSawExpectedMove |= X == 123 && Y == 456;
+            ++MoveCount;
+        }
+
+        void OnSurfaceWindowMaximized(SurfaceWindow&) override
+        {
+            ++MaximizeCount;
+        }
+
+        void OnSurfaceWindowFullscreenChanged(
+            SurfaceWindow&, bool bFullscreen) override
+        {
+            bSawFullscreenEnter |= bFullscreen;
+            bSawFullscreenExit |= !bFullscreen;
+        }
+
+        int32_t MoveCount = 0;
+        int32_t MaximizeCount = 0;
+        bool bSawExpectedMove = false;
+        bool bSawFullscreenEnter = false;
+        bool bSawFullscreenExit = false;
+    };
+
+    bool ValidateSurfaceWindowLifecycleNotifications(SurfaceWindow& Window)
+    {
+        FSurfaceWindowLifecycleTestHandler Handler;
+        ISurfaceWindowHandler* PreviousHandler = Window.GetWindowHandler();
+        Window.SetWindowHandler(&Handler);
+
+        const FWindowId WindowId = Window.GetWindowId();
+        FApplication::Get().InjectEvent(
+            FApplicationEvent::MakeMoved(WindowId, 123, 456));
+        FApplication::Get().InjectEvent(
+            FApplicationEvent::MakeMaximized(WindowId));
+        FApplication::Get().InjectEvent(
+            FApplicationEvent::MakeFullscreenChanged(WindowId, true));
+        FApplication::Get().InjectEvent(
+            FApplicationEvent::MakeFullscreenChanged(WindowId, false));
+
+        FSurfaceApplication::Get().Tick();
+        Window.SetWindowHandler(PreviousHandler);
+
+        return Handler.MoveCount >= 1
+            && Handler.MaximizeCount >= 1
+            && Handler.bSawExpectedMove
+            && Handler.bSawFullscreenEnter
+            && Handler.bSawFullscreenExit;
+    }
 
     bool ValidateSurfaceCoordinateSpace()
     {
