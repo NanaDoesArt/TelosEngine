@@ -10,6 +10,13 @@
 using FWindowId = uint32_t;
 inline constexpr FWindowId InvalidWindowId = 0;
 
+enum class EPointerDeviceType : uint8_t
+{
+    Mouse,
+    Touch,
+    Pen
+};
+
 enum class EApplicationEventType : uint8_t
 {
     None,
@@ -37,7 +44,14 @@ enum class EApplicationEventType : uint8_t
     MouseMove,
     MouseButtonDown,
     MouseButtonUp,
-    MouseWheel
+    MouseWheel,
+
+    // Non-mouse pointer devices. Mouse keeps its established event vocabulary.
+    PointerMove,
+    PointerButtonDown,
+    PointerButtonUp,
+    PointerLeave,
+    PointerCancel
 };
 
 // ==============================================================================
@@ -89,6 +103,23 @@ struct FApplicationEvent
     float WheelX = 0.0f;              // positive: right
     float WheelY = 0.0f;              // positive: away from the user (scroll up)
 
+    // Non-mouse pointer data. Identity is the pair (PointerDeviceId, PointerId)
+    // within PointerDevice; coordinates use the same window-coordinate units as mouse.
+    EPointerDeviceType PointerDevice = EPointerDeviceType::Mouse;
+    uint64_t PointerDeviceId = 0;
+    uint64_t PointerId = 0;
+    uint32_t PointerButton = 0;
+    float PointerX = 0.0f;
+    float PointerY = 0.0f;
+    float PointerDeltaX = 0.0f;
+    float PointerDeltaY = 0.0f;
+    float PointerPressure = 0.0f;
+    float PointerTiltX = 0.0f;
+    float PointerTiltY = 0.0f;
+    float PointerRotation = 0.0f;
+    bool bPointerInContact = false;
+    bool bPointerEraser = false;
+
     bool IsKeyboard() const
     {
         return Type == EApplicationEventType::KeyDown || Type == EApplicationEventType::KeyUp ||
@@ -101,6 +132,17 @@ struct FApplicationEvent
             || Type == EApplicationEventType::MouseMove || Type == EApplicationEventType::MouseButtonDown ||
                Type == EApplicationEventType::MouseButtonUp || Type == EApplicationEventType::MouseWheel;
     }
+
+    bool IsNonMousePointer() const
+    {
+        return Type == EApplicationEventType::PointerMove
+            || Type == EApplicationEventType::PointerButtonDown
+            || Type == EApplicationEventType::PointerButtonUp
+            || Type == EApplicationEventType::PointerLeave
+            || Type == EApplicationEventType::PointerCancel;
+    }
+
+    bool IsPointer() const { return IsMouse() || IsNonMousePointer(); }
 
     // Convenience overload for injected events where the caller only knows
     // the logical key. PhysicalKey remains Unknown rather than pretending
@@ -183,6 +225,46 @@ struct FApplicationEvent
         Event.WheelY = WheelY;
         Event.MouseX = X;
         Event.MouseY = Y;
+        Event.PixelDensity = PixelDensity;
+        return Event;
+    }
+
+    static FApplicationEvent MakePointer(
+        FWindowId Window,
+        EApplicationEventType EventType,
+        EPointerDeviceType Device,
+        uint64_t DeviceId,
+        uint64_t Pointer,
+        float X,
+        float Y,
+        float DeltaX = 0.0f,
+        float DeltaY = 0.0f,
+        float Pressure = 0.0f,
+        uint32_t Button = 0,
+        bool bInContact = false,
+        bool bEraser = false,
+        float TiltX = 0.0f,
+        float TiltY = 0.0f,
+        float Rotation = 0.0f,
+        float PixelDensity = 1.0f)
+    {
+        FApplicationEvent Event;
+        Event.Type = EventType;
+        Event.WindowId = Window;
+        Event.PointerDevice = Device;
+        Event.PointerDeviceId = DeviceId;
+        Event.PointerId = Pointer;
+        Event.PointerX = X;
+        Event.PointerY = Y;
+        Event.PointerDeltaX = DeltaX;
+        Event.PointerDeltaY = DeltaY;
+        Event.PointerPressure = Pressure;
+        Event.PointerButton = Button;
+        Event.bPointerInContact = bInContact;
+        Event.bPointerEraser = bEraser;
+        Event.PointerTiltX = TiltX;
+        Event.PointerTiltY = TiltY;
+        Event.PointerRotation = Rotation;
         Event.PixelDensity = PixelDensity;
         return Event;
     }

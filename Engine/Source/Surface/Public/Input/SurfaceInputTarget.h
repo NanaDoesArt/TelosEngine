@@ -35,4 +35,10 @@ public:
         const FIntPoint& LocalPoint) = 0;
     virtual void OnSurfaceFocusChanged(bool bFocused) { (void)bFocused; }
     virtual void OnSurfaceHoverChanged(bool bHovered) { (void)bHovered; }
+    virtual void OnSurfacePointerHoverChanged(
+        const FApplicationEvent& Event, bool bHovered)
+    {
+        (void)Event;
+        (void)bHovered;
+    }
 };
