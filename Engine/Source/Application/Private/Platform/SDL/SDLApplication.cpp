@@ -800,6 +800,60 @@ namespace
         }
 
     private:
+        struct FSDLPenState
+        {
+            SDL_PenID Id = 0;
+            float X = 0.0f;
+            float Y = 0.0f;
+            float Pressure = 0.0f;
+            float TiltX = 0.0f;
+            float TiltY = 0.0f;
+            float Rotation = 0.0f;
+            bool bInContact = false;
+            bool bEraser = false;
+        };
+
+        FSDLPenState& FindOrAddPenState(SDL_PenID Id)
+        {
+            for (FSDLPenState& State : PenStates)
+                if (State.Id == Id)
+                    return State;
+
+            FSDLPenState State;
+            State.Id = Id;
+            PenStates.Add(State);
+            return PenStates[PenStates.Num() - 1];
+        }
+
+        void AddPenPointerEvent(
+            FSDLPenState& State,
+            FSDLWindow& Window,
+            EApplicationEventType Type,
+            uint32_t Button,
+            TArray<FApplicationEvent>& OutEvents,
+            float DeltaX = 0.0f,
+            float DeltaY = 0.0f)
+        {
+            OutEvents.Add(FApplicationEvent::MakePointer(
+                Window.GetId(),
+                Type,
+                EPointerDeviceType::Pen,
+                static_cast<uint64_t>(State.Id),
+                0,
+                State.X,
+                State.Y,
+                DeltaX,
+                DeltaY,
+                State.Pressure,
+                Button,
+                State.bInContact,
+                State.bEraser,
+                State.TiltX,
+                State.TiltY,
+                State.Rotation,
+                Window.GetPixelDensity()));
+        }
+
         FSDLWindow* FindSDLWindow(SDL_WindowID Id) const
         {
             for (FSDLWindow* Window : Windows)
@@ -1026,6 +1080,160 @@ namespace
                 break;
             }
 
+            case SDL_EVENT_FINGER_DOWN:
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_FINGER_CANCELED:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.tfinger.windowID);
+                if (!Window) break;
+
+                int32 Width = 0;
+                int32 Height = 0;
+                Window->GetSize(Width, Height);
+                const bool bDown = Event.type == SDL_EVENT_FINGER_DOWN;
+                const bool bUp = Event.type == SDL_EVENT_FINGER_UP;
+                const bool bCancelled = Event.type == SDL_EVENT_FINGER_CANCELED;
+                const EApplicationEventType PointerEventType = bCancelled
+                    ? EApplicationEventType::PointerCancel
+                    : (bDown ? EApplicationEventType::PointerButtonDown
+                        : (bUp ? EApplicationEventType::PointerButtonUp
+                            : EApplicationEventType::PointerMove));
+
+                OutEvents.Add(FApplicationEvent::MakePointer(
+                    Window->GetId(),
+                    PointerEventType,
+                    EPointerDeviceType::Touch,
+                    static_cast<uint64_t>(Event.tfinger.touchID),
+                    static_cast<uint64_t>(Event.tfinger.fingerID),
+                    Event.tfinger.x * static_cast<float>(Width),
+                    Event.tfinger.y * static_cast<float>(Height),
+                    Event.tfinger.dx * static_cast<float>(Width),
+                    Event.tfinger.dy * static_cast<float>(Height),
+                    Event.tfinger.pressure,
+                    0,
+                    !bUp && !bCancelled,
+                    false,
+                    0.0f,
+                    0.0f,
+                    0.0f,
+                    Window->GetPixelDensity()));
+                break;
+            }
+
+            case SDL_EVENT_PEN_MOTION:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.pmotion.windowID);
+                if (!Window) break;
+
+                FSDLPenState& State = FindOrAddPenState(Event.pmotion.which);
+                State.X = Event.pmotion.x;
+                State.Y = Event.pmotion.y;
+                State.bInContact = (Event.pmotion.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+                State.bEraser = (Event.pmotion.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+                AddPenPointerEvent(
+                    State, *Window, EApplicationEventType::PointerMove,
+                    0, OutEvents);
+                break;
+            }
+
+            case SDL_EVENT_PEN_DOWN:
+            case SDL_EVENT_PEN_UP:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.ptouch.windowID);
+                if (!Window) break;
+
+                FSDLPenState& State = FindOrAddPenState(Event.ptouch.which);
+                State.X = Event.ptouch.x;
+                State.Y = Event.ptouch.y;
+                State.bInContact = Event.ptouch.down;
+                State.bEraser = Event.ptouch.eraser
+                    || (Event.ptouch.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+                AddPenPointerEvent(
+                    State, *Window,
+                    Event.ptouch.down
+                        ? EApplicationEventType::PointerButtonDown
+                        : EApplicationEventType::PointerButtonUp,
+                    0, OutEvents);
+                break;
+            }
+
+            case SDL_EVENT_PEN_BUTTON_DOWN:
+            case SDL_EVENT_PEN_BUTTON_UP:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.pbutton.windowID);
+                if (!Window) break;
+
+                FSDLPenState& State = FindOrAddPenState(Event.pbutton.which);
+                State.X = Event.pbutton.x;
+                State.Y = Event.pbutton.y;
+                State.bInContact = (Event.pbutton.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+                State.bEraser = (Event.pbutton.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+                AddPenPointerEvent(
+                    State, *Window,
+                    Event.pbutton.down
+                        ? EApplicationEventType::PointerButtonDown
+                        : EApplicationEventType::PointerButtonUp,
+                    Event.pbutton.button, OutEvents);
+                break;
+            }
+
+            case SDL_EVENT_PEN_AXIS:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.paxis.windowID);
+                if (!Window) break;
+
+                FSDLPenState& State = FindOrAddPenState(Event.paxis.which);
+                State.X = Event.paxis.x;
+                State.Y = Event.paxis.y;
+                State.bInContact = (Event.paxis.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+                State.bEraser = (Event.paxis.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+                switch (Event.paxis.axis)
+                {
+                case SDL_PEN_AXIS_PRESSURE:
+                    State.Pressure = Event.paxis.value;
+                    break;
+                case SDL_PEN_AXIS_XTILT:
+                    State.TiltX = Event.paxis.value;
+                    break;
+                case SDL_PEN_AXIS_YTILT:
+                    State.TiltY = Event.paxis.value;
+                    break;
+                case SDL_PEN_AXIS_ROTATION:
+                    State.Rotation = Event.paxis.value;
+                    break;
+                default:
+                    break;
+                }
+                AddPenPointerEvent(
+                    State, *Window, EApplicationEventType::PointerMove,
+                    0, OutEvents);
+                break;
+            }
+
+            case SDL_EVENT_PEN_PROXIMITY_OUT:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.pproximity.windowID);
+                if (!Window) break;
+
+                for (int32 Index = 0; Index < PenStates.Num(); ++Index)
+                {
+                    if (PenStates[Index].Id != Event.pproximity.which)
+                        continue;
+
+                    FSDLPenState State = PenStates[Index];
+                    AddPenPointerEvent(
+                        State, *Window,
+                        State.bInContact
+                            ? EApplicationEventType::PointerCancel
+                            : EApplicationEventType::PointerLeave,
+                        0, OutEvents);
+                    PenStates.RemoveAt(Index);
+                    break;
+                }
+                break;
+            }
+
             case SDL_EVENT_MOUSE_MOTION:
             {
                 FSDLWindow* Window = FindSDLWindow(Event.motion.windowID);
@@ -1109,6 +1317,7 @@ namespace
         TArray<FSDLWindow*> Windows;
 
         SDL_Cursor* CurrentCursor = nullptr;
+        TArray<FSDLPenState> PenStates;
         SDL_InitFlags InitializedSubsystems = 0;
 
         FWindowId NextWindowId = 1;
