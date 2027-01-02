@@ -606,9 +606,7 @@ namespace
                 && ScrollContent->SetStyleProperty(FString("height"), FString("240px"))
                 && ScrollContent->SetStyleProperty(
                     FString("background-color"), FString("#354960"))
-                && Panel->AppendChild(*ScrollProbe)
-                && ScrollProbe->AppendChild(*ScrollContent)
-                && Context.Update();
+                && Panel->AppendChild(*ScrollProbe);
             if (bScrollStyleSetup)
                 ScrollContent->SetTextContent(
                     FString("Surface touch scroll probe content"));
