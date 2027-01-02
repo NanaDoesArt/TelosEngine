@@ -68,7 +68,7 @@ public:
     {
         return SurfaceContext && SurfaceContext->HasKeyboardFocus();
     }
-    ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent& Event, const FIntPoint&) const override
+    ESurfaceInputPolicy GetInputPolicy(const FApplicationEvent& Event, const FIntPoint& LocalPoint) const override
     {
         if (!SurfaceContext)
             return ESurfaceInputPolicy::PassThrough;
