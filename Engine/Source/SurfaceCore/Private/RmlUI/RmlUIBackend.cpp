@@ -19,6 +19,7 @@
 #include <RmlUi/Core/EventListener.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <memory>
 #include <mutex>
