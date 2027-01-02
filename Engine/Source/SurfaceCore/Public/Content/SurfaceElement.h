@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/String.h"
 #include "Math/Vector2D.h"
+#include "Input/SurfaceInputEvent.h"
 
 #include <cstdint>
 #include <functional>
