@@ -3,6 +3,7 @@
 #include "SurfaceAPI.h"
 #include "Containers/Array.h"
 #include "Math/IntPoint.h"
+#include "Content/SurfaceCoordinateSpace.h"
 
 class FSurfaceCompositor;
 class FSurfaceInputRouter;
@@ -27,7 +28,8 @@ public:
 
     bool ContainsViewport(const ISurfaceViewport* Viewport) const;
     const TArray<ISurfaceViewport*>& GetViewports() const { return Viewports; }
-    void ResizeViewports(const FIntPoint& NewSurfaceSize);
+    void ResizeViewports(const FSurfaceCoordinateSpace& CoordinateSpace);
+    const FSurfaceCoordinateSpace& GetCoordinateSpace() const { return CoordinateSpace; }
 
 private:
     int32_t FindInsertIndex(int32_t SortOrder) const;
@@ -35,5 +37,6 @@ private:
     FSurfaceCompositor& Compositor;
     FSurfaceInputRouter& InputRouter;
     TArray<ISurfaceViewport*> Viewports;
-    FIntPoint LogicalSize;
+    FSurfaceCoordinateSpace CoordinateSpace;
+    bool bHasCoordinateSpace = false;
 };

@@ -156,8 +156,9 @@ namespace
         }
         FIntRect GetViewportRect() const override { return Definition.Rect; }
         bool IsViewportValid() const override { return true; }
-        void OnSurfaceResized(const FIntPoint&) override
+        void OnSurfaceResized(const FSurfaceCoordinateSpace& InCoordinateSpace) override
         {
+            LastCoordinateSpace = InCoordinateSpace;
             ++ResizeCount;
             if (OnResize)
                 OnResize();
@@ -176,6 +177,7 @@ namespace
         }
 
         FSurfaceViewportDefinition Definition;
+        FSurfaceCoordinateSpace LastCoordinateSpace;
         std::function<void()> OnResize;
         int32_t ResizeCount = 0;
     };
@@ -186,7 +188,11 @@ namespace
             FSurfaceCompositor Compositor;
             FSurfaceInputRouter InputRouter;
             FSurfaceViewportManager Manager(Compositor, InputRouter);
-            Manager.ResizeViewports(FIntPoint(640, 480));
+            FSurfaceCoordinateSpace InitialCoordinateSpace;
+            InitialCoordinateSpace.PhysicalSize = FIntPoint(1280, 960);
+            InitialCoordinateSpace.LogicalSize = FIntPoint(640, 480);
+            InitialCoordinateSpace.DensityScale = 1.5f;
+            Manager.ResizeViewports(InitialCoordinateSpace);
 
             FSurfaceViewportManagerTestViewport Viewport;
             Viewport.OnResize = [&Manager, &Viewport]()
@@ -209,7 +215,11 @@ namespace
             FSurfaceCompositor Compositor;
             FSurfaceInputRouter InputRouter;
             FSurfaceViewportManager Manager(Compositor, InputRouter);
-            Manager.ResizeViewports(FIntPoint(640, 480));
+            FSurfaceCoordinateSpace InitialCoordinateSpace;
+            InitialCoordinateSpace.PhysicalSize = FIntPoint(1280, 960);
+            InitialCoordinateSpace.LogicalSize = FIntPoint(640, 480);
+            InitialCoordinateSpace.DensityScale = 1.5f;
+            Manager.ResizeViewports(InitialCoordinateSpace);
 
             FSurfaceViewportManagerTestViewport First;
             FSurfaceViewportManagerTestViewport Second;
@@ -221,13 +231,19 @@ namespace
             {
                 Manager.RemoveViewport(First);
             };
-            Manager.ResizeViewports(FIntPoint(800, 600));
+            FSurfaceCoordinateSpace ResizedCoordinateSpace;
+            ResizedCoordinateSpace.PhysicalSize = FIntPoint(1600, 1200);
+            ResizedCoordinateSpace.LogicalSize = FIntPoint(800, 600);
+            ResizedCoordinateSpace.DensityScale = 2.0f;
+            Manager.ResizeViewports(ResizedCoordinateSpace);
 
             // Removing the first entry must not cause the next live viewport
             // to be skipped by the resize iteration.
             if (Manager.ContainsViewport(&First)
                 || !Manager.ContainsViewport(&Second)
-                || Second.ResizeCount != SecondResizeCount + 1)
+                || Second.ResizeCount != SecondResizeCount + 1
+                || Second.LastCoordinateSpace.PhysicalSize.X != 1600
+                || Second.LastCoordinateSpace.DensityScale != 2.0f)
             {
                 return false;
             }

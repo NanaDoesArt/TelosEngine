@@ -34,8 +34,8 @@ void FSurfaceViewportManager::AddViewport(ISurfaceViewport& Viewport)
     Compositor.AddLayer(&Viewport);
     InputRouter.AddInputTarget(Viewport);
 
-    if (LogicalSize.X > 0 && LogicalSize.Y > 0)
-        Viewport.OnSurfaceResized(LogicalSize);
+    if (bHasCoordinateSpace)
+        Viewport.OnSurfaceResized(CoordinateSpace);
 }
 
 bool FSurfaceViewportManager::RemoveViewport(ISurfaceViewport& Viewport)
@@ -78,9 +78,11 @@ bool FSurfaceViewportManager::ContainsViewport(const ISurfaceViewport* Viewport)
     return false;
 }
 
-void FSurfaceViewportManager::ResizeViewports(const FIntPoint& NewSurfaceSize)
+void FSurfaceViewportManager::ResizeViewports(
+    const FSurfaceCoordinateSpace& InCoordinateSpace)
 {
-    LogicalSize = NewSurfaceSize;
+    CoordinateSpace = InCoordinateSpace;
+    bHasCoordinateSpace = true;
 
     // Resize callbacks can add or remove viewports. Iterate a stable snapshot
     // and revalidate membership before dereferencing each non-owning pointer.
@@ -88,7 +90,7 @@ void FSurfaceViewportManager::ResizeViewports(const FIntPoint& NewSurfaceSize)
     for (ISurfaceViewport* Viewport : ViewportSnapshot)
     {
         if (Viewport && ContainsViewport(Viewport) && Viewport->IsViewportValid())
-            Viewport->OnSurfaceResized(NewSurfaceSize);
+            Viewport->OnSurfaceResized(CoordinateSpace);
     }
 }
 

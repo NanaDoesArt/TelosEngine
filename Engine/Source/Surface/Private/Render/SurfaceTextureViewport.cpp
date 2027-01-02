@@ -307,9 +307,10 @@ bool FSurfaceTextureViewport::IsViewportValid() const
         && TextureBinding && !Definition.Rect.IsEmpty();
 }
 
-void FSurfaceTextureViewport::OnSurfaceResized(const FIntPoint& NewSurfaceSize)
+void FSurfaceTextureViewport::OnSurfaceResized(const FSurfaceCoordinateSpace& CoordinateSpace)
 {
-    if (NewSurfaceSize.X <= 0 || NewSurfaceSize.Y <= 0)
+    const FIntPoint& NewSurfaceSize = CoordinateSpace.LogicalSize;
+    if (!CoordinateSpace.IsValid())
     {
         Definition.Rect = FIntRect();
         return;

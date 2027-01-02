@@ -40,7 +40,7 @@ public:
     const FSurfaceViewportDefinition& GetViewportDefinition() const override { return Definition; }
     FIntRect GetViewportRect() const override { return Definition.Rect; }
     bool IsViewportValid() const override;
-    void OnSurfaceResized(const FIntPoint& NewSurfaceSize) override;
+    void OnSurfaceResized(const FSurfaceCoordinateSpace& CoordinateSpace) override;
     bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override;
 
     DECLARE_EVENT_TwoParams(FSurfaceTextureViewport, FOnInput, const FApplicationEvent&, const FIntPoint&);

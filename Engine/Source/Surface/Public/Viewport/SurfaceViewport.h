@@ -6,6 +6,7 @@
 #include "Containers/String.h"
 #include "Math/Color.h"
 #include "Math/IntPoint.h"
+#include "Content/SurfaceCoordinateSpace.h"
 #include "Math/IntRect.h"
 #include "Render/SurfaceCompositor.h"
 #include "RenderCore/RenderTargetResource.h"
@@ -40,7 +41,7 @@ public:
         return GetViewportDefinition().InputPolicy;
     }
     virtual bool IsViewportValid() const = 0;
-    virtual void OnSurfaceResized(const FIntPoint& NewSurfaceSize) = 0;
+    virtual void OnSurfaceResized(const FSurfaceCoordinateSpace& CoordinateSpace) = 0;
     virtual bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) = 0;
     void OnSurfaceFocusChanged(bool bFocused) override { (void)bFocused; }
 };
@@ -72,7 +73,7 @@ public:
     const FSurfaceViewportDefinition& GetViewportDefinition() const override { return Definition; }
     FIntRect GetViewportRect() const override { return Definition.Rect; }
     bool IsViewportValid() const override;
-    void OnSurfaceResized(const FIntPoint& NewSurfaceSize) override;
+    void OnSurfaceResized(const FSurfaceCoordinateSpace& CoordinateSpace) override;
     bool OnSurfaceInput(const FApplicationEvent& Event, const FIntPoint& LocalPoint) override
     {
         (void)Event;

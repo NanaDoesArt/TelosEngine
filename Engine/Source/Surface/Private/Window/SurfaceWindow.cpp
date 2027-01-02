@@ -343,7 +343,7 @@ bool SurfaceWindow::CreateRenderObjects(
     InputRouter->SetCoordinateSpace(GameCoordinateSpace);
     ViewportManager = TUniquePtr<FSurfaceViewportManager>(
         new FSurfaceViewportManager(*Compositor, *InputRouter));
-    ViewportManager->ResizeViewports(GetGameResolution());
+    ViewportManager->ResizeViewports(GameCoordinateSpace)
 
     const bool bRuntimeReady = Runtime && Runtime->IsInitialized();
     const bool bRendererReady = Renderer && Renderer->IsInitialized();
@@ -401,7 +401,7 @@ bool SurfaceWindow::ResizeRenderObjects(uint32_t Width, uint32_t Height)
 
     const FSurfaceCoordinateSpace GameCoordinateSpace = GetGameCoordinateSpace();
     InputRouter->SetCoordinateSpace(GameCoordinateSpace);
-    ViewportManager->ResizeViewports(GameCoordinateSpace.LogicalSize);
+    ViewportManager->ResizeViewports(GameCoordinateSpace);
     if (ContentLayer)
     {
         ContentLayer->Resize(GetContentCoordinateSpace());

@@ -117,9 +117,10 @@ bool FSurfaceViewport::IsViewportValid() const
         && !Definition.Rect.IsEmpty();
 }
 
-void FSurfaceViewport::OnSurfaceResized(const FIntPoint& NewSurfaceSize)
+void FSurfaceViewport::OnSurfaceResized(const FSurfaceCoordinateSpace& CoordinateSpace)
 {
-    if (!Target || NewSurfaceSize.X <= 0 || NewSurfaceSize.Y <= 0)
+    const FIntPoint& NewSurfaceSize = CoordinateSpace.LogicalSize;
+    if (!Target || !CoordinateSpace.IsValid())
     {
         Definition.Rect = FIntRect();
         return;
