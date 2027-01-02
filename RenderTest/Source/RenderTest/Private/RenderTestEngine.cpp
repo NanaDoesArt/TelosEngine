@@ -577,7 +577,7 @@ namespace
         // with a temporary overlay. It is removed before the first rendered frame.
         ISurfaceElement* Panel = Document.GetElementById(FString("surface-panel"));
         ISurfaceElement* ScrollProbe = Document.CreateElement(FString("div"));
-        ISurfaceElement* ScrollContent = Document.CreateElement(FString("div"));
+        ISurfaceElement* ScrollContent = Document.CreateElement(FString("img"));
         bool bTouchScroll = Panel && ScrollProbe && ScrollContent;
         bool bScrollStyleSetup = false;
         bool bScrollLayoutValid = false;
@@ -601,15 +601,15 @@ namespace
                 && ScrollProbe->SetStyleProperty(FString("pointer-events"), FString("auto"))
                 && ScrollProbe->SetStyleProperty(FString("background-color"), FString("#263d58"))
                 && ScrollProbe->SetStyleProperty(FString("z-index"), FString("1000"))
-                && ScrollContent->SetStyleProperty(FString("display"), FString("block"))
                 && ScrollContent->SetStyleProperty(FString("width"), FString("160px"))
                 && ScrollContent->SetStyleProperty(FString("height"), FString("240px"))
-                && ScrollContent->SetStyleProperty(
-                    FString("background-color"), FString("#354960"))
+                && ScrollContent->SetAttribute(
+                    FString("src"), FString("/Project/RenderTest/Textures/NeutralGray"))
+                && ScrollContent->SetAttribute(
+                    FString("alt"), FString("Touch scroll test content"))
                 && Panel->AppendChild(*ScrollProbe);
-            if (bScrollStyleSetup)
-                ScrollContent->SetTextContent(
-                    FString("Surface touch scroll probe content"));
+            // Use an image element as replaced content so the scroll extent is
+            // real without introducing an unstyled text node or font dependency.
             bTouchScroll = bScrollStyleSetup;
             if (bTouchScroll)
                 bTouchScroll = ScrollProbe->AppendChild(*ScrollContent)
