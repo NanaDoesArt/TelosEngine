@@ -835,7 +835,6 @@ namespace
                 TranslatedStyle += "tab-index:";
                 TranslatedStyle += (Attribute.second == "0" || Attribute.second == "auto")
                     ? "auto;" : "none;";
-                continue;
             }
             OutMarkup += " " + Attribute.first + "=\"";
             EscapeMarkup(Attribute.second, OutMarkup, true);
