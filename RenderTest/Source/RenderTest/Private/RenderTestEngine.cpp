@@ -136,12 +136,19 @@ namespace
 
     bool ValidateSurfacePointerRouting()
     {
+        const auto Fail = [](const char* Stage)
+        {
+            TELOS_LOG(LogCore, Error,
+                "[RenderTest/Surface] Pointer-routing assertion failed: {}.", Stage);
+            return false;
+        };
+
         FSurfaceCoordinateSpace CoordinateSpace;
         CoordinateSpace.PhysicalSize = FIntPoint(300, 180);
         CoordinateSpace.LogicalSize = FIntPoint(450, 270);
         CoordinateSpace.DensityScale = 1.25f;
         if (!CoordinateSpace.IsValid())
-            return false;
+            return Fail("coordinate-space setup");
 
         // Verify the public event helpers preserve the density measured by the
         // platform adapter. These are window-coordinate positions, not pixels.
@@ -155,7 +162,7 @@ namespace
             || MouseButton.PixelDensity != 1.25f || MouseButton.ClickCount != 2
             || MouseWheel.PixelDensity != 1.25f)
         {
-            return false;
+            return Fail("event helper density metadata");
         }
 
         FSurfaceInputRouter Router;
@@ -183,7 +190,7 @@ namespace
             || Target.HoverGained != 1
             || Target.HoverLost != 0)
         {
-            return false;
+            return Fail("mouse enter and physical-to-logical conversion");
         }
 
         const FVector2f MovePhysicalPoint(
@@ -196,7 +203,7 @@ namespace
             || Target.HoverGained != 1
             || Target.HoverLost != 0)
         {
-            return false;
+            return Fail("mouse move and physical-to-logical conversion");
         }
 
         FApplicationEvent MouseLeft;
@@ -207,7 +214,7 @@ namespace
             || Target.LastEvent.Type != EApplicationEventType::MouseLeft
             || Target.HoverLost != 1)
         {
-            return false;
+            return Fail("mouse leave and hover cleanup");
         }
 
         // A native capture still receives the leave event, but window focus
@@ -220,7 +227,7 @@ namespace
             || Router.GetCapturedInputTarget() != &Target
             || Target.HoverGained != 2 || Target.HoverLost != 2)
         {
-            return false;
+            return Fail("native pointer capture across leave");
         }
 
         FApplicationEvent FocusLost;
@@ -231,7 +238,7 @@ namespace
             || Router.GetCapturedInputTarget() != nullptr
             || Target.LastEvent.Type != EApplicationEventType::WindowFocusChanged)
         {
-            return false;
+            return Fail("window focus-loss cleanup");
         }
 
         // Two independent contacts may own different targets simultaneously.
@@ -261,7 +268,7 @@ namespace
             || std::abs(PenTarget.LastEvent.PointerPressure - 0.45f) > 0.001f
             || PenTarget.LastEvent.PointerTiltX != 15.0f)
         {
-            return false;
+            return Fail("simultaneous touch/pen capture and pen metadata");
         }
 
         const FApplicationEvent TouchMove = FApplicationEvent::MakePointer(
@@ -277,7 +284,7 @@ namespace
             || TouchTarget.LastEvent.PointerDevice != EPointerDeviceType::Touch
             || PenTarget.LastEvent.PointerDevice != EPointerDeviceType::Pen)
         {
-            return false;
+            return Fail("independent captured touch/pen movement");
         }
 
         const FApplicationEvent TouchUp = FApplicationEvent::MakePointer(
@@ -297,7 +304,7 @@ namespace
             || PenTarget.PointerHoverGained != 1
             || PenTarget.PointerHoverLost != 1)
         {
-            return false;
+            return Fail("touch release and pen cancellation cleanup");
         }
 
         // A hovering pen leaving every target must release that target's hover
@@ -315,7 +322,7 @@ namespace
             || PenTarget.PointerHoverGained != 2
             || PenTarget.PointerHoverLost != 2)
         {
-            return false;
+            return Fail("pen hover cleanup after leaving all targets");
         }
         return true;
     }
