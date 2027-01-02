@@ -53,7 +53,7 @@ struct FSurfacePointerEventData
     ESurfacePointerType Type = ESurfacePointerType::Mouse;
     uint64_t DeviceId = 0;
     uint64_t PointerId = 0;
-    uint32_t Button = 0;
+    int32_t Button = -1;
     uint64_t Buttons = 0;
     FVector2f Position;
     FVector2f Delta;
