@@ -1229,9 +1229,11 @@ namespace
                         continue;
 
                     const FSDLPenState State = PenStates[Index];
-                    const SDL_WindowID SDLId = Event.pproximity.windowID != 0
-                        ? Event.pproximity.windowID : State.SDLWindowId;
-                    FSDLWindow* Window = FindSDLWindow(SDLId);
+                    FSDLWindow* Window = FindSDLWindow(State.SDLWindowId);
+                    if (!Window)
+                        Window = FindSDLWindow(Event.pproximity.windowID);
+                    const SDL_WindowID SDLId = Window
+                        ? Window->GetSDLWindowId() : State.SDLWindowId;
                     if (Window)
                     {
                         FSDLPenState LeaveState = State;
@@ -1251,7 +1253,7 @@ namespace
                 break;
             }
 
-            case SDL_EVENT_MOUSE_MOTION:            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_MOTION:
             {
                 if (Event.motion.which == SDL_TOUCH_MOUSEID
                     || Event.motion.which == SDL_PEN_MOUSEID)
