@@ -898,6 +898,7 @@ private:
         uint64_t DeviceId = 0;
         uint64_t PointerId = 0;
         uint64_t Generation = 0;
+        uint64_t ContactGeneration = 0;
         uint64_t PressedButtons = 0;
         bool bPrimary = true;
         bool bGestureMoved = false;
@@ -1149,6 +1150,7 @@ private:
         {
             const FNonMousePointerState State =
                 NonMousePointers[static_cast<std::size_t>(Index)];
+            const uint64_t ContactGeneration = State.ContactGeneration;
             Rml::ObserverPtr<Rml::Element> Recipient = State.CapturedElement.get()
                 ? State.CapturedElement
                 : (State.PressedElement.get()
@@ -1167,7 +1169,8 @@ private:
 
             Index = FindPointerState(Event);
             if (Index >= 0
-                && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation)
+                && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration)
             {
                 FNonMousePointerState& Current =
                     NonMousePointers[static_cast<std::size_t>(Index)];
@@ -1215,6 +1218,10 @@ private:
                 NonMousePointers[static_cast<std::size_t>(Index)];
             if (State.PressedButtons == 0)
             {
+                ++State.ContactGeneration;
+                if (State.ContactGeneration == 0)
+                    ++State.ContactGeneration;
+
                 Rml::Element* Pressed = State.CapturedElement.get()
                     ? State.CapturedElement.get() : HitElement;
                 State.PressedElement = Pressed
@@ -1243,6 +1250,7 @@ private:
 
             const Rml::ObserverPtr<Rml::Element> Target = State.CapturedElement;
             const FSurfaceInputEvent DownEvent = State.LastEvent;
+            const uint64_t ContactGeneration = State.ContactGeneration;
             const uint64_t Buttons = State.PressedButtons;
             const bool bPrimary = State.bPrimary;
 
@@ -1261,6 +1269,7 @@ private:
             Index = FindPointerState(Event);
             if (!Target.get() || Index < 0
                 || NonMousePointers[static_cast<std::size_t>(Index)].Generation != Generation
+                || NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration != ContactGeneration
                 || NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement != Target)
             {
                 return Target.get() != nullptr;
@@ -1305,6 +1314,7 @@ private:
                 State.CapturedElement.get()
                 ? State.CapturedElement
                 : (HitElement ? HitElement->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>());
+            const uint64_t ContactGeneration = State.ContactGeneration;
             const uint64_t Buttons = State.PressedButtons;
             const bool bPrimary = State.bPrimary;
             const ESurfacePointerType PointerType = State.Type;
@@ -1318,6 +1328,7 @@ private:
             Index = FindPointerState(Event);
             if (Index >= 0
                 && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
                 && PointerType == ESurfacePointerType::Touch
                 && std::abs(NonMousePointers[static_cast<std::size_t>(Index)].LastPosition.x - Position.x) < 0.001f
                 && std::abs(NonMousePointers[static_cast<std::size_t>(Index)].LastPosition.y - Position.y) < 0.001f)
@@ -1374,6 +1385,8 @@ private:
                     ~(uint64_t(1) << Event.PointerButton);
             }
             NonMousePointers[static_cast<std::size_t>(Index)].LastEvent = Event;
+            const uint64_t ContactGeneration =
+                NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration;
             const uint64_t Buttons =
                 NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons;
             const bool bPrimary =
@@ -1392,6 +1405,7 @@ private:
             Index = FindPointerState(Event);
             if (bClickEligible && Pressed.get() && Index >= 0
                 && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
                 && NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons == 0
                 && NonMousePointers[static_cast<std::size_t>(Index)].PressedElement == Pressed)
             {
@@ -1401,6 +1415,7 @@ private:
             Index = FindPointerState(Event);
             if (bLastButtonReleased && Index >= 0
                 && NonMousePointers[static_cast<std::size_t>(Index)].Generation == Generation
+                && NonMousePointers[static_cast<std::size_t>(Index)].ContactGeneration == ContactGeneration
                 && NonMousePointers[static_cast<std::size_t>(Index)].PressedButtons == 0)
             {
                 NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement = nullptr;
