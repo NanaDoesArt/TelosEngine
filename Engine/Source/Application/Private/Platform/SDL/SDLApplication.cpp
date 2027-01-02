@@ -1168,6 +1168,39 @@ namespace
                 break;
             }
 
+            case SDL_EVENT_WINDOW_MOVED:
+            {
+                FSDLWindow* Window = FindSDLWindow(Event.window.windowID);
+                if (!Window) break;
+
+                int32 X = 0;
+                int32 Y = 0;
+                if (Window->GetPosition(X, Y))
+                    OutEvents.Add(FApplicationEvent::MakeMoved(Window->GetId(), X, Y));
+                break;
+            }
+
+            case SDL_EVENT_WINDOW_MAXIMIZED:
+            {
+                const FWindowId WindowId = GetEngineWindowId(Event.window.windowID);
+                if (WindowId != InvalidWindowId)
+                    OutEvents.Add(FApplicationEvent::MakeMaximized(WindowId));
+                break;
+            }
+
+            case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+            case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+            {
+                const FWindowId WindowId = GetEngineWindowId(Event.window.windowID);
+                if (WindowId != InvalidWindowId)
+                {
+                    OutEvents.Add(FApplicationEvent::MakeFullscreenChanged(
+                        WindowId,
+                        Event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN));
+                }
+                break;
+            }
+
             case SDL_EVENT_WINDOW_MINIMIZED:
             case SDL_EVENT_WINDOW_RESTORED:
             {
