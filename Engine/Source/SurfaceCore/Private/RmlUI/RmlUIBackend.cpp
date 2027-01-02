@@ -1175,11 +1175,11 @@ private:
             if (Index < 0)
                 return false;
 
-            FNonMousePointerState& State =
-                NonMousePointers[static_cast<std::size_t>(Index)];
             if (Event.PointerButton >= 64)
                 return false;
 
+            FNonMousePointerState& State =
+                NonMousePointers[static_cast<std::size_t>(Index)];
             if (State.PressedButtons == 0)
             {
                 Rml::Element* Pressed = State.CapturedElement.get()
@@ -1208,21 +1208,32 @@ private:
                 ? State.PressedElement : State.CapturedElement;
             State.CapturedElement.get()->SetClass("surface-pointer-active", true);
 
-            Rml::Element* Target = State.CapturedElement.get();
+            const Rml::ObserverPtr<Rml::Element> Target = State.CapturedElement;
+            const FSurfaceInputEvent DownEvent = State.LastEvent;
             const uint64_t Buttons = State.PressedButtons;
             const bool bPrimary = State.bPrimary;
 
-            const std::string TagName = Target->GetTagName().c_str();
-            if (Target->HasAttribute("tabindex")
+            Rml::Element* NativeTarget = Target.get();
+            const std::string TagName = NativeTarget->GetTagName().c_str();
+            const bool bFocusable = NativeTarget->HasAttribute("tabindex")
                 || TagName == "button" || TagName == "input"
                 || TagName == "textarea" || TagName == "select"
-                || TagName == "a")
+                || TagName == "a";
+            if (bFocusable)
+                NativeTarget->Focus(false);
+
+            // Focus callbacks can synchronously detach the target, cancel the
+            // contact, or submit another pointer event. Revalidate both the
+            // pointer identity and its capture before dispatching pointerdown.
+            Index = FindPointerState(Event);
+            if (!Target.get() || Index < 0
+                || NonMousePointers[static_cast<std::size_t>(Index)].CapturedElement != Target)
             {
-                Target->Focus(false);
+                return Target.get() != nullptr;
             }
 
             return DispatchPointerEvent(
-                Target, "pointerdown", State.LastEvent, Buttons, bPrimary);
+                Target.get(), "pointerdown", DownEvent, Buttons, bPrimary);
         }
 
         if (bMove)
